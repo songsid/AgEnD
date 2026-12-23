@@ -65,7 +65,7 @@ function makeCtx(overrides: Partial<WebApiContext> = {}): WebApiContext {
     getUiStatus: () => ({}),
     emitSseEvent: () => {},
     startInstance: async () => {},
-    stopInstance: async () => {},
+    stopInstanceByPerson: async () => {},
     restartSingleInstance: async () => {},
     removeInstance: async () => {},
     lastInboundUser: new Map(),

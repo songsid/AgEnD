@@ -628,6 +628,8 @@ export class GrokBackend implements CliBackend {
 
   private launchResumes = false;
   resumesPreservedQuotaHistory(): boolean { return this.launchResumes; }
+  /** The saved id is the newest session of the folder (getSessionId), whoever made it. */
+  launchedConversation(): "folder" | "fresh" { return this.launchResumes ? "folder" : "fresh"; }
 
   /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
   private skipsPermissions = false;

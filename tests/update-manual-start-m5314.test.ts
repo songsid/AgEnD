@@ -13,7 +13,7 @@ vi.mock("../src/logger.js", async original => {
   const silent: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === "child" ? () => silent : key === "level" ? "silent" : () => {}) });
   return { ...await original<typeof import("../src/logger.js")>(), createLogger: () => silent };
 });
-import { setLocale } from "../src/locale.js";
+import { setLocale, tForLocale } from "../src/locale.js";
 import { barrierHand } from "../src/update-hands.js";
 import { askFleetIdle, askManualStart, interruptedLine, manualStartAnswer, MANUAL_START_WAIT_MS, waitForManualStart, type ManualStartAnswer } from "../src/update-idle-wait.js";
 import { listHandback, newAttemptId, openAttempt, readCurrent, type AttemptRecord } from "../src/update-journal.js";
@@ -129,6 +129,26 @@ describe("the updater's short wait", () => {
     const r = run([{ start: "ready", working: 3 }]);
     expect(await r.done).toEqual({ result: "go-on", working: 3 });
     expect([r.sleeps, r.logs, r.marks()]).toEqual([[], [], 0]);
+  });
+  it("says why it waits, in the Fleet's language", async () => {
+    const said = async (why: "starting" | "reconcile" | "hand-off") => { const r = run([{ start: "soon", why, working: 0 }, { start: "ready", working: 0 }]); await r.done; return r.logs; };
+    expect([await said("starting"), await said("reconcile")]).toEqual([["  … The Fleet is still starting. Waiting up to 2 minutes."], ["  … The Fleet is checking its topics. Waiting up to 2 minutes."]]);
+    setLocale("zh-TW");
+    expect([await said("starting"), await said("reconcile"), await said("hand-off")]).toEqual([["  … Fleet 還在啟動中，最多等 2 分鐘。"],
+      ["  … Fleet 正在檢查主題，最多等 2 分鐘。"], ["  … 有一則訊息正在交接，最多等 2 分鐘。"]]);
+    expect([interruptedLine(1), interruptedLine(4)]).toEqual(["  ℹ 有 1 個 Agent 正在工作，會停下幾分鐘。更新後，可能需要你請它繼續。", "  ℹ 有 4 個 Agent 正在工作，會停下幾分鐘。更新後，有些可能需要你請它繼續。"]);
+  });
+  it("two minutes gone: Go back and the update say why in the Fleet's language, and the update's record stays in English", () => {
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    expect(cli).toContain("`  ✗ ${t(NOT_BACK[started.why])}`");
+    expect(cli).toMatch(/console\.error\(`  ✗ \$\{t\(NOT_UPDATED\[started\.why\], targetVersion\)\}`\);\s*failUpdateRecord\(`✗ \$\{tForLocale\("en", NOT_UPDATED\[started\.why\], targetVersion\)\}`\);/);
+    const words = (locale: "en" | "zh-TW") => [tForLocale(locale, "update.terminal.notUpdatedStarting", "2.5.0"), tForLocale(locale, "update.terminal.notUpdatedTopics", "2.5.0"),
+      tForLocale(locale, "update.terminal.notBackStarting"), tForLocale(locale, "update.terminal.notBackTopics")];
+    expect(words("en")).toEqual(["Not updated to v2.5.0: the Fleet is still starting. Nothing was changed. Try again in a few minutes.",
+      "Not updated to v2.5.0: the Fleet is still checking its topics. Nothing was changed. Try again in a few minutes.",
+      "Not gone back: the Fleet is still starting. Nothing was changed. Try again in a few minutes.", "Not gone back: the Fleet is still checking its topics. Nothing was changed. Try again in a few minutes."]);
+    expect(words("zh-TW")).toEqual(["沒有更新到 v2.5.0。Fleet 還在啟動中，版本維持不變，請過幾分鐘再試。", "沒有更新到 v2.5.0。Fleet 還在檢查主題，版本維持不變，請過幾分鐘再試。",
+      "沒有退回上一版。Fleet 還在啟動中，版本維持不變，請過幾分鐘再試。", "沒有退回上一版。Fleet 還在檢查主題，版本維持不變，請過幾分鐘再試。"]);
   });
   it("a hand-off that ends: goes on then; one that never does: goes on after two minutes", async () => {
     const ends = run([{ start: "soon", why: "hand-off", working: 1 }, { start: "ready", working: 1 }]);

@@ -189,6 +189,7 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     expect(resolve(homedir(), ".gemini", appDirMatch![1]!)).toBe(agyHome);
     expect(cmd1).not.toContain("--continue");
     expect(cmd1).not.toContain("--conversation");
+    expect(be.launchedConversation()).toBe("fresh");
 
     // Simulate agy writing a conversation DB + statusLine reporting UUID_A
     makeConvDb(antigravityAgentConversationsDir(instanceDir), UUID_A, w.workDir, Date.UTC(2026, 11, 21, 10));
@@ -207,6 +208,7 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     expect(existsSync(join(antigravityAgentConversationsDir(instanceDir), `${UUID_A}.db`))).toBe(true);
     expect(cmd2).toContain(`--conversation '${UUID_A}'`);
     expect(cmd2).not.toContain("--continue");
+    expect(be.launchedConversation()).toBe("own");
     // Account folders still hold zero copied conversations
     expect(existsSync(join(w.acct("han"), "conversations"))).toBe(false);
   });
@@ -492,6 +494,7 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     const cmdMissing = be.buildCommand(cfg);
     expect(cmdMissing).not.toContain("--conversation");
     expect(cmdMissing).not.toContain("--continue");
+    expect(be.launchedConversation()).toBe("fresh");
 
     // 2. Recorded UUID where <agy-home>/conversations/<id>.db is a SYMLINK to an outside real DB -> must NOT pass --conversation
     const outsideDir = scratch();
