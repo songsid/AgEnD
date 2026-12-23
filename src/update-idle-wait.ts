@@ -5,8 +5,12 @@
  * or still starting, asks again after a pause that doubles from `firstPollMs` up to `maxPollMs`, for up to `maxMs` (the
  * host's `updates.maxIdleWait`). Idle → the update opens its attempt and arms the barrier once, as before (a `busy` there
  * still abandons; the race is now the gap between this answer and the arm).
+ *
+ * M-5314: only an idle or automatic update waits like that. A manual one (a person's own start) asks
+ * `GET /update/idle?start=manual` and goes on over working agents; it waits at most MANUAL_START_WAIT_MS, for what is over
+ * in a moment: the fleet's own start, a topic check, a message being handed over.
  */
-import { barrierIdle, barrierRefusal, type BarrierRefusal, type BarrierSnapshot } from "./update-quiescence.js";
+import { barrierIdle, barrierRefusal, handOffUnderWay, manualRefusal, type BarrierRefusal, type BarrierSnapshot } from "./update-quiescence.js";
 
 /** The fleet's answer. `refused` names why (pin, pause, shutdown, reconcile, another claim, starting, request-context). */
 export type FleetIdleAnswer = { idle: "idle" } | { idle: "busy" } | { idle: "refused"; why: BarrierRefusal | "request-context" };
@@ -17,6 +21,21 @@ export function fleetIdleAnswer(snap: BarrierSnapshot, requestContextOn: boolean
   const refusal = barrierRefusal(snap);
   if (refusal) return { idle: "refused", why: refusal };
   return barrierIdle(snap) ? { idle: "idle" } : { idle: "busy" };
+}
+
+/**
+ * M-5314: the fleet's answer to a manual update. `soon`: over in a moment, so worth the short wait. `refused`: as the
+ * barrier will say. `working`: how many agents the update interrupts.
+ */
+export type ManualStartAnswer = { working: number } & ({ start: "ready" } | { start: "soon"; why: "starting" | "reconcile" | "hand-off" }
+  | { start: "refused"; why: BarrierRefusal | "request-context" });
+
+export function manualStartAnswer(snap: BarrierSnapshot, requestContextOn: boolean, working: number): ManualStartAnswer {
+  if (requestContextOn) return { start: "refused", why: "request-context", working };
+  const refusal = manualRefusal(snap);
+  if (refusal === "starting" || refusal === "reconcile") return { start: "soon", why: refusal, working };
+  if (refusal) return { start: "refused", why: refusal, working };
+  return handOffUnderWay(snap) ? { start: "soon", why: "hand-off", working } : { start: "ready", working };
 }
 
 /** The route's rule: the host's header token only — never a browser session, never the public link (as /update/preflight). */
@@ -38,6 +57,61 @@ export async function askFleetIdle(port: number, token: string, fetchImpl: typeo
   } catch {
     return null;
   }
+}
+
+/** `GET /update/idle?start=manual`, asked like askFleetIdle. A fleet from before M-5314 doesn't answer it: null. */
+export async function askManualStart(port: number, token: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000): Promise<ManualStartAnswer | null> {
+  if (!token) return null;
+  try {
+    const resp = await fetchImpl(`http://127.0.0.1:${port}/update/idle?start=manual`, { headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(timeoutMs) });
+    if (resp.status !== 200) return null;
+    const body = await resp.json() as Partial<{ start: string; why: string; working: number }>;
+    if (!Number.isSafeInteger(body?.working) || (body.working as number) < 0) return null;
+    if (body.start === "ready") return { start: "ready", working: body.working as number };
+    if ((body.start === "soon" || body.start === "refused") && typeof body.why === "string") return { start: body.start, why: body.why, working: body.working } as ManualStartAnswer;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** M-5314: the most a manual update waits for something that is over in a moment. */
+export const MANUAL_START_WAIT_MS = 2 * 60_000;
+const MANUAL_START_MAX_POLL_MS = 5_000;
+
+export interface ManualStartDeps extends Omit<IdleWaitDeps, "ask" | "maxPollMs"> {
+  ask(): Promise<ManualStartAnswer | null>;
+}
+export type ManualStart = { result: "go-on"; working: number } | { result: "superseded" } | { result: "not-ready"; why: "starting" | "reconcile" };
+
+/**
+ * M-5314: a manual update's start. It never waits for an agent to finish. A hand-off under way holds it up to `maxMs` and
+ * then no longer; a fleet still starting, or a topic check, that outlasts `maxMs` stops it with that reason. No answer, or a
+ * refusal that isn't passing: it goes on, and the barrier gives its own reason.
+ */
+export async function waitForManualStart(d: ManualStartDeps): Promise<ManualStart> {
+  const start = d.now();
+  let pause = d.firstPollMs ?? IDLE_WAIT_FIRST_POLL_MS, waiting = false;
+  for (;;) {
+    const answer = await d.ask();
+    if (waiting && d.stillMine && !d.stillMine()) return { result: "superseded" };
+    if (!answer || answer.start !== "soon") return { result: "go-on", working: answer?.working ?? 0 };
+    const left = d.maxMs - (d.now() - start);
+    if (left <= 0) return answer.why === "hand-off" ? { result: "go-on", working: answer.working } : { result: "not-ready", why: answer.why };
+    if (!waiting) {
+      waiting = true; d.onWait?.();
+      d.log(`  … ${answer.why === "starting" ? "The fleet is still starting." : answer.why === "reconcile" ? "The fleet is checking its topics." : "A message is being handed over."} Waiting up to ${waitWords(d.maxMs)}.`);
+    }
+    await d.sleep(Math.min(pause, left));
+    pause = Math.min(pause * 2, MANUAL_START_MAX_POLL_MS);
+  }
+}
+
+/** What a manual update says about the agents it interrupts, or null with none working. */
+export function interruptedLine(working: number): string | null {
+  if (working < 1) return null;
+  return working === 1 ? "  ℹ 1 agent is working. It stops for a few minutes, then picks up where it was."
+    : `  ℹ ${working} agents are working. They stop for a few minutes, then pick up where they were.`;
 }
 
 export const IDLE_WAIT_FIRST_POLL_MS = 1_000;

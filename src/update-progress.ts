@@ -26,6 +26,14 @@ export function formatUpdateProgress(marker: UpdateMarker & { progress: NonNulla
       ? t("restart.progress.starting", elapsed)
       : t("restart.progress.stopping", elapsed);
   }
+  const line = updateStageLine(progress, elapsed);
+  // M-5314: a manual update says how many working agents it interrupts, until the new version starts.
+  const n = progress.interrupted ?? 0;
+  const before = progress.stage === "preparing" || progress.stage === "downloading" || progress.stage === "installed" || progress.stage === "stopping";
+  return before && n > 0 ? `${line}\n${n === 1 ? t("update.progress.interrupts_one") : t("update.progress.interrupts", n)}` : line;
+}
+
+function updateStageLine(progress: NonNullable<UpdateMarker["progress"]>, elapsed: number): string {
   switch (progress.stage) {
     case "preparing":
       return t("update.progress.preparing", elapsed);

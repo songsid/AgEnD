@@ -45,7 +45,8 @@ const timer = setInterval(() => {
       self, senderLive: sender => serviceLockSenderLive(home, sender, liveness),
       handlers: {
         "status": () => ({ status: "ok", value: self }),
-        "barrier.arm": () => { const v = process.env.RIG_BUSY === "1" ? "busy" : "held"; say(`barrier ${v}`); return { status: "ok", value: v }; },
+        // M-5314: busy, it holds only for a manual update, as FleetManager.armUpdateBarrier does.
+        "barrier.arm": req => { const manual = req.args?.manual === true, v = process.env.RIG_BUSY === "1" && !manual ? "busy" : "held"; say(`barrier ${v}${manual ? " (manual)" : ""}`); return { status: "ok", value: v }; },
         "trial.prove": () => {
           const healthy = process.env.RIG_UNHEALTHY !== "1";
           say(`prove ${healthy ? "healthy" : "unhealthy"}`);

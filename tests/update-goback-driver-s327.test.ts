@@ -108,6 +108,17 @@ describe("S-327: agend update --go-back's driver", () => {
     expect(existsSync(join(w.home, ".update.lock"))).toBe(false);
   });
 
+  it("M-5314: its hold asks as a manual update, so a working agent doesn't refuse a Go back", () => {
+    const w = world(); offered();
+    goBackResult = { ok: true, attempt: { id: "x" } };
+    writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ role: "fleet", pid: process.pid, nonce: "b".repeat(32), startedAt: new Date(0).toISOString() }));
+    let t = 0;
+    runGoBackUpdate(w.input, { ...w.env, host: { ...w.env.host, now: () => t, sleep: (ms: number) => { t += ms; } } });
+    expect((goBackCalls[0]!.deps as unknown as { barrier(a: unknown): unknown }).barrier({ id: "20261128T090000Z-e5f6a7b8", stage: "opened" })).toMatchObject({ ok: false });   // nobody answers here
+    const asked = join(w.home, ".update-journal", "attempts", "20261128T090000Z-e5f6a7b8", "control");
+    expect(JSON.parse(readFileSync(join(asked, "00000001-barrier.arm.req.json"), "utf8"))).toMatchObject({ op: "barrier.arm", args: { manual: true } });
+  });
+
   it("offered: Go back runs under all three locks with the opening identity, the update's hands minus the install, the guard; every lock released after", () => {
     const w = world(); offered();
     goBackResult = { ok: true, attempt: { id: "x" } };

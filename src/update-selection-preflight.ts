@@ -134,6 +134,20 @@ export const UPDATE_LAUNCH_RECEIPT_ENV = "AGEND_UPDATE_LAUNCH_RECEIPT";
 /** Prism #4896 P2-1: set by the fleet on a web Go back's updater — the set-aside items the person confirmed (a JSON array). */
 export const GO_BACK_SET_ASIDE_ENV = "AGEND_GO_BACK_SET_ASIDE";
 
+/**
+ * M-5314: set by the fleet on the updater of an update nobody is waiting on (Update when idle, a picked time, a Hub request
+ * started by the idle queue, an automatic one): that one waits for an idle fleet. Without it the update is a person's own
+ * start and never waits for working agents.
+ */
+export const UPDATE_WAIT_IDLE_ENV = "AGEND_UPDATE_WAIT_IDLE";
+
+/**
+ * Whose start a launch is. "press": a person's, now (it never waits for agents). "press-when-idle": a person's Update when
+ * idle (their press to the pre-flight, but it waits). "unattended": nobody's (a picked time, the idle queue, an automatic
+ * update); it waits too.
+ */
+export type UpdateLaunchKind = "press" | "press-when-idle" | "unattended";
+
 /** The confirmed items, or "invalid" when the variable is there but isn't a list of names (a Go back then refuses). */
 function setAsideOf(raw: string | undefined): string[] | "invalid" | undefined {
   if (raw === undefined) return undefined;
@@ -143,16 +157,18 @@ function setAsideOf(raw: string | undefined): string[] | "invalid" | undefined {
   } catch { return "invalid"; }
 }
 
-/** Take the launch key, the chat mark and the Go back receipt out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
-export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean; receipt?: number; setAside?: string[] | "invalid" } {
+/** Take the launch key, the chat mark, the Go back receipt and the idle mark out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
+export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean; receipt?: number; setAside?: string[] | "invalid"; waitIdle?: true } {
   const key = env[UPDATE_LAUNCH_KEY_ENV], chat = env[UPDATE_CHAT_LAUNCH_ENV] === "1", raw = env[UPDATE_LAUNCH_RECEIPT_ENV];
   const setAside = setAsideOf(env[GO_BACK_SET_ASIDE_ENV]);
   delete env[UPDATE_LAUNCH_KEY_ENV];
   delete env[UPDATE_CHAT_LAUNCH_ENV];
   delete env[UPDATE_LAUNCH_RECEIPT_ENV];
+  const waitIdle = env[UPDATE_WAIT_IDLE_ENV] === "1";
   delete env[GO_BACK_SET_ASIDE_ENV];
+  delete env[UPDATE_WAIT_IDLE_ENV];
   const receipt = raw !== undefined && /^\d{1,16}$/.test(raw) ? Number(raw) : null;
-  return { key: key || undefined, chat, ...(receipt !== null && Number.isSafeInteger(receipt) ? { receipt } : {}), ...(setAside !== undefined ? { setAside } : {}) };
+  return { key: key || undefined, chat, ...(receipt !== null && Number.isSafeInteger(receipt) ? { receipt } : {}), ...(setAside !== undefined ? { setAside } : {}), ...(waitIdle ? { waitIdle } : {}) };
 }
 
 /**

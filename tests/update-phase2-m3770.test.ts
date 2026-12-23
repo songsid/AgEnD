@@ -26,7 +26,7 @@ function env(s: ReturnType<typeof scratch>): Phase2Env {
   return { host, liveness: lockDeps, lockDeps, self: { pid: process.pid, start: START }, hex8: () => "a1b2c3d4", date: () => new Date("2026-11-27T18:00:00Z"),
     installEnv: { run: () => ({ status: 0 }) }, proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {} };
 }
-const input = (s: ReturnType<typeof scratch>) => ({ home: s.home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix: s.prefix, service: null, cliEntry: join(s.prefix, "dist", "cli.js") });
+const input = (s: ReturnType<typeof scratch>) => ({ home: s.home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix: s.prefix, service: null, cliEntry: join(s.prefix, "dist", "cli.js"), manual: true });
 const lockFiles = (s: ReturnType<typeof scratch>) => [...readdirSync(s.home).filter(n => n.endsWith(".lock")), ...readdirSync(s.prefix).filter(n => n.endsWith(".lock"))];
 
 describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
