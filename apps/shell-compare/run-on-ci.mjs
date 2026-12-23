@@ -2,9 +2,10 @@
 // Nothing real is used: a new AgEnD home, no agent, no account. The web token and the codes are never printed, and every
 // saved text goes through scrub(). Usage (repository root): OUT=<folder> node apps/shell-compare/run-on-ci.mjs
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { shellReady, startShell, stopShell } from "./measure.mjs";
 
 if (process.platform !== "win32" || !process.env.CI) { console.error("This script runs only on the CI machine."); process.exit(2); }
 const out = resolve(process.env.OUT ?? "shell-compare-out"), here = resolve("apps/shell-compare"), cli = resolve("dist/cli.js"), port = 19481;
@@ -61,19 +62,23 @@ try {
   writeFileSync(list, JSON.stringify(shells));
   const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), out, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
   console.log(scrub(`${ran.stdout}${ran.stderr}`));
-  if (ran.status !== 0) process.exitCode = 1;
   // The pictures come last: a shell started for its picture first would have warmed the machine up for itself.
+  if (ran.status !== 0) throw new Error("the measurement failed; no pictures are taken");
   for (const shell of shells) {
-    const report = join(scratch, `${shell.name}.txt`);
-    const child = spawn(shell.exe, [], { env: { ...env, COMPARE_REPORT: report, COMPARE_PROFILE: join(scratch, `${shell.name}-picture`) }, stdio: "ignore" });
-    for (let i = 0; i < 240 && !existsSync(report) && child.exitCode === null; i++) await sleep(250);
-    await sleep(3000);
-    if (!existsSync(report)) throw new Error(`${shell.name} showed no dashboard for its picture`);
-    picture(join(out, `${shell.name}.png`));
-    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
-    await sleep(1500);
+    const run = startShell(shell, join(scratch, `${shell.name}-picture`), env);
+    let failure = null;
+    try {
+      await shellReady(run);
+      await sleep(3000);
+      if (run.ended !== null) throw new Error(`${shell.name} ended before its picture (${run.ended})`);
+      picture(join(out, `${shell.name}.png`));
+      if (run.ended !== null) throw new Error(`${shell.name} ended while its picture was taken (${run.ended})`);
+    } catch (error) { failure = error; }
+    try { await stopShell(run); } catch (error) { failure ??= error; }
+    if (failure) { rmSync(join(out, `${shell.name}.png`), { force: true }); throw failure; }
   }
 } catch (error) { console.error(`FAIL ${scrub(String(error.message))}`); process.exitCode = 1; } finally {
   writeFileSync(join(out, "fleet.log"), scrub(fleetText));
   spawnSync("taskkill.exe", ["/PID", String(fleet.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
 }
+if (process.exitCode) process.exit(process.exitCode);   // whatever is still open must not keep the job waiting

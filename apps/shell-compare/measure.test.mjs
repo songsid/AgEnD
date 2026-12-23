@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, processTree, sampleProblem, shellProcesses, summary } from "./measure.mjs";
+import { median, namesProfile, processTree, sampleProblem, shellProcesses, stopShell, summary } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
 test("the tree holds the shell and everything below it, and nothing else", () => {
@@ -31,4 +31,22 @@ test("an incomplete sample is refused, with its reason", () => {
   assert.match(sampleProblem(10, "9", good), /another process/);
   assert.match(sampleProblem(10, "10", good.slice(0, 1)), /no renderer/);
   assert.match(sampleProblem(10, "10", [good[0], { ...good[1], own: null }]), /no memory/);
+});
+
+test("a profile is recognised in both spellings Windows uses, and only as a whole folder", () => {
+  const short = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\agend-compare-Ab12\\tauri-1\\profile", long = short.replace("RUNNER~1", "runneradmin");
+  for (const command of [`crash.exe --database="${long}\\EBWebView\\Crashpad"`, `x --user-data-dir=${short}`, `x "${long}" --y`, `x ${long.replaceAll("\\", "/")}/a`]) assert.equal(namesProfile(command, short), true, command);
+  for (const command of [`x ${long}-old\\a`, `x ${long.replace("tauri-1", "tauri-11")}`, `x ${long.replace("Ab12", "Ab13")}`, "x C:\\profile", null]) assert.equal(namesProfile(command, short), false, String(command));
+});
+const fakeRun = over => ({ name: "shell", profile: PROFILE, ended: null, started: "5", child: { pid: 10, unref() {} }, ...over });
+test("stopping: the child must have exited, not only have been told to", { timeout: 30_000 }, async () => {
+  const killed = [], run = fakeRun({});
+  await stopShell(run, { processes: () => (run.ended === null ? [mem(10, 1, "shell.exe", "5")] : []), kill: pid => { killed.push(pid); run.ended = 0; } });
+  assert.deepEqual(killed, [10]);
+  await assert.rejects(stopShell(fakeRun({}), { processes: () => [mem(10, 1, "shell.exe", "5")], kill() {} }), /its own process still runs/);
+});
+test("stopping: a process that only has the old id is left alone, an orphan with the profile is ended", { timeout: 30_000 }, async () => {
+  const killed = []; let orphan = true;
+  await stopShell(fakeRun({ ended: 0 }), { processes: () => [mem(10, 1, "other.exe", "9"), ...(orphan ? [mem(12, 11, `w.exe --user-data-dir=${PROFILE}`)] : [])], kill: pid => { killed.push(pid); orphan = false; } });
+  assert.deepEqual(killed, [12]);
 });

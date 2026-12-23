@@ -28,13 +28,24 @@ export function median(values) {
   const sorted = [...values].sort((a, b) => a - b), half = sorted.length >> 1;
   return sorted.length === 0 ? null : sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
 }
-const profileMark = folder => folder.toLowerCase();
+/**
+ * Whether a command line names this profile folder. Only the last three parts of the path are compared (the scratch
+ * folder's random name, the run, "profile"): Windows can write the part before them in two ways, as RUNNER~1 or in full.
+ */
+export function namesProfile(command, profile) {
+  const mark = profile.toLowerCase().split(/[\\/]+/).filter(Boolean).slice(-3).join("\\"), text = (command ?? "").toLowerCase().replaceAll("/", "\\");
+  for (let at = text.indexOf(mark); at !== -1; at = text.indexOf(mark, at + 1)) {
+    const before = text[at - 1], after = text[at + mark.length];
+    if ((before === undefined || before === "\\") && (after === undefined || /[\\"'\s]/.test(after))) return true;
+  }
+  return false;
+}
 /**
  * Every process that belongs to a shell: the ones below its root, and the ones started with its own profile folder.
  * WebView2 groups its processes by that folder, so one that has lost its parent is still found.
  */
 export function shellProcesses(root, profile, rows) {
-  const roots = [root, ...rows.filter(row => (row.command ?? "").toLowerCase().includes(profileMark(profile))).map(row => row.pid)];
+  const roots = [root, ...rows.filter(row => namesProfile(row.command, profile)).map(row => row.pid)];
   const mine = new Set(roots.flatMap(pid => processTree(pid, rows)).map(row => row.pid));
   return rows.filter(row => mine.has(row.pid));
 }
@@ -70,47 +81,73 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
 }
 const mib = bytes => Math.round(bytes / 1024 / 1024 * 10) / 10;
 
-async function once(shell, folder, idleSeconds) {
+/** Starts a shell with a profile and a report file of its own. `ended` is null while it runs. */
+export function startShell(shell, folder, env = process.env) {
   mkdirSync(folder, { recursive: true });
-  const report = join(folder, "ready.txt"), profile = join(folder, "profile");
-  const at = Date.now();
-  const child = spawn(shell.exe, shell.args ?? [], { env: { ...process.env, ...shell.env, COMPARE_REPORT: report, COMPARE_PROFILE: profile }, stdio: "ignore" });
-  let ended = null, started = null; child.once("exit", code => { ended = code ?? -1; }); child.once("error", error => { ended = error.code; });
+  const report = join(folder, "ready.txt"), profile = join(folder, "profile"), at = Date.now();
+  const child = spawn(shell.exe, shell.args ?? [], { env: { ...env, ...shell.env, COMPARE_REPORT: report, COMPARE_PROFILE: profile }, stdio: "ignore" });
+  const run = { name: shell.name, child, report, profile, at, ended: null, started: null };
+  child.once("exit", code => { run.ended = code ?? -1; }); child.once("error", error => { run.ended = error.code ?? "error"; });
+  return run;
+}
+/** Waits for the signed-in dashboard; the answer is what the page reported. */
+export async function shellReady(run, ms = 60_000) {
+  while (!existsSync(run.report)) {
+    if (run.ended !== null) throw new Error(`${run.name} ended before its dashboard was shown (${run.ended})`);
+    if (Date.now() - run.at > ms) throw new Error(`${run.name} showed no dashboard within ${ms / 1000} s`);
+    await sleep(25);
+  }
+  await sleep(50);   // the file is written in one go; let that end
+  const said = /^AGEND-READY ([0-9]+) ([0-9]+x[0-9]+@[0-9.]+)$/.exec(readFileSync(run.report, "utf8").trim()), startMs = Number(said?.[1]) - run.at;
+  if (!Number.isFinite(startMs) || startMs <= 0) throw new Error(`${run.name} reported no usable time`);
+  return { startMs, page: said[2] };
+}
+/**
+ * Ends a shell and proves it: its own process has exited, and none with its profile is left. Only processes that are
+ * surely its own are ended: the child while it runs and is the one that was started, and any that name its profile.
+ * Fails after about 20 s, so that a shell that stays can neither slow the next one down nor hang the job.
+ */
+export async function stopShell(run, deps = { processes, kill }) {
+  let left = [];
+  for (let tries = 0; tries < 10; tries++) {
+    const rows = deps.processes(), root = rows.find(row => row.pid === run.child.pid);
+    if (run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid);
+    left = rows.filter(row => namesProfile(row.command, run.profile));
+    if (run.ended !== null) for (const row of left) deps.kill(row.pid);
+    if (run.ended !== null && left.length === 0) return;
+    await sleep(1000);
+  }
+  run.child.unref();
+  throw new Error(`${run.name} did not end: ${run.ended === null ? "its own process still runs" : `${left.length} of its processes are left`}`);
+}
+function kill(pid) {
+  spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 15_000 });
+}
+
+async function once(shell, folder, idleSeconds) {
+  const run = startShell(shell, folder);
+  let result, failure = null;
   try {
-    while (!existsSync(report)) {
-      if (ended !== null) throw new Error(`${shell.name} ended before its dashboard was shown (${ended})`);
-      if (Date.now() - at > 60_000) throw new Error(`${shell.name} showed no dashboard within 60 s`);
-      await sleep(25);
-    }
-    await sleep(50);   // the file is written in one go; let that end
-    const said = /^AGEND-READY ([0-9]+) ([0-9]+x[0-9]+@[0-9.]+)$/.exec(readFileSync(report, "utf8").trim()), startMs = Number(said?.[1]) - at;
-    if (!Number.isFinite(startMs) || startMs <= 0) throw new Error(`${shell.name} reported no usable time`);
-    started = processes().find(row => row.pid === child.pid)?.started ?? null;
-    if (started === null) throw new Error(`${shell.name}: its own process was not found`);
+    const { startMs, page } = await shellReady(run);
+    run.started = processes().find(row => row.pid === run.child.pid)?.started ?? null;
+    if (run.started === null) throw new Error(`${run.name}: its own process was not found`);
     await sleep(idleSeconds * 1000);
     let sample = [], problem = null;
     for (let tries = 0; tries < 3; tries++) {        // a process that starts between the two queries has no memory reading yet
-      if (ended !== null) throw new Error(`${shell.name} ended while it was idle (${ended})`);
-      sample = shellProcesses(child.pid, profile, processes());
-      problem = sampleProblem(child.pid, started, sample);
+      if (run.ended !== null) throw new Error(`${run.name} ended while it was idle (${run.ended})`);
+      sample = shellProcesses(run.child.pid, run.profile, processes());
+      problem = sampleProblem(run.child.pid, run.started, sample);
       if (problem === null) break;
       await sleep(1000);
     }
-    if (problem !== null) throw new Error(`${shell.name}: ${problem}`);
+    if (problem !== null) throw new Error(`${run.name}: ${problem}`);
     const kind = row => /--type=([\w-]+)/.exec(row.command ?? "")?.[1] ?? "main";
-    return { startMs, page: said[2], processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
+    result = { startMs, page, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
       each: sample.map(row => ({ name: row.name, kind: kind(row), privateMiB: mib(row.own), commitMiB: mib(row.commit) })) };
-  } finally {
-    spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    let left = [];
-    for (let tries = 0; tries < 10; tries++) {
-      await sleep(1000);
-      left = processes().filter(row => (row.command ?? "").toLowerCase().includes(profileMark(profile)));
-      if (left.length === 0) break;
-    }
-    // A shell that is still there would be measured with the next one's start.
-    if (left.length > 0) { process.exitCode = 1; throw new Error(`${shell.name}: ${left.length} of its processes did not end`); }
-  }
+  } catch (error) { failure = error; }
+  try { await stopShell(run); } catch (error) { failure ??= error; }
+  if (failure) throw failure;
+  return result;
 }
 
 async function main() {
@@ -139,5 +176,6 @@ async function main() {
   });
   writeFileSync(join(out, "comparison.json"), JSON.stringify({ node: process.version, runs, idleSeconds: idle, failed, table, raw: results }, null, 2));
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { console.log("The scratch profiles could not be removed."); }
+  if (failed !== null) process.exit(1);   // a shell that would not end must not keep this script waiting
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
