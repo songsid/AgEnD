@@ -40,10 +40,11 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // "… 2.1.353. Staying on 2.1.353." (the version number, never the exit prompt), and its three new y/n questions are `claude remote-control`'s own terminal setup. Windows x64 installs pin it.
   // 2.1.355: M-5153: isolated audit; no detector change. Against 2.1.354 the precheck is LOOK with no literal change; the
   // 2.1.353-based MAJOR was claude remote-control's consent text, identical to 2.1.354's.
+  // 2.1.357: M-5429: marked audited in the 12-23 CLI watch. Windows x64 installs pin it.
   // M-5063 (CLI-audit note, every release from 2.1.353): AgEnD's flag-level settings set promptSuggestionEnabled: false,
   // and the pane leaves the box row's faint text out of captures (TmuxManager.composerFaint). An audit checks that the
   // key still exists (strings) and that the box reads empty after a turn on the mock model.
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354", "2.1.355"]),
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354", "2.1.355", "2.1.357"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -77,7 +78,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 3.11.1: M-4725: audited in the 12-17 CLI watch.
   // 3.12.1: M-4783: audited in the 12-18 CLI watch (precheck flag a false alarm).
   // 3.13.0: M-4824: audited in the 12-19 CLI watch (precheck LOOK, no hints).
-  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2", "3.10.3", "3.11.0", "3.11.1", "3.12.1", "3.13.0"]),
+  // 3.14.0: M-5429: marked audited in the 12-23 CLI watch.
+  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2", "3.10.3", "3.11.0", "3.11.1", "3.12.1", "3.13.0", "3.14.0"]),
   // tests/fixtures/agy-1.3.5-audit, agy-1.3.6-audit; 1.5.3, 1.5.9, 1.5.12 and 1.5.13 on the maintainer's ledger (1.5.12/1.5.13 shipped in M-3477; 1.5.14 in M-3500; 1.5.15 in M-3550: static precheck against 1.5.14 MINOR, one more "esc to cancel" literal).
   // 1.5.17 / 1.5.18: both audited on the maintainer ledger, mirrored in M-3815.
   // 1.5.19: audited on the maintainer ledger (2026-11-28 watch; static precheck against 1.5.18 MINOR, hard=0: one renamed approval-panel label; its
@@ -101,7 +103,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.6.1: M-4824: audited in the 12-19 CLI watch (its MAJOR, hard=1, a false alarm Fable confirmed: a reordered
   // string-table neighbour). Windows x64 installs pin this one's download.
   // 1.6.2: M-5154. "Yes, allow until Exit" is held for a person. Windows x64 installs pin this one's download.
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2"]),
+  // 1.6.3: M-5426: audited in the 12-23 CLI watch; its LOOK (hinted=1) is a false alarm: reordered string-table neighbours.
+  // Windows x64 installs pin this one's download (M-5429).
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2", "1.6.3"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
