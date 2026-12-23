@@ -18,7 +18,7 @@ import { settingsSummary, summaryLine, summaryMessage as message, type SettingsS
 export const SETTINGS_DIFF_RECORDS = 32;
 export const SETTINGS_DIFF_UNITS = 4096;
 const immediate = new Set([
-  "backend", "model", "effort", "thinking", "thinking_level", "display_name", "name", "description", "locale",
+  "backend", "cli_adapter", "model", "effort", "thinking", "thinking_level", "display_name", "name", "description", "locale",
   "notice_delivery", "notify_login", "tips", "tips_enabled", "auto_pause_after", "context_lines", "tool_progress", "reply_completion_guard", "web_echo",
   "echo_to_channel", "status_emojis", "persona", "emoji", "hang_detector", "guardian", "watchdog", "timeout_minutes",
   "enabled", "startup_concurrency", "spawn_concurrency", "spawn_stagger_ms", "warm_cap", "idle_timeout",
@@ -567,6 +567,15 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
       && (old === undefined || old === null || typeof old === "string") && (next === undefined || next === null || typeof next === "string")
       && ((typeof old === "string" ? old.length : 0) > LONG_TEXT_CHARS || (typeof next === "string" ? next.length : 0) > LONG_TEXT_CHARS)) {
       { const was = longTextSummary(old), now = longTextSummary(next); add(summaryLine(`${settingsDisplay(path.join("."))}: ${was.text} → ${now.text}`, settingsDisplay(path.join(".")), ": ", ...was.parts, " → ", ...now.parts)); }
+      return;
+    }
+    // #3731: skipPermissions (the agent runs its tools without asking; unset means yes) is judged by direction, like the web
+    // switches above: asking for permissions again (false) applies directly; skipping them (true, or any value that is
+    // not a boolean) waits for the confirmation.
+    if (path.at(-1) === "skipPermissions" && path.at(-3) === "instances") {
+      if (next === false) return;
+      if (section !== "secret") section = "access";
+      add(changeLine(`${settingsDisplay(path.join("."))}: ${settingsDisplay(old ?? "default")} → ${settingsDisplay(next ?? "default")}`, [settingsDisplay(path.join("."))], old, next, true));
       return;
     }
     // The fleet validator has already checked this display-only instance reference.

@@ -24,6 +24,8 @@ import { AcpLeftoverError } from "./child-record.js";
 import type { RemoteCardAction, RemoteCardOutcome } from "../../remote-card-answer.js";
 import type { RemoteCardOption, RemoteQuestionCard } from "../../backend/types.js";
 import { cliList, cliText, ownToolName } from "./profiles.js";
+import { clampContextPercent, type TokenContextRatio } from "../../context-percent.js";
+import type { LiveSteps } from "../../log-service.js";
 import { maskSecrets } from "../../log-steps.js";
 import { splitAcpModel } from "./model-id.js";
 import type { AdapterEvent } from "../types.js";
@@ -129,6 +131,13 @@ const PROXY_TEXT_MAX = 12_000;
 
 /** The identity of a permission card: the request's own step id (JSON-RPC ids restart with every agent process; the step id does not repeat). */
 export const permissionCardIdentity = (p: { stepId: string }): string => `acp-permission:${p.stepId}`;
+
+/** A token count as grok's own screen writes it: `850`, `14.9K`, `256K`, `1.2M`. */
+export function tokenLabel(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  const fmt = (v: number, unit: string): string => `${(Math.round(v * 10) / 10).toString().replace(/\.0$/, "")}${unit}`;
+  return Math.round(n / 100) < 10_000 ? fmt(n / 1000, "K") : fmt(n / 1_000_000, "M");
+}
 
 /**
  * What a permission card asks, in one line: the request's title and the one argument that says what it would touch, both as its step
@@ -251,6 +260,13 @@ export class AcpRunner extends EventEmitter {
     const general = config.general_topic === true || generalByName(this.opts.name, config);
     const minutes = typeof config.auto_pause_after === "number" && Number.isFinite(config.auto_pause_after) ? config.auto_pause_after : 0;
     return general ? 0 : Math.max(0, minutes) * 60_000;
+  }
+
+  /** The chat timeline, for the Log's live source: this boot's own cursor space. */
+  get liveSteps(): LiveSteps {
+    // The page's `key` parameter is `<digits>-<digits>` (a transcript's device-inode): this boot's id, as two numbers.
+    const [a, b] = [this.bootId.slice(0, 8), this.bootId.slice(9, 13) + this.bootId.slice(14, 18)].map(h => parseInt(h, 16));
+    return { key: `${a}-${b}`, snapshot: (after, o) => this.steps.snapshot(after, o), subscribe: l => this.steps.onChange(l) };
   }
 
 
@@ -1046,6 +1062,28 @@ export class AcpRunner extends EventEmitter {
     }
   }
 
+  /** The latest context reading the agent reported (tokens in use, and the window when it is known). */
+  private contextReading: { used: number; size: number | null } | null = null;
+  private noteUsage(e: { used?: number; size?: number }): void {
+    const prev = this.contextReading;
+    const used = e.used ?? prev?.used;
+    if (used === undefined) return;
+    this.contextReading = { used, size: e.size ?? prev?.size ?? null };
+  }
+
+  /**
+   * What the dashboard's context figure and `/ctx` show for this agent (an ACP agent has no screen to read it from): tokens in use over the
+   * window, as a percentage (and, for grok, as the used / total pair its screen shows). Null until the agent has reported one, and for a CLI
+   * that reports none; the figure never comes from a guess.
+   */
+  contextReport(): { context: number; tokenRatio: TokenContextRatio | null } | null {
+    const r = this.contextReading;
+    if (!this.adapter.capabilities.contextUsage || !r || !r.size || r.size <= 0) return null;
+    const context = clampContextPercent(r.used / r.size * 100);
+    if (context === null) return null;
+    return { context, tokenRatio: this.opts.backend === "grok" ? { usedLabel: tokenLabel(r.used), totalLabel: tokenLabel(r.size), percentage: context } : null };
+  }
+
   private onAdapterEvent(e: AdapterEvent): void {
     this.lastActivityAt = this.now();
     this.cancelHangEpisode();
@@ -1056,7 +1094,7 @@ export class AcpRunner extends EventEmitter {
     }
     if (e.kind === "permission") { this.onPermission(e); return; }
     if (e.kind === "auth_required") { this.lastError = "auth"; this.errorCause = "error_detected"; return; }
-    if (e.kind === "usage") return;   // the context figure is not shown for ACP agents yet
+    if (e.kind === "usage") { this.noteUsage(e); return; }
     if (e.kind === "user" || e.kind === "turn_end") return;
     this.steps.apply(e);
   }
