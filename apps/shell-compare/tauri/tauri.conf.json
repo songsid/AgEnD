@@ -1,0 +1,8 @@
+{
+  "productName": "AgEnD shell comparison (Tauri)",
+  "version": "0.0.1",
+  "identifier": "test.agend.shell.tauri",
+  "build": { "frontendDist": "ui" },
+  "app": { "windows": [], "security": { "csp": "default-src 'none'" } },
+  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"], "windows": { "webviewInstallMode": { "type": "skip" } } }
+}

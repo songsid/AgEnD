@@ -1,0 +1,71 @@
+// S-449: starts a scratch AgEnD on the GitHub Windows machine, takes one picture of each shell, and measures them.
+// Nothing real is used: a new AgEnD home, no agent, no account. The web token and the codes are never printed, and every
+// saved text goes through scrub(). Usage (repository root): OUT=<folder> node apps/shell-compare/run-on-ci.mjs
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+if (process.platform !== "win32" || !process.env.CI) { console.error("This script runs only on the CI machine."); process.exit(2); }
+const out = resolve(process.env.OUT ?? "shell-compare-out"), here = resolve("apps/shell-compare"), cli = resolve("dist/cli.js"), port = 19481;
+mkdirSync(out, { recursive: true });
+const scratch = mkdtempSync(join(tmpdir(), "agend-compare-fleet-")), home = join(scratch, "home");
+mkdirSync(home);
+writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`);
+
+// An allowlist: nothing else of the runner's environment reaches AgEnD or a shell.
+const keep = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+  "PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "USERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"];
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.includes(key.toUpperCase()))), AGEND_HOME: home, COMPARE_PORT: String(port) };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const token = () => { try { return readFileSync(join(home, "web.token"), "utf8").trim(); } catch { return ""; } };
+const scrub = text => { const secret = token(); return (secret.length >= 8 ? text.replaceAll(secret, "[removed]") : text).replace(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/g, "[code]"); };
+
+/** The one file in `folder` that ends with `end`; anything else than exactly one is an error. */
+function only(folder, end) {
+  const found = readdirSync(folder).filter(name => name.endsWith(end));
+  if (found.length !== 1) throw new Error(`expected one ${end} in ${folder}, found ${found.length}`);
+  return join(folder, found[0]);
+}
+const shells = [
+  { name: "electron-bare", exe: join(here, "electron-bare", "dist", "win-unpacked", "AgEnD shell comparison (Electron).exe"), installer: only(join(here, "electron-bare", "dist"), ".exe") },
+  { name: "tauri", exe: join(here, "tauri", "target", "release", "agend-shell-tauri.exe"), installer: only(join(here, "tauri", "target", "release", "bundle", "nsis"), ".exe") },
+];
+for (const shell of shells) if (!existsSync(shell.exe)) throw new Error(`${shell.name} was not built`);
+
+function picture(file) {
+  const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+$i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${file.replaceAll("'", "''")}')`;
+  const ran = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { env, timeout: 60_000, windowsHide: true, stdio: "ignore" });
+  console.log(`picture ${file.split("\\").at(-1)}: ${ran.status === 0 ? "saved" : "failed"}`);
+}
+
+let fleetText = "";
+const fleet = spawn(process.execPath, [cli, "fleet", "start"], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+for (const stream of [fleet.stdout, fleet.stderr]) stream.on("data", part => { fleetText += part; });
+try {
+  for (let i = 0; ; i++) {
+    const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000) }).then(answer => answer.json()).catch(() => null);
+    if (health?.startupComplete === true) break;
+    if (i > 240 || fleet.exitCode !== null) throw new Error("AgEnD did not start");
+    await sleep(250);
+  }
+  for (const shell of shells) {
+    const report = join(scratch, `${shell.name}.txt`);
+    const child = spawn(shell.exe, [], { env: { ...env, COMPARE_REPORT: report, COMPARE_PROFILE: join(scratch, `${shell.name}-picture`) }, stdio: "ignore" });
+    for (let i = 0; i < 240 && !existsSync(report) && child.exitCode === null; i++) await sleep(250);
+    await sleep(3000);
+    picture(join(out, `${shell.name}.png`));
+    console.log(`${shell.name}: ${existsSync(report) ? "the dashboard was shown" : "NO dashboard"}`);
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
+    await sleep(1500);
+  }
+  const list = join(scratch, "shells.json");
+  writeFileSync(list, JSON.stringify(shells));
+  const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), out, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
+  console.log(scrub(`${ran.stdout}${ran.stderr}`));
+  if (ran.status !== 0) process.exitCode = 1;
+} catch (error) { console.error(`FAIL ${scrub(String(error.message))}`); process.exitCode = 1; } finally {
+  writeFileSync(join(out, "fleet.log"), scrub(fleetText));
+  spawnSync("taskkill.exe", ["/PID", String(fleet.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
+}

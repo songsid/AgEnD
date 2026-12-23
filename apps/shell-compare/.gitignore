@@ -1,0 +1,5 @@
+target/
+gen/
+node_modules/
+dist/
+electron-bare/ready.js
