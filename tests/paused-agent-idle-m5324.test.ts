@@ -92,6 +92,22 @@ describe("an agent that paused itself while the fleet runs (M-5324)", () => {
     expect(r.idle()).toEqual(IDLE);
   });
 
+  // Fable on #5806: a schedule wakes the daemon directly, so the fleet's own wake signals don't show this wait.
+  it("is busy while its wake waits for a credential change to end", async () => {
+    const r = rig(); await r.paused();
+    let release!: () => void;
+    r.daemon.claudeCredentialWakeHold = new Promise<void>(done => { release = () => { r.daemon.claudeCredentialWakeHold = null; done(); }; });
+    expect(r.idle()).toEqual(IDLE);                                    // a credential change alone wakes nobody
+    let finish!: (ready: boolean) => void;
+    vi.spyOn(r.daemon, "trySpawn").mockImplementation(() => new Promise<boolean>(done => { finish = done; }));
+    const waking = r.daemon.wake(1_000, "schedule"); waking.catch(() => {});
+    expect(r.idle()).toEqual(BUSY);
+    release(); await vi.waitFor(() => expect(r.daemon.trySpawn).toHaveBeenCalled());
+    expect(r.idle()).toEqual(BUSY);                                    // no gap between the wait and the wake itself
+    finish(false); await expect(waking).rejects.toThrow("Wake failed");
+    expect(r.idle()).toEqual(IDLE);
+  });
+
   it("is busy as soon as a wake is admitted, before the daemon starts it", async () => {
     const r = rig(); await r.paused();
     const flight = vi.spyOn(r.fm.lifecycle, "wakeInFlight").mockImplementation((name: unknown) => name === "sleepy");
