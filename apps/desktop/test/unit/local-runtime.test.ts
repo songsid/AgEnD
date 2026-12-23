@@ -4,7 +4,7 @@ import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
 import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage } from "../../src/agent-browser-link.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserSnapshotFrom, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, DETECTION_FILE, agentBrowserSnapshotFrom, agentNamesFrom, claudeCodeDeniesTools, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -513,6 +513,9 @@ const WIN_HOME = "C:\\Users\\ann\\.agend";
 const served = (more = ""): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work'${more} }`;
 /** Every place is where it says it is, unless a test says otherwise. */
 const asWritten = (path: string): string => path;
+/** AgEnD's kept detection, as far as the panel reads it: what it says about Claude Code and the flag the denied tools need. */
+const detected = (denyTools?: unknown): string => JSON.stringify({ home: "C:\\Users\\ann", probedAt: 1, clis: [{ id: "codex", supports: { execution: true } }, { id: "claude-code", supports: { execution: true, mcp: true, ...(denyTools === undefined ? {} : { denyTools }) } }] });
+const DETECTED_YES = detected(true);
 /**
  * This file's stand-in keeps its files under "/" paths, so a runtime made with it reads nothing on Windows (S-500).
  * The new checks that go through such a runtime are for the other systems until that is corrected; what they check
@@ -536,7 +539,7 @@ test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgE
     `  ../x: ${served()}`,
     "",
   ].join("\n");
-  const snapshot = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten);
+  const snapshot = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, DETECTED_YES);
   assert.deepEqual({ ...snapshot.facts }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", Twin: "same-name", twin: "same-name", empty: "manual" });
   // One read: the names, the facts and the count are of the same text, and every listed agent has a fact.
   assert.deepEqual(snapshot.agents, agentNamesFrom(yaml));
@@ -572,7 +575,7 @@ test("S-467: the app says 'automatic' only where AgEnD would give the browser: a
     if (path.toLowerCase().startsWith("e:\\")) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
     return path;
   };
-  const facts = { ...agentBrowserSnapshotFrom(yaml, WIN_HOME, real).facts };
+  const facts = { ...agentBrowserSnapshotFrom(yaml, WIN_HOME, real, DETECTED_YES).facts };
   // A folder that cannot be looked at gets no browser either, but for what is true of it: "cannot be confirmed", not "overlaps".
   assert.deepEqual(facts, { parent: "work-folder", drive: "work-folder", itself: "work-folder", child: "work-folder", "other-case": "work-folder", alias: "work-folder", hidden: "unknown",
     beside: "automatic", near: "automatic", nowhere: "work-folder" });
@@ -583,9 +586,36 @@ test("S-467: the app says 'automatic' only where AgEnD would give the browser: a
   }
 });
 
+test("S-467: the panel offers On only when AgEnD's kept detection says that Claude Code knows the flag; otherwise it says what to do, and never offers On by mistake", () => {
+  const yaml = ["instances:", `  scout: ${served()}`, "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only, working_directory: 'C:\\Users\\ann\\work' }", "  linux: { backend: claude-code }", ""].join("\n");
+  const scout = (detection: string | null): string => agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts.scout!;
+  assert.equal(scout(DETECTED_YES), "automatic");
+  // The detection says no: Claude Code must be updated first.
+  assert.equal(scout(detected(false)), "cli-too-old");
+  // It says nothing: kept from before this was looked at, missing, or not to be understood. Never a yes.
+  const silent = [null, "", "{", "[]", "null", "5", JSON.stringify({ clis: 5 }), JSON.stringify({ clis: [] }), JSON.stringify({ clis: [{ id: "codex", supports: { denyTools: true } }] }),
+    detected(), detected("true"), detected(1), detected(null), JSON.stringify({ clis: [{ id: "claude-code" }] }), JSON.stringify({ clis: [{ id: "claude-code", supports: "yes" }] }), JSON.stringify({ clis: [null, { id: "claude-code", supports: null }] })];
+  for (const detection of silent) assert.equal(scout(detection), "detect-again", String(detection));
+  assert.deepEqual([claudeCodeDeniesTools(DETECTED_YES), claudeCodeDeniesTools(detected(false)), claudeCodeDeniesTools(detected()), claudeCodeDeniesTools(null)], [true, false, null, null]);
+  // Only an agent that would otherwise get a browser is told so: the others keep their own reason, and a hand-connected one is as before.
+  for (const detection of [DETECTED_YES, detected(false), null]) {
+    const facts = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts;
+    assert.deepEqual([facts.reader, facts.linux], ["read-only", "manual"]);
+  }
+  // Through the runtime: the file is read from AgEnD's home, beside fleet.yaml; with no such file the answer is "detect again".
+  if (STAND_IN_FILES_READABLE) {
+    const files = (detection?: string): Record<string, string> => ({ "fleet.yaml": `health_port: 29411\n${yaml}`, ...(detection === undefined ? {} : { [DETECTION_FILE]: detection }) });
+    assert.equal(runtimeWith(harness({ files: files(DETECTED_YES) })).agentBrowserSnapshot().facts.scout, "automatic");
+    assert.equal(runtimeWith(harness({ files: files(detected(false)) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
+    assert.equal(runtimeWith(harness({ files: files() })).agentBrowserSnapshot().facts.scout, "detect-again");
+    assert.equal(runtimeWith(harness({ files: files("not json") })).agentBrowserSnapshot().facts.scout, "detect-again");
+  }
+  assert.equal(DETECTION_FILE, "windows-cli-inventory.json");
+});
+
 test("S-467: names that differ only in capital letters get no browser whatever the agents' kind: a hand-connected one beside a Windows one too", () => {
   const yaml = ["instances:", "  Scout: { backend: claude-code }", `  scout: ${served()}`, "  mapper: { backend: claude-code }", "  Mapper: { backend: codex }", `  alone: ${served()}`, "  plain: {}", ""].join("\n");
-  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).facts }, { Scout: "same-name", scout: "same-name", mapper: "same-name", Mapper: "same-name", alone: "automatic", plain: "manual" });
+  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, DETECTED_YES).facts }, { Scout: "same-name", scout: "same-name", mapper: "same-name", Mapper: "same-name", alone: "automatic", plain: "manual" });
   // An agent that is not listed (its name cannot be a folder's) still counts as a name another one can collide with.
   assert.equal(agentBrowserSnapshotFrom(`instances:\n  "sc out": {}\n  scout: ${served()}\n  SCOUT: {}\n`, WIN_HOME, asWritten).facts.scout, "same-name");
 });

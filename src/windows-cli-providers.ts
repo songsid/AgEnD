@@ -37,7 +37,7 @@ export interface NativeProviderDescriptor {
   /** Executable basenames only. IDE launchers such as kiro.cmd are deliberately excluded. */
   binaryNames: readonly string[];
   supports: { execution: boolean; resume: boolean; model: boolean; mcp?: boolean;
-    /** S-467, Claude Code only, from its help text at detection: it knows `--disallowedTools`. `false`: no agent browser for it. Absent: not looked at (a detection kept from before). */ denyTools?: boolean };
+    /** S-467, Claude Code only, from its help text at detection: it knows `--disallowedTools`. Only `true` gives an agent browser. `false`: it does not know the flag. Absent: not looked at (a detection kept from before), so no browser until it is detected again. */ denyTools?: boolean };
   readOnlySupport: boolean;
   permission: "os-sandbox" | "read-tools" | "native-policy";
   permissionNote: string;

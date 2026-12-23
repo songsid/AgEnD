@@ -201,8 +201,13 @@ and from the person's own browser, and it is **off until a person turns it on**.
     MCP offers nine more whatever its config says, one of which runs code with all the person's rights. Those nine
     are passed to Claude Code as denied by name (`--disallowedTools`), which takes them out of what the model is
     shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
-    Windows run fails when the two lists together are not exactly what the pinned server offers. A Claude Code
-    whose help does not name that flag gets no browser; its messages run as always. With a browser on, only AgEnD's own MCP
+    Windows run fails when the two lists together are not exactly what the pinned server offers (run 51392327861:
+    they are). AgEnD attaches a browser only when its last detection of this computer's CLIs said that Claude
+    Code's help names that flag. A detection that said no, and one kept from before this was looked at, give no
+    browser; the message runs as always. The panel reads that kept detection from AgEnD's home
+    (`windows-cli-inventory.json`) and shows such an agent without On, with what to do: press Detect again
+    (Settings → Runtime, the This PC card), or update Claude Code first. A file that is missing or cannot be
+    understood counts as "not checked yet", never as a yes. With a browser on, only AgEnD's own MCP
     file counts for that message. **That a real Claude Code refuses a tool outside the list has not been shown in
     any run:** the Windows check uses a stand-in. **A build in which an agent drives a browser goes in front of
     nobody before a real, signed-in Claude Code has refused such a tool and the security review has given its

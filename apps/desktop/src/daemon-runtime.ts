@@ -148,10 +148,13 @@ export interface AgentBrowserSnapshot {
  *     by the same rule (src/agent-browser-link.ts, of which the app keeps a copy).
  *     "same-name": another agent's name differs from this one's only in capital letters, and on Windows the two are
  *     one folder. "work-folder": the agent's work folder touches the folder the browsers' files are kept in, so the
- *     agent could write its own "on" file. "unknown": it could not be told, and then the answer is no
+ *     agent could write its own "on" file. "unknown": it could not be told, and then the answer is no.
+ *     "detect-again": AgEnD's kept detection does not say that this computer's Claude Code knows the flag the
+ *     browser's denied tools need (it was made before that was looked at, or cannot be read); AgEnD attaches no
+ *     browser until the person presses Detect again. "cli-too-old": the detection says it does not know the flag
  */
 export type AgentBrowserFact = "manual" | "automatic" | BlockedBrowserFact;
-export type BlockedBrowserFact = "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name" | "work-folder" | "unknown";
+export type BlockedBrowserFact = "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name" | "work-folder" | "unknown" | "detect-again" | "cli-too-old";
 export const blocksBrowser = (fact: AgentBrowserFact): fact is BlockedBrowserFact => fact !== "manual" && fact !== "automatic";
 /** The fact of one agent. An agent nothing is known of gets no browser: "unknown", never "manual". */
 export const browserFactOf = (facts: Readonly<Record<string, AgentBrowserFact>>, agent: string): AgentBrowserFact => Object.hasOwn(facts, agent) ? facts[agent]! : "unknown";

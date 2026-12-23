@@ -299,29 +299,45 @@ describe("one Windows task at a time", () => {
     child.send({ type: "finished", code: 1, cancelled: true }); child.close();
     expect(service.get(input.requestId)?.status).toBe("cancelled");
   });
-  it("S-467: a Claude Code whose help did not name --disallowedTools gets no browser for the message, and the message still goes", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "agend-s467-bridge-")), cli = join(dir, "cli.js");
+  it("S-467: a browser is attached only when the last detection said that Claude Code's help names --disallowedTools; otherwise the message still goes, and nothing is probed on send", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-s467-bridge-")), cli = join(dir, "cli.js"), kept = join(dir, "windows-cli-inventory.json");
     writeFileSync(cli, "");
     const browser = { endpoint: `ws://127.0.0.1:41234/${"ab".repeat(16)}`, authorization: `Bearer ${"A".repeat(43)}`, cli };
-    const task = { ...input, cli: "claude-code" as const, sandbox: "workspace-write" as const };
-    /** The kept detection, with what it says about that flag: yes, no, or nothing (a detection from before it was looked at). */
-    const detectedWith = (denyTools: boolean | undefined): string => {
-      const kept = JSON.parse(readFileSync(DETECTED, "utf8")) as { clis: Array<{ id: string; supports: Record<string, unknown> }> };
-      for (const row of kept.clis) if (row.id === "claude-code" && denyTools !== undefined) row.supports = { ...row.supports, denyTools };
-      const file = join(dir, `detected-${String(denyTools)}.json`);
-      writeFileSync(file, JSON.stringify(kept));
-      return file;
-    };
-    for (const [denyTools, attached] of [[true, true], [undefined, true], [false, false]] as const) {
+    const task = (n: number) => ({ ...input, requestId: `12345678-1234-4321-abcd-12345678901${n}`, cli: "claude-code" as const, sandbox: "workspace-write" as const });
+    const rows = JSON.parse(readFileSync(DETECTED, "utf8")) as { home: string; clis: Array<{ id: string; supports: Record<string, unknown> }> };
+    /** What a fresh detection answers, with what it found in Claude Code's help. */
+    const detection = (denyTools: boolean) => ({ home: rows.home, clis: rows.clis.map(row => row.id === "claude-code" ? { ...row, supports: { ...row.supports, denyTools } } : row) });
+    /** One message with the browser on: what reached the worker's pipe. */
+    const send = async (service: WindowsCliBridge, n: number): Promise<{ op: string; browser?: unknown }> => {
       vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
-      const service = new WindowsCliBridge(launcher, detectedWith(denyTools));
-      service.start(task, () => true, { browser });
+      service.start(task(n), () => true, { browser });
       await launched();
+      expect(spawn, "one worker for the message, and no detection beside it").toHaveBeenCalledOnce();
       const sent = JSON.parse(child.stdin.read().toString()) as { op: string; browser?: unknown };
-      expect(sent.op, String(denyTools)).toBe("run");
-      expect(sent.browser, String(denyTools)).toEqual(attached ? browser : undefined);
       child.send({ type: "finished", code: 1 }); child.close();
-    }
+      await vi.waitFor(() => expect(service.get(task(n).requestId)?.finishedAt).toBeTruthy());
+      return sent;
+    };
+    const detectAgain = async (service: WindowsCliBridge, denyTools: boolean): Promise<void> => {
+      vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+      const forced = service.probe({ force: true });
+      await Promise.resolve();
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+      child.send({ type: "probe", ...detection(denyTools) }); child.close();
+      await forced;
+    };
+    // A detection kept from before this was looked at: the row says nothing about the flag.
+    writeFileSync(kept, readFileSync(DETECTED, "utf8"));
+    const service = new WindowsCliBridge(launcher, kept);
+    expect(await send(service, 1)).toEqual({ op: "run", task: task(1) });
+    // The person presses Detect again, and this Claude Code's help names the flag: from the next message the browser is attached.
+    await detectAgain(service, true);
+    expect(await send(service, 2)).toEqual({ op: "run", task: task(2), browser });
+    // After an AgEnD restart the kept detection still says so.
+    expect(await send(new WindowsCliBridge(launcher, kept), 3)).toEqual({ op: "run", task: task(3), browser });
+    // Detected again with a Claude Code that does not know the flag: no browser, and the message still goes.
+    await detectAgain(service, false);
+    expect(await send(service, 4)).toEqual({ op: "run", task: task(4) });
   });
   it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
     // What the worker now answers when the cancel arrives during its look at the agent browser's door.

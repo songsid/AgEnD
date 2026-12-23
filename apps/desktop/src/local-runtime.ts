@@ -192,16 +192,21 @@ export function agentNamesFrom(fleetYaml: string | null): string[] {
  *     these files are kept in. The last steps are AgEnD's own rule (`agentBrowserRefusal`, the app's copy of
  *     src/agent-browser-link.ts), asked with what AgEnD asks it with: the app says "automatic" only where AgEnD
  *     would give the browser
+ *   - and only when AgEnD's kept detection says that this computer's Claude Code knows `--disallowedTools`, the flag
+ *     the browser's denied tools need. AgEnD attaches a browser on exactly that condition (src/windows-cli.ts), so
+ *     an agent that would get none is shown without On, with what to do: "detect-again" when the detection says
+ *     nothing (kept from before, missing, or not readable), "cli-too-old" when it says no
  * `home`: AgEnD's home, where the browsers' files are kept. `real`: where a path really is (replaced in tests).
+ * `detection`: the text of AgEnD's kept detection (`claudeCodeDeniesTools`), or null when there is none to read.
  */
-export function agentBrowserSnapshotFrom(fleetYaml: string | null, home: string, real?: (path: string) => string): AgentBrowserSnapshot {
+export function agentBrowserSnapshotFrom(fleetYaml: string | null, home: string, real?: (path: string) => string, detection: string | null = null): AgentBrowserSnapshot {
   const snapshot: AgentBrowserSnapshot = { agents: [], facts: Object.create(null) as Record<string, AgentBrowserFact>, labels: Object.create(null) as Record<string, string>, unlisted: 0 };
   if (fleetYaml === null) return snapshot;
   let doc: unknown;
   try { doc = parseYaml(fleetYaml); } catch { return snapshot; }
   const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
   if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return snapshot;
-  const names = Object.keys(instances as Record<string, unknown>);
+  const names = Object.keys(instances as Record<string, unknown>), denies = claudeCodeDeniesTools(detection);
   for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
     if (!isAgentName(name)) { snapshot.unlisted += 1; continue; }
     const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
@@ -214,14 +219,38 @@ export function agentBrowserSnapshotFrom(fleetYaml: string | null, home: string,
       : row.native_adapter === "pane" ? "persistent"
       : row.backend !== "claude-code" ? "other-cli"
       : row.native_sandbox !== "workspace-write" ? "read-only"
-      : windowsAgentFact(agentBrowserRefusal({ home, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd: row.working_directory }, others: names }, real));
+      : windowsAgentFact(agentBrowserRefusal({ home, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd: row.working_directory }, others: names }, real), denies);
   }
   return snapshot;
 }
 
-/** AgEnD's own answer for a Windows agent of the right kind, in the panel's words. Anything unexpected is "unknown": no browser. */
-function windowsAgentFact(refusal: AgentBrowserRefusal | null): AgentBrowserFact {
-  return refusal === null ? "automatic" : refusal === "work-folder" || refusal === "same-name" ? refusal : "unknown";
+/** The name of AgEnD's kept detection of this computer's CLIs, in its home (WINDOWS_CLI_INVENTORY_FILE, src/windows-cli.ts). */
+export const DETECTION_FILE = "windows-cli-inventory.json";
+
+/**
+ * What AgEnD's kept detection says about Claude Code and `--disallowedTools`: true, false, or null for "it does not
+ * say". Null is every case in which the answer is not plainly there: no file, text that is not the detection's
+ * shape, no row for Claude Code, a row without the value (a detection made before this was looked at). Only a plain
+ * `true` lets the panel offer On; the app never reads a yes into something it could not read.
+ */
+export function claudeCodeDeniesTools(detection: string | null): boolean | null {
+  if (detection === null) return null;
+  let value: unknown;
+  try { value = JSON.parse(detection); } catch { return null; }
+  const clis = typeof value === "object" && value !== null ? (value as { clis?: unknown }).clis : undefined;
+  if (!Array.isArray(clis)) return null;
+  const row = clis.find(entry => typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === "claude-code") as { supports?: unknown } | undefined;
+  const supports = typeof row?.supports === "object" && row.supports !== null ? row.supports as { denyTools?: unknown } : undefined;
+  return supports?.denyTools === true ? true : supports?.denyTools === false ? false : null;
+}
+
+/**
+ * AgEnD's own answer for a Windows agent of the right kind, in the panel's words. Anything unexpected is "unknown":
+ * no browser. An agent the rule would give a browser gets one only when the kept detection says yes (`denies`).
+ */
+function windowsAgentFact(refusal: AgentBrowserRefusal | null, denies: boolean | null): AgentBrowserFact {
+  if (refusal !== null) return refusal === "work-folder" || refusal === "same-name" ? refusal : "unknown";
+  return denies === true ? "automatic" : denies === false ? "cli-too-old" : "detect-again";
 }
 
 function parseJson(text: string): unknown {
@@ -365,7 +394,8 @@ export class LocalRuntime implements DaemonRuntime {
   agentBrowserSnapshot(): AgentBrowserSnapshot {
     const yaml = this.#broken !== null ? null : this.#read("fleet.yaml");
     // Where a folder really is, is asked as AgEnD asks it (the rule's own default), so that both give one answer.
-    return agentBrowserSnapshotFrom(yaml === UNREADABLE ? null : yaml, this.#config.agendHome);
+    const detection = this.#broken !== null ? null : this.#read(DETECTION_FILE);
+    return agentBrowserSnapshotFrom(yaml === UNREADABLE ? null : yaml, this.#config.agendHome, undefined, detection === UNREADABLE ? null : detection);
   }
 
   /**

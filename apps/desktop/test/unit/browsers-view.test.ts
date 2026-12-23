@@ -161,12 +161,15 @@ test("the panel offers On by the same rule the main process decides it by; Off s
 });
 
 test("S-467: a Windows agent that gets no browser is shown with the reason and without On; one that AgEnD serves by itself is told so", () => {
-  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", twin: "same-name", linux: "manual", home: "work-folder" } as const;
-  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("twin"), off("linux"), off("unlisted"), off("home")];
+  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", twin: "same-name", linux: "manual", home: "work-folder", unchecked: "detect-again", old: "cli-too-old" } as const;
+  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("twin"), off("linux"), off("unlisted"), off("home"), off("unchecked"), off("old")];
   for (const strings of [en, stringsFor("zh-TW")]) {
     const words = strings.browsers, rows = Object.fromEntries(browsersView("running", shown, strings, true, true, facts).rows.map(row => [row.agent, row]));
     // An agent the facts do not name ("unlisted") gets no browser: nothing known is never a yes.
-    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, null, "on", null, null]);
+    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, null, "on", null, null, null, null]);
+    // An agent AgEnD would attach no browser for, because of what its kept detection says, is not promised one: no On, and what to do.
+    assert.deepEqual([rows.unchecked!.detail, rows.old!.detail], [words.blocked["detect-again"], words.blocked["cli-too-old"]]);
+    assert.ok(rows.unchecked!.howTo !== words.automatic && rows.old!.howTo !== words.automatic);
     assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail, rows.twin!.detail, rows.home!.detail, rows.unlisted!.detail],
       [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"], words.blocked["same-name"], words.blocked["work-folder"], words.blocked.unknown]);
     assert.deepEqual([rows.scout!.detail, rows.linux!.detail], ["", ""]);
@@ -177,10 +180,14 @@ test("S-467: a Windows agent that gets no browser is shown with the reason and w
     for (const reason of Object.values(words.blocked)) assert.ok(reason.length > 20 && !reason.includes("；"));
   }
   assert.match(en.browsers.blocked["read-only"], /read-only.*workspace-write.*agent's settings/);
+  // The button is named as the dashboard names it (src/ui/panel-runtimes.js: "press Detect again on the This PC card").
+  assert.match(en.browsers.blocked["detect-again"], /Settings → Runtime.*Detect again.*This PC card/);
+  assert.match(en.browsers.blocked["cli-too-old"], /Update Claude Code.*Detect again/);
+  for (const text of [stringsFor("zh-TW").browsers.blocked["detect-again"], stringsFor("zh-TW").browsers.blocked["cli-too-old"]]) assert.ok(text.includes("「重新偵測」") && text.includes("「本機」") && text.includes("設定 → Runtime"));
   assert.match(en.browsers.automatic, /next message.*Nothing needs to be set up/);
   // A browser that is still on for an agent that may no longer have one can be turned off, and is turned off by the watch.
   assert.equal(browsersView("running", [on("reader")], en, true, true, facts).rows[0]!.action, "off");
-  assert.deepEqual(agentsWithBrowser(["scout", "reader", "pane", "codex", "far", "linux", "unlisted", "home"], facts), ["scout", "linux"]);
+  assert.deepEqual(agentsWithBrowser(["scout", "reader", "pane", "codex", "far", "linux", "unlisted", "home", "unchecked", "old"], facts), ["scout", "linux"]);
   assert.deepEqual(browsersToTurnOff("running", agentsWithBrowser(["scout", "reader"], facts), [on("scout"), on("reader")], 0), ["reader"]);
   // A name that is a word of every object is not taken for a fact: nothing is known of it, so it gets no browser.
   assert.equal(browsersView("running", [off("constructor")], en, true, true, facts).rows[0]!.action, null);
