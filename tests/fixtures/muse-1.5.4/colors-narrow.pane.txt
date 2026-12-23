@@ -1,0 +1,17 @@
+
+  Muse Code 1.5.4
+
+────────────────────────────────────────────────────────────────────────
+  Enter   send a message
+  Esc     stop the model while it works
+  /       open commands
+  Ctrl+O  show tool output in full
+
+  Colors for your terminal's background
+  ⟩ Match my terminal
+    Dark
+    Light
+
+  ↑↓ choose · Enter save · Esc skip
+────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides
