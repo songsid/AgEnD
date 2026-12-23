@@ -189,6 +189,6 @@ for (const name of ["spawnSync", "execFileSync", "execSync"]) {
   };
 }
 syncBuiltinESMExports();
-`.replaceAll("\\\\", "\\"));
+`);
   return { module, read: () => [...new Set(readFileSync(list, "utf8").split("\n").filter(Boolean))] };
 }
