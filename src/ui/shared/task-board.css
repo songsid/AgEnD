@@ -863,21 +863,22 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .cmd-ask-card.is-question { border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
 .cmd-ask-card.is-confirm { border-color: color-mix(in srgb, var(--warn) 42%, var(--border)); }
 .cmd-ask-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); min-width: 0; }
-.cmd-ask-badge { display: inline-flex; align-items: center; padding: 2px var(--s-2); border-radius: var(--r-sm); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
-.cmd-ask-badge.is-q { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
-.cmd-ask-badge.is-c { background: var(--warn-bg); color: var(--warn); }
+.cmd-ask-badge { display: inline-flex; align-items: center; padding: 2px var(--s-3); border: 1px solid transparent; border-radius: var(--r-sm); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+.cmd-ask-badge.is-q { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); border-color: color-mix(in srgb, var(--danger) 28%, transparent); color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+.cmd-ask-badge.is-c { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 28%, transparent); color: var(--warn); }
 .cmd-ask-from { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14em; }
-.cmd-ask-peek { margin-left: auto; }
+.cmd-ask-peek { margin-left: auto; border-radius: var(--r-sm); }
 .cmd-ask-head { margin: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); min-width: 0; }
-.cmd-ask-title { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.cmd-ask-title { display: block; width: 100%; padding: 0 var(--s-3); border: 0; border-inline: 1px solid transparent; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .cmd-ask-title:hover { color: var(--accent); }
 .cmd-ask-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 .cmd-ask-quote { margin: 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
-.cmd-ask-gap { align-self: flex-start; }
+.cmd-ask-gap { align-self: flex-start; padding: 2px var(--s-3); border: 1px solid transparent; border-radius: var(--r-sm); }
 .cmd-ask-reply { display: flex; align-items: center; gap: var(--s-2); margin-top: auto; padding-top: var(--s-1); min-width: 0; }
 .cmd-ask-reply input { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .cmd-ask-reply input:focus { border-color: var(--focus); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
 .cmd-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: auto; padding-top: var(--s-1); }
+.cmd-ask-reply .btn, .cmd-ask-actions .btn { border-radius: var(--r-sm); }
 .cmd-btn-ok:not(:disabled) { background: var(--ok-bg); color: color-mix(in srgb, var(--ok) 85%, var(--text)); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); font-weight: var(--fw-semibold); }
 .cmd-btn-ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 16%, var(--bg)); }
 

@@ -524,4 +524,14 @@ describe("Fleet › Tasks Command view", () => {
     expect(src).not.toMatch(/size=\$\{13\}/);
     expect(src).not.toMatch(/艦隊|(?<!反向)代理/);
   });
+
+  it("Zone 1 ask cards align outer box rail (--r-sm) and inner text rail (--s-3 + 1px) across badge, title, quote, input, and actions", () => {
+    const css = readFileSync(fileURLToPath(new URL("../src/ui/shared/task-board.css", import.meta.url)), "utf8");
+    expect(css).toMatch(/\.cmd-ask-badge\s*\{[^}]*padding:\s*2px var\(--s-3\);[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-title\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border-inline:\s*1px solid transparent;/);
+    expect(css).toMatch(/\.cmd-ask-quote\s*\{[^}]*padding:\s*var\(--s-2\) var\(--s-3\);[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-gap\s*\{[^}]*padding:\s*2px var\(--s-3\);[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-reply input\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border:\s*1px solid var\(--border-strong\);[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-reply \.btn,\s*\.cmd-ask-actions \.btn\s*\{[^}]*border-radius:\s*var\(--r-sm\);/);
+  });
 });
