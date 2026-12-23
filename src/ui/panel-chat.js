@@ -272,6 +272,7 @@ import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { keepChats, startChatCopy } from "./chat-copy-keep.js";
 import { chatTime } from "/assets/chat-time.js";
+import { timeChatOpen } from "./chat-open-time.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
 import { installMessageActions } from "/assets/chat-msg-actions.js";
@@ -1391,7 +1392,12 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     // Up to date, at the reader's place (the bottom unless they had scrolled up); a kept one's cards say what they can do.
     thread.render(rowsOf(name), { restore: store.state.scrollMemo[name] ?? null });
     if (kept) thread.refreshCards();
+    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name, () => store.keptAt?.(name) != null); // M-5444: a kept one is there at once
     const unfollow = follow(name, thread);
+    // After `follow`, which draws what a change brought: by now an empty list is an empty chat, or one that couldn't be read.
+    const settled = () => { if (store.state.historyLoaded.has(name) || store.state.historyFailed.has(name)) opening?.settled(); };
+    const offSettled = store.subscribe((instance) => { if (instance === name) settled(); });
+    settled();
     const onScroll = () => { store.state.scrollMemo[name] = thread.onScroll(); };
     sc.addEventListener("scroll", onScroll, { passive: true });
     ls.addEventListener("click", thread.onClick);
@@ -1457,6 +1463,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     if (!paneNow.current) window.addEventListener("hashchange", onHash);
     return () => {
       window.removeEventListener("hashchange", onHash);
+      offSettled(); if (!handsOver) opening?.stop();                         // handed over: the list stays on screen, and so does its first message
       unfollow();
       offActions(); offQuote(); offCells();
       sc.removeEventListener("scroll", onScroll);

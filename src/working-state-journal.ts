@@ -29,9 +29,10 @@ export interface WorkingStateObservation {
   recoveryDeliveryId?: string;
   /**
    * M-5325: where the work running now came from, kept from its first input until the agent is idle again. "open" is
-   * the only value a continuation may follow; absent (an older build, or not known) is never read as open.
+   * the only value a continuation may follow. "unknown": AgEnD could not tell. Absent: a build before M-5325 wrote this
+   * record, or beta.9, which left "unknown" out. Neither is ever read as open.
    */
-  workOrigin?: WorkOrigin;
+  workOrigin?: WorkOrigin | "unknown";
   /** M-5325: the last request the agent took up. AgEnD's own continuations never set it: it names work, not a boot. */
   lastInputId?: string;
 }
@@ -85,7 +86,7 @@ function bounded(input: WorkingStateSnapshot): WorkingStateSnapshot {
         messageId: id(turn.messageId) ? turn.messageId : null, cancelled: turn.cancelled === true, completionDelivered: turn.completionDelivered === true } : null,
       sessionId: id(o.sessionId) ? o.sessionId : null, backendTurnId: null,
       ...(id(o.recoveryDeliveryId) ? { recoveryDeliveryId: o.recoveryDeliveryId } : {}),
-      ...(o.workOrigin === "open" || o.workOrigin === "restricted" ? { workOrigin: o.workOrigin } : {}),
+      ...(o.workOrigin === "open" || o.workOrigin === "restricted" || o.workOrigin === "unknown" ? { workOrigin: o.workOrigin } : {}),
       ...(id(o.lastInputId) ? { lastInputId: o.lastInputId } : {}),
     },
     references: refs, totalReferences: Math.max(integer(input.totalReferences) ? input.totalReferences : 0, input.references.length),

@@ -12,6 +12,8 @@ import { Daemon } from "../src/daemon.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { HUB_REPORT_TARGET } from "../src/hub-report-target.js";
 import { KiroBackend } from "../src/backend/kiro.js";
+import { OpenCodeBackend } from "../src/backend/opencode.js";
+import { OpenCode2Backend } from "../src/backend/opencode2.js";
 import { buildResumeContinuation, writeInFlightTurnMarker, consumeInFlightTurnMarker } from "../src/turn-resume.js";
 import { buildWorkingRecoveryPrompt, decideWorkingRecovery, recoveryKey, type RecoveryLive, type RecoveryWork } from "../src/working-recovery.js";
 import type { WorkingStateSnapshot } from "../src/working-state-journal.js";
@@ -76,7 +78,9 @@ describe("restricted work is never continued", () => {
   it("excludes a restricted, an unrecorded, and a still-held request; an unreadable store waits", () => {
     expect(decide(snap({ workOrigin: "restricted" }))).toEqual({ outcome: "excluded", reason: "restricted_request" });
     const old = snap(); delete old.observation.workOrigin;
-    expect(decide(old)).toEqual({ outcome: "excluded", reason: "origin_unknown" });
+    // M-5442: a record without the field is an older build's, so the first start after an update from one says so.
+    expect(decide(old)).toEqual({ outcome: "excluded", reason: "origin_not_recorded" });
+    expect(decide(snap({ workOrigin: "unknown" }))).toEqual({ outcome: "excluded", reason: "origin_unknown" });
     expect(decide(snap(), live({ restricted: true }))).toEqual({ outcome: "excluded", reason: "restricted_request" });
     expect(decide(snap(), live({ restricted: null }))).toEqual({ outcome: "deferred", reason: "origin_unreadable" });
   });
@@ -117,11 +121,15 @@ describe("restricted work is never continued", () => {
     expect(source.match(/workInput: meta,/g)).toHaveLength(3);
   });
   it("work with no known input is unknown, and #1209's continuation keeps its turn's origin", () => {
-    const f = daemonOn("kiro-cli"); f.state("working", "BUSY"); expect(f.origin()).toBeUndefined();
+    const f = daemonOn("kiro-cli"); f.state("working", "BUSY"); expect(f.origin()).toBe("unknown");
+    // It reaches the stored record too: only an older build's record has no origin.
+    f.d.on("working_state", (e: any) => f.outbox.observeWorkingState("worker", { version: 1, observedAt: 1, reason: "execution",
+      lastActivityAt: 1, observation: e.observation, references: [], totalReferences: 0, unavailable: [] }));
+    f.d.publishWorkingState("before_stop"); expect(f.outbox.getWorkingState("worker")!.current.observation.workOrigin).toBe("unknown");
     for (const origin of ["restricted", "open", undefined] as const) {
       const g = daemonOn("claude-code"); g.d.resumedTurnOrigin = origin ?? null;
       g.d.noteWorkInput({ user: "instance:resume", resumedContinuationOf: "x", chat_id: "c", message_id: "resume-1" });
-      expect(g.origin()).toBe(origin);
+      expect(g.origin()).toBe(origin ?? "unknown");
     }
     const dir = scratch(); writeInFlightTurnMarker(dir, { version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: 1, before: null, origin: "restricted" });
     expect(consumeInFlightTurnMarker(dir)?.origin).toBe("restricted");
@@ -421,6 +429,55 @@ describe("typing it", () => {
     next.workingRecovery.discover("worker", next.observeWorkingState("worker", { ...s, reason: "published", observation: { ...s.observation, executionState: "idle" } })!.prior!);
     expect(next.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", deliveryId: null });
     expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(true);
+  });
+  // M-5441: OpenCode's box has no general reader, so its prompts always stayed "uncertain" although they arrived.
+  // The screens are real (OpenCode 1.19.6, offline, 2026-12-24), with the ids replaced; the "chip" and "typed" boxes are made from them.
+  const screen = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", `opencode-1.19.6-${name}.pane.txt`), "utf8");
+  const ID = "00000002-0000-4000-8000-000000000002", idOf = (sent: string) => /agend-delivery-id:([0-9a-f-]{36})/.exec(sent)![1]!;
+  const box = (pane: string, text: string) => { const rows = pane.trimEnd().split("\n"); rows[rows.length - 5] = `  \u2503  ${text}`; return rows.join("\n"); };
+  const opencode = (cls: { prototype: { emptyRecoveryInput(pane: string): boolean; emptyRecoveryInputProvesSent(): boolean } }) => ({ getReadyPattern: () => /ctrl\+p commands/m, getBusyPattern: () => /esc interrupt/,
+    emptyRecoveryInput: cls.prototype.emptyRecoveryInput, emptyRecoveryInputProvesSent: cls.prototype.emptyRecoveryInputProvesSent });
+  it.each([
+    ["opencode", OpenCodeBackend, "recovery-answered"], ["opencode", OpenCodeBackend, "working"], ["opencode2", OpenCode2Backend, "recovery-answered"],
+  ] as const)("%s: a prompt that arrived is recorded as delivered (%s, %s)", async (name, cls, shot) => {
+    const f = await late(name, opencode(cls), (n, sent) => n < 4 ? screen("recovery-answered") : screen(shot).replace(ID, idOf(sent)), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered");
+    expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce(); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+    expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBe(f.row.deliveryId);
+  });
+  it("opencode: an id that a narrow pane wraps is still found", async () => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => screen("recovery-answered").replace(ID, `${idOf(sent).slice(0, 14)}\n  \u2503  ${idOf(sent).slice(14)}`), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered");
+  });
+  it.each<[string, (sent: string) => string]>([
+    ["only an older prompt is on screen", () => screen("recovery-answered")],
+    ["the prompt is still in the box as a paste chip", sent => box(screen("recovery-answered").replace(ID, idOf(sent)), "[Pasted ~9 lines]")],
+    ["the prompt is still in the box as text", sent => box(screen("recovery-answered"), `[agend-delivery-id:${idOf(sent)}]`)],
+    ["the box is not on screen", sent => screen("recovery-answered").replace(ID, idOf(sent)).split("\n").slice(0, 27).join("\n")],
+  ])("opencode: not proven while %s; Enter is never pressed again, and Needs you stays out of it", async (_what, frame) => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => frame(sent), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z")).toEqual([]);   // AgEnD's own message: never an item (M-3098)
+    expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+  });
+  it("opencode: answered within seconds and cut off again on the next request, it is told again", async () => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => screen("recovery-answered").replace(ID, idOf(sent)), undefined, screen("recovery-answered"));
+    const { managerBootId: _boot, ...s } = snap({ lastInputId: "r2", recoveryDeliveryId: f.d.getWorkingStateObservation().recoveryDeliveryId }, { reason: "execution" }); void _boot;
+    f.outbox.observeWorkingState("worker", s);
+    const next = store("run-2", f.outbox.path); next.recoverForBoot("run-2");
+    next.workingRecovery.discover("worker", next.observeWorkingState("worker", { ...s, reason: "published", observation: { ...s.observation, executionState: "idle" } })!.prior!);
+    expect(next.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", deliveryId: null });
+    expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(true);
+  });
+  // M-5447 (Fable): Kiro's newer screens have no general reader either, and 2.5 can tell that their box is empty. Nobody has
+  // shown that this proves a submit there, so Kiro has not opted in. The control: with the opt-in the same screen would.
+  it.each([[undefined, "uncertain"], [() => true, "delivered"]] as const)("kiro's newer screen, its own box reader, opt-in %s: %s", async (optIn, state) => {
+    const kiro = Object.assign(Object.create(KiroBackend.prototype), { activeUi: "tui" }) as KiroBackend & { emptyRecoveryInputProvesSent?(): boolean };
+    const idle = readFileSync(join(import.meta.dirname, "fixtures", "kiro-2.34.0-tui-d5", "idle.pane.txt"), "utf8");
+    expect(kiro.emptyRecoveryInput(idle)).toBe(true); expect(kiro.getBottomReadyPattern()).toBeNull(); expect(kiro.emptyRecoveryInputProvesSent).toBeUndefined();
+    const f = await late("kiro-cli", { getReadyPattern: () => kiro.getReadyPattern(), emptyRecoveryInput: (pane: string) => kiro.emptyRecoveryInput(pane),
+      emptyRecoveryInputProvesSent: optIn }, (_n, sent) => `[agend-delivery-id:${idOf(sent)}]\n${idle}`, undefined, idle);
+    expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce(); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe(state);
   });
   it("never wakes a paused agent", async () => {
     const f = writer("opencode", {}, "READY"); f.d.pauseWakeState = "paused"; await f.send();

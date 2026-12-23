@@ -234,6 +234,9 @@ if (!guest && !hubPage) installOwnerCss();
   let last = null;
   try { last = localStorage.getItem("agend_last_instance"); } catch { /* none */ }
   if (mode === "full" && r && r.panel === "chat" && !r.instance && last) navigate(chatPath(last), { replace: true });
+  // M-5444: the chat this page was opened on, that one included; a page opened on anything else has none (chat-open-time.js).
+  const at = navStore.get().route;
+  appStore.set({ bootChat: mode === "full" && at?.panel === "chat" ? at.instance ?? null : null });
 }
 
 document.addEventListener("keydown", handleKey);
