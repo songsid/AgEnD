@@ -126,6 +126,7 @@ import { MuseUsageRelay, clearMuseUsageSnapshot } from "./muse-usage-relay.js";
 import { reconcileNativePaneTarget } from "./native-pane-reconciliation.js";
 import { deliveryContentDigest, type DaemonDeliveryPort, type DeliveryAttemptEvidence, type DurableSubmissionMode } from "./delivery-outbox.js";
 import { consumedWatches } from "./delivery-consumed-watch.js";
+import { DeliveryStepLog, type DeliveryTimes } from "./delivery-steps.js";
 import { queueResumePolicyForAttempt } from "./delivery-queue-evidence.js";
 import { markerConsumed, scanTranscriptForDeliveryMarker, type TranscriptMarkerKind, type TranscriptNeedle } from "./delivery-reconciliation.js";
 import { QUEUED_HANDOFF_MAX_REDELIVERIES, QueuedHandoffStore, type QueuedHandoff, type RuntimeQueuedHandoff } from "./queued-handoffs.js";
@@ -904,6 +905,8 @@ type DurableTranscriptCheckpoint =
   | (DeliveryTranscriptCheckpoint & { runtime?: never })
   | { backend: string; path?: never; offset?: never; ownedCodex?: never; runtime: RuntimeTranscriptReference };
 type DeliveryVerdict = {
+  /** M-5381: the clock of a person's message. Nothing decides by it. */
+  steps?: DeliveryTimes;
   pendingReply?:PendingReplyDelivery;
   reached: boolean;
   phase?: string;
@@ -2127,6 +2130,8 @@ export class Daemon extends EventEmitter {
   /** #1633: the one-time "what's new for you" notice, pasted before the next real delivery; recorded once pasted. */
   private pendingWhatsNew: { notice: string; ids: string[]; version: string } | null = null;
   private pasteQueueDepth = 0;
+  /** M-5381: how long each step of a person's message took, logged once per delivery. Log only. */
+  private deliverySteps?: DeliveryStepLog;
   /** #2770: a person's messages a cancel dropped before they reached the CLI, told together (noteCancelledHuman). */
   /** #3030: people's messages a CLI never took (or that a restart left unverifiable), told once per batch. */
   private unsettledHandoffs: { "not-taken": Array<{ chatId: string; messageId: string; threadId?: string }>; unverifiable: Array<{ chatId: string; messageId: string; threadId?: string }> } = { "not-taken": [], unverifiable: [] };
@@ -3826,6 +3831,7 @@ export class Daemon extends EventEmitter {
       // A cancel or stop moves the epoch: the watch ends quietly (a cancel cleared the record, a stop leaves it).
       current: () => !this.deliveryWritesStopping && spawn === this.spawnGeneration && fence === this.launchFenceEpoch
         && epoch === this.deliveryEpoch,
+      takenAt: (ms) => this.deliverySteps?.taken(channelStatus(entry.meta), ms),
       consumed: (via) => this.settleQueuedHandoff(entry, "taken", `transcript:${via}`),
       idleForMs: () => this.instanceIdleSinceMono === null ? null : performance.now() - this.instanceIdleSinceMono,
       notTaken: () => this.settleQueuedHandoff(entry, "not-taken", "transcript:absent-while-idle"),
@@ -7163,6 +7169,7 @@ export class Daemon extends EventEmitter {
     this.clearConnectorSignin();   // M-4600: the agent stops (or restarts): its waiting sign-in goes with it
     this.clearQuitRelaunchWatch();
     this.fenceDeliveryWritesForStop();
+    this.deliverySteps?.stop();
     this.requestContextHelper?.revoke();
     this.turnReplyGuard.reset();
     this.sceneTurns?.reset();
@@ -10794,6 +10801,17 @@ export class Daemon extends EventEmitter {
     });
   }
 
+  /** M-5381: times a person's message through its delivery; undefined for anything else (another agent's, AgEnD's own). */
+  private timeDelivery(meta: Record<string, string>): DeliveryTimes | undefined {
+    if (meta.from_instance) return undefined;
+    try {
+      const status = channelStatus(meta);
+      if (!status) return undefined;
+      this.deliverySteps ??= new DeliveryStepLog(this, { agent: this.name, cli: () => this.config?.backend ?? this.backend?.binaryName ?? "unknown", log: (line) => this.logger.info(line) });
+      return this.deliverySteps.begin(status, { source: meta.source, sentAt: meta.ts, again: !!meta.handoff_redelivery });
+    } catch { return undefined; }                                // timing is never a reason for a delivery to fail
+  }
+
   /**
    * Push an inbound channel message to a specific MCP session.
    * If targetSession is provided, only send to the matching socket.
@@ -10835,6 +10853,7 @@ export class Daemon extends EventEmitter {
       this.noteCancelledHuman(meta);
       return;
     }
+    const steps = this.timeDelivery(meta);
     if (!this.tmux) {
       this.logger.warn("Cannot push channel message: tmux not running");
       this.deferDurableDelivery(meta, "target tmux is unavailable");
@@ -10907,6 +10926,7 @@ export class Daemon extends EventEmitter {
       let durable: { deliveryId: string; attemptNo: number } | null = null;
       let verdict: DeliveryVerdict = { reached: false };
       let delivered = false;
+      steps?.mark("turn");
       try {
         if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
           this.logger.info("Pending channel delivery dropped by user cancel");
@@ -10943,7 +10963,7 @@ export class Daemon extends EventEmitter {
         // A fresh delivery begins a fresh turn — its bubble must not inherit
         // the previous turn's tool list.
         this.resetToolProgress();
-        verdict = { reached: false, humanReceipt: this.humanReceiptAttempt(meta, formatted) };
+        verdict = { reached: false, humanReceipt: this.humanReceiptAttempt(meta, formatted), ...(steps ? { steps } : {}) };
         if (unwritten) { unwritten.verdict = verdict; if (unwritten.kept) verdict.keptAcrossStop = true; }
         // #3030: a hand-off into the CLI's own queue stays on record until a turn takes it (redeliveries included).
         if (!content.startsWith("/raw ") || meta.from_instance) {
@@ -10979,6 +10999,7 @@ export class Daemon extends EventEmitter {
             ...(meta.verification_id ? { humanVerificationId: meta.verification_id, humanMeta: meta } : {}),
             verdict,
             durableAttempt: durableAttempt || undefined,
+            ...(steps ? { beforePaneWrite: () => steps.mark("ready") } : {}),
           });
         } finally {
           // #2800: told once — recorded as soon as it went out with this message, proven submitted or not, also when
@@ -13908,6 +13929,7 @@ export class Daemon extends EventEmitter {
       // in the pane even if later proof is cancelled or unreadable. Such a row
       // must be uncertain, never aborted back to replayable queued state.
       verdict.paneWriteStarted = true;
+      verdict.steps?.pasted(handingOffToNativeQueue);
 
       // Settle the bracketed paste, then submit. When control mode can observe
       // the pane, wait for the paste's own render to go quiet instead of
@@ -14003,6 +14025,7 @@ export class Daemon extends EventEmitter {
         if (steerComposerProof && performance.now() > steerEnterDeadline) return this.failDelivery(verdict, status, "submit-enter", "pre-enter-deadline");
         return this.failDelivery(verdict, status, "submit-enter", "tmux-send-keys-failed");
       }
+      verdict.steps?.mark("enter");
       // An immediate new busy frame can prove submission even if the echo has
       // scrolled away. Only an owned, single idle paste in an empty pane qualifies.
       const workingSubmit = attempt === 1 && !nativeOwner && !rawPaste && !steer && !handingOffToNativeQueue

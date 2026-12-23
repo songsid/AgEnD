@@ -205,6 +205,31 @@ describe("a person's message handed to a busy Claude", () => {
     expect(r.store.list()).toEqual([]);
   });
 
+  /** M-5381: what the delivery's one line says, through the real delivery code; the ticks above are as they were. */
+  const stepLines = (info: { mock: { calls: unknown[][] } }) => info.mock.calls.map((c) => c[0]).filter((l): l is string => typeof l === "string" && l.startsWith("Delivery steps "));
+  it("M-5381: its steps are one log line at ✅, with when the CLI took it, and none of its text", async () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      const r = await handOff(personMeta({ source: "web" }));
+      expect(stepLines(info)).toEqual([]);                                   // still in the CLI's queue
+      r.watches[0].takenAt!(Date.now() - 40); r.watches[0].consumed("turn", "transcript-consumed:user-entry");
+      const lines = stepLines(info); expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^Delivery steps agent=worker cli=claude-code source=web outcome=confirmed busy=1 recorded=-?\d+ turn=\d+ ready=\d+ pasted=\d+ enter=\d+ sent=\d+ taken=\d+ confirmed=\d+ pastes=1 id=[0-9a-f]{8}$/);
+      const at = Object.fromEntries(lines[0].split(" ").slice(2).map((p) => p.split("=")));
+      const order = ["turn", "ready", "pasted", "enter", "sent"].map((k) => Number(at[k])); expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(lines[0]).not.toMatch(/hello|han|chat|m1/);
+    } finally { info.mockRestore(); }
+  });
+  it("M-5381: a delivery that fails, and an agent's own message: one line with the reason, and none", async () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      const h = makeDaemon(scratch("steps"), busyScreen, null); h.daemon.tmux = null;
+      h.daemon.pushChannelMessage("hello", personMeta({ source: "web" }));
+      expect(stepLines(info)).toEqual([expect.stringMatching(/ outcome=failed:\S+ busy=0 .*pastes=0 /)]); expect(h.events[0][0]).toBe("message_failed");
+      h.daemon.pushChannelMessage("hello", { ...personMeta(), from_instance: "other" }); expect(stepLines(info)).toHaveLength(1);
+    } finally { info.mockRestore(); }
+  });
+
   it("never taken by an idle CLI: ❌ and one notice (not-taken), the record goes, nothing pasted again", async () => {
     const r = await handOff(personMeta());
     r.watches[0].notTaken!();

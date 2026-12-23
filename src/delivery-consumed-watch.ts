@@ -62,6 +62,8 @@ interface ConsumedWatchCommon {
   current(): boolean;
   /** The hit: record it (the outbox decides what it changes). */
   consumed(via: ConsumedVia, evidence: string): void;
+  /** M-5381: told just before `consumed`: when the CLI wrote the entry that shows it (epoch ms), where the entry says so. It proves nothing. */
+  takenAt?(ms: number): void;
   /** #3030: the leading marker to look for; default the delivery's own `[agend-delivery-id:<deliveryId>]`. */
   marker?: string;
   /** #3898: with `marker`, the exact text pasted: also proves a message the CLI merged into one entry with others. */
@@ -95,6 +97,8 @@ export class ConsumedWatch {
   private timer: NodeJS.Timeout | null = null;
   private readonly startedAt = performance.now();
   private ended = false;
+  /** M-5381: the time beside the entry that was found, for `takenAt` only. */
+  private writtenAt: number | null = null;
 
   constructor(private readonly target: ConsumedWatchTarget, private readonly onEnd: (why: Ended) => void) {
     this.offset = target.offset ?? target.reader!.readPosition;
@@ -196,6 +200,7 @@ export class ConsumedWatch {
       this.offset += chunk.length;
       const found = measureSyncWork("consumedWatch.scan", () => this.scan(chunk));
       if (found) {
+        if (this.writtenAt !== null) this.target.takenAt?.(this.writtenAt);
         this.target.consumed(found.via, found.evidence);
         return this.end("consumed");
       }
@@ -242,6 +247,7 @@ export class ConsumedWatch {
           : transcriptDeltaDeliveryMarker(text, this.target.backend, this.target.deliveryId);
         if (kind === "user") found = { via: "turn", evidence: "transcript-consumed:user-entry" };
         else if (kind === "absorbed") found = { via: "mid_turn", evidence: "transcript-consumed:absorbed-mid-turn" };
+        if (found && this.target.takenAt) this.writtenAt = entryTime(text, this.target.marker ?? `[agend-delivery-id:${this.target.deliveryId}]`);
       }
     }
     if (this.carry.length > CONSUMED_WATCH.maxLineBytes) {
@@ -250,6 +256,20 @@ export class ConsumedWatch {
     }
     return found;
   }
+}
+
+/**
+ * M-5381: the time of the last entry in `text` that holds `marker` (a CLI notes a message when it queues it, and again when it takes it), or null.
+ * Read only after the judgement above, which it does not change.
+ */
+export function entryTime(text: string, marker: string): number | null {
+  try {
+    const at = text.lastIndexOf(marker);
+    if (at < 0) return null;
+    const end = text.indexOf("\n", at), line = text.slice(text.lastIndexOf("\n", at) + 1, end < 0 ? undefined : end);
+    const ms = Date.parse((JSON.parse(line) as { timestamp?: string }).timestamp ?? "");
+    return Number.isFinite(ms) ? ms : null;
+  } catch { return null; }
 }
 
 async function readAt(path: string, offset: number, length: number): Promise<Buffer | null> {
