@@ -41,8 +41,12 @@ for (const c of matrix("phone-light-en,desk-dark-zh-TW")) {
   ok("the chat is kept a few seconds after it was opened", await until(async () => (await held(page))?.chats === 1));
   const h1 = (await held(page))!, plain = [A, "normalizeCjk", "benchmark", "請幫我整理", '"role"', '"saved"'].filter((x) => h1.raw.includes(x)); ok("nothing readable in the database, record names included", plain.length === 0 && h1.ids.every((i) => /^[0-9a-f]{64}$/.test(i)), { found: plain, bytes: h1.raw.length });
   // Shown before the server answers; replaced by the answer.
+  // Soon, not only at some point: the page's first read brings the agents too, and the copy waits for neither (the read gives up after 4 s).
   m.mode = "hold"; await page.reload({ waitUntil: "commit" });
-  ok("a new page shows the copy while the answer is held", await until(async () => (await rows(page)) > 5 && !!(await line(page)))); await page.waitForTimeout(400);
+  const shown = await until(async () => (await rows(page)) > 5 && !!(await line(page))), after0 = Math.round(await page.evaluate(() => performance.now())); ok("a new page shows the copy while the answer is held, within 2.5 s", shown && after0 < 2_500, { ms: after0 });
+  const early = await page.evaluate(() => ({ composer: !!document.querySelector(".p-chat textarea"), top: Math.round([...document.querySelectorAll(".p-chat .msg[data-key]")].at(-1)!.getBoundingClientRect().top) }));
+  await shot("0-kept-first"); ok("the whole chat takes over", await until(async () => await page.evaluate(() => !!document.querySelector(".p-chat textarea")))); await page.waitForTimeout(300);
+  const late = await page.evaluate(() => Math.round([...document.querySelectorAll(".p-chat .msg[data-key]")].at(-1)!.getBoundingClientRect().top)); ok("and the messages stay where they were", !early.composer && Math.abs(late - early.top) <= 2, { before: early, after: late }); await page.waitForTimeout(400);
   ok("it says so, and offers nothing to act on", /updating…$|更新中…$/.test((await line(page)) ?? "") && (await acts(page)) === 0, { line: await line(page), actions: await acts(page) }); await shot("1-kept");
   const at = () => page.evaluate(() => { const l = [...document.querySelectorAll(".p-chat .msg[data-key]")].at(-1) as HTMLElement; return { key: l.dataset.key, top: Math.round(l.getBoundingClientRect().top) }; }) as Promise<{ key: string; top: number }>;
   const before = await at(); release(m); ok("the answer takes its place", await until(async () => (await line(page)) === null && (await acts(page)) > 0)); await page.waitForTimeout(400); const after = await at();

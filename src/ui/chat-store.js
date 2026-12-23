@@ -279,16 +279,17 @@ export function createChatStore(deps) {
   });
   /**
    * M-5444: what this device kept of a chat (chat-copy-keep.js), shown until the server's answer is there, and only where nothing else is: its rows are
-   * marked `kept` (chat-thread.js offers nothing on them), and the answer replaces them whole.
+   * marked `kept` (chat-thread.js offers nothing on them), and the answer replaces them whole. Whether the copy is on screen now.
    */
   async function showKept(name) {
     const nothing = () => !s.historyLoaded.has(name) && !(s.msgs[name] || []).length;
-    if (!deps.chatCopy || !nothing()) return;
+    if (!deps.chatCopy || !nothing()) return !!s.kept[name];
     let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
-    if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return;
+    if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return !!s.kept[name];
     s.kept[name] = { saved: c.saved };
     s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { text: `${m.text}\n\n${files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files)}` } : {}) }));
     changed(name, "msgs"); changed(name, "history");
+    return true;
   }
   function dropKept(name) {
     if (!s.kept[name]) return;
@@ -1194,7 +1195,7 @@ export function createChatStore(deps) {
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest,
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
-    startReply, clearReply, findQuoted, settledMessages, keptAt: (name) => s.kept[name]?.saved ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
+    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
   };

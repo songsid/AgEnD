@@ -45,6 +45,16 @@ describe("a kept chat", () => {
     expect([text().includes("still here"), store.historyState("dan")]).toEqual([true, "keptFailed"]); expect(keptLine()).toMatch(/couldn't update.*Try again$/); q(".kept-line button").click(); await settle(5); expect(keptLine()).toMatch(/updating…$/);
     await thaw(history([row("dan", 1, "still here")])); expect([keptLine(), store.historyState("dan")]).toEqual([null, ""]);
   });
+  it("a page just opened, before the server has said which agents there are: the copy is there all the same, and the chat goes on with the same list", async () => {
+    app.appStore.set({ ready: false, instances: [] }); copies.ivy = saved(row("ivy", 1, "kept question"), row("ivy", 2, "kept answer"));
+    const panel = () => h(chat.ChatPanel, { route: { panel: "chat", instance: "ivy" }, navKey: `chat:ivy|1|${i18n.lang()}` }); await p.mount(panel()); await settle(10);
+    expect([text().includes("kept answer"), q(".p-chat .sk-say"), q(".p-chat textarea")]).toEqual([true, null, null]); expect(keptLine()).toMatch(/updating…$/); expect(waiting.some((w) => w.path.startsWith("/ui/history?"))).toBe(false);
+    const shown = q('.p-chat .msg[data-key="b0-2"]'); expect(shown).not.toBeNull(); app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ivy", status: "running", state: "idle", execution_state: "idle" }] }); await settle(10);
+    expect(q('.p-chat .msg[data-key="b0-2"]')).toBe(shown); expect(q(".p-chat textarea")).not.toBeNull(); expect(keptLine()).toMatch(/updating…$/); await thaw(history([row("ivy", 2, "kept answer"), row("ivy", 4, "new answer")])); expect([text().includes("new answer"), text().includes("kept question"), keptLine()]).toEqual([true, false, null]);
+  });
+  it("the same with no copy: the loading lines, as before", async () => {
+    app.appStore.set({ ready: false, instances: [] }); await p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: "jon" }, navKey: `chat:jon|1|${i18n.lang()}` })); await settle(10); expect(q(".p-chat .sk-say")).not.toBeNull(); expect(q(".p-chat .msg")).toBeNull();
+  });
   it("never beside or instead of the server's: a copy that comes late, or after a live message, is not shown; an empty answer empties the chat", async () => {
     let give!: (v: any) => void; copies.eve = new Promise((r) => { give = r; }); await open("eve"); await thaw(history([row("eve", 5, "real")])); give(saved(row("eve", 1, "too late"))); await settle(10); expect([text().includes("too late"), text().includes("real")]).toEqual([false, true]);
     let later!: (v: any) => void; copies.fay = new Promise((r) => { later = r; }); await open("fay"); store.ingest(row("fay", 9, "just now")); later(saved(row("fay", 1, "older copy"))); await settle(10); expect([text().includes("older copy"), text().includes("just now")]).toEqual([false, true]);

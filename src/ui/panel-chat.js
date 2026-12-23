@@ -713,6 +713,13 @@ export function ChatPanel({ route, navKey }) {
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
     exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
   const inst = app.inst;
+  // M-5444: a page just opened knows no agent yet: that comes with the chat's own messages, however long the server takes. The device's copy needs neither.
+  const [kept, setKept] = useState(null);
+  useEffect(() => {
+    if (app.ready || !name || !store.showKept) return undefined;
+    let live = true; void store.showKept(name).then((shown) => { if (live && shown) setKept(name); });
+    return () => { live = false; };
+  }, [name, app.ready]);
 
   useEffect(() => {
     if (store.show) {
@@ -736,10 +743,21 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
+  if (!app.ready && kept === name) return html`<${KeptChat} key=${`kept-${name}`} name=${name} />`;
   if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} say=${true} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
   return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
+}
+
+/** M-5444: the copy while the server's first answer is awaited: to read only, its message list the one the chat then goes on with, the composer's place kept. */
+function KeptChat({ name }) {
+  const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
+  return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
+    <div class="chat-split"><div class="chat-main">
+      <${Thread} name=${name} bindings=${bindings} th=${thread} />
+      <div class="dock kept-dock" aria-hidden="true"><div class="dock-col"><div class="composer-hit"><div class="composer-box"><div class="composer"><div class="composer-field"></div></div></div></div></div></div>
+    </div></div></div>`;
 }
 
 function NotFound({ name }) {
