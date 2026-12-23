@@ -570,14 +570,9 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
       return;
     }
     // #3731: skipPermissions (the agent runs its tools without asking; unset means yes) is judged by direction, like the web
-    // switches above: asking for permissions again (false) applies directly; skipping them (true, or any value that is
-    // not a boolean) waits for the confirmation.
-    if (path.at(-1) === "skipPermissions" && path.at(-3) === "instances") {
-      if (next === false) return;
-      if (section !== "secret") section = "access";
-      add(changeLine(`${settingsDisplay(path.join("."))}: ${settingsDisplay(old ?? "default")} → ${settingsDisplay(next ?? "default")}`, [settingsDisplay(path.join("."))], old, next, true));
-      return;
-    }
+    // switches above: asking for permissions again (false) applies directly; any other change falls through to the existing
+    // access/confirmation flow below (preserving "absent" for unset values and rejecting non-boolean sensitive shapes).
+    if (path.at(-1) === "skipPermissions" && path.at(-3) === "instances" && next === false) return;
     // The fleet validator has already checked this display-only instance reference.
     if (path.at(-3) === "instances" && path.at(-1) === "reports_to"
       && (path.length === 3 || path.length === 4 && path[0] === "fleet")) return;
