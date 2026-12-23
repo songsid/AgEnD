@@ -204,7 +204,7 @@ describe("2. a web-only fleet: a Notice about the card", () => {
     expect([n!.kind, n!.card, n!.instance]).toEqual(["task", p.main.code, "lead"]);
     // Its definition of done is unticked and it has no result: the owner is told on the board, the person is not.
     expect(n!.text).toBe(`🔔 ${p.main.code} "Publish the report" is ready for your confirmation: all its sub tasks are finished.`);
-    expect(f.sse.filter(([e]) => e === "notice")).toEqual([["notice", { notice: expect.objectContaining({ kind: "task", card: p.main.code }), unread: 1 }]]);
+    expect(f.sse.filter(([e]) => e === "notice")).toEqual([["notice", { notice: expect.objectContaining({ kind: "task", card: p.main.code }), unread: 1, rev: expect.any(Number) }]]);
   });
 
   it("one its owner sent to review by hand does not say its sub tasks are finished (it may have none)", () => {

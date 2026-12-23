@@ -249,7 +249,7 @@ describe("#3327 a real fleet", () => {
     const h = await startFleet();
     try {
       h.notices.mockReturnValue(false);                                                    // notifyFleetError: nowhere to post
-      const add = vi.fn(() => ({ id: "n1" })), store = { add, unread: () => 1 };
+      const add = vi.fn(() => ({ id: "n1" })), store = { add, unread: () => 1, revision: () => 1 };
       vi.spyOn(h.any, "webNoticeStore").mockReturnValue(store);
       h.any.postFleetSecurityNotice("a security thing");
       expect([h.notices.mock.calls[0], add.mock.calls.length]).toEqual([["a security thing", { throttle: false }], 1]);

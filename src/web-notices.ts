@@ -44,6 +44,8 @@ export interface WebNoticesView {
   /** The newest id the person has seen (0: none). */
   seen: number;
   unread: number;
+  /** The change number this list was read at (see WebNotices.revision). */
+  rev: number;
 }
 
 function validHubUpdate(v: unknown): boolean {
@@ -70,22 +72,26 @@ export class WebNotices {
   private items: WebNotice[] = [];       // oldest first
   private next = 1;
   private seen = 0;
+  /** M-5355: goes up with every notice added, reworded or taken back. It starts at the clock, so a restart never goes back even when the last write was lost. */
+  private rev: number;
   private warned = false;
 
   constructor(private readonly path: string, private readonly log: { warn(obj: object, msg?: string): void },
     private readonly now: () => number = Date.now) {
+    this.rev = Math.max(1, Math.floor(now()));
     let raw: string;
     try { raw = readFileSync(path, "utf8"); } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn({ path }, "Web notices unreadable — starting with none");
       return;
     }
     try {
-      const v = JSON.parse(raw) as { v?: unknown; next?: unknown; seen?: unknown; items?: unknown };
+      const v = JSON.parse(raw) as { v?: unknown; next?: unknown; seen?: unknown; rev?: unknown; items?: unknown };
       if (v.v !== 1 || !Array.isArray(v.items)) throw new Error("shape");
       // Increasing ids only (a hand-edited file cannot reorder or repeat them), the newest NOTICES_MAX.
       let last = 0;
       for (const n of v.items) if (valid(n) && n.id > last) { this.items.push(Object.freeze({ ...n, text: n.text.slice(0, NOTICE_TEXT_MAX) })); last = n.id; }
       this.items = this.trim(this.items);
+      if (Number.isSafeInteger(v.rev)) this.rev = Math.max(this.rev, (v.rev as number) + 1);
       this.next = Math.max(last + 1, Number.isSafeInteger(v.next) ? v.next as number : 1);
       this.seen = Number.isSafeInteger(v.seen) && (v.seen as number) >= 0 ? Math.min(v.seen as number, this.next - 1) : 0;
     } catch {
@@ -100,6 +106,7 @@ export class WebNotices {
       ...(input.instance ? { instance: input.instance } : {}), ...(input.card && CARD_CODE.test(input.card) ? { card: input.card } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
     this.items.push(notice);
     this.items = this.trim(this.items);
+    this.rev++;
     this.flush();
     return notice;
   }
@@ -113,14 +120,36 @@ export class WebNotices {
       const prior = this.items.find(n => n.hubUpdate?.requestId === input.hubUpdate!.requestId && n.hubUpdate.state === input.hubUpdate!.state);
       if (prior) return prior;
     }
-    const before = { items: [...this.items], next: this.next };
+    const before = { items: [...this.items], next: this.next, rev: this.rev };
     const notice: WebNotice = Object.freeze({ id: this.next++, at: this.now(), kind: input.kind, text: input.text.slice(0, NOTICE_TEXT_MAX),
       ...(input.instance ? { instance: input.instance } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
     this.items.push(notice);
     this.items = this.trim(this.items);
+    this.rev++;
     if (this.flush()) return notice;
-    this.items = before.items; this.next = before.next;
+    this.items = before.items; this.next = before.next; this.rev = before.rev;
     return null;
+  }
+
+  /** M-5355: say `text` in a kept notice instead (its id, time and read mark stay). Null: not kept any more. */
+  reword(id: number, text: string): WebNotice | null {
+    const old = this.items.find(n => n.id === id);
+    if (!old) return null;
+    const notice: WebNotice = Object.freeze({ ...old, text: text.slice(0, NOTICE_TEXT_MAX) });
+    this.items = this.items.map(n => n === old ? notice : n);
+    this.rev++;
+    this.flush();
+    return notice;
+  }
+
+  /** M-5355: take a notice back. False: it was not kept any more. */
+  remove(id: number): boolean {
+    const kept = this.items.filter(n => n.id !== id);
+    if (kept.length === this.items.length) return false;
+    this.items = kept;
+    this.rev++;
+    this.flush();
+    return true;
   }
 
   /** Preserve every still-live Undo even if routine notices fill the ordinary 500-row window. */
@@ -137,11 +166,12 @@ export class WebNotices {
     if (old && old.hubSharing!.version > value.version) return old;
     if (old && JSON.stringify(old.hubSharing) === JSON.stringify(value) && old.text === text.slice(0, NOTICE_TEXT_MAX)) return old;
     if (!old && this.items.filter(notice => (notice.hubSharing?.undoUntil ?? 0) > this.now()).length >= 256) return null;
-    const before = { items: this.items, next: this.next };
+    const before = { items: this.items, next: this.next, rev: this.rev };
     const notice: WebNotice = Object.freeze({ id: old?.id ?? this.next++, at: value.at, kind: "instance", text: text.slice(0, NOTICE_TEXT_MAX), hubSharing: value, ...(old?.hubSharingChatAttempted ? { hubSharingChatAttempted: true } : {}) });
     this.items = this.trim(old ? this.items.map(row => row === old ? notice : row) : [...this.items, notice]);
+    this.rev++;
     if (this.flush()) return notice;
-    this.items = before.items; this.next = before.next;
+    this.items = before.items; this.next = before.next; this.rev = before.rev;
     return null;
   }
 
@@ -172,6 +202,9 @@ export class WebNotices {
   /** The newest id kept (0: none). */
   newest(): number { return this.items.at(-1)?.id ?? 0; }
 
+  /** M-5355: the change number: a page that has a lower one has missed a notice added, reworded or taken back. */
+  revision(): number { return this.rev; }
+
   unread(): number {
     let n = 0;
     for (let i = this.items.length - 1; i >= 0 && this.items[i]!.id > this.seen; i--) n++;
@@ -179,12 +212,12 @@ export class WebNotices {
   }
 
   view(): WebNoticesView {
-    return { items: [...this.items].reverse(), seen: this.seen, unread: this.unread() };
+    return { items: [...this.items].reverse(), seen: this.seen, unread: this.unread(), rev: this.rev };
   }
 
   private flush(): boolean {
     try {
-      atomicWriteFileSync(this.path, JSON.stringify({ v: 1, next: this.next, seen: this.seen, items: this.items }) + "\n", { mode: 0o600 });
+      atomicWriteFileSync(this.path, JSON.stringify({ v: 1, next: this.next, seen: this.seen, rev: this.rev, items: this.items }) + "\n", { mode: 0o600 });
       this.warned = false;
       return true;
     } catch (err) {
