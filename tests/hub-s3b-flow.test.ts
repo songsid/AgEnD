@@ -8,7 +8,8 @@
  * S5's DB/audit/content are the agreed fakes (tests/helpers/hub-s3b-rig.ts shapes); everything else is production code.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { scratchDatabase } from "./helpers/scratch-database.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -59,7 +60,7 @@ it.each([-300,0,300])("pairs, publishes, grants, asks, leases and answers end to
   const issuerKey = createPrivateKey(readPrivateFile(root, "hub/keys/issuer-key.pem"));
 
   // S5 (faked as agreed): the DB with every migration, unit of work, audit, content.
-  const db = new Database(join(root, "hub.sqlite")); chmodSync(join(root, "hub.sqlite"), 0o600);
+  const db = scratchDatabase(join(root, "hub.sqlite")); chmodSync(join(root, "hub.sqlite"), 0o600);
   cleanup.push(() => { db.close(); });
   migrateHubTransportStore(db); for (const m of HUB_HTTP_MIGRATIONS) m.up(db);
   db.exec("CREATE TABLE audit_rows (value TEXT NOT NULL)");
