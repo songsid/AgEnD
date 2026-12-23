@@ -22,52 +22,35 @@ Plan and reasons for Electron: task board card M-5204. This folder is M1 (S-423)
 ## Which process is the fleet
 
 A process id proves nothing: after a crash, the number in a leftover `fleet.pid` can belong to any program, and
-`fleet stop` signals whatever number is there. So the shell proves the fleet. All of these must hold at the moment of
-the look:
+`fleet stop` signals whatever number is there. So the fleet proves who it is, and the shell checks the proof.
 
-- `fleet.lock` is a fleet's record (not an update's or the setup page's) and names a living process of this person;
-- that process's command line is a fleet start, as AgEnD checks its own lock (`src/fleet-lock.ts`);
-- `fleet.pid`, when it exists, names the same process. A pid file that names another living program, of any kind,
-  contradicts the lock: that is "Cannot confirm";
-- and the process is tied to this fleet: it holds the listening socket on the fleet's address, or this shell started
-  it itself and it is still running. Once tied, the same lock record and the same process stay tied through a look
-  that gets no answer. "The same process" is told by its identity (on Linux its start tick), never by its id alone,
-  and when the shell's own child ends, everything known about it ends too.
-- and the lock record is not one the shell knows to be a leftover. A record whose process was seen gone, ended as
-  the shell's own child, or turned out to be another process under the same id is never proven again, not even by a
-  process that holds the fleet's address: another fleet that was given the old id and the old port would pass that
-  test. Only a new lock record, which every fleet start writes, can be tied afresh. Until then: "Cannot confirm".
+- **The proof.** At every look the shell sends what answers on the fleet's address a new random challenge
+  (`POST /auth/fleet-identity`, in AgEnD). The answer is an HMAC keyed with the fleet's web token, over the port, the
+  challenge, and the fleet's own `fleet.lock` nonce and process id. The shell reads the token, the nonce and the id
+  from the fleet's folder, calculates the same, and compares. Only the process that holds this folder's lock and
+  knows its token can answer; an answer fetched from a fleet on another port does not fit.
+- **Nothing about the process is inspected for it,** so it is the same on Linux, macOS and Windows. The earlier
+  proof read `/proc` (who owns the listening socket, a process's start tick) and existed on Linux only; it is gone,
+  and with it the two cases where a reused process id could pass.
+- **No credential travels with the question.** The web token and the session cookie go out, and Stop is sent, only
+  after a proof taken immediately before, each with a challenge of its own.
+- `src/fleet-identity-proof.ts` is AgEnD's own file, copied; a unit test keeps the two identical.
 
-No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that. The start tick is
-only ever compared with an earlier reading of itself.
+What the shell shows:
 
-The web token and the session cookie go only to an address whose listening socket that process holds, proven by a
-look taken immediately before. Stop is sent only for a fleet proven this way, and the proof is taken once more right
-before the command.
+- **Starting**, without Start or Stop: a process holds the fleet's lock and nothing answers yet.
+- **Not this fleet**: something answers on the fleet's address and either the folder holds no lock, or the proof it
+  gave does not fit. The dashboard is not opened and no sign-in data is sent.
+- **Cannot confirm**, with the reason: what answers gave no proof at all (an AgEnD older than this app cannot, and
+  neither can another program), or the folder's files contradict each other. Neither Start nor Stop.
+- **A leftover lock.** On Linux the shell reads the command line of the process a lock names (`/proc`, for this one
+  purpose): a program that is not a fleet start has only got the id of a fleet that is gone, the files are ignored
+  and Start works. Where command lines are not read (Windows), a silent lock holder is shown as starting for the
+  start's allowance; then Start is offered, and AgEnD's own start decides whether a fleet is there.
 
-What the shell shows when this does not hold:
-
-- **Starting**, without Start or Stop: a fleet process holds the lock and nothing listens yet (someone else is
-  starting it).
-- **Not this fleet**: something answers on the fleet's address and it is not the process that holds the lock.
-- **Cannot confirm**, with the reason: something holds the folder that cannot be shown to be a fleet, or this system
-  cannot tell who listens. Neither Start nor Stop, and no dashboard.
-- When the leftover files clearly belong to a fleet that is gone (the id is now some other program), they are
-  ignored and Start works.
-
-What this proof cannot tell: a shell knows a lock record to be a leftover only if it was running when that fleet
-ended. A shell opened afterwards has only the files. If, at that moment, another fleet of this person happens to
-have the dead fleet's process id and to listen on its port, the files and the socket both fit, and the shell takes it
-for this fleet. Closing that needs the fleet to prove itself with something only its own folder holds; that is
-planned with the Windows work (M4) and not built here.
-
-A second case of the same kind, found in review and left for M4 too: after the shell has verified its fleet, one
-look that cannot be settled (the process's command line or identity cannot be read) clears what the shell remembered
-about it. If the fleet then crashes, and another fleet gets both its process id and its port before the next look,
-the shell takes that fleet for its own.
-
-Both cases need a process id to come back, and that is less rare than chance suggests: after a restart of the
-computer, services start in the same order, so the same programs tend to get the same ids again.
+**What this does not cover: a fleet inside WSL, reached from Windows.** A program on the Windows side could take the
+port and pass the challenge on to the real fleet. The proof cannot see that, and no field in it would. It has to be
+solved in how the app reaches a WSL fleet.
 
 ## Layout
 
@@ -100,6 +83,24 @@ The port is `health_port` in that folder's `fleet.yaml` (19280 when it names non
 `env`, when given, is the daemon's whole environment. A file with an unknown key or a relative path is refused; the
 shell never falls back to the default fleet when its configuration is wrong.
 
+`"node"` and `"entry"` in `runtime`, given together, name AgEnD's Node and its CLI entry outright; the `agend`
+launcher is then not asked. On Windows that launcher is a `.cmd` file, which cannot be run without a shell, so there
+both are needed.
+
+### Windows
+
+- **The first page.** On Windows the app opens on "Where should AgEnD run on this PC?": Windows itself or WSL, with
+  what was found on the PC (the system, WSL 2, Chrome, AgEnD, Codex and Claude). Nothing is started or looked at
+  before the choice. It is kept in the app's own folder (`install-choice.json`), and "Setup" in the bar opens the
+  page again. Choosing WSL shows what the app would do; connecting to a fleet inside WSL is not built yet.
+- **One folder for a test.** `node apps/desktop/scripts/make-test-folder.mjs <folder>` assembles a folder that holds
+  everything the app, AgEnD and Claude Code write: AgEnD's home, the app's data and profiles, temp, a pinned Claude
+  Code and its sign-in. It writes `start-app.cmd`, `sign-in-claude.cmd` and `sign-out.cmd`. Nothing outside the
+  folder is changed, and the scripts' PATH holds the folder and Windows only. Deleting the folder removes it all.
+- **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
+  `test/e2e/windows-run.mjs`): the first page, Start, the dashboard signed in, the app closed with AgEnD left
+  running, the app opened again, Stop.
+
 ## The window's limits
 
 - Both pages run with `sandbox`, `contextIsolation` and without Node. Developer tools are off, and there is no menu.
@@ -124,8 +125,8 @@ shell never falls back to the default fleet when its configuration is wrong.
 
 - They do not keep out another program running as the same person. Such a program can read `web.token` from disk.
   The limits protect against web pages, mistakes and accidental exposure.
-- Proving that the fleet's own process holds the listening socket works on Linux only (it reads `/proc`). On another
-  system the shell shows "Cannot confirm" and opens no dashboard. M4 adds the proof for each place a daemon can run.
+- The fleet's proof of identity needs an AgEnD that has it (`POST /auth/fleet-identity`). With an older AgEnD the
+  shell shows "Cannot confirm" and opens no dashboard.
 - Between the last look and `fleet stop` reading `fleet.pid` there is still a moment. It is as short as the shell
   can make it; closing it for good needs `fleet stop` itself to check the process, which is AgEnD's code, not the
   shell's.
