@@ -2105,7 +2105,7 @@ export function OwnerAgentMessages(props) {
  */
 // S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
 const ADMIN_TAB_VIEWS = { overview: "overview", people: "people", manage: "people", teams: "teams", permissions: "permissions", groups: "permissions", "allowed-list": "permissions",
-  roles: "permissions", features: "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
+  roles: "permissions", features: "features", "ai-apps": "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -2195,6 +2195,7 @@ function HubAdminFeatures({ session: s }) {
       ${assistantLive(s) ? html`<${LazyAssistantAdmin} />` : null}
       ${s?.features?.includes("mcp-apps-v1") ? html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>` : null}
       ${s?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-preview-sharing.js")} name="PreviewSharingAdmin" props=${{ client: hubClient() }} />` : null}
+      ${/* #5877: ?view=ai-apps lands on the AI apps card */ adminView() === "ai-apps" ? html`<${ScrollToCard} selector="#hub-admin-ai-apps" />` : null}
     </div></div>`;
 }
 /** S-297 (S-293 §3): People and Fleets opens with who can sign in — read-only; the AD connection is edited under This Hub. */

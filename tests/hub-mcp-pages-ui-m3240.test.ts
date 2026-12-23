@@ -88,13 +88,16 @@ it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, expl
  const first=zh?"請先開啟「允許成員連接自己的 AI App」。":'Turn on "Let people connect their own AI apps" first.';
  expect([box().disabled,box().checked,box().getAttribute("aria-describedby")]).toEqual([true,false,"hub-external-about"]);expect(about()).toContain(first);
  expect(about()).toContain(zh?"它只會在房間管理員允許的房間裡回答 @ 提及。":"It only answers @-mentions, in rooms where a room manager allows it.");expect(p.root.querySelector(".hub-bridge-safety")).toBeTruthy();
- expect(p.root.querySelector(".hub-external-steps a")!.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
+ // The link to the steps: only once the Hub has it on (or My AI apps shows it while off).
+ expect(!!p.root.querySelector(".hub-external-steps a")).toBe(ui.SHOW_EXTERNAL_WHEN_OFF);expect(p.root.querySelector("#hub-admin-ai-apps")).toBeTruthy();
  const enabled=p.root.querySelector('[role="switch"]') as any;enabled.checked=true;fire(enabled,"change");await settle(10);
  expect(box().disabled).toBe(false);expect(about()).not.toContain(first);box().checked=true;fire(box(),"change");await settle(5);
  // Turning AI apps off again shows both off, as the Hub saves them.
  enabled.checked=false;fire(enabled,"change");await settle(5);expect([box().disabled,box().checked]).toEqual([true,false]);
  enabled.checked=true;fire(enabled,"change");await settle(5);fire(button(p,zh?"儲存":"Save"),"click");await settle(10);
  expect(client.saveAiAppsSettings).toHaveBeenCalledExactlyOnceWith("owned-scope",{gateway:true,revision:1,enabled:true,everyone:true,subjects:[]});
+ const on=await mount("AiAppsAdminCard",language,{aiAppsSettings:vi.fn(async()=>({ok:true,gateway:true,revision:1,enabled:true,everyone:true,subjects:[]}))});
+ expect(on.p.root.querySelector(".hub-external-steps a")!.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
 });
 it("renders app labels as text and refuses all controls on a denied consent",async()=>{
  const{p,client}=await mount("AppConsentPage","en",{appConsent:vi.fn(async()=>({ok:false,status:403}))});expect(p.root.textContent).toContain("administrator");expect(button(p,"Allow")).toBeUndefined();expect(client.saveAppConsent).not.toHaveBeenCalled();

@@ -57,6 +57,8 @@ register("hubOrcaCard",{
     lead:"An agent in Orca or herdr can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
     safety:"Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.",
     install:"Install the bridge.",
+    off:"This is off for your account on this Hub. A Hub administrator can turn it on in Administration → Features → AI apps.",
+    openSettings:"Open AI apps settings",
     kind:"Which agent do you want to connect?",
     chat:"Orca chat",
     terminal:"Orca terminal",
@@ -85,6 +87,8 @@ register("hubOrcaCard",{
     lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。",
     safety:"Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。",
     install:"安裝 bridge。",
+    off:"這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI App」中開啟。",
+    openSettings:"開啟 AI App 設定",
     kind:"你要連接哪一種 Agent？",
     chat:"Orca 聊天",
     terminal:"Orca 終端機",
@@ -134,6 +138,13 @@ const BRIDGE_GUIDE=`https://github.com/songsid/AgEnD/blob/bridge-v${BRIDGE_VERSI
 /** M-4808 (Lumen): a command's words, each kept whole (it breaks between words, never at a hyphen inside "orca-ide";
  *  a word longer than the line still wraps inside itself). The spaces stay text: what shows is what Copy copies. */
 const words=text=>String(text).split(" ").flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
+/** #5877: whether My AI apps also says that this exists while it is off for this person. M-4806 hid it; the one place to change. */
+export const SHOW_EXTERNAL_WHEN_OFF=false;
+/** The card while it is off: what it is and who can turn it on. No command and no Copy: they wouldn't work yet. */
+export function ExternalAgentOffCard({admin}){
+ return html`<section class="card hub-bridge-card hub-bridge-off"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p><p>${t("hubOrcaCard.off")}</p>
+  ${admin?html`<div class="hub-app-actions"><a class="btn hub-app-button" href="/ui/hub/admin?view=ai-apps">${t("hubOrcaCard.openSettings")}</a></div>`:null}</section>`;
+}
 function ExternalAgentCard({address}){
  const hub=bridgeHub(address),[kind,setKind]=useState("chat"),[note,setNote]=useState({at:-1,text:""}),[live,setLive]=useState(""),timer=useRef(0);
  useEffect(()=>()=>clearTimeout(timer.current),[]);
@@ -255,7 +266,7 @@ function AnswerRules({client,scope,agent,helpId}){
   <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||text===stored} onClick=${save}>${ha("save")}</button></div>
   <p class=${"note"+(warn?" hub-answer-rules-warn":"")} role="status">${note}</p></div>`;
 }
-export function MyAiAppsPage({client}){
+export function MyAiAppsPage({client,admin=false}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiApps",undefined,scope),[busy,setBusy]=useState(null),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
  const disconnect=async id=>{if(busy)return;const mine=life.current;setBusy(id);let out;try{out=await client.disconnectAiApp(scope,id);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(null);setNote(out.ok?ha("disconnected"):errorText(out));if(out.ok)reload();};
  return html`<div class="s-section-layout hub-ai-apps" aria-busy=${ready===null||view===null?"true":undefined}>${!ready?html`<section class="card"><${StyleWait} ready=${ready} retry=${retry}/></section>`:view===null?html`<section class="card"><p role="status">${ha("loading")}</p></section>`:!view.ok?html`<section class="card"><${ReadError} value=${view} retry=${reload}/></section>`:html`
@@ -263,7 +274,8 @@ export function MyAiAppsPage({client}){
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
   ${/* M-4806: only when the admin allows external agents and this person may connect apps (the server's externalAgents). */
-    view.available!==false&&view.externalAgents===true?html`<${ExternalAgentCard} address=${view.address}/>`:null}
+    view.available!==false&&view.externalAgents===true?html`<${ExternalAgentCard} address=${view.address}/>`
+    :SHOW_EXTERNAL_WHEN_OFF&&view.externalAgents===false?html`<${ExternalAgentOffCard} admin=${admin}/>`:null}
   <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button>${app.agents?.length?html`<p class="note hub-answer-rules-help" id=${"hub-answer-rules-help-"+app.id}>${t("hubAnswerRules.help")}</p>`:null}${(app.agents||[]).map(agent=>html`<${AnswerRules} key=${agent.id} client=${client} scope=${scope} agent=${agent} helpId=${"hub-answer-rules-help-"+app.id}/>`)}</li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){
@@ -280,12 +292,13 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
  const pick=(kind,row)=>{const id=kind==="person"?`${row.person?.realm}/${row.person?.objectId}`:kind==="team"?row.id:row.objectId,name=row.name||row.displayName||row.cn||row.login;
   setDraft(old=>old.subjects.some(s=>s.kind===kind&&s.id===id)?old:{...old,subjects:[...old.subjects,{kind,id,name}]});};
  const save=async()=>{if(busy||!draft)return;const mine=life.current;setBusy(true);let out;try{out=await client[methods.save](scope,draft);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(false);setNote(out.ok?ha("saved"):errorText(out));if(out.ok)reload();};
- return html`<section class="card hub-ai-apps"><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
+ return html`<section class="card hub-ai-apps" id=${policy?undefined:"hub-admin-ai-apps"}><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
   <label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${draft.enabled} disabled=${busy} onChange=${e=>{const value=e.target.checked;setDraft(old=>({...old,enabled:value}));}}/><span>${words("adminSwitch")}</span></label>
   ${/* #5877: always here, so an administrator sees it exists; it needs AI apps on (the Hub turns both off together). */
     !policy?html`<label class="check"><input type="checkbox" checked=${draft.enabled&&!!draft.gateway} disabled=${busy||!draft.enabled} aria-describedby="hub-external-about" onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>
   <div class="hub-external-about" id="hub-external-about">${draft.enabled?null:html`<p class="note"><strong>${t("hubOrcaCard.adminFirst")}</strong></p>`}<p class="note">${t("hubOrcaCard.admin")}</p><p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p></div>
-  <p class="hub-external-steps"><a href="/ui/hub/exposures?section=ai-apps">${t("hubOrcaCard.adminSteps")}</a></p>`:null}
+  ${/* Only once My AI apps has something to show there: the saved setting, not the box above. */
+    view.gateway||SHOW_EXTERNAL_WHEN_OFF?html`<p class="hub-external-steps"><a href="/ui/hub/exposures?section=ai-apps">${t("hubOrcaCard.adminSteps")}</a></p>`:null}`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;

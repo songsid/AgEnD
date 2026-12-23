@@ -1,6 +1,6 @@
 /**
  * M-4806 (#5496): My AI apps shows how to connect an external agent (Orca) — only when the administrator allows external
- * agents and this person may connect apps (the server's `externalAgents`), never as a disabled teaser. The commands use
+ * agents and this person may connect apps (the server's `externalAgents`). The commands use
  * this Hub's own address (the bridge's `--hub`: the HTTPS origin of the MCP resource), each Copy copies exactly what is
  * shown, and the full guide is linked. #5877: Orca chat, Orca terminal and herdr each have their own complete steps.
  */
@@ -54,11 +54,23 @@ const bridge = (f: string) => readFileSync(new URL(`../packages/agendhub-bridge/
 const GUIDE = `https://github.com/songsid/AgEnD/blob/bridge-v${JSON.parse(bridge("package.json")).version}/packages/agendhub-bridge/README.md`;
 
 describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
-  it("shown only with external agents allowed and app permission; never a teaser otherwise", async () => {
+  it("the steps show only with external agents allowed and app permission", async () => {
     expect(titles(await hub({ externalAgents: true }))).toEqual(["Connect your app", "Connect an external agent (Orca / herdr)", "Connected apps"]);
     for (const view of [{ externalAgents: false }, {}, { available: false, externalAgents: true }]) {
       const pg = await hub(view);
-      expect([card(pg), titles(pg).includes("Connect an external agent (Orca / herdr)")], JSON.stringify(view)).toEqual([null, false]);
+      expect([pg.root.querySelector(".hub-bridge-steps"), pg.root.querySelector(".hub-bridge-line")], JSON.stringify(view)).toEqual([null, null]);
+      // #5877: the switch in code decides whether an off Hub names the feature; a Hub that doesn't report it never does.
+      expect(titles(pg).includes("Connect an external agent (Orca / herdr)"), JSON.stringify(view)).toBe(apps.SHOW_EXTERNAL_WHEN_OFF && view.externalAgents === false);
+    }
+  });
+
+  it.each([["en", "This is off for your account on this Hub. A Hub administrator can turn it on in Administration → Features → AI apps.", "Open AI apps settings"],
+    ["zh-TW", "這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI App」中開啟。", "開啟 AI App 設定"]])("#5877: the off card says who can turn it on, with no command; only an administrator gets the button (%s)", async (lang, off, open) => {
+    for (const admin of [false, true]) {
+      const pg = page({ url: `http://127.0.0.1:19280${AI_APPS}` }); mounted.push(pg); i18n.setLang(lang, { store: false });
+      await pg.mount(h(apps.ExternalAgentOffCard, { admin })); await settle(5);
+      expect(card(pg).textContent).toContain(off); expect(card(pg).querySelectorAll("code, button, select")).toHaveLength(0);
+      expect([...card(pg).querySelectorAll("a")].map((a: any) => [a.textContent, a.getAttribute("href")])).toEqual(admin ? [[open, "/ui/hub/admin?view=ai-apps"]] : []);
     }
   });
 

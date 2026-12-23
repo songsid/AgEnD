@@ -94,6 +94,13 @@ describe("S-297 each card on the tab that owns it", () => {
     expect(a.p.root.querySelector("#hub-admin-fleets")).toBeNull();
     expect(a.c.adminOverview).not.toHaveBeenCalled();
   });
+  it.each(["features", "ai-apps"])("#5877: ?view=%s opens Features; ?view=ai-apps brings the AI apps card into view", async (view) => {
+    const a = await admin({ view });
+    expect(a.tabs().find(([, on]) => on)).toEqual(["Features", true]);
+    await until(() => a.p.root.querySelector("#hub-admin-ai-apps"));
+    if (view === "ai-apps") { await until(() => a.scrolled.includes("hub-admin-ai-apps")); expect(a.scrolled).toContain("hub-admin-ai-apps"); }
+    else { await settle(80); expect(a.scrolled).not.toContain("hub-admin-ai-apps"); }
+  });
   it.each(["this-hub", "email"])("This Hub (?view=%s): the Hub, how long a sign-in lasts and email; ?view=email brings Email into view", async (view) => {
     const a = await admin({ view });
     await until(() => called(a.c, ["thisHub", "sessionLimits", "emailAdmin"]).length === 3);
