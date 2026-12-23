@@ -299,6 +299,67 @@ describe("one Windows task at a time", () => {
     child.send({ type: "finished", code: 1, cancelled: true }); child.close();
     expect(service.get(input.requestId)?.status).toBe("cancelled");
   });
+  it("S-467: a browser is attached only when the last detection said that Claude Code's help names --disallowedTools; otherwise the message still goes, and nothing is probed on send", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-s467-bridge-")), cli = join(dir, "cli.js"), kept = join(dir, "windows-cli-inventory.json");
+    writeFileSync(cli, "");
+    const browser = { endpoint: `ws://127.0.0.1:41234/${"ab".repeat(16)}`, authorization: `Bearer ${"A".repeat(43)}`, cli };
+    const task = (n: number) => ({ ...input, requestId: `12345678-1234-4321-abcd-12345678901${n}`, cli: "claude-code" as const, sandbox: "workspace-write" as const });
+    const rows = JSON.parse(readFileSync(DETECTED, "utf8")) as { home: string; clis: Array<{ id: string; supports: Record<string, unknown> }> };
+    /** What a fresh detection answers, with what it found in Claude Code's help. */
+    const detection = (denyTools: boolean) => ({ home: rows.home, clis: rows.clis.map(row => row.id === "claude-code" ? { ...row, supports: { ...row.supports, denyTools } } : row) });
+    /** One message with the browser on: what reached the worker's pipe. */
+    const send = async (service: WindowsCliBridge, n: number): Promise<{ op: string; browser?: unknown }> => {
+      vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+      service.start(task(n), () => true, { browser });
+      await launched();
+      expect(spawn, "one worker for the message, and no detection beside it").toHaveBeenCalledOnce();
+      const sent = JSON.parse(child.stdin.read().toString()) as { op: string; browser?: unknown };
+      child.send({ type: "finished", code: 1 }); child.close();
+      await vi.waitFor(() => expect(service.get(task(n).requestId)?.finishedAt).toBeTruthy());
+      return sent;
+    };
+    const detectAgain = async (service: WindowsCliBridge, denyTools: boolean): Promise<void> => {
+      vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+      const forced = service.probe({ force: true });
+      await Promise.resolve();
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+      child.send({ type: "probe", ...detection(denyTools) }); child.close();
+      await forced;
+    };
+    // A detection kept from before this was looked at: the row says nothing about the flag.
+    writeFileSync(kept, readFileSync(DETECTED, "utf8"));
+    const service = new WindowsCliBridge(launcher, kept);
+    expect(await send(service, 1)).toEqual({ op: "run", task: task(1) });
+    // The person presses Detect again, and this Claude Code's help names the flag: from the next message the browser is attached.
+    await detectAgain(service, true);
+    expect(await send(service, 2)).toEqual({ op: "run", task: task(2), browser });
+    // After an AgEnD restart the kept detection still says so.
+    expect(await send(new WindowsCliBridge(launcher, kept), 3)).toEqual({ op: "run", task: task(3), browser });
+    // Detected again with a Claude Code that does not know the flag: no browser, and the message still goes.
+    await detectAgain(service, false);
+    expect(await send(service, 4)).toEqual({ op: "run", task: task(4) });
+  });
+  it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
+    // What the worker now answers when the cancel arrives during its look at the agent browser's door.
+    const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();
+    service.cancel(input.requestId);
+    child.send({ type: "finished", code: null, cancelled: true }); child.close();
+    expect(service.get(input.requestId)).toMatchObject({ status: "cancelled", outcomeConfirmed: true });
+    expect(service.get(input.requestId)?.error).toBeUndefined();
+    // The slot is free: the next turn starts.
+    child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+    service.start({ ...input, requestId: "another-task-123456" });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    // What it answered before the fix: an error. The bridge keeps "cancelling" for it, for good.
+    service.cancel("another-task-123456");
+    child.send({ type: "error", terminal: true, message: "Task cancelled before launch" }); child.close();
+    expect(service.get("another-task-123456")).toMatchObject({ status: "cancelling", error: "Task cancelled before launch" });
+    // So the worker must not answer a cancel in that wait with an error: its source has one way out of the wait.
+    const worker = readFileSync(new URL("../src/windows-cli-worker.ts", import.meta.url), "utf8");
+    expect(worker).not.toContain(`Error("Task cancelled before launch")`);
+    expect(worker).toContain(`if (door === "cancelled") { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }`);
+    expect(worker.indexOf(`if (door === "cancelled")`)).toBeLessThan(worker.indexOf(`mkdtempSync(join(tmpdir(), "agend-windows-cli-"))`));
+  });
   it("#2945 CI: between the worker's finished line and its close, a snapshot is still running and a cancel cannot overwrite the outcome", async () => {
     const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();
     child.stdin.read();

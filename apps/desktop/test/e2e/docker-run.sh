@@ -49,6 +49,10 @@ for needed in "$here/seccomp-chromium.json" "$repo/dist/cli.js" "$repo/dist/e2e-
   [ -e "$needed" ] || { echo "missing $needed: build first (see the header of this file)" >&2; exit 2; }
 done
 
+# Which commit this checkout is at, and whether tracked files differ from it: in the log, so that a result can be tied
+# to a head. The builds themselves are not checked against it: build at the commit you mean to test.
+echo "e2e: checkout at $(git -C "$repo" rev-parse HEAD 2>/dev/null || echo "an unknown commit")$([ -z "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ] || echo ", with uncommitted changes")"
+
 # What the container sees of this computer, all read-only. From the repository: what the published AgEnD package
 # holds (the built CLI, its templates, its launcher, its dependencies) and the receipts its install step wrote.
 # From this folder: the built shell, the built tests, Electron, and the runner.

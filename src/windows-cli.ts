@@ -1,3 +1,4 @@
+import { agentBrowserDetection, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -35,6 +36,8 @@ export interface WindowsCliTask {
   status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
   startedAt: number; finishedAt?: number; output: string; error?: string;
   threadId?: string; outcomeConfirmed?: boolean;
+  /** S-467: how many agent browser output folders the worker could not remove after this task (a file was still held). */
+  browserOutputLeft?: number;
   /** Owned worker input evidence, never inferred from a starting or terminal status. */
   execInputProof?: Readonly<NativeExecInputProof>;
   /** Only the dedicated personal profile supplies this field, after terminal process completion. */
@@ -47,6 +50,8 @@ export interface WindowsRunOptions {
   personal?: true;
   answerOnly?: true;
   resumeSessionId?: string; onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; context?: string; machineId?: string;
+  /** S-467: the desktop app's agent browser for this message. Only for an agent of this computer; a paired Runtime's bridge never sends it on. */
+  browser?: NativeBrowserRequest;
   /** A credential profile NAME for a paired Runtime computer. It is only a name: that computer's Runtime turns it into its own folder. */
   credentialProfile?: string;
   /** Set only by a Runtime's own bridge, after it resolved `credentialProfile` under its profile root. Never an AgEnD-side or network value. */
@@ -303,6 +308,10 @@ export class WindowsCliBridge {
     if (options.answerOnly && !options.personal) throw Error("Answer only requires a personal Runtime");
     if (options.personal) assertPersonalTask(input, options as unknown as Record<string, unknown>);
     if (options.mcp) options = {...options,mcp:validateNativeMcpConnection(options.mcp)};
+    if (options.browser) {
+      if (options.machineId || options.personal || input.cli !== "claude-code" || input.sandbox !== "workspace-write") throw new Error("Invalid agent browser request");
+      options = {...options,browser:validateNativeBrowserRequest(options.browser,input.cwd)};
+    }
     if (options.context !== undefined && (typeof options.context !== "string" || options.context.length > 2000 || options.context.includes("\0"))) throw new Error("Invalid native task context");
     if (options.credentialHome !== undefined && (!isCredentialProfileCli(input.cli) || !validWindowsDirectory(options.credentialHome))) throw new Error("Invalid credential profile folder");
     const old = this.tasks.get(input.requestId);
@@ -317,6 +326,13 @@ export class WindowsCliBridge {
     if (!detected) throw new Error("Detect the Windows CLIs first (Settings → Windows CLI → Detect again)");
     if (!detected.runnable) throw new Error(detected.reason || "This Windows CLI could not run at the last detection; detect again after fixing it");
     if (options.mcp && !detected.supports?.mcp) throw new Error("Update this Windows CLI and detect it again to use scoped AgEnD MCP tools");
+    // S-467: the browser's other tools are denied by name, which needs a flag of the CLI, and the worker adds that
+    // flag whenever a browser is attached. So a browser is attached only when the kept detection says "yes" to it
+    // (`agentBrowserDetection`: one reading, which the desktop app's panel uses too, so the panel offers On exactly
+    // where this line attaches). Any other answer gives no browser: a CLI without the flag would otherwise refuse
+    // the whole message. The message itself runs as always, with AgEnD's own tools. Nothing is probed here: the
+    // person presses Detect again, and the panel says so for such an agent.
+    if (options.browser && agentBrowserDetection(this.cachedProbe) !== "yes") { const { browser: _noBrowser, ...rest } = options; options = rest; }
     if(options.answerOnly && (!["sandbox-unavailable","profile-unavailable"].includes(detected.personalStatus??"") || detected.answerOnlyStatus!=="ready"))throw Error("Answer only has not passed on this computer");
     if (input.sandbox === "read-only" && !detected.readOnlySupport) throw new Error("The installed Windows CLI cannot enforce the selected read-only policy");
     if (this.submitted.size >= 4096) throw new Error("Preview request limit reached; restart AgEnD before submitting new tasks");
@@ -420,6 +436,7 @@ export class WindowsCliBridge {
                   }
                 }
                 if (provider.trim()) { providerEvent(provider); provider = ""; }
+                if (!options.personal && e.browserOutputLeft === 1) task.browserOutputLeft = 1;
                 finished = true;
                 if (task.status === "cancelling" || e.cancelled) task.status = "cancelled";
                 else if (task.status !== "failed") task.status = e.code === 0 && turnCompleted ? "completed" : "failed";
@@ -439,7 +456,7 @@ export class WindowsCliBridge {
           if (finished) this.active = null;
           resolve();
         });
-        child.stdin!.write(`${JSON.stringify({ op: "run", task: input, ...(options.execInput?{execInput:options.execInput}:{}), ...(options.personal ? { personal: true, ...(options.answerOnly ? { answerOnly: true } : {}) } : {}), ...(options.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),...(options.mcp ? {mcp:options.mcp} : {}),...(options.context ? {context:options.context} : {}),...(options.credentialHome ? {credentialHome:options.credentialHome} : {}) })}\n`);
+        child.stdin!.write(`${JSON.stringify({ op: "run", task: input, ...(options.execInput?{execInput:options.execInput}:{}), ...(options.personal ? { personal: true, ...(options.answerOnly ? { answerOnly: true } : {}) } : {}), ...(options.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),...(options.mcp ? {mcp:options.mcp} : {}),...(options.browser ? {browser:options.browser} : {}),...(options.context ? {context:options.context} : {}),...(options.credentialHome ? {credentialHome:options.credentialHome} : {}) })}\n`);
       });
     } catch (e) { task.error = e instanceof Error ? e.message : "Windows CLI launch failed"; task.status = "failed"; task.outcomeConfirmed = true; task.finishedAt = Date.now(); this.active = null; }
     finally { try { options.onSettled?.(visible(task)); } catch (e) { task.error = `Could not save Windows conversation: ${e instanceof Error ? e.message : e}`; task.status = "failed"; } }

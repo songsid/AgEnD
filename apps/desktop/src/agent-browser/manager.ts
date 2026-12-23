@@ -10,6 +10,7 @@ import type { BrowserChoice } from "./browser-path.js";
 import { isAgentName } from "./browser-path.js";
 import type { FilterOptions } from "./cdp-filter.js";
 import type { FromHelper, ToHelper } from "./helper.js";
+import { FIRST_PAGE_MS } from "./session.js";
 
 export type BrowserState = "off" | "starting" | "on" | "stopping" | "failed";
 
@@ -34,6 +35,8 @@ export interface HelperHandle {
 export interface ManagerOptions {
   /** `<shell data>/agent-browsers`. */
   dataDir: string;
+  /** S-467: `<AgEnD home>/agent-browsers`, where each agent's config file is written so that AgEnD finds it. Not named: beside the profile, as before. */
+  linkDir?: string;
   /** The browser to start, or null when this computer has none: then nothing can be turned on, and the reason is shown. */
   browser: BrowserChoice | null;
   startHelper: () => HelperHandle;
@@ -50,6 +53,14 @@ interface Entry {
   helper: HelperHandle | null;
   timer: unknown;
 }
+
+/**
+ * How long a whole start may take before the app gives up on it and ends the helper: the wait for the browser's
+ * first page (`FIRST_PAGE_MS`) and time around it for the helper to start and the door to open. Longer than that
+ * wait on purpose: a browser that shows no page must fail by the session's own limit, which takes the browser down
+ * in order and says what happened.
+ */
+export const START_TIMEOUT_MS = FIRST_PAGE_MS + 15_000;
 
 export const NO_BROWSER = "No Chrome was found on this computer, and no Chromium is configured";
 
@@ -138,8 +149,8 @@ export class AgentBrowsers {
       if (entry.status.state !== "starting") return;
       this.#set(agent, entry, "failed", "The browser did not start in time");
       helper.kill();
-    }, this.#options.startTimeoutMs ?? 30_000);
-    helper.send({ type: "start", agent, dataDir: this.#options.dataDir, browser, ...(this.#options.guardPrivate === undefined ? {} : { guardPrivate: this.#options.guardPrivate }) });
+    }, this.#options.startTimeoutMs ?? START_TIMEOUT_MS);
+    helper.send({ type: "start", agent, dataDir: this.#options.dataDir, ...(this.#options.linkDir === undefined ? {} : { linkDir: this.#options.linkDir }), browser, ...(this.#options.guardPrivate === undefined ? {} : { guardPrivate: this.#options.guardPrivate }) });
   }
 
   /** Off, for one agent: its browser closes, its door closes, its secret is deleted. */

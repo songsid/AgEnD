@@ -171,11 +171,75 @@ and from the person's own browser, and it is **off until a person turns it on**.
 
 - **Where.** "Agent browsers" in the bar opens a panel in place of the dashboard: the fleet's agents, each Off or On.
   Nothing is saved: after the shell is closed and opened again, every browser is off.
-- **The first On for an agent asks first**, and says what it means: the agent can then open any website and services
-  on this computer, can use any account signed in to in that browser, and "Read only" cannot be enforced there.
-- **While it is on**, the panel shows the path of a config file, with "Copy path". Start that agent's Playwright MCP
-  with `--config <that file>`. The file's content is new at every On, so the agent's tool must be restarted after
-  Off and On. Writing this into an agent's CLI configuration is not done by the shell.
+- **The first On for an agent asks first**, and says what it means: the browser is the agent's way to the internet;
+  the agent can already read every file the person can, and could type what it reads into a page; a page it opens
+  can tell it what to do; it can use any account signed in to in that browser; and "Read only" cannot be enforced
+  there. The question is asked again after the fleet was left and chosen again.
+- **While it is on**, the panel shows the path of a config file, with "Copy path". The file is written into the
+  fleet's own home, `<AgEnD home>/agent-browsers/<agent>/playwright-mcp.json`; the profile and the logs stay in the
+  shell's data.
+- **On Windows, AgEnD connects the agent by itself (S-467).** Only for an agent of this computer that runs once per
+  message with Claude Code and file access "workspace-write". From its next message that agent's Claude Code is
+  started with Playwright MCP as a second server; nothing is edited by hand, and Off counts from the next message
+  too. The panel shows every other Windows agent without On, with the reason: read-only (a browser clicks and types
+  on websites), a persistent terminal (not available yet), another CLI, another computer. How it is done:
+  - **Each message starts on an empty page.** The page an agent opened in one message is closed in the next: the
+    only tab is an empty one again (seen in Windows run 51381777969). The agent is told so in its message, so that
+    it opens the page again instead of promising to go on where it was. Whether cookies and sign-ins of the
+    browser's profile stay between messages has not been shown in a run. Keeping pages open is not built.
+  - On waits until the browser shows its first page before it writes the file (up to 45 s; a first start on
+    Windows took 4.5 s). Before that an agent's first message could ask a browser with no window for a tab and
+    wait without end (Windows run 51377329520).
+  - AgEnD looks for the file at each message, reads it as data (a door on 127.0.0.1 and its secret, not one key
+    more) and writes its own copy for Playwright MCP into the message's private temp folder. The shell's file is
+    never handed on: a Playwright config can name a program to start, and a file in a folder must not do that.
+  - The program that is run, Playwright MCP's `cli.js`, never comes from that file. The shell names it in a variable
+    when it starts AgEnD (`AGEND_AGENT_BROWSER_MCP_CLI`); Playwright MCP is one of the shell's own packages, pinned.
+    A path inside the agent's work folder is refused. An AgEnD that was started another way gives no browser tools,
+    and the panel does not know that: a known gap. The agent is told so in its message.
+  - Sixteen browser tools are allowed by name (opening, reading, clicking, typing, tabs, screenshots). Playwright
+    MCP offers nine more whatever its config says, one of which runs code with all the person's rights. Those nine
+    are passed to Claude Code as denied by name (`--disallowedTools`), which takes them out of what the model is
+    shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
+    Windows run fails when the two lists together are not exactly what the pinned server offers (run 51392327861:
+    they are).
+  - **Whether this computer's Claude Code can be given a browser is read from AgEnD's kept detection of the CLIs,
+    by one function that both sides use** (`agentBrowserDetection`, in the rule file the shell keeps a copy of).
+    AgEnD attaches a browser only on its "yes": Claude Code could run at the last detection, is not signed out,
+    and its help named every flag the browser needs. The panel offers On on the same "yes" and otherwise shows the
+    agent without On, with what to do: press Detect again (Settings → Runtime, the This PC card) when nothing is
+    said yet or the last check failed, update Claude Code when a check that worked did not find a flag, sign in
+    when it is signed out. A kept file that is missing, cannot be understood, or lacks a field of its envelope
+    counts as "not checked yet", never as a yes. **After an update to this version nothing is said yet, so Detect
+    again must be pressed once.** The message of an agent that gets no browser runs as always.
+  - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
+    hard, with no door behind it, costs the agent nothing: the message runs without a browser.
+  - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are
+    resolved first, and a folder that cannot be looked at counts as one that touches): it could write its own file.
+    Agents whose names differ only in capital letters get none either, whatever their kind: on Windows the two are
+    one folder. The panel shows both without On and with the reason. It asks AgEnD's own rule
+    (`src/agent-browser-link.ts`; the shell keeps a copy, held identical by a test), so it offers On only where
+    AgEnD gives the browser.
+  - One desktop app at a time holds an AgEnD home's agent browsers. Two apps with different data folders can be
+    pointed at one home; the second one then removes no file there, offers no On and says why. The holder is
+    whoever listens on a name made from the home's real place (a named pipe on Windows, a socket that is no file
+    on Linux), which the system takes back when that app ends, however it ends. Whenever it is not clear that this
+    app alone holds the home, it does not: a home whose real place cannot be found out is not held. The app sweeps
+    nothing at its start but the home it holds; its own data folder is not swept (it can be another app's home).
+  - **Not on macOS yet.** macOS has only names that are files, which stay behind when an app ends hard, and two
+    apps that each "cleared a leftover" would both hold the home. So no agent browser is offered there, and the
+    panel says so. macOS needs a way of its own to hold a home.
+  - Off, or the shell going away, while a browser is still starting (On waits up to 45 s for its first page) takes
+    that browser down like a started one: it is asked to quit, waited for, and ended if it stays.
+  - A message that is sent again gets the sentence about its browser that it got the first time, whatever changed
+    since. Which sentence that was is saved with the message.
+  - A Windows agent's own name is `windows-<id>`, so its folder is plain letters whatever the person called it. The
+    panel and the On question show the given name (`display_name`) with the agent's own name beside it, as in
+    "小幫手 (windows-0a1b2c3d)": the given name can be changed, also at the agent's own request, the other cannot. Agents of other kinds whose names
+    hold letters a folder cannot safely be made from are not listed; the panel says how many, and that they get no
+    browser.
+- **Everywhere else, by hand:** start that agent's Playwright MCP with `--config <that file>`. The file's content is
+  new at every On, so the agent's tool must be restarted after Off and On.
 - **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is
   no longer in the fleet, when "Cannot confirm" has lasted three looks (one unreadable look takes no browser away,
   but nothing can be turned on meanwhile), and when the shell quits. When the shell is ended hard (a crash, the Task
@@ -222,8 +286,15 @@ browser runs as the person, and the protocol that drives it controls everything 
 
 - **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
   file's mode), and the dashboard. The file's mode keeps other users out on Linux and macOS only. On Windows a mode
-  protects nothing: there it would rest on the permissions of the folder the file is in, and the agent browser has
-  not been tried on Windows at all.
+  protects nothing: there it rests on the permissions of the folder the file is in, which is why AgEnD's home must stay
+  inside the person's profile. On Windows the agent browser has been turned on and off with the installed Chrome on
+  GitHub's Windows machine, and used by a stand-in for Claude Code through AgEnD (S-467); a real Claude Code with a
+  sign-in has not used it in any run.
+- **Between an agent's messages nobody holds the door.** An agent that runs once per message is connected only while
+  a message runs; the door refuses a second caller only then. In between, any program of this person that reads the
+  file can use that browser.
+- **The agent's own answer tools stay open while it browses.** A page that misleads the agent can also make it send
+  messages through AgEnD.
 - **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
   an agent's config file and use its browser. Each agent has its own browser, profile and cookies, but that is order,
   not a wall.

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserDetection, agentBrowserForMessage } from "../../src/agent-browser-link.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, DETECTION_FILE, agentBrowserSnapshotFrom, agentNamesFrom, browserDetectionFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -492,4 +493,171 @@ test("a start or a stop that is no longer wanted when its moment comes runs noth
   const plain = harness();
   await runtimeWith(plain).start();
   assert.equal(plain.seen.spawns.length, 1);
+});
+
+test("S-467: what the app itself tells the AgEnD it starts is set whatever the settings' environment holds, and never replaces AGEND_HOME", async () => {
+  const cli = "/opt/app/node_modules/@playwright/mcp/cli.js";
+  // The settings name an environment, and name the same variable otherwise: the app's own value counts.
+  const named = harness();
+  const withSettings = new LocalRuntime({ ...CONFIG, env: { ...CONFIG.env, AGEND_AGENT_BROWSER_MCP_CLI: "/somewhere/else/cli.js" } }, { PATH: "/shell/bin" }, "/shell/logs", named.deps, "throw", { AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: "/not/this" });
+  await withSettings.start();
+  assert.deepEqual(named.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: HOME });
+  // Nothing to tell: the environment is what it was.
+  const plain = harness();
+  await runtimeWith(plain).start();
+  assert.deepEqual(plain.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: HOME });
+});
+
+/** A Windows agent AgEnD serves by itself, in its usual work folder beside the browsers' folder. */
+const WIN_HOME = "C:\\Users\\ann\\.agend";
+const served = (more = ""): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work'${more} }`;
+/** Every place is where it says it is, unless a test says otherwise. */
+const asWritten = (path: string): string => path;
+/**
+ * AgEnD's kept detection as it writes it: the envelope and one row per CLI. `row` changes Claude Code's row, `supports`
+ * what it supports, `envelope` the fields around the rows (undefined leaves a field out).
+ */
+const detected = (supports: Record<string, unknown> = {}, row: Record<string, unknown> = {}, envelope: Record<string, unknown> = {}): string => JSON.stringify({ home: "C:\\Users\\ann", probedAt: 1_800_000_000_000,
+  clis: [{ id: "codex", runnable: true, authenticated: true, supports: { execution: true, mcp: true } },
+    { id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", runnable: true, authenticated: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, ...row }], ...envelope });
+const DETECTED_YES = detected();
+/**
+ * This file's stand-in keeps its files under "/" paths, so a runtime made with it reads nothing on Windows (S-500).
+ * The new checks that go through such a runtime are for the other systems until that is corrected; what they check
+ * of the text itself runs everywhere.
+ */
+const STAND_IN_FILES_READABLE = process.platform !== "win32";
+
+test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgEnD itself only for a Windows agent of this computer, once per message, Claude Code, workspace-write", () => {
+  const yaml = [
+    "instances:",
+    `  scout: ${served()}`,
+    "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only, working_directory: 'C:\\Users\\ann\\work' }",
+    "  unsaid: { runtime: windows, backend: claude-code, working_directory: 'C:\\Users\\ann\\work' }",
+    `  pane: ${served(", native_adapter: pane")}`,
+    "  codex: { runtime: windows, backend: codex, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work' }",
+    `  far: ${served(", machine_id: 11111111-2222-3333-4444-555555555555")}`,
+    "  linux: { backend: claude-code }",
+    `  Twin: ${served()}`,
+    `  twin: ${served()}`,
+    "  empty:",
+    `  ../x: ${served()}`,
+    "",
+  ].join("\n");
+  const snapshot = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, DETECTED_YES);
+  assert.deepEqual({ ...snapshot.facts }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", Twin: "same-name", twin: "same-name", empty: "manual" });
+  // One read: the names, the facts and the count are of the same text, and every listed agent has a fact.
+  assert.deepEqual(snapshot.agents, agentNamesFrom(yaml));
+  assert.deepEqual(Object.keys(snapshot.facts), snapshot.agents);
+  assert.equal(snapshot.unlisted, 1);
+  for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) { const none = agentBrowserSnapshotFrom(nothing, WIN_HOME, asWritten); assert.deepEqual({ ...none, facts: { ...none.facts }, labels: { ...none.labels } }, { agents: [], facts: {}, labels: {}, unlisted: 0 }); }
+  if (STAND_IN_FILES_READABLE) {
+    const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
+    assert.equal(runtime.agentBrowserSnapshot().facts.reader, "read-only");
+    assert.equal(runtime.agentBrowserSnapshot().facts.linux, "manual");
+    assert.deepEqual(runtime.agentBrowserSnapshot().agents, runtime.agents());
+  }
+});
+
+test("S-467: the app says 'automatic' only where AgEnD would give the browser: a work folder that touches the browsers' folder gets none", () => {
+  const at = (cwd: string): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: '${cwd}' }`;
+  const yaml = [
+    "instances:",
+    `  parent: ${at(WIN_HOME)}`,                                   // AgEnD's own home: contains the folder
+    `  drive: ${at("C:\\")}`,
+    `  itself: ${at(`${WIN_HOME}\\agent-browsers`)}`,
+    `  child: ${at(`${WIN_HOME}\\agent-browsers\\child`)}`,        // inside it: its own "on" file would be in reach
+    `  other-case: ${at("c:\\USERS\\Ann\\.AGEND")}`,
+    `  alias: ${at("D:\\link-to-home")}`,                          // a link (junction) to AgEnD's home
+    `  hidden: ${at("E:\\no-right-to-look")}`,                     // a place that cannot be looked at
+    `  beside: ${at(`${WIN_HOME}\\workspaces\\beside`)}`,          // the usual work folder: inside the home, beside the folder
+    `  near: ${at(`${WIN_HOME}\\agent-browsers-notes`)}`,
+    "  nowhere: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    "",
+  ].join("\n");
+  const real = (path: string): string => {
+    if (path.toLowerCase().startsWith("d:\\link-to-home")) return WIN_HOME + path.slice("d:\\link-to-home".length);
+    if (path.toLowerCase().startsWith("e:\\")) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    return path;
+  };
+  const facts = { ...agentBrowserSnapshotFrom(yaml, WIN_HOME, real, DETECTED_YES).facts };
+  // A folder that cannot be looked at gets no browser either, but for what is true of it: "cannot be confirmed", not "overlaps".
+  assert.deepEqual(facts, { parent: "work-folder", drive: "work-folder", itself: "work-folder", child: "work-folder", "other-case": "work-folder", alias: "work-folder", hidden: "unknown",
+    beside: "automatic", near: "automatic", nowhere: "work-folder" });
+  // The same question, asked of AgEnD's own rule with what AgEnD asks it with, gives the same yes and no.
+  for (const [name, cwd] of [["parent", WIN_HOME], ["child", `${WIN_HOME}\\agent-browsers\\child`], ["alias", "D:\\link-to-home"], ["hidden", "E:\\no-right-to-look"], ["beside", `${WIN_HOME}\\workspaces\\beside`]] as const) {
+    const given = agentBrowserForMessage({ home: WIN_HOME, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd }, env: { [AGENT_BROWSER_MCP_CLI_ENV]: "C:\\app\\cli.js" }, others: Object.keys(facts) }, { read: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }, isFile: () => true, real });
+    assert.equal(given.sentence === "fixed", facts[name] === "automatic", name);
+  }
+});
+
+test("S-467: the panel offers On only where AgEnD's own reading of its kept detection says yes; otherwise it says what to do, and never offers On by mistake", () => {
+  const yaml = ["instances:", `  scout: ${served()}`, "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only, working_directory: 'C:\\Users\\ann\\work' }", "  linux: { backend: claude-code }", ""].join("\n");
+  const scout = (detection: string | null): string => agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts.scout!;
+  assert.equal(scout(DETECTED_YES), "automatic");
+  // A check that worked did not find the flag the denied tools need, or the flags AgEnD's own tools need: update first.
+  assert.equal(scout(detected({ denyTools: false })), "cli-too-old");
+  assert.equal(scout(detected({ mcp: false })), "cli-too-old");
+  // Signed out: AgEnD would refuse the message itself, so the panel promises nothing and says what to do. Also when the flag is there.
+  assert.equal(scout(detected({}, { authenticated: false, runnable: false })), "sign-in");
+  // The last check failed (the help gave nothing usable, or only a part of it): the row could not run, and says nothing of the flag.
+  assert.equal(scout(detected({ execution: false, mcp: false, denyTools: undefined }, { runnable: false, authenticated: null, reason: "The Windows CLI help check returned no usable output" })), "detect-again");
+  assert.equal(scout(detected({ denyTools: true }, { runnable: false })), "detect-again", "a flag that came back in part of a failed check is no yes");
+  // Nothing is said: kept from before the flag was looked at, missing, or not to be understood. Never a yes.
+  const silent = [null, "", "{", "[]", "null", "5", JSON.stringify({ clis: 5 }), JSON.stringify({ clis: [] }), detected({ denyTools: undefined }), detected({ denyTools: "true" }), detected({ denyTools: 1 }), detected({ denyTools: null }),
+    detected({}, { id: "claude" }), detected({}, { supports: "yes" }), detected({}, { supports: null })];
+  for (const detection of silent) assert.equal(scout(detection), "detect-again", String(detection));
+  // A kept file AgEnD itself throws away after a restart (a field of its envelope is missing or of another type) is no yes either.
+  for (const envelope of [{ home: undefined }, { probedAt: undefined }, { home: 5 }, { probedAt: "1800000000000" }, { clis: undefined }])
+    assert.equal(scout(detected({}, {}, envelope)), "detect-again", JSON.stringify(envelope));
+  // The reading is AgEnD's own function, of which the app keeps an identical copy: the panel's answer is that function's answer.
+  for (const detection of [DETECTED_YES, detected({ denyTools: false }), detected({}, { authenticated: false }), detected({}, { runnable: false }), detected({ denyTools: undefined }), detected({}, {}, { home: undefined })])
+    assert.equal(browserDetectionFrom(detection), agentBrowserDetection(JSON.parse(detection)));
+  assert.deepEqual([browserDetectionFrom(null), browserDetectionFrom("not json")], ["not-checked", "not-checked"]);
+  // Only an agent that would otherwise get a browser is told so: the others keep their own reason, and a hand-connected one is as before.
+  for (const detection of [DETECTED_YES, detected({ denyTools: false }), null]) {
+    const facts = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts;
+    assert.deepEqual([facts.reader, facts.linux], ["read-only", "manual"]);
+  }
+  // Through the runtime: the file is read from AgEnD's home, beside fleet.yaml; with no such file the answer is "detect again".
+  if (STAND_IN_FILES_READABLE) {
+    const files = (detection?: string): Record<string, string> => ({ "fleet.yaml": `health_port: 29411\n${yaml}`, ...(detection === undefined ? {} : { [DETECTION_FILE]: detection }) });
+    assert.equal(runtimeWith(harness({ files: files(DETECTED_YES) })).agentBrowserSnapshot().facts.scout, "automatic");
+    assert.equal(runtimeWith(harness({ files: files(detected({ denyTools: false })) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
+    assert.equal(runtimeWith(harness({ files: files(detected({}, { authenticated: false })) })).agentBrowserSnapshot().facts.scout, "sign-in");
+    assert.equal(runtimeWith(harness({ files: files() })).agentBrowserSnapshot().facts.scout, "detect-again");
+    assert.equal(runtimeWith(harness({ files: files("not json") })).agentBrowserSnapshot().facts.scout, "detect-again");
+  }
+  assert.equal(DETECTION_FILE, "windows-cli-inventory.json");
+});
+
+test("S-467: names that differ only in capital letters get no browser whatever the agents' kind: a hand-connected one beside a Windows one too", () => {
+  const yaml = ["instances:", "  Scout: { backend: claude-code }", `  scout: ${served()}`, "  mapper: { backend: claude-code }", "  Mapper: { backend: codex }", `  alone: ${served()}`, "  plain: {}", ""].join("\n");
+  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, DETECTED_YES).facts }, { Scout: "same-name", scout: "same-name", mapper: "same-name", Mapper: "same-name", alone: "automatic", plain: "manual" });
+  // An agent that is not listed (its name cannot be a folder's) still counts as a name another one can collide with.
+  assert.equal(agentBrowserSnapshotFrom(`instances:\n  "sc out": {}\n  scout: ${served()}\n  SCOUT: {}\n`, WIN_HOME, asWritten).facts.scout, "same-name");
+});
+
+test("S-467: what the person called an agent is read from fleet.yaml, as a line of plain text and nothing else", () => {
+  const yaml = [
+    "instances:",
+    "  windows-0a1b2c3d-1111-2222-3333-444455556666: { runtime: windows, display_name: 小幫手 }",
+    "  scout: { display_name: '  Scout the reader  ' }",
+    "  bare: { backend: claude-code }",
+    "  empty: { display_name: '' }",
+    "  number: { display_name: 5 }",
+    `  long: { display_name: ${"x".repeat(81)} }`,
+    '  broken: { display_name: "two\\nlines" }',
+    "  ../x: { display_name: outside }",
+    "",
+  ].join("\n");
+  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).labels }, { "windows-0a1b2c3d-1111-2222-3333-444455556666": "小幫手", scout: "Scout the reader" });
+  if (STAND_IN_FILES_READABLE) assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().labels.scout, "Scout the reader");
+});
+
+test("the agents that are left out of the list are counted: names a folder cannot safely be made from", () => {
+  const yaml = "instances:\n  scout: {}\n  classic-小幫手-1234: {}\n  ../x: {}\n  windows-0a1b2c3d-1111-2222-3333-444455556666: {}\n";
+  assert.equal(agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).unlisted, 2);
+  assert.deepEqual(agentNamesFrom(yaml), ["scout", "windows-0a1b2c3d-1111-2222-3333-444455556666"]);
+  if (STAND_IN_FILES_READABLE) assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().unlisted, 2);
 });

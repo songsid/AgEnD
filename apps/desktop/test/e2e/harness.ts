@@ -113,6 +113,9 @@ async function main(): Promise<void> {
   const counts = { starts: 0, stops: 0, confirms: 0, agentLists: 0, browserConfirms: 0 };
   let scratchAgents = ["scratch-one", "scratch-two"];
   let browserConfirmAnswer = false;
+  /** What the On question named, each time it was put. */
+  const browserQuestions: string[] = [];
+  const LONG_GIVEN_NAME = "a helper with a very long given name ".repeat(3).slice(0, 80);
   /** The browsers phase can make the fleet look unconfirmed for a while, as a contradicting pid file would. */
   let pretendUnproven = false;
   /** The secrets of the agent browsers this phase turned on: looked for on screen here, and in every file by the runner. */
@@ -140,6 +143,9 @@ async function main(): Promise<void> {
     // The scratch fleet has no agents (it must start none). The browsers phase stands two names in: the shell asks
     // for this list only once it has proven the fleet, and that is part of what the phase checks.
     agents: () => { counts.agentLists += 1; return PHASE === "browsers" ? [...scratchAgents] : inner.agents(); },
+    // The second stand-in agent was given the longest name AgEnD lets a person give: the row cuts it short, and the
+    // agent's own name beside it must stay whole (S-467).
+    ...(PHASE === "browsers" ? { agentBrowserSnapshot: () => { counts.agentLists += 1; return { agents: [...scratchAgents], facts: Object.fromEntries(scratchAgents.map(agent => [agent, "manual" as const])), labels: { "scratch-two": LONG_GIVEN_NAME }, unlisted: 0 }; } } : {}),
   });
 
   const shell: RunningShell = await startShell(app, {
@@ -150,7 +156,7 @@ async function main(): Promise<void> {
     openExternal: url => { external.push(url); },
     confirmStop: async () => { counts.confirms += 1; return confirmAnswer; },
     dataDir: app.getPath("userData"),
-    confirmBrowserOn: async () => { counts.browserConfirms += 1; return browserConfirmAnswer; },
+    confirmBrowserOn: async (_window, _strings, agent) => { counts.browserConfirms += 1; browserQuestions.push(agent); return browserConfirmAnswer; },
   });
   const origin = shell.runtime.origin;
   const port = Number(new URL(origin).port);
@@ -376,6 +382,8 @@ async function main(): Promise<void> {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
     await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open", 90_000);
     const dataDir = join(app.getPath("userData"), "agent-browsers");
+    // S-467: the config files are in AgEnD's own home, `<home>/agent-browsers/<agent>/`; profiles and logs stay in the shell's data.
+    const linkDir = join(home, "agent-browsers");
     interface Row { agent: string; state: string; stateText: string; button: string; disabled: boolean; path: string; notes: string[]; copy: boolean }
     const panel = (): Promise<{ open: boolean; mainHidden: boolean; toggle: string; intro: string; empty: string; rows: Row[] }> => inShell(`(() => ({
       open: !document.getElementById("browsers").hidden, mainHidden: document.getElementById("main").hidden, toggle: document.getElementById("browsers-toggle").textContent,
@@ -431,7 +439,7 @@ async function main(): Promise<void> {
       opened.mainHidden && opened.toggle === "Back" && !shell.dashboardView.getVisible() && opened.empty === ""
       && JSON.stringify(opened.rows.map(row => [row.agent, row.state, row.stateText, row.button, row.disabled, row.path])) === JSON.stringify([["scratch-one", "off", "Off", "Turn on", false, ""], ["scratch-two", "off", "Off", "Turn on", false, ""]]),
       opened);
-    check("nothing of an agent's browser exists before a person turns one on", processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0 && !existsSync(dataDir));
+    check("nothing of an agent's browser exists before a person turns one on", processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0 && !existsSync(dataDir) && !existsSync(linkDir));
     await capture("05-browsers-off");
 
     // ── The first On asks; "Cancel" leaves everything off ──
@@ -457,8 +465,8 @@ async function main(): Promise<void> {
     const newPorts = listeningPorts().filter(port => !portsBefore.includes(port));
     check("turning a browser on opens exactly one port on this computer: the door named in the config file",
       newPorts.length === 1 && first.endpoint.startsWith(`ws://127.0.0.1:${newPorts[0]}/`), { newPorts, door: first.endpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1") });
-    check("its config file is in this agent's folder, its owner's alone, and names a door on this computer with a secret",
-      file.startsWith(`${join(dataDir, "scratch-one")}/`) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
+    check("its config file is in AgEnD's home under this agent's name (none beside the profile), its owner's alone, and names a door on this computer with a secret",
+      file === join(linkDir, "scratch-one", "playwright-mcp.json") && !existsSync(join(dataDir, "scratch-one", "playwright-mcp.json")) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
     check("the row shows the file, how to use it, and that the agent's tool must be restarted after Off and On",
       on?.button === "Turn off" && on.copy && on.notes.length === 2 && on.notes[0]!.includes("--config") && on.notes[1]!.includes("restart the agent's Playwright MCP"), on);
     check("the other agent is untouched", (await rowOf("scratch-two"))?.state === "off" && processesOf("scratch-two").length === 0);
@@ -474,6 +482,18 @@ async function main(): Promise<void> {
     })()`);
     check("at the smallest window every button of the panel and the bar is whole and inside, and the long path wraps instead of pushing them out",
       small.width <= 640 && !small.overflow && small.buttons.length >= 5 && small.buttons.every(box => box.left >= 0 && box.right <= small.width) && small.path.right <= small.width, small);
+    // S-467: a long given name is cut short by the row; the agent's own name beside it is whole, inside the row, and
+    // before the row's button. It is what says which agent this is.
+    const named = await inShell<{ given: { cut: boolean; text: string }; own: { text: string; whole: boolean; left: number; right: number } | null; button: number; width: number; plain: number }>(`(() => {
+      const row = document.querySelector('.browser-row[data-agent="scratch-two"]'), given = row.querySelector(".browser-agent"), own = row.querySelector(".browser-own-name");
+      const box = own ? own.getBoundingClientRect() : null;
+      return { given: { cut: given.scrollWidth > given.clientWidth, text: given.textContent },
+        own: own ? { text: own.textContent, whole: own.scrollWidth <= own.clientWidth && box.width > 0, left: box.left, right: box.right } : null,
+        button: row.querySelector(".browser-turn").getBoundingClientRect().left, width: window.innerWidth,
+        plain: document.querySelectorAll('.browser-row[data-agent="scratch-one"] .browser-own-name').length };
+    })()`);
+    check("at the smallest window a long given name is cut short, and the agent's own name beside it is whole and inside the row; an agent with no given name shows only its own",
+      named.given.cut && named.given.text === LONG_GIVEN_NAME && named.own !== null && named.own.text === "(scratch-two)" && named.own.whole && named.own.left >= 0 && named.own.right <= named.button && named.plain === 0, named);
     await capture("05c-browsers-narrow");
     shell.window.setSize(1280, 860);
     await sleep(600);
@@ -544,6 +564,8 @@ async function main(): Promise<void> {
     const closedAgain = await waitFor("the panel to close", panel, view => !view.open, 10_000);
     check("Back returns to the dashboard, with the browser still on", closedAgain.toggle === "Agent browsers" && shell.dashboardView.getVisible() && processesOf("scratch-one").length > 0);
     check("the question before the first On was put three times in all: once refused and once for each agent", counts.agentLists > 0 && counts.browserConfirms === 3, counts);
+    // The question names the agent with its own name whole; a long given name is cut before it, never the own name.
+    check("the On question names each agent by its own name, whole, also beside a long given name", JSON.stringify(browserQuestions) === JSON.stringify(["scratch-one", "scratch-one", `${LONG_GIVEN_NAME.slice(0, 40)}… (scratch-two)`]), browserQuestions);
     // That browser is left on: the runner checks that nothing of it is left once the shell has quit.
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);

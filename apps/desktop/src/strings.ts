@@ -4,6 +4,7 @@
  */
 import type { BrowserState } from "./agent-browser/manager.js";
 import type { FleetState } from "./controller.js";
+import type { BlockedBrowserFact } from "./daemon-runtime.js";
 
 export interface Strings {
   /** BCP 47 tag of this table, for the page's `lang`. */
@@ -70,6 +71,18 @@ export interface Strings {
     howTo: string;
     restartNote: string;
     copy: string;
+    /** How many agents are not listed, and why. `{count}` is the number. */
+    unlisted: string;
+    /** S-467: under the file's path for an agent that AgEnD itself gives the browser's tools, in place of the manual steps. */
+    automatic: string;
+    /** S-467: why a Windows agent gets no browser, and what the person can do. Shown in the agent's row, without On. */
+    blocked: Record<BlockedBrowserFact, string>;
+    /** Another desktop app on this computer holds this AgEnD home's agent browsers. */
+    otherApp: string;
+    /** It could not be made sure that no other desktop app holds them. */
+    cannotHold: string;
+    /** This system has no way yet to make sure of that (macOS): no agent browser is offered there. */
+    notOnThisSystem: string;
   };
 }
 
@@ -135,13 +148,34 @@ const en: Strings = {
     state: { off: "Off", starting: "Starting…", on: "On", stopping: "Closing…", failed: "Could not start" },
     turnOn: "Turn on",
     turnOff: "Turn off",
-    confirmTitle: "Turn on a browser for {agent}?",
+    confirmTitle: "Let {agent} use its own browser?",
     unconfirmed: "This fleet cannot be confirmed right now, so no browser can be turned on.",
-    confirmDetail: "This agent can then open any website, and services on this computer. \"Read only\" cannot be enforced in this browser. An agent that works around its tool can also read and change your files, and could gain all your rights on this computer that way. It can also use any account you sign in to in that browser. On a PC managed by a company, this browser may be signed in with your company account by itself. Turn it off to end this.",
+    confirmDetail: "- It can open any website and any service on this computer, and a page may tell it what to do.\n"
+      + "- It can already read every file you can read. With a browser, it could also type that into a page.\n"
+      + "- It could work around its tools, change your files and gain all your rights on this computer.\n"
+      + "- It can use any account you sign in to in that browser. On a PC managed by a company, the browser may sign in to your company account by itself.\n\n"
+      + "\"Read only\" cannot be enforced here. To stop, turn the browser off.",
     configLabel: "Config file:",
     howTo: "Start this agent's Playwright MCP with --config and this file.",
     restartNote: "After turning the browser off and on, restart the agent's Playwright MCP. The file's content is new each time.",
     copy: "Copy path",
+    unlisted: "Not listed: {count} agent(s) whose name holds letters that cannot be used for a folder here. They get no browser.",
+    automatic: "This agent has the browser's tools from its next message, and loses them when you turn the browser off. Nothing needs to be set up.",
+    blocked: {
+      "read-only": "This agent's file access is read-only. A browser can click and type on websites, so it is only for agents with file access \"workspace-write\". You can change that in the agent's settings in the dashboard.",
+      persistent: "This agent runs as a persistent terminal. A browser is not available for it yet, only for agents that run once per message.",
+      "other-cli": "So far a browser is only for agents that use Claude Code.",
+      "other-computer": "This agent runs on another computer. A browser is only for agents on this computer.",
+      "same-name": "Another agent's name differs from this one's only in capital letters. On Windows the two would share one folder, so neither gets a browser.",
+      "work-folder": "This agent cannot use a browser, because its work folder overlaps the folder where AgEnD keeps the browser settings, so it could turn on a browser by itself. Choose another work folder in the agent's settings in the dashboard.",
+      unknown: "It cannot be confirmed right now whether this agent may use a browser, so none is offered for now.",
+      "detect-again": "AgEnD has not yet checked whether this computer's Claude Code can be given a browser. In the dashboard, open Settings → Runtime and press Detect again on the This PC card.",
+      "cli-too-old": "This computer's Claude Code is too old for the agent browser. Update Claude Code, then press Detect again in the dashboard (Settings → Runtime, the This PC card).",
+      "sign-in": "Claude Code on this computer is not signed in. Sign in, then press Detect again in the dashboard (Settings → Runtime, the This PC card).",
+    },
+    otherApp: "Another AgEnD desktop app is managing these browsers. Close it first, then open this app again.",
+    cannotHold: "AgEnD could not make sure that no other AgEnD desktop app is managing these browsers, so none can be turned on here.",
+    notOnThisSystem: "Agent browsers are not available on macOS yet.",
   },
 };
 
@@ -207,13 +241,34 @@ const zhTW: Strings = {
     state: { off: "已關閉", starting: "啟動中…", on: "已開啟", stopping: "關閉中…", failed: "無法啟動" },
     turnOn: "開啟",
     turnOff: "關閉",
-    confirmTitle: "要為 {agent} 開啟瀏覽器嗎？",
+    confirmTitle: "要讓 {agent} 使用自己的瀏覽器嗎？",
     unconfirmed: "目前無法確認這個 Fleet，所以不能開啟瀏覽器。",
-    confirmDetail: "開啟後，這個 Agent 可以打開任何網站，以及這台電腦上的服務。這個瀏覽器無法強制「唯讀」。Agent 若繞過自己的工具，也能讀取和更改你的檔案，並可能因此取得你在這台電腦上的所有權限。你在那個瀏覽器登入的帳號，它也能使用。在公司管理的電腦上，這個瀏覽器可能會自動以你的公司帳號登入。關閉瀏覽器即可停止。",
+    confirmDetail: "- 它可以打開任何網站和這台電腦上的服務，也可能照著網頁上的指示做事。\n"
+      + "- 它本來就能讀取你能讀取的所有檔案，之後也可能把內容輸入到網頁裡。\n"
+      + "- 它可能繞過自己的工具，更改你的檔案，並取得你在這台電腦上的所有權限。\n"
+      + "- 你在那個瀏覽器登入的帳號，它也能使用。在公司管理的電腦上，瀏覽器可能會自動登入你的公司帳號。\n\n"
+      + "這裡無法限制成「唯讀」。要停止，請關閉這個瀏覽器。",
     configLabel: "設定檔：",
     howTo: "啟動這個 Agent 的 Playwright MCP 時，用 --config 指定這個檔案。",
     restartNote: "關閉再開啟瀏覽器之後，請重新啟動這個 Agent 的 Playwright MCP。設定檔的內容每次都是新的。",
     copy: "複製路徑",
+    unlisted: "未列出：有 {count} 個 Agent 的名稱含有這裡無法用於資料夾的字元，它們不能使用瀏覽器。",
+    automatic: "從下一則訊息開始，這個 Agent 就能使用瀏覽器工具。關閉瀏覽器後就不能再用。不需要另外設定。",
+    blocked: {
+      "read-only": "這個 Agent 的檔案存取是唯讀。瀏覽器可以在網站上點擊和輸入，所以只提供給檔案存取為「workspace-write」的 Agent。你可以在儀表板的 Agent 設定裡更改。",
+      persistent: "這個 Agent 以常駐終端執行，目前還不能使用瀏覽器。瀏覽器只提供給每則訊息執行一次的 Agent。",
+      "other-cli": "目前只有使用 Claude Code 的 Agent 可以使用瀏覽器。",
+      "other-computer": "這個 Agent 在另一台電腦上執行。瀏覽器只提供給這台電腦上的 Agent。",
+      "same-name": "另一個 Agent 的名稱和這個只差在英文字母大小寫。在 Windows 上兩者會共用同一個資料夾，所以都不能使用瀏覽器。",
+      "work-folder": "這個 Agent 不能使用瀏覽器，因為它的工作資料夾和 AgEnD 存放瀏覽器設定的資料夾重疊，它可能會自己開啟瀏覽器。請在儀表板的 Agent 設定中選擇其他工作資料夾。",
+      unknown: "目前無法確認這個 Agent 能不能使用瀏覽器，所以先不提供。",
+      "detect-again": "AgEnD 還沒確認這台電腦的 Claude Code 能不能使用瀏覽器。請在儀表板開啟「設定 → Runtime」，按「本機」卡片的「重新偵測」。",
+      "cli-too-old": "這台電腦的 Claude Code 版本太舊，不能使用 Agent 瀏覽器。請更新 Claude Code，再到儀表板的「設定 → Runtime」按「本機」卡片的「重新偵測」。",
+      "sign-in": "這台電腦的 Claude Code 尚未登入。請先登入，再到儀表板的「設定 → Runtime」按「本機」卡片的「重新偵測」。",
+    },
+    otherApp: "另一個 AgEnD 桌面應用程式正在管理這些瀏覽器。請先關閉它，再重新開啟這個應用程式。",
+    cannotHold: "無法確認是否有其他 AgEnD 桌面應用程式正在管理這些瀏覽器，所以這裡不能開啟瀏覽器。",
+    notOnThisSystem: "macOS 上目前還不能使用 Agent 瀏覽器。",
   },
 };
 

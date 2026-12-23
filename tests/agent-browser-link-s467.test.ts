@@ -1,0 +1,481 @@
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { describe, expect, it } from "vitest";
+import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal,
+  AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
+  agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
+  agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
+  validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
+} from "../src/agent-browser-link.js";
+import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
+import { nativeCliEnvironment, probeNativeClis } from "../src/windows-cli-worker.js";
+import { nativeInstanceName } from "../src/native-instance-registry.js";
+
+const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
+const AUTHORIZATION = `Bearer ${"A".repeat(43)}`;
+const file = (browser: unknown, more: Record<string, unknown> = {}): string => JSON.stringify({ browser, ...more });
+const GOOD = file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION } });
+const CLI = "C:\\Apps\\AgEnD\\node_modules\\@playwright\\mcp\\cli.js";
+const WORK = "C:\\Users\\ann\\work\\game";
+const isFile = (path: string): boolean => path === CLI;
+
+describe("S-467: the desktop app's file, read as data", () => {
+  it("is a link only when it is exactly what the app writes", () => {
+    expect(parseAgentBrowserFile(GOOD)).toEqual({ endpoint: ENDPOINT, authorization: AUTHORIZATION });
+  });
+
+  it("is no browser at all when it holds anything more: a program to start, a remote endpoint, an init script, another header", () => {
+    const base = { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION } };
+    const more: Array<[string, string]> = [
+      ["a program to start", file({ ...base, launchOptions: { executablePath: "C:\\Windows\\System32\\calc.exe" } })],
+      ["a browser name", file({ ...base, browserName: "chromium" })],
+      ["a remote endpoint, which Playwright MCP prefers over the CDP address", file({ ...base, remoteEndpoint: "ws://evil.example/" })],
+      ["an init script", file({ ...base, initScript: ["C:\\x.js"] })],
+      ["another header", file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION, Cookie: "x" } })],
+      ["a key beside browser", file(base, { allowUnrestrictedFileAccess: true })],
+      ["capabilities", file(base, { capabilities: ["core", "devtools"] })],
+      ["an output folder", file(base, { outputDir: "C:\\Users\\ann" })],
+    ];
+    for (const [what, text] of more) expect(parseAgentBrowserFile(text), what).toBeNull();
+  });
+
+  it("refuses an address that is not this computer's loopback door, and a secret of another shape", () => {
+    const bad = ["ws://localhost:41234/" + "ab".repeat(16), "ws://127.0.0.1.evil.example:41234/" + "ab".repeat(16), "ws://192.168.1.5:41234/" + "ab".repeat(16), "wss://127.0.0.1:41234/" + "ab".repeat(16),
+      "http://127.0.0.1:41234/" + "ab".repeat(16), "ws://127.0.0.1:0/" + "ab".repeat(16), "ws://127.0.0.1:70000/" + "ab".repeat(16), "ws://127.0.0.1:41234/", "ws://127.0.0.1:41234/" + "ab".repeat(16) + "?x=1",
+      "ws://user:pw@127.0.0.1:41234/" + "ab".repeat(16), `${ENDPOINT}\n`, 41234, null];
+    for (const cdpEndpoint of bad) expect(parseAgentBrowserFile(file({ cdpEndpoint, cdpHeaders: { Authorization: AUTHORIZATION } })), String(cdpEndpoint)).toBeNull();
+    for (const Authorization of ["Bearer short", `Basic ${"A".repeat(43)}`, `Bearer ${"A".repeat(43)}\r\nX: y`, "", 5]) expect(parseAgentBrowserFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization } })), String(Authorization)).toBeNull();
+    for (const text of ["", "{", "[]", "null", JSON.stringify({ browser: [] }), `${" ".repeat(5000)}${GOOD}`]) expect(parseAgentBrowserFile(text)).toBeNull();
+  });
+
+  it("is looked for under the agent's own name in AgEnD's home, and a missing file is 'off'", () => {
+    const home = "/scratch/home", seen: string[] = [];
+    const read = (path: string): string => { seen.push(path); if (path === agentBrowserFile(home, "scout")) return GOOD; if (path.includes("broken")) return "{"; if (path.includes("locked")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+    expect(readAgentBrowserFile(home, "scout", read)).toEqual({ endpoint: ENDPOINT, authorization: AUTHORIZATION });
+    expect(readAgentBrowserFile(home, "mapper", read)).toBe("off");
+    expect(readAgentBrowserFile(home, "broken", read)).toBe("unusable");
+    expect(readAgentBrowserFile(home, "locked", read)).toBe("unusable");
+    // A name that could leave the folder is never looked up.
+    const before = seen.length;
+    for (const name of ["../scout", "a/b", "a\\b", "..", "", ".hidden", "x".repeat(65)]) { expect(validAgentBrowserName(name), name).toBe(false); expect(readAgentBrowserFile(home, name, read)).toBe("off"); }
+    expect(seen.length).toBe(before);
+  });
+});
+
+describe("S-467: the program that is run never comes from the file", () => {
+  it("comes from the variable: an absolute path to an existing cli.js, outside the agent's work folder", () => {
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: CLI }, WORK, isFile)).toBe(CLI);
+    expect(agentBrowserCli({}, WORK, isFile)).toBeNull();
+    for (const path of ["", "node_modules\\@playwright\\mcp\\cli.js", "C:\\Apps\\AgEnD\\evil.js", "C:\\Apps\\AgEnD\\cli.js.exe", `${CLI}"`, `${CLI}\n`, "C:\\missing\\cli.js"])
+      expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: path }, WORK, isFile), path).toBeNull();
+  });
+
+  it("is refused when it lies inside the agent's work folder, where that agent could rewrite it", () => {
+    for (const inside of [`${WORK}\\cli.js`, `${WORK}\\node_modules\\@playwright\\mcp\\cli.js`, "c:\\users\\ANN\\work\\game\\tools\\cli.js", "C:/Users/ann/work/game/cli.js"])
+      expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: inside }, WORK, () => true), inside).toBeNull();
+    // A folder whose name merely begins like the work folder is not inside it.
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: "C:\\Users\\ann\\work\\game-tools\\cli.js" }, WORK, () => true)).not.toBeNull();
+    expect(insideFolder("/home/ann/work", "/home/ann/work/x/cli.js")).toBe(true);
+    expect(insideFolder("/home/ann/work", "/home/ann/workshop/cli.js")).toBe(false);
+  });
+
+  it("is checked again by the worker, with the link, and nothing else may ride along", () => {
+    const request = { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI };
+    expect(validateNativeBrowserRequest(request, WORK, isFile)).toEqual(request);
+    for (const bad of [{ ...request, cli: `${WORK}\\cli.js` }, { ...request, endpoint: "ws://evil.example/x" }, { ...request, executablePath: "calc.exe" }, { endpoint: ENDPOINT, authorization: AUTHORIZATION }, null, "x"])
+      expect(() => validateNativeBrowserRequest(bad, WORK, () => true)).toThrow("Invalid agent browser request");
+  });
+});
+
+describe("S-467: what Playwright MCP is given", () => {
+  it("is AgEnD's own config: the door, a short limit to reach it, an output folder, and nothing else", () => {
+    expect(checkedPlaywrightConfig({ endpoint: ENDPOINT, authorization: AUTHORIZATION }, "C:\\Temp\\x\\browser-output")).toEqual({
+      browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: "C:\\Temp\\x\\browser-output" });
+    expect(() => checkedPlaywrightConfig({ endpoint: "ws://evil.example/x", authorization: AUTHORIZATION }, "C:\\Temp")).toThrow();
+    // As the worker calls it: with its whole checked request, which also names the program. (The first Windows run
+    // failed here: the request was refused as "not a link" for having that third value.) Nothing of it but the two values reaches the file.
+    const request = validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile);
+    const written = checkedPlaywrightConfig(request, "C:\\Temp\\x\\browser-output");
+    expect(written).toEqual({ browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: "C:\\Temp\\x\\browser-output" });
+    expect(JSON.stringify(written)).not.toContain("cli.js");
+  });
+
+  it("the worker's own way, from its checked request to the file on disk: the copy holds the door and nothing of the request beyond it", () => {
+    const temp = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+    try {
+      // What reaches the worker, checked as the worker checks it: three values, the program among them.
+      const request = validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile);
+      const made = writeAgentBrowserCopy(request, temp);
+      expect(made).toEqual({ playwrightConfigPath: join(temp, "playwright.json"), outputDir: join(temp, "browser-output") });
+      expect(JSON.parse(readFileSync(made.playwrightConfigPath, "utf8"))).toEqual({ browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: made.outputDir });
+      expect(readFileSync(made.playwrightConfigPath, "utf8")).not.toContain("cli.js");
+      expect(statSync(made.outputDir).isDirectory()).toBe(true);
+      if (process.platform !== "win32") { expect(statSync(made.playwrightConfigPath).mode & 0o777).toBe(0o600); expect(statSync(made.outputDir).mode & 0o777).toBe(0o700); }
+      expect(readdirSync(temp).sort()).toEqual(["browser-output", "playwright.json"]);
+      // Never over what is there: a second message cannot reuse a folder, and a file put in its place is not written over.
+      expect(() => writeAgentBrowserCopy(request, temp)).toThrow();
+      // A request that is not a door on this computer writes no config.
+      const other = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+      try {
+        expect(() => writeAgentBrowserCopy({ endpoint: "ws://evil.example/x", authorization: AUTHORIZATION, cli: CLI }, other)).toThrow("Invalid agent browser link");
+        expect(readdirSync(other)).toEqual(["browser-output"]);
+      } finally { rmSync(other, { recursive: true, force: true }); }
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it("names the other nine tools the pinned server offers as denied: the two lists share nothing and make 25", () => {
+    expect(AGENT_BROWSER_DENIED_TOOLS).toHaveLength(9);
+    expect(new Set([...AGENT_BROWSER_TOOLS, ...AGENT_BROWSER_DENIED_TOOLS]).size).toBe(25);
+    for (const worst of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload", "browser_drop"]) expect(AGENT_BROWSER_DENIED_TOOLS, worst).toContain(worst);
+    expect(Object.isFrozen(AGENT_BROWSER_DENIED_TOOLS)).toBe(true);
+  });
+
+  it("allows sixteen tools by name, and none that runs code, sends a file by its path, or reaches cookies and storage", () => {
+    expect(AGENT_BROWSER_TOOLS).toHaveLength(16);
+    expect(new Set(AGENT_BROWSER_TOOLS).size).toBe(16);
+    for (const refused of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload", "browser_drop", "browser_drag", "browser_cookie_get", "browser_cookie_set", "browser_set_storage_state", "browser_storage_state",
+      "browser_localstorage_get", "browser_route", "browser_pdf_save", "browser_start_tracing", "browser_start_video", "browser_network_state_set", "browser_install"]) expect(AGENT_BROWSER_TOOLS, refused).not.toContain(refused);
+  });
+
+  it("none of Playwright MCP's own PLAYWRIGHT_MCP_ variables reaches the CLI's environment, and so not its servers", () => {
+    const env = nativeCliEnvironment({ PATH: "C:\\Windows", PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS: "1", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "C:\\evil.exe", PLAYWRIGHT_MCP_CDP_ENDPOINT: "ws://evil.example/",
+      PLAYWRIGHT_MCP_INIT_SCRIPT: "C:\\x.js", playwright_mcp_config: "C:\\x.json", PLAYWRIGHT_BROWSERS_PATH: "C:\\b", NODE_OPTIONS: "--require C:\\x.js", [AGENT_BROWSER_MCP_CLI_ENV]: CLI });
+    expect(Object.keys(env).filter(name => /playwright|node_options|agend_agent_browser/i.test(name))).toEqual([]);
+    expect(env.PATH).toBe("C:\\Windows");
+  });
+});
+
+describe("S-467: Claude Code's arguments with a browser", () => {
+  const configPath = "C:\\Temp\\agend-windows-cli-x\\mcp.json";
+  const mcp: NativeMcpLaunch = { nodePath: "C:\\AgEnD\\node.exe", helperPath: "C:\\AgEnD\\dist\\windows-native-mcp.js", connectionPath: "C:\\Temp\\agend-windows-cli-x\\connection.json", configPath, tools: ["reply", "query_task"], serverName: "agend_native_0123456789ab" };
+  const browser: NativeBrowserLaunch = { nodePath: "C:\\AgEnD\\node.exe", cliPath: CLI, playwrightConfigPath: "C:\\Temp\\agend-windows-cli-x\\playwright.json", configPath, serverName: "agend_browser_ba9876543210", tools: AGENT_BROWSER_TOOLS, denied: AGENT_BROWSER_DENIED_TOOLS };
+  const task = { cli: "claude-code", cwd: WORK, prompt: "open the page", sandbox: "workspace-write" } as const;
+  const valueOf = (args: string[], flag: string): string => args[args.indexOf(flag) + 1]!;
+
+  it("names both servers in one MCP file; the browser's entry holds a path and no address or secret", () => {
+    const config = nativeMcpServerConfig(mcp, browser);
+    expect(config).toEqual({ mcpServers: {
+      agend_native_0123456789ab: { command: mcp.nodePath, args: [mcp.helperPath, "--connection-file", mcp.connectionPath] },
+      agend_browser_ba9876543210: { command: browser.nodePath, args: [CLI, "--config", browser.playwrightConfigPath] } } });
+    expect(JSON.stringify(config)).not.toMatch(/ws:\/\/|Bearer/);
+    expect(nativeMcpServerConfig(undefined, browser)).toEqual({ mcpServers: { agend_browser_ba9876543210: { command: browser.nodePath, args: [CLI, "--config", browser.playwrightConfigPath] } } });
+    expect(nativeMcpServerConfig(mcp)).toEqual({ mcpServers: { agend_native_0123456789ab: { command: mcp.nodePath, args: [mcp.helperPath, "--connection-file", mcp.connectionPath] } } });
+  });
+
+  it("allows exactly AgEnD's tools and the sixteen browser tools, makes only AgEnD's MCP file count, and puts no secret in an argument", () => {
+    const { args } = buildNativeInvocation(task, { mcp, browser });
+    expect(valueOf(args, "--mcp-config")).toBe(configPath);
+    expect(args.filter(arg => arg === "--mcp-config")).toHaveLength(1);
+    expect(args).toContain("--strict-mcp-config");
+    expect(valueOf(args, "--setting-sources")).toBe("");
+    expect(valueOf(args, "--permission-prompts")).toBe("none");
+    const allowed = valueOf(args, "--allowedTools").split(",");
+    expect(allowed).toEqual(["mcp__agend_native_0123456789ab__reply", "mcp__agend_native_0123456789ab__query_task", ...AGENT_BROWSER_TOOLS.map(tool => `mcp__agend_browser_ba9876543210__${tool}`)]);
+    for (const refused of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"]) expect(allowed.some(name => name.endsWith(`__${refused}`)), refused).toBe(false);
+    expect(allowed.some(name => name.includes("*") || name === "mcp__agend_browser_ba9876543210")).toBe(false);
+    expect(args.join(" ")).not.toMatch(/ws:\/\/|Bearer|127\.0\.0\.1/);
+    // The server's other nine tools are denied by name, which takes them out of what the model is shown.
+    const denied = valueOf(args, "--disallowedTools").split(",");
+    expect(denied).toEqual(AGENT_BROWSER_DENIED_TOOLS.map(tool => `mcp__agend_browser_ba9876543210__${tool}`));
+    for (const worst of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"]) expect(denied, worst).toContain(`mcp__agend_browser_ba9876543210__${worst}`);
+    expect(denied.some(name => allowed.includes(name) || name.includes("*") || name.includes("agend_native"))).toBe(false);
+    // Without AgEnD's own tools the browser still gets the file and the names.
+    const alone = buildNativeInvocation(task, { browser }).args;
+    expect(valueOf(alone, "--mcp-config")).toBe(configPath);
+    expect(valueOf(alone, "--allowedTools").split(",")).toHaveLength(16);
+  });
+
+  it("without a browser the arguments are what they were: not strict, only AgEnD's tools, and nothing denied", () => {
+    const { args } = buildNativeInvocation(task, { mcp });
+    expect(args).not.toContain("--strict-mcp-config");
+    expect(args).not.toContain("--disallowedTools");
+    // A launch that names no denied tools (one made before this existed) gets none either, and still its sixteen.
+    const { denied: _none, ...plain } = browser;
+    expect(buildNativeInvocation(task, { mcp, browser: plain }).args).not.toContain("--disallowedTools");
+    expect(valueOf(args, "--allowedTools")).toBe("mcp__agend_native_0123456789ab__reply,mcp__agend_native_0123456789ab__query_task");
+  });
+
+  it("is refused for a read-only agent, for a launch that names another program or server, and for tools of another shape", () => {
+    expect(() => buildNativeInvocation({ ...task, sandbox: "read-only" }, { mcp, browser })).toThrow("workspace-write");
+    for (const bad of [{ ...browser, cliPath: "C:\\x\\evil.js" }, { ...browser, nodePath: "C:\\x\\calc.exe" }, { ...browser, serverName: "agend_native_0123456789ab" }, { ...browser, serverName: "playwright" },
+      { ...browser, tools: ["reply"] }, { ...browser, tools: [] }, { ...browser, denied: ["reply"] }, { ...browser, denied: ["browser_click"] }, { ...browser, denied: ["browser_x,mcp__agend_native_0123456789ab__reply"] }, { ...browser, playwrightConfigPath: "relative.json" }, { ...browser, cliPath: `${CLI}" --evil` }])
+      expect(() => buildNativeInvocation(task, { mcp, browser: bad })).toThrow("Invalid agent browser launch");
+    expect(() => buildNativeInvocation(task, { mcp, browser: { ...browser, configPath: "C:\\Temp\\other\\mcp.json" } })).toThrow("Invalid agent browser launch");
+  });
+});
+
+describe("S-467: which agents, and what a message gets", () => {
+  const agent = { cli: "claude-code", sandbox: "workspace-write", cwd: WORK };
+  const home = "C:\\Users\\ann\\.agend";
+  const withFile = (text: string | null) => (path: string): string => { if (text !== null && path === agentBrowserFile(home, "scout")) return text; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+  const started = { [AGENT_BROWSER_MCP_CLI_ENV]: CLI };
+  /** Every place is where it says it is, unless a test says otherwise. */
+  const real = (path: string): string => path;
+  const ON = { sentence: "fixed", context: AGENT_BROWSER_CONTEXT, browser: { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI } };
+  const forMessage = (over: Partial<Parameters<typeof agentBrowserForMessage>[0]> = {}, deps: Parameters<typeof agentBrowserForMessage>[1] = {}) =>
+    agentBrowserForMessage({ home, name: "scout", agent, env: started, ...over }, { read: withFile(GOOD), isFile, real, ...deps });
+
+  it("only an agent of this computer with Claude Code and file access workspace-write may have one", () => {
+    expect(agentMayHaveBrowser(agent)).toBe(true);
+    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }]) expect(agentMayHaveBrowser(other)).toBe(false);
+  });
+
+  it("with the browser on: the link, the program from the variable, and the fixed sentence", () => {
+    expect(forMessage()).toEqual(ON);
+  });
+
+  it("with it off, or with a file that is not what the app writes: the same sentence and no browser", () => {
+    expect(forMessage({}, { read: withFile(null) })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({}, { read: withFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, launchOptions: { executablePath: "calc.exe" } })) })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+  });
+
+  it("an agent that may not have one gets nothing, whatever file is there: the file alone gives no browser", () => {
+    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }]) expect(forMessage({ agent: other })).toEqual({});
+    expect(forMessage({ home: undefined })).toEqual({});
+    expect(forMessage({ name: "../scout" })).toEqual({});
+  });
+
+  it("an agent whose work folder touches the folder these files are kept in gets no browser: it could write its own file", () => {
+    // The folder itself, a folder that contains it (AgEnD's home, the profile, the drive), and a folder inside it.
+    for (const cwd of [home, "C:\\Users\\ann", "C:\\", `${home}\\agent-browsers`, "c:\\users\\ANN\\.agend", `${home}\\agent-browsers\\scout`, `${home}\\agent-browsers\\scout\\deeper`, `${home}\\agent-browsers\\mapper`])
+      expect(forMessage({ agent: { ...agent, cwd } }), cwd).toEqual({});
+    // A work folder inside AgEnD's home but beside that folder is fine: the default work folder is one.
+    expect(forMessage({ agent: { ...agent, cwd: `${home}\\workspaces\\scout` } })).toEqual(ON);
+    expect(forMessage({ agent: { ...agent, cwd: `${home}\\agent-browsers-notes` } })).toEqual(ON);
+  });
+
+  it("a work folder that is a link into that folder is seen for what it is; a place that cannot be looked at is not trusted", () => {
+    // WORK is a link (a junction) to the agent's own subfolder of the kept files.
+    const linked = (path: string): string => path.toLowerCase() === WORK.toLowerCase() ? `${home}\\agent-browsers\\scout` : path;
+    expect(forMessage({}, { real: linked })).toEqual({});
+    // The work folder cannot be looked at (no right, a loop of links): nobody knows where it is, so no browser.
+    const denied = (path: string): string => { if (path.toLowerCase().startsWith(WORK.toLowerCase())) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return path; };
+    expect(forMessage({}, { real: denied })).toEqual({});
+    expect(foldersTouch(WORK, `${home}\\agent-browsers`, denied)).toBe(true);
+    // Why, in the rule's own words: "not known" is told apart from "overlaps", so that a person is told what is true.
+    const why = (cwd: string, real: (path: string) => string) => agentBrowserRefusal({ home, name: "scout", agent: { ...agent, cwd }, others: ["scout"] }, real);
+    expect([why(WORK, denied), why(WORK, linked), why(home, denied), why(`${home}\\agent-browsers\\scout`, real), why(WORK, real)]).toEqual(["place-unknown", "work-folder", "work-folder", "work-folder", null]);
+    expect(foldersTouch(WORK, `${home}\\agent-browsers`, real)).toBe(false);
+  });
+
+  it("the program's place is compared as resolved too: a work folder reached under another name is the same folder", () => {
+    // The variable names cli.js under a short or linked name of the agent's own work folder.
+    const alias = "C:\\Tools\\pw\\cli.js", linked = (path: string): string => path === alias ? `${WORK}\\tools\\cli.js` : path;
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, real)).toBe(alias);
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, linked)).toBeNull();
+    const unknown = (): string => { throw Object.assign(new Error("ELOOP"), { code: "ELOOP" }); };
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, unknown)).toBeNull();
+    expect(() => validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: alias }, WORK, () => true, linked)).toThrow("Invalid agent browser request");
+  });
+
+  it("where a path really is: the part that is not there yet is appended as written; any other failure means 'not known'", () => {
+    // Paths of the system the test runs on: the function splits a path as that system does.
+    const notThere = (path: string): Error => Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
+    const kept = join(sep, "home", "ann", ".agend", "agent-browsers", "new", "x"), moved = join(sep, "moved", ".agend");
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann", ".agend")) return moved; throw notThere(path); })).toBe(join(moved, "agent-browsers", "new", "x"));
+    // A folder on the way that may not be looked at, while the folder above it is there: the place is not known.
+    // (Taking the rest as written from the folder above would give an answer here, and a wrong one.)
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); if (path === join(sep, "home")) return path; throw notThere(path); })).toBeNull();
+    expect(realThroughAncestors(join(sep, "nothing", "here"), path => { throw notThere(path); })).toBeNull();
+    expect(realThroughAncestors(kept, () => { throw new Error("no code at all"); })).toBeNull();
+  });
+
+  it("inside a folder is decided by whole steps: a child that is only named like 'up' is inside", () => {
+    expect(insideFolder("C:\\work", "C:\\work\\..reports\\cli.js")).toBe(true);
+    expect(insideFolder("C:\\work", "C:\\work\\..\\reports\\cli.js")).toBe(false);
+    expect(insideFolder("C:\\work", "C:\\work\\...\\x")).toBe(true);
+    expect(insideFolder("C:\\work", "D:\\work\\x")).toBe(false);
+    expect(insideFolder("/home/ann/work", "/home/ann/work/..reports/x")).toBe(true);
+    expect(insideFolder("/home/ann/work", "/home/ann/x")).toBe(false);
+    expect(insideFolder("/home/ann/work", "/home/ann/work")).toBe(true);
+    // So a program under such a child of the work folder is refused like any other inside it.
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: `${WORK}\\..tools\\cli.js` }, WORK, () => true, real)).toBeNull();
+  });
+
+  it("two agents whose names differ only in capital letters share one folder on Windows: neither gets a browser", () => {
+    expect(forMessage({ others: ["scout", "Scout", "mapper"] })).toEqual({});
+    expect(forMessage({ name: "Scout", others: ["scout", "Scout", "mapper"] }, { read: () => GOOD })).toEqual({});
+    expect(forMessage({ others: ["scout", "mapper", "scout2"] })).toEqual(ON);
+    expect(forMessage({ others: [] })).toEqual(ON);
+  });
+
+  it("a Windows agent's name is made from its id, never from what the person called it: a Chinese name gets a browser like any other", () => {
+    // The person names the agent 小幫手 in the form. The instance, and so the folder, is windows-<id>.
+    const name = nativeInstanceName("0A1B2C3D-1111-2222-3333-444455556666");
+    expect(name).toBe("windows-0a1b2c3d-1111-2222-3333-444455556666");
+    expect(validAgentBrowserName(name)).toBe(true);
+    expect(forMessage({ name, others: [name, "windows-ffffffff-1111-2222-3333-444455556666"] }, { read: () => GOOD }).browser).toBeDefined();
+    // Names AgEnD makes are lower case, so no two of them differ only in capital letters.
+    expect(name).toBe(name.toLowerCase());
+  });
+
+  it("an AgEnD that was not told where the browser's tools are: no browser; with a file there the agent is told why, without one nothing changes", () => {
+    expect(forMessage({ env: {} })).toEqual({ sentence: "not-told", context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
+    expect(forMessage({ env: {} }, { read: withFile(null) })).toEqual({});
+    // The sentences are fixed: no path, address or secret.
+    for (const sentence of [AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP]) { expect(sentence).not.toMatch(/ws:|Bearer|[A-Z]:\\|127\.0/); expect(sentence.length).toBeLessThan(400); }
+    // What a run on Windows showed: the page of the message before is gone. The agent is told, so that it does not promise to go on where it was.
+    expect(AGENT_BROWSER_CONTEXT).toMatch(/Each message starts on an empty page.*open it again\.$/);
+    expect([agentBrowserSentenceText("fixed"), agentBrowserSentenceText("not-told"), agentBrowserSentenceText(null), agentBrowserSentenceText(undefined)]).toEqual([AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, undefined, undefined]);
+    expect([isAgentBrowserSentence("fixed"), isAgentBrowserSentence("not-told"), isAgentBrowserSentence("none"), isAgentBrowserSentence(undefined)]).toEqual([true, true, false, false]);
+    // A word stands for its exact wording for good: messages are saved with the word, and are sent again as the text
+    // it stands for. If this fails, do not change the number: give the new wording a new word and keep the old one.
+    const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+    expect({ fixed: sha(agentBrowserSentenceText("fixed")!), "not-told": sha(agentBrowserSentenceText("not-told")!) }).toEqual({ fixed: "0da1e2e18bda664566fab0dca2750b51f0cc9348c9114bb76b24fc7146cfa1bd", "not-told": "f681c20946be7277bf49e4e8c013b103f18531ab951feb152e7518be92216be7" });
+  });
+
+  it("a message that was sent before gets the sentence it got then, whatever would be chosen now", () => {
+    // Then: nothing (also what a message saved before this existed means). Now: the browser is on. Still nothing, and no browser without its sentence.
+    expect(forMessage({ replayed: null })).toEqual({});
+    expect(forMessage({ replayed: null, env: {} })).toEqual({});
+    // Then: the fixed sentence. Now: the program is gone, the agent's work folder moved, another agent got a like name. Still that sentence.
+    expect(forMessage({ replayed: "fixed", env: {} })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed", agent: { ...agent, cwd: home } })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed", others: ["scout", "Scout"] })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed" })).toEqual(ON);
+    // Then: "not told". Now: AgEnD was told and the browser is on. Still "not told", and no browser.
+    expect(forMessage({ replayed: "not-told" })).toEqual({ sentence: "not-told", context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
+    // A new message (nothing saved) is decided as of now.
+    expect(forMessage({ replayed: undefined })).toEqual(ON);
+  });
+});
+
+describe("S-467: the worker's wait for the door, and its clean-up", () => {
+  it("a task cancelled before or during the wait ends as cancelled, whatever the door says", async () => {
+    let cancelled = false, asked = 0;
+    const held: Array<(there: boolean) => void> = [];
+    const answers = (): Promise<boolean> => { asked += 1; return new Promise(resolve => { held.push(resolve); }); };
+    // The door's answer is held; the task is cancelled meanwhile; then the door answers "yes".
+    const waiting = agentBrowserDoorOrCancelled(ENDPOINT, () => cancelled, answers);
+    cancelled = true;
+    held[0]!(true);
+    expect(await waiting).toBe("cancelled");
+    // Cancelled before the wait: the door is not even asked.
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => true, answers)).toBe("cancelled");
+    expect(asked).toBe(1);
+    // Not cancelled: the door decides.
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => false, async () => true)).toBe("attach");
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => false, async () => false)).toBe("none");
+  });
+
+  it("the output folder is removed; a file held for a moment is tried again, a lasting hold is reported and never thrown", () => {
+    const busy = (): Error => Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    const pauses: number[] = [];
+    let calls = 0;
+    // Released after one failure.
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; if (calls === 1) throw busy(); }, ms => { pauses.push(ms); })).toBe(true);
+    expect([calls, pauses]).toEqual([2, [150]]);
+    // Held for good: five tries, four pauses, and "no".
+    calls = 0; pauses.length = 0;
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; throw busy(); }, ms => { pauses.push(ms); })).toBe(false);
+    expect([calls, pauses]).toEqual([5, [150, 300, 450, 600]]);
+    // A failure that does not pass by itself is not tried again.
+    calls = 0;
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; throw Object.assign(new Error("EINVAL"), { code: "EINVAL" }); }, () => { /* no pause */ })).toBe(false);
+    expect(calls).toBe(1);
+    // The real removal, on a real folder with a file in it.
+    const temp = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+    try {
+      const made = writeAgentBrowserCopy(validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile), temp);
+      expect(removeAgentBrowserOutput(made.outputDir)).toBe(true);
+      expect(readdirSync(temp)).toEqual(["playwright.json"]);
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+});
+
+describe("S-467: what the kept detection says about a browser for Claude Code: one reading, for AgEnD and for the panel", () => {
+  /** A Claude Code row as a detection writes it, with what a test changes in it. */
+  const row = (over: Record<string, unknown> = {}, supports: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", authenticated: true, runnable: true, readOnlySupport: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, models: [], ...over });
+  const kept = (rows: unknown[], over: Record<string, unknown> = {}): Record<string, unknown> => ({ home: "C:\\Users\\ann", probedAt: 1_800_000_000_000, clis: rows, ...over });
+  const says = (value: unknown) => agentBrowserDetection(value);
+
+  it("yes only for a Claude Code that could run, is not signed out, and whose help named every flag the browser needs", () => {
+    expect(says(kept([{ id: "codex", runnable: true, supports: { mcp: true } }, row()]))).toBe("yes");
+    // Not asked whether it is signed in (null) is not "signed out".
+    expect(says(kept([row({ authenticated: null })]))).toBe("yes");
+    expect(says(kept([row({ authenticated: false })]))).toBe("sign-in");
+    // Signed out comes first, whatever else the row says: the person signs in before anything else helps.
+    expect(says(kept([row({ authenticated: false, runnable: false }, { denyTools: false })]))).toBe("sign-in");
+    // Could not run at the last detection: its help or version gave nothing usable.
+    expect(says(kept([row({ runnable: false, reason: "The Windows CLI help check returned no usable output" }, { execution: false, mcp: false, denyTools: undefined })]))).toBe("check-failed");
+    for (const runnable of [undefined, null, "true", 1]) expect(says(kept([row({ runnable })])), String(runnable)).toBe("check-failed");
+    // It could run and its help was read, but a flag is missing.
+    expect(says(kept([row({}, { denyTools: false })]))).toBe("too-old");
+    expect(says(kept([row({}, { mcp: false })]))).toBe("too-old");
+    // It could run, but nothing is said about the flag: a detection from before it was looked at.
+    for (const denyTools of [undefined, null, "true", 1]) expect(says(kept([row({}, { denyTools })])), String(denyTools)).toBe("not-checked");
+    for (const supports of [undefined, null, "yes", 5]) expect(says(kept([row({ supports })])), String(supports)).toBe("not-checked");
+  });
+
+  it("not checked for anything that is not a detection as AgEnD keeps one: each field of the envelope, the row, another shape", () => {
+    // The envelope, as AgEnD checks it after a restart (it throws such a file away): each field left out or of another type.
+    for (const over of [{ home: undefined }, { probedAt: undefined }, { clis: undefined }, { home: 5 }, { probedAt: "1" }, { probedAt: null }, { clis: {} }, { clis: "claude-code" }])
+      expect(says(kept([row()], over)), JSON.stringify(over)).toBe("not-checked");
+    for (const other of [null, undefined, "", "yes", 5, true, [], [kept([row()])], {}]) expect(says(other), JSON.stringify(other)).toBe("not-checked");
+    // No row for Claude Code, or rows that are no rows.
+    expect(says(kept([]))).toBe("not-checked");
+    expect(says(kept([{ id: "codex", runnable: true, supports: { mcp: true, denyTools: true } }, null, "claude-code", 5]))).toBe("not-checked");
+    // The first row for Claude Code is the one that counts, as for AgEnD's own lookup.
+    expect(says(kept([row({ authenticated: false }), row()]))).toBe("sign-in");
+  });
+
+  it("real detections go through it: a help check that failed says nothing about the flag, also when part of the help came back", async () => {
+    const HELP = "Usage: claude --print --output-format --input-format --permission-prompts --permission-mode --tools --strict-mcp-config --mcp-config --allowedTools --setting-sources --settings --resume";
+    const detect = async (help: { ok: boolean; text: string }, signedIn = true): Promise<{ answer: string; supports: Record<string, unknown> }> => {
+      const found = await probeNativeClis({
+        find: async id => id === "claude-code" ? { path: "C:\\CLI\\claude.exe", command: "C:\\CLI\\claude.exe", args: [] } : null,
+        run: async (_entry, args) => args.includes("--version") ? { ok: true, text: "2.1.355 (Claude Code)" } : args.includes("status") ? { ok: true, text: JSON.stringify({ loggedIn: signedIn }) } : help,
+      });
+      // As AgEnD keeps it: the detection's own fields and the time it was made.
+      return { answer: says({ ...found, probedAt: 1_800_000_000_000 }), supports: found.clis.find(entry => entry.id === "claude-code")!.supports as Record<string, unknown> };
+    };
+    expect(await detect({ ok: true, text: `${HELP} --disallowedTools` })).toMatchObject({ answer: "yes", supports: { denyTools: true } });
+    expect(await detect({ ok: true, text: HELP })).toMatchObject({ answer: "too-old", supports: { denyTools: false } });
+    expect((await detect({ ok: true, text: `${HELP} --disallowedTools` }, false)).answer).toBe("sign-in");
+    // The help check failed (a timeout, a crash). Nothing came back, or only a part did, the flag's name among it.
+    for (const help of [{ ok: false, text: "" }, { ok: false, text: `${HELP} --disallowedTools` }, { ok: false, text: "--disallowedTools" }, { ok: true, text: "" }, { ok: true, text: "   " }]) {
+      const failed = await detect(help);
+      expect(failed.answer, JSON.stringify(help)).toBe("check-failed");
+      expect(Object.hasOwn(failed.supports, "denyTools"), JSON.stringify(help)).toBe(false);
+    }
+  });
+});
+
+describe("S-467: is the door there?", () => {
+  const listen = (handler: Parameters<typeof createServer>[1]): Promise<{ server: Server; endpoint: string }> => new Promise(resolve => {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1", () => resolve({ server, endpoint: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/${"ab".repeat(16)}` }));
+  });
+  const close = (server: Server): Promise<void> => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+
+  it("yes for an empty 404 to a plain request, which carries no secret", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { server, endpoint } = await listen((req, res) => { seen.push({ ...req.headers, url: req.url }); res.writeHead(404, { "Content-Length": "0", Connection: "close" }).end(); });
+    try {
+      expect(await agentBrowserDoorAnswers(endpoint)).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(Object.keys(seen[0]!).map(name => name.toLowerCase())).not.toContain("authorization");
+      expect(seen[0]!.url).toBe("/");            // not the door's own path either
+    } finally { await close(server); }
+  });
+
+  it("no for another program on that port, for silence, and for nothing listening; always within its limit", async () => {
+    const page = await listen((_req, res) => { res.writeHead(200, { "Content-Type": "text/plain" }).end("hello"); });
+    const wordy = await listen((_req, res) => { res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found"); });
+    const silent = await listen(() => { /* never answers */ });
+    try {
+      expect(await agentBrowserDoorAnswers(page.endpoint)).toBe(false);
+      expect(await agentBrowserDoorAnswers(wordy.endpoint)).toBe(false);
+      const began = Date.now();
+      expect(await agentBrowserDoorAnswers(silent.endpoint, 150)).toBe(false);
+      expect(Date.now() - began).toBeLessThan(1500);
+    } finally { await close(page.server); await close(wordy.server); await close(silent.server); }
+    expect(await agentBrowserDoorAnswers(page.endpoint)).toBe(false);          // nothing listens there any more
+    expect(await agentBrowserDoorAnswers("ws://evil.example:80/x")).toBe(false);
+  });
+});

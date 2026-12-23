@@ -1,3 +1,4 @@
+import { isAgentBrowserSentence, type AgentBrowserSentence } from "./agent-browser-link.js";
 import {validateNativeExecContextReference,nativeExecContextInputKey,nativeExecContextReferenceDigest,type NativeExecContextReference} from "./native-exec-context.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 import type { NativePaneRecovery } from "./native-pane-recovery.js";
@@ -40,8 +41,8 @@ export class MachineSlotLimitError extends Error {
   }
 }
 export interface WindowsAgentPatch { name?: string; cwd?: string; description?: string; instructions?: string; sandbox?: WindowsAgent["sandbox"]; cli?: NativeProviderId; model?: string }
-export interface WindowsAgentSendOptions extends Pick<WindowsRunOptions,"execInput"|"onInputWritten"> { onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; context?: string; credentialProfile?: string; requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference> }
-interface AgentData { version: 1; agents: WindowsAgent[]; requests: Record<string, { agentId: string; digest: string; execInput?:Readonly<NativeExecInputClaim>;execOptionsSha256?:string;requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference>;requestContextReferenceSha256?:string;execCompletion?:{confirmed:true;proof:Readonly<NativeExecInputProof>;resultSha256:string} }> }
+export interface WindowsAgentSendOptions extends Pick<WindowsRunOptions,"execInput"|"onInputWritten"> { onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; browser?: import("./agent-browser-link.js").NativeBrowserRequest; /** S-467: which browser sentence `context` holds; saved with the request so that the same message sent again gets the same one. */ browserSentence?: AgentBrowserSentence; context?: string; credentialProfile?: string; requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference> }
+interface AgentData { version: 1; agents: WindowsAgent[]; requests: Record<string, { agentId: string; digest: string; browserSentence?: AgentBrowserSentence; execInput?:Readonly<NativeExecInputClaim>;execOptionsSha256?:string;requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference>;requestContextReferenceSha256?:string;execCompletion?:{confirmed:true;proof:Readonly<NativeExecInputProof>;resultSha256:string} }> }
 /** The preview and actual bridge invocation share one formatter; no second instruction/context composition. */
 export function windowsAgentExecutionTask(agent:Pick<WindowsAgent,"cli"|"cwd"|"sandbox"|"model"|"instructions">,requestId:string,prompt:string):NativeTaskInput {
  return {requestId,cli:agent.cli,...(agent.model?{model:agent.model}:{}),cwd:agent.cwd,sandbox:agent.sandbox,
@@ -124,6 +125,15 @@ export class WindowsAgents {
     if(!row||row.agentId!==id||!row.execInput)return null;
     if(expectedInputKey!==undefined&&row.requestContextInputKey!==expectedInputKey)throw Error("Native run belongs to another admitted input");
     return validateNativeExecInputClaim(row.execInput);
+  }
+  /**
+   * S-467: the browser sentence a message got when it was first sent. `undefined`: no such message is saved. `null`:
+   * it is saved and got none, which is also what a message saved before this existed means.
+   */
+  requestBrowserSentence(id:string,requestId:string):AgentBrowserSentence|null|undefined {
+    this.find(id);const row=Object.hasOwn(this.data.requests,requestId)?this.data.requests[requestId]:null;
+    if(!row||row.agentId!==id)return undefined;
+    return isAgentBrowserSentence(row.browserSentence)?row.browserSentence:null;
   }
   requestExecContext(id:string,requestId:string):Readonly<NativeExecContextReference>|null {
     this.find(id);const row=Object.hasOwn(this.data.requests,requestId)?this.data.requests[requestId]:null;
@@ -385,14 +395,14 @@ export class WindowsAgents {
       agent.activeId = requestId;
       agent.turns.push({ id: requestId, prompt, output: "", status: "starting", startedAt: Date.now() });
       if (agent.turns.length > 10) agent.turns.shift();
-      this.data.requests[requestId] = { agentId: id, digest,...(execInput?{execInput,execOptionsSha256:execOptionsDigest(options),...(options.requestContextInputKey?{requestContextInputKey:options.requestContextInputKey}:{}),...(contextReference?{requestContextReference:contextReference,requestContextReferenceSha256:nativeExecContextReferenceDigest(contextReference)}:{})}:{}) };
+      this.data.requests[requestId] = { agentId: id, digest,...(isAgentBrowserSentence(options.browserSentence)?{browserSentence:options.browserSentence}:{}),...(execInput?{execInput,execOptionsSha256:execOptionsDigest(options),...(options.requestContextInputKey?{requestContextInputKey:options.requestContextInputKey}:{}),...(contextReference?{requestContextReference:contextReference,requestContextReferenceSha256:nativeExecContextReferenceDigest(contextReference)}:{})}:{}) };
     }); } catch(error) { this.launching.delete(requestId); throw error; }
     let inputWritten=false;
     try {
       return this.bridge.start(executionTask, authorized, {
         resumeSessionId: agent.threadId,
         ...(agent.machineId ? {machineId:agent.machineId} : {}),
-        ...(options.mcp ? {mcp:options.mcp} : {}),...(options.context ? {context:options.context} : {}),
+        ...(options.mcp ? {mcp:options.mcp} : {}),...(options.browser && !agent.machineId ? {browser:options.browser} : {}),...(options.context ? {context:options.context} : {}),
         ...(options.credentialProfile ? {credentialProfile:options.credentialProfile} : {}),
         ...(execInput?{execInput,onInputWritten:(value:import("./native-exec-input.js").NativeExecInputProof)=>{
           const proof=validateNativeExecInputProof(value,execInput),current=this.find(id),request=this.data.requests[requestId];

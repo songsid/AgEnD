@@ -118,7 +118,15 @@ window on Windows". Not verified.
 
 It is off until the person turns it on for you in the desktop app. The app then starts a Chrome with a profile of your
 own, apart from the person's Chrome and from other agents' browsers, and shows the path of a config file made for you.
-Add the server with that path and nothing else:
+
+**On Windows, when AgEnD runs you once per message with Claude Code and file access "workspace-write", you add
+nothing:** from your next message the tools whose names start with `browser_` are simply there, and they are gone
+again after the person turns the browser off. If your message says the browser may be on and no such tool is offered,
+it is off or could not be reached: say so and ask the person to turn it on in the app. Only some of Playwright's tools
+are allowed there (opening, reading, clicking, typing, tabs, screenshots); a refused tool is not an error to work
+around.
+
+Everywhere else, add the server with that path and nothing else:
 
 ```
 npx -y @playwright/mcp@0.0.86 --config <the path the app shows>

@@ -26,7 +26,8 @@ import { parse as parseYaml } from "yaml";
 import { isAgentName } from "./agent-browser/browser-path.js";
 import { FLEET_IDENTITY_PATH, newFleetIdentityChallenge, verifyFleetIdentityProof } from "./fleet-identity-proof.js";
 import { inheritedDaemonEnv, type LocalRuntimeConfig } from "./config.js";
-import { RuntimeError, isProvenFleetListener, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
+import { agentBrowserDetection, agentBrowserRefusal, namesDifferOnlyInCase, type AgentBrowserDetection, type AgentBrowserRefusal } from "./agent-browser-link.js";
+import { RuntimeError, isProvenFleetListener, type AgentBrowserFact, type AgentBrowserSnapshot, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
 import { loopbackRequest, type LoopbackRequest } from "./loopback-http.js";
 import { Secret, redact } from "./secret.js";
 
@@ -177,6 +178,78 @@ export function agentNamesFrom(fleetYaml: string | null): string[] {
   return Object.keys(instances).filter(isAgentName);
 }
 
+/**
+ * The agents of a fleet.yaml as the browsers' panel needs them, from one reading of the text: the names a folder can
+ * safely be made from, how each one's browser reaches it, what the person called it (`display_name`, when it is a line
+ * of plain text), and how many agents are left out for their name.
+ *
+ * How a browser reaches an agent:
+ *   - an agent whose name differs from another's only in capital letters gets none, whatever its kind: on Windows
+ *     the two names are one folder, and one agent's "on" would be the other's
+ *   - an agent that is not a Windows agent (`runtime: windows`) is "manual", as before this existed
+ *   - a Windows agent gets the browser's tools from AgEnD itself, and only when it runs on this computer, once per
+ *     message, with Claude Code and file access "workspace-write", in a work folder that does not touch the folder
+ *     these files are kept in. The last steps are AgEnD's own rule (`agentBrowserRefusal`, the app's copy of
+ *     src/agent-browser-link.ts), asked with what AgEnD asks it with: the app says "automatic" only where AgEnD
+ *     would give the browser
+ *   - and only when AgEnD's kept detection says "yes" to a browser for this computer's Claude Code. That is one
+ *     reading, AgEnD's own (`agentBrowserDetection`), and AgEnD attaches a browser on exactly that answer
+ *     (src/windows-cli.ts). Any other answer shows the agent without On, with what to do: "detect-again" (nothing
+ *     is said yet, or the last check failed), "cli-too-old" (a check that worked did not find a flag), "sign-in"
+ * `home`: AgEnD's home, where the browsers' files are kept. `real`: where a path really is (replaced in tests).
+ * `detection`: the text of AgEnD's kept detection (`browserDetectionFrom`), or null when there is none to read.
+ */
+export function agentBrowserSnapshotFrom(fleetYaml: string | null, home: string, real?: (path: string) => string, detection: string | null = null): AgentBrowserSnapshot {
+  const snapshot: AgentBrowserSnapshot = { agents: [], facts: Object.create(null) as Record<string, AgentBrowserFact>, labels: Object.create(null) as Record<string, string>, unlisted: 0 };
+  if (fleetYaml === null) return snapshot;
+  let doc: unknown;
+  try { doc = parseYaml(fleetYaml); } catch { return snapshot; }
+  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return snapshot;
+  const names = Object.keys(instances as Record<string, unknown>), says = browserDetectionFrom(detection);
+  for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
+    if (!isAgentName(name)) { snapshot.unlisted += 1; continue; }
+    const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+    snapshot.agents.push(name);
+    const label = row.display_name;
+    if (typeof label === "string" && label.trim() !== "" && label.length <= 80 && !/[\u0000-\u001f\u007f]/.test(label)) snapshot.labels[name] = label.trim();
+    snapshot.facts[name] = namesDifferOnlyInCase(name, names) ? "same-name"
+      : row.runtime !== "windows" ? "manual"
+      : typeof row.machine_id === "string" && row.machine_id !== "" ? "other-computer"
+      : row.native_adapter === "pane" ? "persistent"
+      : row.backend !== "claude-code" ? "other-cli"
+      : row.native_sandbox !== "workspace-write" ? "read-only"
+      : windowsAgentFact(agentBrowserRefusal({ home, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd: row.working_directory }, others: names }, real), says);
+  }
+  return snapshot;
+}
+
+/** The name of AgEnD's kept detection of this computer's CLIs, in its home (WINDOWS_CLI_INVENTORY_FILE, src/windows-cli.ts). */
+export const DETECTION_FILE = "windows-cli-inventory.json";
+
+/**
+ * What AgEnD's kept detection says about a browser for Claude Code, from the kept file's text. The reading itself is
+ * AgEnD's own (`agentBrowserDetection`, in the copied rule file): AgEnD attaches a browser on the same answer, so the
+ * panel cannot differ from it. Here only the text is turned into what that function reads; text that is no JSON, and
+ * no file at all, are "not-checked".
+ */
+export function browserDetectionFrom(detection: string | null): AgentBrowserDetection {
+  if (detection === null) return "not-checked";
+  let kept: unknown;
+  try { kept = JSON.parse(detection); } catch { return "not-checked"; }
+  return agentBrowserDetection(kept);
+}
+
+/**
+ * AgEnD's own answer for a Windows agent of the right kind, in the panel's words. Anything unexpected is "unknown":
+ * no browser. An agent the rule would give a browser gets one only when the kept detection says yes (`says`); every
+ * other answer is shown as what to do, and "check failed" reads like "not checked yet": press Detect again.
+ */
+function windowsAgentFact(refusal: AgentBrowserRefusal | null, says: AgentBrowserDetection): AgentBrowserFact {
+  if (refusal !== null) return refusal === "work-folder" || refusal === "same-name" ? refusal : "unknown";
+  return says === "yes" ? "automatic" : says === "too-old" ? "cli-too-old" : says === "sign-in" ? "sign-in" : "detect-again";
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -224,12 +297,14 @@ export class LocalRuntime implements DaemonRuntime {
    * A fleet.yaml that cannot be used stops the construction ("throw"), or, where a page must come before any fleet
    * ("report": Windows' first page), leaves a runtime that says so on every look and starts, stops and signs in nothing.
    */
-  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps, onBadFleetFile: "throw" | "report" = "throw") {
+  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps, onBadFleetFile: "throw" | "report" = "throw", fromTheApp: Readonly<Record<string, string>> = {}) {
     this.#config = config;
     this.#deps = deps;
     this.tellsLeftovers = deps.readsCommandLines;
     // AGEND_HOME is set last and always: whatever the environment said, the daemon is the fleet this shell is pointed at.
-    this.#env = { ...(config.env ?? inheritedDaemonEnv(shellEnv)), AGEND_HOME: config.agendHome };
+    // `fromTheApp`: what this app itself tells the AgEnD it starts, whatever the settings' environment holds (S-467:
+    // where Playwright MCP is, for the agents' browsers). Set after the settings, like AGEND_HOME.
+    this.#env = { ...(config.env ?? inheritedDaemonEnv(shellEnv)), ...fromTheApp, AGEND_HOME: config.agendHome };
     this.label = config.agendHome;
     this.startLogPath = join(logDir, "fleet-start.log");
     const yamlPath = join(config.agendHome, "fleet.yaml");
@@ -311,6 +386,13 @@ export class LocalRuntime implements DaemonRuntime {
     if (this.#broken !== null) return [];
     const yaml = this.#read("fleet.yaml");
     return yaml === null || yaml === UNREADABLE ? [] : agentNamesFrom(yaml);
+  }
+
+  agentBrowserSnapshot(): AgentBrowserSnapshot {
+    const yaml = this.#broken !== null ? null : this.#read("fleet.yaml");
+    // Where a folder really is, is asked as AgEnD asks it (the rule's own default), so that both give one answer.
+    const detection = this.#broken !== null ? null : this.#read(DETECTION_FILE);
+    return agentBrowserSnapshotFrom(yaml === UNREADABLE ? null : yaml, this.#config.agendHome, undefined, detection === UNREADABLE ? null : detection);
   }
 
   /**

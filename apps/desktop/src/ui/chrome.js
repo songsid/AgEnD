@@ -60,7 +60,10 @@
       item.dataset.agent = row.agent;
       item.dataset.state = row.state;
       const head = el("div", "browser-head");
-      head.append(el("span", "browser-agent", row.agent), el("span", "browser-state", row.stateText));
+      // The given name may be cut short by the page; the agent's own name beside it never is: it says which agent this is.
+      head.append(el("span", "browser-agent", row.label));
+      if (row.ownName) head.append(el("span", "browser-own-name", `(${row.ownName})`));
+      head.append(el("span", "browser-state", row.stateText));
       const turn = el("button", "browser-turn", row.actionText);
       turn.type = "button";
       turn.disabled = row.action === null;
@@ -74,7 +77,8 @@
         copy.type = "button";
         copy.addEventListener("click", () => { api.copyBrowserConfig(row.agent); });
         file.append(el("span", "browser-file-label", view.configLabel), el("code", "browser-path", row.configPath), copy);
-        item.append(file, el("p", "browser-how", view.howTo), el("p", "browser-how", view.restartNote));
+        item.append(file, el("p", "browser-how", row.howTo));
+        if (row.restartNote) item.append(el("p", "browser-how", row.restartNote));
       }
       return item;
     }));

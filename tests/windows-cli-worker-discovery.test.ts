@@ -91,6 +91,27 @@ describe("native Windows CLI discovery", () => {
     expect(nativeCliEnvironment()).toMatchObject({ DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NO_UPDATE_NOTIFIER: "1", KIRO_NO_AUTO_UPDATE: "1", MUSE_UPDATE_INTERVAL_SECONDS: "31536000" });
   });
 
+  it("S-467: whether Claude Code's help names --disallowedTools is part of what a detection says, and of no other CLI's", async () => {
+    // The agent browser's other tools are denied by name with that flag; a Claude Code without it gets no browser.
+    const HELP = "Usage: claude --print --output-format --input-format --permission-prompts --permission-mode --tools --strict-mcp-config --mcp-config --allowedTools --setting-sources --settings --resume";
+    const detect = async (help: string) => (await probeNativeClis({
+      find: async id => id === "claude-code" || id === "codex" ? executable(id) : null,
+      run: async (_entry, args) => ({ ok: true, text: args.includes("--version") ? "2.1.355 (Claude Code)" : args.includes("status") ? JSON.stringify({ loggedIn: true }) : help }),
+    })).clis;
+    const withFlag = await detect(`${HELP} --disallowedTools`), without = await detect(HELP);
+    expect(withFlag.find(row => row.id === "claude-code")?.supports).toMatchObject({ mcp: true, denyTools: true });
+    expect(without.find(row => row.id === "claude-code")?.supports).toMatchObject({ mcp: true, denyTools: false });
+    // A help check that failed says nothing about the flag, whatever part of the help came back: "too old" is never read from it.
+    const failed = (await probeNativeClis({
+      find: async id => id === "claude-code" ? executable(id) : null,
+      run: async (_entry, args) => args.includes("--version") ? { ok: true, text: "2.1.355 (Claude Code)" } : args.includes("status") ? { ok: true, text: JSON.stringify({ loggedIn: true }) } : { ok: false, text: `${HELP} --disallowedTools` },
+    })).clis.find(row => row.id === "claude-code")!;
+    expect(Object.hasOwn(failed.supports, "denyTools")).toBe(false);
+    expect(failed.runnable).toBe(false);
+    // AgEnD's own tools do not depend on it: only the browser does.
+    for (const rows of [withFlag, without]) for (const row of rows) if (row.id !== "claude-code") expect(Object.hasOwn(row.supports, "denyTools"), row.id).toBe(false);
+  });
+
   it("does not mark an outdated CLI ready merely because its executable and version exist", async () => {
     const result = await probeNativeClis({
       find: async id => id === "grok" ? executable(id) : null,

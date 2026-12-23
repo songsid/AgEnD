@@ -1,3 +1,4 @@
+import { agentBrowserForMessage } from "./agent-browser-link.js";
 import {nativeExecContextInputKey,type NativeExecContextReference} from "./native-exec-context.js";
 import {claimNativeExecInput,validateNativeExecInputProof,type NativeExecInputClaim} from "./native-exec-input.js";
 import type {RequestContextExecOwner,RequestContextExecInput} from "./request-context-exec-owner.js";
@@ -428,9 +429,15 @@ export class FleetWindowsRuntime {
       : raw;
     const authority=options.authorityCurrent ?? options.stillCurrent;
     const existing=agent.turns.some(turn=>turn.id===requestId);
+    // S-467: the desktop app's agent browser. Looked up here, once per message, for an agent of this computer that may
+    // have one (agent-browser-link.ts). The worker asks the door itself before it attaches anything.
+    // A message that was sent before gets the sentence it got then (saved with it), whatever would be chosen now:
+    // the sentence is part of the text whose delivery is proven, and a repeat must be the same text.
+    const agentBrowser=agentBrowserForMessage({home:this.host.owner.dataDir,name,agent,env:process.env,others:Object.keys(this.host.fleet()?.instances ?? {}),replayed:this.store.requestBrowserSentence(agent.id,requestId)});
     const contextText=[
       `Your AgEnD instance is ${name}. AgEnD tools query Fleet agents, tasks and delivery receipts. ${agent.sandbox === "read-only" ? "This turn permits queries only; delegation and task changes are unavailable." : "Send/delegate tools enqueue work and return a receipt; do not wait for another Windows agent while holding this turn."}`,
       ...(typeof meta.from_instance === "string" ? [`Incoming Fleet context: ${JSON.stringify({from_instance:meta.from_instance.slice(0,128),correlation_id:typeof meta.correlation_id === "string" ? meta.correlation_id.slice(0,256) : undefined,requires_reply:meta.requires_reply === "true"})}`] : []),
+      ...(agentBrowser.context ? [agentBrowser.context] : []),
     ].join("\n");
     const preparedLifecycle=this.requestContextLifecycle?.prepare;
     let inputFrame:RequestContextExecInput|undefined,execInput:Readonly<NativeExecInputClaim>|undefined,inputKey:string|undefined,contextReference:Readonly<NativeExecContextReference>|undefined;
@@ -488,12 +495,14 @@ export class FleetWindowsRuntime {
     const closeLease=()=>{if(lease){lease.close();if(this.mcpLeases.get(name)?.lease===lease)this.mcpLeases.delete(name);}};
     const context=lease ? contextText : existing&&execInput?contextText:undefined;
     let task:ReturnType<WindowsAgents["send"]>;
-    try { task=this.store.send(agent.id,{requestId,prompt},()=>!this.host.stopping() && authority?.() !== false,{...(lease ? {mcp:lease.connection} : {}),...(context?{context}:{}),...(credentialProfile ? {credentialProfile} : {}),...(execInput?{execInput,...(inputKey?{requestContextInputKey:inputKey}:{}),...(contextReference?{requestContextReference:contextReference}:{}),onInputWritten:inputFrame?inputFrame.written:()=>{throw Error("Retired native input cannot be written again");}}:{}),onSettled:task=>{
+    try { task=this.store.send(agent.id,{requestId,prompt},()=>!this.host.stopping() && authority?.() !== false,{...(lease ? {mcp:lease.connection} : {}),...(agentBrowser.browser ? {browser:agentBrowser.browser} : {}),...(agentBrowser.sentence ? {browserSentence:agentBrowser.sentence} : {}),...(context?{context}:{}),...(credentialProfile ? {credentialProfile} : {}),...(execInput?{execInput,...(inputKey?{requestContextInputKey:inputKey}:{}),...(contextReference?{requestContextReference:contextReference}:{}),onInputWritten:inputFrame?inputFrame.written:()=>{throw Error("Retired native input cannot be written again");}}:{}),onSettled:task=>{
       this.settling++;try{
       const reportedCorrelationIds=lease?.reportedCorrelations(typeof meta.from_instance === "string" ? meta.from_instance : undefined) ?? [];
       closeLease();inputFrame?.finish();
       // A confirmed run end is terminal. An uncertain native outcome is not proof that work ended.
       if (task.outcomeConfirmed) retireContext();
+      // S-467: what the browser's tools wrote for this message could not be removed (a file was still held).
+      if (task.browserOutputLeft) this.host.warn?.(`An agent browser output folder could not be removed after a message (${task.browserOutputLeft}); it stays in the Windows temp folder`,null);
       const replyId=`native:${task.id}:reply`;
       if (!this.host.history?.findByMessageId(name,replyId)) {
         if(execInput){try{const projected=this.scopedOutput(name,agent,task);if(projected)this.host.emit("message",{instance:name,...projected});}catch(error){this.host.warn?.("Native scoped output remains unresolved",error);}}

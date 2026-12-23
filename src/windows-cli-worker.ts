@@ -13,7 +13,8 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
+import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
 import { credentialProfileLaunch, credentialProfileStore, isCredentialProfileCli, type CredentialProfileCli } from "./runtime-credential-profiles.js";
@@ -579,7 +580,10 @@ async function probeNativeCli(id: NativeCliId, options: NativeProbeOptions, incl
   const row: NativeCliRow = {
     ...base, path: executable.path, version: versionText,
     authenticated, readOnlySupport, supports: { ...base.supports, execution: base.supports.execution && compatible && versionAvailable,
-      mcp:provider.supports.mcp === true && compatible && versionAvailable && (id === "codex" ? help.text.includes("--config") : ["--mcp-config","--strict-mcp-config","--allowedTools"].every(flag => help.text.includes(flag))) },
+      mcp:provider.supports.mcp === true && compatible && versionAvailable && (id === "codex" ? help.text.includes("--config") : ["--mcp-config","--strict-mcp-config","--allowedTools"].every(flag => help.text.includes(flag))),
+      // Said only by a help check that worked: a check that failed or came back empty says nothing about the flag,
+      // and "this Claude Code is too old" must never be read from a check that did not happen.
+      ...(id === "claude-code" && help.ok && help.text.trim() ? { denyTools: help.text.includes("--disallowedTools") } : {}) },
     models, modelsSource: models.length ? id === "codex" ? "cli-cache" : id === "claude-code" ? "official-catalog" : "cli-list" : "unavailable",
     ...(identity ? { identity } : {}),
     runnable: versionAvailable && compatible && provider.supports.execution && authenticated !== false,
@@ -675,6 +679,9 @@ async function workerMain(): Promise<void> {
         throw Error("Native exec input composition changed");
       if (personal) assertPersonalTask(input, request);
       const mcp = request.mcp === undefined ? undefined : validateNativeMcpConnection(request.mcp);
+      // S-467: the desktop app's agent browser, for this one message. Checked again here, like everything this worker is sent.
+      if (request.browser !== undefined && (input.cli !== "claude-code" || input.sandbox !== "workspace-write" || personal)) throw new Error("Invalid agent browser request");
+      const browserRequest = request.browser === undefined ? undefined : validateNativeBrowserRequest(request.browser, input.cwd);
       // Set only by this computer's own Runtime after it turned a profile NAME into a folder under its profile root; AgEnD never sends it.
       let credentialHome: string | undefined;
       if (request.credentialHome !== undefined) {
@@ -689,31 +696,48 @@ async function workerMain(): Promise<void> {
       const executable = await findCli(input.cli);
       if (!executable) throw new Error(`${nativeProvider(input.cli).name} CLI is not installed on Windows`);
       if (disconnected || stopping) { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }
-      let tempDirectory: string | undefined, promptFile: string | undefined, connectionFile: string | undefined, mcpConfigFile: string | undefined, personalStage: PersonalStage | undefined;
+      // The door is asked once, without its secret and with a short limit: a file left by an app that ended hard
+      // must not cost the agent its answer. No door, no browser for this message; the message runs all the same.
+      // Before anything is made for the launch, so that a cancel in this wait ends as every cancel before a launch
+      // does: finished and cancelled, with nothing started and nothing to clean up.
+      const door = browserRequest ? await agentBrowserDoorOrCancelled(browserRequest.endpoint, () => disconnected || stopping) : "none";
+      if (door === "cancelled") { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }
+      const browser = door === "attach" ? browserRequest : undefined;
+      let tempDirectory: string | undefined, promptFile: string | undefined, connectionFile: string | undefined, mcpConfigFile: string | undefined, personalStage: PersonalStage | undefined, browserOutput: string | undefined;
       const personalReader = personal && isPersonalAgentCli(input.cli) ? new PersonalAgentAnswerReader(input.cli, {answerOnly}) : undefined;
       const createdFiles:string[]=[];
-      let code: number | null = null;
+      let code: number | null = null, browserOutputLeft = 0;
       const prompt = request.context ? `${input.prompt}\n\nAgEnD task context:\n${request.context}` : input.prompt;
       try {
-        if (nativeProvider(input.cli).promptTransport === "file" || mcp) tempDirectory = mkdtempSync(join(tmpdir(), "agend-windows-cli-"));
+        if (nativeProvider(input.cli).promptTransport === "file" || mcp || browser) tempDirectory = mkdtempSync(join(tmpdir(), "agend-windows-cli-"));
         if (nativeProvider(input.cli).promptTransport === "file") {
           promptFile = join(tempDirectory!, "prompt.txt");
           writeFileSync(promptFile, prompt, { encoding: "utf8", mode: 0o600, flag: "wx" });
           createdFiles.push(promptFile);
         }
-        let launch:NativeMcpLaunch|undefined;
+        let launch:NativeMcpLaunch|undefined, browserLaunch:NativeBrowserLaunch|undefined;
+        if (mcp || browser) mcpConfigFile = join(tempDirectory!,"mcp.json");
+        if (browser) {
+          // AgEnD's own copy for Playwright MCP, never the app's file: owner-only, new, and gone with the message.
+          browserOutput = join(tempDirectory!,"browser-output");
+          // Named for the clean-up before they are made, so that a failure half-way leaves nothing behind.
+          createdFiles.push(join(tempDirectory!,"playwright.json"));
+          const copy = writeAgentBrowserCopy(browser,tempDirectory!);
+          browserLaunch = {nodePath:process.execPath,cliPath:browser.cli,playwrightConfigPath:copy.playwrightConfigPath,configPath:mcpConfigFile!,serverName:`agend_browser_${randomBytes(6).toString("hex")}`,tools:AGENT_BROWSER_TOOLS,denied:AGENT_BROWSER_DENIED_TOOLS};
+        }
         if (mcp) {
           connectionFile = join(tempDirectory!,"connection.json");
-          mcpConfigFile = join(tempDirectory!,"mcp.json");
-          launch = {nodePath:process.execPath,helperPath:join(dirname(fileURLToPath(import.meta.url)),"windows-native-mcp.js"),connectionPath:connectionFile,configPath:mcpConfigFile,tools:mcp.tools,serverName:`agend_native_${randomBytes(6).toString("hex")}`};
+          launch = {nodePath:process.execPath,helperPath:join(dirname(fileURLToPath(import.meta.url)),"windows-native-mcp.js"),connectionPath:connectionFile,configPath:mcpConfigFile!,tools:mcp.tools,serverName:`agend_native_${randomBytes(6).toString("hex")}`};
           writeFileSync(connectionFile,JSON.stringify(mcp),{encoding:"utf8",mode:0o600,flag:"wx"});
           createdFiles.push(connectionFile);
-          writeFileSync(mcpConfigFile,JSON.stringify(nativeMcpServerConfig(launch)),{encoding:"utf8",mode:0o600,flag:"wx"});
+        }
+        if (mcpConfigFile) {
+          writeFileSync(mcpConfigFile,JSON.stringify(nativeMcpServerConfig(launch,browserLaunch)),{encoding:"utf8",mode:0o600,flag:"wx"});
           createdFiles.push(mcpConfigFile);
         }
         if (personal && isPersonalAgentCli(input.cli)) personalStage = stagePersonalAgent({ cli: input.cli, folder: input.cwd, question: prompt, model: input.model, answerOnly,
           runtimeReads: [dirname(executable.command), ...executable.args.filter(validWindowsDirectory).map(p => dirname(p)), dirname(process.execPath)] }, windowsPersonalStageHost(nativeCliEnvironment()));
-        const ordinaryInvocation = personalStage ? undefined : buildNativeInvocation({...input,prompt}, { resumeSessionId: request.resumeSessionId, promptFile,mcp:launch });
+        const ordinaryInvocation = personalStage ? undefined : buildNativeInvocation({...input,prompt}, { resumeSessionId: request.resumeSessionId, promptFile,mcp:launch,...(browserLaunch?{browser:browserLaunch}:{}) });
         const invocation = personalStage?.plan ?? ordinaryInvocation!;
         // A named account's launch: its variable (Claude Code), or the pin and the folder argument that go right after the program (Antigravity).
         const profile = credentialHome ? credentialProfileLaunch(nativeCliEnvironment(), input.cli, credentialHome) : { env: nativeCliEnvironment(), args: [] as string[] };
@@ -745,12 +769,17 @@ async function workerMain(): Promise<void> {
       } finally {
         // Only our exact prompt and empty directory; never recursively remove CLI-created files.
         for(const path of createdFiles) { try { unlinkSync(path); } catch { /* already removed or locked */ } }
+        // What the browser's tools wrote without a name of their own (a screenshot, a download) goes with the message.
+        // A file still held for a moment is tried again a few times. If the folder cannot be removed after that it
+        // stays, with the temp folder around it, and the count goes to AgEnD with the task's end (never on the error
+        // output, which AgEnD shows as the CLI's own error).
+        if (browserOutput && !removeAgentBrowserOutput(browserOutput)) browserOutputLeft = 1;
         if (tempDirectory) { try { rmdirSync(tempDirectory); } catch { /* leave unexpected files intact */ } }
         personalStage?.cleanup();
       }
       const personalResult: PersonalAnswer | { ok: false; reason: "timeout" } | undefined = personalReader
         ? timedOut ? { ok: false, reason: "timeout" } : outputLimit ? { ok: false, reason: "output-limit" } : personalReader.finish(code, stopping) : undefined;
-      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
+      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
     })().catch(error => {
       const message = personal ? "Personal agent profile or execution is unavailable" : error instanceof Error ? error.message : "Worker failed";
       const reason = personal ? error instanceof PersonalAgentStageError ? error.reason : "failed" : undefined;

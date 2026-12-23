@@ -249,8 +249,12 @@ async function main(): Promise<void> {
       await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
       const on = await waitFor("the browser to be on, or to say why not", browserRow, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
       const door = on?.state === "on" ? noteDoor(on.path) : "";
-      check("an agent's browser goes on with the Chrome installed on this PC, and its file is inside the app's own data folder",
-        on?.state === "on" && /^ws:\/\/127\.0\.0\.1:[0-9]+$/.test(door) && on.path.toLowerCase().startsWith(app.getPath("userData").toLowerCase()), { state: on?.state, detail: on?.detail, door, inData: on?.path.toLowerCase().startsWith(app.getPath("userData").toLowerCase()) });
+      // S-467: the config file is written into AgEnD's own home, under the agent's name, where AgEnD looks for it at
+      // each message. Nothing of it is beside the profile any more, where it was before.
+      const linkPlace = join(home, "agent-browsers", "scratch-one", "playwright-mcp.json"), oldPlace = join(app.getPath("userData"), "agent-browsers", "scratch-one", "playwright-mcp.json");
+      check("an agent's browser goes on with the Chrome installed on this PC, and its file is in AgEnD's home under the agent's name, with none at the old place beside the profile",
+        on?.state === "on" && /^ws:\/\/127\.0\.0\.1:[0-9]+$/.test(door) && on.path.toLowerCase() === linkPlace.toLowerCase() && existsSync(linkPlace) && !existsSync(oldPlace),
+        { state: on?.state, detail: on?.detail, door, inAgendHome: on?.path.toLowerCase() === linkPlace.toLowerCase(), fileThere: existsSync(linkPlace), atTheOldPlace: existsSync(oldPlace) });
       await capture("w6-agent-browser-on");
       await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
       const offAgain = await waitFor("the browser to be off", browserRow, seen => seen !== null && seen.state === "off", 60_000).catch(() => browserRow());

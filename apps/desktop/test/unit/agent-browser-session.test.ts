@@ -6,7 +6,8 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { agentProfileDir, chooseBrowser, chromeCandidates, isAgentName, personalProfileRoots, type HostFacts } from "../../src/agent-browser/browser-path.js";
-import { AgentBrowserSession, CONFIG_FILE, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, removeLeftoverConfigs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
+import { CdpPipe } from "../../src/agent-browser/pipe.js";
+import { AgentBrowserSession, CONFIG_FILE, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, browserHasPage, removeLeftoverConfigs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
 
 const linux = (exists: (path: string) => boolean = () => false): HostFacts => ({ platform: "linux", env: {}, homedir: "/home/ann", exists });
 
@@ -67,19 +68,29 @@ test("the browser's command line: the pipe, its own profile, no automatic Window
 
 interface FakeBrowser { spawned: SpawnedBrowser; args: string[]; file: string; env: Record<string, string>; received: () => string[]; exit: () => void; signals: string[] }
 
-/** A stand-in browser: it "quits" when it is sent Browser.close, unless `stubborn`. */
-function fakeBrowser(stubborn = false): { spawn: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser; last: () => FakeBrowser } {
+/**
+ * A stand-in browser: it "quits" when it is sent Browser.close, unless `stubborn`. Asked for its targets it names one
+ * page, as a browser with its window open does; `pageAfter` questions are answered with no page first.
+ */
+function fakeBrowser(stubborn = false, pageAfter = 0): { spawn: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser; last: () => FakeBrowser } {
   let last: FakeBrowser | null = null;
   return {
     last: () => last!,
     spawn: (file, args, _logPath, env) => {
       const toBrowser = new PassThrough(), fromBrowser = new PassThrough();
-      let written = "";
+      let written = "", asked = 0, read = 0;
       let exit!: () => void;
       const exited = new Promise<void>(resolve => { exit = () => { fromBrowser.destroy(); resolve(); }; });
       const signals: string[] = [];
       toBrowser.on("data", (chunk: Buffer) => {
         written += chunk.toString("utf-8");
+        for (let end = written.indexOf("\0", read); end !== -1; end = written.indexOf("\0", read)) {
+          const message = JSON.parse(written.slice(read, end)) as { id?: number; method?: string };
+          read = end + 1;
+          if (message.method !== "Target.getTargets" || pageAfter < 0) continue;
+          asked += 1;
+          fromBrowser.write(`${JSON.stringify({ id: message.id, result: { targetInfos: asked > pageAfter ? [{ targetId: "T1", type: "page", url: "about:blank" }] : [{ targetId: "B1", type: "browser" }] } })}\0`);
+        }
         if (!stubborn && written.includes('"Browser.close"')) exit();
       });
       const spawned: SpawnedBrowser = { pid: 31337, toBrowser, fromBrowser, exited, kill: signal => { signals.push(signal); if (signal === "SIGKILL" || !stubborn) exit(); } };
@@ -133,7 +144,8 @@ test("On: a browser with its own profile, a config file for its owner only, and 
       assert.ok(inside instanceof WebSocket);
       inside.send('{"id":1,"method":"Browser.getVersion"}');
       await new Promise(resolve => setTimeout(resolve, 30));
-      assert.deepEqual(browser.received(), ['{"id":1,"method":"Browser.getVersion"}']);
+      // Before the door opened the session asked the browser for its pages, once here; then only what the client sent.
+      assert.deepEqual(browser.received(), ['{"id":1,"method":"Target.getTargets"}', '{"id":1,"method":"Browser.getVersion"}']);
       inside.terminate();
     } finally {
       await session.stop();
@@ -313,10 +325,84 @@ test("losing the pipe to a browser that keeps running ends the whole session, no
     // Lost while the session was still being started: the start fails, and the browser is taken down.
     const early = fakeBrowser(true);
     const spawn: typeof early.spawn = (file, args, logPath, env) => { const spawned = early.spawn(file, args, logPath, env); spawned.fromBrowser.destroy(); return spawned; };
-    await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }), /could not be started/);
+    await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }), /did not show a page/);
     assert.deepEqual(early.last().signals, ["SIGTERM", "SIGKILL"]);
     assert.equal(existsSync(join(dataDir, "mapper", CONFIG_FILE)), false);
   });
+});
+
+test("On waits for the browser's first page: no door and no file before it, and a browser that never shows one is taken down", async () => {
+  await withSession(async dataDir => {
+    // A browser that takes commands before its window is open: two answers without a page, then one with it.
+    const slow = fakeBrowser(false, 2);
+    const starting = AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: slow.spawn, quitGraceMs: 60 });
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(existsSync(join(dataDir, "scout", CONFIG_FILE)), false, "no file for the agent while the browser has no page");
+    const session = await starting;
+    assert.equal(existsSync(session.configPath), true);
+    assert.ok(session.firstPageMs >= 400, `it waited for the third answer (${session.firstPageMs} ms)`);
+    // One question at a time, each with its own number, and nothing else was sent.
+    assert.deepEqual(slow.last().received(), [1, 2, 3].map(id => JSON.stringify({ id, method: "Target.getTargets" })));
+    await session.stop();
+
+    // A browser that answers but never shows a page: On fails at the limit, the browser is ended, no file is left.
+    const never = fakeBrowser(true, Number.MAX_SAFE_INTEGER);
+    await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn: never.spawn, quitGraceMs: 60, firstPageMs: 300 }), /did not show a page/);
+    assert.deepEqual(never.last().signals, ["SIGTERM", "SIGKILL"]);
+    assert.equal(existsSync(join(dataDir, "mapper", CONFIG_FILE)), false);
+
+    // A browser that does not answer at all: the same, and only one question was ever open.
+    const silent = fakeBrowser(true, -1);
+    await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn: silent.spawn, quitGraceMs: 60, firstPageMs: 300 }), /did not show a page/);
+    assert.deepEqual(silent.last().received().filter(message => message.includes("Target.getTargets")), ['{"id":1,"method":"Target.getTargets"}']);
+  });
+});
+
+test("a start that is cancelled while it waits for the first page takes the browser down in order, and fails", async () => {
+  await withSession(async dataDir => {
+    // A browser that answers but has no page yet, and does not quit when asked: the whole take-down is needed.
+    const stubborn = fakeBrowser(true, Number.MAX_SAFE_INTEGER), cancel = new AbortController();
+    const starting = AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60, cancel: cancel.signal });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const began = Date.now();
+    cancel.abort();
+    await assert.rejects(starting, /The start was cancelled/);
+    assert.ok(Date.now() - began < 2000, "it did not wait for the 45 seconds");
+    assert.ok(stubborn.last().received().some(message => message.includes('"Browser.close"')), "the browser was asked to quit");
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"], "and ended when it did not");
+    assert.equal(existsSync(join(dataDir, "scout", CONFIG_FILE)), false);
+    // One that quits when asked needs no signal.
+    const polite = fakeBrowser(false, Number.MAX_SAFE_INTEGER), again = new AbortController();
+    const second = AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: polite.spawn, quitGraceMs: 60, cancel: again.signal });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    again.abort();
+    await assert.rejects(second, /The start was cancelled/);
+    assert.deepEqual(polite.last().signals, []);
+    // Cancelled before it began to wait: the same.
+    const early = fakeBrowser(false, 0), before = new AbortController();
+    before.abort();
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: early.spawn, quitGraceMs: 60, cancel: before.signal }), /The start was cancelled/);
+    assert.ok(early.last().received().some(message => message.includes('"Browser.close"')));
+  });
+});
+
+test("the wait for the first page reads only the answer to its own question", async () => {
+  const toBrowser = new PassThrough(), fromBrowser = new PassThrough();
+  const pipe = new CdpPipe(toBrowser, fromBrowser);
+  const waiting = browserHasPage(pipe, 2000, 20);
+  // An event, an answer with another number, and text that is no message: none of them ends the wait.
+  fromBrowser.write('{"method":"Target.targetCreated","params":{"targetInfo":{"type":"page"}}}\0{"id":7,"result":{"targetInfos":[{"type":"page"}]}}\0not json\0');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  fromBrowser.write('{"id":1,"result":{"targetInfos":[{"type":"page"}]}}\0');
+  assert.equal(typeof await waiting, "number");
+  // Afterwards nobody listens until the door does: a late message is dropped.
+  fromBrowser.write('{"id":2,"result":{}}\0');
+  pipe.close();
+  // A pipe that is lost ends the wait at once.
+  const lost = new CdpPipe(new PassThrough(), new PassThrough()), began = Date.now(), ended = browserHasPage(lost, 5000, 20);
+  lost.close();
+  assert.equal(await ended, null);
+  assert.ok(Date.now() - began < 1000);
 });
 
 test("a session removes only the config file it wrote itself: a file someone else put at that path stays as it is", async () => {
@@ -340,5 +426,37 @@ test("a session removes only the config file it wrote itself: a file someone els
     assert.equal(readFileSync(session.configPath, "utf-8"), "a later writer's file\n");
     assert.equal(await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders), 0, "the door is closed all the same");
     await other.last().spawned.exited;
+  });
+});
+
+test("S-467: with a folder of AgEnD's home named, the config file goes there under the agent's name; the profile and the logs stay with the app", async () => {
+  await withSession(async dataDir => {
+    const linkDir = join(dataDir, "..", "agend-home", "agent-browsers");
+    const fake = fakeBrowser();
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, linkDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 60 });
+    assert.equal(session.configPath, join(linkDir, "scout", CONFIG_FILE));
+    assert.deepEqual(readdirSync(join(linkDir, "scout")), [CONFIG_FILE], "only that file is in AgEnD's home");
+    // A file's mode keeps other users out on Linux and macOS only; Windows has no such mode to read back.
+    if (process.platform !== "win32") {
+      assert.equal(statSync(session.configPath).mode & 0o777, 0o600);
+      assert.equal(statSync(join(linkDir, "scout")).mode & 0o777, 0o700);
+    }
+    // Exactly the two things AgEnD accepts in that file, and nothing more.
+    const written = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: Record<string, unknown> };
+    assert.deepEqual([Object.keys(written), Object.keys(written.browser), Object.keys(written.browser.cdpHeaders as object)], [["browser"], ["cdpEndpoint", "cdpHeaders"], ["Authorization"]]);
+    assert.match(String(written.browser.cdpEndpoint), /^ws:\/\/127\.0\.0\.1:[0-9]+\/[0-9a-f]{32}$/);
+    assert.match(String((written.browser.cdpHeaders as { Authorization: string }).Authorization), /^Bearer [A-Za-z0-9_-]{43}$/);
+    // With the app: the profile, the browser's log and the door's log. No config file there.
+    assert.equal(session.profileDir, join(dataDir, "scout", "profile"));
+    assert.equal(session.doorLogPath, join(dataDir, "scout", "door.log"));
+    assert.deepEqual(readdirSync(join(dataDir, "scout")).sort(), ["door.log", "profile"]);
+    await session.stop();
+    assert.equal(existsSync(session.configPath), false, "Off removes it from AgEnD's home");
+    // A leftover there is cleared like one beside the profile.
+    writeFileSync(join(linkDir, "scout", CONFIG_FILE), "left by a run that ended hard");
+    assert.deepEqual(removeLeftoverConfigs(linkDir), ["scout"]);
+    assert.equal(existsSync(join(linkDir, "scout", CONFIG_FILE)), false);
+    // A folder that is not absolute and normalised is refused before anything is written.
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, linkDir: "relative/agent-browsers", browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 60 }), /absolute, normalised/);
   });
 });

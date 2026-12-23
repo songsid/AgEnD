@@ -14,7 +14,7 @@
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { agentProfileDir, type BrowserChoice, type HostFacts } from "./browser-path.js";
 import type { FilterOptions } from "./cdp-filter.js";
@@ -29,6 +29,8 @@ export interface SessionOptions {
   agent: string;
   /** `<shell data>/agent-browsers`: each agent gets `<agent>/profile` and `<agent>/playwright-mcp.json` in it. */
   dataDir: string;
+  /** S-467: `<AgEnD home>/agent-browsers`. When named, the config file is written to `<linkDir>/<agent>/` instead of beside the profile. */
+  linkDir?: string;
   browser: BrowserChoice;
   host: Pick<HostFacts, "platform" | "env" | "homedir">;
   /**
@@ -42,6 +44,13 @@ export interface SessionOptions {
   spawn?: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser;
   /** How long the browser gets to quit by itself, and then to end after being told to. */
   quitGraceMs?: number;
+  /** How long the browser gets to show its first page before On fails (`browserHasPage`). */
+  firstPageMs?: number;
+  /**
+   * The start is no longer wanted (Off, or the app going away, while the browser is still starting). The start then
+   * ends at once, takes down what it started in the usual order (asked to quit, waited for, ended), and fails.
+   */
+  cancel?: AbortSignal;
 }
 
 export interface SpawnedBrowser {
@@ -107,6 +116,65 @@ export function removeLeftoverConfigs(dataDir: string): string[] {
     } catch { /* it is replaced at this agent's next On in any case */ }
   }
   return cleaned;
+}
+
+/**
+ * How long a browser gets to show its first page. A first start on a slow computer, with a new profile, takes a while.
+ * The app's own limit on a whole start (`START_TIMEOUT_MS`, manager.ts) is longer than this, so that a browser that
+ * shows no page fails here, in its own words, and not there.
+ */
+export const FIRST_PAGE_MS = 45_000;
+
+/**
+ * Waits until the browser answers on its pipe and has its first page, and says how long that took; null when it did
+ * not within the limit, or the pipe was lost.
+ *
+ * Why: a browser that was started a moment ago takes commands before it has opened its window. A client that asks
+ * such a browser for a new tab can wait for it without end (Windows run 51377329520: the first message's tools never
+ * answered, the next message's did). So the door is opened, and the agent's file written, only for a browser that
+ * shows a page.
+ *
+ * It asks `Target.getTargets`, one question at a time, and reads only the answer to its own question. The door does
+ * not exist yet, so no client's answer can be taken, and no answer of these questions can reach a client: the next
+ * question is asked only after the last one was answered, and a question still open at the limit ends the session.
+ */
+export function browserHasPage(pipe: CdpPipe, limitMs: number = FIRST_PAGE_MS, pauseMs = 200, cancel?: AbortSignal): Promise<number | null> {
+  const began = Date.now();
+  return new Promise(resolve => {
+    let id = 0, done = false, again: NodeJS.Timeout | null = null;
+    const cancelled = (): void => end(null);
+    const end = (value: number | null): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(limit);
+      clearInterval(watch);
+      cancel?.removeEventListener("abort", cancelled);
+      if (again !== null) clearTimeout(again);
+      pipe.onMessage = () => { /* nobody listens until the door does */ };
+      resolve(value);
+    };
+    const limit = setTimeout(() => end(null), limitMs);
+    const watch = setInterval(() => { if (pipe.closed) end(null); }, 50);
+    // No longer wanted: the wait ends now, and whoever waited takes the browser down.
+    if (cancel?.aborted) { end(null); return; }
+    cancel?.addEventListener("abort", cancelled, { once: true });
+    const ask = (): void => {
+      again = null;
+      if (done) return;
+      if (pipe.closed) { end(null); return; }
+      id += 1;
+      pipe.send(JSON.stringify({ id, method: "Target.getTargets" }));
+    };
+    pipe.onMessage = message => {
+      let answer: { id?: unknown; result?: { targetInfos?: unknown } };
+      try { answer = JSON.parse(message) as typeof answer; } catch { return; }
+      if (typeof answer !== "object" || answer === null || answer.id !== id) return;      // an event, or nothing of ours
+      const targets = Array.isArray(answer.result?.targetInfos) ? answer.result.targetInfos as unknown[] : [];
+      if (targets.some(target => typeof target === "object" && target !== null && (target as { type?: unknown }).type === "page")) end(Date.now() - began);
+      else again = setTimeout(ask, pauseMs);
+    };
+    ask();
+  });
 }
 
 /** The door's log of refused commands, next to the agent's config file. */
@@ -186,6 +254,12 @@ async function shutDown(parts: Parts): Promise<void> {
   await step(removeConfig);
 }
 
+/** The folder for the agents' config files in AgEnD's home: absolute and normalised, like the data folder. */
+function checkedLinkDir(dir: string): string {
+  if (!isAbsolute(dir) || normalize(dir) !== dir) throw new Error("the data folder must be an absolute, normalised path");
+  return dir;
+}
+
 export class AgentBrowserSession {
   readonly agent: string;
   /** The Playwright MCP config file for this agent, mode 0600. Its path is all the agent's MCP entry names. */
@@ -198,12 +272,14 @@ export class AgentBrowserSession {
   readonly #forward: ForwardProxy | null;
   readonly #graceMs: number;
   readonly #ownConfig: FileIdentity | null;
+  readonly #agentDir: string;
   #stopped: Promise<void> | null = null;
   #onEnd: () => void = () => { /* nobody listens yet */ };
 
-  private constructor(agent: string, configPath: string, ownConfig: FileIdentity | null, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
+  private constructor(agent: string, configPath: string, agentDir: string, ownConfig: FileIdentity | null, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
     this.agent = agent;
     this.configPath = configPath;
+    this.#agentDir = agentDir;
     this.#ownConfig = ownConfig;
     this.profileDir = profileDir;
     this.port = proxy.port;
@@ -224,7 +300,12 @@ export class AgentBrowserSession {
   static async start(options: SessionOptions): Promise<AgentBrowserSession> {
     const profileDir = agentProfileDir(options.dataDir, options.agent, options.host);
     const agentDir = dirname(profileDir);
-    const configPath = join(agentDir, CONFIG_FILE);
+    // Where the config file goes. By default beside the profile. With `linkDir` (S-467) into a folder of AgEnD's own
+    // home, `<linkDir>/<agent>/`, where AgEnD looks for it when a message for this agent is about to run. The
+    // profile, the browser's log and the door's log stay with the app either way.
+    const configDir = options.linkDir === undefined ? agentDir : join(checkedLinkDir(options.linkDir), options.agent);
+    const configPath = join(configDir, CONFIG_FILE);
+    if (configDir !== agentDir) { mkdirSync(configDir, { recursive: true, mode: 0o700 }); chmodSync(configDir, 0o700); }
     mkdirSync(profileDir, { recursive: true, mode: 0o700 });
     for (const dir of [options.dataDir, agentDir, profileDir]) chmodSync(dir, 0o700);
     rmSync(configPath, { force: true });          // a leftover of a run that did not end cleanly: its secret is dead
@@ -238,11 +319,15 @@ export class AgentBrowserSession {
       throw err;
     }
     const graceMs = options.quitGraceMs ?? 5000;
-    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null, ownConfig: FileIdentity | null = null;
+    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null, ownConfig: FileIdentity | null = null, firstPageMs: number | null = null;
     // Until the session exists, a lost pipe is only noted; from then on it ends the session.
     let lostEarly = false, onPipeLost = (): void => { lostEarly = true; };
     try {
       pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
+      // No door, and no file for the agent, before the browser shows its first page.
+      firstPageMs = await browserHasPage(pipe, options.firstPageMs ?? FIRST_PAGE_MS, 200, options.cancel);
+      if (options.cancel?.aborted) throw new Error("The start was cancelled");
+      if (firstPageMs === null) throw new Error("The browser did not show a page");
       // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
       // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.
       const doorLog = join(agentDir, DOOR_LOG);
@@ -266,16 +351,20 @@ export class AgentBrowserSession {
       await shutDown({ configPath, ownConfig, proxy, pipe, browser, forward, graceMs });
       throw err;
     }
-    const session = new AgentBrowserSession(options.agent, configPath, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
+    const session = new AgentBrowserSession(options.agent, configPath, agentDir, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
+    session.firstPageMs = firstPageMs ?? 0;
     onPipeLost = () => { void session.stop(); };
     // Lost between the look above and now.
     if (lostEarly || pipe.closed) void session.stop();
     return session;
   }
 
+  /** How long the browser took to show its first page at On, in milliseconds. For records. */
+  firstPageMs = 0;
+
   /** Where the door writes down what it refuses. */
   get doorLogPath(): string {
-    return join(dirname(this.configPath), DOOR_LOG);
+    return join(this.#agentDir, DOOR_LOG);
   }
 
   /** The most deeply nested command the door has passed on: its name and depth. */
