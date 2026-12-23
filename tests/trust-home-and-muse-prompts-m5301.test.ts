@@ -120,7 +120,7 @@ describe("Muse's approvals are held, in every mode, and never answered", () => {
   const tall = (name: string, rows: number, fill = FILL.text!, wrap = 0, height = 0) => {
     const all = frame(name).trimEnd().split("\n");
     all.splice(all.findIndex(row => row.startsWith("Would you like")) + 1, 0, ...Array.from({ length: rows }, (_, i) => fill(i)));
-    all.splice(all.findLastIndex(row => /^[⟩ ] \d\. /.test(row)) + 1, 0, ...Array.from({ length: wrap }, (_, i) => `     wrapped ${i}`));
+    all.splice(all.map(row => /^[⟩ ] \d\. /.test(row)).lastIndexOf(true) + 1, 0, ...Array.from({ length: wrap }, (_, i) => `     wrapped ${i}`));
     return all.slice(-height).join("\n") + "\n";
   };
   it.each([...REAL, "memory-write"])("%s: a request of any height is held, its header or its whole menu off the screen included", name => {
