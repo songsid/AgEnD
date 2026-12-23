@@ -34,6 +34,7 @@ import { WEB_REACTIONS_MAX, webReactionsOf } from "./web-reactions.js";
 import { join } from "node:path";
 import { KEPT_FILE, type ArchivedLine, type WebChatArchive } from "./web-chat-archive.js";
 import { webCompactionOf, type WebCompaction } from "./compaction-divider.js";
+import { UPLOAD_LIMITS } from "./web-upload.js";
 
 /** A file shown with a message: an id the dashboard can fetch, never a path. */
 export interface WebChatAttachment { id: string; kind: "photo" | "document"; name: string; size: number; mime: string; width?: number; height?: number }
@@ -759,7 +760,7 @@ export class WebChatHistory {
       sender: String(msg.sender),
       text: msg.retryOwner ? String(msg.text ?? "").slice(0, WEB_CHAT_RETRY_TEXT_MAX) : String(msg.text ?? "").slice(0, WEB_CHAT_TEXT_MAX),
       ts: String(msg.ts),
-      ...(msg.attachments && msg.attachments.length ? { attachments: msg.attachments.slice(0, 20).map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, mime: a.mime, ...drawnSize(a) })) } : {}),
+      ...(msg.attachments && msg.attachments.length ? { attachments: msg.attachments.slice(0, UPLOAD_LIMITS.maxFiles).map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, mime: a.mime, ...drawnSize(a) })) } : {}),
       ...(typeof msg.messageId === "string" && msg.messageId ? { messageId: msg.messageId.slice(0, 64) } : {}),
     };
     // AGEND-181: a web person's message is anchored by the id the agent was given for it; any row by the `anchor` given.
@@ -1228,7 +1229,7 @@ export class WebChatHistory {
     const role = line.role, text = line.text, sender = line.sender, ts = line.ts;
     if (!k || typeof role !== "string" || !ROLES.has(role) || typeof text !== "string" || typeof sender !== "string" || typeof ts !== "string") return null;
     const { key: _key, attachments: files, compaction: rawCompaction, before: rawBefore, ...rest } = line;
-    const attachments = Array.isArray(files) ? files.slice(0, 20).flatMap(f => this.archivedFile(f, instance)) : [];
+    const attachments = Array.isArray(files) ? files.slice(0, UPLOAD_LIMITS.maxFiles).flatMap(f => this.archivedFile(f, instance)) : [];
     const compaction = role === "status" ? webCompactionOf(rawCompaction) : null;   // M-4428 PR3: as a kept row's
     const before = compaction && lineBefore(rawBefore, Number(k[2])) ? { before: rawBefore as number } : {};
     return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), ...before, boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
@@ -1430,7 +1431,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (replyTo) message.replyTo = replyTo;
   const reactions = webReactionsOf(r.reactions);
   if (reactions) message.reactions = reactions;
-  const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, 20).flatMap((a): RestoredFile[] => {
+  const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, UPLOAD_LIMITS.maxFiles).flatMap((a): RestoredFile[] => {
     if (!a || typeof a !== "object" || Array.isArray(a)) return [];
     const f = a as Record<string, unknown>;
     if (typeof f.name !== "string") return [];

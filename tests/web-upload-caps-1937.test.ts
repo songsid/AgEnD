@@ -62,16 +62,16 @@ const ctxRef: { current: WebApiContext | null } = { current: null };
 const make = (web: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => { const c = ctx(web, over); ctxRef.current = c; return c; };
 
 describe("uploadLimits: the one source of the numbers", () => {
-  it("defaults: 50 MB a file, 5 files, 100 MB a message", () => {
-    expect(U.uploadLimits(undefined)).toEqual({ maxFileBytes: 50 * MB, maxFiles: 5, maxTotalBytes: 100 * MB });
-    expect(U.UPLOAD_LIMITS).toEqual({ maxFileBytes: 50 * MB, maxFiles: 5, maxTotalBytes: 100 * MB });
+  it("defaults: 50 MB a file, 100 files, 100 MB a message", () => {
+    expect(U.uploadLimits(undefined)).toEqual({ maxFileBytes: 50 * MB, maxFiles: 100, maxTotalBytes: 100 * MB });
+    expect(U.UPLOAD_LIMITS).toEqual({ maxFileBytes: 50 * MB, maxFiles: 100, maxTotalBytes: 100 * MB });
   });
   it("the config's sizes, in whole MB within 1–500", () => {
-    expect(U.uploadLimits({ upload_max_file_mb: 1, upload_max_total_mb: 500 })).toEqual({ maxFileBytes: 1 * MB, maxFiles: 5, maxTotalBytes: 500 * MB });
+    expect(U.uploadLimits({ upload_max_file_mb: 1, upload_max_total_mb: 500 })).toEqual({ maxFileBytes: 1 * MB, maxFiles: 100, maxTotalBytes: 500 * MB });
     expect(U.uploadLimits({ upload_max_file_mb: 500, upload_max_total_mb: 500 }).maxFileBytes).toBe(500 * MB);
   });
   it.each([0, 501, 1.5, -1, "50", null, Number.NaN])("a value it cannot use (%s) is the default", (v) => {
-    expect(U.uploadLimits({ upload_max_file_mb: v, upload_max_total_mb: v })).toEqual({ maxFileBytes: 50 * MB, maxFiles: 5, maxTotalBytes: 100 * MB });
+    expect(U.uploadLimits({ upload_max_file_mb: v, upload_max_total_mb: v })).toEqual({ maxFileBytes: 50 * MB, maxFiles: 100, maxTotalBytes: 100 * MB });
   });
   it("a file is never allowed more than a whole message", () => {
     expect(U.uploadLimits({ upload_max_file_mb: 80, upload_max_total_mb: 30 }).maxFileBytes).toBe(30 * MB);
@@ -79,8 +79,8 @@ describe("uploadLimits: the one source of the numbers", () => {
   });
   it("over the public link a file is at most 95 MB, and says it was lowered", () => {
     expect(U.PUBLIC_LINK_MAX_FILE_BYTES).toBe(95 * MB);
-    expect(U.uploadLimits({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, { publicLink: true })).toEqual({ maxFileBytes: 95 * MB, maxFiles: 5, maxTotalBytes: 300 * MB, publicLinkCapped: true });
-    expect(U.uploadLimits({ upload_max_file_mb: 95, upload_max_total_mb: 300 }, { publicLink: true }), "at the cap: not lowered").toEqual({ maxFileBytes: 95 * MB, maxFiles: 5, maxTotalBytes: 300 * MB });
+    expect(U.uploadLimits({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, { publicLink: true })).toEqual({ maxFileBytes: 95 * MB, maxFiles: 100, maxTotalBytes: 300 * MB, publicLinkCapped: true });
+    expect(U.uploadLimits({ upload_max_file_mb: 95, upload_max_total_mb: 300 }, { publicLink: true }), "at the cap: not lowered").toEqual({ maxFileBytes: 95 * MB, maxFiles: 100, maxTotalBytes: 300 * MB });
     expect(U.uploadLimits(undefined, { publicLink: true })).toEqual(U.uploadLimits(undefined));
     expect(U.uploadLimits({ upload_max_file_mb: 200, upload_max_total_mb: 300 }).maxFileBytes, "this computer's listener: as configured").toBe(200 * MB);
   });
@@ -498,9 +498,9 @@ describe("the page: the limits in force, and words with their numbers", () => {
     return m ? JSON.parse(m[1]!.replace(/&#(\d+);/g, (_x, n) => String.fromCharCode(Number(n)))) : null;
   }
   it("<body data-upload-limits> carries uploadLimits() for this page — the public link's cap included", () => {
-    expect(shellBody({}, false)).toEqual({ maxFileBytes: 50 * MB, maxFiles: 5, maxTotalBytes: 100 * MB });
-    expect(shellBody({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, false)).toEqual({ maxFileBytes: 200 * MB, maxFiles: 5, maxTotalBytes: 300 * MB });
-    expect(shellBody({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, true)).toEqual({ maxFileBytes: 95 * MB, maxFiles: 5, maxTotalBytes: 300 * MB, publicLinkCapped: true });
+    expect(shellBody({}, false)).toEqual({ maxFileBytes: 50 * MB, maxFiles: 100, maxTotalBytes: 100 * MB });
+    expect(shellBody({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, false)).toEqual({ maxFileBytes: 200 * MB, maxFiles: 100, maxTotalBytes: 300 * MB });
+    expect(shellBody({ upload_max_file_mb: 200, upload_max_total_mb: 300 }, true)).toEqual({ maxFileBytes: 95 * MB, maxFiles: 100, maxTotalBytes: 300 * MB, publicLinkCapped: true });
   });
 
   const SRC = readFileSync(join(process.cwd(), "src", "ui", "shared", "chat-render.js"), "utf8");
@@ -516,8 +516,8 @@ describe("the page: the limits in force, and words with their numbers", () => {
     expect(r.kept.map((x: { name: string }) => x.name)).toEqual(["at", "b"]);
     expect(r.rejected).toEqual([{ name: "over", reason: "too-large" }, { name: "c", reason: "too-much" }]);
     expect(R.checkFiles([], [1, 2, 3, 4].map(i => f(String(i), 1))).rejected).toEqual([{ name: "4", reason: "too-many" }]);
-    for (const bad of [undefined, "not json", JSON.stringify({ maxFileBytes: 0, maxFiles: 5, maxTotalBytes: 1 }), JSON.stringify({ maxFileBytes: "1" })]) {
-      expect(render(bad).fileLimits()).toEqual({ maxFileBytes: 50 * MB, maxFiles: 5, maxTotalBytes: 100 * MB, publicLinkCapped: false });
+    for (const bad of [undefined, "not json", JSON.stringify({ maxFileBytes: 0, maxFiles: 100, maxTotalBytes: 1 }), JSON.stringify({ maxFileBytes: "1" })]) {
+      expect(render(bad).fileLimits()).toEqual({ maxFileBytes: 50 * MB, maxFiles: 100, maxTotalBytes: 100 * MB, publicLinkCapped: false });
     }
   });
   it("a refusal's words carry the numbers in force; over the public link it says that is the link's limit", () => {
@@ -526,7 +526,7 @@ describe("the page: the limits in force, and words with their numbers", () => {
     expect(R.fileRejection("too-many")).toEqual({ key: "chat.file_too_many", values: [3] });
     expect(R.fileRejection("too-much")).toEqual({ key: "chat.file_too_much", values: ["7"] });
     expect(R.fileRejection("empty")).toEqual({ key: "chat.file_empty", values: [] });
-    expect(render(JSON.stringify({ maxFileBytes: 95 * MB, maxFiles: 5, maxTotalBytes: 300 * MB, publicLinkCapped: true })).fileRejection("too-large"))
+    expect(render(JSON.stringify({ maxFileBytes: 95 * MB, maxFiles: 100, maxTotalBytes: 300 * MB, publicLinkCapped: true })).fileRejection("too-large"))
       .toEqual({ key: "chat.file_too_large_public", values: ["95"] });
   });
   it("the strings, EN and zh-TW, take the numbers — none is written into them", () => {

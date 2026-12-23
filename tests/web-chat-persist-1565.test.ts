@@ -86,6 +86,17 @@ describe("the history survives a restart", () => {
   });
 });
 
+it("M-5346: a message's 100 files are all there, live and after a restart", async () => {
+  const h = home();
+  const p1 = await processWith(h, "aa");
+  const files = Array.from({ length: 100 }, (_, i) => p1.ledger.registerServed({ path: put(join(inboxOf(h, "alpha"), `${i}.txt`)), instance: "alpha", name: `${i}.txt` })!);
+  say(p1.hist, "alpha", "all", { attachments: files.map(f => ({ id: f.id, kind: f.kind, name: f.name, size: f.size, mime: f.mime })) });
+  expect(p1.hist.list("alpha")[0]!.attachments).toHaveLength(100);
+  await p1.s.flush();
+  const p2 = await processWith(h, "bb");
+  expect(p2.hist.list("alpha")[0]!.attachments!.map(a => "id" in a && a.id)).toEqual(files.map(f => f.id));
+});
+
 describe("no duplicates across a restart, and nothing missing", () => {
   async function restarted() {
     const h = home();
