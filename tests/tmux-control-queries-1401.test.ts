@@ -430,10 +430,10 @@ describe("#1401 real daemon handlers and registration fences", () => {
   it("registration ABA cannot apply the first mapping to a re-registered window", async () => {
     const { client, proc } = opened(); const first = client.registerWindow("@1");
     client.unregisterWindow("@1"); const second = client.registerWindow("@1");
-    answer(proc, "%old\n"); await first; await tick();
-    expect((client as any).paneToWindow.has("%old")).toBe(false);
-    answer(proc, "%new\n"); await second;
-    expect((client as any).paneToWindow.get("%new")).toBe("@1");
+    answer(proc, "%11\n"); await first; await tick();
+    expect((client as any).paneToWindow.has("%11")).toBe(false);
+    answer(proc, "%12\n"); await second;
+    expect((client as any).paneToWindow.get("%12")).toBe("@1");
   });
 
   it("registration transport uncertainty does not count as a missing window", async () => {
