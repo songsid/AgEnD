@@ -5,13 +5,15 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { cleaner, keepResults } from "./keep.mjs";
 import { confirmRoot, shellReady, startShell, stopShell } from "./measure.mjs";
 
 if (process.platform !== "win32" || !process.env.CI) { console.error("This script runs only on the CI machine."); process.exit(2); }
 const out = resolve(process.env.OUT ?? "shell-compare-out"), here = resolve("apps/shell-compare"), cli = resolve("dist/cli.js"), port = 19481;
-mkdirSync(out, { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "agend-compare-fleet-")), home = join(scratch, "home");
 mkdirSync(home);
+const work = join(scratch, "work");      // everything is written here; keepResults() decides what reaches `out`
+mkdirSync(work);
 writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`);
 
 // An allowlist: nothing else of the runner's environment reaches AgEnD or a shell.
@@ -20,7 +22,7 @@ const keep = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.includes(key.toUpperCase()))), AGEND_HOME: home, COMPARE_PORT: String(port) };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const token = () => { try { return readFileSync(join(home, "web.token"), "utf8").trim(); } catch { return ""; } };
-const scrub = text => { const secret = token(); return (secret.length >= 8 ? text.replaceAll(secret, "[removed]") : text).replace(/\b(?:[A-Z0-9]{4}-[A-Z0-9]{4}|(?=[0-9]*[A-Z])[A-Z0-9]{8})\b/g, "[code]"); };
+const scrub = text => cleaner(token())(text);
 
 /** The one file in `folder` that ends with `end`; anything else than exactly one is an error. */
 function only(folder, end) {
@@ -46,7 +48,7 @@ const webview = spawnSync("reg.exe", ["query", "HKLM\\SOFTWARE\\WOW6432Node\\Mic
 const webviewVersion = /pv\s+REG_SZ\s+([0-9.]+)/.exec(webview.stdout ?? "")?.[1];
 if (!webviewVersion) throw new Error("WebView2 is not installed on this machine");
 console.log(`WebView2 ${webviewVersion}`);
-writeFileSync(join(out, "machine.json"), JSON.stringify({ webview2: webviewVersion, electron: "45.8.2", tauri: "2.13.1" }, null, 2));
+writeFileSync(join(work, "machine.json"), JSON.stringify({ webview2: webviewVersion, electron: "45.8.2", tauri: "2.13.1" }, null, 2));
 
 let fleetText = "";
 const fleet = spawn(process.execPath, [cli, "fleet", "start"], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -60,7 +62,7 @@ try {
   }
   const list = join(scratch, "shells.json");
   writeFileSync(list, JSON.stringify(shells));
-  const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), out, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
+  const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), work, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
   console.log(scrub(`${ran.stdout}${ran.stderr}`));
   // The pictures come last: a shell started for its picture first would have warmed the machine up for itself.
   if (ran.status !== 0) throw new Error("the measurement failed; no pictures are taken");
@@ -71,18 +73,23 @@ try {
       await shellReady(run);
       await sleep(3000);
       confirmRoot(run);                              // the shell is there before its picture...
-      picture(join(out, `${shell.name}.png`));
+      picture(join(work, `${shell.name}.png`));
       confirmRoot(run);                              // ...and the same one is there after it
     } catch (error) { failure = error; }
     try { await stopShell(run); } catch (error) { failure ??= error; }
-    if (failure) { rmSync(join(out, `${shell.name}.png`), { force: true }); throw failure; }
+    if (failure) { rmSync(join(work, `${shell.name}.png`), { force: true }); throw failure; }
   }
 } catch (error) { console.error(`FAIL ${scrub(String(error.message))}`); process.exitCode = 1; } finally {
-  writeFileSync(join(out, "fleet.log"), fleetText);
-  // Everything that is kept goes through the same scrub, whoever wrote it, before the token's file is gone.
-  for (const name of readdirSync(out).filter(name => /\.(json|log)$/.test(name))) writeFileSync(join(out, name), scrub(readFileSync(join(out, name), "utf8")));
-  spawnSync("taskkill.exe", ["/PID", String(fleet.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
+  // Three steps that do not depend on each other: AgEnD ends, the results are cleaned and kept, the scratch folder goes.
+  try {
+    spawnSync("taskkill.exe", ["/PID", String(fleet.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true, timeout: 20_000 });
+    for (let tries = 0; tries < 20 && fleet.exitCode === null && fleet.signalCode === null; tries++) await sleep(250);
+  } catch { process.exitCode = 1; }
+  try {
+    writeFileSync(join(work, "fleet.log"), fleetText);
+    const refused = keepResults(work, out, cleaner(token()));
+    if (refused.length > 0) { console.log(`not kept: ${refused.join(", ")}`); process.exitCode = 1; }
+  } catch { console.log("the results could not be kept"); process.exitCode = 1; }
+  try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("The scratch AgEnD folder could not be removed."); }
 }
-for (let tries = 0; tries < 20 && fleet.exitCode === null && fleet.signalCode === null; tries++) await sleep(250);
-try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("The scratch AgEnD folder could not be removed."); }
 if (process.exitCode) process.exit(process.exitCode);   // whatever is still open must not keep the job waiting

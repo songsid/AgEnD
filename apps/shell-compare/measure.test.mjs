@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { cleaner, cleanValue, keepResults } from "./keep.mjs";
 import { confirmRoot, median, namesProfile, processTree, sampleProblem, shellProcesses, stopShell, summary } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
@@ -58,4 +62,22 @@ test("a shell that ends while a picture is taken is noticed although Node has no
   assert.equal(run.ended, null);      // the exit is still waiting to be reported
   assert.throws(() => confirmRoot(run, { processes: () => [] }), /own process is gone/);
   assert.throws(() => confirmRoot(run, { processes: () => [mem(10, 1, "other.exe", "9")] }), /another process/);
+});
+
+const TOKEN = "0123456789abcdef".repeat(3), clean = cleaner(TOKEN);
+test("the token and every form of a sign-in code are removed from text", () => {
+  for (const secret of [TOKEN, "ABCD-2345", "ABCD2345", "2345-6723", "23456723"]) assert.ok(!clean(`a ${secret} b`).includes(secret), secret);
+  for (const kept of ["run 1: start 2345 ms, 234.5 MiB", "page 1280x860@1", "electron-bare", "chrome.exe", "a23456723b"]) assert.equal(clean(kept), kept);
+});
+test("in JSON the numbers stay and the strings are cleaned", () => {
+  assert.deepEqual(cleanValue({ n: 23456723, list: ["23456723", { [TOKEN]: true }], none: null }, clean), { n: 23456723, list: ["[code]", { "[removed]": true }], none: null });
+});
+test("only cleaned files are kept, and one that cannot be cleaned is not kept", () => {
+  const work = mkdtempSync(join(tmpdir(), "keep-test-")), out = join(work, "..", `${work.split(/[\\/]/).at(-1)}-out`);
+  writeFileSync(join(work, "fleet.log"), `code 23456723 ${TOKEN}`); writeFileSync(join(work, "good.json"), '{"ms":23456723,"said":"ABCD-2345"}');
+  writeFileSync(join(work, "broken.json"), `{"said":"${TOKEN}`); writeFileSync(join(work, "x.png"), "picture"); writeFileSync(join(work, "other.txt"), TOKEN); mkdirSync(join(work, "dir.log"));
+  assert.deepEqual(keepResults(work, out, clean).sort(), ["broken.json", "dir.log", "other.txt"]);
+  assert.equal(readFileSync(join(out, "fleet.log"), "utf8"), "code [code] [removed]");
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "good.json"), "utf8")), { ms: 23456723, said: "[code]" });
+  assert.ok(existsSync(join(out, "x.png")) && !existsSync(join(out, "broken.json")) && !existsSync(join(out, "other.txt")));
 });
