@@ -205,14 +205,18 @@ export async function cliPart(ctx) {
     return { dir, expected };
   })();
 
-  // ── The mixed case (last step only): the person has an older Claude Code in the real %APPDATA%\npm, and npm updates it from inside ──
-  // This is the case that could damage something of theirs: a file that is there already is changed where it is, a
-  // new one goes to the package's private place. AgEnD is not running here.
-  if (profile) await group("an older Claude Code in the real %APPDATA%\\npm, updated by npm from inside the package", async () => {
+  // ── The mixed case (last step only): the person has an older Claude Code in the real %APPDATA%\npm, and npm updates it ──
+  // Done twice with the same npm, the same archive and the same flags: once by a Node outside the package, once by
+  // the package's Node. Only what differs between the two is the package's doing. (npm's install script is off in
+  // both, as in AgEnD's own installer; in 2.1.355 the package's bin\claude.exe is a placeholder until that script
+  // replaces it, so a `claude` that no longer starts afterwards may be the flag's doing and not the package's.)
+  // AgEnD is not running here.
+  const mixedCase = from => group(`an older Claude Code in the real %APPDATA%\\npm, updated by npm from ${from} the package`, async () => {
     const old = join(npmReal, "node_modules", "@anthropic-ai", "claude-code"), shim = join(npmReal, "claude.cmd");
-    must(!existsSync(shim) && !existsSync(old), "this machine has a Claude Code in %APPDATA%\\npm already; nothing was put there");
+    must(!existsSync(shim) && !existsSync(old), "there is a Claude Code in %APPDATA%\\npm already; nothing was put there");
     mkdirSync(old, { recursive: true });
-    placed.push(shim, old, ...(npmWasThere ? [] : [npmReal]));
+    const mine = [shim, old, ...(existsSync(npmReal) && names(npmReal).length === 1 && !npmWasThere ? [npmReal] : [])];
+    placed.push(...mine);
     // As npm lays out a package whose program is a script: claude.cmd runs Node on the package's cli.js.
     writeFileSync(shim, '@ECHO off\r\nnode "%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n');
     writeFileSync(join(old, "cli.js"), 'console.log("0.0.1 (an older Claude Code of the person\'s own: a stand-in)");\n');
@@ -221,25 +225,39 @@ export async function cliPart(ctx) {
     const asThePerson = () => { const ran = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", shim, "--version"], { env: outsideEnv([dirname(process.execPath)]), encoding: "utf8", timeout: 60_000, windowsHide: true }); return { exit: ran.status ?? ran.error?.code ?? null, says: shown(`${ran.stdout ?? ""} ${ran.stderr ?? ""}`.replace(/\s+/g, " ").trim()).slice(0, 260) }; };
     const before = asThePerson();
     must(before.exit === 0 && before.says.includes("0.0.1"), `the older one does not start from a terminal outside to begin with: ${JSON.stringify(before)}`);
-    const { dir } = await pinnedArchives();
+    const { dir, expected } = await pinnedArchives();
     const node = paths(pkg.location).node, npmCli = join(pkg.location, "node", "node_modules", "npm", "bin", "npm-cli.js");
-    const npmEnv = insideEnv([npmReal], { npm_config_prefix: npmReal, npm_config_cache: join(work, "npm-cache"), npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false",
-      npm_config_registry: "https://registry.npmjs.org/", npm_config_ignore_scripts: "true" });
-    const installed = await inside({ op: "run", file: node, args: [npmCli, "install", "-g", "--ignore-scripts", "--no-audit", "--no-fund", join(dir, PINNED[0].file)], timeoutMs: 540_000 }, npmEnv);
-    writeFileSync(join(out, "logs", "npm-update-claude-mixed.log"), scrub(`${installed.stdout ?? ""}\n${installed.stderr ?? ""}\n${installed.why ?? ""}`));
-    const after = asThePerson();
+    const settings = { npm_config_prefix: npmReal, npm_config_cache: join(work, "npm-cache"), npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false", npm_config_registry: "https://registry.npmjs.org/", npm_config_ignore_scripts: "true" };
+    const npmArgs = [npmCli, "install", "-g", "--ignore-scripts", "--no-audit", "--no-fund", join(dir, PINNED[0].file)];
+    let installed;
+    if (from === "inside") installed = await inside({ op: "run", file: node, args: npmArgs, timeoutMs: 540_000 }, insideEnv([npmReal], settings));
+    else { const ran = spawnSync(process.execPath, npmArgs, { env: { ...outsideEnv([dirname(process.execPath), npmReal]), ...settings }, encoding: "utf8", timeout: 540_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }); installed = { code: ran.status, stdout: ran.stdout, stderr: ran.stderr, why: ran.error?.code }; }
+    writeFileSync(join(out, "logs", `npm-update-claude-mixed-from-${from}.log`), scrub(`${installed.stdout ?? ""}\n${installed.stderr ?? ""}\n${installed.why ?? ""}`));
+    // The person's own `claude` may now reach the program npm just installed. It is started again only if that
+    // program is the pinned one, compared as the one who installed it sees it; otherwise the second start is left out.
+    const candidates = [join(old, "node_modules", "@anthropic-ai", "claude-code-win32-x64", "claude.exe"), join(npmReal, "node_modules", "@anthropic-ai", "claude-code-win32-x64", "claude.exe")];
+    let sha256 = null;
+    if (from === "inside") { const hashed = await inside({ op: "look", paths: candidates, hash: true }); sha256 = Array.isArray(hashed) ? hashed.find(entry => entry.kind === "file")?.sha256 ?? null : null; }
+    else { const found = candidates.find(path => existsSync(path)); sha256 = found === undefined ? null : createHash("sha256").update(readFileSync(found)).digest("hex"); }
+    const after = sha256 === expected ? asThePerson() : { exit: null, says: sha256 === null ? "not started: no new program was found to compare" : "not started: the installed program is not the pinned one" };
+    // The placeholder of the package, started by itself: what does it say when the install script has not replaced it?
+    const placeholder = join(old, "bin", "claude.exe");
     let shimNow = ""; try { shimNow = readFileSync(shim, "utf8"); } catch { shimNow = "(gone)"; }
-    note("the mixed case: what npm said", { exit: installed.code ?? installed.why, last: String(installed.stderr ?? "").trim().split(/\r?\n/).slice(-3) });
-    note("the mixed case: where each file is afterwards, seen from outside the package", {
+    let placeholderBytes = null; try { placeholderBytes = statSync(placeholder).size; } catch { /* not in the real place */ }
+    note(`the mixed case, npm from ${from}: what npm said`, { exit: installed.code ?? installed.why, last: String(installed.stderr ?? "").trim().split(/\r?\n/).slice(-3) });
+    note(`the mixed case, npm from ${from}: where each file is afterwards, seen from outside the package`, {
       "claude.cmd": landed(shim), "the real claude.cmd now runs": /bin\\claude\.exe/.test(shimNow) ? "the new package's bin\\claude.exe" : /cli\.js/.test(shimNow) ? "the old cli.js, as before" : "something else",
-      "the old cli.js": landed(join(old, "cli.js")), "package.json": landed(join(old, "package.json")), "the new bin\\claude.exe": landed(join(old, "bin", "claude.exe")),
-      "the new platform program": landed(join(old, "node_modules", "@anthropic-ai", "claude-code-win32-x64", "claude.exe")),
-      "the real folder, three levels": under(npmReal, 3).slice(0, 30), "the private place, three levels": under(join(priv.roaming, "npm"), 3).slice(0, 30) });
-    note("the mixed case: the person's own `claude --version` in a terminal outside, before and after", { before, after, stillStarts: after.exit === 0, stillTheirOwnVersion: after.says.includes("0.0.1") });
-    // Both halves go again: what the package wrote, as the package sees it, and what was put into the real folder.
-    await inside({ op: "run", file: node, args: ["-e", "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })", npmReal] });
-    for (const path of placed.filter(path => path.toLowerCase().startsWith(npmReal.toLowerCase()))) rmSync(path, { recursive: true, force: true });
+      "the old cli.js": landed(join(old, "cli.js")), "package.json": landed(join(old, "package.json")), "the new bin\\claude.exe": landed(placeholder), "bin\\claude.exe in the real place, bytes": placeholderBytes,
+      "the new platform program": landed(candidates[0]), "the real folder, three levels": under(npmReal, 3).slice(0, 30), "the private place, three levels": under(join(priv.roaming, "npm"), 3).slice(0, 30) });
+    note(`the mixed case, npm from ${from}: the person's own \`claude --version\` in a terminal outside, before and after`, { before, after, stillStarts: after.exit === 0, stillTheirOwnVersion: after.says.includes("0.0.1") });
+    // Both halves go again, and only what this group put there: npm's three command files and the one package, as
+    // the package sees them and as they really are. Nothing else in %APPDATA%\npm is touched, on either side.
+    const ours = [join(npmReal, "claude"), join(npmReal, "claude.cmd"), join(npmReal, "claude.ps1"), old];
+    await inside({ op: "run", file: node, args: ["-e", "for (const path of process.argv.slice(1)) require('node:fs').rmSync(path, { recursive: true, force: true })", ...ours] });
+    for (const path of ours) rmSync(path, { recursive: true, force: true });
+    return { before, after };
   });
+  if (profile) { await mixedCase("outside"); await mixedCase("inside"); }
 
   // ── 2. A Claude Code installed outside before: a stand-in in the real %APPDATA%\npm, laid out as npm lays one out ──
   let recordedArgs = null;
@@ -297,8 +315,8 @@ export async function cliPart(ctx) {
 
     const node = paths(pkg.location).node, npmCli = join(pkg.location, "node", "node_modules", "npm", "bin", "npm-cli.js");
     must(existsSync(npmCli), "the package holds no npm beside its Node");
-    const prefix = await inside({ op: "run", file: node, args: [npmCli, "config", "get", "prefix"] });
-    note("npm inside the package: the folder it installs \"global\" packages into when nothing is set", shown(String(prefix.stdout ?? prefix.why ?? "").trim()));
+    const npmDefault = await inside({ op: "run", file: node, args: [npmCli, "config", "get", "prefix"] });
+    note("npm inside the package: the folder it installs \"global\" packages into when nothing is set", shown(String(npmDefault.stdout ?? npmDefault.why ?? "").trim()));
     // As a person's `npm install -g` does it, into %APPDATA%\npm. The package's install script is not run (AgEnD's own
     // installer does not run it either); AgEnD takes the program from the platform package.
     const npmEnv = insideEnv([prefix], { npm_config_prefix: prefix, npm_config_cache: join(work, "npm-cache"), npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false",
@@ -345,37 +363,59 @@ export async function cliPart(ctx) {
     } else note("AgEnD and the Claude Code installed from inside", "not asked: AgEnD was not running");
   });
 
-  // ── AgEnD's own installer (last step only), run from inside the package, into the folder in the profile ──
+  // ── AgEnD's own installer (last step only): from outside the package for comparison, then from inside ──
+  // In the fifth run it gave up after 10 s from inside: "could not lock its Runtime install folder". Its lock needs
+  // AgEnD's look at its own process (a PowerShell question with a limit of 10 s), so that look is timed here three
+  // times before each try, and the lock is tried by itself too. The same from a Node outside the package tells
+  // whether the package is the cause or this machine's slow answer.
   let managedExe = null;
-  if (profile) await group("AgEnD's own installer, run from inside the package", async () => {
-    const script = join(work, "own-installer.mjs"), module = join(pkg.location, "agend", "dist", "runtime-cli-install.js");
-    must(existsSync(module), "the package holds no installer module");
+  if (profile) await group("AgEnD's own installer, from outside the package and from inside", async () => {
+    const script = join(work, "own-installer.mjs"), dist = join(pkg.location, "agend", "dist");
+    must(existsSync(join(dist, "runtime-cli-install.js")) && existsSync(join(dist, "runtime-update-lock.js")), "the package holds no installer module");
     // The call the Runtime makes for "Install" in the dashboard, with the folder named by this run: its own pin, its
     // own integrity and signature checks, and its pointer file written last.
-    writeFileSync(script, `import { pathToFileURL } from "node:url";
-const installer = await import(pathToFileURL(process.argv[2]).href), steps = [];
-try {
-  const done = await installer.installManagedCli("claude-code", { root: process.argv[3], report: step => steps.push(step) });
-  console.log("RESULT " + JSON.stringify({ ok: true, version: done.version, command: done.command, steps, pin: installer.INSTALLABLE_CLIS["claude-code"].version }));
-} catch (error) {
-  console.log("RESULT " + JSON.stringify({ ok: false, reason: error?.reason ?? null, message: String(error?.message ?? error).slice(0, 300), steps }));
+    writeFileSync(script, `import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const [dist, root] = process.argv.slice(2);
+const load = name => import(pathToFileURL(join(dist, name)).href);
+const locks = await load("runtime-update-lock.js"), installer = await load("runtime-cli-install.js");
+const said = { looks: [], lockAlone: null, tries: [], pin: installer.INSTALLABLE_CLIS["claude-code"].version };
+for (let i = 0; i < 3; i += 1) { const at = Date.now(); const seen = await locks.observeRuntimeProcess(process.pid); said.looks.push({ state: seen.state, ms: Date.now() - at }); }
+mkdirSync(root, { recursive: true });
+try { const at = Date.now(); const lock = await locks.acquireRuntimeInstallLock(root, { type: "installer" }); lock.release(); said.lockAlone = { ok: true, ms: Date.now() - at }; }
+catch (error) { said.lockAlone = { ok: false, reason: error?.reason ?? null, message: String(error?.message ?? error).slice(0, 200) }; }
+for (let i = 0; i < 2 && !said.tries.some(tried => tried.ok); i += 1) {
+  const steps = [], at = Date.now();
+  try { const done = await installer.installManagedCli("claude-code", { root, report: step => steps.push(step) }); said.tries.push({ ok: true, version: done.version, command: done.command, steps, seconds: Math.round((Date.now() - at) / 1000) }); }
+  catch (error) { said.tries.push({ ok: false, reason: error?.reason ?? null, message: String(error?.message ?? error).slice(0, 300), steps, seconds: Math.round((Date.now() - at) / 1000) }); }
 }
+console.log("RESULT " + JSON.stringify(said));
 `);
-    const began = Date.now();
-    const ran = await inside({ op: "run", file: paths(pkg.location).node, args: [script, module, cliRoot], timeoutMs: 580_000 }, insideEnv([prefix]));
-    let said = null;
-    try { said = JSON.parse(String(ran.stdout ?? "").split(/\r?\n/).filter(line => line.startsWith("RESULT ")).pop().slice(7)); } catch { /* it said nothing that can be read */ }
-    note("AgEnD's own installer, from inside the package: what it said", said === null ? { exit: ran.code ?? ran.why, output: scrub(`${ran.stdout ?? ""} ${ran.stderr ?? ""}`).replace(/\s+/g, " ").trim().slice(0, 500) } : { ...said, ...(said.command ? { command: shown(said.command) } : {}), seconds: Math.round((Date.now() - began) / 1000) });
+    const read = text => { try { return JSON.parse(String(text ?? "").split(/\r?\n/).filter(line => line.startsWith("RESULT ")).pop().slice(7)); } catch { return null; } };
+    const brief = said => said === null ? null : { ...said, tries: said.tries.map(tried => ({ ...tried, ...(tried.command ? { command: shown(tried.command) } : {}) })) };
+    // From outside: this runner's own Node (npm is beside it), into a folder of its own next to the other.
+    const rootOutside = join(real.profile, ".agend", "cli-from-outside");
+    const outside = spawnSync(process.execPath, [script, dist, rootOutside], { env: outsideEnv([dirname(process.execPath)]), encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    const saidOutside = read(outside.stdout);
+    note("AgEnD's own installer, run by a Node OUTSIDE the package (for comparison): its looks at its own process, the lock by itself, and each try", brief(saidOutside) ?? { exit: outside.status ?? outside.error?.code, output: scrub(`${outside.stdout ?? ""} ${outside.stderr ?? ""}`).replace(/\s+/g, " ").trim().slice(0, 500) });
+    // From inside: the package's Node, into the folder AgEnD is told about.
+    const ran = await inside({ op: "run", file: paths(pkg.location).node, args: [script, dist, cliRoot], timeoutMs: 590_000 }, insideEnv([prefix]));
+    const said = read(ran.stdout), done = said?.tries.find(tried => tried.ok) ?? null;
+    note("AgEnD's own installer, run by the package's Node, from INSIDE: the same", brief(said) ?? { exit: ran.code ?? ran.why, output: scrub(`${ran.stdout ?? ""} ${ran.stderr ?? ""}`).replace(/\s+/g, " ").trim().slice(0, 500) });
+    const outsideDone = saidOutside?.tries.find(tried => tried.ok) ?? null;
+    note("AgEnD's own installer: inside against outside", { "from outside": outsideDone !== null ? "installed" : saidOutside === null ? "no answer" : `failed: ${saidOutside.tries.at(-1)?.message}`, "from inside": done !== null ? "installed" : said === null ? "no answer" : `failed: ${said.tries.at(-1)?.message}`,
+      "its look at its own process, slowest of three, ms": { outside: saidOutside === null ? null : Math.max(...saidOutside.looks.map(look => look.ms)), inside: said === null ? null : Math.max(...said.looks.map(look => look.ms)) } });
     check("AgEnD's own installer, started from inside the package, installs its pinned Claude Code into %USERPROFILE%\\.agend\\cli, verified, in the real place",
-      said?.ok === true && existsSync(said.command) && landed(said.command) === "the real place", said === null ? { exit: ran.code ?? ran.why } : { ok: said.ok, reason: said.reason, message: said.message, lands: said.command ? landed(said.command) : null });
-    must(said?.ok === true && existsSync(said.command), "nothing was installed by it");
-    managedExe = said.command;
+      done !== null && existsSync(done.command) && landed(done.command) === "the real place", said === null ? { exit: ran.code ?? ran.why } : { tries: said.tries.map(tried => tried.ok ? "installed" : `${tried.reason}: ${tried.message}`), looks: said.looks, lockAlone: said.lockAlone });
+    must(done !== null && existsSync(done.command), "nothing was installed by it from inside");
+    managedExe = done.command;
     const direct = spawnSync(managedExe, ["--version"], { env: outsideEnv(), encoding: "utf8", timeout: 60_000, windowsHide: true });
-    check("a terminal outside the package starts that one by its path", direct.status === 0 && String(direct.stdout).includes(said.version), { exit: direct.status ?? direct.error?.code, says: String(direct.stdout ?? "").trim().slice(0, 80) });
+    check("a terminal outside the package starts that one by its path", direct.status === 0 && String(direct.stdout).includes(done.version), { exit: direct.status ?? direct.error?.code, says: String(direct.stdout ?? "").trim().slice(0, 80) });
     if (call !== null) {
       const found = await claudeAsAgendSeesIt();
       check("AgEnD finds it through its own folder for CLIs (AGEND_MANAGED_CLI_ROOT), before anything on the PATH: that version, nobody signed in",
-        found !== null && String(found.path ?? "").toLowerCase().startsWith(join(cliRoot, "claude-code").toLowerCase()) && String(found.version).includes(said.version) && found.authenticated === false, facts(found));
+        found !== null && String(found.path ?? "").toLowerCase().startsWith(join(cliRoot, "claude-code").toLowerCase()) && String(found.version).includes(done.version) && found.authenticated === false, facts(found));
     } else note("AgEnD and the Claude Code its own installer put there", "not asked: AgEnD was not running");
   });
 

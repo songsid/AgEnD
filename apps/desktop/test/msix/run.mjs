@@ -34,7 +34,7 @@ const port = 19391, base = `http://127.0.0.1:${port}`;
 // Three parts, one per run (MSIX_PART): "first" is start, update and removal; "cli" is AI CLIs and an agent with the
 // CLIs where a person's npm puts them; "profile" is the last step: AgEnD's home and its CLIs in the profile, an agent's
 // browser, and the Windows App Certification Kit (cli-part.mjs for the CLIs of both).
-const PART = ["cli", "profile"].includes(process.env.MSIX_PART) ? process.env.MSIX_PART : "first", VERSIONS = PART === "first" ? ["0.0.1.0", "0.0.2.0"] : ["0.0.1.0"];
+const PART = ["cli", "profile"].includes(process.env.MSIX_PART) ? process.env.MSIX_PART : "first", VERSIONS = PART === "cli" ? ["0.0.1.0"] : ["0.0.1.0", "0.0.2.0"];
 // The two later parts write into the real profile of the machine they run on (small files, a stand-in, and in the
 // last one AgEnD's home itself): only on GitHub's machine, which is thrown away after the job.
 if (PART !== "first" && process.env.GITHUB_ACTIONS !== "true") { console.error(`the "${PART}" part writes into the real profile folder, so it runs on GitHub's Windows machine only`); process.exit(2); }
@@ -223,10 +223,15 @@ main: try {
   // ── 2. Two packages ──
   const packages = {};
   for (const version of VERSIONS) {
-    writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, variant));
+    // In the last step the second package is the same without a second application for Node (and so without Node's
+    // own command-line name): only the certification kit is run on it, to see what it then still finds.
+    writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, PART === "profile" && version === "0.0.2.0" ? { ...variant, node: "none" } : variant));
     const file = join(work, `agend-${version}.msix`), began = Date.now();
     const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
     writeFileSync(join(out, "logs", `makeappx-${version}.log`), `${String(packed.stdout ?? "").split(/\r?\n/).filter(line => !/^Processing "/.test(line)).join("\n")}\n${packed.stderr ?? ""}`);
+    // The second package of the last step is an extra for the certification kit alone: if it does not pack, that is said and the run goes on.
+    const extra = PART === "profile" && version === "0.0.2.0";
+    if (extra && packed.status !== 0) { note("the package without a second application for Node could not be packed, so the kit is not run on it", String(packed.stdout ?? "").trim().split(/\r?\n/).filter(line => /error/i.test(line)).slice(0, 3)); continue; }
     check(`makeappx packs version ${version}`, packed.status === 0 && existsSync(file), { exit: packed.status, last: String(packed.stdout ?? "").trim().split(/\r?\n/).slice(-6) });
     if (packed.status !== 0) throw new Error("the package could not be made");
     packages[version] = file;
@@ -347,23 +352,26 @@ $c.Thumbprint`);
     if (PART === "profile") {
       // ── The Windows App Certification Kit, on the signed package; its report is kept ──
       // The package is not installed any more at this point (the kit installs it itself), and its certificate is still trusted.
-      const kit = "C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\appcert.exe", report = join(out, "appcert-report.xml");
+      const kit = "C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\appcert.exe";
       if (installedNow() !== null) appx(`Remove-AppxPackage -Package '${installedNow().fullName}'`);
       if (!existsSync(kit)) note("the Windows App Certification Kit", "not on this machine");
-      else {
+      else for (const [version, what, file] of [["0.0.1.0", "the test package as it was tried, with a second application for Node", "appcert-report.xml"], ["0.0.2.0", "the same package without the second application for Node", "appcert-report-without-node-application.xml"]]) {
+        const report = join(out, file);
+        if (packages[version] === undefined) continue;
         spawnSync(kit, ["reset"], { timeout: 300_000, stdio: "ignore", windowsHide: true });
         const began = Date.now();
-        const ran = spawnSync(kit, ["test", "-appxpackagepath", packages["0.0.1.0"], "-reportoutputpath", report], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
-        writeFileSync(join(out, "logs", "appcert.log"), `${ran.stdout ?? ""}\n${ran.stderr ?? ""}\n${ran.error?.code ?? ""}`);
-        let overall = "no report", failedTests = [];
+        const ran = spawnSync(kit, ["test", "-appxpackagepath", packages[version], "-reportoutputpath", report], { encoding: "utf8", timeout: 1_500_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+        writeFileSync(join(out, "logs", `appcert-${version}.log`), `${ran.stdout ?? ""}\n${ran.stderr ?? ""}\n${ran.error?.code ?? ""}`);
+        let overall = "no report", notPassed = [];
         try {
           const text = readFileSync(report, "utf8");
           overall = /OVERALL_RESULT="([A-Z_]+)"/.exec(text)?.[1] ?? "not said";
-          failedTests = [...text.matchAll(/<TEST [^>]*NAME="([^"]+)"[^>]*>\s*(?:<[^>]+>\s*)*?<RESULT><!\[CDATA\[(FAIL|WARNING)\]\]><\/RESULT>/g)].map(found => `${found[2]}: ${found[1]}`).slice(0, 30);
+          // Each test by itself: its name, whether the kit calls it optional, and its own result.
+          notPassed = [...text.matchAll(/<TEST\b([^>]*)>([\s\S]*?)<\/TEST>/g)].map(([, attributes, body]) => ({ name: /NAME="([^"]*)"/.exec(attributes)?.[1] ?? "?", optional: /OPTIONAL="TRUE"/.test(attributes), result: /<RESULT><!\[CDATA\[(\w+)\]\]><\/RESULT>/.exec(body)?.[1] ?? "?" }))
+            .filter(test => test.result !== "PASS").map(test => `${test.result}${test.optional ? " (optional)" : ""}: ${test.name}`);
         } catch { /* it left no report */ }
-        note("the Windows App Certification Kit on the test package", { exit: ran.status ?? ran.error?.code, minutes: Math.round((Date.now() - began) / 60_000), overall, failedOrWarned: failedTests, report: existsSync(report) ? "kept as appcert-report.xml" : "none",
-          said: String(ran.stdout ?? "").trim().split(/\r?\n/).slice(-4) });
-        check("the Windows App Certification Kit ran on the package and left its report", existsSync(report), { exit: ran.status ?? ran.error?.code });
+        note(`the Windows App Certification Kit on ${what}`, { exit: ran.status ?? ran.error?.code, minutes: Math.round((Date.now() - began) / 60_000), overall, notPassed, report: existsSync(report) ? `kept as ${file}` : "none" });
+        check(`the Windows App Certification Kit ran on ${what} and left its report`, existsSync(report), { exit: ran.status ?? ran.error?.code });
         const left = installedNow();
         if (left !== null) note("the kit left the package installed; removing it", appx(`Remove-AppxPackage -Package '${left.fullName}'`));
       }
