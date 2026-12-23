@@ -1,0 +1,327 @@
+// S-487: does the desktop app work from inside an MSIX package, as the Microsoft Store would install it?
+// The first run, two questions: does it start, and what happens to the background AgEnD when the package is updated
+// or removed. On GitHub's Windows machine only.
+//
+// What it does, in order:
+//   1. stages a package folder: Electron and the app, AgEnD's dist with its packages, Node, a manifest, three logos
+//   2. packs it twice (versions 0.0.1.0 and 0.0.2.0) with the Windows SDK's makeappx
+//   3. makes a throw-away certificate in this user's store, with a key that cannot be exported, and signs both
+//      packages by its thumbprint. No key file exists at any time; only the public certificate is written out, to
+//      make this machine trust the packages
+//   4. installs version 1, starts the app's test main from inside the package, and looks at what happened
+//   5. installs version 2 over a running AgEnD (without and with -ForceApplicationShutdown), then removes the package
+//      while AgEnD runs, and records each time what Windows says and what is left
+//   6. removes the package and the certificate
+// Nothing is downloaded for packaging. One download: the portable Node, compared with a fixed SHA-256.
+// Kept afterwards: logs and pictures of the app's own pages. Never the signed package, never anything of the certificate
+// but its thumbprint.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { deflateSync, crc32 } from "node:zlib";
+
+if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") { console.error("this runs on GitHub's Windows machine only"); process.exit(2); }
+const repo = resolve("."), desktop = join(repo, "apps", "desktop");
+const out = resolve(process.env.OUT ?? "msix-check"), work = resolve(process.env.RUNNER_TEMP ?? tmpdir(), "msix-work");
+for (const dir of [out, work]) { rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true }); }
+mkdirSync(join(out, "logs"));
+const NAME = "AgEnD.MsixTest", PUBLISHER = "CN=AgEnD MSIX test", APP_ALIAS = "agend-msix-test.exe", NODE_ALIAS = "agend-msix-node.exe";
+const NODE = { file: "node-v22.24.0-win-x64.zip", from: "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip", sha256: "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366", folder: "node-v22.24.0-win-x64" };
+const port = 19391, base = `http://127.0.0.1:${port}`;
+
+const checks = [], notes = [];
+const check = (name, ok, info) => { checks.push({ name, ok: Boolean(ok), ...(info === undefined ? {} : { info }) }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${info !== undefined && !ok ? ` ${JSON.stringify(info).slice(0, 1500)}` : ""}`); };
+/** Something found out, not required to be one way or the other. */
+const note = (what, value) => { notes.push({ what, value }); console.log(`note ${what}: ${typeof value === "string" ? value : JSON.stringify(value)}`.slice(0, 2500)); };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+/** One PowerShell script, handed over encoded so that no quoting layer in between can change it. */
+const ps = (script, timeout = 300_000) => {
+  const ran = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  return { code: ran.status, out: String(ran.stdout ?? "").trim(), err: String(ran.stderr ?? "").trim() };
+};
+const names = dir => { try { return readdirSync(dir); } catch { return []; } };
+const tree = (dir, depth) => names(dir).flatMap(name => { const path = join(dir, name); let isDir = false; try { isDir = statSync(path).isDirectory(); } catch { /* not readable */ } return [isDir ? `${name}\\` : name, ...(isDir && depth > 1 ? tree(path, depth - 1).map(inner => `${name}\\${inner}`) : [])]; });
+
+// ── The tools, which must be on this machine already ──
+const kits = "C:\\Program Files (x86)\\Windows Kits\\10\\bin";
+const sdk = names(kits).filter(name => /^10\.\d+\.\d+\.\d+$/.test(name)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).reverse()
+  .map(name => join(kits, name, "x64")).find(dir => existsSync(join(dir, "makeappx.exe")) && existsSync(join(dir, "signtool.exe")));
+check("makeappx and signtool of the Windows SDK are on this machine", sdk !== undefined, { looked: kits, found: names(kits).slice(0, 12) });
+if (sdk === undefined) { writeFileSync(join(out, "result.json"), JSON.stringify({ ok: false, checks, notes }, null, 2)); process.exit(1); }
+note("the Windows SDK used", sdk.replace(kits, "<kits>"));
+note("the Windows App Certification Kit is on this machine", existsSync("C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\appcert.exe"));
+
+// ── 1. The package folder ──
+const stage = join(work, "stage");
+/** A plain square picture: the manifest needs three logos, and nothing here depends on what they show. */
+function png(size, file) {
+  const row = Buffer.alloc(1 + size * 4); for (let x = 0; x < size; x += 1) row.set([0x1f, 0x4b, 0x6e, 0xff], 1 + x * 4);
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type, "ascii"), data]), length = Buffer.alloc(4), sum = Buffer.alloc(4); length.writeUInt32BE(data.length); sum.writeUInt32BE(crc32(body)); return Buffer.concat([length, body, sum]); };
+  const header = Buffer.alloc(13); header.writeUInt32BE(size, 0); header.writeUInt32BE(size, 4); header.set([8, 6, 0, 0, 0], 8);
+  writeFileSync(file, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))), chunk("IEND", Buffer.alloc(0))]));
+}
+const manifest = version => `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 desktop desktop4 rescap">
+  <Identity Name="${NAME}" Publisher="${PUBLISHER}" Version="${version}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>AgEnD (MSIX test)</DisplayName>
+    <PublisherDisplayName>AgEnD test, not for use</PublisherDisplayName>
+    <Logo>Assets\\StoreLogo.png</Logo>
+  </Properties>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" /></Dependencies>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+  <Applications>
+    <Application Id="AgEnD" Executable="app\\electron.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="AgEnD (MSIX test)" Description="AgEnD desktop app, a test package" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="app\\electron.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="${APP_ALIAS}" /></uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+    <Application Id="Node" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="AgEnD (MSIX test) Node" Description="The Node inside the test package" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" AppListEntry="none" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="${NODE_ALIAS}" /></uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
+`;
+{
+  const began = Date.now();
+  // Electron's own folder, and the app beside it (not as Electron's built-in app, so that the test main can be named when it starts).
+  cpSync(join(desktop, "node_modules", "electron", "dist"), join(stage, "app"), { recursive: true });
+  const app = join(stage, "agend-app");
+  mkdirSync(join(app, "node_modules"), { recursive: true });
+  copyFileSync(join(desktop, "package.json"), join(app, "package.json"));
+  for (const part of ["dist", "dist-test"]) cpSync(join(desktop, part), join(app, part), { recursive: true });
+  for (const needed of Object.keys(JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).dependencies ?? {})) cpSync(join(desktop, "node_modules", needed), join(app, "node_modules", needed), { recursive: true });
+  // AgEnD as its npm package would hold it (the "files" of its package.json), with the packages it needs to run, installed from the committed lock file.
+  const agend = join(stage, "agend"), root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  mkdirSync(agend);
+  for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(repo, file), join(agend, file));
+  const installed = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "npm ci --omit=dev --ignore-scripts"], { cwd: agend, encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  writeFileSync(join(out, "logs", "npm-ci-for-the-package.log"), `${installed.stdout ?? ""}\n${installed.stderr ?? ""}`);
+  check("AgEnD's packages for running are installed into the package folder from the lock file", installed.status === 0, { exit: installed.status });
+  for (const entry of root.files ?? []) { const from = join(repo, entry); if (existsSync(from)) cpSync(from, join(agend, entry), { recursive: true }); }
+  // Node, portable, by its fixed hash.
+  const zip = join(work, NODE.file), answer = await fetch(NODE.from, { redirect: "error", signal: AbortSignal.timeout(300_000) });
+  const bytes = Buffer.from(await answer.arrayBuffer()), sum = createHash("sha256").update(bytes).digest("hex");
+  check("the portable Node has the fixed SHA-256", answer.ok && sum === NODE.sha256, { status: answer.status, sum });
+  if (sum !== NODE.sha256) throw new Error("the Node archive is not the expected one; nothing was unpacked");
+  writeFileSync(zip, bytes);
+  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, `${NODE.folder}/node.exe`], { timeout: 300_000, stdio: "ignore" });
+  check("node.exe is unpacked", unpacked.status === 0 && existsSync(join(work, NODE.folder, "node.exe")));
+  mkdirSync(join(stage, "node")); copyFileSync(join(work, NODE.folder, "node.exe"), join(stage, "node", "node.exe"));
+  mkdirSync(join(stage, "Assets"));
+  png(50, join(stage, "Assets", "StoreLogo.png")); png(150, join(stage, "Assets", "Square150x150Logo.png")); png(44, join(stage, "Assets", "Square44x44Logo.png"));
+  note("the package folder was staged in seconds", Math.round((Date.now() - began) / 1000));
+  note("the package folder's top level", names(stage));
+}
+
+// ── 2. Two packages ──
+const packages = {};
+for (const version of ["0.0.1.0", "0.0.2.0"]) {
+  writeFileSync(join(stage, "AppxManifest.xml"), manifest(version));
+  const file = join(work, `agend-${version}.msix`), began = Date.now();
+  const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
+  writeFileSync(join(out, "logs", `makeappx-${version}.log`), `${String(packed.stdout ?? "").split(/\r?\n/).filter(line => !/^Processing "/.test(line)).join("\n")}\n${packed.stderr ?? ""}`);
+  check(`makeappx packs version ${version}`, packed.status === 0 && existsSync(file), { exit: packed.status, last: String(packed.stdout ?? "").trim().split(/\r?\n/).slice(-6) });
+  if (packed.status !== 0) throw new Error("the package could not be made");
+  packages[version] = file;
+  note(`version ${version}: megabytes, and seconds to pack`, [Math.round(statSync(file).size / 1024 / 1024), Math.round((Date.now() - began) / 1000)]);
+}
+
+let thumbprint = "", exit = 1;
+const home = join(work, "agend-home"), priv = join(work, "private"), scratch = join(work, "scratch");
+const lock = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock"), "utf8")); } catch { return null; } };
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const health = async () => { try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return { answering: true, ...(await answer.json()) }; } catch { return { answering: false }; } };
+const installedNow = () => { const got = ps(`$p = Get-AppxPackage -Name '${NAME}'; if ($p) { "$($p.Version)|$($p.PackageFullName)|$($p.PackageFamilyName)|$($p.InstallLocation)|$($p.Status)" }`); const [version, fullName, familyName, location, status] = got.out.split("|"); return got.out === "" ? null : { version, fullName, familyName, location, status }; };
+/** What Windows answers to an install or a removal: "done", or its error code and first lines. */
+const appx = command => { const got = ps(`try { ${command} -ErrorAction Stop; 'done' } catch { 'HRESULT 0x{0:X8}' -f $_.Exception.HResult; $_.Exception.Message }`, 900_000); return got.out.split(/\r?\n/).filter(Boolean).slice(0, 6).join(" | ").slice(0, 900) || `no answer (exit ${got.code}) ${got.err.slice(0, 300)}`; };
+/** Whether Windows counts a process as part of a package: its package's full name, "none", or why it could not be asked. */
+const identityOf = pid => ps(`Add-Type -Namespace Probe -Name Pkg -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid); [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern int GetPackageFullName(IntPtr process, ref uint length, System.Text.StringBuilder name); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);'
+$h = [Probe.Pkg]::OpenProcess(0x1000, $false, ${Number(pid)}); if ($h -eq [IntPtr]::Zero) { 'could not open the process'; return }
+$n = 512; $b = New-Object System.Text.StringBuilder 512; $r = [Probe.Pkg]::GetPackageFullName($h, [ref]$n, $b); [void][Probe.Pkg]::CloseHandle($h)
+if ($r -eq 0) { $b.ToString() } elseif ($r -eq 15700) { 'none' } else { "error $r" }`).out || "no answer";
+/** AgEnD as it is right now: its lock's process, whether that runs, whether it answers, and whose package Windows says it is in. */
+const agendNow = async () => { const held = lock(), answer = await health(); return { pid: held?.pid ?? null, running: held ? alive(held.pid) : false, answers: answer.answering && answer.startupComplete === true, package: held && alive(held.pid) ? identityOf(held.pid) : "not running" }; };
+
+try {
+  // ── 3. The certificate: made here, key not exportable, gone with this machine ──
+  const made = ps(`$c = New-SelfSignedCertificate -Type Custom -Subject '${PUBLISHER}' -KeyUsage DigitalSignature -FriendlyName 'AgEnD MSIX test, throw-away' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(2) -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+Export-Certificate -Cert $c -FilePath '${join(work, "public.cer")}' | Out-Null
+Import-Certificate -FilePath '${join(work, "public.cer")}' -CertStoreLocation 'Cert:\\LocalMachine\\TrustedPeople' | Out-Null
+$c.Thumbprint`);
+  thumbprint = made.out.split(/\r?\n/).pop()?.trim() ?? "";
+  check("a throw-away certificate is made in this user's store and its public part trusted by this machine", /^[0-9A-F]{40}$/.test(thumbprint), { exit: made.code, err: made.err.slice(0, 500) });
+  if (!/^[0-9A-F]{40}$/.test(thumbprint)) throw new Error("no certificate");
+  const exportable = ps(`try { $c = Get-Item 'Cert:\\CurrentUser\\My\\${thumbprint}'; [void]$c.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'x'); 'exported' } catch { 'refused' }`);
+  check("Windows refuses to export the certificate's key", exportable.out.endsWith("refused"), { answer: exportable.out.slice(0, 200) });
+  for (const [version, file] of Object.entries(packages)) {
+    const signed = spawnSync(join(sdk, "signtool.exe"), ["sign", "/fd", "SHA256", "/sha1", thumbprint, "/s", "My", file], { encoding: "utf8", timeout: 600_000 });
+    writeFileSync(join(out, "logs", `signtool-${version}.log`), `${signed.stdout ?? ""}\n${signed.stderr ?? ""}`);
+    check(`version ${version} is signed by the certificate's thumbprint`, signed.status === 0, { exit: signed.status, said: String(signed.stderr || signed.stdout || "").trim().split(/\r?\n/).slice(-3) });
+  }
+  check("no key file exists: the work folder holds no .pfx, .pvk or .key", !tree(work, 2).some(name => /\.(pfx|pvk|key|p12)$/i.test(name)));
+
+  // ── 4. Install version 1, and start the app from inside the package ──
+  const first = appx(`Add-AppxPackage -Path '${packages["0.0.1.0"]}'`);
+  let pkg = installedNow();
+  check("version 0.0.1.0 installs", first === "done" && pkg?.version === "0.0.1.0", { windows: first, installed: pkg });
+  if (pkg === null) throw new Error("the package is not installed");
+  note("where Windows installed it", pkg.location.replace(/\\[^\\]*$/, "\\<package full name>"));
+  const aliases = join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps");
+  check("both command-line names of the package are there", existsSync(join(aliases, APP_ALIAS)) && existsSync(join(aliases, NODE_ALIAS)), names(aliases).filter(name => /agend/i.test(name)));
+  // Can a program that is not in the package read the package's files? (This runner is one.)
+  let outsideReads = "yes";
+  try { readFileSync(join(pkg.location, "AppxManifest.xml")); } catch (error) { outsideReads = `no (${error.code})`; }
+  note("a program outside the package can read the package's files", outsideReads);
+
+  // The settings name the Node and the AgEnD inside the package. AgEnD's home, the result files and the pictures are
+  // outside it. No data folder is named for the app: where Electron puts its own data from inside a package is one of the things to see.
+  const settings = join(work, "desktop.json");
+  const paths = location => ({ node: join(location, "node", "node.exe"), entry: join(location, "agend", "dist", "cli.js"), testMain: join(location, "agend-app", "dist-test", "test", "e2e", "win-harness.js") });
+  const sys = process.env.SystemRoot ?? "C:\\Windows";
+  const runtimeEnv = location => ({ PATH: [join(location, "node"), join(sys, "System32"), sys, join(sys, "System32", "WindowsPowerShell", "v1.0")].join(";"), SystemRoot: sys, SystemDrive: process.env.SystemDrive ?? "C:", windir: sys,
+    ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD", USERPROFILE: process.env.USERPROFILE, USERNAME: process.env.USERNAME ?? "",
+    ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
+    APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: tmpdir(), TMP: tmpdir(), AGEND_HOME: home, DISABLE_AUTOUPDATER: "1" });
+  const writeSettings = location => writeFileSync(settings, `${JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", ...(({ node, entry }) => ({ node, entry }))(paths(location)), env: runtimeEnv(location) }, agentBrowser: { enabled: false } }, null, 2)}\n`);
+  for (const dir of [home, priv, scratch]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
+  writeSettings(pkg.location);
+  const outsideBefore = { appData: names(process.env.APPDATA), localAppData: names(process.env.LOCALAPPDATA), profile: names(process.env.USERPROFILE) };
+
+  /** Starts a program of the package by its command-line name, so that it runs with the package's identity. Directly if Node can; else through cmd. */
+  const startByAlias = (alias, args, env, wait) => new Promise(done => {
+    const file = join(aliases, alias), log = [];
+    const settle = how => child => { child.stdout?.on("data", chunk => log.push(chunk)); child.stderr?.on("data", chunk => log.push(chunk)); if (!wait) { child.unref(); done({ how, pid: child.pid, code: null, log: "" }); return; }
+      const limit = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 600_000); child.once("exit", code => { clearTimeout(limit); done({ how, pid: child.pid, code, log: Buffer.concat(log).toString("utf8") }); }); };
+    const stdio = wait ? ["ignore", "pipe", "pipe"] : "ignore";
+    const direct = spawn(file, args, { env, cwd: work, stdio, detached: !wait, windowsHide: true });
+    direct.once("error", error => {
+      // cmd's own "start" finds a command-line name of a package. The line is written out whole, so that its quotes arrive as written.
+      const line = `start "" ${wait ? "/wait " : ""}"${file}" ${args.map(arg => `"${arg}"`).join(" ")}`;
+      const through = spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { env, cwd: work, stdio, detached: !wait, windowsHide: true, windowsVerbatimArguments: true });
+      through.once("error", second => done({ how: `not started: ${error.code}, then ${second.code}`, pid: null, code: null, log: "" }));
+      through.once("spawn", () => settle(`through cmd (directly: ${error.code})`)(through));
+    });
+    direct.once("spawn", () => settle("directly")(direct));
+  });
+  const runApp = async (phase, location) => {
+    const ran = await startByAlias(APP_ALIAS, [paths(location).testMain], { ...runtimeEnv(location), AGEND_DESKTOP_CONFIG: settings, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: "0", E2E_AGENT_BROWSER: "0" }, true);
+    writeFileSync(join(out, "logs", `app-${phase}.log`), ran.log);
+    let result; try { result = JSON.parse(readFileSync(join(out, `result-${phase}.json`), "utf8")); } catch { result = { ok: false, checks: [], error: "the app's test main left no result" }; }
+    for (const entry of result.checks) checks.push({ name: `[${phase}, inside the package] ${entry.name}`, ok: entry.ok });
+    for (const entry of result.checks.filter(entry => !entry.ok)) console.log(`FAIL [${phase}, inside the package] ${entry.name}`);
+    return { ran, result };
+  };
+
+  // Question 1: does it start?
+  const started = await runApp("start", pkg.location);
+  check("from inside the package: the first page, Windows, Start, the dashboard signed in; every check of the app's own test passed", started.result.ok === true && started.ran.code === 0,
+    { how: started.ran.how, exit: started.ran.code, error: started.result.error, failed: started.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8), total: started.result.checks.length });
+  note("how the app was started by its command-line name", started.ran.how);
+  await sleep(3000);
+  const afterClose = await agendNow();
+  check("AgEnD keeps running after the app's window was closed", afterClose.running && afterClose.answers, afterClose);
+  note("AgEnD, started by the packaged app: which package Windows counts its process in", afterClose.package);
+  // Where things were written, seen from this runner, which is outside the package.
+  const privateRoot = join(process.env.LOCALAPPDATA, "Packages", pkg.familyName);
+  note("the package's private folder, top two levels", tree(privateRoot, 2).slice(0, 60));
+  note("new names in the real Roaming folder, seen from outside", names(process.env.APPDATA).filter(name => !outsideBefore.appData.includes(name)));
+  note("new names in the real Local folder, seen from outside", names(process.env.LOCALAPPDATA).filter(name => !outsideBefore.localAppData.includes(name)));
+  note("new names in the profile folder", names(process.env.USERPROFILE).filter(name => !outsideBefore.profile.includes(name)));
+  note("AgEnD's home (outside the package and outside AppData), top level", names(home));
+
+  const reopened = await runApp("reopen", pkg.location);
+  check("from inside the package: a second start finds the running AgEnD, shows the dashboard without a new sign-in, and Stop works", reopened.result.ok === true && reopened.ran.code === 0,
+    { exit: reopened.ran.code, error: reopened.result.error, failed: reopened.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8) });
+  await sleep(2000);
+  const afterStop = await agendNow();
+  check("after Stop AgEnD is gone: no process, no answer, no lock", !afterStop.running && !afterStop.answers && lock() === null, afterStop);
+
+  // ── 5. Question 2: an update and a removal while AgEnD runs ──
+  /** Starts AgEnD with the package's own Node, by that Node's command-line name, so that it runs with the package's identity. */
+  const startAgend = async location => {
+    if ((await agendNow()).answers) return "already running";
+    const ran = await startByAlias(NODE_ALIAS, [paths(location).entry, "fleet", "start"], runtimeEnv(location), false);
+    for (let i = 0; i < 60; i += 1) { await sleep(2000); if ((await health()).startupComplete === true) return `started ${ran.how}`; }
+    return `did not come up (${ran.how})`;
+  };
+  const how = await startAgend(pkg.location);
+  let now = await agendNow();
+  check("AgEnD starts with the package's own Node, by its command-line name", now.running && now.answers, { how, ...now });
+  note("AgEnD, started by the packaged Node: which package Windows counts its process in", now.package);
+
+  // An update over a running AgEnD, as the Store would do it without asking.
+  const pidBefore = now.pid;
+  const plain = appx(`Add-AppxPackage -Path '${packages["0.0.2.0"]}'`);
+  pkg = installedNow(); now = await agendNow();
+  note("update to 0.0.2.0 while AgEnD runs, without -ForceApplicationShutdown", { windows: plain, installedVersion: pkg?.version ?? "none", status: pkg?.status, agendSameProcess: now.pid === pidBefore && now.running, agendAnswers: now.answers });
+  if (pkg?.version !== "0.0.2.0") {
+    const forced = appx(`Add-AppxPackage -Path '${packages["0.0.2.0"]}' -ForceApplicationShutdown`);
+    pkg = installedNow(); now = await agendNow();
+    note("the same update with -ForceApplicationShutdown", { windows: forced, installedVersion: pkg?.version ?? "none", status: pkg?.status, agendSameProcess: now.pid === pidBefore && now.running, agendAnswers: now.answers });
+  } else note("the same update with -ForceApplicationShutdown", "not tried: the plain update already went through");
+  note("after the update: AgEnD's lock, and what is left in its home", { lock: lock() === null ? "gone" : "still there", home: names(home) });
+  check("after the update the package is version 0.0.2.0", pkg?.version === "0.0.2.0", pkg);
+
+  // A removal while AgEnD runs. If the update ended AgEnD, it is started again first, from the new version.
+  if (pkg !== null) {
+    // A lock left by a process that Windows ended is AgEnD's own to take over at its next start; nothing is removed by hand.
+    writeSettings(pkg.location);
+    const again = await startAgend(pkg.location);
+    now = await agendNow();
+    note("AgEnD before the removal", { how: again, ...now });
+    const pidThen = now.pid, removed = appx(`Remove-AppxPackage -Package '${pkg.fullName}'`);
+    await sleep(3000);
+    const left = installedNow(); now = await agendNow();
+    note("removing the package while AgEnD runs", { windows: removed, stillInstalled: left !== null, agendSameProcess: now.pid === pidThen && now.running, agendAnswers: now.answers });
+    note("after the removal: the package's private folder", existsSync(privateRoot) ? tree(privateRoot, 2).slice(0, 40) : "gone");
+    note("after the removal: AgEnD's home, which was outside the package", { lock: lock() === null ? "gone" : "still there", home: names(home) });
+    note("after the removal: the command-line names", names(aliases).filter(name => /agend/i.test(name)));
+    check("the package is removed", left === null, left);
+  }
+  exit = checks.every(entry => entry.ok) ? 0 : 1;
+} catch (error) {
+  check("the run reached its end", false, String(error?.message ?? error).slice(0, 500));
+} finally {
+  // Whatever happened: no AgEnD of this run is left, the package is gone, and the certificate is out of both stores.
+  const held = lock();
+  if (held && alive(held.pid)) { try { process.kill(held.pid); } catch { /* gone */ } }
+  const still = installedNow();
+  if (still !== null) console.log(`clean-up: ${appx(`Remove-AppxPackage -Package '${still.fullName}'`)}`);
+  if (thumbprint !== "") {
+    const gone = ps(`Remove-Item 'Cert:\\CurrentUser\\My\\${thumbprint}' -DeleteKey -ErrorAction SilentlyContinue; Remove-Item 'Cert:\\LocalMachine\\TrustedPeople\\${thumbprint}' -ErrorAction SilentlyContinue; "$(Test-Path 'Cert:\\CurrentUser\\My\\${thumbprint}') $(Test-Path 'Cert:\\LocalMachine\\TrustedPeople\\${thumbprint}')"`);
+    check("the certificate and its key are removed from both stores", gone.out.trim().endsWith("False False"), { answer: gone.out.slice(-60) });
+  }
+  // AgEnD's own logs help to explain a failure. Its home (token, databases) is never kept; the token is cut from what is.
+  let token = ""; try { token = readFileSync(join(home, "web.token"), "utf8").trim(); } catch { /* never started */ }
+  for (const name of ["daemon.log", "fleet.log", "fleet-fatal.log"]) { try { writeFileSync(join(out, "logs", `agend-${name}`), readFileSync(join(home, name), "utf8")); } catch { /* not written */ } }
+  let cut = 0;
+  const kept = dir => names(dir).flatMap(name => { const path = join(dir, name); return statSync(path).isDirectory() ? kept(path) : [path]; });
+  if (token.length >= 16) for (const file of kept(out)) { const bytes = readFileSync(file); if (bytes.includes(Buffer.from(token, "utf8")) || bytes.includes(Buffer.from(token, "utf16le"))) { rmSync(file, { force: true }); cut += 1; } }
+  check("no kept file holds AgEnD's web token", cut === 0, { deleted: cut });
+  if (!checks.every(entry => entry.ok)) exit = 1;
+  const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
+  writeFileSync(join(out, "result.json"), `${JSON.stringify({ ok: exit === 0, total: checks.length, failed, notes, checks }, null, 2)}\n`);
+  console.log(`RESULT: ${exit === 0 ? "PASS" : "FAIL"} (${checks.length - failed.length}/${checks.length})`);
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }); } catch { console.log("the work folder could not be removed"); }
+}
+process.exit(exit);
