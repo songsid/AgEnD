@@ -93,7 +93,9 @@ export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLi
   const snapshot = episode.snapshot, previous = snapshot.observation;
   // A Hub question or a guest's request must never go on with the agent's normal rights: a restart loses the limits that
   // were in memory. Not knowing counts as restricted.
-  if (previous.workOrigin !== "open") return excluded(previous.workOrigin === "restricted" ? "restricted_request" : "origin_unknown");
+  // M-5442: no origin at all is what an older build leaves, once, on the first start after an update from it.
+  if (previous.workOrigin !== "open") return excluded(previous.workOrigin === "restricted" ? "restricted_request"
+    : previous.workOrigin === undefined ? "origin_not_recorded" : "origin_unknown");
   if (!live) return deferred("not_running");
   if (live.stopped) return excluded("session_oom_stopped");
   if (live.cancelled) return excluded("cancelled");

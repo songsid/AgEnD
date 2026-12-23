@@ -172,6 +172,28 @@ describe("#2473 manager recovery wiring", () => {
     expect(info).toHaveBeenCalledWith(expect.objectContaining({ observedCause: "unknown_interruption", requestedAction: "manual_restart" }),
       "Interrupted work recovery decision");
   });
+  it.each([
+    ["update", "before_stop", "previous-manager", "update"],
+    ["manual_restart", "before_stop", "previous-manager", "manual_restart"],
+    // No proof of how the agent ended: it was last seen working, or this same run wrote the record.
+    ["update", "execution", "previous-manager", "unknown_interruption"],
+    ["update", "before_stop", null, "unknown_interruption"],
+    ["unknown_interruption", "before_stop", "previous-manager", "unknown_interruption"],
+  ])("M-5442: requested %s, record %s of run %s: the log names %s", async (requested, reason, run, observed) => {
+    const f = fixture(), db = f.fm.deliveryOutbox.db, store = f.fm.deliveryOutbox.workingRecovery;
+    const cut = { ...store.get("worker").snapshot, reason, managerBootId: run ?? f.fm.managerBootId };
+    delete cut.observation.workOrigin; // what a build before M-5325 left
+    db.prepare("DELETE FROM working_recovery_episodes").run(); store.discover("worker", cut, "g");
+    f.fm.workingRecoveryCause = requested; const info = vi.spyOn(f.fm.logger, "info").mockImplementation(() => {});
+    await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+    const requestedAction = requested === "unknown_interruption" ? null : requested;
+    const want = { outcome: "excluded", reason: "origin_not_recorded", observedCause: observed, requestedAction };
+    expect(info).toHaveBeenCalledWith(expect.objectContaining(want), "Interrupted work recovery decision");
+    const entry = f.fm.eventLog.query({ instance: "worker", type: "working_state" }).find((e: any) => e.payload.reason === "origin_not_recorded");
+    expect(entry.payload).toMatchObject(want);
+    expect(entry.payload.message).toBe(`Interrupted work: excluded (origin_not_recorded); observed cause ${observed}${
+      requestedAction && requestedAction !== observed ? `; prior requested action ${requestedAction}` : ""}.`);
+  });
   it("General's own continuation is delivered and nothing else is queued for it", async () => {
     const f = fixture();
     f.fm.fleetConfig.instances.worker.general_topic = true;

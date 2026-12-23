@@ -78,7 +78,9 @@ describe("restricted work is never continued", () => {
   it("excludes a restricted, an unrecorded, and a still-held request; an unreadable store waits", () => {
     expect(decide(snap({ workOrigin: "restricted" }))).toEqual({ outcome: "excluded", reason: "restricted_request" });
     const old = snap(); delete old.observation.workOrigin;
-    expect(decide(old)).toEqual({ outcome: "excluded", reason: "origin_unknown" });
+    // M-5442: a record without the field is an older build's, so the first start after an update from one says so.
+    expect(decide(old)).toEqual({ outcome: "excluded", reason: "origin_not_recorded" });
+    expect(decide(snap({ workOrigin: "unknown" }))).toEqual({ outcome: "excluded", reason: "origin_unknown" });
     expect(decide(snap(), live({ restricted: true }))).toEqual({ outcome: "excluded", reason: "restricted_request" });
     expect(decide(snap(), live({ restricted: null }))).toEqual({ outcome: "deferred", reason: "origin_unreadable" });
   });
@@ -119,11 +121,15 @@ describe("restricted work is never continued", () => {
     expect(source.match(/workInput: meta,/g)).toHaveLength(3);
   });
   it("work with no known input is unknown, and #1209's continuation keeps its turn's origin", () => {
-    const f = daemonOn("kiro-cli"); f.state("working", "BUSY"); expect(f.origin()).toBeUndefined();
+    const f = daemonOn("kiro-cli"); f.state("working", "BUSY"); expect(f.origin()).toBe("unknown");
+    // It reaches the stored record too: only an older build's record has no origin.
+    f.d.on("working_state", (e: any) => f.outbox.observeWorkingState("worker", { version: 1, observedAt: 1, reason: "execution",
+      lastActivityAt: 1, observation: e.observation, references: [], totalReferences: 0, unavailable: [] }));
+    f.d.publishWorkingState("before_stop"); expect(f.outbox.getWorkingState("worker")!.current.observation.workOrigin).toBe("unknown");
     for (const origin of ["restricted", "open", undefined] as const) {
       const g = daemonOn("claude-code"); g.d.resumedTurnOrigin = origin ?? null;
       g.d.noteWorkInput({ user: "instance:resume", resumedContinuationOf: "x", chat_id: "c", message_id: "resume-1" });
-      expect(g.origin()).toBe(origin);
+      expect(g.origin()).toBe(origin ?? "unknown");
     }
     const dir = scratch(); writeInFlightTurnMarker(dir, { version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: 1, before: null, origin: "restricted" });
     expect(consumeInFlightTurnMarker(dir)?.origin).toBe("restricted");
