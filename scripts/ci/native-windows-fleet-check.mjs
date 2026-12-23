@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { installerRunsToItsEnd, lookIsQuickAndTheSame, theWatchSeesAWindow, watchConsoleWindows } from "./windows-process-checks.mjs";
+import { installerRunsToItsEnd, lookIsQuickAndTheSame, recordUnhiddenStarts, theWatchSeesAWindow, watchConsoleWindows } from "./windows-process-checks.mjs";
 
 const cli = resolve("dist/cli.js"), port = 19381, base = `http://127.0.0.1:${port}`;
 const out = resolve(process.env.OUT ?? "native-windows-check");
@@ -135,9 +135,9 @@ async function agentAnswers() {
   const { own, npm } = standInCodex();
   writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`, { mode: 0o600 });
   // Detached, as the desktop app starts it: then AgEnD has no console a child could share, and a child that is not told to hide opens a window (S-480).
-  const watch = await watchConsoleWindows(scratch, "watch-agent"); let windows;
+  const watch = await watchConsoleWindows(scratch, "watch-agent"), starts = recordUnhiddenStarts(scratch); let windows;
   try {
-    fleet = run("start-5", ["fleet", "start"], [], own, { detached: true }); await ready(fleet);
+    fleet = run("start-5", ["fleet", "start"], ["--import", pathToFileURL(starts.module).href], own, { detached: true }); await ready(fleet);
     const { cookie, csrf } = await signIn();
     const call = async (method, path, body, ms = 60_000) => {
       const answer = await ask(path, { method, headers: { Cookie: cookie, ...(body ? { Origin: base, "X-Agend-CSRF": csrf, "Content-Type": "application/json" } : {}) },
@@ -170,7 +170,8 @@ async function agentAnswers() {
     must(first && first === second, "the second message did not continue the first conversation");
     await call("POST", "/ui/windows-cli/probe", { force: true });   // "Detect again", with the agent there
   } finally { windows = await watch.stop(); }
-  must(windows.length === 0, `a person would have seen: ${windows.join("; ")}`);
+  const unhidden = starts.read();
+  must(windows.length === 0 && unhidden.length === 0, `a person would have seen: ${windows.join("; ") || "no window"}; started without hiding its console: ${unhidden.join("; ") || "nothing"}`);
   await stopCleanly("stop-4", own);
   return "found, created, answered twice in one conversation; no window appeared from the start to the second detection";
 }

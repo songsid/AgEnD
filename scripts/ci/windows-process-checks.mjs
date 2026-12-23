@@ -166,3 +166,29 @@ export async function theWatchSeesAWindow(scratch) {
   await fails(() => short.stop(), /did not see its end signal/);
   return `without the flag: ${shown.join("; ")}; with it: none; a control that fails and a watch that runs out of time both fail`;
 }
+
+/**
+ * A module to load into a fleet (`--import`) that writes down each program the fleet's process starts without `windowsHide`: the program's file name and the place in
+ * dist/ that starts it. No argument, path or environment value. A program that is not on this computer opens no window and is left out.
+ */
+export function recordUnhiddenStarts(scratch) {
+  const module = join(scratch, "unhidden-starts.mjs"), list = join(scratch, "unhidden-starts.txt"); writeFileSync(list, "");
+  writeFileSync(module, `import cp from "node:child_process"; import { appendFileSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"; import { win32 } from "node:path";
+const note = file => {
+  const at = (new Error().stack ?? "").split("\\n").map(line => /[\\\\/]dist[\\\\/]([\\w./\\\\-]+\\.js:\\d+)/.exec(line)?.[1]).find(place => place && !place.startsWith("child-process.js"));
+  appendFileSync(${JSON.stringify(list)}, win32.basename(String(file)) + " from " + (at ?? "somewhere") + "\\n");
+};
+const spawn = cp.ChildProcess.prototype.spawn;
+cp.ChildProcess.prototype.spawn = function (options) { const code = spawn.call(this, options); if (this.pid && !options.windowsHide) note(options.file); return code; };
+for (const name of ["spawnSync", "execFileSync", "execSync"]) {
+  const original = cp[name];
+  cp[name] = (...args) => {
+    const hidden = args.some(arg => arg && typeof arg === "object" && !Array.isArray(arg) && arg.windowsHide), file = name === "execSync" ? "a shell" : args[0];
+    try { const result = original(...args); if (!hidden && !(name === "spawnSync" && result.error?.code === "ENOENT")) note(file); return result; }
+    catch (error) { if (!hidden && error?.code !== "ENOENT") note(file); throw error; }
+  };
+}
+syncBuiltinESMExports();
+`.replaceAll("\\\\", "\\"));
+  return { module, read: () => [...new Set(readFileSync(list, "utf8").split("\n").filter(Boolean))] };
+}
