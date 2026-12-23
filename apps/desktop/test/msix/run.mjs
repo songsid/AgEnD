@@ -21,7 +21,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateSync, crc32 } from "node:zlib";
-import { cliPart, helpers } from "./cli-part.mjs";
+import { cliPart, helpers, lookAtOwnProcess } from "./cli-part.mjs";
 
 if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") { console.error("this runs on GitHub's Windows machine only"); process.exit(2); }
 const repo = resolve("."), desktop = join(repo, "apps", "desktop");
@@ -34,7 +34,12 @@ const port = 19391, base = `http://127.0.0.1:${port}`;
 // Three parts, one per run (MSIX_PART): "first" is start, update and removal; "cli" is AI CLIs and an agent with the
 // CLIs where a person's npm puts them; "profile" is the last step: AgEnD's home and its CLIs in the profile, an agent's
 // browser, and the Windows App Certification Kit (cli-part.mjs for the CLIs of both).
-const PART = ["cli", "profile"].includes(process.env.MSIX_PART) ? process.env.MSIX_PART : "first", VERSIONS = PART === "cli" ? ["0.0.1.0"] : ["0.0.1.0", "0.0.2.0"];
+// "store" is the package in the shape the Store would need: one application, no second one for Node, and so no
+// command-line name for Node. It is installed, and the app's own test runs in it, with AgEnD started only by the app.
+const PART = ["cli", "profile", "store"].includes(process.env.MSIX_PART) ? process.env.MSIX_PART : "first";
+const VERSIONS = PART === "first" || PART === "profile" ? ["0.0.1.0", "0.0.2.0"] : ["0.0.1.0"];
+/** The parts whose AgEnD home is where AgEnD keeps it for a person: %USERPROFILE%\.agend. */
+const HOME_IN_PROFILE = PART === "profile" || PART === "store";
 // The two later parts write into the real profile of the machine they run on (small files, a stand-in, and in the
 // last one AgEnD's home itself): only on GitHub's machine, which is thrown away after the job.
 if (PART !== "first" && process.env.GITHUB_ACTIONS !== "true") { console.error(`the "${PART}" part writes into the real profile folder, so it runs on GitHub's Windows machine only`); process.exit(2); }
@@ -158,7 +163,7 @@ if (variant === null || process.argv.includes("--manifest-only")) {
 }
 note("the manifest used", variant.name);
 /** Whether the package's Node has a command-line name of its own in the manifest that packed. */
-const nodeHasName = variant.node !== "none";
+const nodeHasName = variant.node !== "none" && PART !== "store";
 {
   const began = Date.now();
   // Electron's own folder, and the app beside it (not as Electron's built-in app, so that the test main can be named when it starts).
@@ -182,11 +187,11 @@ const nodeHasName = variant.node !== "none";
   check("the portable Node has the fixed SHA-256", answer.ok && sum === NODE.sha256, { status: answer.status, sum });
   if (sum !== NODE.sha256) throw new Error("the Node archive is not the expected one; nothing was unpacked");
   writeFileSync(zip, bytes);
-  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, ...(PART !== "first" ? [] : [`${NODE.folder}/node.exe`])], { timeout: 300_000, stdio: "ignore" });
+  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, ...(PART === "cli" || PART === "profile" ? [] : [`${NODE.folder}/node.exe`])], { timeout: 300_000, stdio: "ignore" });
   check("node.exe is unpacked", unpacked.status === 0 && existsSync(join(work, NODE.folder, "node.exe")));
   mkdirSync(join(stage, "node")); copyFileSync(join(work, NODE.folder, "node.exe"), join(stage, "node", "node.exe"));
   // For the part that installs a CLI with npm: npm beside the package's Node, where AgEnD's own installer looks for it.
-  if (PART !== "first") { cpSync(join(work, NODE.folder, "node_modules", "npm"), join(stage, "node", "node_modules", "npm"), { recursive: true }); check("npm is beside the package's Node", existsSync(join(stage, "node", "node_modules", "npm", "bin", "npm-cli.js"))); }
+  if (PART === "cli" || PART === "profile") { cpSync(join(work, NODE.folder, "node_modules", "npm"), join(stage, "node", "node_modules", "npm"), { recursive: true }); check("npm is beside the package's Node", existsSync(join(stage, "node", "node_modules", "npm", "bin", "npm-cli.js"))); }
   mkdirSync(join(stage, "Assets"));
   png(50, join(stage, "Assets", "StoreLogo.png")); png(150, join(stage, "Assets", "Square150x150Logo.png")); png(44, join(stage, "Assets", "Square44x44Logo.png"));
   note("the package folder was staged in seconds", Math.round((Date.now() - began) / 1000));
@@ -196,8 +201,8 @@ const nodeHasName = variant.node !== "none";
 let thumbprint = "", exit = 1;
 // AgEnD's home is inside the scratch folder: the app's test main drives only a fleet whose home is there, and says so.
 // In the last step it is where AgEnD keeps it for a person: %USERPROFILE%\.agend, which must not be there before.
-const scratch = join(work, "scratch"), home = PART === "profile" ? join(process.env.USERPROFILE ?? work, ".agend") : join(scratch, "agend-home"), priv = join(work, "private");
-if (PART === "profile" && existsSync(home)) { console.error("this machine has an AgEnD home in its profile already; the last step runs only where there is none"); process.exit(2); }
+const scratch = join(work, "scratch"), home = HOME_IN_PROFILE ? join(process.env.USERPROFILE ?? work, ".agend") : join(scratch, "agend-home"), priv = join(work, "private");
+if (HOME_IN_PROFILE && existsSync(home)) { console.error("this machine has an AgEnD home in its profile already; the last step runs only where there is none"); process.exit(2); }
 /** How one question to AgEnD's address ends: "answers", "refused" (nothing listens there), "silent" (no answer within 4 s), or the error's own name. */
 const ask = async () => {
   try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return (await answer.json()).startupComplete === true ? "answers" : "answers, not ready"; }
@@ -225,7 +230,7 @@ main: try {
   for (const version of VERSIONS) {
     // In the last step the second package is the same without a second application for Node (and so without Node's
     // own command-line name): only the certification kit is run on it, to see what it then still finds.
-    writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, PART === "profile" && version === "0.0.2.0" ? { ...variant, node: "none" } : variant));
+    writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, PART === "store" || (PART === "profile" && version === "0.0.2.0") ? { ...variant, node: "none" } : variant));
     const file = join(work, `agend-${version}.msix`), began = Date.now();
     const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
     writeFileSync(join(out, "logs", `makeappx-${version}.log`), `${String(packed.stdout ?? "").split(/\r?\n/).filter(line => !/^Processing "/.test(line)).join("\n")}\n${packed.stderr ?? ""}`);
@@ -281,7 +286,7 @@ $c.Thumbprint`);
     ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD", USERPROFILE: process.env.USERPROFILE, USERNAME: process.env.USERNAME ?? "",
     ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
     APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: tmpdir(), TMP: tmpdir(), AGEND_HOME: home, DISABLE_AUTOUPDATER: "1" });
-  const writeSettings = location => writeFileSync(settings, `${JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", ...(({ node, entry }) => ({ node, entry }))(paths(location)), env: runtimeEnv(location) }, agentBrowser: { enabled: PART === "profile" } }, null, 2)}\n`);
+  const writeSettings = location => writeFileSync(settings, `${JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", ...(({ node, entry }) => ({ node, entry }))(paths(location)), env: runtimeEnv(location) }, agentBrowser: { enabled: HOME_IN_PROFILE } }, null, 2)}\n`);
   for (const dir of [home, priv, scratch]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
   writeSettings(pkg.location);
@@ -304,7 +309,7 @@ $c.Thumbprint`);
     direct.once("spawn", () => settle("directly")(direct));
   });
   const runApp = async (phase, location) => {
-    const ran = await startByAlias(APP_ALIAS, [paths(location).testMain], { ...runtimeEnv(location), AGEND_DESKTOP_CONFIG: settings, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: PART === "profile" ? process.env.USERPROFILE : scratch, E2E_RUNTIME_CARD: "0", E2E_AGENT_BROWSER: PART === "profile" ? "1" : "0" }, true);
+    const ran = await startByAlias(APP_ALIAS, [paths(location).testMain], { ...runtimeEnv(location), AGEND_DESKTOP_CONFIG: settings, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: HOME_IN_PROFILE ? process.env.USERPROFILE : scratch, E2E_RUNTIME_CARD: "0", E2E_AGENT_BROWSER: HOME_IN_PROFILE ? "1" : "0" }, true);
     writeFileSync(join(out, "logs", `app-${phase}.log`), ran.log);
     let result; try { result = JSON.parse(readFileSync(join(out, `result-${phase}.json`), "utf8")); } catch { result = { ok: false, checks: [], error: "the app's test main left no result" }; }
     for (const entry of result.checks) checks.push({ name: `[${phase}, inside the package] ${entry.name}`, ok: entry.ok });
@@ -313,6 +318,32 @@ $c.Thumbprint`);
   };
 
   // The second step is a run of its own: AI CLIs and an agent. It ends here; the block at the end removes what is left.
+  if (PART === "store") {
+    // ── The package without a second application for Node: the shape the Store would need, and the one the
+    // certification kit passed. Nothing here uses a command-line name for Node: there is none. AgEnD is started by
+    // the app alone, with the package's Node named by its path in the settings, as in the product. ──
+    const shared = { check, note, ps, sleep, work, scratch, home, out, base, pkg, desktop, NODE_ALIAS, startByAlias, paths, runtimeEnv, identityOf, appx, installedNow, health, agendNow, secrets, PART };
+    check("the package has the app's command-line name and none for Node", aliasNames.includes(APP_ALIAS) && !aliasNames.includes(NODE_ALIAS), names(aliases).filter(name => /agend/i.test(name)));
+    const first = await runApp("start", pkg.location);
+    check("in the package without a second application: the first page, Windows, Start, the dashboard signed in; every check of the app's own test passed", first.result.ok === true && first.ran.code === 0,
+      { how: first.ran.how, exit: first.ran.code, error: first.result.error, failed: first.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8), total: first.result.checks.length });
+    const left = await agendNow();
+    check("AgEnD, started by the app alone, keeps running after the app's window was closed, and Windows counts it in the package", left.running && left.answers && String(left.package).startsWith(`${NAME}_`), left);
+    const again = await runApp("reopen", pkg.location);
+    check("in the package without a second application: a new app finds the fleet, an agent's browser goes on and off, and Stop works; every check passed", again.result.ok === true && again.ran.code === 0,
+      { exit: again.ran.code, error: again.result.error, failed: again.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8), total: again.result.checks.length });
+    await sleep(3000);
+    const after = await agendNow();
+    check("after Stop AgEnD is gone: no process, no answer, no lock", !after.running && !after.answers && lock() === null, { ...after, lock: lock() === null ? "gone" : "still there" });
+    // ── AgEnD's look at its own process, which its install lock needs: timed while the package's files are still there ──
+    await lookAtOwnProcess(shared);
+    const removed = appx(`Remove-AppxPackage -Package '${pkg.fullName}'`);
+    await sleep(3000);
+    note("removing the package", { windows: removed, stillInstalled: installedNow() !== null });
+    check("after the removal AgEnD's home in the profile is whole", existsSync(join(home, "fleet.yaml")) && names(home).length > 3, names(home).slice(0, 40));
+    exit = checks.every(entry => entry.ok) ? 0 : 1;
+    break main;
+  }
   if (PART !== "first") {
     const shared = { check, note, ps, sleep, work, scratch, home, out, base, pkg, desktop, NODE_ALIAS, startByAlias, paths, runtimeEnv, identityOf, appx, installedNow, health, agendNow, secrets, PART };
     if (PART === "profile") {
@@ -351,7 +382,9 @@ $c.Thumbprint`);
     await cliPart(shared);
     if (PART === "profile") {
       // ── The Windows App Certification Kit, on the signed package; its report is kept ──
-      // The package is not installed any more at this point (the kit installs it itself), and its certificate is still trusted.
+      // The package is not installed any more at this point. Started this way the kit looks at the package file
+      // only: in the fifth run its log said it ran "without application deployment", so it neither installed nor
+      // started the package. What it finds is about the package's contents and manifest, not about the app running.
       const kit = "C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\appcert.exe";
       if (installedNow() !== null) appx(`Remove-AppxPackage -Package '${installedNow().fullName}'`);
       if (!existsSync(kit)) note("the Windows App Certification Kit", "not on this machine");
@@ -370,7 +403,8 @@ $c.Thumbprint`);
           notPassed = [...text.matchAll(/<TEST\b([^>]*)>([\s\S]*?)<\/TEST>/g)].map(([, attributes, body]) => ({ name: /NAME="([^"]*)"/.exec(attributes)?.[1] ?? "?", optional: /OPTIONAL="TRUE"/.test(attributes), result: /<RESULT><!\[CDATA\[(\w+)\]\]><\/RESULT>/.exec(body)?.[1] ?? "?" }))
             .filter(test => test.result !== "PASS").map(test => `${test.result}${test.optional ? " (optional)" : ""}: ${test.name}`);
         } catch { /* it left no report */ }
-        note(`the Windows App Certification Kit on ${what}`, { exit: ran.status ?? ran.error?.code, minutes: Math.round((Date.now() - began) / 60_000), overall, notPassed, report: existsSync(report) ? `kept as ${file}` : "none" });
+        note(`the Windows App Certification Kit on ${what}`, { exit: ran.status ?? ran.error?.code, minutes: Math.round((Date.now() - began) / 60_000), overall, notPassed, report: existsSync(report) ? `kept as ${file}` : "none",
+          "its log says it ran without deploying the package": /without application deployment/i.test(`${ran.stdout ?? ""}${ran.stderr ?? ""}`) });
         check(`the Windows App Certification Kit ran on ${what} and left its report`, existsSync(report), { exit: ran.status ?? ran.error?.code });
         const left = installedNow();
         if (left !== null) note("the kit left the package installed; removing it", appx(`Remove-AppxPackage -Package '${left.fullName}'`));

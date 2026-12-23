@@ -58,10 +58,10 @@ jobs:
       - name: Package, sign, install, try, remove
         env:
           OUT: ${{ runner.temp }}/msix-check
-          # The last step of S-487 ("profile"): AgEnD's home and its CLIs in the profile, an agent's browser, and the
-          # Windows App Certification Kit. "cli" (CLIs where a person's npm puts them) and "first" (start, update,
-          # removal) are the two runs that came before.
-          MSIX_PART: profile
+          # "store": the package in the shape the Store would need (no second application for Node), installed, with
+          # the app's own test run in it; and the timing of AgEnD's look at its own process. The three runs before
+          # were "first" (start, update, removal), "cli" and "profile" (CLIs, the agent browser, the certification kit).
+          MSIX_PART: store
         run: node apps/desktop/test/msix/run.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

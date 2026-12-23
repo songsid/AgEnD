@@ -252,7 +252,8 @@ export async function cliPart(ctx) {
     note(`the mixed case, npm from ${from}: the person's own \`claude --version\` in a terminal outside, before and after`, { before, after, stillStarts: after.exit === 0, stillTheirOwnVersion: after.says.includes("0.0.1") });
     // Both halves go again, and only what this group put there: npm's three command files and the one package, as
     // the package sees them and as they really are. Nothing else in %APPDATA%\npm is touched, on either side.
-    const ours = [join(npmReal, "claude"), join(npmReal, "claude.cmd"), join(npmReal, "claude.ps1"), old];
+    // The platform package too, should npm have put it beside the main one instead of inside it.
+    const ours = [join(npmReal, "claude"), join(npmReal, "claude.cmd"), join(npmReal, "claude.ps1"), old, join(npmReal, "node_modules", "@anthropic-ai", "claude-code-win32-x64")];
     await inside({ op: "run", file: node, args: ["-e", "for (const path of process.argv.slice(1)) require('node:fs').rmSync(path, { recursive: true, force: true })", ...ours] });
     for (const path of ours) rmSync(path, { recursive: true, force: true });
     return { before, after };
@@ -455,7 +456,7 @@ console.log("RESULT " + JSON.stringify(said));
     const removed = appx(`Remove-AppxPackage -Package '${pkg.fullName}'`);
     await sleep(3000);
     note("removing the package", { windows: removed, stillInstalled: installedNow() !== null });
-    note("after the removal: the Claude Code that npm installed from inside", { wasInThePrivatePlace: hadPrivate, isThereNow: privateExe !== null && existsSync(privateExe), "claude.cmd in its folder, seen from outside": existsSync(join(prefix, "claude.cmd")), "the private folder": existsSync(privateRoot) ? "still there" : "gone" });
+    note("after the removal: the Claude Code that npm installed from inside", { wasInThePrivatePlace: hadPrivate, isStillInThePrivatePlace: privateExe !== null && existsSync(privateExe), "claude.cmd in its folder, seen from outside": existsSync(join(prefix, "claude.cmd")), "the private folder": existsSync(privateRoot) ? "still there" : "gone" });
     if (profile) {
       const still = exe !== null && existsSync(exe) ? spawnSync(exe, ["--version"], { env: outsideEnv(), encoding: "utf8", timeout: 60_000, windowsHide: true }) : null;
       check("after the removal the Claude Code in the profile's folder is still there and still starts", still !== null && still.status === 0, { there: exe !== null && existsSync(exe), exit: still?.status ?? null });
@@ -467,4 +468,66 @@ console.log("RESULT " + JSON.stringify(said));
 
   // What this run put into the real profile goes again; the machine is thrown away after the job in any case.
   for (const path of placed) rmSync(path, { recursive: true, force: true });
+}
+
+/**
+ * AgEnD's look at its own process, timed. Its install lock needs that look (`observeRuntimeProcess`: one PowerShell
+ * call, `Get-Process` and `Get-CimInstance Win32_OperatingSystem`, with a limit of 10 s), and in two runs it ran into
+ * the limit every time, from inside the package and from outside alike. Both of those ran with this test's small
+ * environment. So here, from a Node outside the package, the same look and its two halves are timed with four
+ * environments: the small one, the small one with one more variable (twice), and this machine's ordinary one
+ * without anything of the job's own. With the ordinary one the installer is tried once.
+ * Printed: durations, and whether an answer came. Never a variable's value, and no output of the calls.
+ */
+export async function lookAtOwnProcess(ctx) {
+  const { work, pkg } = ctx;
+  const { check, note, group, real, sys, outsideEnv } = helpers(ctx);
+  await group("AgEnD's look at its own process, timed with four environments", async () => {
+    const dist = join(pkg.location, "agend", "dist"), script = join(work, "look-at-own-process.mjs");
+    writeFileSync(script, `import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const [dist, root, install] = process.argv.slice(2);
+const load = name => import(pathToFileURL(join(dist, name)).href);
+const locks = await load("runtime-update-lock.js");
+const said = { looks: [], lockAlone: null, installer: null };
+for (let i = 0; i < 2; i += 1) { const at = Date.now(); const seen = await locks.observeRuntimeProcess(process.pid); said.looks.push({ state: seen.state, ms: Date.now() - at }); }
+mkdirSync(root, { recursive: true });
+try { const at = Date.now(); const lock = await locks.acquireRuntimeInstallLock(root, { type: "installer" }); lock.release(); said.lockAlone = { ok: true, ms: Date.now() - at }; }
+catch (error) { said.lockAlone = { ok: false, reason: error?.reason ?? null }; }
+if (install === "yes") {
+  const installer = await load("runtime-cli-install.js"), steps = [], at = Date.now();
+  try { const done = await installer.installManagedCli("claude-code", { root, report: step => steps.push(step) }); said.installer = { ok: true, version: done.version, steps, seconds: Math.round((Date.now() - at) / 1000) }; }
+  catch (error) { said.installer = { ok: false, reason: error?.reason ?? null, message: String(error?.message ?? error).slice(0, 200), steps, seconds: Math.round((Date.now() - at) / 1000) }; }
+}
+console.log("RESULT " + JSON.stringify(said));
+`);
+    const read = text => { try { return JSON.parse(String(text ?? "").split(/\r?\n/).filter(line => line.startsWith("RESULT ")).pop().slice(7)); } catch { return null; } };
+    const small = outsideEnv([dirname(process.execPath)]);
+    // This machine's ordinary variables, as a program started by a person would have them: everything but what the
+    // job itself added, and nothing whose name sounds like a secret.
+    const ordinary = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => value !== undefined && !/^(GITHUB_|ACTIONS_|RUNNER_|INPUT_|npm_|AGENT_|MSIX_|AGEND_|E2E_|OUT$|CI$)|TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$/i.test(name)));
+    ordinary.DISABLE_AUTOUPDATER = "1";
+    const withOne = name => { const key = Object.keys(process.env).find(candidate => candidate.toUpperCase() === name.toUpperCase()); return key === undefined ? null : { ...small, [key]: process.env[key] }; };
+    const environments = [["the test's small environment", small, "no"], ["the small one and PSModulePath", withOne("PSModulePath"), "no"], ["the small one and COMPUTERNAME", withOne("COMPUTERNAME"), "no"], ["this machine's ordinary environment, without the job's own variables", ordinary, "yes"]];
+    const powershell = join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    /** One PowerShell question with a limit of 60 s: did an answer come, and after how long. */
+    const timed = (command, env) => { const at = Date.now(); const ran = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ${command}; 'answered'`, "utf16le").toString("base64")], { env, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      return { answered: ran.status === 0 && String(ran.stdout).includes("answered"), ms: Date.now() - at, ...(ran.status === 0 ? {} : { ended: ran.error?.code === "ETIMEDOUT" ? "no answer within 60 s" : `exit ${ran.status}` }) }; };
+    const results = {};
+    for (const [label, env, install] of environments) {
+      if (env === null) { results[label] = "this machine has no such variable"; continue; }
+      const halves = { variables: Object.keys(env).length,
+        "Get-Process for this process": timed(`$p = Get-Process -Id ${process.pid}`, env),
+        "Get-CimInstance Win32_OperatingSystem": timed("$o = Get-CimInstance Win32_OperatingSystem", env),
+        "the one process alone, by [wmi]": timed(`$w = [wmi]"Win32_Process.Handle='${process.pid}'"`, env) };
+      const ran = spawnSync(process.execPath, [script, dist, join(real.profile, ".agend", `cli-look-${Object.keys(results).length}`), install], { env, encoding: "utf8", timeout: 900_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+      const said = read(ran.stdout);
+      results[label] = { ...halves, "AgEnD's own look, twice (its limit is 10 s)": said?.looks ?? `no answer (exit ${ran.status ?? ran.error?.code})`, "its install lock by itself": said?.lockAlone ?? null, ...(install === "yes" ? { "its installer, once": said?.installer ?? null } : {}) };
+      note(`AgEnD's look at its own process, with ${label}`, results[label]);
+    }
+    const answers = label => typeof results[label] === "object" && Array.isArray(results[label]["AgEnD's own look, twice (its limit is 10 s)"]) && results[label]["AgEnD's own look, twice (its limit is 10 s)"].some(look => look.state === "alive");
+    note("AgEnD's look at its own process: which environments it answered in", Object.fromEntries(environments.map(([label]) => [label, answers(label)])));
+    check("the timing of AgEnD's look at its own process ran in every environment that could be built", environments.every(([label, env]) => env === null || typeof results[label] === "object"));
+  });
 }
