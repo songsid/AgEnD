@@ -341,28 +341,37 @@ export class HubRoomAgents {
   async attachmentGet(input: { id: string; offset: number }, link: HubLinkContext): Promise<HubAttachmentChunk> {
     if (!roomFilesNegotiated(link.features)) throw new HubProtocolError("incompatible");
     const store = this.core.deps.attachments; if (!store) throw new HubProtocolError("incompatible");
-    const find = (db: DB) => { const row = store.row(db, input.id);
-      const d = row?.state === "bound" && row.message_id ? db.prepare("SELECT * FROM hub_room_deliveries WHERE parent_id=? AND fleet_id=? AND state IN ('queued','sent') ORDER BY created_at DESC LIMIT 1")
-        .get(row.message_id, link.fleetId) as Delivery | undefined ?? this.repliedDelivery(db, row, link) : undefined; return { row, d }; };
-    const found = this.core.atomic(find);
-    if (!found.row || !found.d || found.row.room_id !== found.d.room_id) throw new HubProtocolError("not-found");
-    const permit = await this.permission(found.d, link);
-    if (!link.current()) throw new HubProtocolError("stale");
-    return this.core.atomic((db, tx) => {
-      const { row, d } = find(db);
-      if (!row || !d || d.id !== found.d!.id || !this.valid(db, d) || this.core.now() >= d.expires_at) throw new HubProtocolError("not-found");
-      const chunk = store.chunk(db, row.sha256, input.offset);
-      if (input.offset === 0) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
-        reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: d.parent_id, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
-      return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
-    }, permit);
+    // The read names a file, not a question, and several open questions may pass on the same one. Each is held to its own permission and
+    // re-checked by its own id after that wait: one that came, went or was refused meanwhile never costs another its file.
+    const asked = this.core.atomic(db => { const row = store.row(db, input.id); return row ? this.passing(db, row, link) : []; });
+    let refused: unknown;
+    for (const d of asked) {
+      try {
+        const permit = await this.permission(d, link);
+        if (!link.current()) throw new HubProtocolError("stale");
+        return this.core.atomic((db, tx) => {
+          const row = store.row(db, input.id);
+          if (!row || !this.passing(db, row, link, d.id).length) throw new HubProtocolError("not-found");
+          const chunk = store.chunk(db, row.sha256, input.offset);
+          if (input.offset === 0) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
+            reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: d.parent_id, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
+          return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
+        }, permit);
+      } catch (error) { if (!link.current()) throw error; refused ??= error; }
+    }
+    throw refused ?? new HubProtocolError("not-found");
   }
-  /** M-5375: the open question that passes this file on from the message it replies to, every rule re-checked at this read. */
-  private repliedDelivery(db: DB, row: { id: string; room_id: string | null; message_id: string | null }, link: HubLinkContext): Delivery | undefined {
-    if (!link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY)) return;
+  /**
+   * The open questions to this Fleet that pass this file on, as things stand now: those on the post it is attached to, then
+   * (M-5375) those whose post replies to that one, under every rule of `repliedFiles`. With `only`: just that question.
+   */
+  private passing(db: DB, row: { id: string; state: string; room_id: string | null; message_id: string | null }, link: HubLinkContext, only?: string): Delivery[] {
+    if (row.state !== "bound" || !row.message_id) return [];
     const open = db.prepare(`SELECT d.* FROM hub_room_deliveries d JOIN hub_room_posts p ON p.id=d.parent_id
-      WHERE d.room_id=? AND d.fleet_id=? AND d.state IN ('queued','sent') AND p.reply_to=? ORDER BY d.created_at DESC`).all(row.room_id, link.fleetId, row.message_id) as Delivery[];
-    return open.find(d => this.core.now() < d.expires_at && this.valid(db, d) && this.repliedFiles(db, d)?.files?.some(f => f.id === row.id));
+      WHERE d.room_id=? AND d.fleet_id=? AND d.state IN ('queued','sent') AND (d.parent_id=? OR p.reply_to=?) AND (? IS NULL OR d.id=?)
+      ORDER BY d.parent_id=? DESC, d.created_at DESC`).all(row.room_id, link.fleetId, row.message_id, row.message_id, only ?? null, only ?? null, row.message_id) as Delivery[];
+    return open.filter(d => this.core.now() < d.expires_at && this.valid(db, d) && (d.parent_id === row.message_id
+      || link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY) && this.repliedFiles(db, d)?.files?.some(f => f.id === row.id)));
   }
   private async permission(d: Delivery, link: HubLinkContext, resend = false) {
     // M-5127: a re-send of a delivery this link already took re-checks every permission, but an unchanged "allowed" is not
