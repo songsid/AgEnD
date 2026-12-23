@@ -170,7 +170,7 @@ Cloudflare 的公共解析器（1.1.1.1 / 1.0.0.1）解析 tunnel 名稱，再�
 | `scheduler` | object | — | 排程設定 |
 | `webhooks` | object[] | `[]` | Webhook 通知 |
 | `startup.concurrency` | number | 自動推算，`2`–`10` | 依空閒 RAM 與 fleet 可用的 CPU（CPU affinity 與 cgroup v1/v2 配額，而不是主機的核心數）推算共用 spawn gate 的併發上限；明確設定時範圍為 `1`–`20`。ClassicBot 聊天室在 General 之後就進入同一個佇列啟動（#2642） |
-| `resume_interrupted_work` | boolean | `true` | 重啟或更新後，對每個工作到一半被中斷的 Agent 送出一次接續提示，不論它用哪一種 CLI。提示會在 fleet 啟動滿兩分鐘、記憶體正常時送出，並請 Agent 先檢查哪些已經做完。以下情況不會送出：Agent 已經重新開始工作、已暫停或已停止，它的 CLI 開了新的對話，已知的背景工作還在執行，或它當時在處理 Hub 的提問、訪客的訊息或受限房間的請求。個別 instance 可設為 `false`，日誌仍照常記錄。 |
+| `resume_interrupted_work` | boolean | `true` | 重啟或更新後，對每個工作到一半被中斷的 Agent 送出一次接續提示，不論它用哪一種 CLI。提示會在 Fleet 啟動滿兩分鐘、記憶體正常時送出，並請 Agent 先檢查哪些已經做完。以下情況不會送出：Agent 已經重新開始工作、已暫停或已停止，它的 CLI 開了新的對話，已知的背景工作還在執行，或它當時在處理 Hub 的提問、訪客的訊息或受限房間的請求。個別 instance 可設為 `false`，AgEnD 仍會記錄被中斷的工作。 |
 | `startup.stagger_delay_ms` | number | `500` | 啟動、喚醒、恢復、重啟共用的外層生命週期入場與獨立 spawn 最小間隔（毫秒）。壓力正常時，巢狀 CLI spawn 沿用外層名額，可能同時開始；壓力升高時，實體 spawn 仍一次一個且至少相隔五秒，壓力嚴重時暫停新增 spawn；範圍 `0`–`30000` |
 | `warm_cap` | number | `0`（無上限） | 執行中 instance 的暖機上限；超過時暫停最近最少活動的 idle instance，General 與持有 work lease 的 instance 不被淘汰。與按時間計算的 `auto_pause_after` 互補 |
 | `progress_min_elapsed` | number | `30` | 進度行／取消按鈕開始顯示經過時間之前的秒數 |
