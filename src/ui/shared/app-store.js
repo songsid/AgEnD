@@ -90,7 +90,9 @@ export function applyStatus(d) {
     // #2015: while it lasts, the largest processes in the fleet and whose they are (at most 3; anything else dropped).
     hostMemoryTop: kept(s.hostMemoryTop, hostMemoryTop(d.host_memory_top)),
     // #2910 D2 (#2925 review): the newest Notice on a web-only fleet — a polling page reads the list again when it moves.
-    noticesNewest: Number.isSafeInteger(d.notices_newest) ? d.notices_newest : null };
+    noticesNewest: Number.isSafeInteger(d.notices_newest) ? d.notices_newest : null,
+    // M-5355: its change number, which moves for one reworded or taken back too.
+    noticesRev: Number.isSafeInteger(d.notices_rev) ? d.notices_rev : null };
   // S-356 (S-344 F3): a frame that changes nothing notifies nobody (only here: other callers may set an object they changed in place).
   if (Object.keys(patch).every(k => Object.prototype.hasOwnProperty.call(s, k) && Object.is(s[k], patch[k]))) return;
   appStore.set(patch);
@@ -103,30 +105,53 @@ export function applyStatus(d) {
  * read mark only moves forward. Unread is counted here from the two.
  */
 export const NOTICES_KEPT = 500;
-function noticesState(enabled, byId, seen) {
+const revOf = (v) => (v && Number.isSafeInteger(v.rev) ? v.rev : null);
+/**
+ * M-5355: the Fleet numbers every change to its Notices (one added, reworded or taken back). `listRev`: the change the last
+ * list read was taken at. `live`: id → the change a live event brought for it since; a list read before that change neither
+ * undoes a rewording nor brings a removed one back. `rev`: up to which change the page is complete — a gap (an event
+ * missed) leaves it behind, and so does a page that hears no events: the status frame's number then asks for a read.
+ */
+function noticesState(enabled, byId, seen, { listRev = null, rev = null, live = {} } = {}) {
   const all = [...byId.values()].sort((a, b) => b.id - a.id);
   const items = all.filter((notice, index) => index < NOTICES_KEPT || (notice.hubSharing?.undoUntil || 0) > Date.now());
-  return { enabled, items, seen, unread: items.filter((n) => n.id > seen).length };
+  return { enabled, items, seen, unread: items.filter((n) => n.id > seen).length, listRev, rev, live };
 }
 const validNotice = (n) => !!n && Number.isSafeInteger(n.id) && n.id > 0 && typeof n.text === "string";
+const itemsById = (cur) => new Map((cur && Array.isArray(cur.items) ? cur.items : []).map((x) => [x.id, x]));
 export function mergeNoticeList(cur, d) {
+  const had = itemsById(cur), seen = Math.max(cur ? cur.seen | 0 : 0, d ? d.seen | 0 : 0), listRev = revOf(d);
+  // Older than the list the page already has: nothing in it is news.
+  if (listRev !== null && cur && Number.isSafeInteger(cur.listRev) && listRev < cur.listRev) return noticesState(cur.enabled, had, seen, cur);
+  const live = Object.fromEntries(Object.entries((cur && cur.live) || {}).filter(([, r]) => listRev !== null && r > listRev));
   const byId = new Map();
-  for (const n of Array.isArray(d && d.items) ? d.items : []) if (validNotice(n)) byId.set(n.id, n);
+  for (const n of Array.isArray(d && d.items) ? d.items : []) if (validNotice(n) && !(n.id in live)) byId.set(n.id, n);
   const listNewest = Math.max(0, ...byId.keys());
-  for (const n of cur && Array.isArray(cur.items) ? cur.items : []) if (n.id > listNewest && !byId.has(n.id)) byId.set(n.id, n);
-  return noticesState(!!(d && d.enabled === true), byId, Math.max(cur ? cur.seen | 0 : 0, d ? d.seen | 0 : 0));
+  // Kept from the page: what a live event changed after the list was read (with no change numbers: what is newer than it).
+  for (const [id, n] of had) if (!byId.has(id) && (listRev === null ? id > listNewest : id in live)) byId.set(id, n);
+  let rev = listRev;
+  if (rev !== null) for (const r of Object.values(live).sort((a, b) => a - b)) if (r === rev + 1) rev = r;
+  return noticesState(!!(d && d.enabled === true), byId, seen, { listRev, rev, live });
 }
-export function addNotice(cur, n) {
-  if (!cur || !cur.enabled || !validNotice(n)) return cur;
-  const previous = cur.items.find(x => x.id === n.id);
-  if (previous && (!n.hubSharing || !previous.hubSharing || n.hubSharing.key !== previous.hubSharing.key
-    || n.hubSharing.version <= previous.hubSharing.version)) return cur;
-  return noticesState(true, new Map([...cur.items, n].map((x) => [x.id, x])), cur.seen | 0);
+/** `event` (M-5355) is the whole SSE `notice`, with its change number: it may take a kept notice back (`removed`: its id) or reword one (`changed`). */
+export function addNotice(cur, n, event = null) {
+  if (!cur || !cur.enabled) return cur;
+  const removed = event && Number.isSafeInteger(event.removed) ? event.removed : null, changed = !!(event && event.changed === true);
+  if (removed === null && !validNotice(n)) return cur;
+  const id = removed ?? n.id, r = revOf(event), live = cur.live || {}, byId = itemsById(cur), previous = byId.get(id);
+  if (r !== null && r <= Math.max(cur.listRev ?? 0, live[id] ?? 0)) return cur;     // the page has this change, or a later one
+  if (removed !== null) byId.delete(id);
+  else if (changed ? !!previous : !previous || (n.hubSharing && previous.hubSharing && n.hubSharing.key === previous.hubSharing.key
+    && n.hubSharing.version > previous.hubSharing.version)) byId.set(id, n);
+  else if (r === null) return cur;
+  return noticesState(true, byId, cur.seen | 0, { listRev: cur.listRev ?? null, rev: r !== null && r === cur.rev + 1 ? r : cur.rev ?? null,
+    live: r === null ? live : Object.fromEntries([...Object.entries(live).filter(([k]) => k !== String(id)), [id, r]].sort((a, b) => a[1] - b[1]).slice(-NOTICES_KEPT)) });
 }
-/** The newest Notice the status frame names that the page does not have yet (a polling page hears no `notice`). 0: none. */
+/** What the status frame names that the page does not have yet: its newest Notice, or (M-5355) its latest change. 0: nothing. */
 export function noticesCatchUp(s) {
   const have = s && s.notices && s.notices.items.length ? s.notices.items[0].id : 0;
-  return s && Number.isSafeInteger(s.noticesNewest) && s.noticesNewest > have ? s.noticesNewest : 0;
+  if (s && Number.isSafeInteger(s.noticesNewest) && s.noticesNewest > have) return s.noticesNewest;
+  return s && Number.isSafeInteger(s.noticesRev) && s.noticesRev > ((s.notices && s.notices.rev) || 0) ? s.noticesRev : 0;
 }
 /** After a read that left the page still behind: try again this soon (a failed read waits longer). */
 export const NOTICES_RETRY_MS = { stale: 1000, failed: 5000 };
@@ -165,7 +190,7 @@ export function createNoticesSync({ store, fetchList, setTimer = (fn, ms) => set
 }
 export function applyNoticesSeen(cur, seen) {
   if (!cur || !Number.isSafeInteger(seen) || seen <= (cur.seen | 0)) return cur;
-  return noticesState(cur.enabled, new Map(cur.items.map((x) => [x.id, x])), seen);
+  return noticesState(cur.enabled, new Map(cur.items.map((x) => [x.id, x])), seen, cur);
 }
 
 /** #2015: the status frame's host_memory_top, as the dashboard keeps it: well-formed entries only, at most 3. */

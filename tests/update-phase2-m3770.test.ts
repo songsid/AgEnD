@@ -119,12 +119,12 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
 
   it("the words: refused, each way back, committed with a refreshed or a failed definition (a warning naming the command, never a failure)", () => {
     const at = { id: "x" } as never;
-    expect(phase2Words({ ran: false, reason: "the install can't be proven: x" }, "2.5.1")).toEqual({ lines: ["  ✗ Not updated: the install can't be proven: x. Nothing was changed."], exitCode: 1, notice: null });
+    expect(phase2Words({ ran: false, reason: "the install can't be proven: x" }, "2.5.1")).toEqual({ lines: ["  ✗ Not updated: the install can't be proven: x. Nothing was changed."], record: "✗ Not updated: the install can't be proven: x. Nothing was changed.", exitCode: 1, notice: null });
     expect(phase2Words({ ran: true, result: { ok: false, outcome: "rolled-back", reason: "the trial failed", attempt: at } }, "2.5.1").lines)
       .toEqual(["  ✗ Not updated to v2.5.1: the trial failed — the previous version runs again."]);
     expect(phase2Words({ ran: true, result: { ok: false, outcome: "retry", reason: "r", attempt: at } }, "2.5.1").lines[0]).toContain("it resumes on the next fleet start");
     expect(phase2Words({ ran: true, result: { ok: true, attempt: at }, refresh: { kind: "refreshed", reloaded: true, note: "the service definition was refreshed; it applies at the next restart" } }, "2.5.1"))
-      .toEqual({ lines: ["  ✓ Updated to v2.5.1.", "  the service definition was refreshed; it applies at the next restart"], exitCode: 0, notice: null });
+      .toEqual({ lines: ["  ✓ Updated to v2.5.1.", "  the service definition was refreshed; it applies at the next restart"], record: null, exitCode: 0, notice: null });
     const failed = phase2Words({ ran: true, result: { ok: true, attempt: at }, refresh: { kind: "failed", warning: "the service definition couldn't be refreshed (exit 1)", command: "/p/bin/agend install --no-activate" } }, "2.5.1");
     expect(failed.exitCode).toBe(0);
     expect(failed.notice).toBe("the service definition couldn't be refreshed (exit 1). Run `/p/bin/agend install --no-activate` to refresh it.");
@@ -169,7 +169,7 @@ describe("M-3770 2.5 wiring part 5 (Fable (c)): the service driven is the one ru
     const { readFileSync } = await import("node:fs");
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const block = cli.slice(cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), cli.indexOf("── #2264: the target release installs itself ──"));
-    expect(block).toMatch(/if \(!r\.ran\) \{\s*console\.log\(`  ℹ The update transaction can't run here \(\$\{r\.reason\}\); today's updater updates it\.`\);\s*\} else \{/);
+    expect(block).toMatch(/if \(!r\.ran && !r\.refused\) \{\s*console\.log\(`  ℹ \$\{t\("update\.terminal\.cantRunHere", r\.reason\)\}`\);\s*\} else \{/);
     expect(block).toMatch(/systemUnit: service\.system, root: \(process\.getuid\?\.\(\) \?\? 0\) === 0,/);
   });
 });

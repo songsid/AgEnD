@@ -11,7 +11,6 @@ import { homedir } from "node:os";
 import { cleanupGrokMcp, grokMcpLaunchEnv, writeGrokMcp } from "./grok-mcp.js";
 import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
-import { trustCoversHome } from "./trust-scope.js";
 import { grokPermission, grokPermissionActive, grokPermissionCard, grokPermissionIdentity, grokTrust } from "./grok-permission.js";
 import { selectionCard } from "../selection-card.js";
 import { displayWidth } from "../ls-rows.js";
@@ -535,7 +534,6 @@ function frameAt(
 
 /** The prefilter only; grokPermission / grokPermissionActive decide. */
 const GROK_APPROVAL = /\((?:●|○)\)/;
-const trustsOneFolder = (pane: string): boolean => { const trust = grokTrust(pane); return !!trust && !trustCoversHome(trust.directory); };
 
 /**
  * Grok Build (xAI) — https://docs.x.ai/build/cli
@@ -630,6 +628,8 @@ export class GrokBackend implements CliBackend {
 
   private launchResumes = false;
   resumesPreservedQuotaHistory(): boolean { return this.launchResumes; }
+  /** The saved id is the newest session of the folder (getSessionId), whoever made it. */
+  launchedConversation(): "folder" | "fresh" { return this.launchResumes ? "folder" : "fresh"; }
 
   /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
   private skipsPermissions = false;
@@ -882,10 +882,10 @@ export class GrokBackend implements CliBackend {
       // Workspace trust confirmation ("Do you trust the contents of this directory?")
       // appears BEFORE the login screen — auto-approve with the 'y' hotkey.
       // M-5231: only the whole known screen for one folder; the home folder, or any other layout, is a person's.
-      { pattern: /Do you trust the contents/i, isActive: trustsOneFolder,
+      { pattern: /Do you trust the contents/i, isActive: pane => grokTrust(pane) !== null,
         keys: ["y"], description: "Grok workspace trust — auto-approve" },
-      { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && !trustsOneFolder(pane), keys: [], holdOnly: true,
-        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (the home folder, or an unknown screen) — waiting for a person" },
+      { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && grokTrust(pane) === null, keys: [], holdOnly: true,
+        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (an unknown screen) — waiting for a person" },
       // Device-flow login is BLOCKING and cannot be auto-dismissed — the user must
       // approve externally. Empty keys => the daemon sends nothing but treats the
       // screen as "not ready yet" and keeps polling, so the login screen is never

@@ -135,44 +135,45 @@ async function read(lease, path) {
 }
 
 let loads = 0;
-/** Everything the panel shows, in the order the old page read it. Returns null if the lease ended meanwhile. */
+/**
+ * Everything the panel shows. Returns null if the lease ended meanwhile. M-5374: in two rounds, never one request after another: on a
+ * busy host each answer can take seconds, and eight in a row added up. The second round is what only the schema can say to ask for.
+ * A config that can't be read is said at once, whatever the other answers do. A read that fails on the way rejects (the caller says so).
+ */
 export async function loadAll(lease) {
   const out = { schema: DEFAULT_SCHEMA };
-  const schema = await read(lease, "/api/settings/schema");
-  if (!lease.current()) return null;
-  if (schema.ok && schema.body) out.schema = schema.body;
-  // Forms edit the user-authored config, not defaults-expanded runtime values.
-  const fleet = await read(lease, "/api/settings/fleet/raw");
+  // fleet/raw: forms edit the user-authored config, not defaults-expanded runtime values.
+  const config = read(lease, "/api/settings/fleet/raw");
+  const others = Promise.all([read(lease, "/api/settings/schema"), read(lease, "/api/settings/classic"), read(lease, "/api/settings/connections"), loadLive(lease)]);
+  others.catch(() => {});                                    // heard below; without the config nobody waits for them
+  const fleet = await config;
   if (!lease.current()) return null;
   if (!fleet.ok) return { error: true };
+  const [schema, classic, connections, live] = await others;
+  if (!lease.current()) return null;
+  if (schema.ok && schema.body) out.schema = schema.body;
   out.fleet = fleet.body || {};
-  if(out.schema?.host_alert_defaults){const alerts=await read(lease,'/api/settings/fleet/host-alerts');if(!lease.current())return null;out.hostAlerts=alerts.ok?alerts.body:null;}
-  const classic = await read(lease, "/api/settings/classic");
-  if (!lease.current()) return null;
   out.classic = classic.body || {};
-  const connections = await read(lease, "/api/settings/connections");
-  if (!lease.current()) return null;
   out.connections = connections.ok && Array.isArray(connections.body) ? connections.body : [];
-  // Only where the fleet offers them (the schema says so): otherwise the route is a 404 and there is nothing to show.
-  const secrets = out.schema && out.schema.provider_secrets === false ? { ok: false } : await read(lease, "/api/settings/provider-secrets");
-  if (!lease.current()) return null;
+  const [alerts, secrets] = await Promise.all([
+    out.schema?.host_alert_defaults ? read(lease, "/api/settings/fleet/host-alerts") : null,
+    // Only where the fleet offers them (the schema says so): otherwise the route is a 404 and there is nothing to show.
+    out.schema && out.schema.provider_secrets === false ? { ok: false } : read(lease, "/api/settings/provider-secrets")]);
+  if (!lease.current() || !live) return null;
+  if (alerts) out.hostAlerts = alerts.ok ? alerts.body : null;
   out.providerOk = secrets.ok;
   out.providerSecrets = secrets.ok && Array.isArray(secrets.body) ? secrets.body : [];
-  const live = await loadLive(lease);
-  if (!live) return null;
   return { ...out, ...live, loadedAt: ++loads };
 }
 async function loadLive(lease) {
-  const f = await read(lease, "/api/fleet");
+  // /api/fleet carries live state for ClassicBot rooms; the profiles are the fallback for one not listed there yet.
+  const [f, pr] = await Promise.all([read(lease, "/api/fleet"), read(lease, "/api/profiles")]);
   if (!lease.current()) return null;
   const live = {}, classicLive = {};
   if (f.ok && f.body && Array.isArray(f.body.instances)) for (const i of f.body.instances) {
     live[i.name] = { display_name: i.display_name || i.classicName, status: i.status, state: i.state, backend: i.backend, model: i.model, model_display: modelText(i, i.model_display), effort: i.effort, effort_supported: i.effort_supported, effort_observed: i.effort_observed, runtime:i.runtime, capabilities:i.capabilities, machine_id:i.machine_id, machine_name:i.machine_name, machine_status:i.machine_status, connectors_only:i.connectors_only || null };
     if (i.classic) classicLive[i.name] = { status: i.status, state: i.state };
   }
-  // /api/fleet carries live state for ClassicBot rooms; the profiles are the fallback for one not listed there yet.
-  const pr = await read(lease, "/api/profiles");
-  if (!lease.current()) return null;
   const classicStatus = {};
   if (pr.ok && Array.isArray(pr.body)) for (const r of pr.body) classicStatus[r.instance_name] = r.status;
   return { live, classicLive, classicStatus, fleetUp: f.ok, version: (f.ok && f.body && f.body.version) || "", build: f.ok && f.body ? f.body.build : null };
@@ -222,13 +223,21 @@ export function SettingsPanel({ route, navKey }) {
   };
   const { settingsOp: op, pendingChanges } = useStore(appStore);
   const gen = useRef(0);
+  const shown = useRef(false);                        // the settings are on screen (not the wait, not the error)
 
   useEffect(() => { setTitle(`${tn("title")} · ${tn(`sec_${section}`)}`); }, [section, navKey]);
 
   const reload = async () => {
     const mine = ++gen.current;
-    const next = await loadAll(mount);
+    let next;
+    try { next = await loadAll(mount); } catch (err) {
+      // A connection that dropped: nothing shown yet, so the error with Retry, never a wait without end. Later the page stays, and whoever asked hears it.
+      if (mine !== gen.current || !mount.current()) return;
+      if (shown.current) throw err;
+      next = { error: true };
+    }
     if (!next || mine !== gen.current || !mount.current()) return;
+    shown.current = !next.error;
     setData(next);
   };
   const reloadLive = async () => {
@@ -478,7 +487,7 @@ export function SettingsPanel({ route, navKey }) {
   const sectionBody = section === "preferences" ? html`<${DeviceSection} key=${you.key} />`
     : section === "look" ? html`<${AppearanceSection} ...${you} part="look" />`
     : section === "runtimes" ? html`<${RuntimesPanel} navKey=${navKey} />`
-    : !data ? html`<${Skeleton} lines=${6} />`
+    : !data ? html`<${Skeleton} lines=${6} say=${true} />`
     : data.error ? html`<${ErrorState} message=${tn("configLoadFailed")} onRetry=${reload} />`
     : section === "agents" ? html`<${YamlLock} staged=${staged}><${Agents} ctx=${ctx} search=${search} clearSearch=${() => setSearch("")} openDialog=${toDialog} /></${YamlLock}>${SETTINGS_SECTIONS.includes("accounts") ? html`<p class="note s-agents-accounts-link">${layoutText("agentsAccountsNote")} <a href=${settingsPath("accounts")}>${layoutText("agentsAccountsLink")}<span aria-hidden="true">→</span></a></p>` : accountsCard()}`
     : section === "accounts" ? accountsCard()

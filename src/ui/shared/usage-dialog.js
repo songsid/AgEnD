@@ -140,18 +140,19 @@ function keepWait(previous, next) {
 }
 
 // Keep this outside the clickable compact row. Details must work without hover.
-function ReadDetails({ row, wait, reveal, notice }) {
+// `asked`: a press asked about this account, so its receipt is there; `reveal`: and it opens by itself (that account's own refresh).
+function ReadDetails({ row, wait, asked = false, reveal, notice }) {
   const r = row.read;
   if (!r || (renewable(row) && r.result === "empty" && !row.metrics?.length && !wait)) return null;
   // #5714: a failure the server keeps quiet changes nothing until asked: a press reveals its receipt, never a passive
   // read (nor a passive 429's countdown).
-  if (quiet(row) && !reveal) return null;
-  // A passive read never opens a healthy row. Manual results share the
-  // account notice's six-second lifetime, including a refresh of all rows.
+  if (quiet(row) && !asked) return null;
+  // A passive read never opens a healthy row, nor does Refresh (#5830: it says its result once, beside the button). One account's
+  // own refresh opens that account's, for its notice's six seconds.
   const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
     (!row.metrics?.length && !row.unlimited) || r.reason === "expired" ||
     ["failed", "empty", "saved"].includes(r.result);
-  if (!problem && !reveal) return null;
+  if (!problem && !asked) return null;
   const source = r.source === "none" ? "" : t("usagePanel." + r.source);
   const result = notice === "usagePanel.newRecord" ? "read" : notice === "usagePanel.unchanged" ? "unchanged"
     : r.result === "waiting" ? (wait ? r.reason : "noReading")
@@ -206,6 +207,23 @@ function readNotice(answer, row, previous) {
   const value = readingTime(row.read?.recordedAt ?? row.observedAt ?? row.cachedAt);
   if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
   return answer.result || row.needsUsageSignin ? { message: "usagePanel.noReading" } : refreshFailure(row);
+}
+
+/** #5830: one account's part of what Refresh says for all. A reading an agent reported says only its time: here, whether it is a newer one. */
+function refreshPart(notice, row, previous) {
+  if (notice.message !== "usagePanel.reading") return notice.message;
+  const before = Date.parse(previous?.read?.recordedAt ?? previous?.observedAt), recorded = Date.parse(row.read?.recordedAt ?? row.observedAt);
+  return recorded > (Number.isFinite(before) ? before : -Infinity) ? "usagePanel.newRecord" : "usagePanel.unchanged";
+}
+
+/** #5830: what Refresh says once for all accounts. `messages`: the accounts' own notices; `wait`: seconds until the last one can be read again. */
+function refreshSummary(messages, wait) {
+  const has = (...keys) => keys.some((k) => messages.includes("usagePanel." + k));
+  const parts = [has("updated", "newRecord") ? t("usagePanel.updated") : has("same", "unchanged") ? t("usagePanel.same") : "",
+    has("inProgress") ? t("usagePanel.inProgress") : "",
+    wait > 0 ? t(wait === 1 ? "usagePanel.waitOne" : "usagePanel.wait", wait) : ""].filter(Boolean);
+  // Nothing new is worth saying only when it is all there is to say. Chinese sentences take no space between them.
+  return parts.length ? parts.join(" ").replaceAll("。 ", "。") : has("noReading") ? t("usagePanel.noReading") : "";
 }
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -640,6 +658,22 @@ export function UsageBody({ owner, focus = "" }) {
   }, [lease, retryUntil]);
   const active = useMemo(() => new Set(), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
+  const [summary, setSummary] = useState(null);   // #5830: Refresh's one line for all accounts, for as long as an account's notice
+  const summarize = (messages, until) => {
+    const at = Date.now(), text = refreshSummary(messages, Math.max(0, Math.ceil((until - at) / 1000)));
+    const said = text ? { messages, until, text } : null;   // `text`: as first said, for the status region (a countdown there would be read out every second)
+    setNow(at); setSummary(said);
+    if (said) lease.timeout(() => setSummary((was) => (was === said ? null : was)), 6_000);
+  };
+  const summaryText = summary ? refreshSummary(summary.messages, Math.max(0, Math.ceil((summary.until - now) / 1000))) : "";
+  // The footer ends the scrolling list: a sentence that wraps there must not push the button just pressed out of view. Someone who
+  // scrolled away meanwhile stays where they are.
+  const foot = useRef(null);
+  useLayoutEffect(() => {
+    const el = foot.current, list = summary && el?.closest?.(".u-rail-body, .dlg-body");
+    if (!list || typeof el.scrollIntoView !== "function" || typeof el.getBoundingClientRect !== "function") return;
+    if (el.getBoundingClientRect().top < list.getBoundingClientRect().bottom) el.scrollIntoView({ block: "nearest" });
+  }, [summary]);
   const updateRow = (id, notice) => {
     setFeedback(old => new Map(old).set(id, notice));
     lease.timeout(() => setFeedback(old => {
@@ -676,27 +710,35 @@ export function UsageBody({ owner, focus = "" }) {
           return row && (!notice.reading || (!force && notice.reading === readingKey(row))) && !notice.failed &&
             (notice.renewal !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
-        if (force) for (const row of d.providers) {
-          if (["waiting", "busy"].includes(row.read?.result)) {
-            // The receipt itself carries the countdown or busy state.
-            updateRow(row.id, { message: null, reading: readingKey(row) });
-          } else if (["record", "unchanged", "read"].includes(row.read?.result)) {
-            updateRow(row.id, refreshNotice({ updated: row.read.result === "read" }, row,
-              data?.providers.find(p => p.id === row.id)));
-          } else if (row.read?.result === "saved" && quiet(row) && row.metrics?.length) {
-            // #5714: Refresh all read this account and failed; its numbers stay unmarked, so say it briefly.
-            updateRow(row.id, { ...refreshFailure(row), reading: readingKey(row) });
+        if (force) {
+          // #5830: every account stays as it was; what they have in common is said once. Only one that differs gets its own note.
+          const messages = [];
+          let until = 0;                                      // when the last waiting account can be read again
+          for (const row of d.providers) {
+            const result = row.read?.result;
+            if (result === "waiting") {
+              if (remaining(row, Date.now())) until = Math.max(until, Date.parse(row.read.retryAt)); else messages.push("usagePanel.noReading");
+            } else if (result === "busy") messages.push("usagePanel.inProgress");
+            else if (["record", "unchanged", "read"].includes(result)) {
+              const previous = data?.providers.find(p => p.id === row.id), notice = refreshNotice({ updated: result === "read" }, row, previous);
+              if (notice.failed) updateRow(row.id, { ...notice, all: true }); else messages.push(refreshPart(notice, row, previous));
+            } else if (result === "saved" && quiet(row) && row.metrics?.length) {
+              // #5714: Refresh all read this account and failed; its numbers stay unmarked, so say it briefly.
+              updateRow(row.id, { ...refreshFailure(row), reading: readingKey(row), all: true });
+            }
           }
+          summarize(messages, until);
         }
       }
     } catch {
       if (!reads.live(token)) return;
       setData((had) => (had && Array.isArray(had.providers) ? had : null));   // the last numbers stay; none: the error
       setFailed(true);
+      if (force) setSummary(null);
     }
     finally { reads.end(token); }
   };
-  useEffect(() => { setBusy(new Set()); setFeedback(new Map()); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
+  useEffect(() => { setBusy(new Set()); setFeedback(new Map()); setSummary(null); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
   // #1585: the server answered with the last snapshot while it fetches a fresh one — read again shortly (the same
   // cache: no vendor call of its own) so the fresh numbers replace it without waiting for the minute's tick.
   useEffect(() => {
@@ -758,7 +800,7 @@ export function UsageBody({ owner, focus = "" }) {
       aria-busy=${busy.has(p.id)} disabled=${busy.has(p.id) || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p, renew); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
-  const result = p => html`<${ReadDetails} row=${p} wait=${remaining(p, now)} reveal=${feedback.has(p.id)} notice=${feedback.get(p.id)?.message} />
+  const result = p => html`<${ReadDetails} row=${p} wait=${remaining(p, now)} asked=${feedback.has(p.id)} reveal=${feedback.has(p.id) && !feedback.get(p.id).all} notice=${feedback.get(p.id)?.message} />
     ${outcome(p)}`;
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
@@ -818,7 +860,7 @@ export function UsageBody({ owner, focus = "" }) {
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
           line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
-      <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
+      <div class="u-foot" ref=${foot}><span class="note" title=${dateTimeText(data.fetchedAt)}><span class="sr-only u-refresh-said" role="status">${summary ? summary.text : ""}</span>${summaryText ? html`<span class="u-refresh-all" aria-hidden="true">${summaryText}</span>` : failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
         ${guestPage() ? null : html`<button type="button" class="btn btn-sm" disabled=${busy.size > 0} onClick=${() => load(true)}>${tn("usageRefresh")}</button>`}</div>`;
   }

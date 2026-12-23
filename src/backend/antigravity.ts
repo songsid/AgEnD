@@ -786,6 +786,9 @@ export class AntigravityBackend implements CliBackend {
     return { env: Object.entries(launch.env).map(([name, value]) => `${name}=${shellQuote(value)} `).join(""), args: launch.args.map(arg => ` ${shellQuote(arg)}`).join("") };
   }
 
+  private launchConversation: "own" | "folder" | "fresh" = "fresh";
+  launchedConversation(): "own" | "folder" | "fresh" { return this.launchConversation; }
+
   buildCommand(config: CliBackendConfig): string {
     // agy 1.1.17+ has no per-workspace MCP config and no --mcp-config flag. Its
     // global MCP child does inherit the CLI process environment, so MCP-mode
@@ -807,14 +810,17 @@ export class AntigravityBackend implements CliBackend {
     const profile = this.profileLaunch(config, ctx, launchId);
     let cmd = `${profile?.env ?? ""}${prefix}${this.binaryPath}${profile?.args ?? ""}`;
     if (config.skipPermissions !== false) cmd += " --dangerously-skip-permissions";
+    this.launchConversation = "fresh";
     if (!config.skipResume) {
       if (ctx.perAgent) {
         const pinned = config.resumeSessionId?.trim() || readRecordedAgyConversationId(this.instanceDir);
         if (pinned && agyConversationDbExists(ctx.agyHome, pinned)) {
           cmd += ` --conversation ${shellQuote(pinned)}`;
+          this.launchConversation = "own";
         }
       } else {
         cmd += " --continue";
+        this.launchConversation = "folder";
       }
     }
     if (config.model) warnIfModelMismatch("antigravity", config.model);

@@ -135,7 +135,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -2077,10 +2077,18 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn();
       const me = personKeyString(await guard(() => ctx.requirePerson())), now = core.now();
-      const mine = deps.store.read().pairings.filter((p) => p.state === "pending" && p.expiresAt > now && personKeyString(p.owner) === me)
+      const own = deps.store.read().pairings.filter((p) => p.expiresAt > now && personKeyString(p.owner) === me);
+      const mine = own.filter((p) => p.state === "pending")
         .map((p) => ({ id: p.id, fingerprint: p.fingerprint, expiresAt: p.expiresAt, ownerConfirmed: p.ownerConfirmed, adminApproved: p.adminApproved,
           kind: p.automatic ? "quick" : "manual", ...(p.automatic ? { label: p.automatic.label } : {}) }));
-      return send(res, 200, { pairings: mine });
+      // M-5221: codes nobody has used yet, in a list of their own: a page from before this one reads a fingerprint on every
+      // row of `pairings`, and these have none. Never the code (only its hash is kept).
+      const unused = own.filter((p) => p.state === "offered").map((p) => ({ id: p.id, expiresAt: p.expiresAt, ...(p.automatic ? { label: p.automatic.label } : {}) }));
+      return send(res, 200, { pairings: mine, unused });
+    }
+    if ((r = m(/^\/hub\/v1\/pairings\/([^/]+)\/cancel$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf(); await guard(() => deps.pairing.cancelOwned(ctx, uuid(r![1]))); return send(res, 200, { ok: true });
     }
     if ((r = m(/^\/hub\/v1\/pairings\/([^/]+)\/confirm$/))) {
       if (method !== "POST") throw new HttpError(405, "method");

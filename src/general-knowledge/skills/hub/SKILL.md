@@ -423,7 +423,7 @@ One attempt lasts at most 10 minutes. The page says what happened; do what it na
 | The Hub did not accept this join code… | It ended, was mistyped, or your account may not connect. Ask for a current code, then start again. |
 | This join code is no longer valid or has been used up. / You are outside the scope of this join code. | Ask the Hub administrator for a new code, or one for your group. |
 | You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first: **My agents → Shared agents**, the menu on its row, **Revoke this fleet**. |
-| Another connection is still in progress for you, such as a pairing code from your administrator. | Finish it, or wait for it to end by itself within 10 minutes, then try again. |
+| Another connection is still in progress for you, such as a pairing code from your administrator. | Finish it, or wait for it to end by itself within 10 minutes, then try again. To end a pairing code yourself, open **My agents** on the Hub and choose **Stop** beside it. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Confirm with the Hub administrator before choosing **Replace saved Hub identity**. |
 
 ## Sharing agents
@@ -621,6 +621,13 @@ one-to-one chat. The separate **Who may ask** list still controls private chats.
   requirement.
 - Offline, stopped or paused targets wait; unanswered room questions expire after 24 hours. A question whose input
   outcome is uncertain is held rather than automatically entered a second time.
+- In a group room, the line above the message box says who is working, or that the agent is paused, stopped or offline.
+  A question the agent already got shows as not answered when it can no longer answer it: it started a new conversation,
+  or has not been running for 10 minutes. The Fleet that shares the agent must be updated for this.
+- **Withdraw** (撤回) ends a waiting question; its text stays. The asker, the owner of the agent that asked and room
+  managers may use it: **Withdraw this question** (撤回這個問題) in the menu of the message that asked (right-click, or
+  long-press beside the words), and, once the agent has had it for 30 minutes, **Withdraw** in the line above the message
+  box. A Hub administrator who is not a manager of the room cannot.
 
 ### Agents posting to a room
 

@@ -30,7 +30,7 @@ afterEach(() => {
 const backend = () => { const b = new ClaudeCodeBackend(inst); (b as any).binaryPath = "/usr/bin/claude"; return b; };
 const cfg = (backendOptions?: Record<string, unknown>) => ({ workingDirectory: work, instanceDir: inst, instanceName: "w", mcpServers: {}, skipPermissions: true, ...(backendOptions ? { backendOptions } : {}) }) as any;
 const BIN = (i: string) => `/usr/bin/claude --settings ${i}/claude-settings.json --mcp-config ${i}/mcp-config.json --dangerously-skip-permissions`;
-const TODAY = (i: string, marker: string) => `AGEND_CLAUDE_LAUNCH_ID=${marker} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 ${BIN(i)}`;
+const TODAY = (i: string, marker: string) => `AGEND_CLAUDE_LAUNCH_ID=${marker} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 ${BIN(i)}`;
 
 describe("the launch env", () => {
   it("unset, or a value it does not know: the command is exactly today's", () => {
@@ -43,7 +43,7 @@ describe("the launch env", () => {
     for (const ttl of ["1h", "5m"]) {
       const b = backend();
       expect(b.buildCommand(cfg({ prompt_cache_ttl: ttl }))).toBe(
-        `AGEND_CLAUDE_LAUNCH_ID=${b.modelObservationLaunch().id} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_PROMPT_CACHE_TTL=${ttl} CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=${ttl} ${BIN(inst)}`);
+        `AGEND_CLAUDE_LAUNCH_ID=${b.modelObservationLaunch().id} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 CLAUDE_CODE_PROMPT_CACHE_TTL=${ttl} CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=${ttl} ${BIN(inst)}`);
     }
   });
   it("beside a credential profile: both", () => {

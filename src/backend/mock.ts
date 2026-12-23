@@ -24,6 +24,7 @@ export class MockBackend implements CliBackend {
   constructor(private instanceDir: string) {}
 
   buildCommand(config: CliBackendConfig): string {
+    this.launchResumes = !config.skipResume && existsSync(join(this.instanceDir, "session-id"));
     // Try dist path first, then src-relative path for dev mode
     const distScript = join(__dirname, "..", "e2e", "mock-servers", "mock-claude.mjs");
     const srcScript = join(__dirname, "..", "..", "e2e", "mock-servers", "mock-claude.mjs");
@@ -68,6 +69,9 @@ export class MockBackend implements CliBackend {
       return null;
     }
   }
+
+  private launchResumes = false;
+  launchedConversation(): "own" | "fresh" { return this.launchResumes ? "own" : "fresh"; }
 
   getSessionId(): string | null {
     try {

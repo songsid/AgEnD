@@ -571,7 +571,7 @@ export interface RuntimeDialog {
    */
   literalKeys?: boolean;
   /** #2872: the parked notice adds this advice (Claude's session-resume prompt only). */
-  parkedAdvice?: "claude-resume" | "claude-repo-trust" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin";
+  parkedAdvice?: "claude-resume" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin";
   /**
    * A held dialog that a sibling entry could have answered automatically: why it didn't, as log fields (daemon.log, once
    * per hold). Log only, never shown in a channel; null when there is nothing to add.
@@ -800,6 +800,13 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+  /** M-5325: for a CLI without `readInputRow`: true when AgEnD can see text in the box. False or absent proves nothing. */
+  inputBoxHoldsText?(pane: string): boolean;
+  /**
+   * M-5325: which conversation the last buildCommand continued: this instance's "own" (an id kept for it alone), the
+   * latest one of its "folder" (another agent, or a person, may have made it), or none ("fresh").
+   */
+  launchedConversation?(): import("../working-recovery.js").LaunchConversation;
   /** M-5063: the input-box row whose faint text (a prompt suggestion) the pane leaves out of plain captures. */
   composerFaint?(): import("../ansi-faint.js").ComposerFaint;
 

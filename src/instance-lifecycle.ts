@@ -290,6 +290,8 @@ export interface LifecycleContext {
   onNativePaneRecoverySettled?(name:string):void;
   holdNativePaneRecovery?(name:string,error:unknown):boolean;
   setNativePanePaused?(name: string, paused: boolean): void;
+  /** M-5325: a person paused this agent: what it was on before is not something to continue later. */
+  noteStoppedByPerson?(name: string): void;
   invalidateNativeMcp?(name: string): void;
   readonly agentCredentials?: Pick<import("./agent-credentials.js").AgentCredentials, "issue" | "invalidate">;
   readonly fleetConfig: FleetConfig | null;
@@ -370,6 +372,8 @@ export interface LifecycleContext {
    */
   /** `profile` (#1699 part 2): the button signs that credential profile in, not the backend's default login. */
   offerBackendLogin?(targetInstance: string, backend: string, profile?: string): Promise<void>;
+  /** Whether the dashboard has a sign-in button for this account now: an older CLI, or one whose version is not known, may have none. */
+  signInFromDashboard?(backend: string, profile: string | null): boolean;
   /**
    * The credential profile an instance's CLI signs in with on `backend` (#1699 follow-up), or null for that backend's
    * default login. Absent: every instance is on the default login (as before profiles).
@@ -1089,13 +1093,28 @@ export class InstanceLifecycle {
       this.notifyIncident(notificationTarget, "auth_error", `🔑 ${t("inst.auth_saved_credential_refused")}\n\nAffects ${scope}. ${t("inst.auth_saved_credential_replace")}`);
       return;
     }
-    const remedy = chatLogin
+    // M-5230: name only a sign-in that works. Chat's /login declines Antigravity (its account is connected on the dashboard,
+    // which wakes its agents) and has no flow for Muse or OpenCode.
+    const flow = LOGIN_FLOWS[backend];
+    const chatSignsIn = !!flow && flow.remoteLogin !== "unsupported";
+    const structured = chatSignsIn ? null : hostFacts(backend, "structuredSignIn");
+    let hasButton = false;
+    if (structured) try { hasButton = this.ctx.signInFromDashboard?.(backend, profile ?? null) === true; } catch { /* not known: say what to do without the button too */ }
+    const remedy = structured && hasButton
+      ? `Press Connect or Reconnect on its account in Settings → AI accounts & keys on the dashboard; \`/login\` does not work for ${backend}.`
+      : structured
+      ? `If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update ${hostFacts(backend, "install")?.binary ?? backend}${structured.minVersion ? ` to ${structured.minVersion} or newer` : ""}, or sign in on the host with \`${profileLogin ?? flow?.command ?? backend}\` and wake the affected instance(s). \`/login\` does not work for ${backend}.`
+      : chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
       : profileLogin
       ? `Run \`${profileLogin}\` on the host, then wake the affected instance(s).`
       : backend === "opencode"
         ? "Run `opencode auth login` in a terminal, then wake the affected instance(s)."
+      : backend === "muse"
+        ? "AgEnD has no sign-in for Muse: run `muse login` on the host, then wake the affected instance(s)."
+      : !chatSignsIn
+        ? `AgEnD has no sign-in for ${backend}: sign in to it on the host, then wake the affected instance(s).`
         : `Use \`/login ${backend}\` to re-login remotely.`;
     const shared = profile
       ? "Credentials are shared per profile — one sign-in restores all of them; affected instances pause until then."
@@ -1105,7 +1124,7 @@ export class InstanceLifecycle {
     // Only alongside an alert somebody actually saw: a button on its own, or one
     // trailing a suppressed alert, is a control with no explanation next to it. For a profile only where its login
     // runs from chat, and then the button carries the profile — the plain button signs the default login in.
-    if (dispatched && (!profileLogin || chatLogin)) {
+    if (dispatched && chatSignsIn && (!profileLogin || chatLogin)) {
       void (profile ? this.ctx.offerBackendLogin?.(notificationTarget, backend, profile) : this.ctx.offerBackendLogin?.(notificationTarget, backend))
         ?.catch(err => this.ctx.logger.warn({ err, backend, profile }, "Could not offer the re-login button"));
     }
@@ -1678,7 +1697,7 @@ export class InstanceLifecycle {
         this.ctx.logger.error({ err, name }, "MCP auto-restart failed"));
     }, this.ctx.logger, `daemon.mcp_restart_requested[${name}]`));
 
-    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume" | "claude-repo-trust" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin"; screen?: string }) => {
+    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin"; screen?: string }) => {
       // A CLI dialog the daemon will NOT answer on its own. No assist buttons
       // here on purpose: the General "Confirm" assist sends Enter, and Enter is
       // exactly the destructive default for Claude's resume prompt. The text
@@ -1710,10 +1729,9 @@ export class InstanceLifecycle {
         return;
       }
       const category = data.kind && data.kind !== "dialog" ? interactionCategory(data.kind, data.backend) : null;
-      // #4735: Claude's trust dialog for a whole repository is recognised and held on purpose — its own notice, not "not recognised".
-      const text = category ? t("inst.interaction_parked", label, category) : data.advice === "claude-repo-trust" ? t("inst.dialog_parked_claude_repo_trust", label)
+      const text = category ? t("inst.interaction_parked", label, category) :
         // M-4238: Claude's account dialog — what its choices mean, chosen in the pane.
-        : data.advice === "claude-account-owner" ? t("inst.dialog_parked_claude_account", label)
+        data.advice === "claude-account-owner" ? t("inst.dialog_parked_claude_account", label)
         // M-4272: Codex's hooks review — what to do, in the person's own Codex.
         : data.advice === "codex-hooks-review" ? t("inst.dialog_parked_codex_hooks_review", label)
         // M-4720: an MCP server's sign-in modal — what each choice does, answered in the pane (AgEnD never answers it).
@@ -2601,6 +2619,11 @@ export class InstanceLifecycle {
   }
 
   async pause(name: string, reason: PauseReason = "operator", admission?: CapacityNudgePauseGuard): Promise<void> {
+    await this.pauseOnce(name, reason, admission);
+    if (reason === "operator" && this.isPaused(name)) this.ctx.noteStoppedByPerson?.(name);
+  }
+
+  private async pauseOnce(name: string, reason: PauseReason, admission?: CapacityNudgePauseGuard): Promise<void> {
     this.cancelNativeRecovery(name);
     // Final backstop shared by slash, MCP, Settings, warm-cap, and any future
     // caller. General is the coordinator and must remain resident to route work.

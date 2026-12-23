@@ -119,6 +119,7 @@ instances:
     const f = sending(); f.fm.fleetConfig = loadFleetConfigSource(MIXED);
     expect(f.fm.fleetConfig.channel.id).toBe("discord");           // M-5266: the loader follows `channels`…
     f.fm.fleetConfig.channel = f.fm.fleetConfig.channels[1];       // …and these paths don't depend on it
+    f.fm.hubContactRestricted = () => false;                       // no delivery store here (its timer would never end)
     running(f.fm, "general-telegram", "worker");
     return f;
   }

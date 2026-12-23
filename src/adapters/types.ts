@@ -87,7 +87,7 @@ type RunnerMembers = Pick<Daemon,
   | "bootId" | "isPaused" | "lastPausedAt" | "usageHold" | "notAcceptingReason"
   | "isErrorState" | "isCrashLoop" | "errorStateCause" | "lastErrorType"
   | "getConfigSnapshot" | "applyConfigUpdate" | "getInstanceState" | "getInteractionSnapshot"
-  | "getProcessStatus" | "getWorkingStateObservation" | "getWorkingRecoveryState" | "deliverWorkingRecovery"
+  | "getProcessStatus" | "getWorkingStateObservation" | "getWorkingRecoveryState" | "deliverWorkingRecovery" | "recoveryWorkedAndIdle"
   | "getModelOverride" | "setModelOverride" | "launchSupportsSteer" | "isNewSession" | "logLaunch" | "logTranscriptPath"
   | "stop" | "waitForIdle" | "requestPauseWhenIdle" | "pause" | "wake" | "waitForPauseWakeTransition" | "hasPendingPauseWake"
   | "fenceDeliveryWritesForStop" | "waitForDeliveryWritesToDrain" | "clearPendingDeliveries"

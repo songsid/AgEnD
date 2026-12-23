@@ -583,10 +583,10 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     h["message.added"]({ roomId: "g1", message: msg("a1", 2, { author: { kind: "agent", id: "e-a", name: "budget-check" }, text: "", answerTo: "q", stage: "working" }) });
     h["message.added"]({ roomId: "g1", message: msg("a2", 3, { author: { kind: "assistant", id: "asst", name: "房間助理" }, text: "", answerTo: "q", stage: "working" }) });
     h["message.added"]({ roomId: "g1", message: msg("a3", 4, { author: { kind: "agent", id: "e-b", name: "later-bot" }, text: "", answerTo: "q", stage: "queued" }) });
-    expect(st.workers()).toEqual([{ kind: "agent", name: "budget-check" }, { kind: "assistant", name: "房間助理" }]);
+    expect(st.workers()).toEqual([{ kind: "agent", name: "budget-check", id: "e-a", at: expect.any(Number) }, { kind: "assistant", name: "房間助理", id: "asst", at: expect.any(Number) }]);
     expect(st.working()).toEqual(["budget-check", "房間助理"]);
     h["message.updated"]({ roomId: "g1", message: msg("a1", 2, { author: { kind: "agent", id: "e-a", name: "budget-check" }, text: "done", answerTo: "q", stage: "answered" }) });
-    expect(st.workers()).toEqual([{ kind: "assistant", name: "房間助理" }]);
+    expect(st.workers()).toEqual([{ kind: "assistant", name: "房間助理", id: "asst", at: expect.any(Number) }]);
     st.stop();
   });
   it("M-3596: a 1:1 chat's status line — waiting and why, then working (from its answer row), gone with the answer", async () => {
@@ -675,7 +675,7 @@ describe("a room on the page", () => {
       // workingLine() (S-148); none before it.
       expect(pg.root.querySelector(".hub-room-page .work-bar.working")).toBeNull();
       const asked = fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.find((m: any) => m.mentions?.includes("all"))!;
-      fx.emit("message.added", { roomId: "room-weekly", message: { id: "ans-ph", roomId: "room-weekly", at: asked.at + 1, author: { kind: "agent", id: "exp-01", name: "project-helper" },
+      fx.emit("message.added", { roomId: "room-weekly", message: { id: "ans-ph", roomId: "room-weekly", at: Date.now(), author: { kind: "agent", id: "exp-01", name: "project-helper" },
         text: "", mentions: [], replyTo: asked.id, answerTo: asked.id, stage: "working" } });
       await until(() => pg.root.querySelector(".hub-room-page .work-bar.working"));
       expect(pg.root.querySelector(".hub-room-page .work-bar.working .lbl")?.textContent).toBe(W.workingLine({ members: [{ kind: "agent", name: "project-helper", presence: "working" }] }).text);

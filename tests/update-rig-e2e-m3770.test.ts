@@ -86,6 +86,7 @@ function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean; hel
     waitHandedBack: done => { try { until(done, 15_000); return true; } catch { return false; } },
     proveMs: 3000, log: line => appendFileSync(join(root, "updater.log"), line + "\n"),
     progress: stage => appendFileSync(join(root, "updater.log"), `stage ${stage}\n`),
+    beforeHold: () => appendFileSync(join(root, "updater.log"), `before the hold: ${events().filter(e => e.includes("barrier")).length} barrier events\n`),
   };
   const input = { home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix, service: null, cliEntry: join(pkgDir, "dist", "cli.js"), manual: false };
   const version = () => (JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as { version: string }).version;
@@ -130,6 +131,8 @@ describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a deta
     // The trial started as the transaction proved it: the tuple's Node and entry, with the handoff.
     expect(r.spawned.map(s => [s.label, s.argv])).toEqual([["trial", [r.node, join(r.pkgDir, "dist", "cli.js"), "fleet", "start"]]]);
     expect(r.spawned[0]!.env.AGEND_UPDATE_HANDOFF).toMatch(/^[0-9a-f]{32}$/);
+    // M-5321: "N agents are working" has its moment once, before the running fleet is asked anything.
+    expect(readFileSync(join(r.root, "updater.log"), "utf8").match(/^(before the hold|stage stopping).*$/gm)).toEqual(["before the hold: 0 barrier events", "stage stopping"]);
     expect(r.events()).toEqual(expect.arrayContaining(["old barrier held", "old stopped", "trial prove healthy",
       "trial commit leaveTrial", "trial commit startAgents", "trial commit deliverInbox", "trial commit runDeferred"]));
     expect(r.npmCalls).toEqual(["npm exec --yes --package @songsid/agend@2.5.1 -- agend-install --install-only --target 2.5.1 token=yes"]);

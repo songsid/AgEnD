@@ -6,7 +6,7 @@ import {HostAlertWindow,validateHostAlertRule,type HostAlertRecord,type HostAler
 import {emptyHostAlerts,validateHostAlertDocument,type HostAlertDocument,type HostAlertPending} from './host-monitoring-alert-store.js';
 import {defaultHostAlertSettings,parseHostAlertSettings,hostAlertRuleFor,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import {hostAlertResources} from './host-monitoring-alert-resources.js';
-import type {HostHealthSnapshot} from './host-monitoring.js';
+import {DISK_SAMPLE_MS,type HostHealthSnapshot} from './host-monitoring.js';
 type Answer={ok:boolean;value?:{sequence:number;document:HostAlertDocument};reason?:string};
 interface Options {
  platform?:MonitoringPlatform;
@@ -20,6 +20,7 @@ export interface HostAlertsSnapshot {state:'off'|'starting'|'ready'|'failed';rea
 export class HostMonitoringAlerts {
  private enabled=false;private workerReady=false;private epoch=0;private loaded=false;private failure:string|undefined;
  private settings=defaultHostAlertSettings();private sequence=0;private document=emptyHostAlerts();private windows=new Map<string,HostAlertWindow>();
+ private absent=new Map<string,{inventory:string;sample:number;since:number;last:number}>();
  private busy=false;private edits:Array<{run:()=>Promise<void>;resolve:(ok:boolean)=>void}>=[];private latest:HostHealthSnapshot|null=null;
  private receipt:{flight:Flight;delivered:boolean}|null=null;private flight:Flight|null=null;
  private now:()=>number;private monotonic:()=>number;private platform:MonitoringPlatform;
@@ -27,7 +28,7 @@ export class HostMonitoringAlerts {
  configure(enabled:boolean,settings:HostAlertSettings=this.settings):void {
   const next=parseHostAlertSettings(settings),changed=JSON.stringify(next)!==JSON.stringify(this.settings);this.settings=next;
   if(enabled===this.enabled&&!changed)return;
-  this.enabled=enabled;if(!enabled)this.workerReady=false;this.epoch++;this.loaded=false;this.failure=undefined;this.document=emptyHostAlerts();this.windows.clear();this.latest=null;this.receipt=null;
+  this.enabled=enabled;if(!enabled)this.workerReady=false;this.epoch++;this.loaded=false;this.failure=undefined;this.document=emptyHostAlerts();this.windows.clear();this.absent.clear();this.latest=null;this.receipt=null;
   for(const edit of this.edits.splice(0))edit.resolve(false);this.publish();if(enabled&&this.workerReady)this.ready();
  }
  unavailable(reason='incident_settings_invalid'):void {if(this.enabled)this.fail(reason);}
@@ -88,7 +89,7 @@ export class HostMonitoringAlerts {
  private async observe(snapshot:HostHealthSnapshot,epoch:number):Promise<void>{
   const document=structuredClone(this.document),now=this.now(),mono=this.monotonic(),seen=new Set<string>();let changed=false;
   for(const resource of hostAlertResources(snapshot,now)){
-   seen.add(resource.key);let window=this.windows.get(resource.key);
+   this.absent.delete(resource.key);seen.add(resource.key);let window=this.windows.get(resource.key);
    if(!window){if(this.windows.size>=64)throw Error('incident_capacity');const rule=hostAlertRuleFor(this.settings,resource.key,resource.kind,this.platform);if(rule.kind!==resource.kind)throw Error('invalid_alert_resource');validateHostAlertRule(rule,this.settings.rules[resource.key]?resource.capacity:undefined);window=new HostAlertWindow(resource.key,rule,undefined,Math.max(0,...document.resolved.filter(r=>r.key===resource.key).map(r=>r.revision)));this.windows.set(resource.key,window);}
    const transition=window.observe({sampledAt:resource.sampledAt,monotonicAt:mono,wallAt:now,value:resource.value});
    if(transition){this.transition(document,transition);changed=true;}
@@ -97,7 +98,19 @@ export class HostMonitoringAlerts {
     if(document.pending.length>=64)throw Error('incident_capacity');document.pending.push(this.pending(record,'reminder'));changed=true;
    }
   }
-  for(const [key,window] of this.windows)if(!seen.has(key))window.observe({sampledAt:now,monotonicAt:mono,wallAt:now,value:null});
+  for(const [key,window] of this.windows)if(!seen.has(key)){
+   window.observe({sampledAt:now,monotonicAt:mono,wallAt:now,value:null});
+   if(!/^disk:[a-f0-9]{16}$/.test(key))continue;
+   const record=window.snapshot();
+   if(!record){this.windows.delete(key);continue;}
+   if(!this.vanished(snapshot,window,now,mono))continue;
+   // The old device is no longer monitored. Preserve its last value in history,
+   // but never send a "Recovered" notification without a reading for that ID.
+   document.active=document.active.filter(r=>r.key!==key);
+   document.pending=document.pending.filter(p=>p.key!==key);
+   document.resolved.push({...record,revision:record.revision+1,updatedAt:now,resolvedAt:now});
+   this.windows.delete(key);this.absent.delete(key);changed=true;
+  }
   const cutoff=now-30*24*60*60_000;const retained=document.resolved.filter(r=>(r.resolvedAt??now)>=cutoff).slice(-500);
   const pendingResolved=new Set(document.pending.filter(p=>p.transition==='resolved').map(p=>p.token));
   // Retention must not leave an outbox entry whose record was pruned.
@@ -105,6 +118,30 @@ export class HostMonitoringAlerts {
   if(retained.length!==document.resolved.length||pendingResolved.size!==document.pending.filter(p=>p.transition==='resolved').length)changed=true;
   document.resolved=retained;
   if(changed)await this.save(document,epoch);else this.publish();
+ }
+ // Linux device numbers can change across boots. Demand a stable replacement
+ // inventory throughout the clear interval. Host ticks can repeat a disk sample.
+ private vanished({disks}:HostHealthSnapshot,window:HostAlertWindow,now:number,mono:number):boolean {
+  const {key,rule}=window, sample=disks.sampledAt, volumes=disks.value?.volumes??[];
+  const roles=['root','state'];
+  if(rule.kind==='backing-drive')roles.push('wsl-backing');
+  const fresh=(at:number|null)=>at!==null&&at<=now&&now-at<2*DISK_SAMPLE_MS;
+  const replacements=roles.map(role=>volumes.find(v=>v.roles.includes(role)));
+  if(disks.status!=='ok'||sample===null||!fresh(sample)||volumes.length>62||
+     (rule.kind==='backing-drive'&&disks.value?.backingDrive!=='identified')||
+     replacements.some(v=>!v||!fresh(v.sampledAt)||v.reason||!/^[a-f0-9]{16}$/.test(v.id)||
+       v.usedPercent===null||!Number.isFinite(v.usedPercent)||v.usedPercent<0||v.usedPercent>100||
+       v.availableBytes===null||v.totalBytes===null||v.totalBytes<=0)){
+   this.absent.delete(key);return false;
+  }
+  const inventory=replacements.map(v=>v!.id).join(':');
+  const prior=this.absent.get(key);
+  if(!prior||inventory!==prior.inventory||mono<prior.last||mono-prior.last>2*DISK_SAMPLE_MS){
+   this.absent.set(key,{inventory,sample,since:mono,last:mono});return false;
+  }
+  if(prior.sample===sample)return false;
+  prior.sample=sample;prior.last=mono;
+  return mono-prior.since>=rule.clearMs;
  }
  private transition(document:HostAlertDocument,transition:HostAlertTransition):void {
   const {record,kind}=transition;document.active=document.active.filter(r=>r.key!==record.key);document.pending=document.pending.filter(p=>p.key!==record.key);

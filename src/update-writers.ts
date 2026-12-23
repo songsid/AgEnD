@@ -60,10 +60,13 @@ export interface WritersDeps {
 export interface Identity { pid: number; start: ProcessStartRecord }
 export interface Exempt { updater: Identity; runner: Identity | null; helpers: Identity[] }
 
+/** One writer: `how` it uses the home, and the path that shows it (its cwd, or the file it has open). */
+export interface Writer { pid: number; why: string; how: "env" | "cwd" | "file"; path?: string }
+
 export type WritersProof =
   | { ok: true; uninspectable?: Array<{ pid: number; name: string | null; why: "non-dumpable" | "privileged" }> }
   | { ok: false; incomplete: true; reason: string }
-  | { ok: false; incomplete: false; writers: Array<{ pid: number; why: string }>; reason: string };
+  | { ok: false; incomplete: false; writers: Writer[]; reason: string };
 
 const isUnder = (path: string, root: string) => path === root || path.startsWith(root + sep);
 
@@ -107,7 +110,7 @@ export function proveWritersGone(home: string, exempt: Exempt, d: WritersDeps): 
     return false;
   };
 
-  const writers: Array<{ pid: number; why: string }> = [];
+  const writers: Writer[] = [];
   const uninspectable: Array<{ pid: number; name: string | null; why: "non-dumpable" | "privileged" }> = [];
   type Read = { kind: "skip" } | { kind: "uninspectable"; why: "non-dumpable" | "privileged" } | { kind: "unreadable"; what: string }
     | { kind: "read"; env: string | undefined; cwd: string; files: string[] };
@@ -145,14 +148,14 @@ export function proveWritersGone(home: string, exempt: Exempt, d: WritersDeps): 
     }
     const { env, cwd, files } = r;
     const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
-    if (env !== undefined && real(env) === root) { writers.push({ pid, why: `its AGEND_HOME is this home` }); continue; }
-    if (isUnder(real(cwd), root)) { writers.push({ pid, why: `its working directory is under the home (${cwd})` }); continue; }
+    if (env !== undefined && real(env) === root) { writers.push({ pid, why: `its AGEND_HOME is this home`, how: "env" }); continue; }
+    if (isUnder(real(cwd), root)) { writers.push({ pid, why: `its working directory is under the home (${cwd})`, how: "cwd", path: cwd }); continue; }
     const scoped = files.find(f => {
       if (!isUnder(f, root) || f === root) return false;
       const rel = f.slice(root.length + 1).split(sep).join("/");
       try { return classify(rel).included; } catch { return false; }
     });
-    if (scoped) writers.push({ pid, why: `it has ${scoped} open or mapped` });
+    if (scoped) writers.push({ pid, why: `it has ${scoped} open or mapped`, how: "file", path: scoped });
   }
   return writers.length
     ? { ok: false, incomplete: false, writers, reason: writers.map(w => `pid ${w.pid}: ${w.why}`).join("; ") }

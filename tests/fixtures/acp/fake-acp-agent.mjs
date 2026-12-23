@@ -1,9 +1,11 @@
 // A small ACP agent for tests: speaks the protocol on stdio, driven by keywords in the prompt text.
 // Keywords in the prompt text (written with a leading #: #bgsleep #crash #split #ordering #fsprobe #tool #onlyalways #owntool #spoof #slow #linger #malformed
-// #dupperm #noopts #exitleave #permcrash) pick the behaviour.
+// #dupperm #noopts #exitleave #exithold #permcrash) pick the behaviour.
 // Environment: FAKE_ACP_VERSION (agentInfo.version), FAKE_ACP_STATE (a directory: known sessions + a call log),
 // FAKE_ACP_GROK_CONTEXT=<a grok-1.0.77-context.json>: session/new also answers grok's `models`, and each turn ends its model call with grok's `response_completed` notification (the real one, for the session).
 // FAKE_ACP_IGNORE_TERM=1: SIGTERM is ignored and the end of stdin does not end the process (only SIGKILL does).
+// FAKE_ACP_LAST_WORDS=<n>: session/new writes n long stderr lines, then LAST-STDERR-LINE, then n notifications and its -32000 answer
+// (none with FAKE_ACP_LAST_WORDS_ANSWER=none), and exits at once with code 1.
 // FAKE_ACP_AUTH=1 (session/new answers -32000), FAKE_ACP_CONFIG=1 (session/new and session/load list `configOptions`: a `model` and a
 // `thought_level` select, as grok and agy do (FAKE_ACP_MODELS=a,b lists those models instead of m1,m2: agy offers `gemini-4-hydrogen`, never a slug with a level), and session/set_config_option changes them or answers -32602 for a value not listed).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -96,6 +98,12 @@ async function turn(id, sessionId, text) {
   } else if (text.includes("#exitleave")) {
     // A tool left running in the agent's own process group, and then the agent itself ends (not stopped by the client).
     const tool = spawn("sleep", ["30"], { stdio: "ignore" });
+    log({ toolPid: tool.pid, agentPid: process.pid });
+    await sleep(150);
+    process.exit(0);
+  } else if (text.includes("#exithold")) {
+    // A tool in a session of its own that keeps the agent's stdout and stderr, and then the agent ends: the pipes stay open after it.
+    const tool = spawn("sleep", ["30"], { stdio: ["ignore", "inherit", "inherit"], detached: true });
     log({ toolPid: tool.pid, agentPid: process.pid });
     await sleep(150);
     process.exit(0);
@@ -210,6 +218,14 @@ process.stdin.on("data", d => {
       case "session/new": {
         log({ sessionNew: m.params });
         if (process.env.FAKE_ACP_AUTH) { out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); break; }
+        if (process.env.FAKE_ACP_LAST_WORDS) {   // its last words, then gone at once: what it wrote is still in the pipes when it exits
+          const pad = "x".repeat(400);
+          for (let i = 0; i < Number(process.env.FAKE_ACP_LAST_WORDS); i++) process.stderr.write(`stderr line ${i} ${pad}\n`);
+          process.stderr.write("LAST-STDERR-LINE\n");
+          for (let i = 0; i < Number(process.env.FAKE_ACP_LAST_WORDS); i++) update("pending", { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: pad } });
+          if (process.env.FAKE_ACP_LAST_WORDS_ANSWER !== "none") out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required: sign in again" } });
+          process.exit(1);
+        }
         const sessionId = `fake-${process.pid}-${++counter}`;
         remember(sessionId, []);
         out({ jsonrpc: "2.0", id: m.id, result: withConfig({ sessionId, ...(grokContext ? { models: grokContext.models } : {}) }) });

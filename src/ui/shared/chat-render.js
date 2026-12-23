@@ -607,7 +607,7 @@
   }
 
   /** The defaults of the upload limits the server enforces (web-upload.ts UPLOAD_LIMITS), for a page that was given none. */
-  var FILE_LIMITS = { maxFileBytes: 50 * 1024 * 1024, maxFiles: 5, maxTotalBytes: 100 * 1024 * 1024 };
+  var FILE_LIMITS = { maxFileBytes: 50 * 1024 * 1024, maxFiles: 100, maxTotalBytes: 100 * 1024 * 1024 };
   /**
    * #1937: the limits in force for this page — the server's (web.upload_max_file_mb / _total_mb, and the public link's
    * own cap), on <body data-upload-limits>. Checked here first only to say so early: the server checks every upload.

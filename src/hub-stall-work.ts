@@ -29,7 +29,7 @@ const dynamic = `
   rooms/*/invitations rooms/*/invitations/* rooms/* rooms/*/members rooms/*/members/* rooms/*/read
   rooms/*/office/state rooms/*/pins rooms/*/pins/* rooms/*/messages/* rooms/*/messages/*/reactions
   rooms/*/buttons rooms/*/messages rooms/*/files rooms/*/files/* rooms/*/files/*/inline
-  rooms/*/agents/*/picture/* rooms/*/agents/*/character/* pairings/*/confirm
+  rooms/*/agents/*/picture/* rooms/*/agents/*/character/* pairings/*/confirm pairings/*/cancel
 `.trim().split(/\s+/).map(name => ({ name, pattern: new RegExp("^" + name.replaceAll("*", "[^/]+") + "$") }));
 
 function routeName(path: string, method: string, v2: boolean): string {

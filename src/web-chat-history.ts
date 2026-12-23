@@ -34,6 +34,7 @@ import { WEB_REACTIONS_MAX, webReactionsOf } from "./web-reactions.js";
 import { join } from "node:path";
 import { KEPT_FILE, type ArchivedLine, type WebChatArchive } from "./web-chat-archive.js";
 import { webCompactionOf, type WebCompaction } from "./compaction-divider.js";
+import { UPLOAD_LIMITS } from "./web-upload.js";
 
 /** A file shown with a message: an id the dashboard can fetch, never a path. */
 export interface WebChatAttachment { id: string; kind: "photo" | "document"; name: string; size: number; mime: string; width?: number; height?: number }
@@ -377,10 +378,19 @@ function webChatClick(raw: unknown): WebChatClick | undefined {
   return { label: c.label.slice(0, CLICK_LABEL_MAX), ...(typeof c.of === "string" && /^[0-9a-f]{32}$/.test(c.of) ? { of: c.of } : {}) };
 }
 
+/**
+ * M-5346: what one message takes of its chat's bound (perInstanceChars). Its files count too, by name plus this much for
+ * the rest of their row (id, path, type). Uncounted, some 200 messages of 100 files grew the chat's file past what the
+ * store reads back (WEB_CHAT_FILE_MAX_BYTES), and a restart skipped the whole chat.
+ */
+export const WEB_CHAT_FILE_WEIGHT = 200;
+const weightOf = (m: Pick<WebChatMessage, "text" | "attachments">): number =>
+  (m.attachments ?? []).reduce((sum, a) => sum + WEB_CHAT_FILE_WEIGHT + a.name.length, m.text.length);
+
 export interface WebChatHistoryOptions {
   /** Messages kept per instance. */
   perInstance?: number;
-  /** Bytes of text kept per instance (UTF-16 length × 2 is close enough for a bound). */
+  /** Text kept per instance, in characters; a file counts as its name and WEB_CHAT_FILE_WEIGHT more (weightOf). */
   perInstanceChars?: number;
   /** Most messages one SSE reconnect is sent. */
   replayMax?: number;
@@ -646,7 +656,8 @@ export class WebChatHistory {
       seen.add(key);
       out.push(r);
     }
-    // The newest within the bounds, in their order.
+    // The newest within the bounds, in their order. Text only: what the files take beyond it leaves with the next message,
+    // into the archive. Dropped here, it would be gone (a chat kept before M-5346 may hold more files than the bound).
     let chars = 0, from = out.length;
     while (from > 0 && out.length - from < this.perInstance && chars + out[from - 1]!.message.text.length <= this.perInstanceChars) chars += out[--from]!.message.text.length;
     const kept: WebChatMessage[] = [];
@@ -657,7 +668,7 @@ export class WebChatHistory {
       kept.push(message);
     }
     if (!kept.length) return 0;
-    this.byInstance.set(instance, { messages: kept, chars });
+    this.byInstance.set(instance, { messages: kept, chars: kept.reduce((sum, m) => sum + weightOf(m), 0) });
     for (const m of kept) {
       const first = this.restoredBoots.get(m.boot);
       if (first === undefined || m.ts < first) this.restoredBoots.set(m.boot, m.ts);
@@ -759,7 +770,7 @@ export class WebChatHistory {
       sender: String(msg.sender),
       text: msg.retryOwner ? String(msg.text ?? "").slice(0, WEB_CHAT_RETRY_TEXT_MAX) : String(msg.text ?? "").slice(0, WEB_CHAT_TEXT_MAX),
       ts: String(msg.ts),
-      ...(msg.attachments && msg.attachments.length ? { attachments: msg.attachments.slice(0, 20).map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, mime: a.mime, ...drawnSize(a) })) } : {}),
+      ...(msg.attachments && msg.attachments.length ? { attachments: msg.attachments.slice(0, UPLOAD_LIMITS.maxFiles).map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, mime: a.mime, ...drawnSize(a) })) } : {}),
       ...(typeof msg.messageId === "string" && msg.messageId ? { messageId: msg.messageId.slice(0, 64) } : {}),
     };
     // AGEND-181: a web person's message is anchored by the id the agent was given for it; any row by the `anchor` given.
@@ -821,11 +832,11 @@ export class WebChatHistory {
       while (at > 0 && slot.messages[at - 1]!.boot === this.boot && sortsAfter(slot.messages[at - 1]!, entry)) at--;
       slot.messages.splice(at, 0, entry);
     } else slot.messages.push(entry);
-    slot.chars += entry.text.length;
+    slot.chars += weightOf(entry);
     const evicted: WebChatMessage[] = [];
     while (slot.messages.length > 1 && (slot.messages.length > this.perInstance || slot.chars > this.perInstanceChars)) {
       const old = slot.messages.shift()!;
-      slot.chars -= old.text.length;
+      slot.chars -= weightOf(old);
       evicted.push(old);
     }
     // M-3272: archived, not dropped (before its files go: M-3281, the line keeps them — kept by the archive now).
@@ -994,7 +1005,7 @@ export class WebChatHistory {
     if (!changed) return false;
     if (removed.size) {
       slot.messages = slot.messages.filter(m => !removed.has(m));
-      slot.chars = slot.messages.reduce((chars,m) => chars+m.text.length,0);
+      slot.chars = slot.messages.reduce((chars,m) => chars+weightOf(m),0);
       this.dropFiles(instance,[...removed]);
     }
     this.persist(instance);
@@ -1228,7 +1239,7 @@ export class WebChatHistory {
     const role = line.role, text = line.text, sender = line.sender, ts = line.ts;
     if (!k || typeof role !== "string" || !ROLES.has(role) || typeof text !== "string" || typeof sender !== "string" || typeof ts !== "string") return null;
     const { key: _key, attachments: files, compaction: rawCompaction, before: rawBefore, ...rest } = line;
-    const attachments = Array.isArray(files) ? files.slice(0, 20).flatMap(f => this.archivedFile(f, instance)) : [];
+    const attachments = Array.isArray(files) ? files.slice(0, UPLOAD_LIMITS.maxFiles).flatMap(f => this.archivedFile(f, instance)) : [];
     const compaction = role === "status" ? webCompactionOf(rawCompaction) : null;   // M-4428 PR3: as a kept row's
     const before = compaction && lineBefore(rawBefore, Number(k[2])) ? { before: rawBefore as number } : {};
     return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), ...before, boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
@@ -1430,7 +1441,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (replyTo) message.replyTo = replyTo;
   const reactions = webReactionsOf(r.reactions);
   if (reactions) message.reactions = reactions;
-  const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, 20).flatMap((a): RestoredFile[] => {
+  const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, UPLOAD_LIMITS.maxFiles).flatMap((a): RestoredFile[] => {
     if (!a || typeof a !== "object" || Array.isArray(a)) return [];
     const f = a as Record<string, unknown>;
     if (typeof f.name !== "string") return [];

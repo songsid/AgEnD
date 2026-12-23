@@ -180,6 +180,10 @@ export function retryable(load) {
   return () => (pending ??= load(attempt++).catch((err) => { pending = null; throw err; }));
 }
 
+/** M-5374: what every Outlet shows while a panel's module is on its way (the app shell's: the panel's own title, and the wait in words). */
+let panelLoading = null;
+export function setPanelLoading(Component) { panelLoading = Component; }
+
 /** Shows the panel for the route, loading its module the first time; Retry is a real new attempt. */
 export function Outlet({ route, seq, panels, loading = null }) {
   const [attempt, setAttempt] = useState(0);
@@ -199,7 +203,7 @@ export function Outlet({ route, seq, panels, loading = null }) {
   if (!route) return html`<div class="panel"><${ErrorState} message=${t("app.loadFailed")} /></div>`;
   if (entry && entry.error && !entry.loading) return html`<div class="panel">${isStaleModuleError(entry.error) ? html`<${StaleTabPrompt} />`
     : html`<${ErrorState} onRetry=${() => setAttempt(n => n + 1)} />`}</div>`;
-  if (!entry || !entry.Component) return loading ?? html`<div class="panel"><${Skeleton} lines=${4} /></div>`;
+  if (!entry || !entry.Component) return loading ?? (panelLoading ? html`<${panelLoading} route=${route} />` : html`<div class="panel"><${Skeleton} lines=${4} say=${true} /></div>`);
   const C = entry.Component;
   return html`<${C} route=${route} navKey=${`${routeKey(route)}|${seq}|${lang()}`} />`;
 }

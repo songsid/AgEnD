@@ -694,7 +694,7 @@ describe("Discord sub-topic proposal buttons", () => {
 
   it("enforces the existing open-child cap", async () => {
     const h = await proposal();
-    for (let n = 1; n <= 3; n++) h.fm.fleetConfig.instances["dev-sub" + n] = { parent: "dev", sub_topic: { ...record } };
+    for (let n = 1; n <= 6; n++) h.fm.fleetConfig.instances["dev-sub" + n] = { parent: "dev", sub_topic: { ...record } };
     expect(await h.click()).toBeTruthy();
     expect(h.create).not.toHaveBeenCalled();
     expect(h.ctl.proposal(h.id).state).toBe("pending");
@@ -737,11 +737,11 @@ it("creates a room child through handleCreate, retains requester identity both w
   expect(service.origin("room").people).toContainEqual(person("reader"));
   expect(child.sub_topic.state).toBe("archived");
   expect(await ctl.reopen("room-sub1")).toEqual({ ok: true });
-  for (let i = 2; i <= 3; i++) all["room-sub" + i] = structuredClone(child);
-  expect(await start()).toMatchObject({ code: "sub_topic_cap_agent", limit: 3 });
+  for (let i = 2; i <= 6; i++) all["room-sub" + i] = structuredClone(child);
+  expect(await start()).toMatchObject({ code: "sub_topic_cap_agent", limit: 6 });
   delete all["room-sub3"];
-  for (let i = 0; i < 8; i++) all["dev-sub" + i] = { parent: "dev", sub_topic: { ...record } };
-  expect(await start()).toMatchObject({ code: "sub_topic_cap_fleet", limit: 10 });
+  for (let i = 0; i < 25; i++) all["dev-sub" + i] = { parent: "dev", sub_topic: { ...record } };
+  expect(await start()).toMatchObject({ code: "sub_topic_cap_fleet", limit: 30 });
   child.sub_topic.state = "archived";
   room.createdAt = "replacement";
   expect(await ctl.reopen("room-sub1")).toHaveProperty("error");

@@ -66,6 +66,16 @@ function world(o: { gb?: number; days?: number; per?: number } = {}) {
 }
 
 describe("an archived message keeps its files", () => {
+  it("M-5346: all 100 of them", async () => {
+    const w = world();
+    w.say("alpha", Array.from({ length: 100 }, (_, i) => w.file("alpha", `${i}.txt`, `file ${i}`)));
+    w.say("alpha"); w.say("alpha");
+    await w.archive.flush();
+    const files = w.archived("alpha")[0]!.attachments!;
+    expect(files.map(f => f.name)).toEqual(Array.from({ length: 100 }, (_, i) => `${i}.txt`));
+    expect(files.every(f => "id" in f)).toBe(true);
+  });
+
   it("an upload (inbox) and a reply's snapshot: kept as the message leaves the window, served under new ids from the archive — the same bytes", async () => {
     const w = world();
     const up = w.file("alpha", "notes.txt", "uploaded notes"), snap = w.file("alpha", "chart.png", "a reply's picture", true);

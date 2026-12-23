@@ -45,6 +45,7 @@ import { InstallAppButton, installLabel, installOffered, installStore, runInstal
 import { createHubButtonActions } from "./hub-button-actions.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
+import { activeWorkers, rateStopEnds, rateStopOver, reportedWorking, restingLine, unansweredQuestion } from "./hub-room-current.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -186,7 +187,7 @@ export function systemText(m) {
   // M-3533 R1b: the style in this reader's words (a style this page does not know: its id, as stored).
   if (m?.system?.kind === "office-style-changed" && typeof m.system.style === "string" && typeof m.system.name === "string") return hroom("officeStyleSys", m.system.name, styleName(m.system.style));
   if(m?.system?.kind==="app-rate-limited")return ha("rateLimited",m.system.name||"");
-  if (m?.system?.kind === "agent-mention-stopped") return agentStopText(m.system) ?? String(m.text || "");
+  if (m?.system?.kind === "agent-mention-stopped") return rateStopOver(m.system) ?? agentStopText(m.system) ?? String(m.text || "");
   const key = m && m.system && SYSTEM[m.system.kind];
   return key && typeof m.system.name === "string" ? hroom(key, m.system.name) : String((m && m.text) || "");
 }
@@ -628,7 +629,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!d) return "";
     const r = d.room || {};
     const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
-    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${lang()}|${ms}`;
+    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
   };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
@@ -688,7 +689,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (m.stage === "working" && !m.reasonCode && m.author?.name) {
           const kind = m.author.kind === "assistant" ? "assistant" : "agent";
           const key = `${kind}:${m.author.id ?? m.author.name}`;
-          if (!workerKeys.has(key)) { workerKeys.add(key); workers.push({ kind, name: String(m.author.name) }); }
+          if (!workerKeys.has(key)) { workerKeys.add(key); workers.push({ kind, name: String(m.author.name), id: m.author.id, at: m.at }); }
+          else if (typeof m.at === "number") { const w = workers.find((x) => `${x.kind}:${x.id ?? x.name}` === key); if (w && !(w.at >= m.at)) w.at = m.at; }
         }
       }
     }
@@ -706,10 +708,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     cachedOpenQuestions = out;
     // M-5127: open questions I may withdraw though I did not type them, by the Hub's own rule (rooms/service.ts
     // withdrawQuestion): one relayed for me, one my agent asked (canDeleteAsOwner), or any in a group room I manage.
+    // M-5370: an agent's answer that @s another agent is a question too, so an answer is not left out here.
     const manager = st.detail?.room?.kind === "group" && st.detail?.me?.role === "manager", others = [];
     for (let i = st.messages.length - 1; i >= 0; i--) {
       const q = st.messages[i];
-      if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
+      if (!q || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
       const kind = q.author?.kind;
       if ((kind === "person" && q.author.via && q.author.id === me) || (kind === "agent" && q.canDeleteAsOwner === true)
         || (manager && (kind === "person" || kind === "agent"))) others.push(q.id);
@@ -741,13 +744,24 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = []; cachedOthersWithdrawable = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
+  // M-5370: a "posting too often" line drops its "try again after" at the minute it names, with no message or reload needed.
+  let rateTimer = null;
+  const armRateStops = () => {
+    if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; }
+    const now = Date.now();
+    let next = Infinity;
+    for (const m of st.messages) { const ends = m ? rateStopEnds(m.system) : null; if (ends !== null && ends > now && ends < next) next = ends; }
+    if (next === Infinity) return;
+    rateTimer = setTimeout(() => { rateTimer = null; if (st.live) changed(); }, Math.min(next - now, 3_600_000));
+    rateTimer?.unref?.();
+  };
   // The optional second subscriber argument identifies just the rows to animate
   // after render. Pages, reconnects and outbox patches never supply arrivals.
   const changed = (notice, arrival) => {
     settleEnded(); ordered(); trimLive();
     // W2-11: while parked with no active view subscribers, skip rebuilding the full thread projection until resume.
     if (st.parked && subs.size === 0) { viewDirty = true; return; }
-    viewDirty = false;
+    viewDirty = false; armRateStops();
     recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: namesOf(),
@@ -1383,7 +1397,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; st.parked = false; revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
+    stop() { st.live = false; st.parked = false; if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; } revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
   };
 }
 
@@ -2147,7 +2161,15 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // under the thread says what is wrong.
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
-  const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });
+  // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
+  const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
+  // M-5370: and, after half an hour, that no answer came, with Withdraw for those who may take the question back.
+  // One whose Fleet says it is working on (Lumen on #5826): the bar still says so, with the time since it was asked.
+  const unansweredOfRoom = (now) => {
+    const members = store.detail()?.members, late = unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id),
+      activeWorkers(store.workers(), members, now), now);
+    return late && { ...late, working: workingLine({ members: reportedWorking(late.ids, members) })?.text ?? null };
+  };
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2209,7 +2231,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
             withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
-          : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
+          : store.pendingAnswers().length ? html`<${RoomWorkingBar} store=${store} lineOf=${workingOfRoom} restingOf=${() => restingLine(store.workers(), store.detail()?.members)} unansweredOf=${unansweredOfRoom} withdraw=${(q) => ({ busy: withdrawing, onClick: () => { void withdrawQuestion(q); } })} />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
@@ -2227,6 +2249,28 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}
       onClose=${() => setSettings(null)} onChanged=${() => { void store.refresh(); }} />` : null}
   </div>`;
+}
+
+/**
+ * M-5370: a group room's bar, worked out again as an agent's state changes and as time passes: who is working (or that the
+ * agent asked is paused, stopped or offline), or — once a question the viewer may withdraw has had no answer for
+ * NO_ANSWER_MS — for how long, with Withdraw for that question.
+ */
+export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, withdraw = () => null }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), h = setInterval(bump, 10_000);
+    return () => { off(); clearInterval(h); };
+  }, [store]);
+  const late = unansweredOf(Date.now()), w = late ? withdraw(late.question) : null;
+  const stop = w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null;
+  if (late?.working) return html`<${WorkBarView} kind="working" label=${late.working} elapsed=${globalThis.AgendChatRender?.formatElapsed(Math.max(0, Date.now() - late.at)) ?? ""}
+    elapsedTitle=${t("hubRoomCurrent.sinceAsked")} note=${late.quote || ""} noteTitle=${late.full || ""} noteToo=${true} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+  const line = lineOf(Date.now());
+  if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
+  const resting = restingOf();   // nobody at it: say so when the agent is paused, stopped or offline
+  return resting ? html`<${WorkBarView} kind="awaiting" label=${resting} note="" noteTitle="" />` : null;
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */

@@ -64,7 +64,7 @@ it("a stale generation, missing proof or new binding refuses rather than borrowi
 it("the actual positive-write arm uses the accepted route even for a mapped peer return, never lastChat or peer meta",()=>{
  const f=rig(),guard=new TurnReplyGuard();let epochCurrent=true;
  const daemon:any={isDeliveryEpochCurrent:()=>epochCurrent,claudeSessionIssue:()=>null,deliveryEpoch:1,replyDraft:{reset:()=>{}},requestContextTurnSnapshot:()=>f.snapshot,
-  requestContextLifecycle:{replyTarget:()=>f.target()},turnReplyGuard:guard,pendingWork:{lastInboundTimestamp:()=>Date.now()},publishWorkingState:()=>{},nativePaneLifecycle:{},
+  requestContextLifecycle:{replyTarget:()=>f.target()},turnReplyGuard:guard,pendingWork:{lastInboundTimestamp:()=>Date.now()},publishWorkingState:()=>{},noteWorkInput:()=>{},nativePaneLifecycle:{},
   logger:{debug:()=>{}},lastChatId:"newer-chat",lastThreadId:"newer-thread"};
  expect(guard.captureReplyRoute(f.snapshot.token)).toBeNull();
  (Daemon.prototype as any).markTurnStarted.call(daemon,{source:"peer",from_instance:"peer",chat_id:"forged-peer-chat"},"owned mapped return");

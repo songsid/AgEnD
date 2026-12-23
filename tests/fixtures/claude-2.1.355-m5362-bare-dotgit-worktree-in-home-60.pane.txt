@@ -1,0 +1,45 @@
+
+────────────────────────────────────────────────────────────
+ Trust this repository and your home folder?
+
+ /home/u/g
+ Opened from /home/u/g/main
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository and my home folder
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
