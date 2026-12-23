@@ -2,6 +2,7 @@
  * What the shell's own page shows, worked out here from the fleet's state so that it can be tested without a page.
  * The page (ui/chrome.js) only puts these values into its elements.
  */
+import { localizeReason } from "./reasons.js";
 import type { FleetState, Snapshot } from "./controller.js";
 import type { Strings } from "./strings.js";
 
@@ -56,7 +57,8 @@ export function barView(status: Status, strings: Strings): BarView {
     startEnabled: status.canStart,
     stopEnabled: status.canStop,
     hint: hintFor(status, strings),
-    detail: status.detail !== "" ? status.detail : dashboardTrouble ? status.dashboardDetail : "",
+    // Written in English where it arose (and logged so); shown in the window's language.
+    detail: localizeReason(status.detail !== "" ? status.detail : dashboardTrouble ? status.dashboardDetail : "", strings.lang),
     retryVisible: dashboardTrouble,
   };
 }

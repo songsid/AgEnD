@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -19,7 +20,7 @@ const lock = (over: Record<string, unknown> = {}): string => JSON.stringify({ pi
 interface Recorded {
   runs: Array<{ file: string; args: string[]; env: Record<string, string> }>;
   spawns: Array<{ file: string; args: string[]; env: Record<string, string>; cwd: string; logPath: string }>;
-  requests: Array<{ url: string; method: string; headers: Record<string, string> }>;
+  requests: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }>;
 }
 
 interface Options {
@@ -30,7 +31,8 @@ interface Options {
   select?: ExecResult;
   stop?: ExecResult;
   respond?: (url: string) => LoopbackResponse;
-  listener?: boolean | null;
+  /** Whether this system lets command lines be read (Linux). Default: yes. */
+  readsCommandLines?: boolean;
   ownExecutable?: string;
   realpath?: (path: string) => string;
   /** Runs when the launcher is asked: lets a test change the world between the look and the command. */
@@ -38,9 +40,13 @@ interface Options {
 }
 interface World {
   deps: LocalRuntimeDeps; seen: Recorded; files: Record<string, string | Error | undefined>; processes: Record<number, string>;
-  listener: { owned: boolean | null };
+  /**
+   * How what answers on the fleet's address deals with a challenge. "fleet": as this folder's fleet does, with its
+   * token, the lock record on disk and its own port. Anything else is a way of not being it.
+   */
+  answers: "fleet" | "another token" | "another nonce" | "another pid" | "another port" | "no route" | "nonsense" | "silent";
+  challenges: string[];
   /** What tells one process from a later one with the same id. Default: one value per id; null means "cannot be read". */
-  identities: Record<number, string | null>;
   /** Whether anything answers HTTP on the fleet's address; a test can switch it off between looks. */
   net: { up: boolean };
   /** Ends the process the shell started, as its exit would. */
@@ -52,15 +58,23 @@ const RUNNING: Options = {
   files: { "fleet.lock": lock(), "fleet.pid": `${FLEET_PID}\n` },
   processes: { [FLEET_PID]: FLEET_CMD },
   respond: () => json(200, { status: "ok", startupComplete: true }),
-  listener: true,
 };
 
 function harness(options: Options = {}): World {
   const files: Record<string, string | Error | undefined> = { "fleet.yaml": "health_port: 29411\ninstances: {}\n", "web.token": `${TOKEN}\n`, ...options.files };
   const processes = { ...options.processes };
   const seen: Recorded = { runs: [], spawns: [], requests: [] };
-  const listener = { owned: options.listener === undefined ? null : options.listener };
-  const world = { seen, files, processes, listener, identities: {}, net: { up: true }, childExit: () => { /* set by start */ } } as World;
+  const world = { seen, files, processes, answers: "fleet", challenges: [], net: { up: true }, childExit: () => { /* set by start */ } } as unknown as World;
+  /** What a fleet on this address would answer: it reads its own lock record, as the real one keeps it in memory. */
+  const prove = (body: string | undefined): LoopbackResponse => {
+    if (world.answers === "no route") return json(404, { error: "not found" });
+    if (world.answers === "nonsense") return json(200, { proof: "yes, it is me" });
+    const challenge = (JSON.parse(body ?? "{}") as { challenge: string }).challenge;
+    const record = JSON.parse(String(files["fleet.lock"])) as { nonce: string; pid: number };
+    return json(200, { proof: fleetIdentityProof(world.answers === "another token" ? "e".repeat(48) : TOKEN, {
+      port: world.answers === "another port" ? 29412 : 29411, challenge,
+      nonce: world.answers === "another nonce" ? "9f".repeat(16) : record.nonce, pid: world.answers === "another pid" ? record.pid + 1 : record.pid }) });
+  };
   world.deps = {
     run: async (file, args, { env }) => {
       seen.runs.push({ file, args: [...args], env });
@@ -85,11 +99,15 @@ function harness(options: Options = {}): World {
     realpath: options.realpath ?? (path => path),
     isAlive: pid => pid in processes,
     commandLine: pid => processes[pid] ?? "",
-    processIdentity: pid => (pid in world.identities ? world.identities[pid]! : pid in processes ? `ticks:${pid}00` : null),
-    listenerOwnedBy: () => listener.owned,
+    readsCommandLines: options.readsCommandLines !== false,
+    newChallenge: () => { const challenge = (world.challenges.length + 1).toString(16).padStart(64, "0"); world.challenges.push(challenge); return challenge; },
     request: async (url, init) => {
-      seen.requests.push({ url, method: init.method ?? "GET", headers: { ...init.headers } });
+      seen.requests.push({ url, method: init.method ?? "GET", headers: { ...init.headers }, ...(init.body === undefined ? {} : { body: init.body }) });
       if (!options.respond || !world.net.up) throw Object.assign(new Error("ConnectionError"), { name: "ConnectionError" });
+      if (url.endsWith(FLEET_IDENTITY_PATH)) {
+        if (world.answers === "silent") throw Object.assign(new Error("TimeoutError"), { name: "TimeoutError" });
+        return prove(init.body);
+      }
       return options.respond(url);
     },
     ownExecutable: options.ownExecutable ?? "/opt/AgEnD Desktop/electron",
@@ -176,186 +194,6 @@ test("a fleet command line is told by AgEnD's own rule", () => {
   for (const no of ["", "Xvfb :99 -screen 0 1280x860x24", "node server.js", `${NODE} ${ENTRY} fleet stop`, "vim fleet start notes.txt", `${NODE} ${ENTRY} web`]) assert.ok(!isFleetStartCommandLine(no), no);
 });
 
-test("a lock holder is this fleet only when something ties it to the fleet: its listening socket, or this shell's own start", async () => {
-  // It holds the listening socket on the fleet's address.
-  assert.deepEqual(await presence(RUNNING), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: true });
-  assert.deepEqual(await presence({ ...RUNNING, files: { "fleet.lock": lock() } }), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
-  // A record without a role is a fleet's.
-  assert.equal((await presence({ ...RUNNING, files: { "fleet.lock": lock({ role: undefined }), "fleet.pid": `${FLEET_PID}` } })).kind, "verified");
-
-  // A fleet-start process holds the lock and nothing ties it to this fleet: a candidate, not proven.
-  const candidate = { kind: "candidate", pid: FLEET_PID, generation: GEN };
-  assert.deepEqual(await presence({ ...RUNNING, respond: undefined }), candidate, "nothing listens yet");
-  assert.deepEqual(await presence({ ...RUNNING, listener: false }), candidate, "another program holds the address");
-  assert.deepEqual(await presence({ ...RUNNING, listener: null }), candidate, "this system cannot tell who listens");
-});
-
-test("the process this shell started is its fleet from the first moment, until that process ends", async () => {
-  const world = harness({ ...RUNNING, respond: undefined, files: { "fleet.lock": lock() } });
-  const runtime = runtimeWith(world);
-  assert.equal((await runtime.probe()).fleet.kind, "candidate");
-  await runtime.start();            // the fake start "spawns" the process the lock names
-  assert.deepEqual((await runtime.probe()).fleet, { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
-  // Another process holding the lock, with a record of its own, is not the one this shell started.
-  world.files["fleet.lock"] = lock({ pid: 5555, nonce: "c3".repeat(16) });
-  world.processes[5555] = FLEET_CMD;
-  assert.equal((await runtime.probe()).fleet.kind, "candidate");
-  world.files["fleet.lock"] = lock();
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  // The child ended (a hand-over to a service, or a fleet that stopped): its id may now be anyone's.
-  world.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  world.files["fleet.lock"] = lock({ nonce: "d4".repeat(16) });
-  assert.equal((await runtime.probe()).fleet.kind, "candidate");
-});
-
-test("once tied, the same lock record and process stay this fleet through a look that gets no answer", async () => {
-  const world = harness(RUNNING);
-  const runtime = runtimeWith(world);
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  world.net.up = false;             // a busy fleet: one look times out
-  assert.deepEqual(await runtime.probe().then(look => [look.answering, look.fleet.kind]), [false, "verified"]);
-  // A different lock record is a different fleet process: nothing carries over to it.
-  world.files["fleet.lock"] = lock({ nonce: "b2".repeat(16) });
-  assert.equal((await runtime.probe()).fleet.kind, "candidate");
-  // And once the tie is lost it is not remembered: the old record coming back does not restore it.
-  world.files["fleet.lock"] = lock();
-  assert.equal((await runtime.probe()).fleet.kind, "candidate");
-  world.net.up = true;
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  // Gone, then the same id as another program: absent, and the tie is dropped.
-  world.processes[FLEET_PID] = "sleep 600";
-  assert.equal((await runtime.probe()).fleet.kind, "absent");
-  world.processes[FLEET_PID] = FLEET_CMD;
-  world.net.up = false;
-  assert.equal((await runtime.probe()).fleet.kind, "unknown", "a record seen without its fleet is a leftover for good");
-});
-
-test("after the shell's own child ended, another fleet that got its id is not this fleet, with lock and pid file unchanged", async () => {
-  // Fleet A is started by this shell and crashes: its lock and pid file stay as they were. Before the next look,
-  // fleet B (another folder, another port) starts and is given the same process id. A's address is silent.
-  const world = harness({ ...RUNNING, respond: undefined });
-  const runtime = runtimeWith(world);
-  await runtime.start();
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  world.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  world.identities[FLEET_PID] = "ticks:999999";           // the same number, a later process
-  const look = await runtime.probe();
-  assert.equal(look.fleet.kind, "unknown");
-  assert.match(look.fleet.kind === "unknown" ? look.fleet.reason : "", /left by a fleet that has ended/);
-  const outcome = await runtime.stop(GEN);
-  assert.equal(outcome.ok, false);
-  assert.equal(world.seen.runs.filter(run => run.args.includes("stop")).length, 0);
-
-  // The same without any change of identity being visible: the exit alone ends what was known about that process.
-  const quiet = harness({ ...RUNNING, respond: undefined });
-  const second = runtimeWith(quiet);
-  await second.start();
-  assert.equal((await second.probe()).fleet.kind, "verified");
-  quiet.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal((await second.probe()).fleet.kind, "unknown");
-});
-
-test("a lock record known to be a leftover is never verified again, even by a process that holds the fleet's address", async () => {
-  const stops = (world: { seen: { runs: Array<{ args: string[] }> } }): number => world.seen.runs.filter(run => run.args.includes("stop")).length;
-
-  // The reviewer's case. Fleet A is verified through its listening socket. While the launcher is asked, A dies and
-  // fleet B, of another folder, is given A's process id AND listens on A's port. Lock, nonce and pid file are A's,
-  // unchanged, and the address answers throughout.
-  const world = harness({ ...RUNNING, onSelect: w => { w.identities[FLEET_PID] = "ticks:777777"; } });
-  const runtime = runtimeWith(world);
-  const before = await runtime.probe();
-  assert.deepEqual([before.fleet.kind, before.listenerIsFleet, before.answering], ["verified", true, true]);
-  const outcome = await runtime.stop(GEN);
-  assert.equal(outcome.ok, false);
-  assert.match(outcome.message, /nothing was sent/);
-  assert.equal(stops(world), 0, "fleet stop was sent to another fleet");
-  // The look after it, and every later one: the socket still matches, and the record is still a leftover.
-  for (let i = 0; i < 3; i += 1) {
-    const look = await runtime.probe();
-    assert.deepEqual([look.fleet.kind, look.listenerIsFleet, look.answering], ["unknown", true, true]);
-  }
-  assert.equal((await runtime.stop(GEN)).ok, false);
-  assert.equal(stops(world), 0);
-  // No sign-in data goes to it either.
-  await assert.rejects(runtime.issueSigninCode());
-  assert.equal(credentialed(world.seen), 0);
-  // The old identity coming back does not bring the record back.
-  delete world.identities[FLEET_PID];
-  assert.equal((await runtime.probe()).fleet.kind, "unknown");
-  // A new lock record is a new fleet's own, and its socket can prove it.
-  world.files["fleet.lock"] = lock({ nonce: "e5".repeat(16) });
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  assert.equal((await runtime.stop("e5".repeat(16))).ok, true);
-  assert.equal(stops(world), 1);
-
-  // The same after the shell's own child is known to have ended: B has its id and its port, the address answers.
-  const own = harness({ ...RUNNING });
-  const second = runtimeWith(own);
-  await second.start();
-  assert.equal((await second.probe()).fleet.kind, "verified");
-  own.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  own.identities[FLEET_PID] = "ticks:888888";
-  for (let i = 0; i < 2; i += 1) {
-    const look = await second.probe();
-    assert.deepEqual([look.fleet.kind, look.listenerIsFleet, look.answering], ["unknown", true, true]);
-  }
-  assert.equal((await second.stop(GEN)).ok, false);
-  assert.equal(stops(own), 0);
-
-  // And when the child ended before any look had tied it: the lock that names it at that moment is its own.
-  const early = harness({ ...RUNNING });
-  const third = runtimeWith(early);
-  await third.start();
-  early.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal((await third.probe()).fleet.kind, "unknown");
-  assert.equal((await third.stop(GEN)).ok, false);
-  assert.equal(stops(early), 0);
-
-  // The child ended at a moment when its lock could not be read: the record it was tied to is still its own.
-  const unreadable = harness({ ...RUNNING });
-  const fifth = runtimeWith(unreadable);
-  await fifth.start();
-  assert.equal((await fifth.probe()).fleet.kind, "verified");
-  const lockText = unreadable.files["fleet.lock"];
-  unreadable.files["fleet.lock"] = Object.assign(new Error("EACCES"), { code: "EACCES" });
-  unreadable.childExit();
-  await new Promise(resolve => setImmediate(resolve));
-  unreadable.files["fleet.lock"] = lockText;
-  assert.equal((await fifth.probe()).fleet.kind, "unknown");
-  assert.equal((await fifth.stop(GEN)).ok, false);
-  assert.equal(stops(unreadable), 0);
-
-  // A record whose process was seen gone, by a shell that never tied it, is a leftover too.
-  const stale = harness({ ...RUNNING, processes: {} });
-  const fourth = runtimeWith(stale);
-  assert.equal((await fourth.probe()).fleet.kind, "absent");
-  stale.processes[FLEET_PID] = FLEET_CMD;      // another fleet got the id, and the port
-  assert.equal((await fourth.probe()).fleet.kind, "unknown");
-});
-
-test("a tie made through the listening socket is kept only for the same process, told by its identity and not its id", async () => {
-  const world = harness(RUNNING);
-  const runtime = runtimeWith(world);
-  assert.equal((await runtime.probe()).fleet.kind, "verified");
-  world.net.up = false;
-  assert.equal((await runtime.probe()).fleet.kind, "verified", "the same process, one silent look");
-  // The fleet died and another fleet-start process has its id: same lock, same number, another identity.
-  world.identities[FLEET_PID] = "ticks:424299";
-  assert.equal((await runtime.probe()).fleet.kind, "unknown");
-  // Where the identity cannot be read, nothing is remembered: every look must prove the tie afresh.
-  const blind = harness(RUNNING);
-  blind.identities[FLEET_PID] = null;
-  const unreadable = runtimeWith(blind);
-  assert.equal((await unreadable.probe()).fleet.kind, "verified", "the socket proves it");
-  blind.net.up = false;
-  assert.equal((await unreadable.probe()).fleet.kind, "candidate", "and without it nothing does");
-});
-
 test("a pid file that names another living program contradicts a live fleet's lock: unknown, whatever that program is", async () => {
   const withOther = (cmd: string): Options => ({ ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { ...RUNNING.processes, 5555: cmd } });
   for (const cmd of ["sleep 600", "Xvfb :99", FLEET_CMD, ""]) {
@@ -380,7 +218,7 @@ test("nothing of the fleet: no files, leftovers of a fleet that is gone, or an i
     // The stale-file case of both reviews: the number is alive again, as some unrelated program.
     ["stale pid file, the id is now another program", { files: { "fleet.pid": "4242" }, processes: { 4242: "Xvfb :99 -screen 0 1280x860x24" } }],
     ["stale lock and pid file, the id is now another program", { files: RUNNING.files, processes: { 4242: "/usr/bin/python3 server.py" } }],
-    ["the same, with that program answering on the fleet's address", { files: RUNNING.files, processes: { 4242: "/usr/bin/python3 server.py" }, respond: RUNNING.respond, listener: true }],
+    ["the same, with that program answering on the fleet's address", { files: RUNNING.files, processes: { 4242: "/usr/bin/python3 server.py" }, respond: RUNNING.respond }],
     ["stale lock, pid file names a second unrelated program", { files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { 5555: "sleep 600" } }],
   ];
   for (const [what, options] of absent) assert.deepEqual(await presence(options), { kind: "absent" }, what);
@@ -408,25 +246,6 @@ test("what cannot be shown to be a fleet at all is unknown, with a reason, and n
   }
 });
 
-test("a probe tells answering from ready, and says whether the listener is the verified fleet", async () => {
-  const starting = harness({ ...RUNNING, respond: () => json(503, { status: "degraded", startupComplete: false }) });
-  const look = await runtimeWith(starting).probe();
-  assert.deepEqual([look.answering, look.startupComplete, look.fleet.kind, look.listenerIsFleet], [true, false, "verified", true]);
-  assert.deepEqual(starting.seen.requests, [{ url: "http://127.0.0.1:29411/health", method: "GET", headers: {} }]);
-
-  assert.deepEqual(await runtimeWith(harness(RUNNING)).probe().then(p => [p.answering, p.startupComplete, p.listenerIsFleet]), [true, true, true]);
-  // Ready means the fleet says so itself: a truthy look-alike or a page that is not JSON is not ready.
-  for (const respond of [() => json(200, { startupComplete: "true" }), () => json(200, { status: "ok" }), (): LoopbackResponse => ({ status: 200, text: "<html>" })]) {
-    assert.equal((await runtimeWith(harness({ ...RUNNING, respond })).probe()).startupComplete, false);
-  }
-  // Whose listener it is: asked only about the lock's holder, and only when something answers; "no" and "cannot tell" are passed on as they are.
-  assert.equal((await runtimeWith(harness({ ...RUNNING, listener: false })).probe()).listenerIsFleet, false);
-  assert.equal((await runtimeWith(harness({ ...RUNNING, listener: null })).probe()).listenerIsFleet, null);
-  assert.equal((await runtimeWith(harness({ ...RUNNING, respond: undefined })).probe()).listenerIsFleet, null);
-  const squatter = await runtimeWith(harness({ respond: RUNNING.respond, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: "python3 -m http.server" } })).probe();
-  assert.deepEqual([squatter.answering, squatter.fleet.kind, squatter.listenerIsFleet], [true, "absent", null]);
-});
-
 test("stop asks this fleet to stop through its own CLI, and reports a refusal in one line", async () => {
   const ok = harness(RUNNING);
   assert.deepEqual(await runtimeWith(ok).stop(GEN), { ok: true, message: "" });
@@ -440,65 +259,6 @@ test("stop asks this fleet to stop through its own CLI, and reports a refusal in
   assert.deepEqual(await runtimeWith(silent).stop(GEN), { ok: false, message: "The stop command failed" });
 });
 
-test("stop sends nothing unless the same verified fleet is still there at the last moment", async () => {
-  const sentStop = (world: World): number => world.seen.runs.filter(run => run.args.includes("stop")).length;
-  const nothingSent = async (what: string, options: Options, generation = GEN): Promise<void> => {
-    const world = harness(options);
-    const outcome = await runtimeWith(world).stop(generation);
-    assert.equal(outcome.ok, false, what);
-    assert.match(outcome.message, /nothing was sent/, what);
-    assert.equal(sentStop(world), 0, what);
-  };
-  // The case both reviews reproduced: a stale pid file whose number is some unrelated living program.
-  await nothingSent("stale pid file, unrelated live process, no lock", { files: { "fleet.pid": "4242" }, processes: { 4242: "Xvfb :99" } });
-  await nothingSent("stale lock and pid file, unrelated live process", { files: RUNNING.files, processes: { 4242: "Xvfb :99" } });
-  await nothingSent("the same, with something answering on the fleet's address", { files: RUNNING.files, processes: { 4242: "python3 -m http.server" }, respond: RUNNING.respond, listener: true });
-  await nothingSent("nothing there at all", {});
-  await nothingSent("a process that cannot be inspected", { ...RUNNING, processes: { [FLEET_PID]: "" } });
-  await nothingSent("a fleet-like lock holder that nothing ties to this fleet", { ...RUNNING, respond: undefined });
-  await nothingSent("a fleet-like lock holder while another program holds the address", { ...RUNNING, listener: false });
-  await nothingSent("verified, but the pid file is not written yet", { ...RUNNING, files: { "fleet.lock": lock() } });
-  await nothingSent("verified, but another generation than the one the person was shown", RUNNING, "b2".repeat(16));
-  // Replaced while the launcher was being asked: the fleet restarted, so the lock carries a new generation.
-  await nothingSent("replaced during launcher selection", { ...RUNNING, onSelect: world => { world.files["fleet.lock"] = lock({ nonce: "c3".repeat(16) }); } });
-  await nothingSent("gone during launcher selection", { ...RUNNING, onSelect: world => { delete world.processes[FLEET_PID]; } });
-  await nothingSent("its id taken by another program during launcher selection", { ...RUNNING, onSelect: world => { world.processes[FLEET_PID] = "sleep 600"; } });
-  await nothingSent("its pid file gone during launcher selection", { ...RUNNING, onSelect: world => { world.files["fleet.pid"] = undefined; } });
-});
-
-test("a sign-in code is asked for with the token in a header, only from the proven fleet, and comes back wrapped", async () => {
-  const h = harness({ ...RUNNING, respond: url => (url.endsWith("/health") ? json(200, { startupComplete: true }) : json(200, { code: "AB12-cd34", expiresAt: 1 })) });
-  const code = await runtimeWith(h).issueSigninCode();
-  assert.equal(code.reveal(), "AB12-cd34");
-  assert.equal(String(code), "[secret]");
-  // First a look, without any credential; then the one request that carries the token.
-  assert.deepEqual(h.seen.requests.map(request => [request.method, request.url]), [["GET", "http://127.0.0.1:29411/health"], ["POST", "http://127.0.0.1:29411/auth/issue-code"]]);
-  assert.deepEqual(h.seen.requests[1]!.headers, { "X-Agend-Token": TOKEN, "X-Agend-Code-Delivery": "url" });
-  assert.ok(!h.seen.requests[1]!.url.includes(TOKEN));
-  // Nothing was run to get it: the token is in no command line.
-  assert.equal(h.seen.runs.length + h.seen.spawns.length, 0);
-});
-
-test("the token is never sent to an address that is not proven to be this fleet's own listener", async () => {
-  const answering = (): LoopbackResponse => json(200, { status: "ok", startupComplete: true, code: "AB12-cd34" });
-  const cases: Array<[string, Options]> = [
-    // Both reviews' case: a stale pid file, its number alive as another program, and something answering on the port.
-    ["stale pid file, live unrelated process, a program answering", { respond: answering, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: "python3 -m http.server 29411" } }],
-    ["stale lock and pid file, live unrelated process", { respond: answering, listener: true, files: RUNNING.files, processes: { 4242: "python3 -m http.server 29411" } }],
-    ["nothing of the fleet, a program answering", { respond: answering, listener: true }],
-    ["the lock's process cannot be inspected", { ...RUNNING, respond: answering, processes: { [FLEET_PID]: "" } }],
-    ["a fleet process holds the lock but another program holds the port", { ...RUNNING, respond: answering, listener: false }],
-    ["a fleet process holds the lock but this system cannot tell who listens", { ...RUNNING, respond: answering, listener: null }],
-    ["nothing answers", { ...RUNNING, respond: undefined }],
-  ];
-  for (const [what, options] of cases) {
-    const world = harness(options);
-    await assert.rejects(runtimeWith(world).issueSigninCode(), (err: unknown) => err instanceof RuntimeError && /could not be confirmed/.test(err.message) && !err.message.includes(TOKEN), what);
-    assert.equal(credentialed(world.seen), 0, `${what}: a credential was sent`);
-    assert.ok(world.seen.requests.every(request => request.url.endsWith("/health")), what);
-  }
-});
-
 test("a failed sign-in request is reported without the token or anything the fleet sent back", async () => {
   const afterLook = (answer: () => LoopbackResponse) => (url: string): LoopbackResponse => (url.endsWith("/health") ? json(200, { startupComplete: true }) : answer());
   const cases: Array<[string, Options, RegExp]> = [
@@ -507,8 +267,9 @@ test("a failed sign-in request is reported without the token or anything the fle
     ["odd code", { ...RUNNING, respond: afterLook(() => json(200, { code: `${TOKEN}` })) }, /HTTP 200/],
     ["not json", { ...RUNNING, respond: afterLook(() => ({ status: 500, text: TOKEN })) }, /HTTP 500/],
     ["network", { ...RUNNING, respond: afterLook(() => { throw Object.assign(new Error(`connect ECONNREFUSED 127.0.0.1:29411 with header ${TOKEN}`), { name: "ConnectionError" }); }) }, /^The fleet did not answer the sign-in request \(ConnectionError\)$/],
-    ["no token file", { ...RUNNING, files: { ...RUNNING.files, "web.token": undefined } }, /web token cannot be read/],
-    ["empty token file", { ...RUNNING, files: { ...RUNNING.files, "web.token": "\n" } }, /web token is empty/],
+    // Without the token the fleet's proof cannot even be checked, so nothing is asked of that address at all.
+    ["no token file", { ...RUNNING, files: { ...RUNNING.files, "web.token": undefined } }, /could not be confirmed to be this fleet/],
+    ["empty token file", { ...RUNNING, files: { ...RUNNING.files, "web.token": "\n" } }, /could not be confirmed to be this fleet/],
   ];
   for (const [what, options, expected] of cases) {
     await assert.rejects(runtimeWith(harness(options)).issueSigninCode(), (err: unknown) => {
@@ -518,4 +279,217 @@ test("a failed sign-in request is reported without the token or anything the fle
       return true;
     });
   }
+});
+
+test("the fleet's agents are the names under instances in its fleet.yaml, and only names a folder can be made from", () => {
+  assert.deepEqual(agentNamesFrom(null), []);
+  assert.deepEqual(agentNamesFrom("health_port: 29411\ninstances: {}\n"), []);
+  assert.deepEqual(agentNamesFrom("instances:\n  alpha:\n    backend: mock\n  beta-2: {}\n"), ["alpha", "beta-2"]);
+  // Names that could leave the folder, or that are not plain names, get no browser.
+  assert.deepEqual(agentNamesFrom('instances:\n  "../up": {}\n  "a/b": {}\n  ".hidden": {}\n  "ok.name": {}\n  "": {}\n'), ["ok.name"]);
+  for (const odd of ["instances: [a, b]\n", "instances: 5\n", "a: [unclosed\n", "just text\n"]) assert.deepEqual(agentNamesFrom(odd), [], odd);
+
+  const world = harness({ files: { "fleet.yaml": "health_port: 29411\ninstances:\n  alpha: {}\n  beta: {}\n" } });
+  const runtime = runtimeWith(world);
+  assert.deepEqual(runtime.agents(), ["alpha", "beta"]);
+  // Read afresh each time: an agent that was removed is gone from the next answer.
+  world.files["fleet.yaml"] = "health_port: 29411\ninstances:\n  beta: {}\n";
+  assert.deepEqual(runtime.agents(), ["beta"]);
+  world.files["fleet.yaml"] = Object.assign(new Error("EACCES"), { code: "EACCES" });
+  assert.deepEqual(runtime.agents(), []);
+});
+
+// ── The fleet's own proof of identity (AgEnD's POST /auth/fleet-identity), which replaced every look at /proc ──
+
+const proofRequests = (world: { seen: Recorded }): Recorded["requests"] => world.seen.requests.filter(request => request.url.endsWith(FLEET_IDENTITY_PATH));
+
+test("a fleet is this fleet when it proves it: a fresh challenge at every look, and no credential in the question", async () => {
+  const world = harness(RUNNING);
+  const runtime = runtimeWith(world);
+  const look = await runtime.probe();
+  assert.deepEqual(look, { answering: true, startupComplete: true, fleet: { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: true }, listenerIsFleet: true });
+  await runtime.probe();
+  const asked = proofRequests(world);
+  assert.equal(asked.length, 2);
+  for (const request of asked) {
+    assert.equal(request.url, `http://127.0.0.1:29411${FLEET_IDENTITY_PATH}`);
+    assert.equal(request.method, "POST");
+    // The question carries the challenge and nothing of the fleet's: no token, no cookie, no nonce, no id.
+    assert.deepEqual(Object.keys(request.headers), ["Content-Type"]);
+    assert.deepEqual(Object.keys(JSON.parse(request.body ?? "{}") as object), ["challenge"]);
+    assert.ok(!JSON.stringify(request).includes(TOKEN) && !JSON.stringify(request).includes(GEN));
+  }
+  // Never the same challenge twice.
+  assert.equal(new Set(world.challenges).size, world.challenges.length);
+  assert.deepEqual(asked.map(request => (JSON.parse(request.body ?? "{}") as { challenge: string }).challenge), world.challenges);
+  assert.equal(runtime.tellsLeftovers, true);
+});
+
+test("what answers without the right proof is not this fleet, and what gives no proof cannot be confirmed", async () => {
+  // A proof that does not fit: made with another token, for another lock record, another process or another port
+  // (a relay from a fleet that listens elsewhere). It answered, and it is not this fleet.
+  for (const answers of ["another token", "another nonce", "another pid", "another port", "nonsense"] as const) {
+    const world = harness(RUNNING);
+    world.answers = answers;
+    const look = await runtimeWith(world).probe();
+    assert.deepEqual([look.fleet.kind, look.listenerIsFleet, look.answering], ["candidate", false, true], answers);
+  }
+  // No proof at all: an AgEnD from before the proof, or another program. Not confirmed, with the reason.
+  const old = harness(RUNNING);
+  old.answers = "no route";
+  assert.deepEqual((await runtimeWith(old).probe()).fleet, { kind: "unknown", reason: NO_PROOF_ROUTE });
+  const silent = harness(RUNNING);
+  silent.answers = "silent";
+  const quiet = (await runtimeWith(silent).probe()).fleet;
+  assert.equal(quiet.kind, "unknown");
+  assert.match(quiet.kind === "unknown" ? quiet.reason : "", /did not answer when asked who it is/);
+  // Without this folder's token the answer could not be checked: nothing is asked.
+  const noToken = harness({ ...RUNNING, files: { ...RUNNING.files, "web.token": undefined } });
+  const blind = await runtimeWith(noToken).probe();
+  assert.equal(blind.fleet.kind, "unknown");
+  assert.equal(proofRequests(noToken).length, 0);
+});
+
+test("nothing is asked of an address that does not answer, or of a folder without a fleet's lock", async () => {
+  const starting = harness({ ...RUNNING, respond: undefined });
+  assert.deepEqual((await runtimeWith(starting).probe()), { answering: false, startupComplete: false, fleet: { kind: "candidate", pid: FLEET_PID, generation: GEN }, listenerIsFleet: null });
+  assert.equal(proofRequests(starting).length, 0);
+  // Something answers, and the folder holds no lock: not this fleet, and it is not even asked.
+  const squatter = harness({ respond: RUNNING.respond });
+  const look = await runtimeWith(squatter).probe();
+  assert.deepEqual([look.answering, look.fleet.kind, look.listenerIsFleet], [true, "absent", null]);
+  assert.equal(proofRequests(squatter).length, 0);
+});
+
+test("the token goes out only after a proof of its own, taken right before it", async () => {
+  const world = harness({ ...RUNNING, respond: url => (url.endsWith("/auth/issue-code") ? json(200, { code: "ABCD-EFGH" }) : json(200, { status: "ok", startupComplete: true })) });
+  const runtime = runtimeWith(world);
+  assert.equal((await runtime.issueSigninCode()).reveal(), "ABCD-EFGH");
+  assert.equal((await runtime.issueSigninCode()).reveal(), "ABCD-EFGH");
+  // Each request with the token is preceded by a proof with a challenge of its own.
+  const order = world.seen.requests.map(request => new URL(request.url).pathname);
+  assert.deepEqual(order, ["/health", FLEET_IDENTITY_PATH, "/auth/issue-code", "/health", FLEET_IDENTITY_PATH, "/auth/issue-code"]);
+  assert.equal(new Set(world.challenges).size, 2);
+  assert.equal(credentialed(world.seen), 2);
+
+  // Whatever is wrong with the proof, no token and no cookie leaves.
+  for (const answers of ["another token", "another nonce", "another pid", "another port", "nonsense", "no route", "silent"] as const) {
+    const other = harness({ ...RUNNING, respond: url => (url.endsWith("/auth/issue-code") ? json(200, { code: "ABCD-EFGH" }) : json(200, { status: "ok", startupComplete: true })) });
+    other.answers = answers;
+    await assert.rejects(runtimeWith(other).issueSigninCode(), RuntimeError, answers);
+    assert.equal(credentialed(other.seen), 0, answers);
+    assert.ok(!other.seen.requests.some(request => request.url.endsWith("/auth/issue-code")), answers);
+  }
+});
+
+test("stop is sent only to a fleet that proves itself at the last moment, for the lock record that was meant", async () => {
+  const stops = (world: { seen: Recorded }): number => world.seen.runs.filter(run => run.args.includes("stop")).length;
+  // It stops proving itself while the launcher is asked: another fleet has the address now.
+  for (const answers of ["another nonce", "another pid", "another token", "no route", "silent"] as const) {
+    const world = harness({ ...RUNNING, onSelect: w => { w.answers = answers; } });
+    const outcome = await runtimeWith(world).stop(GEN);
+    assert.deepEqual([outcome.ok, stops(world)], [false, 0], answers);
+    assert.match(outcome.message, /nothing was sent/);
+  }
+  // It proves itself, for another lock record than the one that was meant: a new fleet took the folder meanwhile.
+  const renewed = harness({ ...RUNNING, onSelect: w => { w.files["fleet.lock"] = lock({ nonce: "d4".repeat(16) }); } });
+  assert.deepEqual([(await runtimeWith(renewed).stop(GEN)).ok, stops(renewed)], [false, 0]);
+  // Proven, and its pid file not written yet: `fleet stop` would have nothing to act on.
+  const noPidFile = harness({ ...RUNNING, files: { "fleet.lock": lock() } });
+  assert.deepEqual([(await runtimeWith(noPidFile).stop(GEN)).ok, stops(noPidFile)], [false, 0]);
+  const good = harness(RUNNING);
+  assert.deepEqual([(await runtimeWith(good).stop(GEN)).ok, stops(good)], [true, 1]);
+});
+
+test("where command lines cannot be read, a living lock holder is taken for what the lock says, and the proof decides", async () => {
+  // Windows: the lock's id is alive, as whatever program. Nothing is read about it.
+  const options: Options = { ...RUNNING, readsCommandLines: false, processes: { [FLEET_PID]: "C:\\Windows\\System32\\notepad.exe" } };
+  const proven = harness(options);
+  const runtime = runtimeWith(proven);
+  assert.equal(runtime.tellsLeftovers, false);
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  // Silent: it may be starting, or a leftover whose id another program got. The controller decides what to offer.
+  const silent = harness({ ...options, respond: undefined });
+  assert.deepEqual((await runtimeWith(silent).probe()).fleet, { kind: "candidate", pid: FLEET_PID, generation: GEN });
+  // The id is dead: a leftover for certain, on every system.
+  const gone = harness({ ...options, processes: {}, respond: undefined });
+  assert.deepEqual((await runtimeWith(gone).probe()).fleet, { kind: "absent" });
+});
+
+test("with Node and the entry named in the configuration the launcher is not asked, for start or for stop", async () => {
+  // Windows: the launcher is a .cmd file there. The configuration says outright what to run.
+  const named: LocalRuntimeConfig = { ...CONFIG, agendCommand: "agend", node: "C:\\agend3\\node\\node.exe", entry: "C:\\agend3\\agend\\dist\\cli.js" };
+  const world = harness({ ...RUNNING, readsCommandLines: false, files: { ...RUNNING.files, "C-entry": "" } });
+  const exists = world.deps.exists;
+  world.deps.exists = path => path === named.entry || exists(path);
+  const runtime = runtimeWith(world, named);
+  await runtime.start();
+  assert.deepEqual([world.seen.spawns[0]!.file, ...world.seen.spawns[0]!.args], [named.node, named.entry, "fleet", "start"]);
+  assert.deepEqual(await runtime.stop(GEN), { ok: true, message: "" });
+  assert.deepEqual(world.seen.runs.map(run => [run.file, ...run.args]), [[named.node, named.entry, "fleet", "stop"]]);
+  assert.ok(!world.seen.runs.some(run => run.args.includes("--agend-select-json")), "the launcher was asked");
+
+  // Never this app's own binary, and an entry that is not there is said so before anything is started.
+  const own = harness({ ...RUNNING, ownExecutable: named.node });
+  own.deps.exists = () => true;
+  await assert.rejects(runtimeWith(own, named).start(), /names this app as AgEnD's Node/);
+  const missing = harness(RUNNING);
+  await assert.rejects(runtimeWith(missing, named).start(), /entry, as the configuration names it, is not there/);
+  assert.equal(own.seen.spawns.length + missing.seen.spawns.length, 0);
+});
+
+test("a web token that cannot be read is not a token: nothing is asked with it, and the look says it cannot tell", async () => {
+  // The read fails with something other than "not there" (rights, a lock by another program).
+  const world = harness({ ...RUNNING, files: { ...RUNNING.files, "web.token": Object.assign(new Error("EACCES"), { code: "EACCES" }) } });
+  const look = await runtimeWith(world).probe();
+  assert.equal(look.fleet.kind, "unknown");
+  assert.match((look.fleet as { reason: string }).reason, /web token cannot be read/);
+  assert.equal(look.listenerIsFleet, null);
+  assert.equal(proofRequests(world).length, 0, "no proof was asked for");
+  // A token file that holds the very word is a token like any other: it is used, and does not fit.
+  const word = harness({ ...RUNNING, files: { ...RUNNING.files, "web.token": "unreadable\n" } });
+  const taken = await runtimeWith(word).probe();
+  assert.equal(proofRequests(word).length, 1);
+  assert.deepEqual([taken.fleet.kind, taken.listenerIsFleet], ["candidate", false]);
+});
+
+test("a fleet.yaml that cannot be used: it stops the construction, or, where a page comes first, every look says so and nothing is started", async () => {
+  for (const [what, yaml, words] of [["not YAML", "health_port: [1\n", /cannot be read as YAML/], ["a bad port", "health_port: 70000\n", /not a port number/],
+    ["unreadable", Object.assign(new Error("EACCES"), { code: "EACCES" }), /fleet.yaml cannot be read/]] as const) {
+    const world = harness({ ...RUNNING, files: { ...RUNNING.files, "fleet.yaml": yaml } });
+    assert.throws(() => runtimeWith(world), RuntimeError, what);
+    const told = new LocalRuntime(CONFIG, { PATH: "/shell/bin" }, "/shell/logs", world.deps, "report");
+    const look = await told.probe();
+    assert.deepEqual([look.answering, look.fleet.kind, look.listenerIsFleet], [false, "unknown", null], what);
+    assert.match((look.fleet as { reason: string }).reason, words, what);
+    // The file is read once, when the app opens, so the reason says what to do about it.
+    assert.ok((look.fleet as { reason: string }).reason.endsWith(`. ${REPAIR_AND_REOPEN}`), what);
+    await assert.rejects(told.start(), words, what);
+    const stopped = await told.stop(GEN);
+    assert.equal(stopped.ok, false, what);
+    assert.match(stopped.message, words, what);
+    await assert.rejects(told.issueSigninCode(), RuntimeError, what);
+    assert.deepEqual(told.agents(), [], what);
+    assert.deepEqual([world.seen.requests.length, world.seen.spawns.length, world.seen.runs.length], [0, 0, 0], `${what}: nothing was asked, started or run`);
+  }
+});
+
+test("a start or a stop that is no longer wanted when its moment comes runs nothing: the question is asked right before the command", async () => {
+  // Finding out what to run takes a moment (the launcher is asked). Meanwhile the person chose another fleet.
+  let wanted = true;
+  const stopping = harness({ ...RUNNING, onSelect: () => { wanted = false; } });
+  const outcome = await runtimeWith(stopping).stop(GEN, () => wanted);
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(stopping.seen.runs.filter(run => run.args.includes("stop")), [], "no stop command was sent");
+  wanted = true;
+  const starting = harness({ onSelect: () => { wanted = false; } });
+  await assert.rejects(runtimeWith(starting).start(() => wanted), RuntimeError);
+  assert.deepEqual(starting.seen.spawns, [], "nothing was started");
+  // Still wanted, or nobody asking: both go through as before.
+  const kept = harness(RUNNING);
+  assert.deepEqual(await runtimeWith(kept).stop(GEN, () => true), { ok: true, message: "" });
+  assert.equal(kept.seen.runs.filter(run => run.args.includes("stop")).length, 1);
+  const plain = harness();
+  await runtimeWith(plain).start();
+  assert.equal(plain.seen.spawns.length, 1);
 });

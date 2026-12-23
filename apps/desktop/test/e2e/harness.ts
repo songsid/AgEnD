@@ -21,14 +21,15 @@
  * the scratch directory (`E2E_PRIVATE`), never to the results: the runner checks that they appear nowhere else.
  */
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { app, BrowserWindow, session, webContents } from "electron";
+import { app, BrowserWindow, clipboard, session, webContents } from "electron";
 import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
+import { browserCommandLineProblems, commandLineText, hasSwitchValue } from "./command-lines.js";
 import { reasonRowProblems } from "./layout-checks.js";
 
 const run = promisify(execFile);
@@ -105,21 +106,30 @@ const procField = (pid: number, file: string, key: string): string | null => {
 const sessionIdOf = (pid: number): number => Number(readFileSync(`/proc/${pid}/stat`, "utf-8").split(") ").pop()!.split(" ")[3]);
 
 async function main(): Promise<void> {
-  const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8") });
+  const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8"), isFile: path => existsSync(path) && statSync(path).isFile() });
   const home = config.runtime.agendHome;
 
   const codes: string[] = [];
-  const counts = { starts: 0, stops: 0, confirms: 0 };
+  const counts = { starts: 0, stops: 0, confirms: 0, agentLists: 0, browserConfirms: 0 };
+  let scratchAgents = ["scratch-one", "scratch-two"];
+  let browserConfirmAnswer = false;
+  /** The browsers phase can make the fleet look unconfirmed for a while, as a contradicting pid file would. */
+  let pretendUnproven = false;
+  /** The secrets of the agent browsers this phase turned on: looked for on screen here, and in every file by the runner. */
+  const browserSecrets: string[] = [];
   const external: string[] = [];
   let confirmAnswer = false;
   // The narrow phase stands in a long folder name, and a fleet that refuses the sign-in, so that the bar has to show
   // a reason and "Try again" next to the longest label it will meet.
   const LONG_LABEL = `/home/someone-with-a-long-name/Documents/projects/${"a-rather-long-folder-name/".repeat(4)}fleet`;
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
-    kind: inner.kind, label: PHASE === "narrow" ? LONG_LABEL : inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
-    probe: () => inner.probe(),
-    start: () => { counts.starts += 1; return inner.start(); },
-    stop: generation => { counts.stops += 1; return inner.stop(generation); },
+    kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: PHASE === "narrow" ? LONG_LABEL : inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
+    probe: async () => {
+      const real = await inner.probe();
+      return pretendUnproven ? { ...real, fleet: { kind: "unknown", reason: "E2E: the fleet cannot be confirmed for a moment" } } : real;
+    },
+    start: stillWanted => { counts.starts += 1; return inner.start(stillWanted); },
+    stop: (generation, stillWanted) => { counts.stops += 1; return inner.stop(generation, stillWanted); },
     issueSigninCode: async () => {
       if (PHASE === "narrow") throw new RuntimeError("The fleet refused the sign-in request (HTTP 401)");
       const code = await inner.issueSigninCode();
@@ -127,6 +137,9 @@ async function main(): Promise<void> {
       writeFileSync(join(PRIVATE, `codes-${PHASE}.json`), JSON.stringify(codes), { mode: 0o600 });
       return code;
     },
+    // The scratch fleet has no agents (it must start none). The browsers phase stands two names in: the shell asks
+    // for this list only once it has proven the fleet, and that is part of what the phase checks.
+    agents: () => { counts.agentLists += 1; return PHASE === "browsers" ? [...scratchAgents] : inner.agents(); },
   });
 
   const shell: RunningShell = await startShell(app, {
@@ -136,6 +149,8 @@ async function main(): Promise<void> {
     wrapRuntime,
     openExternal: url => { external.push(url); },
     confirmStop: async () => { counts.confirms += 1; return confirmAnswer; },
+    dataDir: app.getPath("userData"),
+    confirmBrowserOn: async () => { counts.browserConfirms += 1; return browserConfirmAnswer; },
   });
   const origin = shell.runtime.origin;
   const port = Number(new URL(origin).port);
@@ -171,7 +186,7 @@ async function main(): Promise<void> {
   /** Nothing a screenshot could show carries a code or the token: every page's address, text and form fields. */
   const nothingSecretOnScreen = async (): Promise<boolean> => {
     const token = existsSync(join(home, "web.token")) ? readFileSync(join(home, "web.token"), "utf-8").trim() : "";
-    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : [])];
+    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets];
     let looked = 0;
     for (const contents of webContents.getAllWebContents()) {
       // A view that has loaded nothing yet shows nothing, and would never answer a script.
@@ -184,15 +199,18 @@ async function main(): Promise<void> {
     return looked >= 1;
   };
   const screenshot = async (name: string): Promise<void> => {
-    check(`${name}: no code or token is on screen when the screenshot is taken`, await nothingSecretOnScreen());
+    const clean = await nothingSecretOnScreen();
+    check(`${name}: no code or token is on screen when the screenshot is taken`, clean);
+    // A screen that shows a secret is not pictured at all: the failed check is all that is kept of it.
+    if (!clean) return;
     await sleep(400);
     await run("import", ["-display", DISPLAY, "-window", "root", join(OUT, `${name}.png`)]);
   };
 
   // ── Both phases: the shell's own page is isolated ──
   check("shell page is the app's own page", shellPage.getURL() === SHELL_PAGE, shellPage.getURL());
-  check("shell page has no Node and only the five bridge calls", JSON.stringify(await inShell(`[typeof require, typeof process, typeof module, Object.keys(window.agendShell).sort().join(",")]`))
-    === JSON.stringify(["undefined", "undefined", "undefined", "get,onStatus,retryDashboard,start,stop"]));
+  check("shell page has no Node and only the fourteen bridge calls", JSON.stringify(await inShell(`[typeof require, typeof process, typeof module, Object.keys(window.agendShell).sort().join(",")]`))
+    === JSON.stringify(["undefined", "undefined", "undefined", "browsers,chooseSetup,copyBrowserConfig,get,onBrowsers,onSetup,onStatus,openSetup,panel,retryDashboard,setup,start,stop,turnBrowser"]));
 
   if (PHASE === "squatter") {
     // Another program answers on the fleet's address and says it finished starting; `fleet.pid` holds the number of
@@ -354,6 +372,179 @@ async function main(): Promise<void> {
       box.retry.shown && box.label.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width
       && box.retry.right - box.retry.left >= 60 && box.stop.right - box.stop.left >= 60, box);
     await screenshot("02c-narrow-reason");
+  } else if (PHASE === "browsers") {
+    await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
+    await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open", 90_000);
+    const dataDir = join(app.getPath("userData"), "agent-browsers");
+    interface Row { agent: string; state: string; stateText: string; button: string; disabled: boolean; path: string; notes: string[]; copy: boolean }
+    const panel = (): Promise<{ open: boolean; mainHidden: boolean; toggle: string; intro: string; empty: string; rows: Row[] }> => inShell(`(() => ({
+      open: !document.getElementById("browsers").hidden, mainHidden: document.getElementById("main").hidden, toggle: document.getElementById("browsers-toggle").textContent,
+      intro: document.getElementById("browsers-intro").textContent, empty: document.getElementById("browsers-empty").hidden ? "" : document.getElementById("browsers-empty").textContent,
+      rows: Array.from(document.querySelectorAll(".browser-row")).map(row => ({ agent: row.dataset.agent, state: row.dataset.state, stateText: row.querySelector(".browser-state").textContent,
+        button: row.querySelector(".browser-turn").textContent, disabled: row.querySelector(".browser-turn").disabled,
+        path: row.querySelector(".browser-path") ? row.querySelector(".browser-path").textContent : "", notes: Array.from(row.querySelectorAll(".browser-how")).map(p => p.textContent),
+        copy: row.querySelector(".browser-copy") !== null })) }))()`);
+    const rowOf = async (agent: string): Promise<Row | undefined> => (await panel()).rows.find(row => row.agent === agent);
+    const turn = (agent: string): Promise<void> => inShell(`document.querySelector('.browser-row[data-agent="${agent}"] .browser-turn').click()`);
+    const stateOf = (agent: string, wanted: string, ms: number): Promise<Row | undefined> => waitFor(`${agent}'s browser to be ${wanted}`, () => rowOf(agent), row => row?.state === wanted, ms);
+    /** The processes whose command line names this agent's folder: its browser and that browser's children. */
+    /** Each as one text: see command-lines.ts for why whole arguments cannot be compared. */
+    const processesOf = (agent: string): string[] => {
+      const found: string[] = [];
+      for (const entry of readdirSync("/proc")) {
+        if (!/^[0-9]+$/.test(entry)) continue;
+        try {
+          const line = commandLineText(readFileSync(`/proc/${entry}/cmdline`, "utf-8"));
+          if (line.includes(`${join(dataDir, agent)}/`)) found.push(line);
+        } catch { /* it ended */ }
+      }
+      return found;
+    };
+    const gone = (agent: string, ms: number): Promise<number> => waitFor(`${agent}'s browser processes to end`, () => processesOf(agent).length, count => count === 0, ms);
+    /** The config file of a browser that is on: its secret is noted for the scans, and never written to the results. */
+    const readConfig = (file: string): { endpoint: string; secret: string; mode: number } => {
+      const config = JSON.parse(readFileSync(file, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: { Authorization: string } } };
+      const secret = config.browser.cdpHeaders.Authorization.replace(/^Bearer /, "");
+      browserSecrets.push(secret);
+      writeFileSync(join(PRIVATE, "browser-secrets-browsers.json"), JSON.stringify(browserSecrets), { mode: 0o600 });
+      return { endpoint: config.browser.cdpEndpoint, secret, mode: statSync(file).mode & 0o777 };
+    };
+    const capture = async (name: string): Promise<void> => {
+      const clean = await nothingSecretOnScreen();
+      check(`${name}: no code, token or browser secret is on screen when the picture is taken`, clean);
+      if (!clean) return;
+      writeFileSync(join(OUT, `${name}.png`), (await shellPage.capturePage()).toPNG());
+    };
+
+    // ── The dashboard's page has no way in ──
+    // By exact name: the dashboard has globals of its own whose names begin with "Agend", and they are not the shell's.
+    const dashboardHas = await within("the dashboard", shell.dashboardView.webContents.executeJavaScript(
+      "JSON.stringify([typeof window.agendShell, typeof require, typeof process, typeof module, ['agendShell', 'electron', 'ipcRenderer', 'require', 'process'].filter(name => name in window)])", true) as Promise<string>);
+    check("the dashboard's page has no way to turn a browser on: no bridge, no Node, nothing of the shell", dashboardHas === JSON.stringify(["undefined", "undefined", "undefined", "undefined", []]), dashboardHas);
+
+    // ── The panel: one place, every agent off ──
+    const closed = await panel();
+    check("before it is opened: the bar offers the panel, and the dashboard shows", !closed.open && closed.toggle === "Agent browsers" && shell.dashboardView.getVisible(), closed);
+    await press("browsers-toggle");
+    const opened = await waitFor("the panel to open", panel, view => view.open && view.rows.length === 2, 10_000);
+    check("the panel lists the fleet's agents, each Off with one button, in place of the dashboard",
+      opened.mainHidden && opened.toggle === "Back" && !shell.dashboardView.getVisible() && opened.empty === ""
+      && JSON.stringify(opened.rows.map(row => [row.agent, row.state, row.stateText, row.button, row.disabled, row.path])) === JSON.stringify([["scratch-one", "off", "Off", "Turn on", false, ""], ["scratch-two", "off", "Off", "Turn on", false, ""]]),
+      opened);
+    check("nothing of an agent's browser exists before a person turns one on", processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0 && !existsSync(dataDir));
+    await capture("05-browsers-off");
+
+    // ── The first On asks; "Cancel" leaves everything off ──
+    browserConfirmAnswer = false;
+    await turn("scratch-one");
+    await waitFor("the question before the first On", () => counts.browserConfirms, count => count === 1, 10_000);
+    await sleep(800);
+    check("Turn on asks first, and without a yes nothing starts", (await rowOf("scratch-one"))?.state === "off" && processesOf("scratch-one").length === 0, await rowOf("scratch-one"));
+
+    // ── With a yes: this agent's browser, and only this agent's ──
+    const portsBefore = listeningPorts();
+    browserConfirmAnswer = true;
+    await turn("scratch-one");
+    const on = await stateOf("scratch-one", "on", 60_000);
+    const file = on?.path ?? "";
+    const first = readConfig(file);
+    // What is wrong is named by its condition, never by a value (command-lines.ts, tried in the unit tests on both
+    // forms a command line can have).
+    const lineProblems = browserCommandLineProblems(processesOf("scratch-one"), { profileDir: join(dataDir, "scratch-one", "profile"), secrets: browserSecrets });
+    check("after a yes the agent's browser is on: one process on the pipe with its own profile and its sandbox, and no secret or debugging port in any command line",
+      counts.browserConfirms === 2 && lineProblems.length === 0, { confirms: counts.browserConfirms, problems: lineProblems });
+    // The browser itself listens on nothing: the one new port is the door's, the one the config file names.
+    const newPorts = listeningPorts().filter(port => !portsBefore.includes(port));
+    check("turning a browser on opens exactly one port on this computer: the door named in the config file",
+      newPorts.length === 1 && first.endpoint.startsWith(`ws://127.0.0.1:${newPorts[0]}/`), { newPorts, door: first.endpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1") });
+    check("its config file is in this agent's folder, its owner's alone, and names a door on this computer with a secret",
+      file.startsWith(`${join(dataDir, "scratch-one")}/`) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
+    check("the row shows the file, how to use it, and that the agent's tool must be restarted after Off and On",
+      on?.button === "Turn off" && on.copy && on.notes.length === 2 && on.notes[0]!.includes("--config") && on.notes[1]!.includes("restart the agent's Playwright MCP"), on);
+    check("the other agent is untouched", (await rowOf("scratch-two"))?.state === "off" && processesOf("scratch-two").length === 0);
+    await capture("05b-browser-on");
+    // ── The same at the window's smallest size ──
+    shell.window.setSize(640, 420);
+    await sleep(800);
+    const small = await inShell<{ width: number; overflow: boolean; buttons: Array<{ left: number; right: number }>; path: { right: number; lines: number } }>(`(() => {
+      const area = document.getElementById("browsers"), path = document.querySelector(".browser-path");
+      return { width: window.innerWidth, overflow: area.scrollWidth > area.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth + 1,
+        buttons: Array.from(document.querySelectorAll("#bar button:not([hidden]), .browser-turn, .browser-copy")).map(node => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right }; }),
+        path: { right: path.getBoundingClientRect().right, lines: Math.round(path.getBoundingClientRect().height / parseFloat(getComputedStyle(path).lineHeight || "16")) } };
+    })()`);
+    check("at the smallest window every button of the panel and the bar is whole and inside, and the long path wraps instead of pushing them out",
+      small.width <= 640 && !small.overflow && small.buttons.length >= 5 && small.buttons.every(box => box.left >= 0 && box.right <= small.width) && small.path.right <= small.width, small);
+    await capture("05c-browsers-narrow");
+    shell.window.setSize(1280, 860);
+    await sleep(600);
+    await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-copy').click()`);
+    check("Copy path puts the file's path, and nothing else, on the clipboard", await waitFor("the clipboard", () => clipboard.readText(), text => text === file, 5_000) === file);
+
+    // ── Off, and On again without a second question, with a new secret ──
+    await turn("scratch-one");
+    await stateOf("scratch-one", "off", 30_000);
+    await gone("scratch-one", 20_000);
+    check("Off: the browser's processes are gone and its config file is deleted, the profile stays", processesOf("scratch-one").length === 0 && !existsSync(file) && existsSync(join(dataDir, "scratch-one", "profile")));
+    await turn("scratch-one");
+    const again = await stateOf("scratch-one", "on", 60_000);
+    const second = readConfig(again?.path ?? "");
+    check("On again asks no second time in this run, and the file's secret is a new one", counts.browserConfirms === 2 && second.secret !== first.secret && processesOf("scratch-one").length > 0);
+
+    // ── A second agent's browser; Off for one leaves the other running ──
+    await turn("scratch-two");
+    const other = await stateOf("scratch-two", "on", 60_000);
+    const otherConfig = readConfig(other?.path ?? "");
+    check("the second agent is asked about by itself, and gets a browser, a door and a secret of its own",
+      counts.browserConfirms === 3 && otherConfig.secret !== second.secret && otherConfig.endpoint !== second.endpoint && browserCommandLineProblems(processesOf("scratch-two"), { profileDir: join(dataDir, "scratch-two", "profile"), secrets: browserSecrets }).length === 0);
+    await turn("scratch-one");
+    await stateOf("scratch-one", "off", 30_000);
+    await gone("scratch-one", 20_000);
+    check("Off for one agent leaves the other agent's browser running, with its file",
+      processesOf("scratch-one").length === 0 && processesOf("scratch-two").length > 0 && existsSync(other?.path ?? "x") && (await rowOf("scratch-two"))?.state === "on");
+
+    // ── The agent leaves the fleet: its browser goes off by itself ──
+    scratchAgents = ["scratch-one"];
+    await gone("scratch-two", 30_000);
+    const left = await waitFor("the list without the agent", panel, view => view.rows.length === 1, 15_000);
+    check("when an agent is gone from the fleet, its browser is turned off and it is no longer listed", processesOf("scratch-two").length === 0 && left.rows[0]!.agent === "scratch-one" && !existsSync(other?.path ?? "x"));
+    scratchAgents = ["scratch-one", "scratch-two"];
+    await sleep(3_000);
+
+    // ── "Cannot confirm": one unclear look takes no browser away; three do, and nothing can be turned on meanwhile ──
+    await turn("scratch-one");
+    const third = await stateOf("scratch-one", "on", 60_000);
+    readConfig(third?.path ?? "");
+    pretendUnproven = true;
+    await waitFor("the shell to say Cannot confirm", () => shell.status().state, state => state === "unclear", 30_000);
+    // The page hears of it a moment later; it is not waited for long, or the doubt would no longer be a short one.
+    const doubt = await waitFor("the page to hear of it", panel, view => view.empty !== "", 1_500).catch(() => panel());
+    pretendUnproven = false;
+    await waitFor("the fleet to be confirmed again", () => shell.status().state, state => state === "running", 30_000);
+    await sleep(2_500);
+    check("a short \"Cannot confirm\" leaves the browser on; meanwhile it could be turned off and none could be turned on",
+      processesOf("scratch-one").length > 0 && (await rowOf("scratch-one"))?.state === "on" && doubt.empty === "This fleet cannot be confirmed right now, so no browser can be turned on."
+      && JSON.stringify(doubt.rows.map(row => [row.agent, row.button, row.disabled])) === JSON.stringify([["scratch-one", "Turn off", false]]), doubt);
+    pretendUnproven = true;
+    await waitFor("the shell to say Cannot confirm again", () => shell.status().state, state => state === "unclear", 30_000);
+    await gone("scratch-one", 40_000);
+    const unproven = await waitFor("the panel to empty", panel, view => view.rows.length === 0, 15_000);
+    check("a \"Cannot confirm\" that lasts turns the agents' browsers off, and the agents are not listed",
+      shell.status().state === "unclear" && processesOf("scratch-one").length === 0 && unproven.empty === "This fleet cannot be confirmed right now, so no browser can be turned on.", { state: shell.status().state, empty: unproven.empty });
+    pretendUnproven = false;
+    await waitFor("the fleet to be proven again", () => shell.status().state, state => state === "running", 30_000);
+    const back = await waitFor("the list to come back", panel, view => view.rows.length === 2, 15_000);
+    check("when the fleet is proven again, the agents are listed again and every browser is still off", back.rows.every(row => row.state === "off") && processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0, back.rows.map(row => [row.agent, row.state]));
+
+    // ── Back to the dashboard; and one browser left on, for the shell to close when it quits ──
+    await turn("scratch-one");
+    const last = await stateOf("scratch-one", "on", 60_000);
+    readConfig(last?.path ?? "");
+    await press("browsers-toggle");
+    await waitFor("the dashboard to open again", () => shell.status().dashboard, state => state === "open", 90_000);
+    const closedAgain = await waitFor("the panel to close", panel, view => !view.open, 10_000);
+    check("Back returns to the dashboard, with the browser still on", closedAgain.toggle === "Agent browsers" && shell.dashboardView.getVisible() && processesOf("scratch-one").length > 0);
+    check("the question before the first On was put three times in all: once refused and once for each agent", counts.agentLists > 0 && counts.browserConfirms === 3, counts);
+    // That browser is left on: the runner checks that nothing of it is left once the shell has quit.
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
     check("a fleet that was left running is found running, with no Start", counts.starts === 0, { counts, seen });
@@ -405,5 +596,7 @@ const giveUp = (reason: string): void => {
 app.disableHardwareAcceleration();          // Xvfb has no GPU
 registerShellScheme();
 // A phase that has not finished in four minutes never will: say how far it got, and leave.
-setTimeout(() => giveUp("the phase did not finish in 240 s"), 240_000).unref();
+// The browsers phase starts a browser five times and waits out "Cannot confirm" twice: it gets longer.
+const PHASE_LIMIT_S = PHASE === "browsers" ? 420 : 240;
+setTimeout(() => giveUp(`the phase did not finish in ${PHASE_LIMIT_S} s`), PHASE_LIMIT_S * 1000).unref();
 void app.whenReady().then(main).catch(err => giveUp(String((err as Error).message)));

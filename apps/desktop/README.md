@@ -22,44 +22,35 @@ Plan and reasons for Electron: task board card M-5204. This folder is M1 (S-423)
 ## Which process is the fleet
 
 A process id proves nothing: after a crash, the number in a leftover `fleet.pid` can belong to any program, and
-`fleet stop` signals whatever number is there. So the shell proves the fleet. All of these must hold at the moment of
-the look:
+`fleet stop` signals whatever number is there. So the fleet proves who it is, and the shell checks the proof.
 
-- `fleet.lock` is a fleet's record (not an update's or the setup page's) and names a living process of this person;
-- that process's command line is a fleet start, as AgEnD checks its own lock (`src/fleet-lock.ts`);
-- `fleet.pid`, when it exists, names the same process. A pid file that names another living program, of any kind,
-  contradicts the lock: that is "Cannot confirm";
-- and the process is tied to this fleet: it holds the listening socket on the fleet's address, or this shell started
-  it itself and it is still running. Once tied, the same lock record and the same process stay tied through a look
-  that gets no answer. "The same process" is told by its identity (on Linux its start tick), never by its id alone,
-  and when the shell's own child ends, everything known about it ends too.
-- and the lock record is not one the shell knows to be a leftover. A record whose process was seen gone, ended as
-  the shell's own child, or turned out to be another process under the same id is never proven again, not even by a
-  process that holds the fleet's address: another fleet that was given the old id and the old port would pass that
-  test. Only a new lock record, which every fleet start writes, can be tied afresh. Until then: "Cannot confirm".
+- **The proof.** At every look the shell sends what answers on the fleet's address a new random challenge
+  (`POST /auth/fleet-identity`, in AgEnD). The answer is an HMAC keyed with the fleet's web token, over the port, the
+  challenge, and the fleet's own `fleet.lock` nonce and process id. The shell reads the token, the nonce and the id
+  from the fleet's folder, calculates the same, and compares. Only the process that holds this folder's lock and
+  knows its token can answer; an answer fetched from a fleet on another port does not fit.
+- **Nothing about the process is inspected for it,** so it is the same on Linux, macOS and Windows. The earlier
+  proof read `/proc` (who owns the listening socket, a process's start tick) and existed on Linux only; it is gone,
+  and with it the two cases where a reused process id could pass.
+- **No credential travels with the question.** The web token and the session cookie go out, and Stop is sent, only
+  after a proof taken immediately before, each with a challenge of its own.
+- `src/fleet-identity-proof.ts` is AgEnD's own file, copied; a unit test keeps the two identical.
 
-No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that. The start tick is
-only ever compared with an earlier reading of itself.
+What the shell shows:
 
-The web token and the session cookie go only to an address whose listening socket that process holds, proven by a
-look taken immediately before. Stop is sent only for a fleet proven this way, and the proof is taken once more right
-before the command.
+- **Starting**, without Start or Stop: a process holds the fleet's lock and nothing answers yet.
+- **Not this fleet**: something answers on the fleet's address and either the folder holds no lock, or the proof it
+  gave does not fit. The dashboard is not opened and no sign-in data is sent.
+- **Cannot confirm**, with the reason: what answers gave no proof at all (an AgEnD older than this app cannot, and
+  neither can another program), or the folder's files contradict each other. Neither Start nor Stop.
+- **A leftover lock.** On Linux the shell reads the command line of the process a lock names (`/proc`, for this one
+  purpose): a program that is not a fleet start has only got the id of a fleet that is gone, the files are ignored
+  and Start works. Where command lines are not read (Windows), a silent lock holder is shown as starting for the
+  start's allowance; then Start is offered, and AgEnD's own start decides whether a fleet is there.
 
-What the shell shows when this does not hold:
-
-- **Starting**, without Start or Stop: a fleet process holds the lock and nothing listens yet (someone else is
-  starting it).
-- **Not this fleet**: something answers on the fleet's address and it is not the process that holds the lock.
-- **Cannot confirm**, with the reason: something holds the folder that cannot be shown to be a fleet, or this system
-  cannot tell who listens. Neither Start nor Stop, and no dashboard.
-- When the leftover files clearly belong to a fleet that is gone (the id is now some other program), they are
-  ignored and Start works.
-
-What this proof cannot tell: a shell knows a lock record to be a leftover only if it was running when that fleet
-ended. A shell opened afterwards has only the files. If, at that moment, another fleet of this person happens to
-have the dead fleet's process id and to listen on its port, the files and the socket both fit, and the shell takes it
-for this fleet. Closing that needs the fleet to prove itself with something only its own folder holds; that is
-planned with the Windows work (M4) and not built here.
+**What this does not cover: a fleet inside WSL, reached from Windows.** A program on the Windows side could take the
+port and pass the challenge on to the real fleet. The proof cannot see that, and no field in it would. It has to be
+solved in how the app reaches a WSL fleet.
 
 ## Layout
 
@@ -92,6 +83,50 @@ The port is `health_port` in that folder's `fleet.yaml` (19280 when it names non
 `env`, when given, is the daemon's whole environment. A file with an unknown key or a relative path is refused; the
 shell never falls back to the default fleet when its configuration is wrong.
 
+`"node"` and `"entry"` in `runtime`, given together, name AgEnD's Node and its CLI entry outright; the `agend`
+launcher is then not asked. On Windows that launcher is a `.cmd` file, which cannot be run without a shell, so there
+both are needed.
+
+### Windows
+
+- **The first page.** On Windows the app opens on "Where should AgEnD run on this PC?": Windows itself or WSL, with
+  what was found on the PC (the system, WSL 2, Chrome, AgEnD, Codex and Claude). Nothing is started or looked at
+  before the choice. It is kept in the app's own folder (`install-choice.json`), and "Setup" in the bar opens the
+  page again. Choosing WSL shows what the app would do; connecting to a fleet inside WSL is not built yet.
+- **One folder for a test.** `node apps/desktop/scripts/make-test-folder.mjs <folder>` assembles a folder that holds
+  everything the app, AgEnD and Claude Code write: AgEnD's home, the app's data and profiles, temp, a pinned Claude
+  Code and its sign-in. The folder must be inside the person's own profile folder (`%USERPROFILE%`), and any other
+  place is refused: the folder holds secrets, a file's mode protects nothing on Windows, and a folder on another
+  drive or directly under `C:\` can usually be read by every user of the PC. (The GitHub job's scratch folder is the
+  one exception.) The app's own data is named outright in the folder's settings (`dataDir`), because Electron does
+  not follow a changed `APPDATA` on Windows. It writes `start-app.cmd`, `sign-in-claude.cmd` and `sign-out.cmd`. Nothing outside the
+  folder is changed, and the scripts' PATH holds the folder and Windows only. Deleting the folder removes it all.
+  Claude Code is pinned by content: its two archives are downloaded, their SHA-512 is compared with the values in
+  the script before anything is unpacked or started, and the program is unpacked from those bytes by the script
+  itself, without npm. A mismatch stops the script. The sign-in and sign-out windows speak Traditional Chinese with
+  English below, printed by one small program (`scripts/test-folder-tools/claude-session.mjs`) so that they are
+  readable in any command window. They say that the PC's browser stays signed in after a sign-out of Claude Code,
+  recommend a private window, and end with the person's own step: signing out of claude.ai in that browser. Where
+  the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
+  test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
+  `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made
+  from (`commit.txt`) and is made only from a checkout that is that commit's own: no uncommitted change, no file
+  git does not know anywhere in it, and no ignored file inside a source folder (such a file would be compiled or
+  copied like any other). The script does the build itself: it deletes AgEnD's and the app's build output and
+  builds both again before it writes anything, so that what the folder runs was built from that commit. **So it
+  must not be run in a checkout that a running AgEnD uses:** that AgEnD would lose its program files under it. Use
+  a checkout of its own, best a fresh clone. `npm ci` in both places comes before it. The built files stay in the
+  checkout and the folder only names them, so the folder also keeps a record of them (`build-record.json`: a count
+  and a SHA-256 of each of the two build folders), and `start-app.cmd` compares it before it starts anything
+  (`scripts/test-folder-tools/verify-build.mjs`, a program that does nothing else and says no to everything that is
+  not plainly right: no record, an incomplete one, another commit than `commit.txt`, a changed build). A checkout that was built again since, at another commit or the
+  same, is refused with one sentence: make the folder again. The agents' browsers are switched
+  off in its settings unless it is made with `--agent-browser on`. A folder path with a `%` or a `"` is
+  refused: the scripts could not be written safely.
+- **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
+  `test/e2e/windows-run.mjs`): the first page, Start, the dashboard signed in, the app closed with AgEnD left
+  running, the app opened again, Stop.
+
 ## The window's limits
 
 - Both pages run with `sandbox`, `contextIsolation` and without Node. Developer tools are off, and there is no menu.
@@ -116,8 +151,8 @@ shell never falls back to the default fleet when its configuration is wrong.
 
 - They do not keep out another program running as the same person. Such a program can read `web.token` from disk.
   The limits protect against web pages, mistakes and accidental exposure.
-- Proving that the fleet's own process holds the listening socket works on Linux only (it reads `/proc`). On another
-  system the shell shows "Cannot confirm" and opens no dashboard. M4 adds the proof for each place a daemon can run.
+- The fleet's proof of identity needs an AgEnD that has it (`POST /auth/fleet-identity`). With an older AgEnD the
+  shell shows "Cannot confirm" and opens no dashboard.
 - Between the last look and `fleet stop` reading `fleet.pid` there is still a moment. It is as short as the shell
   can make it; closing it for good needs `fleet stop` itself to check the process, which is AgEnD's code, not the
   shell's.
@@ -129,10 +164,106 @@ shell never falls back to the default fleet when its configuration is wrong.
 - A dashboard link to an HTML preview opens in the system browser, where the person is not signed in to the
   dashboard. Previews inside a chat work as they do in a browser.
 
+## Agent browsers
+
+Each agent of the fleet can have a browser of its own, which a Playwright MCP drives. It is separate from the shell
+and from the person's own browser, and it is **off until a person turns it on**.
+
+- **Where.** "Agent browsers" in the bar opens a panel in place of the dashboard: the fleet's agents, each Off or On.
+  Nothing is saved: after the shell is closed and opened again, every browser is off.
+- **The first On for an agent asks first**, and says what it means: the agent can then open any website and services
+  on this computer, can use any account signed in to in that browser, and "Read only" cannot be enforced there.
+- **While it is on**, the panel shows the path of a config file, with "Copy path". Start that agent's Playwright MCP
+  with `--config <that file>`. The file's content is new at every On, so the agent's tool must be restarted after
+  Off and On. Writing this into an agent's CLI configuration is not done by the shell.
+- **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is
+  no longer in the fleet, when "Cannot confirm" has lasted three looks (one unreadable look takes no browser away,
+  but nothing can be turned on meanwhile), and when the shell quits. When the shell is ended hard (a crash, the Task
+  Manager), nothing gets to clean up: the browser ends because its only connection to the shell's helper breaks, and
+  the config file stays, with a secret that opens nothing any more, until the shell starts again and deletes it.
+  The GitHub Windows run ends the app that way with a browser on and looks for what is left.
+- **Which browser.** The installed Chrome, with a profile folder of the agent's own under the shell's data folder.
+  Without Chrome, the Chromium named by `agentBrowser.chromium` in the shell's configuration: an absolute path to an
+  existing file, or the shell refuses to start and says why. Edge is not used. The person's own browser profile is
+  never used: a profile path at or inside one is refused. Both that rule and the search for a Chrome installed for
+  one user only read `LOCALAPPDATA` from the app's environment: started from the test folder, whose environment
+  names its own folder there, the rule guards that folder and such a Chrome is not found. The agent's profile is
+  under the app's own data folder in every case.
+- **On a PC managed by a company,** the company's settings for Chrome apply to the agent's profile too: sign-in with
+  the Windows account, single sign-on to the company's cloud accounts, extensions that are installed by force. The
+  agent's browser can then be signed in as the person without anyone signing in. The first On says so. To see what
+  applies, open `chrome://policy` in the person's own Chrome.
+
+### How it is built
+
+- One **helper process** per browser (an Electron utility process) starts the browser and holds its "door". Its
+  environment is picked by name (PATH, HOME, the display, the language): no token or key that happens to be in the
+  shell's environment reaches a browser. The shell's main process listens on nothing and never holds a browser's
+  secret.
+- The browser is started with `--remote-debugging-pipe`: it has **no debugging port** at all.
+- The **door** is a WebSocket on 127.0.0.1, on a port the system picks, that passes the protocol on to the pipe. It
+  wants a secret in a header, refuses anything that comes with a web page's `Origin`, serves one client at a time,
+  and has no page listing. The secret is new at every On and exists in one place: the agent's config file, readable
+  by its owner only, deleted at Off. It is never in a command line, a log or a message between processes.
+- The panel is the shell's own page. The dashboard's page has no bridge to the shell, so it cannot turn a browser on
+  and never sees a path. The shell's page can send an agent's name and "on" or "off"; whether that agent exists,
+  whether its fleet is proven, and where its file is are decided in the main process. The agents' names are read
+  from the fleet's `fleet.yaml` only while the shell says "Running".
+
+### What this does and does not keep apart
+
+**An agent that works around its tool can read and write the person's files, even with `file://` blocked.** The
+browser runs as the person, and the protocol that drives it controls everything about it. The first On says so.
+
+- **Who should get a browser:** only an agent that may already use this computer with the person's own rights. For
+  an agent whose file access is limited, turning on a browser removes that limit.
+- **A condition for shipping, which this prototype does not meet:** agents with limited file access get a browser
+  only when it runs with fewer rights than the person (another user, a container, the system's own sandboxing).
+
+- **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
+  file's mode), and the dashboard. The file's mode keeps other users out on Linux and macOS only. On Windows a mode
+  protects nothing: there it would rest on the permissions of the folder the file is in, and the agent browser has
+  not been tried on Windows at all.
+- **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
+  an agent's config file and use its browser. Each agent has its own browser, profile and cookies, but that is order,
+  not a wall.
+- **No "Read only".** An agent with this browser can click, type and send. The tool's read-only switches are the
+  agent's own to set.
+- **Websites and this computer's services are reachable.** As an experiment, a guard was built that refuses private
+  addresses (in the protocol relay, and with a filtering proxy for the browser's own requests). In the container test,
+  nine ways of reaching a local service worked without it and none with it. That part is **not switched on** in the shell:
+  agents are often meant to test a service on this computer. Whether to offer it is an open decision.
+- **Local files.** Three things stand between an agent and a file on this computer, none of them a wall:
+  the agent's own tool refuses `file://` addresses by default, and the shell's config file never lifts that; the
+  door **always** refuses a command that carries a `file:` address in any parameter that holds an address, guard or
+  no guard, reading the address as the browser reads it (tabs and line breaks dropped, control characters cut from
+  both ends, any number of `view-source:` in front), and lets the commands that open a page (`Page.navigate`,
+  `Target.createTarget`) open only `http:`, `https:` and `about:blank` (a new tab opened at a file's address does show its content, through a door that refuses nothing); and
+  the browser itself refuses a page that tries to go to a file.
+- **What that does not stop, measured in the container test** through every door, the guard included. All three
+  take a file's path, not an address, so no rule about addresses sees them:
+  - **Read, the file field:** `DOM.setFileInputFiles` put a file of the computer into a page's file field, and the
+    page's script read its content. Playwright's own upload uses this command, so it is not refused.
+  - **Read, a drag:** `Input.dispatchDragEvent` with a file's path, dropped on a page, and the page's script read it.
+  - **Write, the download folder:** `Browser.setDownloadBehavior` named a folder, and a page's download was written
+    there under the name the page gave it. That is how writing leads to full rights: a file placed in a folder that
+    is run at sign-in runs as the person. Playwright sets this folder itself when it connects.
+  One more command that takes an address, `Network.loadNetworkResource`, is refused for a `file:` address by the
+  browser itself, and by the door before that.
+- **What the door refuses is written down:** the command's name and the door's own sentence, never its parameters,
+  in `door.log` next to the agent's config file, new at every On. A tool that hangs because the door refused
+  something can be explained from it. Playwright's own tool is refused nothing in normal use; its most deeply nested
+  command in the test went 32 levels deep and held 156 values (the door refuses a command above 200,000 values, and
+  none for its depth).
+- **What the door passes on is what it read.** Each command is taken apart, judged, and written out again before it
+  goes to the browser; anything that is not a command is dropped. The browser never gets the client's own bytes, so
+  it cannot read a message differently from how it was judged.
+
 ## Build and test
 
 ```sh
 npm ci            # in this folder; Electron 45.8.2 is pinned
+node node_modules/electron/install.js   # fetches Electron's program; electron@45 no longer does that at install
 npm run build
 npm test          # unit tests, no Electron and no fleet
 ```
@@ -143,6 +274,25 @@ anywhere else. It needs the repository built (`npm ci && npm run build` at the r
 ```sh
 npm run test:e2e  # test/e2e/docker-run.sh; results and screenshots in out/e2e/
 ```
+
+The agent-browser suite drives a real Chromium, which is not in the repository. It is the build that the pinned
+Playwright MCP is made for (Chrome for Testing 159.0.8154.6, Playwright's Chromium 1255). Download it once, check
+it, and unpack it into the ignored folder `.browsers/`:
+
+```sh
+curl -fL -o chrome-linux64.zip https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip
+echo "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  chrome-linux64.zip" | sha256sum -c
+mkdir -p .browsers/chromium-1255 && unzip -q chrome-linux64.zip -d .browsers/chromium-1255
+```
+
+`npm run test:e2e -- shell` runs the window suite alone and needs no Chromium, but then skips the browser panel and
+says so; `-- browser` runs the agent-browser suite alone; without a word, both run.
+
+The agent-browser suite shows, with a real Chromium and a real Playwright MCP: a browser per agent with no debugging
+port and its sandbox on; the door's refusals; separate cookies and tabs per agent; Off; and the address experiment.
+The window suite's panel part shows: the question before the first On, On and Off in the panel, Off for one agent
+leaving the other's browser running, a leaving agent, "Cannot confirm" short and lasting, and that quitting the shell
+leaves no browser and no config file behind.
 
 The container has no network but loopback and none of this computer's home. It sees only the built parts the run
 reads, read-only, and can write only to `out/e2e/`. It has no capabilities and is removed when the run ends.
@@ -161,7 +311,7 @@ under Docker's default filter Electron runs only with `--no-sandbox`, which the 
   file itself is not used: it is a 2020 copy of Docker's default and also allows `io_uring` and every socket family.
 - To check: `diff` the base file against ours shows the one rule and nothing else. In it, two scratch fleets go through
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: a look-alike program on the fleet's address,
-with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent nothing;
+with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent no sign-in data;
 Start, state and the signed-in dashboard; closing the window leaves the fleet running; a Stop that AgEnD refuses
 leaves it running, with the reason readable in a row of its own above the dashboard, also in the smallest window
 with a long folder name; a new shell finds it and needs no new code; Stop
@@ -170,6 +320,6 @@ command line, log, output or file of the shell.
 
 ## Not in M1
 
-The install choice between WSL and native Windows (M4), the agent browser (M2), packaging, signing, automatic
+The install choice between WSL and native Windows (M4), writing the browser's config into an agent's CLI, packaging, signing, automatic
 updates, a tray icon, and starting the fleet when the shell opens. macOS is untested: the shell has no menu, and
 on macOS copy and paste shortcuts need one.

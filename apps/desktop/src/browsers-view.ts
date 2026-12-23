@@ -1,0 +1,107 @@
+/**
+ * What the shell's page shows about the agents' browsers, and when a browser must be turned off: words, switches and
+ * rules, worked out here so that they can be tested without a window. The page shows this and decides nothing.
+ */
+import type { AgentBrowserStatus, BrowserState } from "./agent-browser/manager.js";
+import type { FleetState } from "./controller.js";
+import type { Strings } from "./strings.js";
+
+export interface BrowserRow {
+  agent: string;
+  state: BrowserState;
+  stateText: string;
+  /** What the row's one button would do, or null when there is nothing to press. */
+  action: "on" | "off" | null;
+  actionText: string;
+  /** While the browser is on: the file to point this agent's Playwright MCP at. Empty otherwise. */
+  configPath: string;
+  /** Why it failed; empty otherwise. */
+  detail: string;
+}
+
+export interface BrowsersView {
+  /** False when the app's settings switch the agents' browsers off: the window then offers nothing for them. */
+  enabled: boolean;
+  /** The bar's button, and what it says while the panel is open. */
+  openText: string;
+  closeText: string;
+  intro: string;
+  /** A line under the intro: why nothing is listed, or why nothing can be turned on. Empty when all is as usual. */
+  empty: string;
+  configLabel: string;
+  howTo: string;
+  restartNote: string;
+  copyText: string;
+  rows: BrowserRow[];
+}
+
+/** How many looks "Cannot confirm" must last before the agents' browsers are turned off. */
+export const LOST_PROOFS_BEFORE_OFF = 3;
+
+/**
+ * The agents a browser may be turned ON for right now: the fleet's own list, and only while the fleet is running,
+ * which the controller says only of a fleet whose process it has proven. Before that the list is not read at all.
+ */
+export function listedAgents(state: FleetState, agents: () => string[]): string[] {
+  return state === "running" ? agents() : [];
+}
+
+/**
+ * The browsers to show. While the fleet runs: one row per agent of the fleet. While the fleet cannot be confirmed:
+ * only the browsers that are still on, so that a person can turn them off; nothing can be turned on. Otherwise none.
+ */
+export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserStatus[], known: readonly AgentBrowserStatus[]): AgentBrowserStatus[] {
+  if (state === "running") return [...listed];
+  if (state === "unclear") return known.filter(status => status.state === "on" || status.state === "starting" || status.state === "stopping");
+  return [];
+}
+
+/** `mayOn`: whether a browser may be turned on now (`mayTurnOn`). The row offers On by the same rule the main process decides it by. */
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running"): BrowsersView {
+  const words = strings.browsers;
+  // Switched off in the settings: no row, no button, whatever the fleet's state. The main process refuses On as well.
+  if (!enabled) return { enabled: false, openText: words.open, closeText: words.close, intro: "", empty: "", configLabel: "", howTo: "", restartNote: "", copyText: "", rows: [] };
+  const rows = shown.map((status): BrowserRow => {
+    const action = status.state === "on" ? "off" : mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
+    return {
+      agent: status.agent,
+      state: status.state,
+      stateText: words.state[status.state],
+      action,
+      actionText: action === "off" ? words.turnOff : words.turnOn,
+      // A path is shown only for a browser that is on: the file does not exist otherwise.
+      configPath: status.state === "on" ? status.configPath : "",
+      detail: status.state === "failed" ? status.detail : "",
+    };
+  });
+  const empty = state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";
+  return { enabled: true, openText: words.open, closeText: words.close, intro: words.intro, empty, configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
+}
+
+/**
+ * The agents whose browser must be turned off now.
+ * - The fleet was not proven for `LOST_PROOFS_BEFORE_OFF` completed looks in a row: all of them. What each of those
+ *   looks said instead does not matter, and neither does what the window still shows: the shown state smooths one odd
+ *   look over, and looks that keep changing their reason ("cannot confirm", then "another program") would otherwise
+ *   never end a browser.
+ * - Fewer than that, and the fleet shows as running: those whose agent is no longer in the fleet.
+ * - Fewer than that, and the fleet cannot be confirmed: none yet. One unreadable look must not take a browser away
+ *   from an agent in the middle of its work.
+ * - Anything else (stopped, stopping, starting, a problem, another program on the address): all of them, at once.
+ */
+export function browsersToTurnOff(state: FleetState, listed: readonly string[], known: readonly AgentBrowserStatus[], lostProofs: number): string[] {
+  const live = known.filter(status => status.state === "on" || status.state === "starting");
+  if (lostProofs >= LOST_PROOFS_BEFORE_OFF) return live.map(status => status.agent);
+  if (state === "running") return live.filter(status => !listed.includes(status.agent)).map(status => status.agent);
+  if (state === "unclear") return [];
+  return live.map(status => status.agent);
+}
+
+/**
+ * Whether a browser may be turned ON now. Unlike keeping one, this needs the latest completed look itself to have
+ * proven the fleet (not a state that is still shown from an earlier look), and the fleet to be the one the person
+ * chose to use.
+ */
+export function mayTurnOn(fleet: { state: FleetState; proven: boolean }, chosen: boolean): boolean {
+  return chosen && fleet.state === "running" && fleet.proven;
+}

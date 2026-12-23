@@ -92,18 +92,31 @@ export interface DaemonRuntime {
   readonly origin: string;
   /** Where the output of the start command goes, for the person to read after a failed start. */
   readonly startLogPath: string;
+  /**
+   * Whether a lock left by a fleet that is gone can be told from a fleet that is starting. Where it cannot (no cheap
+   * way to read another process's command line), a silent lock holder is shown as starting for a while and then
+   * Start is offered: AgEnD's own start decides what the lock is worth.
+   */
+  readonly tellsLeftovers: boolean;
 
   probe(): Promise<DaemonProbe>;
-  /** Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all. */
-  start(): Promise<StartHandle>;
+  /**
+   * Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all.
+   * `stillWanted` is asked immediately before the process is started, in the same step: finding out what to run takes
+   * a moment, and a start that is no longer asked for by then (the person chose another fleet) starts nothing.
+   */
+  start(stillWanted?: () => boolean): Promise<StartHandle>;
   /**
    * Ask this fleet, and no other, to stop. `generation` is the one a look just verified: the fleet is looked at again
    * immediately before the command is sent, and nothing is sent unless it is still that same verified process.
-   * Resolves when the stop command has finished.
+   * Resolves when the stop command has finished. `stillWanted` is asked after that last look and immediately before
+   * the command is sent, in the same step: a stop that is no longer asked for by then sends nothing.
    */
-  stop(generation: string): Promise<CommandOutcome>;
+  stop(generation: string, stillWanted?: () => boolean): Promise<CommandOutcome>;
   /** A one-time sign-in code for the dashboard, from the running fleet. Throws a message without secrets on failure. */
   issueSigninCode(): Promise<Secret>;
+  /** The names of this fleet's agents, as its configuration lists them now. Empty when it cannot be read. */
+  agents(): string[];
 }
 
 /** An error whose message is safe to show and log: it is written here, never copied from a response or a URL. */

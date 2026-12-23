@@ -12,6 +12,8 @@
   <span id="state" data-state="stopped" role="status" aria-live="polite"></span>
   <span id="label"></span>
   <span id="spacer"></span>
+  <button id="setup-toggle" type="button" hidden></button>
+  <button id="browsers-toggle" type="button" aria-expanded="false" aria-controls="browsers"></button>
   <button id="retry" type="button" hidden></button>
   <button id="start" type="button" disabled></button>
   <button id="stop" type="button" disabled></button>
@@ -21,6 +23,20 @@
   <p id="hint"></p>
   <p id="note"></p>
 </main>
+<section id="setup" hidden>
+  <h1 id="setup-title"></h1>
+  <p id="setup-intro"></p>
+  <div id="setup-options"></div>
+  <p id="setup-wsl-note" hidden></p>
+  <ol id="setup-wsl-steps" hidden></ol>
+  <h2 id="setup-pc-title"></h2>
+  <dl id="setup-pc"></dl>
+</section>
+<section id="browsers" aria-labelledby="browsers-toggle" hidden>
+  <p id="browsers-intro"></p>
+  <p id="browsers-empty" hidden></p>
+  <ul id="browser-list"></ul>
+</section>
 <script src="chrome.js"></script>
 </body>
 </html>

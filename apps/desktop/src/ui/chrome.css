@@ -111,3 +111,42 @@ button:disabled { opacity: 0.45; cursor: default; }
 #hint { margin: 0; font-size: 16px; max-width: 46em; }
 #note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 [hidden] { display: none !important; }
+
+/* ── The agents' browsers: a panel in place of the dashboard ── */
+#main[hidden], #browsers[hidden] { display: none; }
+#browsers { flex: 1 1 auto; overflow: auto; padding: 20px 24px; }
+#browsers-intro { margin: 0 0 16px; max-width: 46em; }
+#browsers-empty { margin: 0; color: var(--muted); }
+#browser-list { list-style: none; margin: 0; padding: 0; max-width: 60em; }
+.browser-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0 0 10px; }
+.browser-head { display: flex; align-items: center; gap: 12px; }
+.browser-agent { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.browser-state { color: var(--muted); flex: 1 1 auto; white-space: nowrap; }
+.browser-row[data-state="on"] .browser-state { color: var(--ok); }
+.browser-row[data-state="failed"] .browser-state { color: var(--bad); }
+.browser-turn { flex: none; }
+.browser-detail { margin: 8px 0 0; color: var(--bad); }
+.browser-file { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; min-width: 0; }
+.browser-file-label { flex: none; color: var(--muted); font-size: 12px; }
+.browser-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 12px; user-select: all; }
+.browser-copy { flex: none; }
+.browser-how { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+
+/* ── The first page: where AgEnD runs on this PC ── */
+#setup[hidden] { display: none; }
+#setup { flex: 1 1 auto; overflow: auto; padding: 24px; }
+#setup-title { margin: 0 0 8px; font-size: 20px; font-weight: 650; }
+#setup-intro { margin: 0 0 20px; max-width: 46em; }
+#setup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; max-width: 64em; }
+.setup-option { border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.setup-option[data-chosen="true"] { border-color: var(--accent); }
+.setup-name { margin: 0; font-size: 16px; font-weight: 650; }
+.setup-text { margin: 0; flex: 1 1 auto; }
+.setup-use { align-self: flex-start; }
+.setup-option[data-chosen="false"] .setup-use { background: var(--accent); border-color: var(--accent); color: #fff; }
+#setup-wsl-note { margin: 20px 0 6px; font-weight: 600; max-width: 46em; }
+#setup-wsl-steps { margin: 0; padding-left: 1.4em; max-width: 46em; }
+#setup-pc-title { margin: 24px 0 8px; font-size: 14px; font-weight: 650; }
+#setup-pc { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; }
+#setup-pc dt { color: var(--muted); }
+#setup-pc dd { margin: 0; overflow-wrap: anywhere; }
