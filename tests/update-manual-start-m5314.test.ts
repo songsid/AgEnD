@@ -197,19 +197,19 @@ describe("GET /update/idle?start=manual on the fleet's own listener", () => {
 
 describe("what it says about the agents it interrupts", () => {
   it("the terminal: nothing with none working, one, several", () => {
-    expect([interruptedLine(0), interruptedLine(1), interruptedLine(4)]).toEqual([null, "  ℹ 1 agent is working. It stops for a few minutes, then picks up where it was.",
-      "  ℹ 4 agents are working. They stop for a few minutes, then pick up where they were."]);
+    expect([interruptedLine(0), interruptedLine(1), interruptedLine(4)]).toEqual([null, "  ℹ 1 agent is working. It stops for a few minutes. You may need to tell it to continue afterwards.",
+      "  ℹ 4 agents are working. They stop for a few minutes. Some may need you to tell them to continue afterwards."]);
   });
   it("the chat's progress: until the new version starts, in both languages", () => {
     const text = (stage: string, interrupted?: number) => formatUpdateProgress({ startedAt: 0, pid: 1, progress: { stage, version: "2.4.9", target: { adapterId: "a", chatId: "c", messageId: "m" }, ...(interrupted ? { interrupted } : {}) } } as never, 1000);
     for (const stage of ["preparing", "downloading", "installed", "stopping"]) {
-      expect(text(stage, 2)).toMatch(/\n2 agents are working\. They stop for a few minutes, then pick up where they were\.$/);
+      expect(text(stage, 2)).toMatch(/\n2 agents are working\. They stop for a few minutes\. Some may need you to tell them to continue afterwards\.$/);
       expect(text(stage)).not.toContain("working");
     }
     expect(text("preparing", 1)).toContain("\n1 agent is working.");
     for (const stage of ["starting", "complete", "failed"]) expect(text(stage, 2)).not.toContain("working");
     setLocale("zh-TW");
-    expect(text("preparing", 2)).toContain("\n有 2 個 Agent 正在工作，會停下幾分鐘，之後從原處繼續。");
+    expect(text("preparing", 2)).toContain("\n有 2 個 Agent 正在工作，會停下幾分鐘。更新後，有些可能需要你請它繼續。");
   });
 });
 

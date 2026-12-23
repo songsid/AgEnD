@@ -529,7 +529,7 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
       expect(await press(f, g, "now").run).toBe(true);
       await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
-      expect(g.alerts[1].message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n1 agent is working (Alpha helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+      expect(g.alerts[1].message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n1 agent is working (Alpha helper). It stops for a few minutes while AgEnD restarts. You may need to tell it to continue afterwards.");
     } finally { await f.stop(); }
   });
 
@@ -545,7 +545,7 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       expect(g.retired.at(-1)).toMatch(/AgEnD 2\.3\.5-beta\.3 is ready\.[\s\S]*\nUpdate now: asked by Example owner, answer below\.$/);
       await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
       const q = g.alerts[1];
-      expect(q.message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n3 agents are working (Alpha helper, Beta helper and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+      expect(q.message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n3 agents are working (Alpha helper, Beta helper and 1 more). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards.");
       expect(q.choices.map((c: any) => c.label)).toEqual(["Update now", "Cancel"]);
       expect(q.choices.map((c: any) => c.id)).toEqual([expect.stringMatching(/^update-now:[0-9a-f]{32}:go$/), expect.stringMatching(/^update-now:[0-9a-f]{32}:keep$/)]);
       expect(Buffer.byteLength(q.choices[0].id)).toBeLessThanOrEqual(64);
@@ -720,7 +720,7 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       expect(g.alerts[0].choices.map((c: any) => c.label)).toEqual(["立即更新", "閒置時更新", "今晚", "先不要"]);
       expect(await press(f, g, "now").run).toBe(true);
       await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
-      expect(g.alerts[1].message).toBe("現在就把 AgEnD 更新到 2.3.5-beta.3？\n有 3 個 Agent 正在工作（Alpha helper、Beta helper，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+      expect(g.alerts[1].message).toBe("現在就把 AgEnD 更新到 2.3.5-beta.3？\n有 3 個 Agent 正在工作（Alpha helper、Beta helper，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘。更新後，有些可能需要你請它繼續。");
       expect(g.alerts[1].choices.map((c: any) => c.label)).toEqual(["立即更新", "取消"]);
     } finally { await f.stop(); setLocale("en"); }
   });
