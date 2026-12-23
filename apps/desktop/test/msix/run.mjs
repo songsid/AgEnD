@@ -21,6 +21,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateSync, crc32 } from "node:zlib";
+import { cliPart } from "./cli-part.mjs";
 
 if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") { console.error("this runs on GitHub's Windows machine only"); process.exit(2); }
 const repo = resolve("."), desktop = join(repo, "apps", "desktop");
@@ -30,6 +31,10 @@ mkdirSync(join(out, "logs"));
 const NAME = "AgEnD.MsixTest", PUBLISHER = "CN=AgEnD MSIX test", APP_ALIAS = "agend-msix-test.exe", NODE_ALIAS = "agend-msix-node.exe";
 const NODE = { file: "node-v22.24.0-win-x64.zip", from: "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip", sha256: "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366", folder: "node-v22.24.0-win-x64" };
 const port = 19391, base = `http://127.0.0.1:${port}`;
+// Two parts, one per run (MSIX_PART): "first" is start, update and removal; "cli" is AI CLIs and an agent (cli-part.mjs).
+const PART = process.env.MSIX_PART === "cli" ? "cli" : "first", VERSIONS = PART === "cli" ? ["0.0.1.0"] : ["0.0.1.0", "0.0.2.0"];
+/** Values that must not reach the log or a kept file: the web token, a sign-in code, a session's cookie. */
+const secrets = new Set();
 
 const checks = [], notes = [];
 const check = (name, ok, info) => { checks.push({ name, ok: Boolean(ok), ...(info === undefined ? {} : { info }) }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${info !== undefined && !ok ? ` ${JSON.stringify(info).slice(0, 1500)}` : ""}`); };
@@ -172,9 +177,11 @@ const nodeHasName = variant.node !== "none";
   check("the portable Node has the fixed SHA-256", answer.ok && sum === NODE.sha256, { status: answer.status, sum });
   if (sum !== NODE.sha256) throw new Error("the Node archive is not the expected one; nothing was unpacked");
   writeFileSync(zip, bytes);
-  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, `${NODE.folder}/node.exe`], { timeout: 300_000, stdio: "ignore" });
+  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, ...(PART === "cli" ? [] : [`${NODE.folder}/node.exe`])], { timeout: 300_000, stdio: "ignore" });
   check("node.exe is unpacked", unpacked.status === 0 && existsSync(join(work, NODE.folder, "node.exe")));
   mkdirSync(join(stage, "node")); copyFileSync(join(work, NODE.folder, "node.exe"), join(stage, "node", "node.exe"));
+  // For the part that installs a CLI with npm: npm beside the package's Node, where AgEnD's own installer looks for it.
+  if (PART === "cli") { cpSync(join(work, NODE.folder, "node_modules", "npm"), join(stage, "node", "node_modules", "npm"), { recursive: true }); check("npm is beside the package's Node", existsSync(join(stage, "node", "node_modules", "npm", "bin", "npm-cli.js"))); }
   mkdirSync(join(stage, "Assets"));
   png(50, join(stage, "Assets", "StoreLogo.png")); png(150, join(stage, "Assets", "Square150x150Logo.png")); png(44, join(stage, "Assets", "Square44x44Logo.png"));
   note("the package folder was staged in seconds", Math.round((Date.now() - began) / 1000));
@@ -205,10 +212,10 @@ if ($r -eq 0) { $b.ToString() } elseif ($r -eq 15700) { 'none' } else { "error $
 /** AgEnD as it is right now: its lock's process, whether that runs, whether it answers, and whose package Windows says it is in. */
 const agendNow = async () => { const held = lock(), answer = await health(); return { pid: held?.pid ?? null, running: held ? alive(held.pid) : false, answers: answer.answering && answer.startupComplete === true, package: held && alive(held.pid) ? identityOf(held.pid) : "not running" }; };
 
-try {
+main: try {
   // ── 2. Two packages ──
   const packages = {};
-  for (const version of ["0.0.1.0", "0.0.2.0"]) {
+  for (const version of VERSIONS) {
     writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, variant));
     const file = join(work, `agend-${version}.msix`), began = Date.now();
     const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
@@ -292,6 +299,13 @@ $c.Thumbprint`);
     for (const entry of result.checks.filter(entry => !entry.ok)) console.log(`FAIL [${phase}, inside the package] ${entry.name}`);
     return { ran, result };
   };
+
+  // The second step is a run of its own: AI CLIs and an agent. It ends here; the block at the end removes what is left.
+  if (PART === "cli") {
+    await cliPart({ check, note, ps, sleep, work, scratch, home, out, base, pkg, desktop, NODE_ALIAS, startByAlias, paths, runtimeEnv, identityOf, appx, installedNow, health, agendNow, secrets });
+    exit = checks.every(entry => entry.ok) ? 0 : 1;
+    break main;
+  }
 
   // Question 1: does it start?
   const started = await runApp("start", pkg.location);
@@ -402,14 +416,16 @@ $c.Thumbprint`);
   }
   // AgEnD's own logs help to explain a failure. Its home (token, databases) is never kept; the token is cut from what is.
   let token = ""; try { token = readFileSync(join(home, "web.token"), "utf8").trim(); } catch { /* never started */ }
+  if (token.length >= 16) secrets.add(token);
   for (const name of ["daemon.log", "fleet.log", "fleet-fatal.log"]) { try { writeFileSync(join(out, "logs", `agend-${name}`), readFileSync(join(home, name), "utf8")); } catch { /* not written */ } }
   let cut = 0;
   const kept = dir => names(dir).flatMap(name => { const path = join(dir, name); return statSync(path).isDirectory() ? kept(path) : [path]; });
-  if (token.length >= 16) for (const file of kept(out)) { const bytes = readFileSync(file); if (bytes.includes(Buffer.from(token, "utf8")) || bytes.includes(Buffer.from(token, "utf16le"))) { rmSync(file, { force: true }); cut += 1; } }
-  check("no kept file holds AgEnD's web token", cut === 0, { deleted: cut });
+  for (const file of kept(out)) { const bytes = readFileSync(file); if ([...secrets].some(secret => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le")))) { rmSync(file, { force: true }); cut += 1; } }
+  check("no kept file holds AgEnD's web token, a sign-in code or a session's cookie", cut === 0, { deleted: cut });
   if (!checks.every(entry => entry.ok)) exit = 1;
   const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
-  writeFileSync(join(out, "result.json"), `${JSON.stringify({ ok: exit === 0, total: checks.length, failed, notes, checks }, null, 2)}\n`);
+  // The result is written after that search, so the same values are taken out of it here.
+  writeFileSync(join(out, "result.json"), `${[...secrets].reduce((text, secret) => text.replaceAll(secret, "[removed]"), JSON.stringify({ ok: exit === 0, part: PART, total: checks.length, failed, notes, checks }, null, 2))}\n`);
   console.log(`RESULT: ${exit === 0 ? "PASS" : "FAIL"} (${checks.length - failed.length}/${checks.length})`);
   try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }); } catch { console.log("the work folder could not be removed"); }
 }

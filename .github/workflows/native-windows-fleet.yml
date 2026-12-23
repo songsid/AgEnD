@@ -55,9 +55,12 @@ jobs:
       - name: Build the app
         working-directory: apps/desktop
         run: npm run build
-      - name: Package, sign, install, try, update, remove
+      - name: Package, sign, install, try, remove
         env:
           OUT: ${{ runner.temp }}/msix-check
+          # The second step of S-487: AI CLIs and an agent from inside the package (cli-part.mjs). "first" is the run
+          # that passed before: start, update, removal.
+          MSIX_PART: cli
         run: node apps/desktop/test/msix/run.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
