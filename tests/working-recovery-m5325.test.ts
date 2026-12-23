@@ -362,10 +362,10 @@ describe("typing it", () => {
   });
   // The real judge on real-shaped screens: the CLI draws the submit only a moment after the Enter.
   let f2: any;
-  const late = async (backendName: string, backend: Record<string, unknown>, frames: (looks: number) => string, made?: (f: any) => void) => {
+  const late = async (backendName: string, backend: Record<string, unknown>, frames: (looks: number, sent: string) => string, made?: (f: any) => void, before = "\u203a \nREADY") => {
     const f = writer(backendName, backend, "READY"); delete f.d.confirmSubmitted; made?.(f); let entered = false, looks = 0;
     f.d.tmux.sendSpecialKey = vi.fn(async () => { entered = true; return true; });
-    f.d.tmux.capturePane = vi.fn(async () => entered ? frames(looks++) : "\u203a \nREADY");
+    f.d.tmux.capturePane = vi.fn(async () => entered ? frames(looks++, f.d.tmux.pasteBuffer.mock.calls[0][0]) : before);
     const p = f.d.deliverWorkingRecovery("continue", f.row, () => true); await vi.advanceTimersByTimeAsync(6_000); await p;
     return f;
   };
@@ -373,10 +373,26 @@ describe("typing it", () => {
     ["codex", { isDeliveryInputReadyPane: () => true, getBottomReadyPattern: () => /\u203a /m }],
     ["grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }],
   ])("%s: a submit drawn late is still proof, from looking again and not from another Enter", async (name, backend) => {
-    const f = await late(name, backend, n => n < 4 ? "\u203a \nREADY" : "\u203a continue\nworking on it\n\u203a \nREADY");
+    const f = await late(name, backend, (n, sent) => n < 4 ? "\u203a \nREADY" : `\u203a ${sent}\nworking on it\n\u203a \nREADY`);
     expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered"); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
     expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce();
     expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBe(f.row.deliveryId);
+  });
+  // Seen with real Codex on a 36-row screen: the last interruption's prompt scrolls out as this one appears, so the
+  // number of prompts on screen stays the same. What tells them apart is the delivery's own id, which leads the text.
+  const older = "[agend-delivery-id:00000000-0000-4000-8000-000000000001]\ncontinue";
+  it.each([
+    ["codex", { isDeliveryInputReadyPane: () => true, getBottomReadyPattern: () => /\u203a /m }],
+    ["claude-code", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }],
+  ])("%s: a second prompt is proven although the first, in the same words, just scrolled out", async (name, backend) => {
+    const f = await late(name, backend, (_n, sent) => `\u203a ${sent}\nworking on it\n\u203a \nREADY`, undefined, `\u203a ${older}\ndone\n\u203a \nREADY`);
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered"); expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce();
+    expect(f.d.tmux.pasteBuffer.mock.calls[0][0]).toBe(`[agend-delivery-id:${f.row.deliveryId}]\ncontinue`);
+  });
+  it("an earlier prompt in the same words is no proof of this one, even one more of them", async () => {
+    const f = await late("codex", { isDeliveryInputReadyPane: () => true, getBottomReadyPattern: () => /\u203a /m },
+      () => `\u203a ${older}\ndone\n\u203a \nREADY`);
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain");
   });
   it("a submit that never shows stays uncertain after the window, with one Enter", async () => {
     const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, () => "\u203a \nREADY");
@@ -384,9 +400,9 @@ describe("typing it", () => {
     expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
   });
   it.each([0, 2])("a screen read while the launch was being replaced proves nothing (look %i)", async at => {
-    const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, n => {
+    const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, (n, sent) => {
       if (n < at) return "\u203a \nREADY";
-      f2.d.deliveryEpoch++; return "\u203a continue\nworking on it\n\u203a \nREADY";
+      f2.d.deliveryEpoch++; return `\u203a ${sent}\nworking on it\n\u203a \nREADY`;
     }, x => { f2 = x; });
     expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
   });

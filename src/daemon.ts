@@ -7427,7 +7427,11 @@ export class Daemon extends EventEmitter {
         if (!current()) return;
         const evidence = await this.durableAttemptEvidence(tmux.getWindowId(), false, false);
         if (!current()) return;
-        const signature = this.submissionSignature(content), baseline = this.paneEvidence(pane, signature);
+        // M-5325: every such prompt opens in the same words, so one still on screen from an earlier interruption hides
+        // this one's arrival when it scrolls out. The delivery's own id leads the text, as on any other delivery.
+        const marker = `[agend-delivery-id:${delivery.deliveryId}]`, text = `${marker}\n${content}`;
+        const signature: SubmissionSignature = { value: marker.slice(1, -1), unique: true, takenMarker: marker };
+        const baseline = this.paneEvidence(pane, signature);
         const attempt = { ...delivery, contentSha256: deliveryContentDigest(content) };
         if (!this.beginDurableDelivery(attempt, evidence)) return;
         begun = true;
@@ -7440,7 +7444,7 @@ export class Daemon extends EventEmitter {
         // Conservatively commit possible input BEFORE paste, not merely before Enter.
         // A process death at any later boundary must never replay this continuation.
         if (!this.deliveryOutbox?.markEnterStarted(delivery.deliveryId, this.bootId, delivery.attemptNo)) return;
-        if (!current() || !await tmux.pasteBuffer(content, { guard: current }) || !current()) return;
+        if (!current() || !await tmux.pasteBuffer(text, { guard: current }) || !current()) return;
         await new Promise(resolve => setTimeout(resolve, NORMAL_ENTER_SETTLE_MS));
         if (!current() || !await this.sendDeliveryEnterAfterAvailability("working-recovery", current, attempt)) return;
         // M-5325: the CLI draws a submit a moment after the Enter, so one look right after it proves nothing: ask for
