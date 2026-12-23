@@ -545,8 +545,9 @@ describe("labels", () => {
     expect(labelFromUserAgent(undefined)).toBe("unknown device");
     // S-483: the desktop app is Chromium too, so its own mark comes first; the word alone, inside another name, is not the mark.
     const app = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) AgEnDDesktopPrototype/0.0.0 Chrome/148.0.0.0 Electron/45.8.2 Safari/537.36";
-    expect(labelFromUserAgent(`${app} AgEnDDesktop/1`)).toBe("AgEnD Desktop on Windows");
-    expect(labelFromUserAgent(app)).toBe("Chrome on Windows");
+    expect(labelFromUserAgent(`${app} AgEnDDesktop/1`, true)).toBe("AgEnD Desktop on Windows");
+    expect(labelFromUserAgent(`${app} AgEnDDesktop/1`)).toBe("Chrome on Windows");
+    expect(labelFromUserAgent(app, true)).toBe("Chrome on Windows");
   });
 
   it("strips anything a page could be tricked into interpreting, and bounds the length", () => {
