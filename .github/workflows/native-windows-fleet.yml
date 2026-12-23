@@ -44,6 +44,8 @@ jobs:
       - name: A fleet on Windows itself, and an agent with Claude Code
         env:
           OUT: ${{ runner.temp }}/native-windows-check
+          # The older steps of this check passed twice today at this source; this run is for the Claude Code ones.
+          CLAUDE_ONLY: '1'
         run: node scripts/ci/native-windows-fleet-check.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

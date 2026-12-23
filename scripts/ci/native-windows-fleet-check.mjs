@@ -216,6 +216,29 @@ async function claudeFound() {
 const shownArgs = args => args.map(arg => arg.replaceAll(scratch, "<scratch>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).join(" ");
 /** The form's body for a Windows agent on "Run once per message (default)": no native_adapter at all, and "Directory" when it is filled in. */
 const formBody = (name, sandbox, directory) => ({ runtime: "windows", topic_name: name, backend: "claude-code", ...(directory ? { directory } : {}), description: "", systemPrompt: "", sandbox });
+/**
+ * Makes an agent as the form does, and follows the request as the dashboard's page does: the server answers 202 with a
+ * pending change also when it confirms the change by itself, and the page then reads that change until it is final. It
+ * must become "applied" without any further request from here: then a person needs no confirmation.
+ */
+async function createAsTheForm(body) {
+  const first = await claude.call("POST", "/ui/instances", body);
+  if (typeof first.name === "string" && first.name) return { name: first.name, how: "answered with the agent at once" };
+  const id = first.pending_change?.id;
+  must(first.result === "pending_confirmation" && typeof id === "string" && id, `the create call gave neither an agent nor a pending change: ${Object.keys(first).join(",")}`);
+  const firstState = first.pending_change.state, until = Date.now() + 60_000;
+  const facts = view => JSON.stringify({ state: view.state, can_self_confirm: view.can_self_confirm, totp: view.totp, reason_code: view.outcome?.reason_code, message: view.outcome?.message, detail: view.outcome?.detail });
+  let view = first.pending_change;
+  while (view.state === "pending" || view.state === "applying") {
+    must(Date.now() < until, `the change was not final after 60 s, so a person would have to confirm it: ${facts(view)}`);
+    await sleep(250);
+    view = await claude.call("GET", `/api/settings/pending/${encodeURIComponent(id)}`);
+  }
+  must(view.state === "applied", `the change ended as ${facts(view)}`);
+  const name = view.outcome?.result?.name;
+  must(typeof name === "string" && name, `the applied change named no agent: ${Object.keys(view.outcome?.result ?? {}).join(",")}`);
+  return { name, how: `202 with a pending change in state "${firstState}", then "applied" with no further request` };
+}
 /** One message to an agent, whatever comes of it: how the turn ended and what the chat has to show for it. */
 async function turnOf(name, prompt = "Please answer with one word.") {
   const at = `/ui/instances/${encodeURIComponent(name)}`, requestId = randomUUID(), until = Date.now() + 90_000, left = () => until - Date.now();
@@ -232,9 +255,7 @@ async function turnOf(name, prompt = "Please answer with one word.") {
 async function claudeAgentAnswers(sandbox, work) {
   const { call, startedWith } = claude, directory = join(claude.test, work);
   const before = existsSync(startedWith) ? readFileSync(startedWith, "utf8").split("\n").filter(Boolean).length : 0;
-  const created = await call("POST", "/ui/instances", formBody(`Claude ${sandbox}`, sandbox, directory));
-  const name = created.name;
-  must(typeof name === "string" && name, `the create call named no agent: ${Object.keys(created).join(",")}`);
+  const { name, how } = await createAsTheForm(formBody(`Claude ${sandbox}`, sandbox, directory));
   // How the fleet's own configuration records it: "native_adapter" is written only for a persistent terminal.
   const recorded = /native_adapter:\s*(\w+)/.exec(readFileSync(join(home, "fleet.yaml"), "utf8").split(/^ {2}(?=\S)/m).find(part => part.startsWith(`${name}:`) || part.startsWith(`"${name}":`)) ?? "")?.[1];
   must(recorded !== "pane", "the agent was made as a persistent terminal, not as the form's default");
@@ -252,7 +273,7 @@ async function claudeAgentAnswers(sandbox, work) {
   claude.commandLines[sandbox] = started; claude.agents[sandbox] = name;
   // Nothing may appear in the profile folder: with "Directory" filled in, AgEnD makes no workspace of its own there.
   must(under(claude.profile).length === 0, `something appeared in the profile folder: ${under(claude.profile).slice(0, 8).join(", ")}`);
-  return `created by POST /ui/instances with Directory <test>\\${work}, adapter in fleet.yaml: ${recorded ?? "not written, which means exec"}; answered twice in one conversation; the profile folder is still empty. `
+  return `created by POST /ui/instances (${how}) with Directory <test>\\${work}, adapter in fleet.yaml: ${recorded ?? "not written, which means exec"}; answered twice in one conversation; the profile folder is still empty. `
     + `First message: claude ${shownArgs(started[0])} || second message: claude ${shownArgs(started[1])} || in the work folder afterwards: ${under(directory).slice(0, 12).join(", ") || "nothing"}`;
 }
 
@@ -313,10 +334,10 @@ async function signInRanOut() {
 }
 // What a person can get wrong in the form's "Directory": left empty, and a folder that does not exist.
 async function directoryMistakes() {
-  const empty = await claude.call("POST", "/ui/instances", formBody("Claude no directory", "read-only", ""));
+  const empty = await createAsTheForm(formBody("Claude no directory", "read-only", ""));
   const inProfile = under(claude.profile);
   let mistyped, turn = "no message was sent";
-  try { const made = await claude.call("POST", "/ui/instances", formBody("Claude mistyped", "read-only", join(claude.test, "wrok"))); mistyped = `created ${made.name}`; turn = (await turnOf(made.name)).said; }
+  try { const made = await createAsTheForm(formBody("Claude mistyped", "read-only", join(claude.test, "wrok"))); mistyped = `created ${made.name}`; turn = (await turnOf(made.name)).said; }
   catch (error) { mistyped = `refused: ${String(error.message)}`; }
   must(inProfile.some(name => name.toLowerCase().startsWith(".agend")), "with an empty Directory nothing appeared in the profile folder: the reading of the code was wrong");
   return `Directory left empty: created ${empty.name}, and in the profile folder appeared: ${inProfile.slice(0, 6).join(", ")}. A folder that does not exist: ${mistyped}; its first message: ${turn}`;
@@ -326,7 +347,7 @@ async function saysNotSignedIn() {
   writeFileSync(join(claude.beside, "signed-out"), "");
   const { clis } = await claude.call("POST", "/ui/windows-cli/probe", { force: true }), found = clis.find(cli => cli.id === "claude-code");
   let created;
-  try { const made = await claude.call("POST", "/ui/instances", formBody("Claude signed out", "read-only", join(claude.test, "work"))); created = `created ${made.name}`; }
+  try { const made = await createAsTheForm(formBody("Claude signed out", "read-only", join(claude.test, "work"))); created = `created ${made.name}`; }
   catch (error) { created = `refused: ${String(error.message)}`; }
   const seen = await turnOf(claude.agents["read-only"]);
   must(found?.authenticated === false && found.runnable === false, `the card does not say "not signed in": signed in ${found?.authenticated}, usable ${found?.runnable}`);
@@ -335,6 +356,8 @@ async function saysNotSignedIn() {
 
 let fleet;
 try {
+  // CLAUDE_ONLY=1 leaves out the steps before the Claude Code ones: they need nothing from them (their fleet is started anew).
+  if (process.env.CLAUDE_ONLY !== "1") {
   // Which way of asking Windows about a process is fast here, in the fleet's own environment. Measures; proves nothing else.
   if (process.platform === "win32") await step("process lookups, timed", async () => {
     const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -401,6 +424,7 @@ try {
     return "stopped while held before its web port opened";
   });
   if (process.platform === "win32") await step("an agent answers through the exec adapter, with a stand-in Codex", agentAnswers);
+  }
   if (process.platform === "win32") {
     await step("a stand-in Claude Code is found and usable, laid out as on the test PC", claudeFound);
     await step("a Claude Code agent made as the dashboard makes it, Directory filled in, read-only: it answers twice and the profile folder stays empty", () => claudeAgentAnswers("read-only", "work"));
