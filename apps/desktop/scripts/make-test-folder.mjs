@@ -216,7 +216,7 @@ writeFileSync(buildRecord, `${JSON.stringify(recordOf(commit, [join(repo, "dist"
 
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
 copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
-copyFileSync(join(desktop, "scripts", "test-folder-tools", "build-record.mjs"), join(dirs.tools, "build-record.mjs"));
+for (const tool of ["build-record.mjs", "verify-build.mjs"]) copyFileSync(join(desktop, "scripts", "test-folder-tools", tool), join(dirs.tools, tool));
 
 // ── The three scripts. Each sets the same environment first, from its own place on disk. ──
 const q = text => `"${text}"`;
@@ -224,7 +224,7 @@ const envCmd = ["@echo off", "rem Everything AgEnD, the app and Claude Code writ
 writeFileSync(join(folder, "env.cmd"), envCmd);
 writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"',
   // Nothing is started unless the built files are still the ones this folder was made with. The window stays open on a refusal, so that it can be read.
-  `${q(nodeExe)} ${q(join(dirs.tools, "build-record.mjs"))} verify ${q(buildRecord)}`, "if errorlevel 1 (", "  pause", "  exit /b 1", ")",
+  `${q(nodeExe)} ${q(join(dirs.tools, "verify-build.mjs"))} ${q(buildRecord)}`, "if errorlevel 1 (", "  pause", "  exit /b 1", ")",
   `start "" ${q(electron)} ${q(desktop)}`, ""].join("\r\n"));
 if (claudeExe !== null) {
   // Each of these sets the folder's environment and hands over to the one program, which prints every sentence

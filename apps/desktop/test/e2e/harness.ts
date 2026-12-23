@@ -128,8 +128,8 @@ async function main(): Promise<void> {
       const real = await inner.probe();
       return pretendUnproven ? { ...real, fleet: { kind: "unknown", reason: "E2E: the fleet cannot be confirmed for a moment" } } : real;
     },
-    start: () => { counts.starts += 1; return inner.start(); },
-    stop: generation => { counts.stops += 1; return inner.stop(generation); },
+    start: stillWanted => { counts.starts += 1; return inner.start(stillWanted); },
+    stop: (generation, stillWanted) => { counts.stops += 1; return inner.stop(generation, stillWanted); },
     issueSigninCode: async () => {
       if (PHASE === "narrow") throw new RuntimeError("The fleet refused the sign-in request (HTTP 401)");
       const code = await inner.issueSigninCode();

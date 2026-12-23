@@ -56,13 +56,13 @@ export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserSt
   return [];
 }
 
-export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true): BrowsersView {
+/** `mayOn`: whether a browser may be turned on now (`mayTurnOn`). The row offers On by the same rule the main process decides it by. */
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running"): BrowsersView {
   const words = strings.browsers;
   // Switched off in the settings: no row, no button, whatever the fleet's state. The main process refuses On as well.
   if (!enabled) return { enabled: false, openText: words.open, closeText: words.close, intro: "", empty: "", configLabel: "", howTo: "", restartNote: "", copyText: "", rows: [] };
-  const mayTurnOn = state === "running";
   const rows = shown.map((status): BrowserRow => {
-    const action = status.state === "on" ? "off" : mayTurnOn && (status.state === "off" || status.state === "failed") ? "on" : null;
+    const action = status.state === "on" ? "off" : mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
     return {
       agent: status.agent,
       state: status.state,

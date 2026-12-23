@@ -196,6 +196,11 @@ interface SelectedRuntime {
   entry: string;
 }
 
+/** What a person does about a fleet.yaml that cannot be used: the app reads it once, when it opens. */
+export const REPAIR_AND_REOPEN = "Repair the file, then close this app and open it again";
+/** A command that was not run because what asked for it is over (the person chose another fleet meanwhile). Never shown: its result is dropped. */
+const NO_LONGER_WANTED = "This was no longer asked for, so nothing was done";
+
 /** A file that is there and could not be read. A value of its own kind: a file whose text is the word "unreadable" is not this. */
 const UNREADABLE: unique symbol = Symbol("unreadable");
 
@@ -241,7 +246,9 @@ export class LocalRuntime implements DaemonRuntime {
       port = healthPortFrom(yaml);
     } catch (err) {
       if (onBadFleetFile === "throw" || !(err instanceof RuntimeError)) throw err;
-      this.#broken = err;
+      // The file is read once, when the app opens: this runtime, its address and the dashboard's session that is
+      // bound to that address are made then. So the reason says what to do: repair it, and open the app again.
+      this.#broken = new RuntimeError(`${err.message}. ${REPAIR_AND_REOPEN}`);
     }
     this.#port = port;
     // Through URL, so the text is exactly what every page of this fleet reports as its origin: port 80 has none.
@@ -439,10 +446,12 @@ export class LocalRuntime implements DaemonRuntime {
     return { kind: "holder", pid, generation: nonce, pidFile: fileAlive === pid };
   }
 
-  async start(): Promise<StartHandle> {
+  async start(stillWanted: () => boolean = () => true): Promise<StartHandle> {
     if (this.#broken !== null) throw this.#broken;
     const { node, entry } = await this.#select();
     const cwd = this.#deps.exists(this.#config.agendHome) ? this.#config.agendHome : dirname(this.#config.agendHome);
+    // Asked here, with nothing awaited between this line and the start itself.
+    if (!stillWanted()) throw new RuntimeError(NO_LONGER_WANTED);
     let child: SpawnedDaemon;
     try {
       child = this.#deps.spawnDetached(node, [entry, "fleet", "start"], { env: this.#env, cwd, logPath: this.startLogPath });
@@ -453,7 +462,7 @@ export class LocalRuntime implements DaemonRuntime {
     return { exited: child.exited };
   }
 
-  async stop(generation: string): Promise<CommandOutcome> {
+  async stop(generation: string, stillWanted: () => boolean = () => true): Promise<CommandOutcome> {
     if (this.#broken !== null) return { ok: false, message: this.#broken.message };
     const { node, entry } = await this.#select();
     // Looked at again here, after the launcher was asked and as late as possible: `fleet stop` signals whatever
@@ -462,6 +471,8 @@ export class LocalRuntime implements DaemonRuntime {
     if (now.kind !== "verified" || now.generation !== generation || !now.pidFile) {
       return { ok: false, message: "The fleet changed while it was being stopped, so nothing was sent" };
     }
+    // Asked here, with nothing awaited between this line and the command.
+    if (!stillWanted()) return { ok: false, message: NO_LONGER_WANTED };
     const result = await this.#deps.run(node, [entry, "fleet", "stop"], { env: this.#env, timeoutMs: STOP_TIMEOUT_MS });
     if (result.code === 0) return { ok: true, message: "" };
     return { ok: false, message: firstLine(result.stderr) || "The stop command failed" };

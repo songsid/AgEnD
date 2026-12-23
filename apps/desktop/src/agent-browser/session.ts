@@ -13,7 +13,7 @@
  * nothing and never holds a way into any browser.
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { agentProfileDir, type BrowserChoice, type HostFacts } from "./browser-path.js";
@@ -143,12 +143,20 @@ function browserEnv(env: Readonly<Record<string, string | undefined>>): Record<s
 /** What a session holds, as far as it got: a start that failed half-way has only some of these. */
 interface Parts {
   configPath: string;
+  /** The config file as this session wrote it; null when it never did. Only that very file is this session's to remove. */
+  ownConfig: FileIdentity | null;
   proxy: CdpProxy | null;
   pipe: CdpPipe | null;
   browser: SpawnedBrowser;
   forward: ForwardProxy | null;
   graceMs: number;
 }
+
+/** Which file a path names: a later file under the same name is another one. */
+interface FileIdentity { ino: bigint; dev: bigint; birthtimeNs: bigint }
+const identityOf = (path: string): FileIdentity | null => {
+  try { const stat = lstatSync(path, { bigint: true }); return stat.isFile() ? { ino: stat.ino, dev: stat.dev, birthtimeNs: stat.birthtimeNs } : null; } catch { return null; }
+};
 
 /**
  * Takes a session down, whole or half-started. Each step runs whatever became of the one before it: a config file
@@ -157,7 +165,13 @@ interface Parts {
  */
 async function shutDown(parts: Parts): Promise<void> {
   const step = async (work: () => unknown): Promise<void> => { try { await work(); } catch { /* the steps after this one still run */ } };
-  const removeConfig = (): void => rmSync(parts.configPath, { force: true });
+  // Only the file this session wrote. One that was put there by someone else (before this session could write its
+  // own, or in its place afterwards) is theirs: it is neither this session's secret nor this session's to delete.
+  const removeConfig = (): void => {
+    const now = identityOf(parts.configPath), own = parts.ownConfig;
+    if (own === null || now === null || now.ino !== own.ino || now.dev !== own.dev || now.birthtimeNs !== own.birthtimeNs) return;
+    rmSync(parts.configPath, { force: true });
+  };
   // The door first: from here on the secret opens nothing, whatever happens next.
   await step(removeConfig);
   await step(() => parts.proxy?.close());
@@ -183,12 +197,14 @@ export class AgentBrowserSession {
   readonly #proxy: CdpProxy;
   readonly #forward: ForwardProxy | null;
   readonly #graceMs: number;
+  readonly #ownConfig: FileIdentity | null;
   #stopped: Promise<void> | null = null;
   #onEnd: () => void = () => { /* nobody listens yet */ };
 
-  private constructor(agent: string, configPath: string, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
+  private constructor(agent: string, configPath: string, ownConfig: FileIdentity | null, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
     this.agent = agent;
     this.configPath = configPath;
+    this.#ownConfig = ownConfig;
     this.profileDir = profileDir;
     this.port = proxy.port;
     this.#browser = browser;
@@ -222,7 +238,7 @@ export class AgentBrowserSession {
       throw err;
     }
     const graceMs = options.quitGraceMs ?? 5000;
-    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null;
+    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null, ownConfig: FileIdentity | null = null;
     // Until the session exists, a lost pipe is only noted; from then on it ends the session.
     let lostEarly = false, onPipeLost = (): void => { lostEarly = true; };
     try {
@@ -242,14 +258,15 @@ export class AgentBrowserSession {
       proxy = await CdpProxy.listen({ pipe, onRefused, onPipeLost: () => onPipeLost(), ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
       // Written last, complete, and for its owner only: until it exists the agent has nothing to connect with.
       writeFileSync(configPath, `${JSON.stringify({ browser: { cdpEndpoint: proxy.endpoint, cdpHeaders: { Authorization: proxy.authorization.reveal() } } }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      ownConfig = identityOf(configPath);
       // The browser, or its pipe, went away while this was under way: there is nothing to hand out.
       if (lostEarly || pipe.closed) throw new Error("The browser could not be started");
     } catch (err) {
       // Whatever was started is taken down again: the browser is not left running without a session, nor the door open.
-      await shutDown({ configPath, proxy, pipe, browser, forward, graceMs });
+      await shutDown({ configPath, ownConfig, proxy, pipe, browser, forward, graceMs });
       throw err;
     }
-    const session = new AgentBrowserSession(options.agent, configPath, profileDir, browser, pipe, proxy, forward, graceMs);
+    const session = new AgentBrowserSession(options.agent, configPath, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
     onPipeLost = () => { void session.stop(); };
     // Lost between the look above and now.
     if (lostEarly || pipe.closed) void session.stop();
@@ -278,7 +295,7 @@ export class AgentBrowserSession {
   }
 
   async #end(): Promise<void> {
-    await shutDown({ configPath: this.configPath, proxy: this.#proxy, pipe: this.#pipe, browser: this.#browser, forward: this.#forward, graceMs: this.#graceMs });
+    await shutDown({ configPath: this.configPath, ownConfig: this.#ownConfig, proxy: this.#proxy, pipe: this.#pipe, browser: this.#browser, forward: this.#forward, graceMs: this.#graceMs });
     try { this.#onEnd(); } catch { /* the session is over whatever its listener does */ }
   }
 }

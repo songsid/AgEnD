@@ -171,6 +171,8 @@ export class DaemonController {
     if (this.#timer !== null) this.#clearTimer(this.#timer);
     this.#timer = null;
     this.#generation += 1;
+    // A look under way is dropped, and it is not handed to whoever looks next: `begin()` right after this takes a look of its own.
+    this.#refreshing = null;
     this.#intent = "none";
     this.#failure = null;
     this.#startExitedBadly = false;
@@ -189,9 +191,13 @@ export class DaemonController {
   /** Look at the daemon now. Concurrent calls share one look. After `end()` nothing is looked at. */
   refresh(): Promise<Snapshot> {
     if (this.#ended) return Promise.resolve(this.#snapshot);
-    this.#refreshing ??= this.#look().finally(() => {
-      this.#refreshing = null;
-    });
+    if (this.#refreshing === null) {
+      const look: Promise<Snapshot> = this.#look().finally(() => {
+        // Only its own place is cleared: a look that `end()` dropped must not take a later look's place away.
+        if (this.#refreshing === look) this.#refreshing = null;
+      });
+      this.#refreshing = look;
+    }
     return this.#refreshing;
   }
 
@@ -325,7 +331,8 @@ export class DaemonController {
       canStart: this.#startAllowed(), canStop: this.#stopGeneration() !== null, proven: this.#proven, lostProofs: this.#lostProofs,
     };
     this.#snapshot = next;
-    if (previous.state === next.state && previous.detail === next.detail && previous.canStart === next.canStart && previous.canStop === next.canStop) return;
+    // A change in what was proven is news as well: the panel's On follows it while the worded state stays the same.
+    if (previous.state === next.state && previous.detail === next.detail && previous.canStart === next.canStart && previous.canStop === next.canStop && previous.proven === next.proven) return;
     for (const listener of this.#listeners) {
       try {
         listener(next);
@@ -367,16 +374,21 @@ export class DaemonController {
     const held = this.#lastProbe?.fleet;
     this.#setIntent("starting");
     this.#heldBeforeStart = held?.kind === "candidate" ? held.generation : null;
+    // Noted before anything is awaited: whatever comes back from this start counts only while it is still this start
+    // that is wanted. `end()` and every later action change the number.
+    const generation = this.#generation;
     this.#publish("starting", "");
     try {
-      const handle = await this.#runtime.start();
-      const generation = this.#generation;
+      const handle = await this.#runtime.start(() => generation === this.#generation);
+      if (generation !== this.#generation) return this.#snapshot;
       void handle.exited.then(({ code }) => {
         // Exit 0 is a hand-over to a service, or a fleet that ran and was stopped: neither is a failed start.
         if (generation === this.#generation && code !== 0) this.#startExitedBadly = true;
         void this.refresh();
       });
     } catch (err) {
+      // A start that failed after the person left this fleet, or after a later action began, says nothing about now.
+      if (generation !== this.#generation) return this.#snapshot;
       this.#fail("start", err instanceof RuntimeError ? err.message : "The fleet could not be started");
     }
     return this.refresh();
@@ -391,11 +403,16 @@ export class DaemonController {
     const generation = this.#stopGeneration();
     if (generation === null) return before;
     this.#setIntent("stopping");
+    const asked = this.#generation;
     this.#publish("stopping", "");
     try {
-      const outcome = await this.#runtime.stop(generation);
+      // The runtime looks once more and asks this immediately before it sends the command: a stop that is no longer
+      // wanted by then (the person chose another fleet while it was under way) sends nothing.
+      const outcome = await this.#runtime.stop(generation, () => asked === this.#generation);
+      if (asked !== this.#generation) return this.#snapshot;
       if (!outcome.ok) this.#fail("stop", outcome.message);
     } catch (err) {
+      if (asked !== this.#generation) return this.#snapshot;
       this.#fail("stop", err instanceof RuntimeError ? err.message : "The fleet could not be stopped");
     }
     return this.refresh();

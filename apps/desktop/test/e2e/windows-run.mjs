@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { madeByTheMachine } from "./outside-names.mjs";
 
 const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
 const out = resolve(process.env.OUT ?? "desktop-windows-check");
@@ -109,7 +110,7 @@ try {
   const pluginImports = [...read(pluginEntry).matchAll(/^import\s+(?:[^"']*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gm)].map(found => found[1]);
   check("the plugin's entry finds every file it imports", pluginImports.length > 0 && pluginImports.every(spec => existsSync(resolve(join(pluginEntry, ".."), spec))),
     { imports: pluginImports.length, missing: pluginImports.filter(spec => !existsSync(resolve(join(pluginEntry, ".."), spec))).slice(0, 6) });
-  check("the folder keeps a record of the built files it was made with", existsSync(join(folder, "build-record.json")) && existsSync(join(folder, "tools", "build-record.mjs")));
+  check("the folder keeps a record of the built files it was made with", existsSync(join(folder, "build-record.json")) && existsSync(join(folder, "tools", "build-record.mjs")) && existsSync(join(folder, "tools", "verify-build.mjs")));
   lookOutside("the folder script (build, Claude Code unpacked)");
   if (withClaude) {
     // No account anywhere near this job: the pinned Claude Code is installed in the folder, its real program is
@@ -215,7 +216,7 @@ try {
     if (startedAnyway > 0) { spawnSync("taskkill", ["/F", "/T", "/IM", "electron.exe"], { timeout: 30_000, stdio: "ignore" }); await sleep(2000); }
     check("start-app.cmd starts nothing when the built files changed after the folder was made, and says why", refusedStart.status === 1 && startedAnyway === 0 && /built again after the folder was made/.test(`${refusedStart.stdout ?? ""}${refusedStart.stderr ?? ""}`),
       { exit: refusedStart.status, processes: startedAnyway });
-    const acceptedAgain = spawnSync(process.execPath, [join(folder, "tools", "build-record.mjs"), "verify", join(folder, "build-record.json")], { encoding: "utf8", timeout: 120_000 });
+    const acceptedAgain = spawnSync(process.execPath, [join(folder, "tools", "verify-build.mjs"), join(folder, "build-record.json")], { encoding: "utf8", timeout: 120_000 });
     check("and with that file gone again the folder's record fits its build once more", acceptedAgain.status === 0, { exit: acceptedAgain.status });
   } else {
     console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
@@ -277,13 +278,22 @@ try {
   // ── Nothing new outside the test folder ──
   try {
     lookOutside("the end of the run");
-    check("nothing new appeared outside the test folder: not in the profile folder, not in either application-data folder, not in the real temp folder", appearedOutside.length === 0, appearedOutside.slice(0, 20));
+    // What the machine itself made, shown by this same run (outside-names.mjs: one narrow case), is known. All else fails.
+    let taskLines = [];
+    if (appearedOutside.length > 0 && process.platform === "win32") {
+      const listed = spawnSync("schtasks", ["/query", "/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      taskLines = String(listed.stdout ?? "").split(/\r?\n/);
+    }
+    const judged = appearedOutside.map(entry => ({ ...entry, madeByTheMachine: madeByTheMachine(entry, taskLines) }));
+    const notKnown = judged.filter(entry => entry.madeByTheMachine === null);
+    check("nothing new appeared outside the test folder that is not the machine's own doing: not in the profile folder, not in either application-data folder, not in the real temp folder", notKnown.length === 0, notKnown.slice(0, 20));
+    if (judged.length > notKnown.length) console.log(`info: put down to the machine itself, by a task of its own that ran when the folder was made: ${JSON.stringify(judged.filter(entry => entry.madeByTheMachine !== null).map(entry => ({ where: entry.where, name: entry.name, created: entry.created, task: entry.madeByTheMachine })))}`);
     if (appearedOutside.length > 0 && process.platform === "win32") {
       // To find what made it: the scheduled tasks and running programs that name the same thing. Read only.
       const words = [...new Set(appearedOutside.map(entry => entry.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ")[0]).filter(word => word.length >= 4))];
       if (words.includes("mozilla")) words.push("firefox");
       const about = text => words.some(word => text.toLowerCase().includes(word));
-      const tasks = spawnSync("schtasks", ["/query", "/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      const tasks = { stdout: taskLines.join("\n") };
       const programs = spawnSync("tasklist", ["/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
       // These lines repeat what the machine says about other programs (command lines among it), so they pass the
       // same search as every kept file before they are printed: a secret found in one is cut out, and the run fails.

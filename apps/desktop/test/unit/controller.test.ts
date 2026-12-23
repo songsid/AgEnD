@@ -43,12 +43,12 @@ class FakeRuntime implements DaemonRuntime {
   exit: (result: { code: number | null; signal: string | null }) => void = () => { /* set by start */ };
 
   async probe(): Promise<DaemonProbe> { if (this.probeError) throw this.probeError; return this.now; }
-  async start(): Promise<StartHandle> {
+  async start(_stillWanted?: () => boolean): Promise<StartHandle> {
     this.starts += 1;
     if (this.startError) throw this.startError;
     return { exited: new Promise(resolve => { this.exit = resolve; }) };
   }
-  async stop(generation: string): Promise<CommandOutcome> { this.stops.push(generation); return this.stopOutcome; }
+  async stop(generation: string, _stillWanted?: () => boolean): Promise<CommandOutcome> { this.stops.push(generation); return this.stopOutcome; }
   async issueSigninCode(): Promise<Secret> { return new Secret("AAAA-BBBB"); }
   agents(): string[] { return []; }
 }
@@ -537,4 +537,100 @@ test("a Start that a silent lock holder outlives unchanged: the failed start is 
   changed.runtime.exit({ code: 1, signal: null });
   await settle();
   assert.deepEqual([(await changed.controller.refresh()).state, buttons(changed.controller.snapshot)], ["starting", [false, false]]);
+});
+
+test("a Start that is still under way when the fleet is left and chosen again does not reach the new one", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  // Start A hangs in the runtime (the launcher is slow to answer).
+  let failA: (err: Error) => void = () => { /* set below */ };
+  let wantedA: (() => boolean) | undefined;
+  runtime.start = stillWanted => { runtime.starts += 1; wantedA = stillWanted; return new Promise((_resolve, reject) => { failA = reject; }); };
+  const a = controller.start();
+  await settle();
+  assert.deepEqual([controller.snapshot.state, wantedA?.()], ["starting", true]);
+  // The person chooses another fleet and comes back: from here on A is not wanted, and the runtime is told so.
+  controller.end();
+  assert.equal(wantedA?.(), false, "asked right before the process would be started, the runtime hears no");
+  await controller.begin();
+  runtime.start = async () => { runtime.starts += 1; return { exited: new Promise(() => { /* B keeps running */ }) }; };
+  await controller.start();
+  assert.deepEqual([runtime.starts, controller.snapshot.state, buttons(controller.snapshot)], [2, "starting", [false, false]]);
+  // Now A fails, late. B is still starting: not failed, and Start is not offered again.
+  failA(new RuntimeError("The start command could not be run"));
+  await a;
+  await settle();
+  assert.deepEqual([brief(controller.snapshot), buttons(controller.snapshot)], [["starting", ""], [false, false]]);
+
+  // The same when A comes back with a process after all, and that process then ends badly.
+  const second = setup();
+  await second.controller.begin();
+  let giveA: (handle: StartHandle) => void = () => { /* set below */ };
+  second.runtime.start = () => new Promise(resolve => { giveA = resolve; });
+  const late = second.controller.start();
+  await settle();
+  second.controller.end();
+  await second.controller.begin();
+  let endA: (result: { code: number | null; signal: string | null }) => void = () => { /* set below */ };
+  giveA({ exited: new Promise(resolve => { endA = resolve; }) });
+  await late;
+  endA({ code: 1, signal: null });
+  await settle();
+  assert.deepEqual([brief(await second.controller.refresh()), buttons(second.controller.snapshot)], [["stopped", ""], [true, false]]);
+});
+
+test("a Stop that is still under way when the fleet is left sends nothing afterwards, and its late result is not shown", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  let finish: (outcome: CommandOutcome) => void = () => { /* set below */ };
+  let wanted: (() => boolean) | undefined;
+  // As the real runtime does: it takes its last look, and asks "still wanted?" right before it sends the command.
+  runtime.stop = (generation, stillWanted) => { wanted = stillWanted; return new Promise(resolve => { finish = outcome => { if (stillWanted?.() !== false) runtime.stops.push(generation); resolve(outcome); }; }); };
+  const stopping = controller.stop();
+  await settle();
+  assert.deepEqual([controller.snapshot.state, wanted?.()], ["stopping", true]);
+  controller.end();                          // WSL is chosen while the stop is paused in its last look
+  assert.equal(wanted?.(), false);
+  await controller.begin();                  // and Windows again: the fleet is still up
+  assert.equal(controller.snapshot.state, "running");
+  finish({ ok: false, message: "The stop command failed" });
+  await stopping;
+  await settle();
+  assert.deepEqual(runtime.stops, [], "no stop command went out after the choice changed");
+  assert.deepEqual([brief(controller.snapshot), buttons(controller.snapshot)], [["running", ""], [false, true]], "and its late failure is not shown for the fleet as it is now");
+});
+
+test("a change in what was proven is news, also while the shown state stays the same", async () => {
+  const { runtime, controller } = setup();
+  const heard: Array<[string, boolean]> = [];
+  controller.subscribe(snapshot => heard.push([snapshot.state, snapshot.proven]));
+  runtime.now = UP;
+  await controller.refresh();
+  runtime.now = UNKNOWN_ANSWERING;           // one look that proves nothing: still shown as running
+  await controller.refresh();
+  runtime.now = UP;
+  await controller.refresh();
+  assert.deepEqual(heard, [["running", true], ["running", false], ["running", true]]);
+});
+
+test("chosen again right after it was left, with a look from before still under way: begin() takes a look of its own", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  let answerOld: (probe: DaemonProbe) => void = () => { /* set below */ };
+  runtime.probe = () => new Promise(resolve => { answerOld = resolve; });
+  const old = controller.refresh();          // this look hangs
+  controller.end();
+  // The fleet was stopped meanwhile. A new look answers at once; the old one is still hanging.
+  runtime.probe = async () => DOWN;
+  const again = await Promise.race([controller.begin(), settle().then(() => null)]);
+  assert.ok(again !== null, "begin() did not wait for the look that was dropped");
+  assert.deepEqual([again.state, buttons(again)], ["stopped", [true, false]], "Start is offered from this look, not withheld until the next timed one");
+  // The old look comes back at last and changes nothing, and the next look is a new one again.
+  answerOld(UP);
+  await old;
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot)], ["stopped", [true, false]]);
+  runtime.probe = async () => UP;
+  assert.equal((await controller.refresh()).state, "running");
 });

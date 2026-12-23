@@ -137,3 +137,12 @@ test("three lost proofs in a row end the browsers whatever is shown, and a new O
   assert.equal(mayTurnOn({ state: "running", proven: true }, false), false, "another choice is active");
   for (const state of NOT_RUNNING) assert.equal(mayTurnOn({ state, proven: true }, true), false, state);
 });
+
+test("the panel offers On by the same rule the main process decides it by; Off stays", () => {
+  const shown = [off("alpha"), on("beta"), { agent: "gamma", state: "failed" as const, configPath: "", detail: "x" }];
+  assert.deepEqual(browsersView("running", shown, en, true, true).rows.map(row => row.action), ["on", "off", "on"]);
+  // The window still says running, and the latest look did not prove the fleet: no On is offered, as none would be done.
+  assert.deepEqual(browsersView("running", shown, en, true, false).rows.map(row => row.action), [null, "off", null]);
+  assert.deepEqual(browsersView("running", shown, en).rows.map(row => row.action), ["on", "off", "on"], "not said: as the state alone");
+  assert.deepEqual(browsersView("unclear", [on("beta")], en, true, true).rows.map(row => row.action), ["off"]);
+});

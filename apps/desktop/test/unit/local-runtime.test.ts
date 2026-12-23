@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -462,6 +462,8 @@ test("a fleet.yaml that cannot be used: it stops the construction, or, where a p
     const look = await told.probe();
     assert.deepEqual([look.answering, look.fleet.kind, look.listenerIsFleet], [false, "unknown", null], what);
     assert.match((look.fleet as { reason: string }).reason, words, what);
+    // The file is read once, when the app opens, so the reason says what to do about it.
+    assert.ok((look.fleet as { reason: string }).reason.endsWith(`. ${REPAIR_AND_REOPEN}`), what);
     await assert.rejects(told.start(), words, what);
     const stopped = await told.stop(GEN);
     assert.equal(stopped.ok, false, what);
@@ -470,4 +472,24 @@ test("a fleet.yaml that cannot be used: it stops the construction, or, where a p
     assert.deepEqual(told.agents(), [], what);
     assert.deepEqual([world.seen.requests.length, world.seen.spawns.length, world.seen.runs.length], [0, 0, 0], `${what}: nothing was asked, started or run`);
   }
+});
+
+test("a start or a stop that is no longer wanted when its moment comes runs nothing: the question is asked right before the command", async () => {
+  // Finding out what to run takes a moment (the launcher is asked). Meanwhile the person chose another fleet.
+  let wanted = true;
+  const stopping = harness({ ...RUNNING, onSelect: () => { wanted = false; } });
+  const outcome = await runtimeWith(stopping).stop(GEN, () => wanted);
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(stopping.seen.runs.filter(run => run.args.includes("stop")), [], "no stop command was sent");
+  wanted = true;
+  const starting = harness({ onSelect: () => { wanted = false; } });
+  await assert.rejects(runtimeWith(starting).start(() => wanted), RuntimeError);
+  assert.deepEqual(starting.seen.spawns, [], "nothing was started");
+  // Still wanted, or nobody asking: both go through as before.
+  const kept = harness(RUNNING);
+  assert.deepEqual(await runtimeWith(kept).stop(GEN, () => true), { ok: true, message: "" });
+  assert.equal(kept.seen.runs.filter(run => run.args.includes("stop")).length, 1);
+  const plain = harness();
+  await runtimeWith(plain).start();
+  assert.equal(plain.seen.spawns.length, 1);
 });

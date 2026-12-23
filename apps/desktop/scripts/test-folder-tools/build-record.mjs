@@ -7,13 +7,14 @@
 //   - when the folder is started, the built files are still the ones that were built for it: building the checkout
 //     again, at another commit or the same, changes what every folder made from it would run
 // The first is `uncleanInputs`, asked by make-test-folder.mjs before it builds. The second is a record of the built
-// files written when the folder is made (`recordOf`), and compared when the app is started from the folder:
-//   node build-record.mjs verify <record.json>      exit 0 when nothing changed, 1 with one sentence when something did
+// files written when the folder is made (`recordOf`), and compared when the app is started from the folder
+// (`problemWith`, run by verify-build.mjs, a program of its own that does nothing else).
+// This file only offers these to others. It never acts by being started: whether a file "was started" cannot be told
+// reliably from its own path (a link or another spelling of the folder makes the two paths differ).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, join } from "node:path";
 
 /** The folders whose every file goes into the build, from the repository's root. */
 export const BUILD_INPUTS = ["src", "scripts", "apps/desktop/src", "apps/desktop/scripts", "apps/desktop/test"];
@@ -60,14 +61,20 @@ export function changedSince(record) {
   }).map(entry => entry.dir);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] !== "verify" || process.argv[3] === undefined) { console.error("usage: build-record.mjs verify <record.json>"); process.exit(2); }
-  let changed;
-  try { changed = changedSince(JSON.parse(readFileSync(process.argv[3], "utf8"))); } catch { changed = null; }
-  if (changed !== null && changed.length === 0) process.exit(0);
-  // For the person who double-clicked start-app.cmd: Traditional Chinese, with English below.
-  console.error(changed === null
-    ? "這個測試資料夾的建置紀錄讀不到，所以沒有啟動。請重新建立測試資料夾。\nThis test folder's record of what it was built from cannot be read, so nothing was started. Make the folder again."
-    : "這個測試資料夾要執行的程式，在資料夾建立之後被重新建置過，已經和 commit.txt 記的不一樣，所以沒有啟動。請重新建立測試資料夾。\nThe programs this test folder runs were built again after the folder was made, so they are no longer what commit.txt says. Nothing was started. Make the folder again.");
-  process.exit(1);
+/**
+ * Why a folder must not be started from its record, or null when it may: "unreadable" (the record is not there, is
+ * not a complete record of the two build folders, or names another commit than the `commit.txt` beside it), or
+ * "changed" (a build folder is not the recorded one any more). Anything that is not plainly right is a reason.
+ */
+export function problemWith(recordFile) {
+  let record, commit;
+  try {
+    record = JSON.parse(readFileSync(recordFile, "utf8"));
+    commit = readFileSync(join(dirname(recordFile), "commit.txt"), "utf8").trim();
+  } catch { return "unreadable"; }
+  const whole = typeof record === "object" && record !== null && /^[0-9a-f]{40}$/.test(String(record.commit)) && Array.isArray(record.built) && record.built.length === 2
+    && record.built.every(entry => typeof entry === "object" && entry !== null && typeof entry.dir === "string" && isAbsolute(entry.dir) && Number.isInteger(entry.files) && entry.files > 0 && /^[0-9a-f]{64}$/.test(String(entry.sha256)))
+    && record.built[0].dir !== record.built[1].dir;
+  if (!whole || record.commit !== commit) return "unreadable";
+  return changedSince(record).length === 0 ? null : "changed";
 }

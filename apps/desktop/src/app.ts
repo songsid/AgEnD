@@ -24,6 +24,7 @@ import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
 import { browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { fleetActions } from "./fleet-actions.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
@@ -244,8 +245,11 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
   const browsersNow = (): BrowsersView => {
     const state = controller.snapshot.state;
-    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled);
+    // On is offered by the rule it is decided by: the latest look's own proof, of the fleet the person chose.
+    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()));
   };
+  /** Whether the fleet this shell is pointed at is the one the person chose to use. Set below, with the first page. */
+  let fleetChosen = (): boolean => false;
   const tellBrowsers = (): void => {
     if (!window.isDestroyed()) window.webContents.send("shell:browsers", browsersNow());
   };
@@ -278,6 +282,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const tellSetup = (): void => {
     if (!window.isDestroyed()) window.webContents.send("shell:setup", setupNow());
   };
+  fleetChosen = () => choice === "windows";
+  const actions = fleetActions({ controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers });
   /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */
   let looking = false;
   const lookIfChosen = async (): Promise<void> => {
@@ -292,8 +298,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
       // (so neither Start nor Stop is offered or done for a fleet nobody is looking at), and turns its browsers off,
       // because nothing would notice any more if that fleet stopped or an agent left it.
       looking = false;
-      controller.end();
-      for (const status of browsers.known()) browsers.turnOff(status.agent);
+      actions.leave();
       wantDashboard(false);
       tellPage();
       tellBrowsers();
@@ -392,14 +397,13 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   });
   ipcMain.handle("shell:start", async event => {
     fromShellPage(event);
-    // Only for the fleet the person chose to use; the controller then decides on a fresh look.
-    if (choice === "windows") await controller.start();
+    await actions.start();
     return view();
   });
   ipcMain.handle("shell:stop", async event => {
     fromShellPage(event);
     // The person is asked only when Stop would do something; the controller then decides again on a fresh look.
-    if (choice === "windows" && controller.snapshot.canStop && await confirmStop(window, strings) && choice === "windows") await controller.stop();
+    await actions.stop();
     return view();
   });
   ipcMain.handle("shell:retry-dashboard", event => {
@@ -428,13 +432,13 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     // Switched off in the settings: refused here, whatever the page shows or sends.
     if (!browsersEnabled) throw new Error("refused");
     // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
-    if (!mayTurnOn(controller.snapshot, choice === "windows") || !agentsNow().includes(agent)) return browsersNow();
+    if (!mayTurnOn(controller.snapshot, fleetChosen()) || !agentsNow().includes(agent)) return browsersNow();
     if (!confirmedAgents.has(agent)) {
       if (!await confirmBrowserOn(window, strings, agent)) return browsersNow();
       confirmedAgents.add(agent);
     }
     // Looked at again: the dialog may have been open for a while.
-    if (!window.isDestroyed() && mayTurnOn(controller.snapshot, choice === "windows") && agentsNow().includes(agent)) browsers.turnOn(agent);
+    if (!window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()) && agentsNow().includes(agent)) browsers.turnOn(agent);
     return browsersNow();
   });
   ipcMain.handle("shell:browser-copy", (event, agent: unknown) => {

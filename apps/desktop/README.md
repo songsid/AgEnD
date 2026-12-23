@@ -118,7 +118,8 @@ both are needed.
   a checkout of its own, best a fresh clone. `npm ci` in both places comes before it. The built files stay in the
   checkout and the folder only names them, so the folder also keeps a record of them (`build-record.json`: a count
   and a SHA-256 of each of the two build folders), and `start-app.cmd` compares it before it starts anything
-  (`scripts/test-folder-tools/build-record.mjs`). A checkout that was built again since, at another commit or the
+  (`scripts/test-folder-tools/verify-build.mjs`, a program that does nothing else and says no to everything that is
+  not plainly right: no record, an incomplete one, another commit than `commit.txt`, a changed build). A checkout that was built again since, at another commit or the
   same, is refused with one sentence: make the folder again. The agents' browsers are switched
   off in its settings unless it is made with `--agent-browser on`. A folder path with a `%` or a `"` is
   refused: the scripts could not be written safely.

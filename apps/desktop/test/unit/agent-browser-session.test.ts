@@ -271,20 +271,25 @@ test("a start that fails after the browser was started takes everything down aga
   });
 });
 
-test("Off runs every step even when one fails: a config file that cannot be removed leaves neither the door open nor the browser running", async () => {
+test("Off runs every step even when one fails: a browser that cannot be told to end is still made to, and nothing is left open", async () => {
   await withSession(async dataDir => {
     const stubborn = fakeBrowser(true);
-    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60 });
+    // Telling the browser to end fails (the process cannot be signalled): the steps after it must still run.
+    const spawn: typeof stubborn.spawn = (file, args, logPath, env) => {
+      const spawned = stubborn.spawn(file, args, logPath, env), kill = spawned.kill.bind(spawned);
+      spawned.kill = signal => { if (signal === "SIGTERM") { stubborn.last().signals.push(signal); throw new Error("the process cannot be signalled"); } kill(signal); };
+      return spawned;
+    };
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 });
     const config = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: Record<string, string> } };
-    // The file is replaced by a folder with something in it: removing it as a file fails.
-    rmSync(session.configPath);
-    mkdirSync(join(session.configPath, "in-the-way"), { recursive: true });
     let ended = 0;
     session.onEnd = () => { ended += 1; };
     await session.stop();                                     // and it does not reject
+    assert.equal(existsSync(session.configPath), false, "its config file is gone");
     assert.equal(await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders), 0, "the door is closed");
     assert.ok(stubborn.last().received().some(message => message.includes('"Browser.close"')));
-    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"]);
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"], "after the failed step the next one still ran");
+    assert.equal(stubborn.last().spawned.toBrowser.destroyed, true, "and the pipe was closed");
     assert.equal(ended, 1);
     // A listener that throws does not undo any of it.
     const fake = fakeBrowser();
@@ -311,5 +316,29 @@ test("losing the pipe to a browser that keeps running ends the whole session, no
     await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }), /could not be started/);
     assert.deepEqual(early.last().signals, ["SIGTERM", "SIGKILL"]);
     assert.equal(existsSync(join(dataDir, "mapper", CONFIG_FILE)), false);
+  });
+});
+
+test("a session removes only the config file it wrote itself: a file someone else put at that path stays as it is", async () => {
+  await withSession(async dataDir => {
+    const path = join(dataDir, "scout", CONFIG_FILE);
+    // Before this session could write its own: another writer's file is there. The start fails, and that file stays.
+    const fake = fakeBrowser();
+    const spawn: typeof fake.spawn = (file, args, logPath, env) => { writeFileSync(path, "another writer's file\n"); return fake.spawn(file, args, logPath, env); };
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }));
+    assert.equal(readFileSync(path, "utf-8"), "another writer's file\n", "the failed start did not delete it");
+    await fake.last().spawned.exited;                         // the browser it had started is gone all the same
+
+    // In its place afterwards: the session's own file was replaced by another one. Off leaves that one alone.
+    rmSync(path);
+    const other = fakeBrowser();
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: other.spawn, quitGraceMs: 60 });
+    const config = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: Record<string, string> } };
+    rmSync(session.configPath);
+    writeFileSync(session.configPath, "a later writer's file\n");
+    await session.stop();
+    assert.equal(readFileSync(session.configPath, "utf-8"), "a later writer's file\n");
+    assert.equal(await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders), 0, "the door is closed all the same");
+    await other.last().spawned.exited;
   });
 });

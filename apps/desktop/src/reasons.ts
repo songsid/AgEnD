@@ -20,6 +20,10 @@ const ZH_TW: ReadonlyArray<readonly [RegExp, string]> = [
   [/An AgEnD update holds this fleet's folder/, "AgEnD 正在更新，佔用了這個 Fleet 的資料夾"],
   [/AgEnD's setup holds this fleet's folder/, "AgEnD 的設定程式佔用了這個 Fleet 的資料夾"],
   [/The fleet could not be looked at/, "無法查看這個 Fleet 的狀態"],
+  // A fleet.yaml that cannot be used (Windows' first page comes before it): what is wrong, and what to do
+  [/fleet\.yaml cannot be read, so the fleet's address is unknown\. Repair the file, then close this app and open it again/, "無法讀取 fleet.yaml，所以不知道這個 Fleet 的位址。請修好這個檔案，然後關閉這個 App 再重新開啟"],
+  [/fleet\.yaml cannot be read as YAML, so the fleet's address is unknown\. Repair the file, then close this app and open it again/, "fleet.yaml 的內容不是正確的 YAML，所以不知道這個 Fleet 的位址。請修好這個檔案，然後關閉這個 App 再重新開啟"],
+  [/fleet\.yaml has a health_port that is not a port number\. Repair the file, then close this app and open it again/, "fleet.yaml 裡的 health_port 不是連接埠號碼。請修好這個檔案，然後關閉這個 App 再重新開啟"],
   [/This system gives no way to confirm which program answers on the fleet's address/, "這個系統無法確認是哪個程式在 Fleet 的位址回應"],
   // A start that failed, or a lock nobody answers for
   [/The fleet did not start\. Its output is in (.+)$/, "Fleet 沒有啟動。它的輸出在 $1"],

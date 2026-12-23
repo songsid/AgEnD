@@ -100,14 +100,19 @@ export interface DaemonRuntime {
   readonly tellsLeftovers: boolean;
 
   probe(): Promise<DaemonProbe>;
-  /** Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all. */
-  start(): Promise<StartHandle>;
+  /**
+   * Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all.
+   * `stillWanted` is asked immediately before the process is started, in the same step: finding out what to run takes
+   * a moment, and a start that is no longer asked for by then (the person chose another fleet) starts nothing.
+   */
+  start(stillWanted?: () => boolean): Promise<StartHandle>;
   /**
    * Ask this fleet, and no other, to stop. `generation` is the one a look just verified: the fleet is looked at again
    * immediately before the command is sent, and nothing is sent unless it is still that same verified process.
-   * Resolves when the stop command has finished.
+   * Resolves when the stop command has finished. `stillWanted` is asked after that last look and immediately before
+   * the command is sent, in the same step: a stop that is no longer asked for by then sends nothing.
    */
-  stop(generation: string): Promise<CommandOutcome>;
+  stop(generation: string, stillWanted?: () => boolean): Promise<CommandOutcome>;
   /** A one-time sign-in code for the dashboard, from the running fleet. Throws a message without secrets on failure. */
   issueSigninCode(): Promise<Secret>;
   /** The names of this fleet's agents, as its configuration lists them now. Empty when it cannot be read. */

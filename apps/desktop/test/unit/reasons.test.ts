@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SILENT_LOCK } from "../../src/controller.js";
-import { NO_PROOF_ROUTE } from "../../src/local-runtime.js";
+import { NO_PROOF_ROUTE, REPAIR_AND_REOPEN } from "../../src/local-runtime.js";
 import { localizeReason } from "../../src/reasons.js";
 import { stringsFor } from "../../src/strings.js";
 import { barView, type Status } from "../../src/view.js";
@@ -22,6 +22,10 @@ const MET: string[] = [
   "The fleet refused the sign-in request (HTTP 401)",
   "The fleet did not answer the sign-in request (TimeoutError)",
   "The program answering on the fleet's address could not be confirmed to be this fleet, so no sign-in was asked for",
+  // (Added at the end: the checks below name earlier ones by their place.) A fleet.yaml that cannot be used, as the first page's runtime words it: what is wrong, and what to do.
+  `fleet.yaml cannot be read, so the fleet's address is unknown. ${REPAIR_AND_REOPEN}`,
+  `fleet.yaml cannot be read as YAML, so the fleet's address is unknown. ${REPAIR_AND_REOPEN}`,
+  `fleet.yaml has a health_port that is not a port number. ${REPAIR_AND_REOPEN}`,
 ];
 
 test("every reason the session can show is put into Traditional Chinese, and stays as written for English", () => {
@@ -53,4 +57,14 @@ test("the bar shows the reason in the window's language", () => {
   const status: Status = { state: "unclear", detail: NO_PROOF_ROUTE, label: "/x", origin: "http://127.0.0.1:1", canStart: false, canStop: false, proven: false, lostProofs: 1, dashboard: "closed", dashboardDetail: "" };
   assert.equal(barView(status, stringsFor("en")).detail, NO_PROOF_ROUTE);
   assert.match(barView(status, stringsFor("zh-TW")).detail, /^在這個 Fleet 位址回應的程式沒有證明自己就是這個 Fleet。/);
+});
+
+test("a fleet.yaml that cannot be used: the reason says to repair it and open the app again, in both languages", () => {
+  for (const wrong of ["fleet.yaml cannot be read, so the fleet's address is unknown", "fleet.yaml cannot be read as YAML, so the fleet's address is unknown", "fleet.yaml has a health_port that is not a port number"]) {
+    const reason = `${wrong}. ${REPAIR_AND_REOPEN}`;
+    assert.match(localizeReason(reason, "en"), /Repair the file, then close this app and open it again$/);
+    const zh = localizeReason(reason, "zh-TW");
+    assert.match(zh, /請修好這個檔案，然後關閉這個 App 再重新開啟$/, wrong);
+    assert.ok(!/[A-Za-z]{6,}/.test(zh.replace(/fleet\.yaml|health_port|Fleet|YAML|App/g, "")), `English left in: ${zh}`);
+  }
 });

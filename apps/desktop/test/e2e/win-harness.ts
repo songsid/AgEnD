@@ -70,8 +70,8 @@ async function main(): Promise<void> {
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
     kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
     probe: () => { counts.looks += 1; return inner.probe(); },
-    start: () => { counts.starts += 1; return inner.start(); },
-    stop: generation => { counts.stops += 1; return inner.stop(generation); },
+    start: stillWanted => { counts.starts += 1; return inner.start(stillWanted); },
+    stop: (generation, stillWanted) => { counts.stops += 1; return inner.stop(generation, stillWanted); },
     // The scratch fleet has no agents. One made-up name stands in, so that the panel has a row to turn on.
     agents: () => (process.env.E2E_AGENT_BROWSER === "1" ? ["scratch-one"] : inner.agents()),
     issueSigninCode: async () => {
