@@ -70,7 +70,7 @@ function run() {
   const env: Phase2Env = { host, liveness: lockDeps, lockDeps, self: { pid: process.pid, start: START }, hex8: () => "a1b2c3d4", date: () => new Date(),
     installEnv: { run: () => ({ status: 0 }) }, proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {} };
   const service = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: join(root, "com.agend.fleet.service") };
-  const out = runTransactionUpdate({ home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix, service, cliEntry: join(prefix, "dist", "cli.js") }, env);
+  const out = runTransactionUpdate({ home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix, service, cliEntry: join(prefix, "dist", "cli.js"), manual: true }, env);
   return { out, seen, home, prefix };
 }
 
