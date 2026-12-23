@@ -24,14 +24,14 @@ import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
-import { browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { fleetActions } from "./fleet-actions.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
 import { DaemonController, type ControllerOptions } from "./controller.js";
 import { closeDashboard, openDashboard, savedSessionStatus } from "./dashboard.js";
-import type { DaemonRuntime } from "./daemon-runtime.js";
+import type { AgentBrowserFact, DaemonRuntime } from "./daemon-runtime.js";
 import { guardDashboard, guardEveryContents, guardShellPage, lockDashboardSession } from "./hardening.js";
 import { LocalRuntime } from "./local-runtime.js";
 import { loopbackRequest } from "./loopback-http.js";
@@ -259,10 +259,14 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const confirmBrowserOn = options.confirmBrowserOn ?? askToTurnOn;
   /** The agents of this fleet, read only while the controller says the proven fleet is running. */
   const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
+  /** How each agent's browser reaches it (S-467), read with the agents and only while the proven fleet is running. */
+  const browserFactsNow = (): Record<string, AgentBrowserFact> => controller.snapshot.state === "running" ? runtime.agentBrowserFacts?.() ?? {} : {};
+  /** The agents a browser may be on for: a Windows agent that gets none (read-only, a persistent terminal, another CLI or computer) is not among them. */
+  const agentsWithBrowserNow = (): string[] => agentsWithBrowser(agentsNow(), browserFactsNow());
   const browsersNow = (): BrowsersView => {
     const state = controller.snapshot.state;
     // On is offered by the rule it is decided by: the latest look's own proof, of the fleet the person chose.
-    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()));
+    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()), browserFactsNow());
   };
   /** Whether the fleet this shell is pointed at is the one the person chose to use. Set below, with the first page. */
   let fleetChosen = (): boolean => false;
@@ -276,7 +280,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
    */
   const enforceBrowsers = (): void => {
     const { state, lostProofs } = controller.snapshot;
-    for (const agent of browsersToTurnOff(state, agentsNow(), browsers.known(), lostProofs)) browsers.turnOff(agent);
+    // An agent that may no longer have a browser (its file access was changed to read-only, say) counts as one that left.
+    for (const agent of browsersToTurnOff(state, agentsWithBrowserNow(), browsers.known(), lostProofs)) browsers.turnOff(agent);
   };
   browsers.subscribe(tellBrowsers);
   // The controller speaks only when the fleet's state changes. An agent can leave a running fleet without that, and
@@ -302,7 +307,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const actions = fleetActions({
     controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers,
     // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
-    mayTurnOn: () => !window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()), agents: () => agentsNow(),
+    mayTurnOn: () => !window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()), agents: () => agentsWithBrowserNow(),
     confirmBrowserOn: agent => confirmBrowserOn(window, strings, agent),
   });
   /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */

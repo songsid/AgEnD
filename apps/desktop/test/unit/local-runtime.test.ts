@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserFactsFrom, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -505,4 +505,25 @@ test("S-467: what the app itself tells the AgEnD it starts is set whatever the s
   const plain = harness();
   await runtimeWith(plain).start();
   assert.deepEqual(plain.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: HOME });
+});
+
+test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgEnD itself only for a Windows agent of this computer, once per message, Claude Code, workspace-write", () => {
+  const yaml = [
+    "instances:",
+    "  scout: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only }",
+    "  unsaid: { runtime: windows, backend: claude-code }",
+    "  pane: { runtime: windows, backend: claude-code, native_adapter: pane, native_sandbox: workspace-write }",
+    "  codex: { runtime: windows, backend: codex, native_sandbox: workspace-write }",
+    "  far: { runtime: windows, backend: claude-code, native_sandbox: workspace-write, machine_id: 11111111-2222-3333-4444-555555555555 }",
+    "  linux: { backend: claude-code }",
+    "  empty:",
+    "  ../x: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    "",
+  ].join("\n");
+  assert.deepEqual({ ...agentBrowserFactsFrom(yaml) }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", empty: "manual" });
+  for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) assert.deepEqual({ ...agentBrowserFactsFrom(nothing) }, {});
+  const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
+  assert.equal(runtime.agentBrowserFacts().scout, "automatic");
+  assert.equal(runtime.agentBrowserFacts().reader, "read-only");
 });

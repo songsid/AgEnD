@@ -4,6 +4,7 @@
  */
 import type { AgentBrowserStatus, BrowserState } from "./agent-browser/manager.js";
 import type { FleetState } from "./controller.js";
+import { blocksBrowser, type AgentBrowserFact } from "./daemon-runtime.js";
 import type { Strings } from "./strings.js";
 
 export interface BrowserRow {
@@ -15,8 +16,11 @@ export interface BrowserRow {
   actionText: string;
   /** While the browser is on: the file to point this agent's Playwright MCP at. Empty otherwise. */
   configPath: string;
-  /** Why it failed; empty otherwise. */
+  /** Why it failed, or why this agent gets no browser; empty otherwise. */
   detail: string;
+  /** Under the file's path while the browser is on: how the agent comes to use it. The second line may be empty. */
+  howTo: string;
+  restartNote: string;
 }
 
 export interface BrowsersView {
@@ -56,13 +60,18 @@ export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserSt
   return [];
 }
 
-/** `mayOn`: whether a browser may be turned on now (`mayTurnOn`). The row offers On by the same rule the main process decides it by. */
-export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running"): BrowsersView {
+/**
+ * `mayOn`: whether a browser may be turned on now (`mayTurnOn`). The row offers On by the same rule the main process decides it by.
+ * `facts` (S-467): how each agent's browser reaches it. An agent that gets none is shown with the reason and without
+ * On; Off stays for a browser that is still on. An agent AgEnD serves by itself is told so, in place of the manual steps.
+ */
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running", facts: Readonly<Record<string, AgentBrowserFact>> = {}): BrowsersView {
   const words = strings.browsers;
   // Switched off in the settings: no row, no button, whatever the fleet's state. The main process refuses On as well.
   if (!enabled) return { enabled: false, openText: words.open, closeText: words.close, intro: "", empty: "", configLabel: "", howTo: "", restartNote: "", copyText: "", rows: [] };
   const rows = shown.map((status): BrowserRow => {
-    const action = status.state === "on" ? "off" : mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
+    const fact = Object.hasOwn(facts, status.agent) ? facts[status.agent] : undefined, blocked = blocksBrowser(fact);
+    const action = status.state === "on" ? "off" : !blocked && mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
     return {
       agent: status.agent,
       state: status.state,
@@ -71,7 +80,9 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
       actionText: action === "off" ? words.turnOff : words.turnOn,
       // A path is shown only for a browser that is on: the file does not exist otherwise.
       configPath: status.state === "on" ? status.configPath : "",
-      detail: status.state === "failed" ? status.detail : "",
+      detail: blocked ? words.blocked[fact] : status.state === "failed" ? status.detail : "",
+      howTo: fact === "automatic" ? words.automatic : words.howTo,
+      restartNote: fact === "automatic" ? "" : words.restartNote,
     };
   });
   const empty = state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";
@@ -102,6 +113,11 @@ export function browsersToTurnOff(state: FleetState, listed: readonly string[], 
  * proven the fleet (not a state that is still shown from an earlier look), and the fleet to be the one the person
  * chose to use.
  */
+/** The agents a browser may be on for: the fleet's, without those that get none (`facts`). */
+export function agentsWithBrowser(listed: readonly string[], facts: Readonly<Record<string, AgentBrowserFact>>): string[] {
+  return listed.filter(agent => !blocksBrowser(Object.hasOwn(facts, agent) ? facts[agent] : undefined));
+}
+
 export function mayTurnOn(fleet: { state: FleetState; proven: boolean }, chosen: boolean): boolean {
   return chosen && fleet.state === "running" && fleet.proven;
 }

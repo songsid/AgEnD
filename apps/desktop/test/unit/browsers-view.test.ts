@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentBrowserStatus } from "../../src/agent-browser/manager.js";
 import { helperEnv } from "../../src/agent-browser/helper-env.js";
-import { LOST_PROOFS_BEFORE_OFF, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
+import { LOST_PROOFS_BEFORE_OFF, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
 import type { FleetState } from "../../src/controller.js";
 import { stringsFor } from "../../src/strings.js";
 
@@ -85,12 +85,25 @@ test("both languages have every word of the panel, and the confirmation says wha
   }
   const enWords = stringsFor("en").browsers, zh = stringsFor("zh-TW").browsers;
   // The whole text, word for word as it was decided, in the order it was decided.
-  assert.equal(enWords.confirmDetail, 'This agent can then open any website, and services on this computer. "Read only" cannot be enforced in this browser. '
-    + "An agent that works around its tool can also read and change your files, and could gain all your rights on this computer that way. "
-    + "It can also use any account you sign in to in that browser. On a PC managed by a company, this browser may be signed in with your company account by itself. Turn it off to end this.");
-  assert.equal(zh.confirmDetail, "開啟後，這個 Agent 可以打開任何網站，以及這台電腦上的服務。這個瀏覽器無法強制「唯讀」。"
-    + "Agent 若繞過自己的工具，也能讀取和更改你的檔案，並可能因此取得你在這台電腦上的所有權限。"
-    + "你在那個瀏覽器登入的帳號，它也能使用。在公司管理的電腦上，這個瀏覽器可能會自動以你的公司帳號登入。關閉瀏覽器即可停止。");
+  // One point to a line, so that it is read. Each line is one thing the person agrees to.
+  assert.deepEqual(enWords.confirmDetail.split("\n"), [
+    "- It can open any website and any service on this computer, and a page may tell it what to do.",
+    "- It can already read every file you can read. With a browser, it could also type that into a page.",
+    "- It could work around its tools, change your files and gain all your rights on this computer.",
+    "- It can use any account you sign in to in that browser. On a PC managed by a company, the browser may sign in to your company account by itself.",
+    "",
+    '"Read only" cannot be enforced here. To stop, turn the browser off.',
+  ]);
+  assert.deepEqual(zh.confirmDetail.split("\n"), [
+    "- 它可以打開任何網站和這台電腦上的服務，也可能照著網頁上的指示做事。",
+    "- 它本來就能讀取你能讀取的所有檔案，之後也可能把內容輸入到網頁裡。",
+    "- 它可能繞過自己的工具，更改你的檔案，並取得你在這台電腦上的所有權限。",
+    "- 你在那個瀏覽器登入的帳號，它也能使用。在公司管理的電腦上，瀏覽器可能會自動登入你的公司帳號。",
+    "",
+    "這裡無法限制成「唯讀」。要停止，請關閉這個瀏覽器。",
+  ]);
+  // The question names the agent it is about.
+  assert.deepEqual([enWords.confirmTitle, zh.confirmTitle], ["Let {agent} use its own browser?", "要讓 {agent} 使用自己的瀏覽器嗎？"]);
   // AgEnD writes "Agent" in Chinese, in every text of the shell.
   assert.doesNotMatch(JSON.stringify(stringsFor("zh-TW")).replaceAll("{agent}", ""), /agent/);
   assert.match(enWords.restartNote, /restart the agent's Playwright MCP/);
@@ -145,4 +158,29 @@ test("the panel offers On by the same rule the main process decides it by; Off s
   assert.deepEqual(browsersView("running", shown, en, true, false).rows.map(row => row.action), [null, "off", null]);
   assert.deepEqual(browsersView("running", shown, en).rows.map(row => row.action), ["on", "off", "on"], "not said: as the state alone");
   assert.deepEqual(browsersView("unclear", [on("beta")], en, true, true).rows.map(row => row.action), ["off"]);
+});
+
+test("S-467: a Windows agent that gets no browser is shown with the reason and without On; one that AgEnD serves by itself is told so", () => {
+  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual" } as const;
+  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("linux"), off("unlisted")];
+  for (const strings of [en, stringsFor("zh-TW")]) {
+    const words = strings.browsers, rows = Object.fromEntries(browsersView("running", shown, strings, true, true, facts).rows.map(row => [row.agent, row]));
+    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, "on", "on"]);
+    assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail], [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"]]);
+    assert.deepEqual([rows.scout!.detail, rows.linux!.detail, rows.unlisted!.detail], ["", "", ""]);
+    // What stands under the file's path: for the agent AgEnD serves, that nothing has to be set up; otherwise the manual steps.
+    assert.deepEqual([rows.scout!.howTo, rows.scout!.restartNote], [words.automatic, ""]);
+    assert.deepEqual([rows.linux!.howTo, rows.linux!.restartNote], [words.howTo, words.restartNote]);
+    assert.deepEqual([rows.unlisted!.howTo, rows.unlisted!.restartNote], [words.howTo, words.restartNote]);
+    // Every reason says what it is, and the read-only one says what the person can do.
+    for (const reason of Object.values(words.blocked)) assert.ok(reason.length > 20 && !reason.includes("；"));
+  }
+  assert.match(en.browsers.blocked["read-only"], /read-only.*workspace-write.*agent's settings/);
+  assert.match(en.browsers.automatic, /next message.*Nothing needs to be set up/);
+  // A browser that is still on for an agent that may no longer have one can be turned off, and is turned off by the watch.
+  assert.equal(browsersView("running", [on("reader")], en, true, true, facts).rows[0]!.action, "off");
+  assert.deepEqual(agentsWithBrowser(["scout", "reader", "pane", "codex", "far", "linux", "unlisted"], facts), ["scout", "linux", "unlisted"]);
+  assert.deepEqual(browsersToTurnOff("running", agentsWithBrowser(["scout", "reader"], facts), [on("scout"), on("reader")], 0), ["reader"]);
+  // A name that is a word of every object is not taken for a fact.
+  assert.equal(browsersView("running", [off("constructor")], en, true, true, facts).rows[0]!.action, "on");
 });

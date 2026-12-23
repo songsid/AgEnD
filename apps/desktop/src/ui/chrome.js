@@ -74,7 +74,8 @@
         copy.type = "button";
         copy.addEventListener("click", () => { api.copyBrowserConfig(row.agent); });
         file.append(el("span", "browser-file-label", view.configLabel), el("code", "browser-path", row.configPath), copy);
-        item.append(file, el("p", "browser-how", view.howTo), el("p", "browser-how", view.restartNote));
+        item.append(file, el("p", "browser-how", row.howTo));
+        if (row.restartNote) item.append(el("p", "browser-how", row.restartNote));
       }
       return item;
     }));

@@ -171,11 +171,34 @@ and from the person's own browser, and it is **off until a person turns it on**.
 
 - **Where.** "Agent browsers" in the bar opens a panel in place of the dashboard: the fleet's agents, each Off or On.
   Nothing is saved: after the shell is closed and opened again, every browser is off.
-- **The first On for an agent asks first**, and says what it means: the agent can then open any website and services
-  on this computer, can use any account signed in to in that browser, and "Read only" cannot be enforced there.
-- **While it is on**, the panel shows the path of a config file, with "Copy path". Start that agent's Playwright MCP
-  with `--config <that file>`. The file's content is new at every On, so the agent's tool must be restarted after
-  Off and On. Writing this into an agent's CLI configuration is not done by the shell.
+- **The first On for an agent asks first**, and says what it means: the browser is the agent's way to the internet;
+  the agent can already read every file the person can, and could type what it reads into a page; a page it opens
+  can tell it what to do; it can use any account signed in to in that browser; and "Read only" cannot be enforced
+  there. The question is asked again after the fleet was left and chosen again.
+- **While it is on**, the panel shows the path of a config file, with "Copy path". The file is written into the
+  fleet's own home, `<AgEnD home>/agent-browsers/<agent>/playwright-mcp.json`; the profile and the logs stay in the
+  shell's data.
+- **On Windows, AgEnD connects the agent by itself (S-467).** Only for an agent of this computer that runs once per
+  message with Claude Code and file access "workspace-write". From its next message that agent's Claude Code is
+  started with Playwright MCP as a second server; nothing is edited by hand, and Off counts from the next message
+  too. The panel shows every other Windows agent without On, with the reason: read-only (a browser clicks and types
+  on websites), a persistent terminal (not available yet), another CLI, another computer. How it is done:
+  - AgEnD looks for the file at each message, reads it as data (a door on 127.0.0.1 and its secret, not one key
+    more) and writes its own copy for Playwright MCP into the message's private temp folder. The shell's file is
+    never handed on: a Playwright config can name a program to start, and a file in a folder must not do that.
+  - The program that is run, Playwright MCP's `cli.js`, never comes from that file. The shell names it in a variable
+    when it starts AgEnD (`AGEND_AGENT_BROWSER_MCP_CLI`). An AgEnD that was started another way gives no browser
+    tools, and the panel does not know that: a known gap. The agent is told so in its message.
+  - Sixteen browser tools are allowed by name (opening, reading, clicking, typing, tabs, screenshots). Playwright
+    MCP offers many more whatever its config says, one of which runs code with all the person's rights; they are
+    refused because this kind of run cannot ask and nothing else is named. With a browser on, only AgEnD's own MCP
+    file counts for that message.
+  - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
+    hard, with no door behind it, costs the agent nothing: the message runs without a browser.
+  - An agent whose work folder is, or contains, `<AgEnD home>/agent-browsers` gets no browser: it could write its
+    own file.
+- **Everywhere else, by hand:** start that agent's Playwright MCP with `--config <that file>`. The file's content is
+  new at every On, so the agent's tool must be restarted after Off and On.
 - **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is
   no longer in the fleet, when "Cannot confirm" has lasted three looks (one unreadable look takes no browser away,
   but nothing can be turned on meanwhile), and when the shell quits. When the shell is ended hard (a crash, the Task
@@ -222,8 +245,15 @@ browser runs as the person, and the protocol that drives it controls everything 
 
 - **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
   file's mode), and the dashboard. The file's mode keeps other users out on Linux and macOS only. On Windows a mode
-  protects nothing: there it would rest on the permissions of the folder the file is in, and the agent browser has
-  not been tried on Windows at all.
+  protects nothing: there it rests on the permissions of the folder the file is in, which is why AgEnD's home must stay
+  inside the person's profile. On Windows the agent browser has been turned on and off with the installed Chrome on
+  GitHub's Windows machine, and used by a stand-in for Claude Code through AgEnD (S-467); a real Claude Code with a
+  sign-in has not used it in any run.
+- **Between an agent's messages nobody holds the door.** An agent that runs once per message is connected only while
+  a message runs; the door refuses a second caller only then. In between, any program of this person that reads the
+  file can use that browser.
+- **The agent's own answer tools stay open while it browses.** A page that misleads the agent can also make it send
+  messages through AgEnD.
 - **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
   an agent's config file and use its browser. Each agent has its own browser, profile and cookies, but that is order,
   not a wall.

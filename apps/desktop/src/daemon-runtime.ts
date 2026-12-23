@@ -117,7 +117,21 @@ export interface DaemonRuntime {
   issueSigninCode(): Promise<Secret>;
   /** The names of this fleet's agents, as its configuration lists them now. Empty when it cannot be read. */
   agents(): string[];
+  /**
+   * S-467: for each agent, how its browser reaches it (`AgentBrowserFact`). An agent that is not named here, or a
+   * runtime without this, is "manual": the person connects the agent's tool by hand, as before.
+   */
+  agentBrowserFacts?(): Record<string, AgentBrowserFact>;
 }
+
+/**
+ * How an agent's browser reaches it.
+ *   - "manual": not a Windows agent of AgEnD's own kind; the config file is used by hand
+ *   - "automatic": AgEnD gives the agent the browser's tools by itself, from its next message
+ *   - the rest: a Windows agent that gets no browser, and why. AgEnD refuses the same at each message
+ */
+export type AgentBrowserFact = "manual" | "automatic" | "read-only" | "persistent" | "other-cli" | "other-computer";
+export const blocksBrowser = (fact: AgentBrowserFact | undefined): fact is "read-only" | "persistent" | "other-cli" | "other-computer" => fact !== undefined && fact !== "manual" && fact !== "automatic";
 
 /** An error whose message is safe to show and log: it is written here, never copied from a response or a URL. */
 export class RuntimeError extends Error {

@@ -26,7 +26,7 @@ import { parse as parseYaml } from "yaml";
 import { isAgentName } from "./agent-browser/browser-path.js";
 import { FLEET_IDENTITY_PATH, newFleetIdentityChallenge, verifyFleetIdentityProof } from "./fleet-identity-proof.js";
 import { inheritedDaemonEnv, type LocalRuntimeConfig } from "./config.js";
-import { RuntimeError, isProvenFleetListener, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
+import { RuntimeError, isProvenFleetListener, type AgentBrowserFact, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
 import { loopbackRequest, type LoopbackRequest } from "./loopback-http.js";
 import { Secret, redact } from "./secret.js";
 
@@ -177,6 +177,32 @@ export function agentNamesFrom(fleetYaml: string | null): string[] {
   return Object.keys(instances).filter(isAgentName);
 }
 
+/**
+ * For each agent a fleet.yaml lists: how its browser reaches it. A Windows agent (`runtime: windows`) gets the
+ * browser's tools from AgEnD itself, and only when it runs on this computer, once per message, with Claude Code and
+ * file access "workspace-write" (the same rule as AgEnD's own, src/agent-browser-link.ts). Every other agent is
+ * "manual", as before this existed.
+ */
+export function agentBrowserFactsFrom(fleetYaml: string | null): Record<string, AgentBrowserFact> {
+  const facts: Record<string, AgentBrowserFact> = Object.create(null) as Record<string, AgentBrowserFact>;
+  if (fleetYaml === null) return facts;
+  let doc: unknown;
+  try { doc = parseYaml(fleetYaml); } catch { return facts; }
+  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return facts;
+  for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
+    if (!isAgentName(name)) continue;
+    const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+    facts[name] = row.runtime !== "windows" ? "manual"
+      : typeof row.machine_id === "string" && row.machine_id !== "" ? "other-computer"
+      : row.native_adapter === "pane" ? "persistent"
+      : row.backend !== "claude-code" ? "other-cli"
+      : row.native_sandbox !== "workspace-write" ? "read-only"
+      : "automatic";
+  }
+  return facts;
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -313,6 +339,12 @@ export class LocalRuntime implements DaemonRuntime {
     if (this.#broken !== null) return [];
     const yaml = this.#read("fleet.yaml");
     return yaml === null || yaml === UNREADABLE ? [] : agentNamesFrom(yaml);
+  }
+
+  agentBrowserFacts(): Record<string, AgentBrowserFact> {
+    if (this.#broken !== null) return {};
+    const yaml = this.#read("fleet.yaml");
+    return yaml === null || yaml === UNREADABLE ? {} : agentBrowserFactsFrom(yaml);
   }
 
   /**
