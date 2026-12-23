@@ -710,10 +710,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     cachedOpenQuestions = out;
     // M-5127: open questions I may withdraw though I did not type them, by the Hub's own rule (rooms/service.ts
     // withdrawQuestion): one relayed for me, one my agent asked (canDeleteAsOwner), or any in a group room I manage.
+    // M-5370: an agent's answer that @s another agent is a question too, so an answer is not left out here.
     const manager = st.detail?.room?.kind === "group" && st.detail?.me?.role === "manager", others = [];
     for (let i = st.messages.length - 1; i >= 0; i--) {
       const q = st.messages[i];
-      if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
+      if (!q || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
       const kind = q.author?.kind;
       if ((kind === "person" && q.author.via && q.author.id === me) || (kind === "agent" && q.canDeleteAsOwner === true)
         || (manager && (kind === "person" || kind === "agent"))) others.push(q.id);

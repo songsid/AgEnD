@@ -174,6 +174,43 @@ describe("the room page", () => {
     expect(current.activeWorkers([{ kind: "assistant", id: "assistant", name: "x", at: 0 }], [{ id: "assistant", kind: "assistant", presence: "idle" }], now)).toHaveLength(1);
   });
 
+  it("an agent's answer that asks another agent: a room manager is offered Withdraw on it, and the Hub ends the question", async () => {
+    r = await s3bRig({ realAudit: true });
+    const people = [personKeyString(r.addPerson("alex", "Alex")), personKeyString(r.addPerson("sam", "Sam"))];
+    const admin = await r.signIn("admin"), alex = await r.signIn("alex"), sam = await r.signIn("sam"), fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, caps);
+    const agent = (displayName: string): HubExposure => ({ id: randomUUID(), fleetId, owner: r!.admin, displayName, revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) });
+    const notes = agent("Notes"), planner = agent("Planner");
+    await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [notes, planner] }, link) as never, link);
+    const room = `/hub/v1/rooms/${(await r.call(admin, "POST", "/hub/v1/rooms", { name: "Weekly", people })).json.room.id}`;
+    for (const x of [notes, planner]) expect((await r.call(admin, "POST", `${room}/members`, { kind: "agent", id: x.id })).status).toBe(200);
+    // Alex manages the room; none of the agents is theirs, and Sam asked the first question.
+    const me = (await r.call(alex, "GET", room)).json.me.id;
+    expect((await r.call(admin, "PATCH", `${room}/members/${me}`, { role: "manager" })).status).toBe(200);
+    expect((await r.call(sam, "POST", `${room}/messages`, { text: "@Notes start", mentions: [notes.id], idempotencyKey: randomUUID() })).status).toBe(200);
+    const asks = () => [...new Map(r!.sent.filter(x => x.frame.type === "room.ask").map(x => { const q = x.frame.payload as HubRoomAsk; return [q.messageId, q] as const; })).values()];
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    const first = asks()[0]!;
+    await r.http.receive(r.frame("room.answer", { messageId: first.messageId, roomId: first.roomId, exposureId: first.exposureId, answerId: randomUUID(), text: "@Planner can you check?" }, link) as never, link);
+    await vi.waitFor(() => expect(asks()).toHaveLength(2));
+
+    // The page, on what the Hub really sends to each of them.
+    const seenBy = async (who: typeof alex) => {
+      const detail = (await r!.call(who, "GET", room)).json, messages = (await r!.call(who, "GET", `${room}/messages`)).json.messages as any[];
+      const store = thread.createRoomStore(detail.room.id, { client: { room: async () => ({ ok: true, ...detail }), roomMessages: async () => ({ ok: true, messages, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }) } });
+      await vi.waitFor(() => expect(store.loaded()).toBe(true));
+      const offered = [...store.openQuestions(), ...store.othersWithdrawable()]; store.stop();
+      return { offered, question: messages.find(m => m.text === "@Planner can you check?") };
+    };
+    const { offered, question } = await seenBy(alex);
+    expect(question.answerTo).toBeTruthy(); expect(offered).toEqual([question.id]);
+    expect((await seenBy(sam)).offered).toEqual([]);                                   // a member who is none of these: as before
+    expect((await r.call(sam, "POST", `${room}/messages/${question.id}/withdraw`)).status).toBe(403);
+    expect((await r.call(alex, "POST", `${room}/messages/${question.id}/withdraw`)).status).toBe(200);
+    const row = ((await r.call(alex, "GET", `${room}/messages`)).json.messages as any[]).find(m => m.answerTo === question.id);
+    expect(row).toMatchObject({ stage: "not-answered" });
+    expect((await seenBy(alex)).offered).toEqual([]);
+  });
+
   it.each([["en", "Notes is paused", "Notes is stopped", "Notes is offline", "2 agents aren't running"], ["zh-TW", "Notes 已暫停", "Notes 已停止", "Notes 離線中", "2 個 Agent 沒有在執行"]])(
     "says the agent's real state instead of working (%s)", (lang, paused, stopped, offline, many) => {
       i18n.setLang(lang, { store: false });
