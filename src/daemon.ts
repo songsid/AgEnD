@@ -10853,7 +10853,8 @@ export class Daemon extends EventEmitter {
       this.noteCancelledHuman(meta);
       return;
     }
-    const steps = this.timeDelivery(meta);
+    // M-5381: a person's /raw is no message with ticks: it is pasted as it is and nothing reports how it went, so nothing would end its times either.
+    const steps = !meta.from_instance && content.startsWith("/raw ") ? undefined : this.timeDelivery(meta);
     if (!this.tmux) {
       this.logger.warn("Cannot push channel message: tmux not running");
       this.deferDurableDelivery(meta, "target tmux is unavailable");

@@ -232,6 +232,19 @@ describe("a person's message handed to a busy Claude", () => {
     } finally { info.mockRestore(); }
   });
 
+  it("M-5381: a /raw paste from the web chat has no times: no line when it is done, nor when the agent stops, and it is not counted beside a real message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
+    // The daemon's own stop, without a terminal: there is no CLI to quit here.
+    const stopped = async (h: ReturnType<typeof makeDaemon>) => { h.daemon.tmux = null; const stopping = h.daemon.stop().catch(() => {}); await vi.advanceTimersByTimeAsync(30_000); await stopping; };
+    try {
+      const h = makeDaemon(scratch("raw"), busyScreen, null), deliver = vi.spyOn(h.daemon, "deliverMessage").mockResolvedValue(true);
+      h.daemon.pushChannelMessage("/raw /compact", personMeta({ source: "web" })); await h.daemon.pasteLock;
+      expect(deliver.mock.calls.map((c) => c[0])).toEqual(["/compact"]); expect([h.daemon.deliverySteps?.size ?? 0, h.events]).toEqual([0, []]); await stopped(h); expect(stepLines(info)).toEqual([]);
+      let release = () => {}; const two = makeDaemon(scratch("raw-two"), busyScreen, null), held = vi.spyOn(two.daemon, "deliverMessage").mockImplementation(() => new Promise((ok) => { release = () => ok(false); }));
+      two.daemon.pushChannelMessage("hello", personMeta({ source: "web" })); two.daemon.pushChannelMessage("/raw /clear", personMeta({ source: "web", message_id: "m2" })); await vi.advanceTimersByTimeAsync(10);
+      expect([held.mock.calls.length, two.daemon.deliverySteps.size]).toEqual([1, 1]); const ending = stopped(two); expect(stepLines(info)).toEqual([expect.stringContaining(" outcome=stopped ")]); release(); await ending; expect(stepLines(info)).toHaveLength(1);
+    } finally { info.mockRestore(); }
+  });
   it("never taken by an idle CLI: ❌ and one notice (not-taken), the record goes, nothing pasted again", async () => {
     const r = await handOff(personMeta());
     r.watches[0].notTaken!();
