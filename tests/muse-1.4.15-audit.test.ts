@@ -182,10 +182,10 @@ describe("Muse 1.4.15: the escalated approval's third option (#3588)", () => {
   it.each([
     ["the third row is not No", "3. No, and tell Muse Code what to do differently (esc)", "3. Never (esc)"],
     ["the second row is a different always-allow", "2. Always allow outside the sandbox in this workspace: echo ... (p)", "2. Always allow everything (p)"],
-  ])("a near miss is not the prompt: %s", (_why, from, to) => {
+  ])("a near miss is not the known prompt, and is still held for a person (M-5301): %s", (_why, from, to) => {
     const p = pane("approval-escalated").replace(from, to);
     expect(p).not.toBe(pane("approval-escalated"));
-    expect(dialogs(p)).toEqual([]);
+    expect(dialogs(p)).toMatchObject([{ description: "Muse is asking for permission — waiting for a person", keys: [], holdOnly: true }]);
     expect(museApprovalRequestIdentity(p)).toBeNull();
   });
 });
