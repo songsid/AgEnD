@@ -22,6 +22,11 @@ export interface Pane {
   killWindow(): Promise<void>;
   killWindowConfirmed(): Promise<boolean>;
   isWindowAlive(): Promise<boolean>;
+  /**
+   * M-5413: whether a failed screen read means the window is gone (not that the read was slow or cut). A pane that can
+   * tell needs no isWindowAlive() before its screen is read; one without it (a Windows agent's) is still asked first.
+   */
+  windowGone?(error: unknown): boolean;
   setRemainOnExit(): Promise<void>;
   getPaneStatus(): Promise<PaneStatus | null>;
   getWindowGeometry(): Promise<PaneSize & { mode: string }>;

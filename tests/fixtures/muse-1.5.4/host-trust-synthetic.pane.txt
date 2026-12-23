@@ -1,0 +1,15 @@
+
+  Muse Code 1.5.4
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read, open /theme and set
+  Terminal background to light.
+
+Trust this host? Its messages will reach every app on this machine.
+Compare the host id with the "this host" line of `muse remote hosts trusted` on that machine.
+⟩ 1. Allow once
+  2. Reject
+Enter to confirm ·  to reject
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · /home/u/work · Launch overrides
