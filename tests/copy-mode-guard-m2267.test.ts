@@ -293,11 +293,13 @@ describe("M-2290: the pre-Enter dialog check (the simple half of #2957) — unit
     expect(await daemon.sendDeliveryEnterAfterAvailability("initial-submit", undefined, undefined, () => {})).toBe(true);
     expect(tmux.sendSpecialKey).toHaveBeenCalledWith("Enter");
   });
-  it("a caller that cannot hold is never asked: no extra capture, the Enter goes as before", async () => {
+  it("a caller that cannot hold is asked too (M-5231): a recovery Enter never answers a dialog that blocks delivery", async () => {
     const { daemon, tmux } = bare();
     tmux.capturePane.mockResolvedValue(CARD);
+    expect(await daemon.sendDeliveryEnterAfterAvailability("stranded-text-retry")).toBe(false);
+    expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+    tmux.capturePane.mockResolvedValue(BUSY_EMPTY);
     expect(await daemon.sendDeliveryEnterAfterAvailability("stranded-text-retry")).toBe(true);
-    expect(tmux.capturePane).not.toHaveBeenCalled();
     expect(tmux.sendSpecialKey).toHaveBeenCalledWith("Enter");
   });
   it("the fence trips during the capture: no Enter", async () => {
