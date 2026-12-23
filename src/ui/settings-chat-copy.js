@@ -16,7 +16,7 @@ export function ChatCopyPref() {
   };
   const drop = async () => { setBusy(true); await deleteChatCopyNow(); setSaid("dropped"); setBusy(false); };
   return html`<label class="check s-pref-chat-copy"><span>${t("chatCopy.keep")}</span><input id="pref-chat-copy" class="s-ui-toggle" type="checkbox" checked=${choice.on} disabled=${busy}
-      onChange=${(e) => { const want = e.target.checked; void change(want); }} /><small>${t("chatCopy.keepHelp")}${choice.scope === "sign-in" ? ` ${t("chatCopy.signinOnly")}` : ""}</small></label>
+      onChange=${(e) => { const want = e.target.checked; void change(want); }} /><small>${t("chatCopy.keepHelp")}${choice.scope === "sign-in" ? ` ${t("chatCopy.signinOnly")} ${t("chatCopy.forEveryone")}` : ""}</small></label>
     ${choice.on || said ? html`<div class="s-pref-chat-copy-now">${choice.on ? html`<button type="button" id="chatCopyDrop" class="btn btn-sm" disabled=${busy} onClick=${() => void drop()}>${t("chatCopy.drop")}</button>` : null}
       <span class="note" role="status">${said ? t(`chatCopy.${said}`) : ""}</span></div>` : null}`;
 }

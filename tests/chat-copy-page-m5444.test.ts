@@ -3,7 +3,11 @@
  * what the server settled, and without a key it deletes instead. The copy itself (its lock, its end) is chat-copy-store-m5444.test.ts.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+// @ts-expect-error -- plain JS, no types
+import { DB_NAME } from "../src/ui/shared/chat-copy.js";
 
 const NOW = "2026-12-24T08:00:00.000Z";
 let p: AppPage, i18n: any, app: any, chat: any, store: any, waiting: Array<{ path: string; reply: (r: any) => void }> = [], copies: Record<string, any> = {};
@@ -63,8 +67,27 @@ describe("the page's side", () => {
     const d: any = { chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" }, s = keep.startChatCopy(body(d)); expect(d).toEqual({}); await settle(5); expect([idb.dropped, await s.read("a")]).toEqual([0, null]);
     end(); await settle(5); expect(idb.dropped).toBe(1);
   });
+  it("the pages that load none of this delete the same database by its name", () => {
+    for (const f of ["app.js", "signin.js"]) expect(readFileSync(`src/ui/shared/${f}`, "utf8")).toContain(`deleteDatabase("${DB_NAME}")`);
+  });
   it("turning it off deletes first, also when the server can't be reached", async () => {
     keep.startChatCopy(body({ chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" })); await settle(5); const was = g.fetch; g.fetch = async () => { throw new TypeError("offline"); };
     try { expect(await keep.chooseChatCopy(false)).toBeNull(); expect(idb.dropped).toBe(1); } finally { g.fetch = was; }
+  });
+});
+
+describe("the switch in Preferences", () => {
+  const g = globalThis as any; let was: any, secure: any, answer: any, posted: any[];
+  beforeEach(() => { was = g.fetch; secure = g.isSecureContext; g.isSecureContext = true; posted = []; g.fetch = async (_u: string, o: any = {}) => { if (o.method === "POST") posted.push(JSON.parse(o.body)); if (!answer) throw new TypeError("offline"); return { ok: true, status: 200, json: async () => answer }; }; });
+  afterEach(() => { g.fetch = was; g.isSecureContext = secure; });
+  const show = async () => { const { ChatCopyPref } = await import("/ui/js/settings-chat-copy.js" as string); await p.mount(h(ChatCopyPref, {})); await settle(10); return text(); };
+  it("says how long the choice lasts only where it ends with the sign-in, and what is lasting then", async () => {
+    answer = { offered: true, on: true, scope: "device" }; const lasting = await show(); expect(lasting).toContain("Keep recent chats on this device"); expect(lasting).not.toMatch(/until this sign-in ends|fleet\.yaml/); await p.unmount();
+    answer = { offered: true, on: true, scope: "sign-in" }; expect(await show()).toContain("Your choice counts until this sign-in ends. To turn it off for good, for everyone, set web.chat_copy: false in fleet.yaml.");
+  });
+  it("is not there where no copy is offered, or the server can't say", async () => { answer = { offered: false, on: false }; expect(await show()).toBe(""); await p.unmount(); answer = null; expect(await show()).toBe(""); });
+  it("a choice that couldn't be saved says so, and the switch goes back", async () => {
+    answer = { offered: true, on: true, scope: "device" }; await show(); answer = null; const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15);
+    expect(posted).toEqual([{ on: false }]); expect(text()).toContain("This couldn't be saved. Try again."); expect(q("#pref-chat-copy").checked).toBe(true);
   });
 });

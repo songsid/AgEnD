@@ -220,11 +220,9 @@ if (hubPage) {
         } });
     }).catch(() => {}); // no entry on a mixed/failed optional import
   }
-} else {
-  appStore.set({ connection: "none" });
-  // M-5444: a page without a sign-in has no key to a chat copy: one left here goes (a full page does it in chat-copy-keep.js).
-  import("./chat-copy.js").then((m) => m.dropChatCopy(), () => {});
-}
+} else appStore.set({ connection: "none" });
+// M-5444: a View-only page has no key to a chat copy (chat-copy.js DB_NAME): one left here can't be read by anyone, and goes. A full page: chat-copy-keep.js.
+if (mode !== "full") { try { globalThis.indexedDB?.deleteDatabase("agend-chat-copy"); } catch { /* storage refused */ } }
 
 startRouter(window);
 // #1629 r4 §3: the person's owner CSS (full app only; never on Settings, in safe mode or where this device turned it off;
