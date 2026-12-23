@@ -59,18 +59,18 @@ describe("sub-topic record and text", () => {
     expect(cleanTitle(5)).toBeNull();
   });
 
-  it("caps open sub-topics at 3 per agent and 10 per Fleet, naming the one idle longest (E1, E2)", () => {
-    const three: Record<string, InstanceConfig> = { dev: { working_directory: "/w" } as InstanceConfig };
-    for (let i = 1; i <= 3; i++) three[`dev-sub${i}`] = child("dev", { title: `T${i}` });
+  it("caps open sub-topics at 6 per agent and 30 per Fleet, naming the one idle longest (E1, E2)", () => {
+    const full: Record<string, InstanceConfig> = { dev: { working_directory: "/w" } as InstanceConfig };
+    for (let i = 1; i <= 6; i++) full[`dev-sub${i}`] = child("dev", { title: `T${i}` });
     const idle = (n: string) => n === "dev-sub2" ? 1 : 100;
-    expect(capRefusal(three, "dev", idle)).toBe("dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.");
+    expect(capRefusal(full, "dev", idle)).toBe("dev already has 6 open sub-topics. Archive one first. The one idle longest is T2.");
     // Reopening one of them doesn't count itself; an archived one never counts.
-    expect(capRefusal(three, "dev", idle, "dev-sub1")).toBeNull();
-    three["dev-sub3"] = child("dev", { state: "archived" });
-    expect(capRefusal(three, "dev", idle)).toBeNull();
+    expect(capRefusal(full, "dev", idle, "dev-sub1")).toBeNull();
+    full["dev-sub3"] = child("dev", { state: "archived" });
+    expect(capRefusal(full, "dev", idle)).toBeNull();
     const fleet: Record<string, InstanceConfig> = {};
-    for (let p = 0; p < 5; p++) for (let i = 1; i <= 2; i++) fleet[`a${p}-sub${i}`] = child(`a${p}`, { title: `A${p}.${i}` });
-    expect(capRefusal(fleet, "b", n => n === "a3-sub2" ? 0 : 9)).toBe("This Fleet already has 10 open sub-topics. Archive one first. The one idle longest is A3.2 (a3).");
+    for (let p = 0; p < 15; p++) for (let i = 1; i <= 2; i++) fleet[`a${p}-sub${i}`] = child(`a${p}`, { title: `A${p}.${i}` });
+    expect(capRefusal(fleet, "b", n => n === "a3-sub2" ? 0 : 9)).toBe("This Fleet already has 30 open sub-topics. Archive one first. The one idle longest is A3.2 (a3).");
   });
 
   it("keeps the newest messages within 30 and 16 KB", () => {
@@ -236,12 +236,12 @@ describe("SubTopicController", () => {
   });
 
   it("refuses a missing title, a child's own sub-topic and a full cap, creating nothing", async () => {
-    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev"), "dev-sub2": child("dev"), "dev-sub3": child("dev", { title: "Old" }) } });
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, ...Object.fromEntries([1, 2, 3, 4, 5].map(n => [`dev-sub${n}`, child("dev")])), "dev-sub6": child("dev", { title: "Old" }) } });
     expect(await h.ctl.start({ parent: "dev", title: "  ", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" });
     expect(await h.ctl.start({ parent: "dev-sub1", title: "x", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL, code: "sub_topic_not_created" });
     expect(h.ctl.propose("dev-sub1", { title: "x" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL });
     const capped = await h.ctl.start({ parent: "dev", title: "x", startedBy: "Ann" });
-    expect("error" in capped && capped.error).toMatch(/^dev already has 3 open sub-topics/);
+    expect("error" in capped && capped.error).toMatch(/^dev already has 6 open sub-topics/);
     expect(h.calls.created).toEqual([]);
   });
 
@@ -658,15 +658,14 @@ describe("Prism #5126 r1: races and boundaries", () => {
 
   it("4: the caps and the parent are asked again at the commit: two starts that both passed at entry make one; a replaced parent makes none", async () => {
     const h = harness();
-    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
-    await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" });
+    for (const title of ["1", "2", "3", "4", "5"]) expect(await h.ctl.start({ parent: "dev", title, startedBy: "Ann" })).toHaveProperty("child");
     let open!: () => void; h.state.createGate = new Promise<void>(res => { open = res; });
     const c = h.ctl.start({ parent: "dev", title: "C", startedBy: "Ann" }), d = h.ctl.start({ parent: "dev", title: "D", startedBy: "Ann" });
     open();
     const results = await Promise.all([c, d]);
     expect(results.filter(r => "child" in r)).toHaveLength(1);
     // The other is refused: at the commit (the cap), or before it (the same fresh folder taken first).
-    expect(results.find(r => "error" in r)).toMatchObject({ error: expect.stringMatching(/^dev already has 3 open sub-topics|EEXIST/) });
+    expect(results.find(r => "error" in r)).toMatchObject({ error: expect.stringMatching(/^dev already has 6 open sub-topics|EEXIST/) });
     // The parent replaced while the start waited: refused at the commit.
     const h2 = harness();
     h2.instances.dev!.agent_nonce = "n1";
@@ -781,9 +780,7 @@ describe("Prism #5126 r2: the remaining fences", () => {
     // A Start that fails leaves it pending, for another try.
     const h3 = harness();
     const p3 = (h3.ctl.propose("dev", { title: "Idea", summary: "S" }) as { id: string }).id;
-    h3.instances["dev-sub1"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
-    h3.instances["dev-sub2"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
-    h3.instances["dev-sub3"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
+    for (let n = 1; n <= 6; n++) h3.instances[`dev-sub${n}`] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
     expect(await h3.ctl.answer(p3, "dev", "start", "Ann")).toMatchObject({ error: expect.stringMatching(/open sub-topics/) });
     expect(h3.ctl.proposal(p3)?.state).toBe("pending");
   });
