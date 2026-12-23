@@ -55,12 +55,12 @@ describe("a transport's cwd (the daemon's own was deleted) reaches the worker sp
   const fromRoot=async()=>({executable:"/native/node.exe",args:["C:\\AgEnD\\worker.js"],cwd:"/"});
   it("a task's worker starts from it",async()=>{
     const service=new WindowsCliBridge(fromRoot,DETECTED);service.start(input);await launched();
-    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],cwd:"/"});
+    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],windowsHide:true,cwd:"/"});
     child.send({type:"finished",code:1});child.close();
   });
   it("a detection / workspace worker starts from it",async()=>{
     const service=new WindowsCliBridge(fromRoot),pending=service.prepareWorkspace(input.requestId).catch(()=>null);await launched();
-    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],cwd:"/"});
+    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],windowsHide:true,cwd:"/"});
     child.close();await pending;
   });
 });
@@ -101,7 +101,7 @@ describe("managed Windows workspace transport", () => {
     const service=new WindowsCliBridge(launcher), pending=service.prepareWorkspace(id);
     await launched();
     expect(JSON.parse(child.stdin.read().toString())).toEqual({op:"workspace",agentId:id});
-    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"]});
+    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],windowsHide:true});
     child.send({type:"workspace",agentId:id,cwd});child.close();
     expect(await pending).toBe(cwd);expect(service.list()).toEqual([]);
   });

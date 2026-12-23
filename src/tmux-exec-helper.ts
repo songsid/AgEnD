@@ -215,7 +215,7 @@ export class ExecHelper {
     try {
       proc = this.options.spawnHelper
         ? this.options.spawnHelper([...this.allow.values()])
-        : spawn(process.execPath, ["-e", HELPER_SOURCE, JSON.stringify([...this.allow.values()])], { stdio: ["pipe", "pipe", "ignore"] });
+        : spawn(process.execPath, ["-e", HELPER_SOURCE, JSON.stringify([...this.allow.values()])], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     } catch (err) {
       this.options.log?.("start_failed", { error: (err as Error).message });
       this.scheduleRestart();
