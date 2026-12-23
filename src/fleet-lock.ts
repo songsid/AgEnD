@@ -3,6 +3,7 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, u
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { windowsCommandLineArgs } from "./native-windows-host.js";
 
 /**
  * What kind of process holds the lock.
@@ -77,6 +78,12 @@ function processAlive(pid: number): boolean {
  * destructive may be done on that.
  */
 export function readProcessCommandLine(pid: number): string {
+  if (process.platform === "win32") {   // S-426: no /proc and no ps
+    try {
+      const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      return execFileSync(powershell, windowsCommandLineArgs(pid), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000, windowsHide: true }).trim();
+    } catch { return ""; }
+  }
   try {
     return readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").trim();
   } catch {

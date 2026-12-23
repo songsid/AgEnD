@@ -30,7 +30,7 @@ describe("M-3770 §5.1: the scope", () => {
       ["cache/a", "cache"], ["cache-codex-rollouts.json", "cache"], ["usage-last-good.json", "cache"], ["search.db", "cache"], ["search.db-wal", "cache"],
       ["fleet.log", "log"], ["instances/a/output.log", "log"], ["daemon.log", "log"], ["profiles/cpu.cpuprofile", "log"],
       ["tmux", "runtime"], ["tmux/default", "runtime"], ["operator/x", "runtime"], ["instances/a/channel.sock", "runtime"], ["fleet.pid", "runtime"], ["fleet.lock", "runtime"],
-      ["fleet.lock.reclaim", "runtime"], [".update.lock", "runtime"], [".service.lock", "runtime"], [".update.lock.reclaim", "runtime"], ["tunnel.lease", "runtime"], ["web.token", "runtime"], ["view.token", "runtime"],
+      ["fleet.lock.reclaim", "runtime"], ["host-stop-0123456789abcdef0123456789abcdef.json", "runtime"], ["host-stop-0123456789abcdef0123456789abcdef.json.12.0a1b2c3d.tmp", "runtime"], [".update.lock", "runtime"], [".service.lock", "runtime"], [".update.lock.reclaim", "runtime"], ["tunnel.lease", "runtime"], ["web.token", "runtime"], ["view.token", "runtime"],
       [".state-lease.sqlite", "lease"], [".state-lease.sqlite-journal", "lease"],
       ["instances/a/muse-xdg", "user-state"], ["instances/a/muse-xdg/opencode", "user-state"], ["instances/a/muse-xdg/auth.json", "user-state"],
     ];
@@ -38,7 +38,7 @@ describe("M-3770 §5.1: the scope", () => {
   });
 
   it("is precise at the edges: a name that merely starts like an excluded one is included", () => {
-    for (const rel of ["workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/codex-home", "muse-xdg"]) {
+    for (const rel of ["host-stop.json", "host-stop-0123456789abcdef0123456789abcdef.json.bak", "x/host-stop-0123456789abcdef0123456789abcdef.json", "workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/codex-home", "muse-xdg"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });

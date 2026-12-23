@@ -725,6 +725,20 @@ fleet
       describeSignal: () => describeSignalSource(DATA_DIR, "SIGTERM"),
     });
 
+    if (process.platform === "win32") {
+      const [{ watchHostStop }, { processFleetLockRecord }] = await Promise.all([import("./native-windows-host.js"), import("./fleet-lock.js")]);
+      const own = processFleetLockRecord();
+      if (own) watchHostStop(DATA_DIR, own.nonce, () => {
+        // Keeps the process alive until the shutdown handler exits it: a fleet stopped before its web port opened has
+        // nothing else open here, and Node would end it halfway through its clean-up.
+        const alive = setInterval(() => {}, 1_000);
+        setTimeout(() => {
+          console.error("The shutdown has not finished after 2 minutes.");   // `agend fleet stop` gave up after 60 s and said so
+          clearInterval(alive);
+        }, 120_000).unref();
+        process.emit("SIGTERM");
+      });
+    }
     await fm.startCpuProfileControl().catch(err => console.warn(`Local profile control unavailable: ${String(err)}`));
     await fm.startSettingsConfirmationControl().catch(err => console.warn(`Local Settings confirmation unavailable: ${String(err)}`));
     await fm.startOwnerAppControl().catch(err => console.warn(`Local app connector unavailable: ${String(err)}`));
@@ -789,6 +803,24 @@ fleet
         console.error(t("cli.fleet_unreachable", port));
         process.exit(1);
       }
+      return;
+    }
+    if (process.platform === "win32") {   // S-426: asked through the home, not by a signal (native-windows-host.ts)
+      const { clearHostStop, fleetOwner, requestHostStop } = await import("./native-windows-host.js");
+      const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      const owner = fleetOwner(DATA_DIR);
+      const { isFleetStartCommandLine, readProcessCommandLine } = await import("./fleet-lock.js");
+      const command = owner && alive(owner.pid) ? readProcessCommandLine(owner.pid) : null;
+      // After a crash the lock can name a process id Windows gave to another program. An unreadable one may be the fleet.
+      if (!owner || command === null || (command && !isFleetStartCommandLine(command))) { console.error("Fleet is not running."); process.exit(1); }
+      requestHostStop(DATA_DIR, owner);
+      const deadline = Date.now() + 60_000;
+      while (alive(owner.pid)) {
+        if (Date.now() >= deadline) { console.error(`The fleet (PID ${owner.pid}) is still running after 60 seconds.`); process.exit(1); }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      clearHostStop(DATA_DIR, owner);
+      console.log("Fleet stopped");
       return;
     }
     {
