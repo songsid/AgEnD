@@ -1,4 +1,5 @@
 import { credentialProfileLaunchAt } from "../../backend/credential-profile.js";
+import { bounded } from "../../log-steps.js";
 import type { AdapterCapabilities } from "../types.js";
 
 /**
@@ -93,9 +94,12 @@ export interface AcpProfile {
  *    Safe path: the message waits in the queue; nothing is interjected or cancelled.
  *  - `cancelAfterLoad`: agy 1.5.9 dropped the first `session/cancel` after `session/load`, so an interruption's cancel is asked again every
  *    2 s until the turn ends. Repeating a cancel is harmless whatever the release does, so its safe path is the same: keep asking.
+ *  - `asksPermission`: started without its own auto-approve flag, the CLI sends `session/request_permission` before it runs a tool, so
+ *    `skipPermissions: false` can hold (agy 1.5.24 and later run every tool without asking). Safe path: an instance with
+ *    `skipPermissions: false` is not started, and says why; with permissions skipped (the default) it changes nothing.
  */
-export type GatedBehaviour = "ownTool" | "interject" | "cancelAfterLoad";
-export const GATED_BEHAVIOURS: readonly GatedBehaviour[] = ["ownTool", "interject", "cancelAfterLoad"];
+export type GatedBehaviour = "ownTool" | "interject" | "cancelAfterLoad" | "asksPermission";
+export const GATED_BEHAVIOURS: readonly GatedBehaviour[] = ["ownTool", "interject", "cancelAfterLoad", "asksPermission"];
 
 /** A behaviour's verified releases, inclusive, and the fixtures (files under tests/fixtures/acp, named `<cli>-<version>-…`) that show it. */
 export interface VerifiedRange { readonly from: string; readonly through: string; readonly fixtures: readonly string[] }
@@ -128,13 +132,17 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
  *    A Bash or Write call has another variant and another `_meta` name, whatever extra keys the model puts in its input.
  *  - agy: `kind: "other"` and the tool's registered name in `name` (`mcp_<server>_<tool>`); its `rawInput` is the model's
  *    arguments and its `title` is "Run <name>", so only `name` is read. A shell or file tool has its own name and kind.
+ * `profile`: the CLI that sent the request. Given (the runner always gives it), only that CLI's shape is read: a grok request is never
+ * read by agy's `name` rule, and an agy request is never read by grok's `_meta` rule.
  */
-export function ownToolName(tool: unknown): string | null {
+export function ownToolName(tool: unknown, profile?: Pick<AcpProfile, "id">): string | null {
   const t = tool && typeof tool === "object" ? tool as Record<string, unknown> : null;
   if (!t || t.kind !== "other") return null;
   const input = t.rawInput && typeof t.rawInput === "object" ? t.rawInput as Record<string, unknown> : null;
   const meta = t._meta && typeof t._meta === "object" ? (t._meta as Record<string, unknown>)["x.ai/tool"] : undefined;
   const grokMeta = meta && typeof meta === "object" ? meta as Record<string, unknown> : null;
+  // grok always sends its `_meta`: a grok request without it is not one of grok's own-tool requests; agy never sends grok's `_meta`.
+  if (profile && (profile.id === "grok") !== (grokMeta !== null)) return null;
   let candidate: unknown;
   if (grokMeta) {
     if (grokMeta.name !== "use_tool" || !input || input.variant !== "UseTool") return null;
@@ -167,6 +175,7 @@ export const GROK_PROFILE: AcpProfile = {
   verified: {
     ownTool: { from: "1.0.77", through: "1.0.92", fixtures: ["grok-1.0.77-agend-acp-tool-permission.json", "grok-1.0.92-agend-tool-permission.json"] },
     interject: { from: "1.0.92", through: "1.0.92", fixtures: ["grok-1.0.92-interject.jsonl"] },
+    asksPermission: { from: "1.0.77", through: "1.0.92", fixtures: ["grok-1.0.77-tool.jsonl", "grok-1.0.92-agend-tool.jsonl"] },
   },
   upgradeHint: "Update it (`grok update`), or set cli_adapter to tmux for this instance.",
   // --no-auto-update: as the terminal backend runs it (an update prompt on launch would corrupt readiness); the version policy is the floor above, not this flag.
@@ -205,12 +214,15 @@ export const AGY_PROFILE: AcpProfile = {
   binary: "agy",
   minVersion: "1.5.8",
   verified: {
-    // agy 1.5.24, 1.5.27, 1.5.28 and 1.5.29 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl),
+    // agy 1.5.24, 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31, 1.5.32, 1.6.1, 1.6.2 and 1.6.3 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl, agy-1.5.3{0,1,2}-…, agy-1.6.{1,2,3}-…),
     // so there is no request whose shape could be checked (from 1.5.27 the call is also reported differently: `call_mcp_tool`, kind `execute`): the range stays at
     // the release that asked. A request on any other release asks a person.
     ownTool: { from: "1.5.9", through: "1.5.9", fixtures: ["agy-1.5.9-agend-acp-tool-permission.json"] },
-    interject: { from: "1.5.24", through: "1.5.29", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl"] },
-    cancelAfterLoad: { from: "1.5.24", through: "1.5.29", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl"] },
+    interject: { from: "1.5.24", through: "1.6.3", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl", "agy-1.5.30-interject-fold.jsonl", "agy-1.5.31-interject-fold.jsonl", "agy-1.5.32-interject-fold.jsonl", "agy-1.6.1-interject-fold.jsonl", "agy-1.6.2-interject-fold.jsonl", "agy-1.6.3-interject-fold.jsonl"] },
+    cancelAfterLoad: { from: "1.5.24", through: "1.6.3", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl", "agy-1.5.30-cancel-after-load.jsonl", "agy-1.5.31-cancel-after-load.jsonl", "agy-1.5.32-cancel-after-load.jsonl", "agy-1.6.1-cancel-after-load.jsonl", "agy-1.6.2-cancel-after-load.jsonl", "agy-1.6.3-cancel-after-load.jsonl"] },
+    // agy asked before running a tool on 1.5.8 and 1.5.9 (agy-1.5.8-tool.jsonl, agy-1.5.9-tool.jsonl); from 1.5.24 through 1.6.3 it asks for none
+    // (the *-agend-tool-no-permission.jsonl and *-interject-fold.jsonl fixtures run a shell tool and an MCP tool unasked), so the range ends at 1.5.9.
+    asksPermission: { from: "1.5.8", through: "1.5.9", fixtures: ["agy-1.5.8-tool.jsonl", "agy-1.5.9-tool.jsonl"] },
   },
   upgradeHint: "Update it (`agy update`), or set cli_adapter to tmux for this instance.",
   // --dangerously-skip-permissions: listed by `agy acp --help` ("Auto-approve all tool permission requests"); `skipPermissions`, as for the tmux backend.
@@ -225,7 +237,7 @@ export const AGY_PROFILE: AcpProfile = {
   },
   // agy folds a second `session/prompt` sent for the same session while the first runs into the running turn: the tool in progress is not cancelled, the first request is
   // answered `end_turn` at once and the work goes on, and the second request answers (`end_turn`) when everything is done (recorded on 1.5.24,
-  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28 and 1.5.29). Used only on a release in `verified.interject`.
+  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31, 1.5.32, 1.6.1, 1.6.2 and 1.6.3). Used only on a release in `verified.interject`.
   interject: { via: "prompt" },
   passEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY", /^GOOGLE_/, /^ANTIGRAVITY_/],
   // The same launch the terminal backend gives a named agy account (`--app_data_dir <folder relative to ~/.gemini>` right after the binary, and the registry's pin that keeps the sign-in in the folder's file).
@@ -271,13 +283,26 @@ export function checkVersion(profile: AcpProfile, initializeResult: unknown): Ve
   const version = profile.versionOf(initializeResult);
   const below = compareVersions(version, profile.minVersion);
   if (below !== null && below < 0) {
-    return { ok: false, message: `${profile.label} ${version} is older than ${profile.label} ${profile.minVersion}, the oldest release cli_adapter: acp works with. It is not started, and it does not fall back to tmux. ${profile.upgradeHint}` };
+    return { ok: false, message: `${profile.label} ${cliText(version, 40)} is older than ${profile.label} ${profile.minVersion}, the oldest release cli_adapter: acp works with. It is not started, and it does not fall back to tmux. ${profile.upgradeHint}` };
   }
   const unverified = unverifiedBehaviours(profile, version);
   if (!unverified.length) return { ok: true, version, verified: true };
   const what = unverified.map(b => `${b} (verified ${profile.verified[b]!.from === profile.verified[b]!.through ? profile.verified[b]!.from : `${profile.verified[b]!.from}–${profile.verified[b]!.through}`})`).join(", ");
-  const which = version === null || parseVersion(version) === null ? `reported ${version === null ? "no version" : `the version "${version}"`}: an unverified version` : `${version} is an unverified version`;
-  return { ok: true, version, verified: false, warning: `${profile.label} ${which} for ${what}: starting anyway, those take their safe path (own tools ask, interjections wait in the queue)` };
+  const which = version === null || parseVersion(version) === null ? `reported ${version === null ? "no version" : `the version "${cliText(version, 40)}"`}: an unverified version` : `${cliText(version, 40)} is an unverified version`;
+  return { ok: true, version, verified: false, warning: `${profile.label} ${which} for ${what}: starting anyway, those take their safe path (own tools ask, interjections wait in the queue${unverified.includes("asksPermission") ? ", and an instance with skipPermissions: false is not started" : ""})` };
+}
+
+/**
+ * Text the CLI supplied (its version, an error message, its stderr tail, a value it offers), made fit for a message, a notice or a log line:
+ * one line, secrets masked with the steps' masking, at most `max` characters. Anything that is not a string is empty.
+ */
+export function cliText(text: unknown, max = 200): string {
+  return typeof text === "string" ? bounded(text.replace(/\s+/g, " ").trim(), max).text : "";
+}
+/** A list the CLI supplied (the values it offers), each item through `cliText`, at most `limit` of them. */
+export function cliList(values: readonly unknown[], limit = 20, max = 60): string {
+  const shown = values.slice(0, limit).map(v => cliText(v, max)).filter(Boolean);
+  return values.length > limit ? `${shown.join(", ")}, …` : shown.join(", ");
 }
 
 const COMMON_ENV: readonly (string | RegExp)[] = [

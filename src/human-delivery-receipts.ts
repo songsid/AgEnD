@@ -79,7 +79,9 @@ export function webHumanOrigin(action = false, authority?: HumanAuthority, ident
 }
 
 export type HumanWriteMode = "idle_submit" | "native_queue_handoff" | "steer" | "raw_paste";
-export type HumanPositiveTag = "unique-id-pane" | "composer-empty-steer" | "composer-empty-queue" | "composer-empty-idle";
+export type HumanPositiveTag = "unique-id-pane" | "composer-empty-steer" | "composer-empty-queue" | "composer-empty-idle"
+  /** #3731: an ACP agent's own word that it has the prompt (an update of the turn, or its answer to `session/prompt`) from the agent process the receipt was bound to. */
+  | "acp-turn";
 export interface HumanReceiptProof {
   receipt_id: string;
   verification_id: string;
@@ -119,6 +121,7 @@ export function isHumanPositiveProof(proof: unknown): proof is HumanReceiptProof
     || typeof p.wire_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(p.wire_sha256)
     || typeof p.owner_key !== "string" || !p.owner_key) return false;
   if (p.tag === "unique-id-pane") return p.mode === "idle_submit" || p.mode === "native_queue_handoff" || p.mode === "steer";
+  if (p.tag === "acp-turn") return p.mode === "idle_submit" || p.mode === "steer";
   return p.mode === "steer"
     && (p.tag === "composer-empty-steer" || p.tag === "composer-empty-queue" || p.tag === "composer-empty-idle");
 }

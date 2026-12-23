@@ -96,9 +96,11 @@ describe("a turn's steps", () => {
     }
   });
 
-  it("the replies in real recordings are recognised: grok 1.0.92, agy 1.5.24, and agy 1.5.27 to 1.5.29 (call_mcp_tool)", () => {
+  it("the replies in real recordings are recognised: grok 1.0.92, agy 1.5.24, and agy 1.5.27 to 1.5.32, 1.6.1 to 1.6.3 (call_mcp_tool)", () => {
     const recorded = ["grok-1.0.92-agend-tool.jsonl", "agy-1.5.24-agend-tool-no-permission.jsonl", "agy-1.5.27-agend-tool-no-permission.jsonl",
-      "agy-1.5.28-agend-tool-no-permission.jsonl", "agy-1.5.29-agend-tool-no-permission.jsonl"];
+      "agy-1.5.28-agend-tool-no-permission.jsonl", "agy-1.5.29-agend-tool-no-permission.jsonl",
+      "agy-1.5.30-agend-tool-no-permission.jsonl", "agy-1.5.31-agend-tool-no-permission.jsonl", "agy-1.5.32-agend-tool-no-permission.jsonl",
+      "agy-1.6.1-agend-tool-no-permission.jsonl", "agy-1.6.2-agend-tool-no-permission.jsonl", "agy-1.6.3-agend-tool-no-permission.jsonl"];
     for (const file of recorded) {
       const s = store(), t = new UpdateTranslator();
       s.beginTurn("1", "hello", undefined, WIRE);

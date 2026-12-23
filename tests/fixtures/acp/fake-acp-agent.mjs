@@ -213,6 +213,7 @@ process.stdin.on("data", d => {
     }
     switch (m.method) {
       case "initialize":
+        if (process.env.FAKE_ACP_EXIT_INIT === "1") { process.stderr.write("init exited\n"); process.exit(2); }
         out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {} }, agentInfo: { name: "Fake ACP", version: process.env.FAKE_ACP_VERSION ?? "9.9.9" }, authMethods: [] } });
         break;
       case "session/new": {
