@@ -38,7 +38,8 @@ exact question.
 
 After your one answer, write to the same person again with `hub_room_post` and the room id the question names
 (`hub_room_post(room=…)`). A one-to-one post takes no `receipt_id`; that is only for group posts your Fleet
-administrator asked for. Identical text within a minute is refused as a duplicate. If a post is uncertain, never resend
+administrator asked for. Both can carry `files`, with the same limits as an answer; in a group room this needs a Hub
+that supports it, and the refusal says so if it doesn't. Identical text within a minute is refused as a duplicate. If a post is uncertain, never resend
 it as a new call. Older Hubs have no one-to-one posts: the asker sees more only after they write again.
 
 ## What the asker and your owner see

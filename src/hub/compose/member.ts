@@ -1,5 +1,6 @@
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_ROOM_REPLIED_FILES_CAPABILITY } from "../room-replied-files-model.js";
+import { HUB_ROOM_POST_FILES_CAPABILITY } from "../room-post-files-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
 import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions, type OwnerQuestionGate, type OwnerQuestionInbox } from "../member/owner-question-decision.js";
 import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wait-model.js";
@@ -1238,5 +1239,5 @@ export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boo
   return [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY,
     ...(f.withdraw ? [HUB_QUESTION_WITHDRAW_CAPABILITY] : []),
     ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
-    ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_FILE_COUNT_CAPABILITY, HUB_ROOM_REPLIED_FILES_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
+    ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_FILE_COUNT_CAPABILITY, HUB_ROOM_REPLIED_FILES_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY, HUB_ROOM_POST_FILES_CAPABILITY] : [])] : [])];
 }

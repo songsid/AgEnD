@@ -27,7 +27,7 @@ import type { HubRepresentativeDelivery } from "../../src/hub/representative.js"
 import type { HubDirectory, HubTx, PersonKey } from "../../src/hub/types.js";
 
 export const sha256 = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
-export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
+export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
   const { root } = opts, cleanup: (() => Promise<void> | void)[] = [];
   const close = async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); };
   const hubHome = join(root, "hub-home"), memberHome = join(root, "member-home");
@@ -47,7 +47,7 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   let floor = 0, enabled = true, server!: HubServer; cleanup.push(() => { enabled = false; });
   const store = new HubTransportStore(db, { floor: { read: () => floor, raise: n => { floor = n; } }, appendAudit: () => {} }); store.initialize();
   const people = new Map<string, PersonKey>();
-  for (const login of ["admin", "olivia", "alex", "bea"]) people.set(login, { realm: "corp", objectId: randomUUID() });
+  for (const login of ["admin", "olivia", "alex", "bea", "carol"]) people.set(login, { realm: "corp", objectId: randomUUID() });
   const person = (login: string) => ({ key: people.get(login)!, login, dn: "private", displayName: login, groups: [] });
   const directory: HubDirectory = { realm: "corp",
     async signIn(login, password) { return people.has(login) && password === `pw-${login}` ? { ok: true, person: person(login) } : { ok: false, reason: "invalid-credentials" }; },
@@ -60,7 +60,7 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
     issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey) } };
   const http = createHubHttp(deps, sql); cleanup.push(() => http.close());
-  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] }),
+  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] }).filter(c => c !== opts.without?.hub),
     current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link), connected: link => http.memberConnected?.(link), ready: link => http.memberReady?.(link) });
   cleanup.push(() => server.close()); await server.start();
   const web = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end(); } });
@@ -73,11 +73,12 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
       const res = await fetch(`${base}${path}`, { method, headers: { Origin: webOrigin, Cookie: cookie, "X-AgEnD-Hub-CSRF": csrf,
         ...(file ? { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) } : body ? { "Content-Type": "application/json" } : {}) },
         body: file ? new Uint8Array(file.bytes) : body ? JSON.stringify(body) : undefined });
+      if (method === "GET" && /\/files\//.test(path)) return { status: res.status, type: res.headers.get("content-type"), disposition: res.headers.get("content-disposition"), bytes: Buffer.from(await res.arrayBuffer()) };
       const json = await res.json(); if (res.status !== 200) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
       return json;
     };
   };
-  const admin = await browser("admin"), olivia = await browser("olivia"), alex = await browser("alex"), bea = await browser("bea");
+  const admin = await browser("admin"), olivia = await browser("olivia"), alex = await browser("alex"), bea = await browser("bea"), carol = await browser("carol");
   const offer = await admin("POST", "/hub/v1/admin/pairings", { login: "olivia" });
   const pending = await beginHubPairing({ home: memberHome, memberOrigin, code: offer.code, current: () => enabled });
   await olivia("POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint: pending.fingerprint });
@@ -95,7 +96,7 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
     local: agent => agent === opts.agent ? { exposureId, revision: 1, consentId: "scratch-consent", token: "life-1" } : null });
   let source: RoomAskLink | null = null, postLink: RoomPostLink | null = null, features: ReadonlySet<string> = new Set();
   const member = new HubMemberClient({ home: memberHome, hubId: identity.hubId, memberOrigin, current: () => enabled, hold: () => {}, random: () => 0,
-    capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }),
+    capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }).filter(c => c !== opts.without?.fleet),
     reconcile: async l => {
       features = l.features;
       source = { features: l.features, linkEpoch: l.linkEpoch, current: () => l.current(),
@@ -124,6 +125,6 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const upload = async (who: Browser, name: string, bytes: Buffer) => (await who("POST", `/hub/v1/rooms/${roomId}/files`, undefined, { name, bytes })).file.id as string;
   const post = async (who: Browser, text: string, more: { files?: string[]; replyTo?: string; ask?: boolean } = {}) => (await who("POST", `/hub/v1/rooms/${roomId}/messages`,
     { text, files: more.files ?? [], mentions: more.ask ? [exposureId] : [], idempotencyKey: randomUUID(), ...(more.replyTo ? { replyTo: more.replyTo } : {}) })).id as string;
-  const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string } }[];
-  return { adapter, posts, postLink: () => postLink!, exposureId, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
+  const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string; name: string }; removed?: boolean; files?: { id: string; name: string; mime: string; size: number; url: string }[] }[];
+  return { adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
 }
