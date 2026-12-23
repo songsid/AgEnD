@@ -7413,13 +7413,13 @@ export class Daemon extends EventEmitter {
 
   /**
    * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
-   * shared judge can only answer "unverifiable" there, although the prompt arrived: a person was told that it could not be
-   * confirmed, and the agent could miss the next one. One screen settles it: the delivery's own id is on it, and the box is
-   * positively empty. A prompt that was typed but not sent would still be in the box, as text or as a paste chip.
+   * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
+   * within seconds missed the prompt of its next interruption. One screen settles it: the delivery's own id is on it (a
+   * narrow pane may wrap it), and the box is positively empty. A prompt typed but not sent would still be in the box.
    */
   private async confirmContinuation(signature: SubmissionSignature, baseline: PaneEvidence, current: () => boolean): Promise<SubmitProof> {
     const proof = await this.confirmSubmitted(signature, baseline, current);
-    if (proof !== "unverifiable" || !this.backend?.emptyRecoveryInput || this.readsInput() || !this.tmux || !current()) return proof;
+    if (proof === "submitted" || !this.backend?.emptyRecoveryInput || this.readsInput() || !this.tmux || !current()) return proof;
     let pane: string;
     try { pane = await this.tmux.capturePane(); } catch { return proof; }
     if (!current()) return "unproven";

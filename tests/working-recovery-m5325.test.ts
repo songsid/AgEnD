@@ -424,7 +424,7 @@ describe("typing it", () => {
     expect(next.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", deliveryId: null });
     expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(true);
   });
-  // M-5441: OpenCode's box has no general reader, so its prompts always ended "could not be confirmed" although they arrived.
+  // M-5441: OpenCode's box has no general reader, so its prompts always stayed "uncertain" although they arrived.
   // The screens are real (OpenCode 1.19.6, offline, 2026-12-24), with the ids replaced; the "chip" and "typed" boxes are made from them.
   const screen = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", `opencode-1.19.6-${name}.pane.txt`), "utf8");
   const ID = "00000002-0000-4000-8000-000000000002", idOf = (sent: string) => /agend-delivery-id:([0-9a-f-]{36})/.exec(sent)![1]!;
@@ -433,9 +433,9 @@ describe("typing it", () => {
     emptyRecoveryInput: cls.prototype.emptyRecoveryInput });
   it.each([
     ["opencode", OpenCodeBackend, "recovery-answered"], ["opencode", OpenCodeBackend, "working"], ["opencode2", OpenCode2Backend, "recovery-answered"],
-  ] as const)("%s: a prompt that arrived is delivered, and nothing is left for Needs you (%s, %s)", async (name, cls, shot) => {
+  ] as const)("%s: a prompt that arrived is recorded as delivered (%s, %s)", async (name, cls, shot) => {
     const f = await late(name, opencode(cls), (n, sent) => n < 4 ? screen("recovery-answered") : screen(shot).replace(ID, idOf(sent)), undefined, screen("recovery-answered"));
-    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z")).toEqual([]);
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered");
     expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce(); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
     expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBe(f.row.deliveryId);
   });
@@ -448,9 +448,9 @@ describe("typing it", () => {
     ["the prompt is still in the box as a paste chip", sent => box(screen("recovery-answered").replace(ID, idOf(sent)), "[Pasted ~9 lines]")],
     ["the prompt is still in the box as text", sent => box(screen("recovery-answered"), `[agend-delivery-id:${idOf(sent)}]`)],
     ["the box is not on screen", sent => screen("recovery-answered").replace(ID, idOf(sent)).split("\n").slice(0, 27).join("\n")],
-  ])("opencode: not proven while %s; a person is asked, and Enter is never pressed again", async (_what, frame) => {
+  ])("opencode: not proven while %s; Enter is never pressed again, and Needs you stays out of it", async (_what, frame) => {
     const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => frame(sent), undefined, screen("recovery-answered"));
-    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z").map((d: { deliveryId: string }) => d.deliveryId)).toEqual([f.row.deliveryId]);
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z")).toEqual([]);   // AgEnD's own message: never an item (M-3098)
     expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
   });
   it("opencode: answered within seconds and cut off again on the next request, it is told again", async () => {
