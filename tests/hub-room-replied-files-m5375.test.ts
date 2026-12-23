@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { roomAskBaseSchema } from "../src/hub/protocol.js";
+import { HubProtocolError } from "../src/hub/validation.js";
+import { HubCore } from "../src/hub/http/core.js";
 import type { HubAttachmentChunk, HubAttachmentRef, HubExposure, HubRoomAsk } from "../src/hub/types.js";
 import { HubRoomAskAdapter, migrateRoomAsks, type RoomAsk, type RoomAskLink, type RoomAskOptions } from "../src/hub/member/room-ask.js";
 import type { HubRoomRepliedFiles } from "../src/hub/room-replied-files-model.js";
@@ -19,7 +21,8 @@ const OLD = ["welcome-caps-v1", "room-ask-v1", "room-post-v1", "attachments-v1",
 const NEW = [...OLD, "room-replied-files-v1"];
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 const databases: Database.Database[] = [];
-afterEach(async () => { await r?.close(); r = undefined; databases.splice(0).forEach(db => db.close()); });
+const spies: { mockRestore(): void }[] = [];
+afterEach(async () => { spies.splice(0).forEach(spy => spy.mockRestore()); await r?.close(); r = undefined; databases.splice(0).forEach(db => db.close()); });
 
 async function world(caps = NEW, agentFirst = true) {
   r = await s3bRig({ realAudit: true, attachments: true });
@@ -47,17 +50,19 @@ async function world(caps = NEW, agentFirst = true) {
   };
   const get = (file: string, via = link) => r!.http.receive(r!.frame("attachment.get", { id: file, offset: 0 }, via) as never, via) as Promise<any>;
   const remove = async (who: Who, message: string) => expect((await r!.call(who, "DELETE", `/hub/v1/rooms/${id}/messages/${message}`)).status).toBe(200);
-  return { r: r!, id, alexSubject: personKeyString(alexKey), alex, bea, link, notes, addAgent, upload, post, ask, get, remove };
+  return { r: r!, id, alexSubject: personKeyString(alexKey), alex, bea, link, notes, addAgent, upload, post, ask, asks, get, remove };
 }
 /** Every file a question passes on, wherever it is listed. */
 const passedOn = (ask: HubRoomAsk) => [...(ask.attachments ?? []), ...((ask as { repliedFiles?: { files?: HubAttachmentRef[] } }).repliedFiles?.files ?? [])].map(f => f.name);
 
 it("#5824: Alex replies to Bea's message with a file and @mentions the agent: the agent gets the file", async () => {
   const w = await world(), f = await w.upload(w.bea, "report.html", "<h1>Report</h1>");
-  const sent = await w.ask(await w.post(w.bea, "the report", { files: [f.id] }));
+  const report = await w.post(w.bea, "the report", { files: [f.id] }), sent = await w.ask(report);
   expect(sent.context.find(row => row.repliedTo)?.text).toBe("the report");
   expect(passedOn(sent)).toEqual(["report.html"]);
   expect(Buffer.from((await w.get(f.id)).payload.data, "base64").toString()).toBe("<h1>Report</h1>");
+  // The audit names the message the file is on, and the question it was passed on for.
+  expect(w.r.db.prepare("SELECT message_id, request_id FROM hub_audit WHERE action='file.transfer'").all()).toEqual([{ message_id: report, request_id: sent.messageId }]);
 });
 
 describe("which files are passed on", () => {
@@ -80,6 +85,19 @@ describe("which files are passed on", () => {
     expect(sent.attachments?.map(f => f.id)).toEqual(own);
     expect(sent.repliedFiles).toEqual({ files: [expect.objectContaining({ id: theirs[0] })], omitted: ["theirs-1.txt"] });
     await expect(w.get(theirs[1]!)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  it("a button press doesn't send the agent its own answer's files back; a typed reply to that answer does", async () => {
+    const w = await world(), asked = await w.ask(), body = Buffer.from("the chart"), sha256 = createHash("sha256").update(body).digest("hex"), file = randomUUID(), setId = randomBytes(16).toString("hex");
+    await w.r.http.receive(w.r.frame("attachment.put", { id: file, offset: 0, total: body.length, sha256, data: body.toString("base64") }, w.link) as never, w.link);
+    await w.r.http.receive(w.r.frame("room.answer", { messageId: asked.messageId, roomId: w.id, exposureId: w.notes.id, answerId: randomUUID(), text: "Pick one", buttons: { id: setId, labels: ["Yes", "No"] },
+      attachments: [{ id: file, name: "chart.txt", size: body.length, mime: "text/plain", sha256 }] }, w.link) as never, w.link);
+    const before = w.asks().length;
+    expect((await w.r.call(w.alex, "POST", `/hub/v1/rooms/${w.id}/buttons`, { idempotencyKey: randomUUID(), setId, index: 0 })).status).toBe(200);
+    await vi.waitFor(() => expect(w.asks().length).toBeGreaterThan(before));
+    expect(w.asks().at(-1)).not.toHaveProperty("repliedFiles"); await expect(w.get(file)).rejects.toMatchObject({ code: "not-found" });
+    const { post_id } = w.r.db.prepare("SELECT post_id FROM hub_room_buttons WHERE id=?").get(setId) as { post_id: string };
+    expect(passedOn(await w.ask(post_id))).toEqual(["chart.txt"]); expect((await w.get(file)).payload.id).toBe(file);
   });
 
   it("nothing is added when the question replies to nothing, or to a message without files", async () => {
@@ -113,6 +131,36 @@ describe("who may see them", () => {
     await expect(w.get(f.id, other)).rejects.toMatchObject({ code: "not-found" });
     w.r.db.prepare("DELETE FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").run(w.id, w.alexSubject);
     await expect(w.get(f.id)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  // The read names a file, not a question. Two people reply to the same message, and one's permission check is still open.
+  async function twoReplies() {
+    const w = await world(), f = await w.upload(w.bea, "plan.txt", "plan"), target = await w.post(w.bea, "plan", { files: [f.id] });
+    const a = await w.ask(target), real = HubCore.prototype.groupExposure;
+    let entered!: () => void, release!: () => void; const waiting = new Promise<void>(yes => { entered = yes; }), open = new Promise<void>(yes => { release = yes; });
+    const denied = new Set<string>(), held = new Set([a.messageId as string]);
+    spies.push(vi.spyOn(HubCore.prototype, "groupExposure").mockImplementation(async function (this: HubCore, ...args) {
+      const id = args[2].requestId as string; if (held.delete(id)) { entered(); await open; }
+      if (denied.has(id)) throw new HubProtocolError("denied"); return real.apply(this, args); }));
+    const read = w.get(f.id).then(got => Buffer.from(got.payload.data, "base64").toString(), error => error.code as string); await waiting;
+    const second = async () => { const before = w.asks().length; await w.post(w.bea, "@Notes and this?", { mentions: [w.notes.id], replyTo: target });
+      await vi.waitFor(() => expect(w.asks().length).toBeGreaterThan(before)); return w.asks().at(-1)!; };
+    const withdraw = (id: string) => w.r.db.prepare("UPDATE hub_room_deliveries SET state='retired' WHERE id=?").run(id);
+    return { ...w, f, a, read, release, second, withdraw, denied };
+  }
+  it("a second reply that arrives during the first one's permission check doesn't cost it the file", async () => {
+    const w = await twoReplies(), b = await w.second(); expect(b.repliedFiles?.files?.map(x => x.id)).toEqual([w.f.id]);
+    w.release(); expect(await w.read).toBe("plan");
+  });
+  it("a question withdrawn during its permission check gets nothing", async () => {
+    const w = await twoReplies(); w.withdraw(w.a.messageId); w.release(); expect(await w.read).toBe("not-found");
+  });
+  it("a refused or withdrawn question doesn't cost another its file; with every one refused, nothing is read", async () => {
+    const w = await twoReplies(), b = await w.second(); w.release(); await w.read;
+    w.denied.add(b.messageId); expect((await w.get(w.f.id)).payload.id).toBe(w.f.id);
+    w.denied.add(w.a.messageId); await expect(w.get(w.f.id)).rejects.toMatchObject({ code: "denied" });
+    w.denied.clear(); w.withdraw(b.messageId); expect((await w.get(w.f.id)).payload.id).toBe(w.f.id);
+    w.withdraw(w.a.messageId); await expect(w.get(w.f.id)).rejects.toMatchObject({ code: "not-found" });
   });
 
   it("an older Fleet gets today's question, with the count and no file", async () => {
@@ -160,6 +208,16 @@ describe("what the Fleet's agent reads", () => {
   it("a file deleted before it was fetched costs only itself", async () => {
     const gone = ref("gone.txt"), text = await member({ repliedFiles: { files: [gone, ref("kept.txt")] } }, { gone: gone.id }).text();
     expect(text).toContain("(gone.txt: could not be fetched)\n[File 2: kept.txt]");
+  });
+
+  it("one question's limits cover both lists together: over them, the Fleet refuses it before fetching anything", async () => {
+    const MB = 1024 * 1024, some = (n: number, size = 4) => Array.from({ length: n }, (_, i) => ({ ...ref(`f${i}.txt`), size }));
+    const admit = (attachments: HubAttachmentRef[], files: HubAttachmentRef[]) => { const m = member({ attachments, repliedFiles: { files } }); return { m, accept: () => m.adapter.accept(m.ask, m.link) }; };
+    for (const [own, replied] of [[some(6), some(5)], [some(2, 17 * MB), some(1, 17 * MB)]] as const) {
+      const { m, accept } = admit(own, replied); expect(accept).toThrow(expect.objectContaining({ code: "invalid" })); await m.adapter.settled(); expect(m.link.fetchFile).not.toHaveBeenCalled();
+    }
+    const twice = some(1); expect(admit(twice, twice).accept).toThrow(expect.objectContaining({ code: "invalid" }));
+    for (const [own, replied] of [[some(6), some(4)], [some(2, 20 * MB), some(1, 10 * MB)]] as const) expect(admit(own, replied).accept()).toBe("accepted");
   });
 
   it("an unavailable message is said, in both languages", async () => {

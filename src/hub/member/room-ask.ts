@@ -12,6 +12,7 @@ import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js"
 import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief} from "../room-brief-model.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
+import { attachmentLimits } from "../attachments/limits.js";
 /** Track C / seam2: injectable Fleet adapter. Track R owns the negotiated wire schemas and socket routing. */
 import type Database from "better-sqlite3";
 import {budgetRoomContext} from "./room-context-budget.js";
@@ -320,6 +321,11 @@ export class HubRoomAskAdapter {
     if(askerIdentity!==undefined && (!this.options.askerStore||!source.features?.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY)||source.linkEpoch===undefined))throw new HubProtocolError("incompatible");
     if (!source.features?.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && context.some(row => row.fileCount !== undefined)) throw new HubProtocolError("incompatible");
     if (repliedFiles && !source.features?.has(HUB_ROOM_REPLIED_FILES_CAPABILITY)) throw new HubProtocolError("incompatible");
+    if (repliedFiles?.files) {
+      // One question's limits cover both lists together, whatever the Hub worked out: refused before any file is fetched.
+      const all = [...(legacy.attachments ?? []), ...repliedFiles.files], limits = attachmentLimits();
+      if (all.length > limits.files || all.reduce((n, f) => n + f.size, 0) > limits.messageBytes || new Set(all.map(f => f.id)).size !== all.length) throw new HubProtocolError("invalid");
+    }
     // The legacy journal and retained asker proof bind the same stable payload on all links.
     const ask = validated(askSchema, { ...legacy, context: context.map(({ fileCount, ...row }) => row) });
     const admission = { source, context, ...(repliedFiles ? { replied: repliedFiles } : {}) };

@@ -43,7 +43,7 @@ import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
 import type { RoomInvitationHost } from "../invitations.js";
-import { RoomButtons, type RoomButtonsRow } from "./buttons.js";
+import { RoomButtons, type RoomButtonsRow, setKey } from "./buttons.js";
 import { HubButtonRefusal, parseHubButtonPress } from "../answer-button-set.js";
 import { HUB_ROOM_REACT_CAPABILITY, roomReactSchema } from "../protocol.js";
 import { replyButtonClickText } from "../../reply-button-format.js";
@@ -94,8 +94,6 @@ const postSchema = z.strictObject({ text: plain(64 * 1024), mentions: z.array(z.
   .refine(b => b.text.trim().length > 0 || (b.files?.length ?? 0) > 0);
 export interface GroupRoomFileView { id: string; name: string; size: number; mime: string; url: string }
 const groupFileView = (roomId: string, r: HubAttachmentRef): GroupRoomFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
-/** M-3127: one press per set — its click post's idempotency key, a UUID shape derived from the set id. */
-const setKey = (setId: string) => { const h = createHash("sha256").update(`room-button:${setId}`).digest("hex"); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 /** M-3127 C: how many posts one search reads at most, and the most hits it returns. */
 export const ROOM_SEARCH_SCAN = 2000, ROOM_SEARCH_LIMIT = 50, ROOM_SEARCH_PER_MINUTE = 30;
 const fold = (s: string) => s.normalize("NFKC").toLowerCase();
