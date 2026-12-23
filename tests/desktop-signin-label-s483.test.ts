@@ -35,6 +35,7 @@ async function signIn(headers: Record<string, string> = {}, viaLink = false): Pr
 describe("what a sign-in with the desktop app's name is called", () => {
   it("straight from this computer: AgEnD Desktop", async () => expect(await signIn()).toEqual({ status: 200, label: "AgEnD Desktop on Windows" }));
   it("through the public link: the browser's name", async () => expect(await signIn({ host: "sample.trycloudflare.com" }, true)).toEqual({ status: 200, label: "Chrome on Windows" }));
+  it("through the public link, also when the request reaches AgEnD under this computer's own address", async () => expect(await signIn({}, true)).toEqual({ status: 200, label: "Chrome on Windows" }));
   it.each([{ "x-forwarded-proto": "http" }, { "x-real-ip": "203.0.113.9" }, { via: "1.1 proxy" }])("with a proxy's mark %j: the browser's name", async mark =>
     expect((await signIn(mark as unknown as Record<string, string>)).label).toBe("Chrome on Windows"));
   it("under another host's name: the browser's name", async () => expect((await signIn({ host: "pc.example:19280" })).label).toBe("Chrome on Windows"));
