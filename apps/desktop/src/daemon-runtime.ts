@@ -118,28 +118,43 @@ export interface DaemonRuntime {
   /** The names of this fleet's agents, as its configuration lists them now. Empty when it cannot be read. */
   agents(): string[];
   /**
-   * S-467: for each agent, how its browser reaches it (`AgentBrowserFact`). An agent that is not named here, or a
-   * runtime without this, is "manual": the person connects the agent's tool by hand, as before.
+   * S-467: the fleet's agents as the browsers' panel needs them, from ONE read of the fleet's configuration: the
+   * names, how each one's browser reaches it, what the person called it, and how many are left out. One read, so that
+   * a row is never offered by one state of the file and judged by another. A runtime without this has agents that
+   * are all "manual": the person connects the agent's tool by hand, as before.
    */
-  agentBrowserFacts?(): Record<string, AgentBrowserFact>;
+  agentBrowserSnapshot?(): AgentBrowserSnapshot;
+}
+
+export interface AgentBrowserSnapshot {
+  /** The agents' names, as `agents()` gives them. */
+  agents: string[];
+  /** For every one of `agents`: how its browser reaches it. An agent with no entry here gets no browser ("unknown"). */
+  facts: Record<string, AgentBrowserFact>;
   /**
    * What the person called each agent (`display_name`), by agent name. A Windows agent's own name is made from an
-   * id (`windows-<id>`), which tells a person nothing; the panel and the On question show this instead.
+   * id (`windows-<id>`), which tells a person nothing; the panel and the On question show this beside it.
    */
-  agentLabels?(): Record<string, string>;
-  /** How many of the fleet's agents `agents()` leaves out because their name cannot safely be a folder's name. */
-  unlistedAgents?(): number;
+  labels: Record<string, string>;
+  /** How many of the fleet's agents are left out because their name cannot safely be a folder's name. */
+  unlisted: number;
 }
 
 /**
  * How an agent's browser reaches it.
  *   - "manual": not a Windows agent of AgEnD's own kind; the config file is used by hand
  *   - "automatic": AgEnD gives the agent the browser's tools by itself, from its next message
- *   - the rest: a Windows agent that gets no browser, and why. AgEnD refuses the same at each message. "same-name":
- *     another agent's name differs from this one's only in capital letters, and on Windows the two are one folder
+ *   - the rest: an agent that gets no browser, and why. For a Windows agent AgEnD refuses the same at each message,
+ *     by the same rule (src/agent-browser-link.ts, of which the app keeps a copy).
+ *     "same-name": another agent's name differs from this one's only in capital letters, and on Windows the two are
+ *     one folder. "work-folder": the agent's work folder touches the folder the browsers' files are kept in, so the
+ *     agent could write its own "on" file. "unknown": it could not be told, and then the answer is no
  */
-export type AgentBrowserFact = "manual" | "automatic" | "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name";
-export const blocksBrowser = (fact: AgentBrowserFact | undefined): fact is "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name" => fact !== undefined && fact !== "manual" && fact !== "automatic";
+export type AgentBrowserFact = "manual" | "automatic" | BlockedBrowserFact;
+export type BlockedBrowserFact = "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name" | "work-folder" | "unknown";
+export const blocksBrowser = (fact: AgentBrowserFact): fact is BlockedBrowserFact => fact !== "manual" && fact !== "automatic";
+/** The fact of one agent. An agent nothing is known of gets no browser: "unknown", never "manual". */
+export const browserFactOf = (facts: Readonly<Record<string, AgentBrowserFact>>, agent: string): AgentBrowserFact => Object.hasOwn(facts, agent) ? facts[agent]! : "unknown";
 
 /** An error whose message is safe to show and log: it is written here, never copied from a response or a URL. */
 export class RuntimeError extends Error {

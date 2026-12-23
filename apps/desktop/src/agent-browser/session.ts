@@ -113,8 +113,12 @@ export function removeLeftoverConfigs(dataDir: string): string[] {
   return cleaned;
 }
 
-/** How long a browser gets to show its first page. A first start on a slow computer, with a new profile, takes a while. */
-export const FIRST_PAGE_MS = 60_000;
+/**
+ * How long a browser gets to show its first page. A first start on a slow computer, with a new profile, takes a while.
+ * The app's own limit on a whole start (`START_TIMEOUT_MS`, manager.ts) is longer than this, so that a browser that
+ * shows no page fails here, in its own words, and not there.
+ */
+export const FIRST_PAGE_MS = 45_000;
 
 /**
  * Waits until the browser answers on its pipe and has its first page, and says how long that took; null when it did

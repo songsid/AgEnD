@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserFactsFrom, agentLabelsFrom, unlistedAgentsIn, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage } from "../../src/agent-browser-link.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserSnapshotFrom, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -507,27 +508,77 @@ test("S-467: what the app itself tells the AgEnD it starts is set whatever the s
   assert.deepEqual(plain.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: HOME });
 });
 
+/** A Windows agent AgEnD serves by itself, in its usual work folder beside the browsers' folder. */
+const WIN_HOME = "C:\\Users\\ann\\.agend";
+const served = (more = ""): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work'${more} }`;
+/** Every place is where it says it is, unless a test says otherwise. */
+const asWritten = (path: string): string => path;
+
 test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgEnD itself only for a Windows agent of this computer, once per message, Claude Code, workspace-write", () => {
   const yaml = [
     "instances:",
-    "  scout: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
-    "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only }",
-    "  unsaid: { runtime: windows, backend: claude-code }",
-    "  pane: { runtime: windows, backend: claude-code, native_adapter: pane, native_sandbox: workspace-write }",
-    "  codex: { runtime: windows, backend: codex, native_sandbox: workspace-write }",
-    "  far: { runtime: windows, backend: claude-code, native_sandbox: workspace-write, machine_id: 11111111-2222-3333-4444-555555555555 }",
+    `  scout: ${served()}`,
+    "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only, working_directory: 'C:\\Users\\ann\\work' }",
+    "  unsaid: { runtime: windows, backend: claude-code, working_directory: 'C:\\Users\\ann\\work' }",
+    `  pane: ${served(", native_adapter: pane")}`,
+    "  codex: { runtime: windows, backend: codex, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work' }",
+    `  far: ${served(", machine_id: 11111111-2222-3333-4444-555555555555")}`,
     "  linux: { backend: claude-code }",
-    "  Twin: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
-    "  twin: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    `  Twin: ${served()}`,
+    `  twin: ${served()}`,
     "  empty:",
-    "  ../x: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    `  ../x: ${served()}`,
     "",
   ].join("\n");
-  assert.deepEqual({ ...agentBrowserFactsFrom(yaml) }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", Twin: "same-name", twin: "same-name", empty: "manual" });
-  for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) assert.deepEqual({ ...agentBrowserFactsFrom(nothing) }, {});
+  const snapshot = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten);
+  assert.deepEqual({ ...snapshot.facts }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", Twin: "same-name", twin: "same-name", empty: "manual" });
+  // One read: the names, the facts and the count are of the same text, and every listed agent has a fact.
+  assert.deepEqual(snapshot.agents, agentNamesFrom(yaml));
+  assert.deepEqual(Object.keys(snapshot.facts), snapshot.agents);
+  assert.equal(snapshot.unlisted, 1);
+  for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) { const none = agentBrowserSnapshotFrom(nothing, WIN_HOME, asWritten); assert.deepEqual({ ...none, facts: { ...none.facts }, labels: { ...none.labels } }, { agents: [], facts: {}, labels: {}, unlisted: 0 }); }
   const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
-  assert.equal(runtime.agentBrowserFacts().scout, "automatic");
-  assert.equal(runtime.agentBrowserFacts().reader, "read-only");
+  assert.equal(runtime.agentBrowserSnapshot().facts.reader, "read-only");
+  assert.equal(runtime.agentBrowserSnapshot().facts.linux, "manual");
+  assert.deepEqual(runtime.agentBrowserSnapshot().agents, runtime.agents());
+});
+
+test("S-467: the app says 'automatic' only where AgEnD would give the browser: a work folder that touches the browsers' folder gets none", () => {
+  const at = (cwd: string): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: '${cwd}' }`;
+  const yaml = [
+    "instances:",
+    `  parent: ${at(WIN_HOME)}`,                                   // AgEnD's own home: contains the folder
+    `  drive: ${at("C:\\")}`,
+    `  itself: ${at(`${WIN_HOME}\\agent-browsers`)}`,
+    `  child: ${at(`${WIN_HOME}\\agent-browsers\\child`)}`,        // inside it: its own "on" file would be in reach
+    `  other-case: ${at("c:\\USERS\\Ann\\.AGEND")}`,
+    `  alias: ${at("D:\\link-to-home")}`,                          // a link (junction) to AgEnD's home
+    `  hidden: ${at("E:\\no-right-to-look")}`,                     // a place that cannot be looked at
+    `  beside: ${at(`${WIN_HOME}\\workspaces\\beside`)}`,          // the usual work folder: inside the home, beside the folder
+    `  near: ${at(`${WIN_HOME}\\agent-browsers-notes`)}`,
+    "  nowhere: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    "",
+  ].join("\n");
+  const real = (path: string): string => {
+    if (path.toLowerCase().startsWith("d:\\link-to-home")) return WIN_HOME + path.slice("d:\\link-to-home".length);
+    if (path.toLowerCase().startsWith("e:\\")) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    return path;
+  };
+  const facts = { ...agentBrowserSnapshotFrom(yaml, WIN_HOME, real).facts };
+  assert.deepEqual(facts, { parent: "work-folder", drive: "work-folder", itself: "work-folder", child: "work-folder", "other-case": "work-folder", alias: "work-folder", hidden: "work-folder",
+    beside: "automatic", near: "automatic", nowhere: "work-folder" });
+  // The same question, asked of AgEnD's own rule with what AgEnD asks it with, gives the same yes and no.
+  for (const [name, cwd] of [["parent", WIN_HOME], ["child", `${WIN_HOME}\\agent-browsers\\child`], ["alias", "D:\\link-to-home"], ["hidden", "E:\\no-right-to-look"], ["beside", `${WIN_HOME}\\workspaces\\beside`]] as const) {
+    const given = agentBrowserForMessage({ home: WIN_HOME, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd }, env: { [AGENT_BROWSER_MCP_CLI_ENV]: "C:\\app\\cli.js" }, others: Object.keys(facts) }, { read: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }, isFile: () => true, real });
+    assert.equal(given.sentence === "fixed", facts[name] === "automatic", name);
+  }
+});
+
+test("S-467: names that differ only in capital letters get no browser whatever the agents' kind: a hand-connected one beside a Windows one too", () => {
+  const yaml = ["instances:", "  Scout: { backend: claude-code }", `  scout: ${served()}`, "  mapper: { backend: claude-code }", "  Mapper: { backend: codex }", `  alone: ${served()}`, "  plain: {}", ""].join("\n");
+  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).facts }, { Scout: "same-name", scout: "same-name", mapper: "same-name", Mapper: "same-name", alone: "automatic", plain: "manual" });
+  // An agent that is not listed (its name cannot be a folder's) still counts as a name another one can collide with.
+  assert.equal(agentBrowserSnapshotFrom(`instances:\n  "sc out": {}\n  scout: ${served()}\n  SCOUT: {}\n`, WIN_HOME, asWritten).facts.scout, "same-name");
 });
 
 test("S-467: what the person called an agent is read from fleet.yaml, as a line of plain text and nothing else", () => {
@@ -543,15 +594,13 @@ test("S-467: what the person called an agent is read from fleet.yaml, as a line 
     "  ../x: { display_name: outside }",
     "",
   ].join("\n");
-  assert.deepEqual({ ...agentLabelsFrom(yaml) }, { "windows-0a1b2c3d-1111-2222-3333-444455556666": "小幫手", scout: "Scout the reader" });
-  for (const nothing of [null, "", "instances: []\n", "health_port: [1\n"]) assert.deepEqual({ ...agentLabelsFrom(nothing) }, {});
-  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentLabels().scout, "Scout the reader");
+  assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).labels }, { "windows-0a1b2c3d-1111-2222-3333-444455556666": "小幫手", scout: "Scout the reader" });
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().labels.scout, "Scout the reader");
 });
 
 test("the agents that are left out of the list are counted: names a folder cannot safely be made from", () => {
   const yaml = "instances:\n  scout: {}\n  classic-小幫手-1234: {}\n  ../x: {}\n  windows-0a1b2c3d-1111-2222-3333-444455556666: {}\n";
-  assert.equal(unlistedAgentsIn(yaml), 2);
+  assert.equal(agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).unlisted, 2);
   assert.deepEqual(agentNamesFrom(yaml), ["scout", "windows-0a1b2c3d-1111-2222-3333-444455556666"]);
-  for (const nothing of [null, "", "instances: []\n", "health_port: [1\n"]) assert.equal(unlistedAgentsIn(nothing), 0);
-  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).unlistedAgents(), 2);
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().unlisted, 2);
 });

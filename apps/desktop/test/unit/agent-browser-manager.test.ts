@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FromHelper, ToHelper } from "../../src/agent-browser/helper.js";
-import { AgentBrowsers, NO_BROWSER, type HelperHandle } from "../../src/agent-browser/manager.js";
+import { AgentBrowsers, NO_BROWSER, START_TIMEOUT_MS, type HelperHandle } from "../../src/agent-browser/manager.js";
+import { FIRST_PAGE_MS } from "../../src/agent-browser/session.js";
 
 interface FakeHelper { handle: HelperHandle; sent: ToHelper[]; say: (message: FromHelper) => void; exit: () => void; killed: number }
 
@@ -92,7 +93,7 @@ test("a browser that the person closed, or that crashed, shows as off without an
 });
 
 test("a start that fails says why, in the helper's fixed words, and can be tried again", () => {
-  const { manager, helpers, state, fire } = setup();
+  const { manager, helpers, timers, state, fire } = setup();
   manager.turnOn("scout");
   helpers[0]!.say({ type: "failed", agent: "scout", message: "The browser could not be started" });
   helpers[0]!.exit();
@@ -102,8 +103,11 @@ test("a start that fails says why, in the helper's fixed words, and can be tried
   assert.equal(helpers.length, 2);
   helpers[1]!.exit();
   assert.equal(state("scout"), "failed");
-  // One that never reports is given up on and ended.
+  // One that never reports is given up on and ended. The app's limit on a whole start is longer than the session's
+  // wait for the browser's first page, so a browser that shows no page fails by that wait, in its own words.
   manager.turnOn("scout");
+  assert.equal(timers.at(-1)!.ms, START_TIMEOUT_MS);
+  assert.ok(START_TIMEOUT_MS >= FIRST_PAGE_MS + 10_000, `${START_TIMEOUT_MS} against ${FIRST_PAGE_MS}`);
   fire();
   assert.deepEqual([state("scout"), manager.list(["scout"])[0]!.detail, helpers[2]!.killed], ["failed", "The browser did not start in time", 1]);
   // A message for another agent, or from a helper that was replaced, changes nothing.

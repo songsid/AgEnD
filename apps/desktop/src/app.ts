@@ -23,15 +23,16 @@ import { chooseBrowser } from "./agent-browser/browser-path.js";
 import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
+import { takeBrowserHome } from "./agent-browser/home-owner.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
-import { agentLabel, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { agentLabel, agentSnapshot, agentsWithBrowser, browsersToTurnOff, browsersView, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { fleetActions } from "./fleet-actions.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
 import { DaemonController, type ControllerOptions } from "./controller.js";
 import { closeDashboard, dashboardUserAgent, openDashboard, savedSessionStatus } from "./dashboard.js";
-import type { AgentBrowserFact, DaemonRuntime } from "./daemon-runtime.js";
+import type { AgentBrowserSnapshot, DaemonRuntime } from "./daemon-runtime.js";
 import { guardDashboard, guardEveryContents, guardShellPage, lockDashboardSession } from "./hardening.js";
 import { LocalRuntime } from "./local-runtime.js";
 import { loopbackRequest } from "./loopback-http.js";
@@ -248,29 +249,36 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   // No browser is on when the app starts. A config file that is there was left by a run that ended hard.
   // Each agent's config file is written into AgEnD's own home, where AgEnD looks for it at each message (S-467).
   const browserLinkDir = join(options.config.runtime.agendHome, "agent-browsers");
+  /** The app's settings can switch the agents' browsers off altogether (`agentBrowser.enabled: false`). */
+  const browsersEnabled = options.config.agentBrowser?.enabled !== false;
+  // The app's own data folder is this app's alone (its single-instance lock is kept there).
   removeLeftoverConfigs(join(options.dataDir, "agent-browsers"));
-  removeLeftoverConfigs(browserLinkDir);
+  // AgEnD's home is not: another desktop app, with another data folder, can be pointed at the same home. Only the app
+  // that holds the home's agent browsers sweeps there, writes there and offers On (agent-browser/home-owner.ts). An
+  // app whose browsers are switched off never asks for it, and so takes nothing from an app that uses them.
+  const browserHome = await takeBrowserHome(options.config.runtime.agendHome, browsersEnabled, removeLeftoverConfigs);
+  /** Another app holds this home's agent browsers: nothing can be turned on here, and the panel says why. */
+  const otherAppHoldsBrowsers = browsersEnabled && !browserHome.owned;
   const browsers = new AgentBrowsers({
     dataDir: join(options.dataDir, "agent-browsers"),
     linkDir: browserLinkDir,
     browser: chooseBrowser({ platform: process.platform, env: process.env, homedir: homedir(), exists: existsSync }, options.config.agentBrowser?.chromium),
     startHelper: startBrowserHelper,
   });
-  /** The app's settings can switch the agents' browsers off altogether (`agentBrowser.enabled: false`). */
-  const browsersEnabled = options.config.agentBrowser?.enabled !== false;
   const confirmBrowserOn = options.confirmBrowserOn ?? askToTurnOn;
-  /** The agents of this fleet, read only while the controller says the proven fleet is running. */
-  const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
-  /** How each agent's browser reaches it (S-467), read with the agents and only while the proven fleet is running. */
-  const browserFactsNow = (): Record<string, AgentBrowserFact> => controller.snapshot.state === "running" ? runtime.agentBrowserFacts?.() ?? {} : {};
-  /** What the person called each agent, for the rows and the On question. */
-  const browserLabelsNow = (): Record<string, string> => controller.snapshot.state === "running" ? runtime.agentLabels?.() ?? {} : {};
-  /** The agents a browser may be on for: a Windows agent that gets none (read-only, a persistent terminal, another CLI or computer) is not among them. */
-  const agentsWithBrowserNow = (): string[] => agentsWithBrowser(agentsNow(), browserFactsNow());
+  /**
+   * The fleet's agents for the browsers: names, how each one's browser reaches it, and what the person called it.
+   * One read for all three (S-467), and only while the controller says the proven fleet is running.
+   */
+  const fleetAgentsNow = (): AgentBrowserSnapshot => agentSnapshot(controller.snapshot.state, runtime);
+  /** The agents a browser may be on for: one that gets none (read-only, a persistent terminal, another CLI or computer, a work folder that touches the browsers' files) is not among them. */
+  const agentsWithBrowserNow = (): string[] => { const fleet = fleetAgentsNow(); return agentsWithBrowser(fleet.agents, fleet.facts); };
+  /** Whether a browser may be turned on now: this app holds the home's browsers, and the latest look proved the chosen fleet. */
+  const mayTurnOnNow = (): boolean => browserHome.owned && mayTurnOn(controller.snapshot, fleetChosen());
   const browsersNow = (): BrowsersView => {
-    const state = controller.snapshot.state;
+    const state = controller.snapshot.state, fleet = fleetAgentsNow();
     // On is offered by the rule it is decided by: the latest look's own proof, of the fleet the person chose.
-    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()), browserFactsNow(), browserLabelsNow(), state === "running" ? runtime.unlistedAgents?.() ?? 0 : 0);
+    return browsersView(state, shownBrowsers(state, browsers.list(fleet.agents), browsers.known()), strings, browsersEnabled, mayTurnOnNow(), fleet.facts, fleet.labels, fleet.unlisted, otherAppHoldsBrowsers);
   };
   /** Whether the fleet this shell is pointed at is the one the person chose to use. Set below, with the first page. */
   let fleetChosen = (): boolean => false;
@@ -311,9 +319,9 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const actions = fleetActions({
     controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers,
     // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
-    mayTurnOn: () => !window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()), agents: () => agentsWithBrowserNow(),
+    mayTurnOn: () => !window.isDestroyed() && mayTurnOnNow(), agents: () => agentsWithBrowserNow(),
     // The question names the agent as the person knows it.
-    confirmBrowserOn: agent => confirmBrowserOn(window, strings, agentLabel(agent, browserLabelsNow())),
+    confirmBrowserOn: agent => confirmBrowserOn(window, strings, agentLabel(agent, fleetAgentsNow().labels)),
   });
   /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */
   let looking = false;

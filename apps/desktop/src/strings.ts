@@ -4,6 +4,7 @@
  */
 import type { BrowserState } from "./agent-browser/manager.js";
 import type { FleetState } from "./controller.js";
+import type { BlockedBrowserFact } from "./daemon-runtime.js";
 
 export interface Strings {
   /** BCP 47 tag of this table, for the page's `lang`. */
@@ -75,7 +76,9 @@ export interface Strings {
     /** S-467: under the file's path for an agent that AgEnD itself gives the browser's tools, in place of the manual steps. */
     automatic: string;
     /** S-467: why a Windows agent gets no browser, and what the person can do. Shown in the agent's row, without On. */
-    blocked: Record<"read-only" | "persistent" | "other-cli" | "other-computer" | "same-name", string>;
+    blocked: Record<BlockedBrowserFact, string>;
+    /** Another desktop app on this computer holds this AgEnD home's agent browsers. */
+    otherApp: string;
   };
 }
 
@@ -160,7 +163,10 @@ const en: Strings = {
       "other-cli": "So far a browser is only for agents that use Claude Code.",
       "other-computer": "This agent runs on another computer. A browser is only for agents on this computer.",
       "same-name": "Another agent's name differs from this one's only in capital letters. On Windows the two would share one folder, so neither gets a browser.",
+      "work-folder": "This agent cannot use a browser, because its work folder overlaps the folder where AgEnD keeps the browser settings, so it could turn on a browser by itself. Choose another work folder in the agent's settings in the dashboard.",
+      unknown: "It cannot be confirmed right now whether this agent may use a browser, so none is offered for now.",
     },
+    otherApp: "Another AgEnD desktop app is managing these browsers. Close it first, then open this app again.",
   },
 };
 
@@ -245,7 +251,10 @@ const zhTW: Strings = {
       "other-cli": "目前只有使用 Claude Code 的 Agent 可以使用瀏覽器。",
       "other-computer": "這個 Agent 在另一台電腦上執行。瀏覽器只提供給這台電腦上的 Agent。",
       "same-name": "另一個 Agent 的名稱和這個只差在英文字母大小寫。在 Windows 上兩者會共用同一個資料夾，所以都不能使用瀏覽器。",
+      "work-folder": "這個 Agent 不能使用瀏覽器，因為它的工作資料夾和 AgEnD 存放瀏覽器設定的資料夾重疊，它可能會自己開啟瀏覽器。請在儀表板的 Agent 設定中選擇其他工作資料夾。",
+      unknown: "目前無法確認這個 Agent 能不能使用瀏覽器，所以先不提供。",
     },
+    otherApp: "另一個 AgEnD 桌面應用程式正在管理這些瀏覽器。請先關閉它，再重新開啟這個應用程式。",
   },
 };
 

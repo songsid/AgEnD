@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentBrowserStatus } from "../../src/agent-browser/manager.js";
 import { helperEnv } from "../../src/agent-browser/helper-env.js";
-import { LOST_PROOFS_BEFORE_OFF, agentLabel, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
+import { GIVEN_NAME_SHOWN, LOST_PROOFS_BEFORE_OFF, agentLabel, agentNames, agentSnapshot, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
 import type { FleetState } from "../../src/controller.js";
 import { stringsFor } from "../../src/strings.js";
 
@@ -161,17 +161,18 @@ test("the panel offers On by the same rule the main process decides it by; Off s
 });
 
 test("S-467: a Windows agent that gets no browser is shown with the reason and without On; one that AgEnD serves by itself is told so", () => {
-  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", twin: "same-name", linux: "manual" } as const;
-  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("twin"), off("linux"), off("unlisted")];
+  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", twin: "same-name", linux: "manual", home: "work-folder" } as const;
+  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("twin"), off("linux"), off("unlisted"), off("home")];
   for (const strings of [en, stringsFor("zh-TW")]) {
     const words = strings.browsers, rows = Object.fromEntries(browsersView("running", shown, strings, true, true, facts).rows.map(row => [row.agent, row]));
-    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, null, "on", "on"]);
-    assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail, rows.twin!.detail], [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"], words.blocked["same-name"]]);
-    assert.deepEqual([rows.scout!.detail, rows.linux!.detail, rows.unlisted!.detail], ["", "", ""]);
+    // An agent the facts do not name ("unlisted") gets no browser: nothing known is never a yes.
+    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, null, "on", null, null]);
+    assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail, rows.twin!.detail, rows.home!.detail, rows.unlisted!.detail],
+      [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"], words.blocked["same-name"], words.blocked["work-folder"], words.blocked.unknown]);
+    assert.deepEqual([rows.scout!.detail, rows.linux!.detail], ["", ""]);
     // What stands under the file's path: for the agent AgEnD serves, that nothing has to be set up; otherwise the manual steps.
     assert.deepEqual([rows.scout!.howTo, rows.scout!.restartNote], [words.automatic, ""]);
     assert.deepEqual([rows.linux!.howTo, rows.linux!.restartNote], [words.howTo, words.restartNote]);
-    assert.deepEqual([rows.unlisted!.howTo, rows.unlisted!.restartNote], [words.howTo, words.restartNote]);
     // Every reason says what it is, and the read-only one says what the person can do.
     for (const reason of Object.values(words.blocked)) assert.ok(reason.length > 20 && !reason.includes("；"));
   }
@@ -179,17 +180,57 @@ test("S-467: a Windows agent that gets no browser is shown with the reason and w
   assert.match(en.browsers.automatic, /next message.*Nothing needs to be set up/);
   // A browser that is still on for an agent that may no longer have one can be turned off, and is turned off by the watch.
   assert.equal(browsersView("running", [on("reader")], en, true, true, facts).rows[0]!.action, "off");
-  assert.deepEqual(agentsWithBrowser(["scout", "reader", "pane", "codex", "far", "linux", "unlisted"], facts), ["scout", "linux", "unlisted"]);
+  assert.deepEqual(agentsWithBrowser(["scout", "reader", "pane", "codex", "far", "linux", "unlisted", "home"], facts), ["scout", "linux"]);
   assert.deepEqual(browsersToTurnOff("running", agentsWithBrowser(["scout", "reader"], facts), [on("scout"), on("reader")], 0), ["reader"]);
-  // A name that is a word of every object is not taken for a fact.
-  assert.equal(browsersView("running", [off("constructor")], en, true, true, facts).rows[0]!.action, "on");
+  // A name that is a word of every object is not taken for a fact: nothing is known of it, so it gets no browser.
+  assert.equal(browsersView("running", [off("constructor")], en, true, true, facts).rows[0]!.action, null);
+  assert.deepEqual(agentsWithBrowser(["constructor", "toString"], facts), []);
+  // While the fleet cannot be confirmed the facts are not read: a browser that is on can be turned off, and no reason is shown.
+  assert.deepEqual(browsersView("unclear", [on("reader")], en, true, false, {}).rows.map(row => [row.action, row.detail]), [["off", ""]]);
+});
+
+test("S-467: the agents are read once: names, facts and labels are one state of the file, and a failed read gives no browser", () => {
+  let reads = 0;
+  const runtime = { agents: () => ["scout", "reader"], agentBrowserSnapshot: () => { reads += 1; return { agents: ["scout", "reader"], facts: { scout: "automatic", reader: "read-only" } as const, labels: { scout: "Scout" }, unlisted: 1 }; } };
+  assert.deepEqual(agentSnapshot("running", runtime), { agents: ["scout", "reader"], facts: { scout: "automatic", reader: "read-only" }, labels: { scout: "Scout" }, unlisted: 1 });
+  assert.equal(reads, 1);
+  // Not running: nothing is read at all.
+  for (const state of NOT_RUNNING) assert.deepEqual(agentSnapshot(state, runtime), { agents: [], facts: {}, labels: {}, unlisted: 0 });
+  assert.equal(reads, 1);
+  // A runtime that knows nothing of Windows agents: its agents are all hand-connected.
+  assert.deepEqual({ ...agentSnapshot("running", { agents: () => ["scout", "constructor"] }).facts }, { scout: "manual", constructor: "manual" });
+  // The file could not be read when the facts were asked for: an empty answer. A row still shown from before gets no On.
+  const failed = agentSnapshot("running", { agents: () => ["scout"], agentBrowserSnapshot: () => ({ agents: [], facts: {}, labels: {}, unlisted: 0 }) });
+  assert.deepEqual(browsersView("running", [off("scout")], en, true, true, failed.facts).rows.map(row => [row.action, row.detail]), [[null, en.browsers.blocked.unknown]]);
+  assert.deepEqual(agentsWithBrowser(["scout"], failed.facts), []);
+});
+
+test("S-467: another desktop app holds this AgEnD home's browsers: nothing can be turned on here, and the panel says why", () => {
+  for (const strings of [en, stringsFor("zh-TW")]) {
+    const view = browsersView("running", [off("scout"), on("mapper")], strings, true, false, { scout: "manual", mapper: "manual" }, {}, 0, true);
+    assert.equal(view.empty, strings.browsers.otherApp);
+    assert.deepEqual(view.rows.map(row => row.action), [null, "off"]);
+    // Also if the caller said On were allowed: the row's own rule refuses.
+    assert.deepEqual(browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, true).rows.map(row => row.action), [null]);
+    assert.ok(!strings.browsers.otherApp.includes("；") && strings.browsers.otherApp.length > 25);
+  }
+  assert.match(en.browsers.otherApp, /Another AgEnD desktop app.*Close it first.*open this app again/);
+  assert.match(en.browsers.blocked["work-folder"], /cannot use a browser.*work folder overlaps.*Choose another work folder/);
 });
 
 test("S-467: a row shows what the person called the agent; the agent's own name stays what the page sends back", () => {
   const id = "windows-0a1b2c3d-1111-2222-3333-444455556666";
-  const rows = browsersView("running", [off(id), off("scout"), off("constructor")], en, true, true, {}, { [id]: "小幫手" }).rows;
-  assert.deepEqual(rows.map(row => [row.agent, row.label]), [[id, "小幫手 (windows-0a1b2c3d)"], ["scout", "scout"], ["constructor", "constructor"]]);
+  const rows = browsersView("running", [off(id), off("scout"), off("constructor")], en, true, true, undefined, { [id]: "小幫手" }).rows;
+  // Two parts: the given name, which the page may cut short, and the agent's own name, which it never does.
+  assert.deepEqual(rows.map(row => [row.agent, row.label, row.ownName]), [[id, "小幫手", "windows-0a1b2c3d"], ["scout", "scout", ""], ["constructor", "constructor", ""]]);
+  assert.deepEqual(agentNames("scout", { scout: "mapper" }), { label: "mapper", ownName: "scout" });
   assert.equal(agentLabel("scout", {}), "scout");
+  // In the On question a long given name is cut, never the own name: the longest name AgEnD lets a person give (80) still shows which agent it is.
+  const long = "很長的名字".repeat(16);
+  assert.equal([...long].length, 80);
+  assert.equal(agentLabel(id, { [id]: long }), `${[...long].slice(0, GIVEN_NAME_SHOWN).join("")}… (windows-0a1b2c3d)`);
+  assert.equal(agentLabel(id, { [id]: "x".repeat(GIVEN_NAME_SHOWN) }), `${"x".repeat(GIVEN_NAME_SHOWN)} (windows-0a1b2c3d)`);
+  assert.ok(en.browsers.confirmTitle.replace("{agent}", () => agentLabel(id, { [id]: long })).endsWith("(windows-0a1b2c3d) use its own browser?"));
   // The given name can be changed, also at the agent's own request; the agent's own name cannot. So a name that
   // reads as another agent, or as something else in the question, still shows which agent it is.
   assert.equal(agentLabel(id, { [id]: "every agent" }), "every agent (windows-0a1b2c3d)");

@@ -84,6 +84,20 @@ const processesNaming = folder => {
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
 try {
   check("both builds and Playwright MCP are there", existsSync(cli) && existsSync(join(desktop, "dist", "agent-browser", "session.js")) && existsSync(playwrightCli));
+  // ── A folder under two spellings: this machine's temp folder has a short name (RUNNER~1) and a full one ──
+  // The rule that keeps an agent's work folder and the browser's program apart must see one folder in both.
+  const rules = await import(pathToFileURL(join(desktop, "dist", "agent-browser-link.js")).href);
+  const asGiven = work, inFull = realpathSync.native(work);
+  if (asGiven.toLowerCase() === inFull.toLowerCase()) note("a folder under two spellings", "this machine's temp folder has one spelling only: not checked here");
+  else {
+    const program = join(asGiven, "tools", "cli.js"), variable = { [rules.AGENT_BROWSER_MCP_CLI_ENV]: program };
+    check("a work folder written with a short name and written in full is one folder: the two touch, and a program under the one spelling is inside the other",
+      rules.insideFolder(inFull, program) === false && rules.foldersTouch(asGiven, inFull) === true && rules.foldersTouch(inFull, join(asGiven, "deeper")) === true
+      && rules.agentBrowserCli(variable, inFull, () => true) === null && rules.agentBrowserCli(variable, asGiven, () => true) === null
+      && rules.agentBrowserCli({ [rules.AGENT_BROWSER_MCP_CLI_ENV]: playwrightCli }, inFull, () => true) === playwrightCli,
+      { shortNameInPath: /~\d/.test(asGiven), asWrittenInside: rules.insideFolder(inFull, program), touch: rules.foldersTouch(asGiven, inFull), programRefused: rules.agentBrowserCli(variable, inFull, () => true) === null });
+  }
+
   // A page of this machine for the browser to open. Every request is noted: whether the browser asked at all splits
   // "the browser never asked" from "the answer never came back".
   const asked = [], runBegan = Date.now();
@@ -121,7 +135,12 @@ try {
     return value;
   };
   const { clis } = await call("POST", "/ui/windows-cli/probe", { force: true }, 120_000), found = clis.find(entry => entry.id === "claude-code");
-  check("AgEnD finds the stand-in as Claude Code and calls it usable", found?.runnable === true, { runnable: found?.runnable, reason: found?.reason, version: found?.version });
+  // Both sides are resolved, and a path that cannot be resolved is no match: two failures must not count as "the same".
+  // Without this a real Claude Code on the machine could take the stand-in's place: the run would then use an account.
+  const real = path => { try { return realpathSync.native(path).toLowerCase(); } catch { return null; } };
+  const foundReal = found?.path ? real(found.path) : null, isStandIn = foundReal !== null && foundReal === real(join(npm, "claude.cmd"));
+  check("AgEnD finds the stand-in as Claude Code, the stand-in and no other, and calls it usable", isStandIn && found?.runnable === true, { isStandIn, runnable: found?.runnable, reason: found?.reason, version: found?.version });
+  must(isStandIn, "it found another Claude Code, not the stand-in");
   must(found?.runnable === true, "the stand-in is not usable");
 
   /** Makes an agent as the dashboard's form does (run once per message), and follows the request as its page does. */

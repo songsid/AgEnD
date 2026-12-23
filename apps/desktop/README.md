@@ -183,6 +183,13 @@ and from the person's own browser, and it is **off until a person turns it on**.
   started with Playwright MCP as a second server; nothing is edited by hand, and Off counts from the next message
   too. The panel shows every other Windows agent without On, with the reason: read-only (a browser clicks and types
   on websites), a persistent terminal (not available yet), another CLI, another computer. How it is done:
+  - **Each message starts on an empty page.** The page an agent opened in one message is closed in the next: the
+    only tab is an empty one again (seen in Windows run 51381777969). The agent is told so in its message, so that
+    it opens the page again instead of promising to go on where it was. Whether cookies and sign-ins of the
+    browser's profile stay between messages has not been shown in a run. Keeping pages open is not built.
+  - On waits until the browser shows its first page before it writes the file (up to 45 s; a first start on
+    Windows took 4.5 s). Before that an agent's first message could ask a browser with no window for a tab and
+    wait without end (Windows run 51377329520).
   - AgEnD looks for the file at each message, reads it as data (a door on 127.0.0.1 and its secret, not one key
     more) and writes its own copy for Playwright MCP into the message's private temp folder. The shell's file is
     never handed on: a Playwright config can name a program to start, and a file in a folder must not do that.
@@ -198,8 +205,17 @@ and from the person's own browser, and it is **off until a person turns it on**.
   - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
     hard, with no door behind it, costs the agent nothing: the message runs without a browser.
   - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are
-    resolved first): it could write its own file. Two agents whose names differ only in capital letters get none
-    either: on Windows the two are one folder.
+    resolved first, and a folder that cannot be looked at counts as one that touches): it could write its own file.
+    Agents whose names differ only in capital letters get none either, whatever their kind: on Windows the two are
+    one folder. The panel shows both without On and with the reason. It asks AgEnD's own rule
+    (`src/agent-browser-link.ts`; the shell keeps a copy, held identical by a test), so it offers On only where
+    AgEnD gives the browser.
+  - One desktop app at a time holds an AgEnD home's agent browsers. Two apps with different data folders can be
+    pointed at one home; the second one then removes no file there, offers no On and says why. The holder is
+    whoever listens on a name made from the home's real place (a named pipe on Windows), which the system takes
+    back when that app ends, however it ends.
+  - A message that is sent again gets the sentence about its browser that it got the first time, whatever changed
+    since. Which sentence that was is saved with the message.
   - A Windows agent's own name is `windows-<id>`, so its folder is plain letters whatever the person called it. The
     panel and the On question show the given name (`display_name`) with the agent's own name beside it, as in
     "小幫手 (windows-0a1b2c3d)": the given name can be changed, also at the agent's own request, the other cannot. Agents of other kinds whose names

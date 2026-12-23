@@ -121,6 +121,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .browser-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0 0 10px; }
 .browser-head { display: flex; align-items: center; gap: 12px; }
 .browser-agent { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The agent's own name: never cut short and never pushed out of the row, however long the given name is. */
+.browser-own-name { flex: none; white-space: nowrap; font-weight: 600; margin-left: -6px; }
 .browser-state { color: var(--muted); flex: 1 1 auto; white-space: nowrap; }
 .browser-row[data-state="on"] .browser-state { color: var(--ok); }
 .browser-row[data-state="failed"] .browser-state { color: var(--bad); }

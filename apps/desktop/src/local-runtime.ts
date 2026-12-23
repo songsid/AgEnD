@@ -26,7 +26,8 @@ import { parse as parseYaml } from "yaml";
 import { isAgentName } from "./agent-browser/browser-path.js";
 import { FLEET_IDENTITY_PATH, newFleetIdentityChallenge, verifyFleetIdentityProof } from "./fleet-identity-proof.js";
 import { inheritedDaemonEnv, type LocalRuntimeConfig } from "./config.js";
-import { RuntimeError, isProvenFleetListener, type AgentBrowserFact, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
+import { agentBrowserRefusal, namesDifferOnlyInCase, type AgentBrowserRefusal } from "./agent-browser-link.js";
+import { RuntimeError, isProvenFleetListener, type AgentBrowserFact, type AgentBrowserSnapshot, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
 import { loopbackRequest, type LoopbackRequest } from "./loopback-http.js";
 import { Secret, redact } from "./secret.js";
 
@@ -178,56 +179,49 @@ export function agentNamesFrom(fleetYaml: string | null): string[] {
 }
 
 /**
- * For each agent a fleet.yaml lists: how its browser reaches it. A Windows agent (`runtime: windows`) gets the
- * browser's tools from AgEnD itself, and only when it runs on this computer, once per message, with Claude Code and
- * file access "workspace-write" (the same rule as AgEnD's own, src/agent-browser-link.ts). Every other agent is
- * "manual", as before this existed.
+ * The agents of a fleet.yaml as the browsers' panel needs them, from one reading of the text: the names a folder can
+ * safely be made from, how each one's browser reaches it, what the person called it (`display_name`, when it is a line
+ * of plain text), and how many agents are left out for their name.
+ *
+ * How a browser reaches an agent:
+ *   - an agent whose name differs from another's only in capital letters gets none, whatever its kind: on Windows
+ *     the two names are one folder, and one agent's "on" would be the other's
+ *   - an agent that is not a Windows agent (`runtime: windows`) is "manual", as before this existed
+ *   - a Windows agent gets the browser's tools from AgEnD itself, and only when it runs on this computer, once per
+ *     message, with Claude Code and file access "workspace-write", in a work folder that does not touch the folder
+ *     these files are kept in. The last steps are AgEnD's own rule (`agentBrowserRefusal`, the app's copy of
+ *     src/agent-browser-link.ts), asked with what AgEnD asks it with: the app says "automatic" only where AgEnD
+ *     would give the browser
+ * `home`: AgEnD's home, where the browsers' files are kept. `real`: where a path really is (replaced in tests).
  */
-export function agentBrowserFactsFrom(fleetYaml: string | null): Record<string, AgentBrowserFact> {
-  const facts: Record<string, AgentBrowserFact> = Object.create(null) as Record<string, AgentBrowserFact>;
-  if (fleetYaml === null) return facts;
+export function agentBrowserSnapshotFrom(fleetYaml: string | null, home: string, real?: (path: string) => string): AgentBrowserSnapshot {
+  const snapshot: AgentBrowserSnapshot = { agents: [], facts: Object.create(null) as Record<string, AgentBrowserFact>, labels: Object.create(null) as Record<string, string>, unlisted: 0 };
+  if (fleetYaml === null) return snapshot;
   let doc: unknown;
-  try { doc = parseYaml(fleetYaml); } catch { return facts; }
+  try { doc = parseYaml(fleetYaml); } catch { return snapshot; }
   const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
-  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return facts;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return snapshot;
   const names = Object.keys(instances as Record<string, unknown>);
   for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
-    if (!isAgentName(name)) continue;
+    if (!isAgentName(name)) { snapshot.unlisted += 1; continue; }
     const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
-    facts[name] = row.runtime !== "windows" ? "manual"
-      : names.some(other => other !== name && other.toLowerCase() === name.toLowerCase()) ? "same-name"
+    snapshot.agents.push(name);
+    const label = row.display_name;
+    if (typeof label === "string" && label.trim() !== "" && label.length <= 80 && !/[\u0000-\u001f\u007f]/.test(label)) snapshot.labels[name] = label.trim();
+    snapshot.facts[name] = namesDifferOnlyInCase(name, names) ? "same-name"
+      : row.runtime !== "windows" ? "manual"
       : typeof row.machine_id === "string" && row.machine_id !== "" ? "other-computer"
       : row.native_adapter === "pane" ? "persistent"
       : row.backend !== "claude-code" ? "other-cli"
       : row.native_sandbox !== "workspace-write" ? "read-only"
-      : "automatic";
+      : windowsAgentFact(agentBrowserRefusal({ home, name, agent: { cli: "claude-code", sandbox: "workspace-write", cwd: row.working_directory }, others: names }, real));
   }
-  return facts;
+  return snapshot;
 }
 
-/** How many agents of a fleet.yaml are left out of `agentNamesFrom`: their name is not one a folder can safely be made from. */
-export function unlistedAgentsIn(fleetYaml: string | null): number {
-  if (fleetYaml === null) return 0;
-  let doc: unknown;
-  try { doc = parseYaml(fleetYaml); } catch { return 0; }
-  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
-  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return 0;
-  return Object.keys(instances).filter(name => !isAgentName(name)).length;
-}
-
-/** What the person called each agent a fleet.yaml lists: its `display_name`, when it is a line of plain text. */
-export function agentLabelsFrom(fleetYaml: string | null): Record<string, string> {
-  const labels: Record<string, string> = Object.create(null) as Record<string, string>;
-  if (fleetYaml === null) return labels;
-  let doc: unknown;
-  try { doc = parseYaml(fleetYaml); } catch { return labels; }
-  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
-  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return labels;
-  for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
-    const label = typeof value === "object" && value !== null ? (value as Record<string, unknown>).display_name : undefined;
-    if (isAgentName(name) && typeof label === "string" && label.trim() !== "" && label.length <= 80 && !/[\u0000-\u001f\u007f]/.test(label)) labels[name] = label.trim();
-  }
-  return labels;
+/** AgEnD's own answer for a Windows agent of the right kind, in the panel's words. Anything unexpected is "unknown": no browser. */
+function windowsAgentFact(refusal: AgentBrowserRefusal | null): AgentBrowserFact {
+  return refusal === null ? "automatic" : refusal === "work-folder" || refusal === "same-name" ? refusal : "unknown";
 }
 
 function parseJson(text: string): unknown {
@@ -368,22 +362,10 @@ export class LocalRuntime implements DaemonRuntime {
     return yaml === null || yaml === UNREADABLE ? [] : agentNamesFrom(yaml);
   }
 
-  unlistedAgents(): number {
-    if (this.#broken !== null) return 0;
-    const yaml = this.#read("fleet.yaml");
-    return yaml === null || yaml === UNREADABLE ? 0 : unlistedAgentsIn(yaml);
-  }
-
-  agentLabels(): Record<string, string> {
-    if (this.#broken !== null) return {};
-    const yaml = this.#read("fleet.yaml");
-    return yaml === null || yaml === UNREADABLE ? {} : agentLabelsFrom(yaml);
-  }
-
-  agentBrowserFacts(): Record<string, AgentBrowserFact> {
-    if (this.#broken !== null) return {};
-    const yaml = this.#read("fleet.yaml");
-    return yaml === null || yaml === UNREADABLE ? {} : agentBrowserFactsFrom(yaml);
+  agentBrowserSnapshot(): AgentBrowserSnapshot {
+    const yaml = this.#broken !== null ? null : this.#read("fleet.yaml");
+    // Where a folder really is, is asked as AgEnD asks it (the rule's own default), so that both give one answer.
+    return agentBrowserSnapshotFrom(yaml === UNREADABLE ? null : yaml, this.#config.agendHome);
   }
 
   /**
