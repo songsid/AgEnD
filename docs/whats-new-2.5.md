@@ -103,7 +103,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.2 (also on Windows) and OpenCode 2.6.7.
 - **OpenCode 2** tells the agent why AgEnD declined a dangerous command, and Needs you reads **Dangerous command held: review it**.
 - **Claude permission prompts and long dangerous commands.** For a Claude agent set to ask before acting, questions about files outside its folder now reach you in Needs you and in the agent's chat. A dangerous command too long for Claude Code's confirmation card is now answered No like other dangerous commands, or kept for you when AgEnD can't tell what the card is.
-- **More agents pick up interrupted work after a restart.** AgEnD can remind Codex, Muse, OpenCode, Grok and Kiro agents about unfinished tasks when it confirms the same session resumed. Antigravity agents receive the reminder only for an unfinished task card still assigned to them.
+- **More agents pick up interrupted work after a restart.** AgEnD can remind Codex, Muse, OpenCode, Grok and Kiro agents about unfinished tasks when it confirms the same session resumed.
 - **Safer connector imports from AI tools.** Repeated keys in a web address can no longer be saved as plain text, keys passed to `mcp-remote` on the command line can move into AgEnD secrets, and re-importing can update an existing connector while keeping its agents. The preview notes skipped settings and warns when TLS certificate checks are off, and failed imports list every field that needs fixing without logging secret values.
 
 ### Updates
