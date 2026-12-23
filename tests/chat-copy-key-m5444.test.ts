@@ -57,7 +57,7 @@ describe("whose choice it is", () => {
   const ann = { adapterId: "discord", userId: "u1" }, ben = { adapterId: "discord", userId: "u2" }, here = { publicLink: false, secure: false }, link = { publicLink: true, secure: true };
   /** A browser: what it holds after these answers, sent as it would be to a page here or over the link. */
   const browser = () => { const jar = new Map<string, string>(); return { jar, header: (https = false) => [...jar].filter(([n]) => https || !n.startsWith("__Host-")).map(([n, v]) => `${n}=${v}`).join("; ") || undefined,
-    take: (cookies: string[]) => { for (const c of cookies) { const [pair, ...attrs] = c.split("; "), [n, v] = pair!.split("=") as [string, string]; if (attrs.includes("Max-Age=0")) jar.delete(n); else jar.set(n, v); } } }; };
+    take: (cookies: string[] | null) => { if (!cookies) throw new Error("refused"); for (const c of cookies) { const [pair, ...attrs] = c.split("; "), [n, v] = pair!.split("=") as [string, string]; if (attrs.includes("Max-Age=0")) jar.delete(n); else jar.set(n, v); } } }; };
   it("is on until turned off; then off for that account in that browser, and nobody else's", () => {
     const b = browser(); expect(chatCopyOff(b.header(), false, ann)).toBe(false); b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([true, false, false]);
     b.take(chatCopyOffCookies(b.header(), here, undefined, true)); b.take(chatCopyOffCookies(b.header(), here, ann, false)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([false, false, true]);
@@ -65,16 +65,27 @@ describe("whose choice it is", () => {
   });
   const DAY = 86_400_000, NOW = 20_000 * DAY + 5_000;
   it("is a cookie scripts can't read, kept as long as a browser keeps one, with no name in it; over https only the `__Host-` one", () => {
-    const [plain, ...rest] = chatCopyOffCookies(undefined, here, ann, true, NOW), [secure, ...more] = chatCopyOffCookies(undefined, link, ann, true, NOW); expect([rest, more]).toEqual([[], []]);
+    const [plain, ...rest] = chatCopyOffCookies(undefined, here, ann, true, NOW)!, [secure, ...more] = chatCopyOffCookies(undefined, link, ann, true, NOW)!; expect([rest, more]).toEqual([[], []]);
     expect(plain).toMatch(/^agend_chat_copy_off_[0-9a-f]{16}=20000; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/); expect(secure).toMatch(/^__Host-agend_chat_copy_off_[0-9a-f]{16}=20000; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000; Secure$/); expect(plain).not.toMatch(/discord|u1/);
   });
   it("the same address with and without https: turned on again there, no other cookie keeps it off; the plain one stays readable without https, and doesn't count over the public link", () => {
     const b = browser(), tls = { publicLink: false, secure: true }; b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect(chatCopyOff(b.header(true), false, ann)).toBe(true); expect(chatCopyOff(b.header(true), true, ann)).toBe(false);
-    const both = chatCopyOffCookies(b.header(true), tls, ann, true); expect(both.map((c) => [c.startsWith("__Host-"), c.includes("Secure")])).toEqual([[true, true], [false, false]]); b.take(both); expect(b.jar.size).toBe(2);
+    const both = chatCopyOffCookies(b.header(true), tls, ann, true)!; expect(both.map((c) => [c.startsWith("__Host-"), c.includes("Secure")])).toEqual([[true, true], [false, false]]); b.take(both); expect(b.jar.size).toBe(2);
     b.take(chatCopyOffCookies(b.header(true), tls, ann, false)); expect([b.jar.size, chatCopyOff(b.header(true), false, ann), chatCopyOff(b.header(), false, ann)]).toEqual([0, false, false]);
   });
+  it("turned off without https, then one https page, then without https again: still off (Fable, #5881)", () => {
+    const b = browser(), tls = { publicLink: false, secure: true }; b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); const later = NOW + (OFF_RENEW_DAYS + 1) * DAY;
+    expect(chatCopyOff(b.header(true), false, ann)).toBe(true); const page = chatCopyOffRenewal(b.header(true), tls, ann, later); expect(page).toHaveLength(2); b.take(page);
+    const plain = page.find((c) => !c.startsWith("__Host-"))!; expect(plain).not.toContain("Secure"); expect(chatCopyOff(b.header(), false, ann)).toBe(true);
+    b.take(chatCopyOffCookies(b.header(true), tls, ann, true, later)); expect(chatCopyOff(b.header(), false, ann)).toBe(true);
+  });
+  it("can't be turned on where the answer couldn't delete every cookie that says off: refused, for this account only; over https it can", () => {
+    // A browser may send the `__Host-` cookie without https too: to http://localhost, or when a proxy stops saying that it was https.
+    const b = browser(); b.take(chatCopyOffCookies(undefined, { publicLink: false, secure: true }, ann, true, NOW)); const all = b.header(true); expect(chatCopyOff(all, false, ann)).toBe(true);
+    expect([chatCopyOffCookies(all, here, ann, false, NOW), chatCopyOffCookies(all, here, ben, false, NOW) !== null, chatCopyOffCookies(all, here, ann, true, NOW) !== null]).toEqual([null, true, true]); b.take(chatCopyOffCookies(all, { publicLink: false, secure: true }, ann, false, NOW)); expect(b.jar.size).toBe(0);
+  });
   it("whatever the cookie holds, it is there: off, until that person turns it on", () => {
-    const name = chatCopyOffCookies(undefined, here, ann, true)[0]!.split("=")[0]; for (const odd of ["1", "", "abc", "99999999"]) { expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ann), odd).toBe(true); expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ben), odd).toBe(false); expect(chatCopyOffCookies(`${name}=${odd}`, here, ann, false)[0]).toContain("Max-Age=0"); }
+    const name = chatCopyOffCookies(undefined, here, ann, true)![0]!.split("=")[0]; for (const odd of ["1", "", "abc", "99999999"]) { expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ann), odd).toBe(true); expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ben), odd).toBe(false); expect(chatCopyOffCookies(`${name}=${odd}`, here, ann, false)![0]).toContain("Max-Age=0"); }
   });
   it("an answer carries nobody else's choice: two made from the same cookies, arriving in either order, end the same (Prism, #5881)", () => {
     // Two Fleets on one host name, two tabs, two accounts: each request was sent before the other's answer was there.
@@ -178,6 +189,8 @@ describe("the page and the route", () => {
   });
   it("a refused choice says so and changes nothing: never 'on' for someone who asked for off, nor a key for a choice that wasn't made", async () => {
     let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: scratch(), write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } }));
+    const left = f.as(), name = (await f.call("POST", "/ui/chat-copy", left.headers, { on: false })).set[0]!.split("=")[0]!; left.headers.cookie += `; __Host-${name}=1`;
+    const no = await f.call("POST", "/ui/chat-copy", left.headers, { on: true }); expect([no.status, JSON.parse(no.text), no.set]).toEqual([500, { error: "chat_copy_not_saved" }, []]); expect((await f.page(left)).state).toBe("off");
     const other = f.as(); after(other, (await f.call("POST", "/ui/chat-copy", other.headers, { on: false })).set); full = true; f.chatCopy.renew(); const still = await f.call("POST", "/ui/chat-copy", other.headers, { on: true }); expect([still.status, still.set]).toEqual([500, []]); expect(still.text).not.toContain('"key"'); expect((await f.page(other)).state).toBe("off");
     const third = await f.page(f.as()); expect(third.status).toBe(200); expect(third.text).not.toContain("data-chat-copy");                         // no key can be saved: a page without one
   });

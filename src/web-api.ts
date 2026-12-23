@@ -4694,8 +4694,9 @@ export function handleWebRequest(
       const a = chatCopyAdmission(req, ctx);
       if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
       const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
-      if (!key) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
-      addCookies(res, chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on));
+      const cookies = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on);
+      if (!key || !cookies) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
+      addCookies(res, cookies);
       json(res, 200, { offered: true, on: body.on, ...key });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
