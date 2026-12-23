@@ -182,7 +182,15 @@ const nodeHasName = variant.node !== "none";
 }
 
 let thumbprint = "", exit = 1;
-const home = join(work, "agend-home"), priv = join(work, "private"), scratch = join(work, "scratch");
+// AgEnD's home is inside the scratch folder: the app's test main drives only a fleet whose home is there, and says so.
+const scratch = join(work, "scratch"), home = join(scratch, "agend-home"), priv = join(work, "private");
+/** How one question to AgEnD's address ends: "answers", "refused" (nothing listens there), "silent" (no answer within 4 s), or the error's own name. */
+const ask = async () => {
+  try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return (await answer.json()).startupComplete === true ? "answers" : "answers, not ready"; }
+  catch (error) { const code = String(error?.cause?.code ?? error?.name ?? "error"); return code === "ECONNREFUSED" ? "refused" : code === "TimeoutError" || code === "AbortError" ? "silent" : code; }
+};
+/** Whether Windows holds a process still: how many of its threads are suspended, of how many. */
+const threadsOf = pid => ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if (-not $p) { 'no such process' } else { "$(@($p.Threads | Where-Object { $_.ThreadState -eq 'Wait' -and $_.WaitReason -eq 'Suspended' }).Count) of $($p.Threads.Count) threads suspended" }`).out || "no answer";
 const lock = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock"), "utf8")); } catch { return null; } };
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const health = async () => { try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return { answering: true, ...(await answer.json()) }; } catch { return { answering: false }; } };
@@ -237,7 +245,9 @@ $c.Thumbprint`);
   if (pkg === null) throw new Error("the package is not installed");
   note("where Windows installed it", pkg.location.replace(/\\[^\\]*$/, "\\<package full name>"));
   const aliases = join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps");
-  check("both command-line names of the package are there", existsSync(join(aliases, APP_ALIAS)) && (!nodeHasName || existsSync(join(aliases, NODE_ALIAS))), names(aliases).filter(name => /agend/i.test(name)));
+  // Read from the folder's own list: such a name is a link that an ordinary "does this file exist" does not follow.
+  const aliasNames = names(aliases).map(name => name.toLowerCase());
+  check("both command-line names of the package are there", aliasNames.includes(APP_ALIAS) && (!nodeHasName || aliasNames.includes(NODE_ALIAS)), names(aliases).filter(name => /agend/i.test(name)));
   // Can a program that is not in the package read the package's files? (This runner is one.)
   let outsideReads = "yes";
   try { readFileSync(join(pkg.location, "AppxManifest.xml")); } catch (error) { outsideReads = `no (${error.code})`; }
@@ -325,8 +335,20 @@ $c.Thumbprint`);
   // An update over a running AgEnD, as the Store would do it without asking.
   const pidBefore = now.pid;
   const plain = appx(`Add-AppxPackage -Path '${packages["0.0.2.0"]}'`);
+  // In the second run AgEnD was the same process after a refused update and did not answer when asked once. So it is
+  // asked at once, before anything else, and then every 2 s for a minute: how each question ends, and from when it answers.
+  const asked = Date.now(), heard = [`0 s: ${await ask()}`], threadsRightAfter = threadsOf(pidBefore);
+  let answersAfterSeconds = heard[0].endsWith(": answers") ? 0 : null;
+  while (answersAfterSeconds === null && Date.now() - asked < 60_000) {
+    await sleep(2000);
+    const said = await ask(), at = Math.round((Date.now() - asked) / 1000);
+    if (!heard.at(-1).endsWith(`: ${said}`)) heard.push(`${at} s: ${said}`);
+    if (said === "answers") answersAfterSeconds = at;
+  }
   pkg = installedNow(); now = await agendNow();
-  note("update to 0.0.2.0 while AgEnD runs, without -ForceApplicationShutdown", { windows: plain, installedVersion: pkg?.version ?? "none", status: pkg?.status, agendSameProcess: now.pid === pidBefore && now.running, agendAnswers: now.answers });
+  note("update to 0.0.2.0 while AgEnD runs, without -ForceApplicationShutdown", { windows: plain, installedVersion: pkg?.version ?? "none", status: pkg?.status, agendSameProcess: now.pid === pidBefore && now.running,
+    threadsRightAfter, threadsAMinuteLater: threadsOf(pidBefore), asked: heard, answersAfterSeconds });
+  if (pkg?.version === "0.0.1.0") check("after a refused update AgEnD is still the same process and answers again within a minute", now.pid === pidBefore && now.running && answersAfterSeconds !== null, { asked: heard, threadsRightAfter });
   if (pkg?.version !== "0.0.2.0") {
     const forced = appx(`Add-AppxPackage -Path '${packages["0.0.2.0"]}' -ForceApplicationShutdown`);
     pkg = installedNow(); now = await agendNow();
@@ -342,6 +364,7 @@ $c.Thumbprint`);
     const again = await startAgend(pkg.location);
     now = await agendNow();
     note("AgEnD before the removal", { how: again, ...now });
+    if (nodeHasName) check("after the update AgEnD runs again on the same home, from the new version, over a lock its ended process may have left", now.running && now.answers, { how: again, ...now });
     const pidThen = now.pid, removed = appx(`Remove-AppxPackage -Package '${pkg.fullName}'`);
     await sleep(3000);
     const left = installedNow(); now = await agendNow();
@@ -350,6 +373,19 @@ $c.Thumbprint`);
     note("after the removal: AgEnD's home, which was outside the package", { lock: lock() === null ? "gone" : "still there", home: names(home) });
     note("after the removal: the command-line names", names(aliases).filter(name => /agend/i.test(name)));
     check("the package is removed", left === null, left);
+    // The same home now holds the lock of a process that Windows ended with the package. The package is installed once
+    // more and AgEnD started on that home, from inside it; then AgEnD's own stop, which must leave no lock.
+    const back = appx(`Add-AppxPackage -Path '${packages["0.0.2.0"]}'`), reinstalled = installedNow();
+    if (reinstalled !== null && nodeHasName) {
+      writeSettings(reinstalled.location);
+      const recovered = await startAgend(reinstalled.location);
+      now = await agendNow();
+      check("after the removal: installed again, AgEnD starts on the same home over the leftover lock", now.running && now.answers, { windows: back, how: recovered, ...now });
+      const stopped = await startByAlias(NODE_ALIAS, [paths(reinstalled.location).entry, "fleet", "stop", "--yes"], runtimeEnv(reinstalled.location), true);
+      await sleep(3000);
+      now = await agendNow();
+      check("and AgEnD's own stop, from inside the package, ends it cleanly: no process, no answer, no lock", stopped.code === 0 && !now.running && !now.answers && lock() === null, { exit: stopped.code, how: stopped.how, running: now.running, answers: now.answers, lock: lock() === null ? "gone" : "still there" });
+    } else note("after the removal: the start on the leftover lock was not tried", { windows: back, installed: reinstalled !== null, nodeHasName });
   }
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (error) {
