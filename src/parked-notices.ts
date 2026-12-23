@@ -37,11 +37,13 @@ export interface ParkedNoticeDeps {
   /** Post a new notice; null when there is nowhere to post it. Throws on a send failure. */
   post(instanceName: string, place: ParkedNoticePlace, text: string): Promise<Omit<ParkedNoticeRow, "instanceName" | "place"> | null>;
   /** The adapter that posted a row (by its world id); undefined when that world is gone. */
-  adapterFor(adapterId: string): ChannelAdapter | undefined;
+  adapterFor(adapterId: string): Pick<ChannelAdapter, "editMessage" | "deleteMessage"> | undefined;
   /** The text a notice is edited to when its adapter cannot delete it. */
   resolvedText(): string;
   /** `text` as an edit of `row` sends it: place tokens rendered for its world (an edit carries no link entities). */
   render(row: ParkedNoticeRow, text: string): string;
+  /** What the log calls these notices. Default "Parked-dialog". */
+  label?: string;
 }
 
 export const PARKED_NOTICE_LEDGER_FILE = "parked-notices.json";
@@ -62,6 +64,7 @@ export class ParkedNotices {
   private readonly retryTimers = new Map<ParkedNoticeRow, ReturnType<typeof setTimeout>>();
   /** Per place: every show/resolve runs after the previous one, so a resolve never races the post it must take back. */
   private readonly chains = new Map<string, Promise<void>>();
+  private readonly label: string;
   private disposed = false;
   private readonly writes: OrderedAtomicFileWriter;
   private readonly activities = new Set<Promise<void>>();
@@ -78,6 +81,7 @@ export class ParkedNotices {
    * before the sweep has read them (nor may the sweep then take this process's fresh notices for orphans).
    */
   constructor(private readonly deps: ParkedNoticeDeps) {
+    this.label = deps.label ?? "Parked-dialog";
     this.writes = new OrderedAtomicFileWriter(deps.file, { mode: 0o600 });
     let rows: ParkedNoticeRow[] = [];
     try {
@@ -86,7 +90,7 @@ export class ParkedNotices {
         rows = Array.isArray(parsed) ? parsed.filter(isRow) : [];
       }
     } catch (err) {
-      deps.logger.warn({ err }, "Parked-dialog notice ledger unreadable — dropping it");
+      deps.logger.warn({ err }, `${this.label} notice ledger unreadable — dropping it`);
     }
     this.previous = rows;
     // Held in the retiring set until the sweep settles each one, so every write meanwhile still lists them.
@@ -114,9 +118,9 @@ export class ParkedNotices {
           await adapter.editMessage(current.chatId, current.messageId, this.deps.render(current, text), current.threadId);
           this.shown.set(current, text);
         } catch (err) {
-          this.deps.logger.debug({ err, instanceName, place }, "Parked-dialog notice edit failed — posting a fresh one");
+          this.deps.logger.debug({ err, instanceName, place }, `${this.label} notice edit failed — posting a fresh one`);
           this.live.delete(key);
-          void this.retire(current).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retirement failed"));
+          void this.retire(current).catch(err => this.deps.logger.warn({ err }, `${this.label} notice retirement failed`));
         }
         if (this.live.get(key) === current) {
           // A ledger failure is not a failed platform edit; retry it outside the edit fallback catch.
@@ -128,7 +132,7 @@ export class ParkedNotices {
       try {
         posted = await this.deps.post(instanceName, place, text);
       } catch (err) {
-        this.deps.logger.warn({ err, instanceName, place }, "Failed to post parked-dialog notice");
+        this.deps.logger.warn({ err, instanceName, place }, `${this.label} notice could not be posted`);
         return;
       }
       if (!posted) return;
@@ -188,7 +192,7 @@ export class ParkedNotices {
       await this.writes.close();
       this.writerRetired = true;
     })(), "parked-notices").catch(err => {
-      this.deps.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed");
+      this.deps.logger.warn({ err }, `${this.label} notice shutdown is unconfirmed`);
       throw err;
     });
   }
@@ -234,16 +238,16 @@ export class ParkedNotices {
       this.retiring.delete(row);
       await this.persist();
       this.deps.logger.warn({ err: lastErr, instanceName: row.instanceName, place: row.place, messageId: row.messageId },
-        `Parked-dialog notice could not be retired after ${PARKED_NOTICE_MAX_ATTEMPTS} attempts — giving up`);
+        `${this.label} notice could not be retired after ${PARKED_NOTICE_MAX_ATTEMPTS} attempts — giving up`);
       return;
     }
     await this.persist();
     this.deps.logger.warn({ err: lastErr, instanceName: row.instanceName, place: row.place, attempt: row.attempts },
-      "Parked-dialog notice could not be retired — will retry");
+      `${this.label} notice could not be retired — will retry`);
     if (this.disposed) return;
     const timer = setTimeout(() => {
       this.retryTimers.delete(row);
-      void this.retire(row).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retry failed"));
+      void this.retire(row).catch(err => this.deps.logger.warn({ err }, `${this.label} notice retry failed`));
     }, PARKED_NOTICE_RETRY_INTERVAL_MS);
     timer.unref?.();
     this.retryTimers.set(row, timer);
@@ -252,7 +256,7 @@ export class ParkedNotices {
   private serial(key: string, step: () => Promise<void>): Promise<void> {
     if (this.disposed) return Promise.resolve();
     const next = (this.chains.get(key) ?? Promise.resolve()).then(step, step);
-    const settled = next.catch(err => { this.deps.logger.warn({ err }, "Parked-dialog notice step failed"); });
+    const settled = next.catch(err => { this.deps.logger.warn({ err }, `${this.label} notice step failed`); });
     this.chains.set(key, settled);
     void settled.then(() => { if (this.chains.get(key) === settled) this.chains.delete(key); });
     return next;
@@ -265,7 +269,7 @@ export class ParkedNotices {
       await this.writes.write(JSON.stringify([...this.live.values(), ...this.retiring]));
       this.durableRevision = revision;
     } catch (err) {
-      this.deps.logger.debug({ err }, "Parked-dialog notice ledger write failed");
+      this.deps.logger.debug({ err }, `${this.label} notice ledger write failed`);
       throw err; // Memory stays dirty; the awaiting mutation fails and the next operation/shutdown retries.
     }
   }

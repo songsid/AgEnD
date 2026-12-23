@@ -103,25 +103,30 @@ export function applyStatus(d) {
  * read mark only moves forward. Unread is counted here from the two.
  */
 export const NOTICES_KEPT = 500;
-function noticesState(enabled, byId, seen) {
-  const all = [...byId.values()].sort((a, b) => b.id - a.id);
+function noticesState(enabled, byId, seen, gone = []) {
+  const all = [...byId.values()].filter((n) => !gone.includes(n.id)).sort((a, b) => b.id - a.id);
   const items = all.filter((notice, index) => index < NOTICES_KEPT || (notice.hubSharing?.undoUntil || 0) > Date.now());
-  return { enabled, items, seen, unread: items.filter((n) => n.id > seen).length };
+  return { enabled, items, seen, gone, unread: items.filter((n) => n.id > seen).length };
 }
 const validNotice = (n) => !!n && Number.isSafeInteger(n.id) && n.id > 0 && typeof n.text === "string";
 export function mergeNoticeList(cur, d) {
   const byId = new Map();
   for (const n of Array.isArray(d && d.items) ? d.items : []) if (validNotice(n)) byId.set(n.id, n);
-  const listNewest = Math.max(0, ...byId.keys());
+  // `last` (M-5355): the newest id given out when the list was read — one the page has up to there and the list does not is gone.
+  const listNewest = Math.max(0, d && Number.isSafeInteger(d.last) ? d.last : 0, ...byId.keys());
   for (const n of cur && Array.isArray(cur.items) ? cur.items : []) if (n.id > listNewest && !byId.has(n.id)) byId.set(n.id, n);
-  return noticesState(!!(d && d.enabled === true), byId, Math.max(cur ? cur.seen | 0 : 0, d ? d.seen | 0 : 0));
+  return noticesState(!!(d && d.enabled === true), byId, Math.max(cur ? cur.seen | 0 : 0, d ? d.seen | 0 : 0), (cur && cur.gone) || []);
 }
-export function addNotice(cur, n) {
-  if (!cur || !cur.enabled || !validNotice(n)) return cur;
+/** `event` (M-5355) is the whole SSE `notice`: it may take a kept notice back (`removed`: its id; an older list read cannot bring it back) or reword one (`changed`). */
+export function addNotice(cur, n, event = null) {
+  if (!cur || !cur.enabled) return cur;
+  if (event && Number.isSafeInteger(event.removed)) return noticesState(true, new Map(cur.items.map((x) => [x.id, x])), cur.seen | 0, [...(cur.gone || []), event.removed].slice(-50));
+  if (!validNotice(n)) return cur;
   const previous = cur.items.find(x => x.id === n.id);
-  if (previous && (!n.hubSharing || !previous.hubSharing || n.hubSharing.key !== previous.hubSharing.key
+  if (event && event.changed === true && !previous) return cur;
+  if (previous && !(event && event.changed === true) && (!n.hubSharing || !previous.hubSharing || n.hubSharing.key !== previous.hubSharing.key
     || n.hubSharing.version <= previous.hubSharing.version)) return cur;
-  return noticesState(true, new Map([...cur.items, n].map((x) => [x.id, x])), cur.seen | 0);
+  return noticesState(true, new Map([...cur.items, n].map((x) => [x.id, x])), cur.seen | 0, cur.gone);
 }
 /** The newest Notice the status frame names that the page does not have yet (a polling page hears no `notice`). 0: none. */
 export function noticesCatchUp(s) {
@@ -165,7 +170,7 @@ export function createNoticesSync({ store, fetchList, setTimer = (fn, ms) => set
 }
 export function applyNoticesSeen(cur, seen) {
   if (!cur || !Number.isSafeInteger(seen) || seen <= (cur.seen | 0)) return cur;
-  return noticesState(cur.enabled, new Map(cur.items.map((x) => [x.id, x])), seen);
+  return noticesState(cur.enabled, new Map(cur.items.map((x) => [x.id, x])), seen, cur.gone);
 }
 
 /** #2015: the status frame's host_memory_top, as the dashboard keeps it: well-formed entries only, at most 3. */

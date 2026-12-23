@@ -44,6 +44,8 @@ export interface WebNoticesView {
   /** The newest id the person has seen (0: none). */
   seen: number;
   unread: number;
+  /** The newest id ever given out: a page drops what it has up to here and the list does not name (M-5355: it was taken back). */
+  last: number;
 }
 
 function validHubUpdate(v: unknown): boolean {
@@ -123,6 +125,25 @@ export class WebNotices {
     return null;
   }
 
+  /** M-5355: say `text` in a kept notice instead (its id, time and read mark stay). Null: not kept any more. */
+  reword(id: number, text: string): WebNotice | null {
+    const old = this.items.find(n => n.id === id);
+    if (!old) return null;
+    const notice: WebNotice = Object.freeze({ ...old, text: text.slice(0, NOTICE_TEXT_MAX) });
+    this.items = this.items.map(n => n === old ? notice : n);
+    this.flush();
+    return notice;
+  }
+
+  /** M-5355: take a notice back. False: it was not kept any more. */
+  remove(id: number): boolean {
+    const kept = this.items.filter(n => n.id !== id);
+    if (kept.length === this.items.length) return false;
+    this.items = kept;
+    this.flush();
+    return true;
+  }
+
   /** Preserve every still-live Undo even if routine notices fill the ordinary 500-row window. */
   private trim(items: WebNotice[]): WebNotice[] {
     const newest = new Set(items.slice(-NOTICES_MAX));
@@ -179,7 +200,7 @@ export class WebNotices {
   }
 
   view(): WebNoticesView {
-    return { items: [...this.items].reverse(), seen: this.seen, unread: this.unread() };
+    return { items: [...this.items].reverse(), seen: this.seen, unread: this.unread(), last: this.next - 1 };
   }
 
   private flush(): boolean {
