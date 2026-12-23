@@ -168,11 +168,12 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
  * The bar above the composer while the agent works (`kind`: working, stuck, stopping) or waits on something it cannot
  * see (`awaiting`, with `note`). `elapsed`: the time it has been at it, as the caller words it (it ticks the caller's way).
  * `stop` (M-2904): { disabled, title, label, onClick } — Stop, beside what it stops; null: none.
+ * `noteToo` (M-5370): `note` beside the time as well (a Hub room's bar: which question the agent is at); off, only when awaiting.
  */
-export function WorkBarView({ kind, label, note, noteTitle, elapsed, elapsedTitle, stop = null, ids = {}, barRef = undefined }) {
+export function WorkBarView({ kind, label, note, noteTitle, elapsed, elapsedTitle, noteToo = false, stop = null, ids = {}, barRef = undefined }) {
   return html`<div class=${`work-bar ${kind}`} ref=${barRef} data-composer-focus><span class="pulse" data-composer-focus aria-hidden="true"></span><span class="lbl" data-composer-focus>${label}</span>
     ${kind === "awaiting" ? html`<span class="note" data-composer-focus title=${noteTitle}>${note}</span>`
-      : html`<span class="elapsed" data-composer-focus title=${elapsedTitle} aria-hidden="true">${elapsed}</span>`}
+      : html`<span class="elapsed" data-composer-focus title=${elapsedTitle} aria-hidden="true">${elapsed}</span>${noteToo && note ? html`<span class="note" data-composer-focus title=${noteTitle}>${note}</span>` : null}`}
     ${stop ? html`<button id=${ids.stopBtn || "stopBtn"} type="button" class="btn btn-sm btn-stop" title=${stop.title} aria-label=${stop.label}
       disabled=${stop.disabled} onClick=${stop.onClick}><${Icon} name="stop" size=${14} /><span class="stop-label">${stop.label}</span></button>` : null}</div>`;
 }

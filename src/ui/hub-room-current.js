@@ -5,10 +5,10 @@ import { unitText } from "/assets/clock-text.js";
 import { HANDOFF_GRACE_MS } from "./hub-room-working.js";
 
 register("hubRoomCurrent", {
-  en: { noAnswerOne: "{0} hasn't answered for {1}", noAnswerMany: "{0} agents haven't answered for {1}",
+  en: { sinceAsked: "Time since the question was asked", noAnswerOne: "{0} hasn't answered for {1}", noAnswerMany: "{0} agents haven't answered for {1}",
     paused: "{0} is paused", stopped: "{0} is stopped", offline: "{0} is offline", restingMany: "{0} agents aren't running",
     rateOver: "{0} was posting too often, so this mention was not delivered.", quoted: "“{0}”" },
-  "zh-TW": { noAnswerOne: "{0} 已經 {1} 沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1} 沒有回答",
+  "zh-TW": { sinceAsked: "提問後經過的時間", noAnswerOne: "{0} 已經 {1} 沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1} 沒有回答",
     paused: "{0} 已暫停", stopped: "{0} 已停止", offline: "{0} 離線中", restingMany: "{0} 個 Agent 沒有在執行",
     rateOver: "{0} 當時發言太頻繁，這個 @ 沒有送出。", quoted: "「{0}」" },
 });

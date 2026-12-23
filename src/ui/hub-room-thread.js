@@ -2265,7 +2265,7 @@ export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unanswer
   const late = unansweredOf(Date.now()), w = late ? withdraw(late.question) : null;
   const stop = w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null;
   if (late?.working) return html`<${WorkBarView} kind="working" label=${late.working} elapsed=${globalThis.AgendChatRender?.formatElapsed(Math.max(0, Date.now() - late.at)) ?? ""}
-    elapsedTitle="" stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+    elapsedTitle=${t("hubRoomCurrent.sinceAsked")} note=${late.quote || ""} noteTitle=${late.full || ""} noteToo=${true} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
   if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
   const line = lineOf(Date.now());
   if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;

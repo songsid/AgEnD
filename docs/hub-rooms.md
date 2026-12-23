@@ -50,8 +50,8 @@ can't answer a question it was sent, the question shows as not answered.
 When an agent was sent a question and hasn't answered after 30 minutes, the
 people who may withdraw the question see in the bar how long it has waited
 and how it begins, with **Withdraw**. If the agent is still working on it, the
-bar says so, with the time and **Withdraw**. If a message can't go out, the reason is shown
-where it was typed — e.g. "Only a room manager can @All agents in this
+bar says so, with the same question, the time since it was asked and
+**Withdraw**. If a message can't go out, the reason is shown where it was typed — e.g. "Only a room manager can @All agents in this
 room.", "You are no longer in this room.", "This room is archived; you
 can't send messages."
 
