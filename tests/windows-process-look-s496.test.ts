@@ -1,4 +1,7 @@
 /** S-496: AgEnD's look at a Windows process loads no PowerShell module, and gives the values older records and install.ps1 hold. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const said = vi.hoisted(() => ({ stdout: "", scripts: [] as string[] }));
 vi.mock("../src/child-process.js", () => ({
@@ -9,7 +12,7 @@ vi.mock("../src/child-process.js", () => ({
   }),
 }));
 import { paneSystemBootId, readPaneSystemBootId, readProcessCommandLine, windowsBootTicks } from "../src/runtime-pane-boot.js";
-import { observeRuntimeProcess } from "../src/runtime-update-lock.js";
+import { RUNTIME_INSTALL_LOCK, acquireRuntimeInstallLock, observeRuntimeProcess } from "../src/runtime-update-lock.js";
 
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => { said.stdout = ""; said.scripts = []; Object.defineProperty(process, "platform", { ...platform, value: "win32" }); });
@@ -31,13 +34,33 @@ describe("the boot time, from WMI's text to .NET's UTC ticks", () => {
 });
 
 describe("what AgEnD asks PowerShell", () => {
+  const LIVE = "639021234567891234 20220929061320.000000+480";
+  const UNREADABLE = ["", "639021234567891234", " 20220929061320.000000+480", "639021234567891234 638000000000000000", "x 20220929061320.000000+480",
+    `0${LIVE}`, `+${LIVE}`, "3155378976000000000 20220929061320.000000+480", "63902123456789123400 20220929061320.000000+480", "639021234567891234  20220929061320.000000+480",
+    `${LIVE} x`, `${LIVE} 639021234567891234`, `${LIVE}\r\nx`, `x\r\n${LIVE}`];
   it("the install lock's look: start time and boot value, exactly as given", async () => {
-    said.stdout = "639021234567891234 20220929061320.000000+480";
+    said.stdout = LIVE;
     expect(await observeRuntimeProcess(process.pid)).toEqual({ state: "alive", proof: { pid: process.pid, birth: "639021234567891234", boot: paneSystemBootId("638000000000000000") } });
   });
-  it.each(["", "639021234567891234", " 20220929061320.000000+480", "639021234567891234 638000000000000000", "x 20220929061320.000000+480"])("an answer it cannot read is unknown, never gone: %j", async stdout => {
+  it.each(UNREADABLE)("an answer it cannot read is unknown, never gone: %j", async stdout => {
     said.stdout = stdout;
     expect(await observeRuntimeProcess(process.pid)).toEqual({ state: "unknown" });
+  });
+  it("and a living owner's lock stays as it is, whatever the look answers", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agend-look-")), lock = join(root, RUNTIME_INSTALL_LOCK), file = join(lock, "owner.json"), boot = paneSystemBootId("638000000000000000");
+    try {
+      const record = JSON.stringify({ version: 1, type: "installer", nonce: "01234567-89ab-4cde-8f01-23456789abcd", pid: process.pid, birth: "639021234567891234", boot });
+      mkdirSync(lock, { mode: 0o700 }); writeFileSync(file, record, { mode: 0o600 });
+      const ownProof = { pid: process.pid, birth: "639021234567890000", boot };   // another run of ours: only the look decides about the owner
+      for (const stdout of UNREADABLE) {
+        said.stdout = stdout;
+        await expect(acquireRuntimeInstallLock(root, { ownProof }), JSON.stringify(stdout)).rejects.toMatchObject({ reason: "unknown" });
+        expect(readFileSync(file, "utf8")).toBe(record);
+      }
+      said.stdout = LIVE;
+      await expect(acquireRuntimeInstallLock(root, { ownProof })).rejects.toMatchObject({ reason: "held" });
+      expect(readFileSync(file, "utf8")).toBe(record);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
   it("the pane's boot value is the same as the lock's", async () => {
     said.stdout = "20220929061320.000000+480";

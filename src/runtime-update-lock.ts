@@ -23,6 +23,15 @@ export function parseRuntimeInstallLock(value: unknown): RuntimeInstallLockRecor
     || v.version !== 1 || !["installer", "supervisor"].includes(v.type) || typeof v.nonce !== "string" || !UUID.test(v.nonce)) throw new RuntimeInstallLockError("unsafe");
   return { version: 1, type: v.type, nonce: v.nonce, pid: v.pid, birth: v.birth, boot: v.boot };
 }
+/**
+ * "<start time in ticks> <boot time as WMI writes it>", nothing before, between or after. The start time must be written the one way .NET writes it and lie within its
+ * range: records are compared as text, and a second spelling of the same number would make a living owner look like another process.
+ */
+function lookAnswer(pid: number, text: string): RuntimeProcessProof {
+  const parts = /^([1-9]\d{16,18}) (\S+)$/.exec(text.trim());
+  if (!parts || BigInt(parts[1]!) > 3_155_378_975_999_999_999n) throw new Error("The process look gave no readable answer");
+  return { pid, birth: parts[1]!, boot: paneSystemBootId(windowsBootTicks(parts[2]!)) };
+}
 /** Fixed local query; no command line, profile, account, credential or response-provided program is read. */
 export async function observeRuntimeProcess(pid: number): Promise<RuntimeProcessObservation> {
   if (process.platform !== "win32" || !Number.isSafeInteger(pid) || pid < 1) return { state: "unknown" };
@@ -35,7 +44,7 @@ export async function observeRuntimeProcess(pid: number): Promise<RuntimeProcess
     const result = await promisify(execFile)(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       { timeout: 10_000, maxBuffer: 4096, windowsHide: true, env: nativeCliEnvironment() });
-    const [birth = "", boot = ""] = result.stdout.trim().split(" "), candidate = { pid, birth, boot: paneSystemBootId(windowsBootTicks(boot)) };
+    const candidate = lookAnswer(pid, result.stdout);
     return proof(candidate) ? { state: "alive", proof: candidate } : { state: "unknown" };
   } catch { return { state: "unknown" }; }
 }
