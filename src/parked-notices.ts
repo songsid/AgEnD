@@ -89,7 +89,8 @@ export class ParkedNotices {
     try {
       if (existsSync(deps.file)) {
         const parsed: unknown = JSON.parse(readFileSync(deps.file, "utf-8"));
-        rows = Array.isArray(parsed) ? parsed.filter(isRow) : [];
+        // `recovered` is what the process that wrote it saw; this one has seen no recovery, and must not say there was one.
+        rows = Array.isArray(parsed) ? parsed.filter(isRow).map(({ recovered: _seenBefore, ...row }) => row) : [];
       }
     } catch (err) {
       deps.logger.warn({ err }, `${this.label} notice ledger unreadable — dropping it`);

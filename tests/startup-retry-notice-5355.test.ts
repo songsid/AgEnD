@@ -34,14 +34,14 @@ async function close(fm: any): Promise<void> {
 
 function chat() {
   const messages = new Map<string, string>();
-  const fail = { delete: false };
+  const fail = { delete: false, edits: 0 };   // edits: how many more edits fail
   let next = 100;
   const adapter = {
     sendText: vi.fn(async (chatId: string, text: string, opts?: { threadId?: string }) => {
       const messageId = String(next++); messages.set(messageId, text);
       return { messageId, chatId, threadId: opts?.threadId };
     }),
-    editMessage: vi.fn(async (_c: string, id: string, text: string) => { messages.set(id, text); }),
+    editMessage: vi.fn(async (_c: string, id: string, text: string) => { if (fail.edits > 0) { fail.edits--; throw new Error("rate limited"); } messages.set(id, text); }),
     deleteMessage: vi.fn(async (_c: string, id: string) => { if (fail.delete) throw new Error("no permission"); messages.delete(id); }),
   };
   return { messages, fail, adapter, texts: () => [...messages.values()] };
@@ -139,6 +139,24 @@ describe("M-5355: the notice in General follows the retries", () => {
     await close(first.fm); fleets.length = 0;
     await fleet(c).fm.startupRetryStore.sweep();
     expect(c.texts()).toEqual([scheduled("a")]); expect(c.adapter.editMessage).not.toHaveBeenCalled();
+  });
+
+  it("recovered, but the notice could not be changed before a restart: the next run, failing again, doesn't say it was resolved", async () => {
+    const c = chat(), first = fleet(c);
+    await first.failAll("a");
+    await vi.waitFor(() => expect(c.texts()).toHaveLength(1), soon);
+    c.fail.delete = true; c.fail.edits = 1;
+    await first.retry("a", true);
+    await vi.waitFor(() => expect(ledger()).toMatchObject([{ attempts: 1, recovered: true }]), soon);
+    expect(c.texts()).toEqual([scheduled("a")]);
+    await close(first.fm); fleets.length = 0;
+    const next = fleet(c);
+    await next.failAll("a");
+    await vi.waitFor(() => expect(c.texts()).toEqual([scheduled("a"), scheduled("a")]), soon);
+    await next.fm.startupRetryStore.sweep();
+    expect(c.adapter.editMessage).toHaveBeenCalledTimes(1);           // the first run's, which failed: edits work now, and none is made
+    expect(c.texts()).toEqual([scheduled("a"), scheduled("a")]);
+    expect(JSON.stringify(ledger())).not.toContain("recovered");
   });
 
   it("a retry that fails again keeps its agent in the notice", async () => {
