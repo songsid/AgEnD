@@ -2641,6 +2641,16 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
         ws.once("close", (code, reason) => resolve({ code, text: reason.toString() }));
       });
       expect(closed).toEqual({ code: 1008, text: "Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there." });
+      // M-5329: a message over the limit ends the connection at once, still after the goodbye.
+      const ended = await new Promise<string>((resolve, reject) => {
+        const socket = tlsConnect({ host: "127.0.0.1", port: r.hub.webPort, servername: "hub.example.test", ca: r.hub.caPem }); let seen = "", sent = false;
+        const late = setTimeout(() => { socket.destroy(); reject(new Error("the connection stayed open")); }, 5000);
+        socket.on("secureConnect", () => socket.write(`GET ${RUNTIME_CONNECT_PATH} HTTP/1.1\r\nHost: hub.example.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+        socket.on("data", chunk => { seen += chunk.toString("latin1");
+          if (!sent && seen.includes("\r\n\r\n")) { sent = true; socket.write(Buffer.from([0x82, 0x80 | 126, 0x20, 0x00, 0, 0, 0, 0])); } });   // a masked binary frame of 8192 bytes, header only
+        socket.on("error", error => { clearTimeout(late); reject(error); }); socket.on("close", () => { clearTimeout(late); resolve(seen); });
+      });
+      expect(ended).toContain("101 Switching Protocols"); expect(ended).toContain("Personal agents are replaced by My AI apps");
     } finally { await r.runtime.close(); }
   });
 

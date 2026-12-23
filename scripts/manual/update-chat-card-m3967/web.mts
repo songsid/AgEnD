@@ -88,7 +88,7 @@ for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-lig
     const q = await page.evaluate(`[...document.querySelectorAll("dialog.dlg[open]")].map((x) => x.innerText)`) as string[];
     check(`${tag} 3: one dialog at a time (the card's stepped aside)`, q.length === 1, q);
     check(`${tag} 3: Update now asks once in the chat card's words, naming the version and who works`, (q[0] ?? "").includes(W(zh, `Update AgEnD to ${NEXT} now?`, `現在就把 AgEnD 更新到 ${NEXT}？`))
-      && (q[0] ?? "").includes(W(zh, "3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.", "有 3 個 Agent 正在工作（Example helper、Sample writer，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。")), q);
+      && (q[0] ?? "").includes(W(zh, "3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards.", "有 3 個 Agent 正在工作（Example helper、Sample writer，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘。更新後，有些可能需要你請它繼續。")), q);
     await shot(page, `${tag}-3-update-now`);
     // Cancel: the card's dialog is back, unchanged.
     await page.locator("dialog.dlg[open] button", { hasText: W(zh, "Cancel", "取消") }).last().click(); await page.waitForTimeout(600);

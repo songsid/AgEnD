@@ -50,7 +50,7 @@ describe("fixed build-time source provenance", () => {
     const f = repository();
     // As the real manifest: an escaped \u2014 and unsorted dependencies, both of which `npm pkg set` rewrites.
     const manifest = { name: "@songsid/agend", version: "1.22.0", description: "fleet \u2014 daemon", scripts: { build: "tsc" },
-      dependencies: { yaml: "^2.9.0", zod: "^4.6.6", ws: "8.22.0" }, devDependencies: { vitest: "^4", "@types/node": "^25" }, files: ["dist"] };
+      dependencies: { yaml: "^2.9.0", zod: "^4.6.6", ws: "8.23.4" }, devDependencies: { vitest: "^4", "@types/node": "^25" }, files: ["dist"] };
     writeFileSync(join(f.root, "package.json"), JSON.stringify(manifest, null, 2).replace("—", "\\u2014") + "\n");
     f.git("add", "package.json"); f.git("commit", "-qm", "manifest"); f.git("tag", "v2.3.5-alpha.9");
     expect(builder.buildProvenance(f.root)).toMatchObject({ ref: "v2.3.5-alpha.9", channel: "release", modified: false });

@@ -106,6 +106,12 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
    * question retries the resolve (at most every LOST_WINDOW_RETRY_MS); success registers the window again.
    */
   private lostWindows = new Map<string, { lastTryAt: number; token: number; inFlight: boolean }>();
+  /**
+   * M-5337: registered windows whose last resolve gave no pane, with the timer that asks again. Only a reconnect asked
+   * before: one lookup that timed out on a busy host left the window unknown, so "not idle", and every message to its
+   * agent waited until the next reconnect (12-23: 13 and 17 minutes).
+   */
+  private resolveRetries = new Map<string, { timer: ReturnType<typeof setTimeout> | null; since: number; failures: number }>();
   /** Monotonic time a lost window resolved again: until it has been silent this long, it is not idle. */
   private recoveredAt = new Map<string, number>();
   /**
@@ -179,6 +185,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     this.stopped = true;
     this.invalidateCaptures();
     this.reads.stop();
+    this.clearResolveRetries();
     this.clearSafetySweepSlots();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -233,6 +240,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     this.lostWindows.delete(windowId);
     this.recoveredAt.delete(windowId);
     this.invalidateCaptures();
+    this.clearResolveRetry(windowId);
     this.registeredWindows.add(windowId);
     this.registrationTokens.set(windowId, ++this.registrationSerial);
     await this.resolvePane(windowId);
@@ -246,6 +254,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     this.resolveFailures.delete(windowId);
     this.lostWindows.delete(windowId);
     this.recoveredAt.delete(windowId);
+    this.clearResolveRetry(windowId);
     for (const [pane, win] of this.paneToWindow) {
       if (win === windowId) {
         this.paneToWindow.delete(pane);
@@ -269,6 +278,9 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
    * Consecutive failures rather than one: `list-panes` also fails transiently when
    * tmux is busy, e.g. during a fleet-restart storm, and dropping a live window's
    * registration would silence its output events.
+   *
+   * M-5337: whatever the reason it gave no pane (a timeout, a transport or command failure, an empty answer), the
+   * lookup is asked again after LOST_WINDOW_RETRY_MS while the window is registered on this same attachment.
    */
   private async resolvePane(windowId: string): Promise<void> {
     const token = this.registrationTokens.get(windowId);
@@ -279,7 +291,9 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
       const paneId = (await this.read({ kind: "pane", session: this.sessionName, window: windowId, field: "id" })).trim();
       if (!current()) return;
       this.resolveFailures.delete(windowId);
-      if (paneId) {
+      if (!paneId) this.scheduleResolveRetry(windowId, "empty");
+      else {
+        this.resolveRecovered(windowId, paneId);
         this.paneToWindow.set(paneId, windowId);
         // Only once observations have been reset (a connect or reconnect): before that there is nothing a mapping
         // could have been missing, and a never-connected client keeps the old optimistic answer.
@@ -287,7 +301,12 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
         this.logger?.debug({ windowId, paneId }, "Registered window→pane mapping");
       }
     } catch (error) {
-      if (!current() || !(error instanceof TmuxReadError) || error.kind !== "command") return;
+      if (!current()) return;
+      // Not a "no such window" answer, so never a step towards dropping it: just ask again.
+      if (!(error instanceof TmuxReadError) || error.kind !== "command") {
+        this.scheduleResolveRetry(windowId, error instanceof TmuxReadError ? error.kind : "error");
+        return;
+      }
       const failures = (this.resolveFailures.get(windowId) ?? 0) + 1;
       this.resolveFailures.set(windowId, failures);
       if (failures >= RESOLVE_FAILURES_BEFORE_DROP && this.registeredWindows.has(windowId)) {
@@ -299,7 +318,45 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
         return;
       }
       this.logger?.debug({ windowId, failures }, "Failed to resolve pane ID for window");
+      this.scheduleResolveRetry(windowId, "command");
     }
+  }
+
+  /** Ask again for a window that gave no pane. One timer per window; a second failure in a row is logged once. */
+  private scheduleResolveRetry(windowId: string, reason: string): void {
+    const entry = this.resolveRetries.get(windowId) ?? { timer: null, since: this.mono(), failures: 0 };
+    this.resolveRetries.set(windowId, entry);
+    if (++entry.failures === 2) {
+      this.logger?.warn({ windowId, reason, unresolvedForMs: Math.round(this.mono() - entry.since) },
+        "Window's pane lookup keeps failing — its agent reads as busy, and messages to it wait, until a retry succeeds");
+    }
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      if (this.stopped || this.resolveRetries.get(windowId) !== entry || !this.registeredWindows.has(windowId)) return;
+      void this.resolvePane(windowId);
+    }, LOST_WINDOW_RETRY_MS);
+    entry.timer.unref?.();
+  }
+
+  private resolveRecovered(windowId: string, paneId: string): void {
+    const entry = this.resolveRetries.get(windowId);
+    if (!entry) return;
+    this.clearResolveRetry(windowId);
+    if (entry.failures > 1) {
+      this.logger?.info({ windowId, paneId, failures: entry.failures, unresolvedForMs: Math.round(this.mono() - entry.since) },
+        "Window's pane lookup works again");
+    }
+  }
+
+  private clearResolveRetry(windowId: string): void {
+    const timer = this.resolveRetries.get(windowId)?.timer;
+    if (timer) clearTimeout(timer);
+    this.resolveRetries.delete(windowId);
+  }
+
+  private clearResolveRetries(): void {
+    for (const windowId of [...this.resolveRetries.keys()]) this.clearResolveRetry(windowId);
   }
 
   /**
@@ -310,6 +367,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
    */
   private resetPaneObservations(): void {
     this.invalidateCaptures();
+    this.clearResolveRetries();   // the next connection asks for every registered window itself
     this.paneToWindow.clear();
     this.lastOutputAt.clear();
     this.lastOutputAtMono.clear();
@@ -606,6 +664,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
 
   private retire(owner: Attachment): void {
     if (this.attachment !== owner || owner.retired) return;
+    if (!this.stopped) this.logger?.info({ wasReady: owner.ready }, "tmux control connection dropped — reconnecting");
     owner.retired = true;
     owner.ready = false;
     clearTimeout(owner.timer);
@@ -690,6 +749,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
         owner.ready = true;
         clearTimeout(owner.timer);
         this.reads.wake();
+        this.logger?.info({ windows: this.registeredWindows.size }, "tmux control connection ready");
         for (const window of this.registeredWindows) void this.resolvePane(window);
       } else if (line === `%error ${owner.attachGuard}`) this.retire(owner);
       if (line.startsWith("%exit")) this.retire(owner);
