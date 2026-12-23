@@ -1,9 +1,11 @@
 // M-5321: before an update stops a fleet systemd runs, a program outside the service that uses the home is named.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OUTSIDE_GRACE_MS, outsidePrograms, readCgroup, type OutsideDeps } from "../src/update-outside.js";
+import { OUTSIDE_GRACE_MS, outsidePrograms, readCgroup, readSession, type OutsideDeps } from "../src/update-outside.js";
 import type { Exempt } from "../src/update-writers.js";
 import { writeServerRecord } from "../src/tmux-server.js";
 import { readCurrent } from "../src/update-journal.js";
@@ -16,19 +18,20 @@ vi.mock("../src/update-host.js", async orig => ({ ...await orig<typeof import(".
 const dirs: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-interface Proc { env?: string | null; cwd?: string; files?: string[]; name?: string; cgroup?: string | null; uid?: number; ppid?: number }
+interface Proc { env?: string | null; cwd?: string; files?: string[]; name?: string; cgroup?: string | null; uid?: number; ppid?: number; agent?: string; agentHome?: string }
 const UNIT = "com.agend.fleet.service", SERVICE = `/user.slice/user-1000.slice/user@1000.service/app.slice/${UNIT}`, SESSION = "/user.slice/user-1000.slice/session-3.scope";
 const FLEET = 100, UPDATER = 10, START = { processStart: "s" };
 const exempt: Exempt = { updater: { pid: UPDATER, start: START }, runner: null, helpers: [] };
 
 /** A home and processes: each has the home in its environment and runs in a login session, unless given. */
-function world(more: Record<number, Proc>, o: { platform?: NodeJS.Platform; onSleep?: (now: number, procs: Record<number, Proc>) => void } = {}) {
+function world(more: Record<number, Proc>, o: { platform?: NodeJS.Platform; boot?: string | null; onSleep?: (now: number, procs: Record<number, Proc>) => void } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "outside-"))); dirs.push(home);
   const procs: Record<number, Proc> = { [UPDATER]: {}, [FLEET]: { cgroup: `0::${SERVICE}\n` }, ...more };
   let now = 0;
   const p = (pid: number) => procs[pid];
   const d: OutsideDeps = {
     cgroupOf: pid => (p(pid)?.cgroup === undefined ? `0::${SESSION}\n` : p(pid)!.cgroup!), now: () => now, sleep: ms => { now += ms; o.onSleep?.(now, procs); },
+    sessionOf: pid => (p(pid)?.agent === undefined ? null : { home: p(pid)!.agentHome ?? home, agent: p(pid)!.agent! }), bootId: () => o.boot ?? null,
     writers: {
       listPids: () => Object.keys(procs).map(Number), uidOf: pid => (p(pid) ? p(pid)!.uid ?? 1000 : "gone"),
       agendHomeOf: pid => { const q = p(pid); return !q ? "gone" : q.env === undefined ? home : q.env === "" ? undefined : q.env; },
@@ -90,6 +93,62 @@ describe("M-5321: programs outside the service", () => {
 
     it("with no record, nothing is taken for AgEnD's own", () => {
       expect(world({ 200: { env: "" }, 202: { ppid: 200, name: "claude" } }).ask()).toContain("claude");
+    });
+  });
+
+  describe("M-5365: a record of AgEnD's tmux server from before a reboot", () => {
+    const [A, B] = ["a", "b"].map(c => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`);
+    const recorded = (bootId: string | undefined, boot: string | null) => {
+      const w = world({ 200: { name: "vim" }, 201: { ppid: 200, name: "less" } }, { boot });
+      writeServerRecord(w.home, { socket: "agend", binary: "/x/tmux", version: "3.8", sha256: "0".repeat(64), serverPid: 200, serverStart: 5000, ...(bootId ? { bootId } : {}) });
+      return w.ask();
+    };
+
+    it("is ignored: its number is another program's now, and that one and what it started are named", () => {
+      expect(recorded(A, B)).toMatch(/in use by 2 programs: vim .*process 200\); less .*process 201\)\./);
+    });
+
+    it("from this boot, or where either boot isn't known, it counts as before", () => {
+      for (const [was, is] of [[A, A], [undefined, B], [A, null], ["not a boot id", B]] as const) expect(recorded(was, is), `${was} ${is}`).toBeNull();
+    });
+  });
+
+  describe("M-5365: a program an agent left running", () => {
+    it("names the agent, and who can end it", () => {
+      expect(world({ 400: { name: "node", agent: "dev-1" } }).ask()).toBe("AgEnD's folder is in use by node started from agent dev-1's session (process 400). Ask that agent to end it, or end it yourself, then try again");
+      const file = world({ 400: { name: "sqlite3", env: "", files: ["HOME/scheduler.db"], agent: "dev-1" } });
+      expect(file.ask()).toContain(`by sqlite3 with ${file.home}/scheduler.db open, started from agent dev-1's session (process 400). Ask that agent`);
+    });
+
+    it("a shell it left there isn't a terminal to leave", () => {
+      const w = world({ 400: { name: "bash", env: "", cwd: "HOME", agent: "dev-1" } });
+      expect(w.ask()).toBe(`AgEnD's folder is in use by a terminal open in ${w.home}, started from agent dev-1's session (bash, process 400). Ask that agent to end it, or end it yourself, then try again`);
+    });
+
+    it("among several, each says where it came from, and the way out covers both kinds", () => {
+      const said = world({ 400: { name: "node", agent: "dev-1" }, 401: { name: "bash", env: "", cwd: "HOME" } }).ask();
+      expect(said).toContain("node started from agent dev-1's session (process 400); a terminal open in ");
+      expect(said).toMatch(/\. Close them \(in a terminal, going to another folder is enough; an agent can end what it started\), then try again$/);
+      expect(world({ 400: { name: "node", agent: "dev-1" }, 401: { name: "vim" } }).ask()).toMatch(/\. Close them \(an agent can end what it started\), then try again$/);
+    });
+
+    it("not proven, not said: another home's agent, an empty name", () => {
+      for (const p of [{ agent: "dev-1", agentHome: "/elsewhere" }, { agent: " " }]) expect(world({ 400: { name: "node", ...p } }).ask()).toMatch(/by node started with AGEND_HOME=\S+ \(process 400\)\. Close it, then try again$/);
+    });
+
+    it("a control character in the agent's name never reaches the terminal", () => {
+      expect(world({ 400: { name: "node", agent: "de\x1bv" } }).ask()).toContain("agent de?v's session");
+    });
+
+    it.runIf(process.platform === "linux")("a real process's environment names its session, only with both the home and the agent in it", async () => {
+      const read = async (env: Record<string, string>) => {
+        const child = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { env, stdio: ["ignore", "pipe", "ignore"] });
+        try { await once(child.stdout!, "data"); return readSession(child.pid!); } finally { child.kill("SIGKILL"); await once(child, "exit"); }
+      };
+      const both = { AGEND_HOME: "/h", AGEND_INSTANCE_NAME: "開發-1" };
+      const [named, noAgent, noHome] = await Promise.all([read(both), read({ AGEND_HOME: "/h" }), read({ AGEND_INSTANCE_NAME: "dev-1" })]);
+      expect([named, noAgent, noHome]).toEqual([{ home: "/h", agent: "開發-1" }, null, null]);
+      expect(readSession(2 ** 30)).toBeNull();
     });
   });
 
