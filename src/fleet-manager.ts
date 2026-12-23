@@ -15304,6 +15304,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     topicMode: boolean,
     onReady?: (name: string) => void,
     classic: ClassicChannel[] = [],
+    /** M-5273: whether the start or restart that queued these was ended; what still waits in the queue is then not started. */
+    ended: () => boolean = () => false,
   ): Promise<void> {
     // Persisted pauses are intentionally preserved across fleet restarts. Filter
     // them before grouping/staggering: startInstance() retains its own guard as
@@ -15337,7 +15339,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }, async () => {
       peakConcurrentStarts = Math.max(peakConcurrentStarts, ++active);
       try {
-        if (await start()) {
+        if (!ended() && await start()) {
           readyInstances++;
           onReady?.(name);
         }
@@ -18742,7 +18744,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // chat connection to spawn: its open-list is set above (reregisterClassicChannels) and inbound queues until it is up.
     const classicAtBoot = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
     if (others.length > 0 || classicAtBoot.length > 0) {
-      await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot);
+      await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot, ended);
       if (ended()) return;
     }
 
@@ -38859,12 +38861,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     for (const [, ipc] of this.instanceIpcClients) {
       await ipc.close();
+      if (ended()) return;                                             // a newer start may have added its links to this map
     }
-    if (ended()) return;
     this.instanceIpcClients.clear();
     this.requestContextFleetCalls?.clear();
 
-    await this.stopInstancesInBatches(instanceNames, name => this.stopInstance(name));
+    // Asked per agent, not once after the last batch: a name in a later batch may be the newer start's agent by then.
+    await this.stopInstancesInBatches(instanceNames, async name => { if (!ended()) await this.stopInstance(name); });
     if (ended()) return;
 
     // Kill remaining orphan windows to prevent stale state on restart
@@ -38909,7 +38912,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const restartClassic = topicMode ? this.classicChannels?.getAll() ?? [] : [];
     if (restartClassic.length > 0) this.reregisterClassicChannels();
     if (restartOthers.length > 0 || restartClassic.length > 0) {
-      try { await this.startInstancesWithConcurrency(restartOthers, topicMode, () => restartProgress.markReady(), restartClassic); }
+      try { await this.startInstancesWithConcurrency(restartOthers, topicMode, () => restartProgress.markReady(), restartClassic, ended); }
       catch (err) { if (!ended()) throw err; }                         // a stop turns the queued starts away
       if (ended()) return;
     }

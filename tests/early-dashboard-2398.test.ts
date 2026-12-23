@@ -650,6 +650,19 @@ describe("a stop that begins during startup (M-5238)", () => {
     releaseWorker(); await boot; next.resolve(); await other;
   });
 
+  it("a newer start: the agents still waiting in the old start's queue are not started by it (M-5273)", async () => {
+    const { fm, boot, releaseGeneral } = await heldBoot(false, false, true);
+    const go = deferred(), next = deferred(), queued: unknown[] = [];
+    vi.mocked(fm.lifecycle.start).mockImplementation(async (...args: unknown[]) => { queued.push(args[0]); await go.promise; });
+    releaseGeneral();
+    await vi.waitFor(() => expect(queued).toHaveLength(2));            // two at a time; 40 more are waiting
+    vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = fm.startAll(fm.configPath);
+    go.resolve(); await boot;
+    expect(queued).toHaveLength(2);
+    next.resolve(); await other;
+  });
+
   for (const how of ["a stop", "a newer start"] as const) it(`${how} at the end of a web-only fleet's start: its link from outside is not opened`, async () => {
     const { fm, boot, release } = await heldBoot();
     const w = watch(fm), next = deferred(), outside = vi.spyOn(fm, "openOutsideLink").mockImplementation(() => {});
