@@ -60,7 +60,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 0.177.4: December 13 watch. The extra status_line match is a source path. Mirrored in M-4551. Windows x64 installs pinned it (M-4551).
   // 0.178.0: isolated audit (M-4645, #5387): no detector change; the update picker still reads its release-notes line. Windows x64 installs pin it (M-4657).
   // 0.179.0: M-4783: audited in the 12-18 CLI watch (precheck flag a false alarm). Windows x64 installs pin it (M-4783).
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3", "0.177.4", "0.178.0", "0.179.0"]),
+  // 0.180.0: isolated audit (M-5428, #5853, tests/codex-0180-audit.test.ts); no detector change. Windows x64 installs pin it (M-5433).
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3", "0.177.4", "0.178.0", "0.179.0", "0.180.0"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).
@@ -119,7 +120,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.4.28-R10562.1: December 9 watch; isolated live audit against 1.4.25-R9361.1, structured questions held and answerable from the chat (M-4287, #5017).
   // 1.5.0-R11039.1: isolated audit (M-4648), no detector change: approvals and structured questions held, saved-ID resume recovered; browser approval and Peer messages static only.
   // 1.5.1-R11278.1: isolated audit (M-4822): the remote-host "Trust this host?" prompt is held for a person (synthetic fixtures; it needs a relay to render); the rig's full phase matches 1.4.28.
-  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1", "1.5.1-R11278.1"]),
+  // 1.5.4-R11531.1: isolated audit (M-5427, #5854, tests/muse-1.5.4-audit.test.ts): the first-run color picker is skipped, the remote-host
+  // trust question stays with a person, and busy rows without a timer are read.
+  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1", "1.5.1-R11278.1", "1.5.4-R11531.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
   // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
   // 2.6.1: M-4725: audited in the 12-17 CLI watch.

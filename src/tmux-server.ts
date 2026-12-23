@@ -53,6 +53,12 @@ const isRecord = (r: any): r is ServerRecord => !!r && typeof r === "object"
 /** A boot id as the kernel writes it; anything else in a record is ignored (M-4406). */
 const BOOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The record is from another boot than `boot` (both known): its server can't be alive, and its pid may be any program's by now. */
+export function fromAnotherBoot(record: ServerRecord | null, boot: string | null): boolean {
+  const known = (id: unknown): id is string => typeof id === "string" && BOOT_ID.test(id);
+  return known(record?.bootId) && known(boot) && record!.bootId !== boot;
+}
+
 export function recordPath(agendHome: string): string { return join(agendHome, "tmux", SERVER_RECORD); }
 
 export function readServerRecord(agendHome: string): ServerRecord | null {
@@ -196,9 +202,7 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   // (EPERM, ProcSubset=pid) hides, so it read as "maybe ours" and held the fleet. Two facts prove it is not the server
   // AgEnD recorded: a different readable boot id (that server cannot outlive the boot it ran in), or a known owner uid
   // other than ours (AgEnD's tmux runs as this user). Either only ever takes "ours" away: no kill path is added.
-  const boot = p.bootId ? p.bootId() : null;
-  const recordedBoot = typeof record?.bootId === "string" && BOOT_ID.test(record.bootId) ? record.bootId : null;
-  const otherBoot = !!(recordedBoot && typeof boot === "string" && BOOT_ID.test(boot) && recordedBoot !== boot);
+  const otherBoot = fromAnotherBoot(record, p.bootId?.() ?? null);
   const me = p.selfUid ? p.selfUid() : process.getuid?.() ?? null;
   const foreignUid = !!pr && typeof pr.uid === "number" && typeof me === "number" && pr.uid !== me;
   // Signal 0 refused (EPERM): AgEnD may not signal this process, so it is not one AgEnD can end. This rests on one
