@@ -1443,7 +1443,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     <div class="scroller" ref=${scroller}>
     <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     ${history === "failed" ? html`<${ErrorState} message=${t(empty ? "chatHistoryFail.all" : "chatHistoryFail.earlier")} onRetry=${() => void store.openHistory(name)} />`
-      : history === "loading" ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
+      : history === "loading" || (history === "first" && empty) ? html`<${Skeleton} variant="rows" lines=${3} say=${true} />` : null}
     <div class="thread-host" ref=${host}></div>
     ${history ? null : empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
