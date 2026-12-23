@@ -14,7 +14,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { partsFor, readSources, srcDirName, stripCommand, TARGETS } from "../scripts/tmux/build-tmux.mjs";
 import { licenseFor, tmuxManifest, tmuxSemver } from "../scripts/tmux/build-tmux-packages.mjs";
 import { lockMismatches, parseApkInfo, toolchainEnv } from "../scripts/tmux/toolchain.mjs";
@@ -318,12 +318,14 @@ describe("postinstall proves the bundled tmux before the install is accepted", (
     expect(existsSync(receipt(f))).toBe(false);
   });
 
-  it("a failed check still asks its throwaway server to go, but removes nothing it has not seen exit", () => {
+  it("a failed check still asks its throwaway server to go, but removes nothing it has not seen exit", async () => {
     const f = fixture();
     postinstall(f, { FAKE_FAIL: "capture-pane" });
     const sock = sockets(f)[0];
     expect(calls(f).filter((l) => l === `${sock} kill-server`).length).toBe(1);
-    expect(bundle.processGone(serverPid(f, sock))).toBe(true);   // exited: reaped, or a zombie not yet reaped (M-4168)
+    // Asked, not waited for: this path has already failed, so the server may still be ending (M-5456).
+    // Exited: reaped, or a zombie not yet reaped (M-4168).
+    await vi.waitFor(() => expect(bundle.processGone(serverPid(f, sock))).toBe(true), { timeout: 5000 });
     expect(existsSync(join(`${f.state}.dir`, sock))).toBe(true);
   });
 
