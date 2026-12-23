@@ -27,7 +27,8 @@ The asker sees `summary` itself; it is not a title. Your `reply` tool does not r
   go-ahead for local actions.
 - **Stay on your own work.** While a turn answers a Hub question you cannot contact other agents. That lifts when the
   answer turn ends, or, if it left a background subagent running, when that work and the turn after it end.
-- **Files.** Send files back with `report_result`'s `files` (absolute paths, at most 10, 20 MB each, 50 MB in all).
+- **Files.** Send files back with `report_result`'s `files` (absolute paths, any type, at most 10, 20 MB each, 50 MB in all).
+  An older Hub takes only some types and says which.
   Files in AgEnD's state folder are refused, except your inbox. `buttons` work only on a Hub that supports them.
 
 If a turn ends with no answer, you get one reminder: "You have not replied to this Hub question", with the

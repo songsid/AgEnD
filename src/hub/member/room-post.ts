@@ -5,6 +5,7 @@ import type Database from "better-sqlite3";
 import {HUB_DIRECT_POST_CAPABILITY} from "../direct-posts-model.js";
 import {HubFileRefusal,type HubMemberFiles,type HubFilePut} from "./attachments.js";
 import {HUB_ROOM_POST_FILES_CAPABILITY} from "../room-post-files-model.js";
+import {HUB_ANY_FILE_CAPABILITY} from "../any-file-model.js";
 import type {HubAttachmentRef,HubRoomPost} from "../types.js";
 import { HUB_ROOM_POST_CAPABILITY, attachmentRefSchema, roomPostSchema, roomPostResultSchema, roomListResultSchema,
   roomMembersSchema, roomMembersResultSchema, peopleSearchSchema, peopleSearchResultSchema } from "../protocol.js";
@@ -243,8 +244,8 @@ export class HubRoomPostAdapter implements AgentRoomPort {
             if (!row && proof && !proof.fresh()) return expired();
             const paths=savedFiles(saved);
             if(paths?.length){
-              if(!savedRefs(saved)){const prepared=await this.options.files!.prepare(caller.agent,paths);if(!authorized())return {ok:false,code:"stale"};saved[saved.direct?"attachments":"roomAttachments"]=prepared.map(f=>f.ref);this.write(id,saved);}
-              const refs=savedRefs(saved)!,prepared=await this.options.files!.prepare(caller.agent,paths);
+              if(!savedRefs(saved)){const prepared=await this.options.files!.prepare(caller.agent,paths,link!.features.has(HUB_ANY_FILE_CAPABILITY));if(!authorized())return {ok:false,code:"stale"};saved[saved.direct?"attachments":"roomAttachments"]=prepared.map(f=>f.ref);this.write(id,saved);}
+              const refs=savedRefs(saved)!,prepared=await this.options.files!.prepare(caller.agent,paths,link!.features.has(HUB_ANY_FILE_CAPABILITY));
               if(prepared.length!==refs.length||prepared.some((f,i)=>f.ref.sha256!==refs[i]!.sha256||f.ref.name!==refs[i]!.name||f.ref.size!==refs[i]!.size))return {ok:false,code:"conflict"};
               try{for(const [i,file] of prepared.entries()){if(!authorized())return {ok:false,code:"stale"};await this.options.files!.send({ref:refs[i]!,bytes:file.bytes},c=>{if(!authorized())throw Error("Hub post source changed before file chunk");return link.putFile!(c);});}}
               // The post itself follows its files, so on this operation's first try nothing can have been posted.

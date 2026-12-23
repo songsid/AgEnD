@@ -788,7 +788,7 @@ export const ReportResultArgs = z.object({
     .describe("Optional details: file paths, commit hashes, URLs, etc."),
   // Only for target_instance "agend-hub" (a Hub representative answer); any other target refuses them.
   files: z.array(NonEmptyString).min(1).max(10).optional()
-    .describe("agend-hub only: absolute paths to send with the answer (at most 10; 20 MB each, 50 MB in all; images, PDF, text, Office, html); state-dir files refused except your inbox/"),
+    .describe("agend-hub only: absolute paths to send with the answer (at most 10; 20 MB each, 50 MB in all; any type); state-dir files refused except your inbox/"),
   buttons: ReplyButtonsArg.describe("agend-hub only: buttons, as for reply"),
   poll: ReplyPollArg.describe("agend-hub only: a poll, as for reply"),
 });

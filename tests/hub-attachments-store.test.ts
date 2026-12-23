@@ -67,15 +67,19 @@ describe("Hub attachment store", () => {
     expect((r.db.prepare("SELECT id FROM hub_attachments").all() as { id: string }[]).map(x => x.id)).toEqual([fresh.id]);
   });
 
-  it("limits can only be lowered; types by name, images by magic bytes, SVG never", () => {
+  it("limits can only be lowered; types by name, images by magic bytes; any other type only where both sides take it, as a plain download (#5845)", () => {
     expect(attachmentLimits({ fileBytes: 999 * 1024 * 1024, files: 50, messageBytes: 1 })).toEqual({ fileBytes: 20 * 1024 * 1024, files: 10, messageBytes: 1 });
     expect(attachmentLimits({ fileBytes: 1024 })).toMatchObject({ fileBytes: 1024 });
     const small = new HubAttachmentStore({ contentKey: randomBytes(32), limits: { fileBytes: 4 } }), db = new Database(":memory:"); HUB_ATTACHMENTS_MIGRATION.up(db);
     expect(() => small.createUpload(db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: Buffer.from("12345") })).toThrow();
-    expect(classifyAttachment("a.svg", Buffer.from("<svg/>"))).toEqual({ refused: "type-not-allowed" });
-    expect(classifyAttachment("a.PNG", Buffer.from("<html>"))).toEqual({ refused: "image-mismatch" });
-    expect(classifyAttachment("a.gif", Buffer.from("GIF89a...."))).toEqual({ mime: "image/gif", image: true });
-    expect(classifyAttachment("a.html", Buffer.from("<html>"))).toEqual({ mime: "text/html", image: false });
+    for (const name of ["a.svg", "a.zip", "a.exe", "a.sh", "a.yaml", "Makefile", "a.PNG.bin", "a.html.exe"]) {
+      expect(classifyAttachment(name, Buffer.from("<svg/>"), false), name).toEqual({ refused: "type-not-allowed" });
+      expect(classifyAttachment(name, Buffer.from("<svg/>"), true), name).toEqual({ mime: "application/octet-stream", image: false });
+    }
+    expect(classifyAttachment("a.zip", Buffer.alloc(0), true)).toEqual({ refused: "empty" });
+    expect(classifyAttachment("a.PNG", Buffer.from("<html>"), true)).toEqual({ refused: "image-mismatch" });
+    expect(classifyAttachment("a.gif", Buffer.from("GIF89a...."), true)).toEqual({ mime: "image/gif", image: true });
+    expect(classifyAttachment("a.html", Buffer.from("<html>"), true)).toEqual({ mime: "text/html", image: false });
     expect(() => rig().store.createUpload(new Database(":memory:"), { roomId: "r", uploader: "u", name: "x.exe", bytes: Buffer.from("MZ") })).toThrow(HubAttachmentRefused);
   });
 });
@@ -105,6 +109,15 @@ describe("Prism R1 on #3247: pending budgets, discarded transfers, expiry at bin
     expect(r.tx(() => r.store.stage(r.db, fleet, { id, offset: HUB_ATTACHMENT_CHUNK, total: data.length, sha256: wrong, data: data.subarray(HUB_ATTACHMENT_CHUNK) }))).toEqual({ complete: false, discarded: true });
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachment_staging").get()).toEqual({ n: 0 });
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachments").get()).toEqual({ n: 0 });
+  });
+
+  it("#5845: a download-only file under a name that reverses its text is not bound, even when a Fleet sends one", () => {
+    const r = rig(), fleet = randomUUID(), room = randomUUID(), data = Buffer.from("MZ"), id = randomUUID(), digest = sha(data);
+    r.tx(() => r.store.stage(r.db, fleet, { id, offset: 0, total: data.length, sha256: digest, data }));
+    const ref = { id, name: "invoicegpj.exe", size: data.length, mime: "application/octet-stream", sha256: digest };
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, name: "invoice\u202Egpj.exe" }], randomUUID(), room, fleet))).toThrow("invalid");
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, mime: "text/plain" }], randomUUID(), room, fleet))).toThrow("invalid");
+    r.tx(() => r.store.bindAnswer(r.db, [ref], randomUUID(), room, fleet));
   });
 
   it("a staged answer file binds only before its expiry (exact boundary); an identical bound retry still answers", () => {
