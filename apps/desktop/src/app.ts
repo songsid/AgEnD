@@ -239,8 +239,6 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   /** The app's settings can switch the agents' browsers off altogether (`agentBrowser.enabled: false`). */
   const browsersEnabled = options.config.agentBrowser?.enabled !== false;
   const confirmBrowserOn = options.confirmBrowserOn ?? askToTurnOn;
-  /** The agents the person has already said yes for, in this run of the shell. */
-  const confirmedAgents = new Set<string>();
   /** The agents of this fleet, read only while the controller says the proven fleet is running. */
   const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
   const browsersNow = (): BrowsersView => {
@@ -283,14 +281,20 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     if (!window.isDestroyed()) window.webContents.send("shell:setup", setupNow());
   };
   fleetChosen = () => choice === "windows";
-  const actions = fleetActions({ controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers });
+  const actions = fleetActions({
+    controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers,
+    // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
+    mayTurnOn: () => !window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()), agents: () => agentsNow(),
+    confirmBrowserOn: agent => confirmBrowserOn(window, strings, agent),
+  });
   /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */
   let looking = false;
   const lookIfChosen = async (): Promise<void> => {
     if (choice === "windows" && !looking) {
       looking = true;
-      const first = await controller.begin();
-      wantDashboard(first.state === "running");
+      await controller.begin();
+      // After the wait, by what is true now: the choice may have changed while the first look was under way.
+      wantDashboard(fleetChosen() && controller.snapshot.state === "running");
       tellPage();
     } else if (choice !== "windows" && looking) {
       // WSL was chosen instead: this version only shows what it would do. The Windows fleet itself is not touched:
@@ -431,14 +435,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     }
     // Switched off in the settings: refused here, whatever the page shows or sends.
     if (!browsersEnabled) throw new Error("refused");
-    // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
-    if (!mayTurnOn(controller.snapshot, fleetChosen()) || !agentsNow().includes(agent)) return browsersNow();
-    if (!confirmedAgents.has(agent)) {
-      if (!await confirmBrowserOn(window, strings, agent)) return browsersNow();
-      confirmedAgents.add(agent);
-    }
-    // Looked at again: the dialog may have been open for a while.
-    if (!window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()) && agentsNow().includes(agent)) browsers.turnOn(agent);
+    await actions.turnOn(agent);
     return browsersNow();
   });
   ipcMain.handle("shell:browser-copy", (event, agent: unknown) => {

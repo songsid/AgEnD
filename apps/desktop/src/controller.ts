@@ -124,6 +124,12 @@ export class DaemonController {
   #running = false;
   /** Set by `end()`: this fleet is not this shell's business any more, until `begin()`. */
   #ended = false;
+  /**
+   * Counts the times this fleet was let go of (`end()`). An action notes it before anything else, and gives up after
+   * every wait in which it changed: what a person asked for one choice is never done for the next one, even when
+   * that is the same fleet chosen again, or another fleet that was verified meanwhile.
+   */
+  #leaves = 0;
   #refreshing: Promise<Snapshot> | null = null;
   #generation = 0;
 
@@ -168,6 +174,7 @@ export class DaemonController {
   end(): void {
     this.#running = false;
     this.#ended = true;
+    this.#leaves += 1;
     if (this.#timer !== null) this.#clearTimer(this.#timer);
     this.#timer = null;
     this.#generation += 1;
@@ -369,7 +376,10 @@ export class DaemonController {
 
   /** Start the fleet. Refused, with nothing done, unless a look right now proves that nothing is there. */
   async start(): Promise<Snapshot> {
+    // Noted first, before any wait: the look below can take long, and the fleet may be left and chosen again in it.
+    const leaves = this.#leaves;
     const before = await this.refresh();
+    if (leaves !== this.#leaves) return this.#snapshot;
     if (!this.#startAllowed()) return before;
     const held = this.#lastProbe?.fleet;
     this.#setIntent("starting");
@@ -399,7 +409,11 @@ export class DaemonController {
    * own process. The runtime proves it once more, for the same process, immediately before it sends the command.
    */
   async stop(): Promise<Snapshot> {
+    // Noted first, before any wait. A Stop that was asked for one choice must not read the fleet of the next one
+    // from the look below and stop that, without anyone having been asked about it.
+    const leaves = this.#leaves;
     const before = await this.refresh();
+    if (leaves !== this.#leaves) return this.#snapshot;
     const generation = this.#stopGeneration();
     if (generation === null) return before;
     this.#setIntent("stopping");

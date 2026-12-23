@@ -637,3 +637,39 @@ test("chosen again right after it was left, with a look from before still under 
   runtime.probe = async () => UP;
   assert.equal((await controller.refresh()).state, "running");
 });
+
+test("a Start or a Stop that waits in its own first look when the fleet is left does nothing afterwards, whatever is there by then", async () => {
+  const OTHER: DaemonProbe = { answering: true, startupComplete: true, fleet: verified(true, "b2".repeat(16)), listenerIsFleet: true };
+  // Stop: the fleet is up; the look Stop takes first hangs.
+  const stopped = setup();
+  stopped.runtime.now = UP;
+  await stopped.controller.begin();
+  let answer: (probe: DaemonProbe) => void = () => { /* set below */ };
+  stopped.runtime.probe = () => new Promise(resolve => { answer = resolve; });
+  const stopping = stopped.controller.stop();
+  await settle();
+  stopped.controller.end();
+  stopped.runtime.probe = async () => OTHER;         // chosen again: another fleet, verified
+  await stopped.controller.begin();
+  assert.deepEqual([stopped.controller.snapshot.state, buttons(stopped.controller.snapshot)], ["running", [false, true]]);
+  answer(UP);                                        // the old look comes back
+  await stopping;
+  await settle();
+  assert.deepEqual(stopped.runtime.stops, [], "the other fleet was not stopped");
+  assert.equal(stopped.controller.snapshot.state, "running");
+
+  // Start: nothing is there; the look Start takes first hangs.
+  const started = setup();
+  await started.controller.begin();
+  started.runtime.probe = () => new Promise(resolve => { answer = resolve; });
+  const starting = started.controller.start();
+  await settle();
+  started.controller.end();
+  started.runtime.probe = async () => DOWN;
+  await started.controller.begin();
+  assert.equal(started.controller.snapshot.canStart, true, "a Start would be allowed again: but nobody pressed it");
+  answer(DOWN);
+  await starting;
+  await settle();
+  assert.deepEqual([started.runtime.starts, started.controller.snapshot.state], [0, "stopped"]);
+});
