@@ -61,6 +61,8 @@ const env = {
   PATH: pathFolders.join(process.platform === "win32" ? ";" : ":"),
   SystemRoot: sys, SystemDrive: process.env.SystemDrive ?? "C:", windir: sys, ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
   USERPROFILE: process.env.USERPROFILE ?? "", USERNAME: process.env.USERNAME ?? "",
+  // Where Windows keeps installed programs: the app looks there for Chrome, for the agents' browsers.
+  ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
   APPDATA: dirs.appData, LOCALAPPDATA: dirs.localAppData, TEMP: dirs.temp, TMP: dirs.temp,
   AGEND_HOME: dirs.home, CLAUDE_CONFIG_DIR: dirs.claude, DISABLE_AUTOUPDATER: "1",
 };

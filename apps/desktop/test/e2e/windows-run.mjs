@@ -36,7 +36,7 @@ const filesUnder = dir => { try { return readdirSync(dir, { withFileTypes: true 
 function runApp(phase) {
   return new Promise(resolveRun => {
     const log = [];
-    const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: withClaude ? "1" : "0" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
+    const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: withClaude ? "1" : "0", E2E_AGENT_BROWSER: process.env.E2E_AGENT_BROWSER ?? "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
     child.stdout.on("data", chunk => log.push(chunk));
     child.stderr.on("data", chunk => log.push(chunk));
     const limit = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 600_000);
@@ -109,7 +109,11 @@ try {
     // web.token file is the token, and its database may rightly hold what belongs to it.
     for (const file of [...filesUnder(out), ...filesUnder(join(folder, "data", "appdata")), ...filesUnder(join(folder, "data", "localappdata")), ...filesUnder(join(folder, "data", "temp"))]) {
       let bytes;
-      try { bytes = readFileSync(file); } catch { continue; }
+      try { bytes = readFileSync(file); } catch {
+        // What cannot be read cannot be shown to be clean. A kept file like that is not kept.
+        if (file.startsWith(out)) { try { rmSync(file, { force: true }); } catch { /* reported below */ } hits.push({ file: file.replace(out, "<kept>"), labels: ["could not be read, so it was deleted"] }); }
+        continue;
+      }
       const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
       if (labels.length === 0) continue;
       hits.push({ file: file.replace(scratch, "<scratch>").replace(out, "<kept>"), labels });
@@ -121,7 +125,9 @@ try {
     check("a kept file that held a secret was deleted before the upload", stillKept.length === 0, stillKept.slice(0, 5));
     if (hits.length > 0) exit = 1;
   } catch (err) {
-    check("the search for secrets in what is kept could be done", false, String(err?.message ?? err).slice(0, 200));
+    // The search itself failed: nothing is known to be clean, so nothing is kept but the result written below.
+    for (const file of filesUnder(out)) { try { rmSync(file, { force: true }); } catch { /* it stays, and the job says that it failed */ } }
+    check("the search for secrets in what is kept could be done", false, "the search failed, so everything that was kept has been deleted");
     exit = 1;
   }
   if (!checks.every(entry => entry.ok)) exit = 1;
@@ -131,7 +137,17 @@ try {
   const left = lock();
   if (left !== null && alive(left.pid)) { try { process.kill(left.pid); } catch { /* gone */ } }
   const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
-  writeFileSync(join(out, "result.json"), JSON.stringify({ ok: exit === 0, total: checks.length, failed, checks }, null, 2));
+  // The result repeats the checks from memory, so it is searched like any kept file before it is written: a secret
+  // found in it is cut out, and the run has failed.
+  let resultText = JSON.stringify({ ok: exit === 0, total: checks.length, failed, checks }, null, 2);
+  const leaked = Object.entries(secrets).filter(([, secret]) => resultText.includes(secret)).map(([label]) => label);
+  if (leaked.length > 0) {
+    for (const [, secret] of Object.entries(secrets)) resultText = resultText.replaceAll(secret, "[removed]");
+    resultText = resultText.replace('"ok": true', '"ok": false');
+    exit = 1;
+    console.log(`FAIL the result itself held ${leaked.join(", ")}; it was cut out`);
+  }
+  writeFileSync(join(out, "result.json"), resultText);
   console.log(exit === 0 ? `${checks.length} of ${checks.length} checks passed` : `${checks.length - failed.length} of ${checks.length} checks passed; FAILED: ${failed.join(" | ")}`);
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* a file still in use */ }
 }

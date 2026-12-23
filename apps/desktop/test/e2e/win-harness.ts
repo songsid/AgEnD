@@ -67,19 +67,20 @@ async function main(): Promise<void> {
     probe: () => { counts.looks += 1; return inner.probe(); },
     start: () => { counts.starts += 1; return inner.start(); },
     stop: generation => { counts.stops += 1; return inner.stop(generation); },
+    // The scratch fleet has no agents. One made-up name stands in, so that the panel has a row to turn on.
+    agents: () => (process.env.E2E_AGENT_BROWSER === "1" ? ["scratch-one"] : inner.agents()),
     issueSigninCode: async () => {
       const code = await inner.issueSigninCode();
       codes.push(code.reveal());
       writeFileSync(join(PRIVATE, `codes-${PHASE}.json`), JSON.stringify(codes), { mode: 0o600 });
       return code;
     },
-    agents: () => inner.agents(),
   });
   const shell: RunningShell = await startShell(app, {
     config, logDir: join(app.getPath("userData"), "logs"), dataDir: app.getPath("userData"), locale: "en-US", wrapRuntime,
     openExternal: () => { /* nothing leaves the app in this test */ },
     confirmStop: async () => { counts.confirms += 1; return true; },
-    confirmBrowserOn: async () => false,
+    confirmBrowserOn: async () => process.env.E2E_AGENT_BROWSER === "1",
   });
   const origin = shell.runtime.origin;
   // Before anything is pressed: a scratch fleet in the runner's own folder, never a default one.
@@ -216,6 +217,37 @@ async function main(): Promise<void> {
     check("the dashboard opens again without a new sign-in code: the session was kept", shell.status().dashboard === "open" && codes.length === 0, { dashboard: shell.status().dashboard, detail: shell.status().dashboardDetail, codes: codes.length });
     await sleep(1500);
     await capture("w3-reopened");
+    // ── An agent's browser, with the Chrome that is installed on this PC. Recorded with a picture; it does not
+    // decide the run yet: nothing of it was ever tried on Windows. ──
+    if (process.env.E2E_AGENT_BROWSER === "1") {
+      const notes: Record<string, unknown> = {};
+      const row = (): Promise<{ state: string; button: string; path: string; detail: string } | null> => inShell(`(() => { const row = document.querySelector('.browser-row[data-agent="scratch-one"]'); if (!row) return null;
+        return { state: row.dataset.state, button: row.querySelector(".browser-turn").textContent, path: row.querySelector(".browser-path") ? row.querySelector(".browser-path").textContent : "",
+          detail: row.querySelector(".browser-detail") ? row.querySelector(".browser-detail").textContent : "" }; })()`);
+      try {
+        await press("browsers-toggle");
+        notes["listed"] = await waitFor("the agent in the panel", row, seen => seen !== null, 20_000);
+        await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
+        const on = await waitFor("the browser to be on, or to say why not", row, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
+        notes["afterOn"] = on;
+        if (on?.state === "on") {
+          const config = JSON.parse(readFileSync(on.path, "utf-8")) as { browser: { cdpEndpoint: string } };
+          notes["door"] = config.browser.cdpEndpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1");
+          await capture("w6-agent-browser-on");
+          await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
+          notes["afterOff"] = await waitFor("the browser to be off", row, seen => seen !== null && seen.state === "off", 60_000);
+          notes["configGoneAfterOff"] = !existsSync(on.path);
+        } else {
+          await capture("w6-agent-browser-failed");
+        }
+      } catch (err) {
+        notes["problem"] = String((err as Error).message).slice(0, 300);
+      }
+      writeFileSync(join(OUT, "agent-browser.json"), JSON.stringify(notes, null, 2));
+      console.log(`info: an agent's browser on this PC: ${JSON.stringify(notes).slice(0, 600)}`);
+      try { if (await inShell<boolean>(`!document.getElementById("browsers").hidden`)) await press("browsers-toggle"); } catch { /* the panel stays */ }
+      await sleep(1500);
+    }
     await press("stop");
     await waitFor("the fleet to stop", () => shell.status().state, state => state === "stopped" || state === "failed", 180_000);
     const stopped = await bar();
