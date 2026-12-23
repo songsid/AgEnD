@@ -347,7 +347,7 @@ templates:
 | `lightweight` | boolean | `false` | 跳過 transcript monitor、context guardian 等非必要子系統 |
 | `pre_task_command` | string | — | 每次使用者訊息之前貼入的原始命令 |
 | `startup_timeout_ms` | number | `25000` | CLI 啟動預算（毫秒） |
-| `cpu_priority` | `"low"` \| `"normal"` | `"low"` | Agent 和它啟動的程式使用處理器的優先順序。`low` 會排在 AgEnD 之後（nice +10），處理器全滿時 AgEnD 仍能順暢回應。處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。可以在 `defaults` 為整個 Fleet 設定，也可以只設定單一 instance。Agent 下次啟動時生效。配對的 Windows 電腦上的 Agent 不受影響。 |
+| `cpu_priority` | `"low"` \| `"normal"` | `"low"` | Agent 和它啟動的程式使用處理器的優先順序。`low` 會排在 AgEnD 之後（nice +10），處理器全滿時 AgEnD 仍能順暢回應。處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。可以在 `defaults` 為整個 Fleet 設定，也可以只設定單一 instance。Agent 啟動時生效。執行 `agend reload` 會重新啟動設定有變更的 Agent。如果 AgEnD 不是以服務執行，而是由 Agent 重新啟動或更新，AgEnD 本身也會變成較低的優先順序。從你自己的終端機重新啟動 AgEnD 就能恢復。配對的 Windows 電腦上的 Agent 不受影響。 |
 | `log_level` | string | `"info"` | `trace`、`debug`、`info`、`warn`、`error` |
 | `restart_policy` | object | 見下方 | 崩潰恢復設定 |
 | `context_guardian` | object | 見下方 | Context 監控設定 |
