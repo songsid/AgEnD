@@ -67,7 +67,7 @@ export const summary = values => ({ median: median(values), min: Math.min(...val
  * - commitMiB: private bytes, in RAM or paged out. Both come from one query, so they fit each other.
  * The command lines stay in this process: only the kind of a process (its --type) is kept.
  */
-function processes() {
+function processes(timeout = 60_000) {
   const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $m=@{}; foreach($p in ([wmisearcher]'SELECT IDProcess,WorkingSetPrivate,PrivateBytes FROM Win32_PerfRawData_PerfProc_Process').Get()){$m[[string]$p.IDProcess]=@([double]$p.WorkingSetPrivate,[double]$p.PrivateBytes)}
 $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,CommandLine,CreationDate FROM Win32_Process').Get()){ $v=$m[[string]$p.ProcessId]
@@ -75,7 +75,7 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write((ConvertTo-Json -Compress @($rows)))`;
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const ran = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-    { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    { encoding: "utf8", timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   if (ran.status !== 0) throw new Error(`the process list failed: ${ran.error?.code ?? ran.status}`);
   // Not the parser's own message: it quotes the text, and the text holds command lines.
   try { return JSON.parse(ran.stdout); } catch { throw new Error("the process list could not be read"); }
@@ -104,25 +104,37 @@ export async function shellReady(run, ms = 60_000) {
   return { startMs, page: said[2] };
 }
 /**
+ * The shell's own process, from a fresh process list: noted at the first call, and at every later one it must still be
+ * the same. `run.ended` alone is not enough: Node reports an exit only when this script is idle again, and not while
+ * another program is waited for.
+ */
+export function confirmRoot(run, deps = { processes }) {
+  const root = deps.processes().find(row => row.pid === run.child.pid);
+  if (!root) throw new Error(`${run.name}: its own process is gone`);
+  if (run.started !== null && root.started !== run.started) throw new Error(`${run.name}: another process has its process id`);
+  run.started = root.started;
+}
+/**
  * Ends a shell and proves it: its own process has exited, and none with its profile is left. Only processes that are
  * surely its own are ended: the child while it runs and is the one that was started, and any that name its profile.
- * Fails after about 20 s, so that a shell that stays can neither slow the next one down nor hang the job.
+ * Fails when `ms` have passed, so that a shell that stays can neither slow the next one down nor hang the job.
  */
-export async function stopShell(run, deps = { processes, kill }) {
+export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
+  const until = Date.now() + ms, rest = most => Math.max(1000, Math.min(most, until - Date.now()));
   let left = [];
-  for (let tries = 0; tries < 10; tries++) {
-    const rows = deps.processes(), root = rows.find(row => row.pid === run.child.pid);
-    if (run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid);
+  while (Date.now() < until) {
+    const rows = deps.processes(rest(20_000)), root = rows.find(row => row.pid === run.child.pid);
+    if (run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid, rest(10_000));
     left = rows.filter(row => namesProfile(row.command, run.profile));
-    if (run.ended !== null) for (const row of left) deps.kill(row.pid);
+    if (run.ended !== null) for (const row of left) deps.kill(row.pid, rest(10_000));
     if (run.ended !== null && left.length === 0) return;
     await sleep(1000);
   }
   run.child.unref();
   throw new Error(`${run.name} did not end: ${run.ended === null ? "its own process still runs" : `${left.length} of its processes are left`}`);
 }
-function kill(pid) {
-  spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 15_000 });
+function kill(pid, timeout) {
+  spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout });
 }
 
 async function once(shell, folder, idleSeconds) {
@@ -130,8 +142,7 @@ async function once(shell, folder, idleSeconds) {
   let result, failure = null;
   try {
     const { startMs, page } = await shellReady(run);
-    run.started = processes().find(row => row.pid === run.child.pid)?.started ?? null;
-    if (run.started === null) throw new Error(`${run.name}: its own process was not found`);
+    confirmRoot(run);
     await sleep(idleSeconds * 1000);
     let sample = [], problem = null;
     for (let tries = 0; tries < 3; tries++) {        // a process that starts between the two queries has no memory reading yet

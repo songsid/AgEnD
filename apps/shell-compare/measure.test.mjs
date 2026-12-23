@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, namesProfile, processTree, sampleProblem, shellProcesses, stopShell, summary } from "./measure.mjs";
+import { confirmRoot, median, namesProfile, processTree, sampleProblem, shellProcesses, stopShell, summary } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
 test("the tree holds the shell and everything below it, and nothing else", () => {
@@ -43,10 +43,19 @@ test("stopping: the child must have exited, not only have been told to", { timeo
   const killed = [], run = fakeRun({});
   await stopShell(run, { processes: () => (run.ended === null ? [mem(10, 1, "shell.exe", "5")] : []), kill: pid => { killed.push(pid); run.ended = 0; } });
   assert.deepEqual(killed, [10]);
-  await assert.rejects(stopShell(fakeRun({}), { processes: () => [mem(10, 1, "shell.exe", "5")], kill() {} }), /its own process still runs/);
+  await assert.rejects(stopShell(fakeRun({}), { processes: () => [mem(10, 1, "shell.exe", "5")], kill() {} }, 2500), /its own process still runs/);
 });
 test("stopping: a process that only has the old id is left alone, an orphan with the profile is ended", { timeout: 30_000 }, async () => {
   const killed = []; let orphan = true;
   await stopShell(fakeRun({ ended: 0 }), { processes: () => [mem(10, 1, "other.exe", "9"), ...(orphan ? [mem(12, 11, `w.exe --user-data-dir=${PROFILE}`)] : [])], kill: pid => { killed.push(pid); orphan = false; } });
   assert.deepEqual(killed, [12]);
+});
+
+test("a shell that ends while a picture is taken is noticed although Node has not reported its exit yet", () => {
+  const run = fakeRun({ started: null });
+  confirmRoot(run, { processes: () => [mem(10, 1, "shell.exe", "5")] });
+  assert.equal(run.started, "5");
+  assert.equal(run.ended, null);      // the exit is still waiting to be reported
+  assert.throws(() => confirmRoot(run, { processes: () => [] }), /own process is gone/);
+  assert.throws(() => confirmRoot(run, { processes: () => [mem(10, 1, "other.exe", "9")] }), /another process/);
 });

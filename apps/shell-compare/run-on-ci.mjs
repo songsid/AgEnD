@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { shellReady, startShell, stopShell } from "./measure.mjs";
+import { confirmRoot, shellReady, startShell, stopShell } from "./measure.mjs";
 
 if (process.platform !== "win32" || !process.env.CI) { console.error("This script runs only on the CI machine."); process.exit(2); }
 const out = resolve(process.env.OUT ?? "shell-compare-out"), here = resolve("apps/shell-compare"), cli = resolve("dist/cli.js"), port = 19481;
@@ -70,9 +70,9 @@ try {
     try {
       await shellReady(run);
       await sleep(3000);
-      if (run.ended !== null) throw new Error(`${shell.name} ended before its picture (${run.ended})`);
+      confirmRoot(run);                              // the shell is there before its picture...
       picture(join(out, `${shell.name}.png`));
-      if (run.ended !== null) throw new Error(`${shell.name} ended while its picture was taken (${run.ended})`);
+      confirmRoot(run);                              // ...and the same one is there after it
     } catch (error) { failure = error; }
     try { await stopShell(run); } catch (error) { failure ??= error; }
     if (failure) { rmSync(join(out, `${shell.name}.png`), { force: true }); throw failure; }
