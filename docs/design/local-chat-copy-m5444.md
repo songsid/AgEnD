@@ -1,6 +1,6 @@
 # Open a chat at once from a copy kept on the device (M-5444)
 
-Status: design only. No product code until the privacy part is reviewed and the owner has decided.
+Status: design only. The privacy part has been reviewed once and changed after it. No product code until the owner has decided.
 
 ## The request
 
@@ -8,8 +8,8 @@ When you reopen the web chat, most of all on a phone, its last messages should b
 
 ## Short answer
 
-- Keep the last 50 messages of the 10 chats you opened last, text only, on devices where you turn it on.
-- The copy is encrypted with a key that only the server can give, and only to the same sign-in. When that sign-in ends, the copy can no longer be read, even if it is still on the device.
+- Keep the last 50 messages of the 10 agent chats you opened last, text only.
+- The whole copy, with the agents' names and the times, is encrypted with a key that only the server can give, and only to the same sign-in. When that sign-in ends, it can no longer be read, even if it is still on the device.
 - Never for guests, and never over a temporary public link.
 - It helps most when the server is busy: 1.2 s to the first message instead of 4.3 s when the server is 3 s slow. With a quick server, opening the app is no faster than today, only going to other chats is.
 - The first thing to decide is the fixed public link (see "Decisions"). For many people it is the only way their phone reaches the dashboard, so ruling out every public link would rule out the phone.
@@ -57,10 +57,10 @@ What it leaves out:
 
 | | |
 |---|---|
-| Chats | the 10 opened last on this device |
+| Chats | the 10 agent chats opened last on this device. Not Classic rooms: they hold other people's Discord and Telegram messages |
 | Messages | the newest 50 of each, 7 days old at most, or less if the chat archive is kept for less |
 | Per message | text, who wrote it, when, its place in the chat, and what it answers |
-| Not kept | files and pictures (a line says one was there), buttons, polls, requests for a secret, contact requests, file previews, delivery ticks |
+| Not kept | files and pictures (a line says one was there), buttons, polls, requests for a secret, contact requests, file previews, delivery ticks, and AgEnD's own messages, such as sign-in codes and approval cards |
 | Size | in a sample of real chats, 50 messages with all their fields take 52 KiB at the median and 161 KiB at most, so about 0.5 MB for 10 chats. Cap: 256 KiB a chat, 2 MB in all, the oldest chat goes first |
 | Where | IndexedDB, in a database of its own, so that all of it can be deleted in one step |
 
@@ -78,13 +78,14 @@ A secret given through **Send a secret** never enters the chat, so it is never i
 | Guest, or a read-only session | never |
 | `/view` without a sign-in | never |
 
-The server decides this, not the page: it gives the key only to a sign-in that may have a copy.
+The server decides this, not the page: it gives the key only to a complete admin sign-in, on this computer or over the fixed link.
 
 ### The key
 
-- The server derives the key from the sign-in and a secret that only the server has. The page receives it with the page itself and keeps it in memory only.
-- The copy is encrypted with it (AES-GCM, built into browsers). The device never stores the key.
-- So the order is always: the server accepts the sign-in, then the copy can be read. A signed-out or revoked device gets the sign-in page, and its copy stays unreadable.
+- The server derives the key from the sign-in and a secret that only the server has. The page receives it with the page itself, keeps it in memory only, and imports it in a form that can't be read out again.
+- Everything in the copy is encrypted with it (AES-GCM, built into browsers): the messages, and also the list of chats with its names and times. The records are named by a keyed hash, so the names of the agents don't show either. What still shows to someone who reads the browser's files: that there is a copy, how many chats it has and how big they are.
+- So the order is always: the server accepts the sign-in, then the copy can be read. A signed-out or revoked device gets no key.
+- The secret is a new one of its own, in a file only the owner can read. It is not `web.token`: people and tools handle that one, and a leaked token would still open old copies. `agend web-token rotate` renews this secret too, and so does turning the feature off for everyone. Old copies then become unreadable, and nothing has to be converted.
 - Browsers offer this encryption only on https or on the AgEnD computer itself. On a plain `http://` address there is no copy.
 
 ### How long it lasts
@@ -98,15 +99,25 @@ So with the default times, a phone on the fixed link that was put away for more 
 
 ### When the copy is deleted
 
-| What happens | What the page does |
+Two rules, instead of a list of ways out that could miss one:
+
+- **A page that gets no key deletes the whole copy.** That covers the sign-in page, a guest's page, a guest invitation, and `/view` without a sign-in.
+- **A page deletes what it can't decrypt.** That covers a new sign-in, another person, a renewed secret, a restored AgEnD home, and a damaged copy.
+
+| What happens | Result |
 |---|---|
-| Sign out on this device | deletes the whole database before leaving |
-| The session ends or is revoked, page open | deletes it as soon as the server refuses a request |
-| The session ends or is revoked, page closed | nothing can run then. The copy is already unreadable, and the sign-in page deletes it on the next visit |
-| A different person signs in | the sign-in page has already deleted it, and the key would not fit |
-| You turn the option off, or an admin turns it off for everyone | deletes it. For everyone: at each device's next visit |
-| An agent is removed | deletes that chat's copy at the next visit |
-| The copy's format changes in an update | deletes it and starts again |
+| Sign out on this device | deleted before the page leaves, and other open tabs are told |
+| The session ends or is revoked, page open | deleted as soon as the server refuses a request |
+| The session ends or is revoked, page closed | nothing can run then. The copy can't be read any more, and the next visit deletes it |
+| `agend web-token rotate`, or the server's secret is lost or replaced | can't be read any more. Deleted at the next visit |
+| The sign-in is no longer an admin's | no key, so deleted |
+| You turn it off, or an admin turns it off for everyone | deleted. For everyone: at each device's next visit |
+| An agent is left out ("Don't keep this chat on devices") | that chat is deleted at the next visit. The page does this, not the server |
+| An agent is removed, or a new one takes its name | that chat is deleted at the next visit: a chat's record belongs to one agent, not to a name |
+| The dashboard's address changes | the browser can't reach the old copy from the new address. It stays on the device, unreadable, until the browser clears it |
+| The copy's format changes in an update | deleted, and it starts again |
+
+**Two tabs.** A tab that was open before a new sign-in still has the old key. Each sign-in therefore puts a random mark into the copy, and every write and every delete checks it first, so an old tab can neither write into the new sign-in's copy nor delete it.
 
 ### What this does not protect against
 
@@ -115,6 +126,8 @@ So with the default times, a phone on the fixed link that was put away for more 
 - **A full copy of the phone's storage together with a sign-in that still works.** That sign-in opens the dashboard itself.
 
 The new risk is small but real: messages now exist on the device between visits. Without the encryption, anyone who can read the browser's files could read them after sign-out.
+
+**How long a removed message can stay.** A message removed on the server stays in the copy until the device's next visit, for 7 days at most and never longer than the sign-in. While the server can't be reached, "couldn't update" may still show it.
 
 ## Keeping it right
 
@@ -135,21 +148,27 @@ The new risk is small but real: messages now exist on the device between visits.
 
 ## Settings
 
-- **On this device:** Settings → Preferences → **Keep recent chats on this device**, off until you turn it on, with one sentence about what is kept and a **Delete now** button.
+- **For you:** Settings → Preferences → **Keep recent chats on this device**, with one sentence about what is kept and a **Delete now** button.
+- **Where the choice is kept:** on the server, with the account and the device that signed in, not on the device itself. Otherwise the next person on the same browser would inherit it. Some ways to sign in name no account (a code from `agend web`, an authenticator code). For those, the choice counts for that sign-in only.
 - **For everyone:** `web.chat_copy` (default: allowed). `false` stops the server from giving keys, so every device loses its copy at its next visit.
 
 ## Decisions for the owner
 
-1. **The fixed public link.** Allow the copy there for signed-in admins? Recommended: yes. Without it, a phone that uses the fixed link gains nothing.
-2. **Off until turned on, per device.** Recommended: yes, because a shared computer should never start keeping chats by itself. The phone could be asked once.
+1. **The fixed public link.** Allow the copy there for signed-in admins? Recommended: yes. Without it, a phone that uses the fixed link gains nothing. The security review found no reason to refuse.
+2. **On or off to begin with.**
+   - *On, and you can turn it off* (recommended): it works without anyone having to find a setting. On a shared computer, the copy can't be read after you sign out.
+   - *Off until you turn it on:* nothing is ever kept without someone choosing it, but most people will never see the gain.
 3. **How far to go.** A alone makes busy moments and changing chats fast. Only A and B together make every opening faster. Recommended: build A first, use it for a while, then decide on B with real numbers from a phone.
-4. **All chats, or can an agent be left out?** Recommended for the first version: a switch per agent, "Don't keep this chat on devices", for confidential work.
+4. **Leaving an agent out.** Recommended for the first version: a switch per agent, "Don't keep this chat on devices", for confidential work.
 
 ## Tests a build would need
 
 - Each row of "Who can have a copy" and "When the copy is deleted", with the server refusing the key, not only the page hiding the option.
+- The database never holds the key, an agent's name or a time that can be read. Every write uses a new random value, and each record is tied to its chat and format version.
+- Two tabs with different sign-ins, and a tab that was open through a sign-out.
+- The new secret's file: agents can't read it, and it is handled like the other sign-in files when AgEnD's home is copied, restored or rolled back.
 - A copy written by one sign-in can't be read by the next one.
 - The server's answer replaces the copy, including removed and changed messages.
-- No file, button, poll, secret request or contact request is ever in the stored data.
+- No file, button, poll, secret request, contact request or message of AgEnD's own is ever in the stored data.
 - Storage that refuses, is full or is damaged leaves the page as it is today.
 - A real iPhone: Safari and the installed app keep separate storage, and Safari may delete a site's data after about a week without a visit.
