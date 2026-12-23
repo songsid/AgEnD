@@ -9,13 +9,15 @@
  * - **The choice**: the copy is on until the person turns it off. That is kept here, by account and device, never on the device: the next person on the
  *   same browser would inherit it. A sign-in that names no account or no known device has it for that sign-in only.
  *
- * `web-chat-copy.json` {version: 1, secret, tokenEpoch, off: [{who, at, until?}]}, mode 0600; `who` is a hash and names nobody. No secret, a damaged one
- * or a file that can't be written is always safe: another key, so older copies are unreadable and the page starts a new one.
+ * `web-chat-copy.json` {version: 1, secret, tokenEpoch, off: [{who, at, until?}]}, mode 0600; `who` is a hash and names nobody. No secret or a damaged one
+ * is always safe: another key, so older copies are unreadable and the page starts a new one. What a restart would read is what counts: nothing here changes
+ * until it is written, and while it can't be written there is no key at all.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { deviceLine, ownDevice, type ReturningDevice } from "./web-returning-device.js";
 
 export const CHAT_COPY_FILE = "web-chat-copy.json";
 /** People and devices that turned it off; past this the choices of single sign-ins go first (they end by themselves), then the ones longest ago. */
@@ -34,12 +36,10 @@ export interface ChatCopyWho { readonly who: string; readonly until?: number }
 interface Off { who: string; at: number; until?: number }
 
 export function chatCopyWho(session: { idHash: string; absoluteExpiry: number; owner?: { adapterId: string; userId: string } },
-  device: { idHash: string; tier?: string; owner: { adapterId: string; userId: string } } | null | undefined): ChatCopyWho {
-  const o = session.owner;
-  // The device must be this very account's: one remembered for somebody else on the same browser says nothing about this person.
-  if (o && device && device.tier !== "guest" && device.owner.adapterId === o.adapterId && device.owner.userId === o.userId) {
-    return { who: sha256(`agend-chat-copy-person-v1\0${o.adapterId}\0${o.userId}\0${device.idHash}`) };
-  }
+  devices: ReadonlyArray<Pick<ReturningDevice, "idHash" | "line" | "tier" | "owner"> | null>): ChatCopyWho {
+  const o = session.owner, device = o ? ownDevice(devices, o) : null;
+  // By the browser's line, not the device: the next sign-in here replaces the device, and the choice stays.
+  if (o && device) return { who: sha256(`agend-chat-copy-person-v1\0${o.adapterId}\0${o.userId}\0${deviceLine(device)}`) };
   return { who: sha256(`agend-chat-copy-signin-v1\0${session.idHash}`), until: session.absoluteExpiry };
 }
 
@@ -50,29 +50,43 @@ export class ChatCopyKeys {
   private secret: string | null = null;
   private epoch: string | null = null;
   private off: Off[] = [];
+  /** A renewal that is not on disk: a restart would read the old secret again. */
+  private pending = false;
+  private warned = false;
+  private readonly write: typeof atomicWriteFileSync;
 
-  constructor(opts: { dataDir?: string; now?: () => number; onWarn?: (message: string) => void } = {}) {
+  constructor(opts: { dataDir?: string; now?: () => number; onWarn?: (message: string) => void; write?: typeof atomicWriteFileSync } = {}) {
+    this.write = opts.write ?? atomicWriteFileSync;
     this.path = opts.dataDir ? join(opts.dataDir, CHAT_COPY_FILE) : null;
     this.now = opts.now ?? Date.now; this.warn = opts.onWarn ?? (() => {});
     this.load();
   }
 
-  /** The key of the sign-in whose cookie value is `sessionId`, already admitted under `tokenEpoch`. */
-  keyFor(sessionId: string, tokenEpoch: string): ChatCopyKey {
-    if (!this.secret || this.epoch !== tokenEpoch) { this.secret = randomBytes(32).toString("hex"); this.epoch = tokenEpoch; this.save(); }
+  /** The key of the sign-in whose cookie value is `sessionId`, already admitted under `tokenEpoch`; null while a new secret can't be saved (no copy then). */
+  keyFor(sessionId: string, tokenEpoch: string): ChatCopyKey | null {
+    if ((!this.secret || this.epoch !== tokenEpoch) && !this.save({ secret: randomBytes(32).toString("hex"), epoch: tokenEpoch, off: this.live() })) return null;
     const mac = (label: string) => createHmac("sha256", Buffer.from(this.secret!, "hex")).update(`${label}\0${sessionId}`).digest();
     return { key: mac("agend-chat-copy-key-v1").toString("base64"), mark: mac("agend-chat-copy-mark-v1").subarray(0, 8).toString("hex") };
   }
 
-  /** Every copy made so far becomes unreadable (the copy turned off for everyone, or every browser signed out). */
-  renew(): void { if (this.secret) { this.secret = null; this.epoch = null; this.save(); } }
+  /**
+   * Every copy made so far becomes unreadable (the copy turned off for everyone, or every browser signed out): at once here, and for a restart. Where the file
+   * can't be replaced (a full disk), the secret in it is overwritten in place, which needs no room. Neither: `renewPending`, tried again at every chance.
+   */
+  renew(): boolean {
+    if (!this.secret && !this.pending) return true;
+    this.secret = null; this.epoch = null;
+    if (!this.save({ secret: null, epoch: null, off: this.live() })) this.pending = !this.strike();
+    return !this.pending;
+  }
+  get renewPending(): boolean { return this.pending; }
 
   isOff(w: ChatCopyWho): boolean { return this.live().some((o) => o.who === w.who); }
-  /** Whether a restart will still know it. */
+  /** Whether it was saved; if not, nothing has changed. */
   setOff(w: ChatCopyWho, off: boolean): boolean {
     const rest = this.live().filter((o) => o.who !== w.who);
-    this.off = off ? bounded([...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }]) : rest;
-    return this.save();
+    const list = off ? bounded([...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }]) : rest;
+    return this.save({ secret: this.secret, epoch: this.epoch, off: list });
   }
   private live(): Off[] { const now = this.now(); return this.off.filter((o) => o.until === undefined || o.until > now); }
 
@@ -85,12 +99,30 @@ export class ChatCopyKeys {
     if (typeof f.secret === "string" && HEX64.test(f.secret) && typeof f.tokenEpoch === "string" && HEX64.test(f.tokenEpoch)) { this.secret = f.secret; this.epoch = f.tokenEpoch; }
     this.off = chatCopyOffList(f.off);
   }
-  private save(): boolean {
+  /** Writes `next`, and only then makes it what counts here. */
+  private save(next: { secret: string | null; epoch: string | null; off: Off[] }): boolean {
+    if (this.path) {
+      try {
+        this.write(this.path, JSON.stringify({ version: 1, ...(next.secret ? { secret: next.secret, tokenEpoch: next.epoch } : {}), off: next.off }), { mode: 0o600 });
+      } catch (err) {
+        if (!this.warned) this.warn(`The chat copy's key file could not be saved (${(err as Error).message}); browsers keep no new chat copy until it can be`);
+        this.warned = true; return false;
+      }
+    }
+    this.secret = next.secret; this.epoch = next.epoch; this.off = next.off; this.pending = false; this.warned = false;
+    return true;
+  }
+  /** Makes the secret in the file unusable where it stands, the rest untouched. Whether no usable one is left there. */
+  private strike(): boolean {
     if (!this.path) return true;
+    let fd: number | null = null;
     try {
-      atomicWriteFileSync(this.path, JSON.stringify({ version: 1, ...(this.secret ? { secret: this.secret, tokenEpoch: this.epoch } : {}), off: this.live() }), { mode: 0o600 });
+      fd = openSync(this.path, "r+");
+      const at = /"secret":"(?=[0-9a-f]{64}")/.exec(readFileSync(fd, "latin1"));
+      if (at) { writeSync(fd, Buffer.alloc(64, "x"), 0, 64, at.index + at[0].length); fsyncSync(fd); }
       return true;
-    } catch (err) { this.warn(`The chat copy's key file could not be saved (${(err as Error).message}); copies kept in browsers start again after a restart`); return false; }
+    } catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT"; }
+    finally { if (fd !== null) try { closeSync(fd); } catch { /* closed */ } }
   }
 }
 

@@ -17857,7 +17857,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** #1570 (auth-api): this browser becomes a returning device of the code's owner. The cookie value, or null. */
-  rememberReturningDevice(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string }): string | null {
+  rememberReturningDevice(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string; previous?: readonly ReturningDevice[] }): string | null {
     const token = this.webToken;
     if (!token) return null;
     this.initializeWebSessions();
@@ -40302,7 +40302,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private guestRoomsPass = false;
 
   /** M-5444: `web.chat_copy: false` makes every copy a browser has kept unreadable, at once and for good: on again, they start anew. */
-  private enforceChatCopySwitch(): void { if (this.fleetConfig?.web?.chat_copy === false) this.chatCopy?.renew(); }
+  private enforceChatCopySwitch(): void { if (this.fleetConfig?.web?.chat_copy === false || this.chatCopy?.renewPending) this.chatCopy?.renew(); }
 
   /**
    * #1920 §3.5: guest sign-in turned off ends every guest session — checked when the configuration is read or saved
