@@ -607,8 +607,11 @@ test("a change in what was proven is news, also while the shown state stays the 
   controller.subscribe(snapshot => heard.push([snapshot.state, snapshot.proven]));
   runtime.now = UP;
   await controller.refresh();
-  runtime.now = UNKNOWN_ANSWERING;           // one look that proves nothing: still shown as running
-  await controller.refresh();
+  // One look in which the fleet's process is there and something answers, but who listens cannot be told: still
+  // shown as running, Stop still offered, nothing else changes. Only the proof is gone, and that alone must be heard.
+  runtime.now = NO_WAY;
+  const unproven = await controller.refresh();
+  assert.deepEqual([unproven.state, unproven.detail, buttons(unproven), unproven.proven], ["running", "", [false, true], false]);
   runtime.now = UP;
   await controller.refresh();
   assert.deepEqual(heard, [["running", true], ["running", false], ["running", true]]);

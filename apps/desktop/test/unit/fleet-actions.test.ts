@@ -71,6 +71,20 @@ test("leaving the Windows choice lets go of its fleet: every browser off, and St
   await actions.stop();
   await actions.start();
   assert.deepEqual([asked.count, runtime.sent, runtime.gates.length], [0, [], 0], "nobody was asked, nothing was sent, and the runtime was not even reached");
+
+  // The actions ask the choice themselves, and do not rely on the controller having been let go of already: in the
+  // instant in which the choice has changed and nothing else has happened yet, Stop asks nobody and Start starts nothing.
+  const instant = shell();
+  instant.runtime.now = UP;
+  await instant.choose("windows");
+  instant.choice.where = "wsl";
+  await instant.actions.stop();
+  assert.deepEqual([instant.asked.count, instant.runtime.sent, instant.runtime.gates.length], [0, [], 0]);
+  instant.runtime.now = DOWN;
+  await instant.controller.refresh();
+  assert.equal(instant.controller.snapshot.canStart, true);
+  await instant.actions.start();
+  assert.deepEqual([instant.runtime.sent, instant.runtime.gates.length], [[], 0]);
 });
 
 test("the question before a Stop is still open when the choice changes: a yes afterwards stops nothing", async () => {
@@ -84,6 +98,18 @@ test("the question before a Stop is still open when the choice changes: a yes af
   asked.answer(true);
   await stopping;
   assert.deepEqual([runtime.sent, runtime.gates.length], [[], 0]);
+
+  // The same in the instant in which only the choice has changed: the yes is not acted on.
+  const instant = shell();
+  instant.runtime.now = UP;
+  await instant.choose("windows");
+  const second = instant.actions.stop();
+  await settle();
+  instant.choice.where = "wsl";
+  instant.asked.answer(true);
+  await second;
+  await settle();
+  assert.deepEqual([instant.runtime.sent, instant.runtime.gates.length, instant.controller.snapshot.state], [[], 0, "running"], "the controller was not even asked to stop");
 });
 
 test("a confirmed Stop is paused in its last look when the choice changes: the stop command does not go out afterwards", async () => {
