@@ -659,7 +659,7 @@ anywhere else pans; zoom and pan are never animated.
 and bars go, and the zoom buttons, the overview (not on a phone), a small office switcher and Exit float over it. It
 uses the browser's fullscreen; where a page cannot have it (an iPhone) or the browser refuses, the office covers the
 window instead. Opening a chat leaves it, and it is never remembered.
-Pack authors: `foreground`, a furniture item's `depth`, `activeOn` and `hides`, `straight` walks and `idleVisits` are in `docs/office.md` in the AgEnD repository on GitHub.
+Pack authors: `foreground` (also covers items in the air), a furniture item's `depth`, `activeOn` and `hides`, `straight` walks and `idleVisits` are in `docs/office.md` in the AgEnD repository on GitHub.
 
 **Live traffic** (**Live** switch, on by default; **Key** in the toolbar explains it, as a strip above the canvas): a line for each message between instances.
 Colour by kind — task (delegate_task) purple, send/query/update teal, report pink, broadcast orange; between teams
