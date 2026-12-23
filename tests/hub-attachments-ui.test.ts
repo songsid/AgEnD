@@ -181,7 +181,7 @@ describe("Hub chat attachments (D2)", () => {
     const pg = await openRoom();
     await choose(pg, [new File(["<svg/>"], "logo.svg")]);
     await until(() => pg.root.querySelector(".hub-chat-main [role=alert]"));
-    expect(pg.root.querySelector(".hub-chat-main [role=alert]")!.textContent).toContain("logo.svg wasn't attached: this type isn't allowed");
+    expect(pg.root.querySelector(".hub-chat-main [role=alert]")!.textContent).toContain("logo.svg wasn't attached: until this agent's AgEnD is updated, it takes only some types (PNG,");
     expect(pg.root.querySelector(".hub-pending-files")).toBeNull();
     expect(calls.filter(c => c.method === "POST" && c.path.endsWith("/messages"))).toHaveLength(0);
   });
