@@ -22,6 +22,7 @@ import { join } from "node:path";
  */
 const SHIPPED_LAG: Readonly<Record<string, string>> = {
   "codex 0.180.0": "M-5429 moves the audited version and Windows Runtime pin together after the terminal audit merges.",
+  "muse 1.5.4": "M-5429 updates the shipped Muse version after the terminal audit merges.",
 };
 function auditEvidence(): Array<{ cli: string; version: string; file: string }> {
   const found: Array<{ cli: string; version: string; file: string }> = [];

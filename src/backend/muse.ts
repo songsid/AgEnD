@@ -118,7 +118,7 @@ const MUSE_MAX_PANEL_DEPTH = 8;
 const MUSE_TERMINALS_HEADER = /^.+· ↓ to select\s*$/;
 const MUSE_TERMINAL_TASK_ROW = /^[└├]\s+.*\brunning\b\s+(?:\d+(?:\.\d+)?[hms]\s*)+\s*$/;
 /** The working line's timer: `◇ Thinking (2s · esc to interrupt)`. */
-const MUSE_BUSY = /\(\s*(?:\d+(?:\.\d+)?[hms]\s*)+·\s*esc to interrupt\s*\)/;
+const MUSE_BUSY = /^ *[◇◆◈] (?:Thinking|Calling tools) \(esc to interrupt\) *$|\(\s*(?:\d+(?:\.\d+)?[hms]\s*)+·\s*esc to interrupt\s*\)/m;
 const MUSE_MAX_INPUT_ROWS = 200;
 /**
  * M-4323: the queue's header row (live 1.4.28): `◆ Queued input · ↑ to edit · esc to send now` while a run is active
@@ -294,8 +294,7 @@ function museStatusFooter(rows: readonly string[], bottomSeparator: number, busy
  * screen above never satisfies it.
  */
 function museFreeComposerLayout(rows: readonly string[], busyPattern: RegExp): boolean {
-  // The approval prompt is auto-answered rather than input-blocking, so the
-  // idle proof itself must refuse a frame that shows dialog chrome.
+  // A held approval can share the screen with an empty composer.
   const dialogChrome = MUSE_DIALOG_CHROME;
   const stripped = rows.map(stripSgr);
   // Everything after the bottom separator must be the status bar (#1717:
@@ -326,7 +325,8 @@ function museFreeComposerLayout(rows: readonly string[], busyPattern: RegExp): b
   // echoes submitted messages with it.
   if (above.some(r => /^\s*›\s+\S/.test(r))) return false;
   // M-4287: a live structured question above the box owns the keys: the empty box under it is not idle.
-  return museQuestionScreen(rows.join("\n")) === null;
+  // The host confirmation key can vary. A live host menu still owns Enter even without the old Esc hint.
+  return museHostTrustRows(stripped) === null && museQuestionScreen(rows.join("\n")) === null;
 }
 
 /**
@@ -726,10 +726,15 @@ function museApprovalScreen(pane: string): { screen: string[]; top: number; bott
  * the last screenful), with or without a composer drawn beside it.
  */
 export const MUSE_HOST_TRUST_PROMPT = /^[ \t]*Trust this host\? Its messages will reach/m;
-const MUSE_HOST_TRUST_SIGN = /Esc to reject|^[ \t]*[❯›⟩>]?[ \t]*1[.)]?[ \t]+Allow once\b/;
+// 1.5.4 stores the reject key separately. Match the fixed words with or without a key during redraw.
+// Keep the old Esc fragment for wrapped footers. Both signs require the host question above them.
+const MUSE_HOST_TRUST_SIGN = /^[ \t]*Enter to confirm ·[ \t]+(?:\S+[ \t]+)?to reject[ \t]*$|Esc to reject|^[ \t]*[❯›⟩>]?[ \t]*1[.)]?[ \t]+Allow once\b/;
 function museHostTrustBlock(pane: string): string[] | null {
   const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
   while (screen.length && !screen[screen.length - 1].trim()) screen.pop();
+  return museHostTrustRows(screen);
+}
+function museHostTrustRows(screen: readonly string[]): string[] | null {
   const bottom = museBottomSeparator(screen);
   let rows: string[];
   if (bottom < 0) rows = screen.slice(-16);
@@ -745,7 +750,7 @@ function museHostTrustBlock(pane: string): string[] | null {
   }
   const at = rows.findIndex(row => MUSE_HOST_TRUST_PROMPT.test(row));
   if (at < 0) return null;
-  // The prompt runs to its last sign (the "Esc to reject" footer, or the "1. Allow once" row): no status bar after it.
+  // The prompt runs to its last sign (the rejection footer or the "1. Allow once" row): no status bar after it.
   let end = -1;
   for (let i = rows.length - 1; i > at; i--) if (MUSE_HOST_TRUST_SIGN.test(rows[i]!)) { end = i; break; }
   return end < 0 ? null : rows.slice(at, end + 1);
@@ -1448,8 +1453,9 @@ export class MuseBackend implements CliBackend {
    *
    * Sampled from a live run. The phase word changes (`Thinking`, `Working`,
    * `Double checking`) and the leading glyph cycles (◇ ◆ ◈), so neither is the
-   * anchor. What every working frame has, and no idle frame does, is the
-   * interrupt hint muse prints beside the elapsed timer:
+   * anchor. Muse 1.5.4 can show the exact initial row
+   * `◆ Thinking (esc to interrupt)` before it paints the timer. Match that
+   * whole row only. Later frames have an interrupt hint beside the timer:
    *
    *   ◇ Thinking (2s · esc to interrupt)
    *   ◆ Double checking (4s · esc to interrupt)
@@ -1562,6 +1568,28 @@ export class MuseBackend implements CliBackend {
         description: "Muse login — wait for the user to authenticate (no auto-dismiss)",
       },
       MUSE_LOGIN_MENU,
+      {
+        pattern: /Colors for your terminal's background/,
+        // Only the initial, untouched picker between the two rules. A later
+        // /theme menu, a quoted tip or an overlapping prompt must not get Esc.
+        isActive: pane => {
+          const rows = stripSgr(pane).trimEnd().replace(/\r/g, "").split("\n");
+          const bottom = museBottomSeparator(rows);
+          if (bottom < 0 || !museStatusFooter(rows, bottom, MUSE_BUSY)) return false;
+          const top = rows.findIndex(row => MUSE_SEPARATOR.test(row));
+          return top > 0
+            && /^Muse Code \d+\.\d+\.\d+$/.test(rows.slice(0, top).join("\n").trim())
+            && rows.slice(top + 1, bottom).map(row => row.trim()).filter(Boolean).join("\n") === [
+              "Enter   send a message", "Esc     stop the model while it works",
+              "/       open commands", "Ctrl+O  show tool output in full",
+              "Colors for your terminal's background", "⟩ Match my terminal",
+              "Dark", "Light", "↑↓ choose · Enter save · Esc skip",
+            ].join("\n");
+        },
+        keys: ["Escape"],
+        inputBlocked: true, // Recheck the picker under the pane write lock before sending Escape.
+        description: "Muse first-run terminal colors — skip without saving a preference",
+      },
     ];
   }
 
