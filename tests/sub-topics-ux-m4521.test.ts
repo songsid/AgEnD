@@ -42,7 +42,7 @@ function fetchStub(routes: Record<string, unknown>) {
 const parent = { name: "fleet-lead", display_name: "Lead", status: "running", backend: "claude-code" };
 const child = (state: string, n = 1, title = `評估 ${n}`) => ({ name: `fleet-lead-sub${n}`, status: "running", parent: "fleet-lead", display_name: "",
   sub_topic: { title, state, folder: "worktree", started_by: "Han", started_at: `2026-12-1${n}T09:00:00Z`, branch: `sub/fleet-lead/t${n}` } });
-const capBody = { error: "fleet-lead already has 3 open sub-topics. Archive one first. The one idle longest is 評估 2.", code: "sub_topic_cap_agent", limit: 3,
+const capBody = { error: "fleet-lead already has 6 open sub-topics. Archive one first. The one idle longest is 評估 2.", code: "sub_topic_cap_agent", limit: 6,
   idle: { child: "fleet-lead-sub2", title: "評估 2", parent: "fleet-lead" } };
 async function load(instances: unknown[], lang: "en" | "zh-TW" = "en", url = "http://127.0.0.1:19280/ui/chat/fleet-lead") {
   const pg = page({ url }); mounted.push(pg);
@@ -58,11 +58,11 @@ async function load(instances: unknown[], lang: "en" | "zh-TW" = "en", url = "ht
 describe("item 1: a cap refusal (server)", () => {
   it("carries its code, its limit and the sub-topic idle longest; the text stays for agents and an older page", () => {
     const rec = (parentName: string, title: string) => ({ parent: parentName, sub_topic: { title, state: "open", started_at: "2026-12-14T00:00:00Z" } });
-    const three = { dev: {}, "dev-sub1": rec("dev", "T1"), "dev-sub2": rec("dev", "T2"), "dev-sub3": rec("dev", "T3") } as any;
-    expect(capRefusalOf(three, "dev", (n) => (n === "dev-sub2" ? 0 : 9))).toEqual({ code: "sub_topic_cap_agent", limit: SUB_TOPIC_OPEN_PER_AGENT,
-      idle: { child: "dev-sub2", title: "T2", parent: "dev" }, error: "dev already has 3 open sub-topics. Archive one first. The one idle longest is T2." });
+    const full = { dev: {}, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`dev-sub${n}`, rec("dev", `T${n}`)])) } as any;
+    expect(capRefusalOf(full, "dev", (n) => (n === "dev-sub2" ? 0 : 9))).toEqual({ code: "sub_topic_cap_agent", limit: SUB_TOPIC_OPEN_PER_AGENT,
+      idle: { child: "dev-sub2", title: "T2", parent: "dev" }, error: "dev already has 6 open sub-topics. Archive one first. The one idle longest is T2." });
     const fleet: Record<string, unknown> = {};
-    for (let p = 0; p < 4; p++) for (let c = 1; c <= 3; c++) if (p * 3 + c <= SUB_TOPIC_OPEN_PER_FLEET) fleet[`a${p}-sub${c}`] = rec(`a${p}`, `A${p}.${c}`);
+    for (let p = 0; p < 10; p++) for (let c = 1; c <= 3; c++) if (p * 3 + c <= SUB_TOPIC_OPEN_PER_FLEET) fleet[`a${p}-sub${c}`] = rec(`a${p}`, `A${p}.${c}`);
     const r = capRefusalOf(fleet as any, "b", (n) => (n === "a3-sub1" ? 0 : 9));
     expect([r?.code, r?.limit, r?.idle]).toEqual(["sub_topic_cap_fleet", SUB_TOPIC_OPEN_PER_FLEET, { child: "a3-sub1", title: "A3.1", parent: "a3" }]);
     expect(capRefusalOf({ dev: {} } as any, "dev", () => 0)).toBeNull();
@@ -82,7 +82,7 @@ describe("item 1: a cap refusal (page)", () => {
     await settle(); await settle();
     expect(calls.at(-1)).toEqual({ url: "/ui/sub-topics/start", body: { parent: "fleet-lead", title: "新的" } });
     const alert = pg.root.querySelector(".sub-topic-refusal");
-    expect(alert.textContent).toContain("Lead 已經有 3 個進行中的子主題，請先封存一個。閒置最久的是「評估 2」。");
+    expect(alert.textContent).toContain("Lead 已經有 6 個進行中的子主題，請先封存一個。閒置最久的是「評估 2」。");
     expect(alert.textContent).not.toContain("already");
     const open = alert.querySelector("a");
     expect([open.textContent, open.getAttribute("href")]).toEqual(["開啟", "/ui/chat/fleet-lead-sub2"]);
@@ -93,14 +93,14 @@ describe("item 1: a cap refusal (page)", () => {
   });
   it("the Fleet's cap, a missing message and an uncoded refusal (its server text); EN too", async () => {
     const { sub } = await load([parent], "en");
-    const fleet = { error: "x", code: "sub_topic_cap_fleet", limit: 10, idle: { child: "fleet-lead-sub1", title: "Plan", parent: "fleet-lead" } };
-    expect(sub.refusalText(fleet)).toBe("This Fleet already has 10 open sub-topics. Archive one first. The one idle longest is Plan, a sub-topic of Lead.");
+    const fleet = { error: "x", code: "sub_topic_cap_fleet", limit: 30, idle: { child: "fleet-lead-sub1", title: "Plan", parent: "fleet-lead" } };
+    expect(sub.refusalText(fleet)).toBe("This Fleet already has 30 open sub-topics. Archive one first. The one idle longest is Plan, a sub-topic of Lead.");
     expect(sub.refusalText({ error: "That message is no longer in the chat.", code: "sub_topic_message_gone" })).toBe("That message is no longer in the chat.");
     expect(sub.refusalText({ error: "fleet-lead changed while the sub-topic was starting." })).toBe("fleet-lead changed while the sub-topic was starting.");
     // A cap without its limit or idle child (an older server) keeps the server's words.
     expect(sub.refusalText({ error: "older words", code: "sub_topic_cap_agent" })).toBe("older words");
     await i18n("zh-TW");
-    expect(sub.refusalText(fleet)).toBe("這個 Fleet 已經有 10 個進行中的子主題，請先封存一個。閒置最久的是 Lead 的「Plan」。");
+    expect(sub.refusalText(fleet)).toBe("這個 Fleet 已經有 30 個進行中的子主題，請先封存一個。閒置最久的是 Lead 的「Plan」。");
     expect(sub.refusalText({ error: "x", code: "sub_topic_message_gone" })).toBe("那則訊息已經不在對話裡了。");
   });
   it("Reopen refused by a cap: the notice says so, with Open on the idle one", async () => {

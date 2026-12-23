@@ -229,7 +229,7 @@ attachment (its chip has **As text** to undo that).
 only acknowledges ("OK", "thanks") with an emoji under the person's bubble instead of a reply — live, kept after a
 reload, also on the message's Discord/Telegram copy when the fleet posted one; it counts as the turn's answer.
 
-**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 5 files, 50 MB each, 100 MB per message
+**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 100 files, 50 MB each, 100 MB per message
 (`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500, in **Settings → Web dashboard → Chat uploads**; over a public
 link at most 95 MB per file; lowering asks first, as files already in the chat above it may stop opening). The type is
 read from the bytes: PNG/JPEG/GIF/WebP are photos, PDF a document, UTF-8 a text file; anything else (archives,
@@ -256,7 +256,7 @@ selection** / 「引用選取的文字」) appears below the selection. It puts 
 the caret on the next line for your answer; repeat for more passages. Nothing is sent until you send.
 
 **Images.** Click one to open it full size (zoom, drag, previous / next). In a fleet chat the viewer has **Annotate**
-(「標註」, #3727, alpha): pen, box, arrow and text (keys P / B / A / T), four colours (1–4), **Undo** / **Redo** / **Clear**,
+(「標註」, #3727): pen, box, arrow and text (keys P / B / A / T), four colours (1–4), **Undo** / **Redo** / **Clear**,
 mouse, pen or finger; **Quote to agent** (「引用給 Agent」) puts the marked-up picture in the message box as a new PNG
 (`<name>-annotated.png`) and starts a reply to the message it came from. The original file is never changed; it is drawn
 in the browser only. ✕ or Esc closes without sending.
@@ -277,7 +277,7 @@ them: "N running", "N finished", "Main Agent task: …" (up to 16 recent). A fle
 
 Sent bubbles slide up, replies fade in at the start and tool icons fade to done once. Reduced motion skips all three.
 
-**Activity steps (#3709, #3738, alpha).** Fleet admins see a live line (current step · N tools · elapsed, e.g. grok's
+**Activity steps (#3709, #3738).** Fleet admins see a live line (current step · N tools · elapsed, e.g. grok's
 **Reasoning…**, **Running a tool…**). Expand for steps, newest in bold. Afterward, **Tool history · used N tools** sits above
 the reply. **⋯ → Show activity** turns it on or off for you; **Show thinking** is off by default. It follows the agent's
 **Tool progress** (Off shows no block). An agent whose steps aren't readable here (muse, opencode, kiro) gets only the line
@@ -341,7 +341,7 @@ Turn it off with Settings → Chat & connections → **Web echo** (`web.echo_to_
 
 ## Split chat
 
-Alpha (#3637, #3689, #3702, #3707). On a computer whose window is at least 1200 px wide, two agents side by side:
+(#3637, #3689, #3702, #3707) On a computer whose window is at least 1200 px wide, two agents side by side:
 - **Open it:** the chat's **⋯ → Split chat** (「分割對話」), the **⋯** beside another agent in the sidebar → **Open
   beside** (「在旁邊開啟」; **Replace: *name*** when two are open), dragging an agent from the sidebar onto a pane (drop on
   an edge: **Dock left / right / above / below**; in the middle: **Replace this pane**), or Ctrl+\ (⌘\ on a Mac).
@@ -739,10 +739,10 @@ the group can be named on the row. Guests and anonymous View readers receive no 
 While a filter is on, the instance you have open stays on top under **Current**. **Favorites**: the star on a row;
 **Edit** to reorder (at most 50; "Clear the filter to reorder favorites"). Drag to reorder the full list; groups fold.
 Order, folding, filter and favorites follow you across devices. A row keeps you on the same kind of page (from a Log
-to that instance's Log); choosing the agent that is already open (or Enter on it) goes back to its **Chat** (#3740,
-alpha). Alpha (#3732): a row's **⋯** menu (**Open beside**, **Settings**) and the ★ favourite share the chat's menu style.
+to that instance's Log); choosing the agent that is already open (or Enter on it) goes back to its **Chat** (#3740).
+A row's **⋯** menu (**Open beside**, **Settings**) and the ★ favourite share the chat's menu style (#3732).
 
-**Chat | View | Log | Settings** switch at the top of an instance (on alpha the last tab is **Settings** 「設定」 — the
+**Chat | View | Log | Settings** switch at the top of an instance (**Settings** 「設定」 is the
 agent's settings page, see Settings → Agents in `web-dashboard-settings`; it has **Back to chat** 「回到聊天」, and a pane header's ✕ only
 closes that pane).
 - **View** — the live terminal (read only), the identity card, and **Edit profile** (or **Sign in to edit** when signed out).

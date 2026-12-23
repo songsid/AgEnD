@@ -248,6 +248,10 @@ describe("which updates wait for idle", () => {
     expect(cli.match(/await waitForIdleFleetBeforeUpdate\(/g)).toHaveLength(1);
     expect(cli).toContain("cliEntry: canonicalCliEntry(), manual }, {");
     expect(cli).toContain("const interrupted = UPDATE_LAUNCH.waitIdle ? 0 : interruptedSaid ?? await sayInterruptedAgents();");
+    // M-5321: said by the update once it goes ahead (beforeHold), never while it may still be refused.
+    expect(cli.match(/interruptedLine\(/g)).toHaveLength(2);
+    expect(cli).toContain('beforeHold: () => { if (started?.result === "go-on") { interruptedSaid = started.working; started.sayInterrupted?.(); } },');
+    expect(cli).toContain("beforeHold: () => started.sayInterrupted?.(),");
     expect(cli.indexOf("const started = await startManualUpdate(false);")).toBeLessThan(cli.indexOf("const r = runGoBackUpdate("));
   });
 });

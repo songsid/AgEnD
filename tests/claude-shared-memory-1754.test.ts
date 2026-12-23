@@ -147,7 +147,7 @@ describe("a profile launch links the project's memory to the shared one", () => 
 describe("no profile: today's launch, nothing linked or created", () => {
   it("the legacy command is preserved after the observation marker and the shared config gets no projects/ entry", () => {
     const b = backend();
-    const TODAY = `AGEND_CLAUDE_LAUNCH_ID=${b.modelObservationLaunch().id} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 /usr/bin/claude --settings ${inst}/claude-settings.json --mcp-config ${inst}/mcp-config.json --dangerously-skip-permissions`;
+    const TODAY = `AGEND_CLAUDE_LAUNCH_ID=${b.modelObservationLaunch().id} CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 /usr/bin/claude --settings ${inst}/claude-settings.json --mcp-config ${inst}/mcp-config.json --dangerously-skip-permissions`;
     const cmd = b.buildCommand(cfg(repo));
     expect([cmd, existsSync(join(home, ".claude", "projects")), existsSync(join(agendHome, "credential-profiles"))]).toEqual([TODAY, false, false]);
   });
