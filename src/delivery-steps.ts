@@ -16,6 +16,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { CLI_IDS } from "./cli-registry.js";
 
 export type DeliveryStep = "turn" | "ready" | "pasted" | "enter" | "sent" | "taken" | "confirmed";
 const ORDER: readonly DeliveryStep[] = ["turn", "ready", "pasted", "enter", "sent", "taken", "confirmed"];
@@ -58,7 +59,7 @@ const nameOf = (v: string): string => v.replace(/\s+/g, "_").slice(0, 120);
  * here is written as `other`, never as it came; a test holds PHASES and PROOFS against the ones daemon.ts reports.
  */
 const SOURCES = new Set(["web", "discord", "telegram", "chat"]);
-const CLIS = new Set(["claude-code", "codex", "kiro-cli", "antigravity", "grok", "muse", "opencode", "opencode2", "unknown"]);
+const CLIS: ReadonlySet<string> = new Set([...CLI_IDS, "unknown"]);
 const ENDS = new Set(["confirmed", "cancelled", "unsent", "stopped", "replaced", "untracked", "not-taken", "unverifiable"]);
 export const PHASES: ReadonlySet<string> = new Set(["unknown", "delivery", "not-written", "exception", "wake-failed", "tmux-unavailable", "fatal-startup", "hub-contact", "readiness", "pre-write",
   "input-residue", "paste", "submission-begin", "handoff-paste", "steer-paste", "steer-proof", "steer-accepted", "submit-enter", "stranded-input", "stranded-text-retry", "native-queue-submit",

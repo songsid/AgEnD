@@ -10807,7 +10807,7 @@ export class Daemon extends EventEmitter {
     try {
       const status = channelStatus(meta);
       if (!status) return undefined;
-      this.deliverySteps ??= new DeliveryStepLog(this, { agent: this.name, cli: () => this.config?.backend ?? this.backend?.binaryName ?? "unknown", log: (line) => this.logger.info(line) });
+      this.deliverySteps ??= new DeliveryStepLog(this, { agent: this.name, cli: () => this.config?.backend ?? "claude-code", log: (line) => this.logger.info(line) });
       return this.deliverySteps.begin(status, { source: meta.source, sentAt: meta.ts, again: !!meta.handoff_redelivery });
     } catch { return undefined; }                                // timing is never a reason for a delivery to fail
   }

@@ -227,6 +227,8 @@ describe("a person's message handed to a busy Claude", () => {
       h.daemon.pushChannelMessage("hello", personMeta({ source: "web" }));
       expect(stepLines(info)).toEqual([expect.stringMatching(/ outcome=failed:\S+ busy=0 .*pastes=0 /)]); expect(h.events[0][0]).toBe("message_failed");
       h.daemon.pushChannelMessage("hello", { ...personMeta(), from_instance: "other" }); expect(stepLines(info)).toHaveLength(1);
+      delete h.daemon.config.backend; h.daemon.pushChannelMessage("hello", personMeta({ source: "web" }));                  // no `backend` in fleet.yaml: Claude Code
+      expect(stepLines(info).at(-1)).toContain(" cli=claude-code source=web outcome=failed:");
     } finally { info.mockRestore(); }
   });
 

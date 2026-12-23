@@ -1,6 +1,7 @@
 /** M-5381: the times of a person's message through its delivery — one log line, whatever happened to it, and never a word of the message. */
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
+import { CLI_IDS } from "../src/cli-registry.js";
 import { DeliveryStepLog, MAX_DELIVERIES_TIMED, PHASES, PROOFS } from "../src/delivery-steps.js";
 import { CONSUMED_WATCH, ConsumedWatch, entryTime } from "../src/delivery-consumed-watch.js";
 import { transcriptDeltaMarkerKind } from "../src/delivery-reconciliation.js";
@@ -68,6 +69,9 @@ describe("M-5381: one line per delivery", () => {
     expect(fail("not-written", "readiness:timeout-before-write").outcome).toBe("failed:readiness:timeout-before-write"); expect(fail("not-written", "readiness:a:b").outcome).toBe("failed:readiness:other"); expect(fail("not-written", "wake-failed").outcome).toBe("failed:not-written:wake-failed");
     r.log.begin(key, { source: "web" }); r.emitter.emit("human_handoffs_unsettled", { reason: "customer-name", messages: [key] }); expect(r.read().at(-1)!.outcome).toBe("other");
     const lines: string[] = [], odd = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => "my-tool", log: (l) => { lines.push(l); } }); odd.begin(key, { source: "web" }); odd.stop(); expect(lines[0]).toContain(" cli=other ");
+  });
+  it("names every CLI AgEnD can run", () => {
+    for (const id of CLI_IDS) { const lines: string[] = [], log = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => id, log: (l) => { lines.push(l); } }); log.begin(key, { source: "web" }); log.stop(); expect(lines[0]).toContain(` cli=${id} `); }
   });
   it("knows every phase and proof daemon.ts reports in so many words", () => {
     const src = readFileSync("src/daemon.ts", "utf8"), said = [...src.matchAll(/failDelivery\(verdict, status, "([a-z-]+)"(?:, "([a-z-]+)")?/g)]; expect(said.length).toBeGreaterThan(30);
