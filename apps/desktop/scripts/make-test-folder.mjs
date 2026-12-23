@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
+import { recordOf, uncleanInputs } from "./test-folder-tools/build-record.mjs";
 
 const args = process.argv.slice(2);
 const folder = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
@@ -48,6 +49,11 @@ const head = git("rev-parse", "HEAD"), changed = git("status", "--porcelain", "-
 const commit = String(head.stdout ?? "").trim();
 if (head.status !== 0 || !/^[0-9a-f]{40}$/.test(commit)) { console.error("this is not a git checkout whose commit can be read: the folder would not know what it was made from"); process.exit(1); }
 if (changed.status !== 0 || String(changed.stdout ?? "").trim() !== "") { console.error("the checkout has uncommitted changes: the folder is made from a commit and nothing else"); process.exit(1); }
+// And no file beside the commit's own that the build would take: an untracked file anywhere, or an ignored one in a
+// source folder, is compiled or copied like any other, and commit.txt would not say so.
+const strays = uncleanInputs(repo);
+if (strays === null) { console.error("git could not list the files it does not know: the folder would not know what it was made from"); process.exit(1); }
+if (strays.length > 0) { console.error(`the checkout holds ${strays.length} file(s) that are not part of the commit and would go into the build (the first: ${strays[0]}): remove them, or use a fresh clone`); process.exit(1); }
 const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
 // ── The build is made here, from this commit, so that commit.txt says what the folder runs ──
 // Build output left from another commit would otherwise be packed under this commit's name. So both outputs are
@@ -83,12 +89,13 @@ const rootDist = join(repo, "dist");
 for (const name of ["plugin", "workflow-templates", "ui", "general-knowledge"]) cpSync(join(repo, "src", name), join(rootDist, name), { recursive: true });
 copyFileSync(join(repo, "src", "agent-cli-instructions.md"), join(rootDist, "agent-cli-instructions.md"));
 if (process.platform !== "win32") chmodSync(join(rootDist, "cli.js"), statSync(join(rootDist, "cli.js")).mode | 0o111);
-// `ln -sf ../../channel/mcp-server.js server.js`. On Windows the shell that runs AgEnD's own build there (Git's
-// bash) writes a copy instead of a link, and a link needs a right that a person's account may not have. So a copy
-// is written there too: the same as AgEnD's own build on Windows.
+// `ln -sf ../../channel/mcp-server.js server.js`. On Windows a link needs a right that a person's account may not
+// have, and a copy of the server would look for the files it imports beside itself, in the plugin's folder, where
+// they are not. So a file of one line is written there that loads the server from its own place: started as the
+// plugin's entry, it does what the link does.
 const pluginServer = join(rootDist, "plugin", "agend", "server.js");
 rmSync(pluginServer, { force: true });
-if (process.platform === "win32") copyFileSync(join(rootDist, "channel", "mcp-server.js"), pluginServer);
+if (process.platform === "win32") writeFileSync(pluginServer, '#!/usr/bin/env node\nimport "../../channel/mcp-server.js";\n');
 else symlinkSync("../../channel/mcp-server.js", pluginServer);
 console.log("AgEnD's copied files and its plugin's entry: done");
 step("the app built", desktop, join(desktop, "scripts", "build.mjs"));
@@ -201,15 +208,24 @@ const configPath = join(folder, "desktop.json");
 // run found its data in the runner's real profile).
 writeFileSync(configPath, `${JSON.stringify({ dataDir: dirs.app, runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env }, agentBrowser: { enabled: agentBrowserOn } }, null, 2)}\n`);
 writeFileSync(join(folder, "commit.txt"), `${commit}\n`);
+// The built files stay in the checkout, and the folder only names them. So what was built for this folder is written
+// down here, and start-app.cmd compares it before it starts anything: a checkout that was built again since, at this
+// commit or another, is not what commit.txt says, and the app is not started from it.
+const buildRecord = join(folder, "build-record.json");
+writeFileSync(buildRecord, `${JSON.stringify(recordOf(commit, [join(repo, "dist"), join(desktop, "dist")]), null, 2)}\n`);
 
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
 copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
+copyFileSync(join(desktop, "scripts", "test-folder-tools", "build-record.mjs"), join(dirs.tools, "build-record.mjs"));
 
 // ── The three scripts. Each sets the same environment first, from its own place on disk. ──
 const q = text => `"${text}"`;
 const envCmd = ["@echo off", "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
 writeFileSync(join(folder, "env.cmd"), envCmd);
-writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"', `start "" ${q(electron)} ${q(desktop)}`, ""].join("\r\n"));
+writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"',
+  // Nothing is started unless the built files are still the ones this folder was made with. The window stays open on a refusal, so that it can be read.
+  `${q(nodeExe)} ${q(join(dirs.tools, "build-record.mjs"))} verify ${q(buildRecord)}`, "if errorlevel 1 (", "  pause", "  exit /b 1", ")",
+  `start "" ${q(electron)} ${q(desktop)}`, ""].join("\r\n"));
 if (claudeExe !== null) {
   // Each of these sets the folder's environment and hands over to the one program, which prints every sentence
   // itself (Traditional Chinese with English below) and keeps or shows only names of Claude or Anthropic.

@@ -110,9 +110,16 @@ both are needed.
   the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
   test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
   `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made
-  from (`commit.txt`) and is made only from a checkout without uncommitted changes. The script does the build
-  itself: it deletes AgEnD's and the app's build output and builds both again before it writes anything, so that
-  what the folder runs was built from that commit. `npm ci` in both places comes before it. The agents' browsers are switched
+  from (`commit.txt`) and is made only from a checkout that is that commit's own: no uncommitted change, no file
+  git does not know anywhere in it, and no ignored file inside a source folder (such a file would be compiled or
+  copied like any other). The script does the build itself: it deletes AgEnD's and the app's build output and
+  builds both again before it writes anything, so that what the folder runs was built from that commit. **So it
+  must not be run in a checkout that a running AgEnD uses:** that AgEnD would lose its program files under it. Use
+  a checkout of its own, best a fresh clone. `npm ci` in both places comes before it. The built files stay in the
+  checkout and the folder only names them, so the folder also keeps a record of them (`build-record.json`: a count
+  and a SHA-256 of each of the two build folders), and `start-app.cmd` compares it before it starts anything
+  (`scripts/test-folder-tools/build-record.mjs`). A checkout that was built again since, at another commit or the
+  same, is refused with one sentence: make the folder again. The agents' browsers are switched
   off in its settings unless it is made with `--agent-browser on`. A folder path with a `%` or a `"` is
   refused: the scripts could not be written safely.
 - **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,

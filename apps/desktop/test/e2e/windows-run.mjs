@@ -103,6 +103,13 @@ try {
     { recorded: String(madeFacts?.commit).slice(0, 12), head: String(headNow).slice(0, 12) });
   check("the test folder was assembled by its script: settings, start-app.cmd and, with Claude Code, its sign-in and sign-out scripts", made.status === 0 && madeFacts !== null && existsSync(configPath)
     && existsSync(join(folder, "start-app.cmd")) && (!withClaude || (existsSync(join(folder, "sign-in-claude.cmd")) && existsSync(join(folder, "sign-out.cmd")))), { exit: made.status, facts: madeFacts });
+  // The plugin's entry in the build the folder script made: every file it imports by a relative path must be there,
+  // seen from where the entry itself is (a copy of the server in the plugin's folder would look for them beside itself).
+  const pluginEntry = join(resolve("."), "dist", "plugin", "agend", "server.js");
+  const pluginImports = [...read(pluginEntry).matchAll(/^import\s+(?:[^"']*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gm)].map(found => found[1]);
+  check("the plugin's entry finds every file it imports", pluginImports.length > 0 && pluginImports.every(spec => existsSync(resolve(join(pluginEntry, ".."), spec))),
+    { imports: pluginImports.length, missing: pluginImports.filter(spec => !existsSync(resolve(join(pluginEntry, ".."), spec))).slice(0, 6) });
+  check("the folder keeps a record of the built files it was made with", existsSync(join(folder, "build-record.json")) && existsSync(join(folder, "tools", "build-record.mjs")));
   lookOutside("the folder script (build, Claude Code unpacked)");
   if (withClaude) {
     // No account anywhere near this job: the pinned Claude Code is installed in the folder, its real program is
@@ -197,6 +204,19 @@ try {
     lookOutside("start-app.cmd (the real app, then ended)");
     check("start-app.cmd starts the app's own program from the folder, and starts no fleet by itself", before === 0 && started.status === 0 && seen > 0 && !fleetAfter.answering, { before, exit: started.status, processes: seen, fleetAnswering: fleetAfter.answering });
     check("the app that start-app.cmd started was ended again", running() === 0, { left: running() });
+    // The checkout is built again after the folder was made (here: one file more in the app's build). The folder
+    // would now run something other than its commit.txt says, so start-app.cmd must refuse and start nothing.
+    const addedLater = join(desktop, "dist", "added-after-the-folder-was-made.txt");
+    writeFileSync(addedLater, "not part of the build this folder was made with\n");
+    const refusedStart = spawnSync(cmd, ["/d", "/c", join(folder, "start-app.cmd")], { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
+    await sleep(4000);
+    const startedAnyway = running();
+    rmSync(addedLater, { force: true });
+    if (startedAnyway > 0) { spawnSync("taskkill", ["/F", "/T", "/IM", "electron.exe"], { timeout: 30_000, stdio: "ignore" }); await sleep(2000); }
+    check("start-app.cmd starts nothing when the built files changed after the folder was made, and says why", refusedStart.status === 1 && startedAnyway === 0 && /built again after the folder was made/.test(`${refusedStart.stdout ?? ""}${refusedStart.stderr ?? ""}`),
+      { exit: refusedStart.status, processes: startedAnyway });
+    const acceptedAgain = spawnSync(process.execPath, [join(folder, "tools", "build-record.mjs"), "verify", join(folder, "build-record.json")], { encoding: "utf8", timeout: 120_000 });
+    check("and with that file gone again the folder's record fits its build once more", acceptedAgain.status === 0, { exit: acceptedAgain.status });
   } else {
     console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
   }
@@ -265,9 +285,16 @@ try {
       const about = text => words.some(word => text.toLowerCase().includes(word));
       const tasks = spawnSync("schtasks", ["/query", "/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
       const programs = spawnSync("tasklist", ["/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
-      console.log(`info: what appeared outside the test folder: ${JSON.stringify(appearedOutside)}`);
-      console.log(`info: scheduled tasks that name ${JSON.stringify(words)}: ${JSON.stringify(String(tasks.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 700)).slice(0, 12))}`);
-      console.log(`info: running programs that name them: ${JSON.stringify(String(programs.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 300)).slice(0, 12))}`);
+      // These lines repeat what the machine says about other programs (command lines among it), so they pass the
+      // same search as every kept file before they are printed: a secret found in one is cut out, and the run fails.
+      const info = text => {
+        const held = Object.entries(secrets).filter(([, secret]) => text.includes(secret)).map(([label]) => label);
+        console.log(`info: ${held.reduce((clean, label) => clean.replaceAll(secrets[label], "[removed]"), text)}`);
+        if (held.length > 0) check("a line about what appeared outside the folder held no secret", false, { held });
+      };
+      info(`what appeared outside the test folder: ${JSON.stringify(appearedOutside)}`);
+      info(`scheduled tasks that name ${JSON.stringify(words)}: ${JSON.stringify(String(tasks.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 700)).slice(0, 12))}`);
+      info(`running programs that name them: ${JSON.stringify(String(programs.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 300)).slice(0, 12))}`);
     }
   } catch (err) {
     check("the folders outside the test folder could be listed", false, String(err?.message ?? err).slice(0, 200));
