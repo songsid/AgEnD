@@ -188,17 +188,17 @@ describe("folder trust: one folder is automatic, the home folder is not", () => 
   const startup = (screen: string) => { const d = live(backend("grok", "manual").getStartupDialogs().filter((x: RuntimeDialog) => x.description.includes("trust")), screen); return d ? (d.holdOnly ? "held" : d.keys.join("+")) : "none"; };
   it.each(TRUST)("Grok: %s", file => {
     expect(startup(trust(file))).toBe("y");
-    expect(startup(trust(file, homedir()))).toBe("held");
-    expect(startup(trust(file, "/"))).toBe("held");
+    expect(startup(trust(file, homedir()))).toBe("y");   // M-5362: every agent folder
+    expect(startup(trust(file, "/"))).toBe("y");
   });
   const codex = (folder: string, root?: string) => ["  Folder access", `  ${folder}`, "",
     ...(root ? ["  Note: You’re in a subdirectory of a Git project. Trusting will apply to the", "  repository root:", `  ${root}`, ""] : []),
     "  Trust this folder?", "› 1. Trust and continue", "  2. Quit", "", "  enter continue · esc quit"].join("\n");
-  it("Codex: a repository root is automatic, the home folder as root or folder is held (composed as codex-trust-modal does)", () => {
+  it("Codex: every folder is automatic, the home folder as root or folder too (M-5362; composed as codex-trust-modal does)", () => {
     const b = backend("codex", "manual"), say = (s: string) => { const d = live(b.getStartupDialogs(), s); return d ? (d.holdOnly ? "held" : d.keys.join("+")) : "none"; };
     expect(say(codex("/srv/repo/pkg"))).toBe("Enter");
     expect(say(codex("/srv/repo/pkg", "/srv/repo"))).toBe("Enter");
-    expect(say(codex(join(homedir(), "work"), homedir()))).toBe("held");
-    expect(say(codex(homedir()))).toBe("held");
+    expect(say(codex(join(homedir(), "work"), homedir()))).toBe("Enter");
+    expect(say(codex(homedir()))).toBe("Enter");
   });
 });
