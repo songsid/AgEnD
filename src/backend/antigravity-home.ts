@@ -36,7 +36,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { AGY_TOKEN_NAME, antigravityTokenMeta, readAntigravityTokenFileText, sameAntigravityRefreshToken } from "../antigravity-store.js";
 import { antigravityConversation } from "../antigravity-usage-scan.js";
-import { parseAntigravityToken } from "../claude-auth-status.js";
+import { sameAntigravityAccount } from "../claude-auth-status.js";
 import { t } from "../locale.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { shellQuote } from "./types.js";
@@ -170,8 +170,8 @@ function recordLinkedAccount(agyHome: string, accountFolder: string): void {
 function compareAgyLogin(file: string, source: string): "same" | "other" | "unknown" {
   const mine = readAntigravityTokenFileText(file), shared = readAntigravityTokenFileText(source);
   if (typeof mine !== "string" || typeof shared !== "string") return "unknown";
-  const a = parseAntigravityToken(mine)?.maskedEmail, b = parseAntigravityToken(shared)?.maskedEmail;
-  if (a && b) return a.toLowerCase() === b.toLowerCase() ? "same" : "other";
+  const account = sameAntigravityAccount(mine, shared);
+  if (account !== null) return account ? "same" : "other";
   return sameAntigravityRefreshToken(mine, shared) ? "same" : "unknown";
 }
 
