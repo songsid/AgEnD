@@ -312,6 +312,11 @@ export interface InstanceConfig {
   workflow?: string | false;
   /** Total startup timeout in ms for CLI backend (split 60/40 between output detection and idle wait). Default: 25000 */
   startup_timeout_ms?: number;
+  /**
+   * M-5434: the CPU priority of the agent and everything it starts. "low" (default): below AgEnD's own, which only matters
+   * while the computer's cores are all taken. "normal": the same as AgEnD's, as before. Taken at the agent's next start.
+   */
+  cpu_priority?: import("./agent-priority.js").AgentCpuPriority;
   /** Agent communication mode: "mcp" (default) or "cli" (HTTP endpoint, no MCP server). */
   agent_mode?: "mcp" | "cli";
   /**

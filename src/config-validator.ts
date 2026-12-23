@@ -1,3 +1,4 @@
+import { AGENT_CPU_PRIORITIES } from "./agent-priority.js";
 import { monitoringProblem } from "./host-monitoring-config.js";
 import { t } from "./locale.js";
 import { quotaNoticeProblem } from "./quota-notice-config.js";
@@ -167,6 +168,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     } else if (value.kiro_ui !== undefined && !["legacy", "tui"].includes(String(value.kiro_ui))) {
       err(`${path}.kiro_ui`, "must be legacy or tui");
     }
+    if (value.cpu_priority !== undefined && !(AGENT_CPU_PRIORITIES as readonly unknown[]).includes(value.cpu_priority)) err(`${path}.cpu_priority`, "must be low or normal");
     if (value.agent_mode !== undefined && value.agent_mode !== "mcp" && value.agent_mode !== "cli") err(`${path}.agent_mode`, "must be mcp or cli");
     // `general` stays out on purpose: it is an identity, assigned from
     // `general_topic`, not a profile anyone picks. Everything else that a
