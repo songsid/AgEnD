@@ -4696,7 +4696,7 @@ export function handleWebRequest(
       const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
       const cookies = key ? chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on) : null;
       if (!key || !cookies) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
-      res.setHeader("Set-Cookie", cookies);
+      addCookies(res, cookies);
       json(res, 200, { offered: true, on: body.on, ...key });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
@@ -7217,6 +7217,11 @@ function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessio
   return { sessionId, session: v.session, cookie, link: !!link, off: chatCopyOff(cookie, !!link, v.session.owner) };
 }
 type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy">;
+/** Beside a cookie this answer already carries: the gate may have just given the browser its session cookie under the current name (fleet-manager.ts). */
+function addCookies(res: ServerResponse, cookies: readonly string[]): void {
+  const had = res.getHeader("Set-Cookie");
+  res.setHeader("Set-Cookie", [...(had === undefined ? [] : Array.isArray(had) ? had : [String(had)]), ...cookies]);
+}
 /** The page's mark: the key, or that the person turned the copy off, or nothing (the page then deletes a copy it finds). */
 function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyContext): string {
   try {
@@ -7224,7 +7229,7 @@ function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyCo
     if (!a) return "";
     if (a.off) {
       const again = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, true);
-      if (again) res.setHeader("Set-Cookie", again);                       // the choice lasts for as long as the person comes back
+      if (again) addCookies(res, again);                       // the choice lasts for as long as the person comes back
       return ' data-chat-copy="off"';
     }
     const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));

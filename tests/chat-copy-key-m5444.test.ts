@@ -112,7 +112,7 @@ describe("the page and the route", () => {
     const token = "scratch-token", sessions = new WebSessionStore({ linkKeyOf: (id: string) => (id === "fixed" ? "f".repeat(64) : null) }), fleetConfig = { web, instances: {} };
     const ctx = { webToken: token, webSessions: sessions, chatCopy, fleetConfig, logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as WebApiContext;
     const server = createServer((req, res) => {
-      const link = req.headers["x-test-link"];
+      const link = req.headers["x-test-link"]; if (req.headers["x-test-renamed"]) res.setHeader("Set-Cookie", "agend_session_now=1; Path=/; HttpOnly");      // as the gate does for a browser still on the old name
       if (link) bindGatewayRequest(req, { surface: "gateway", exposureId: String(link), expectedOrigin: origin, isCurrent: () => true, ...(link === "fixed" ? { named: true } : {}) } as Parameters<typeof bindGatewayRequest>[1]);
       if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); }
     });
@@ -154,6 +154,12 @@ describe("the page and the route", () => {
       const on = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(JSON.parse(on.text)).toMatchObject({ offered: true, on: true, key: had }); expect(on.cache).toContain("no-store"); after(who, on.set); expect((await f.page(who)).state).toBe("on");
     }
     const who = f.as(); expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: "yes" })).status).toBe(400); expect((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-agend-csrf": "" }, { on: false })).status).toBeGreaterThanOrEqual(400);
+  });
+  it("never takes another cookie of the same answer away: a browser that is just given its session cookie under the current name gets both", async () => {
+    const f = await fixture(), who = f.as(), renamed = { ...who.headers, "x-test-renamed": "1" }, both = (set: string[]) => set.map((c) => c.split("=")[0]).sort();
+    const off = await f.call("POST", "/ui/chat-copy", renamed, { on: false }); expect(both(off.set)).toEqual(["agend_chat_copy_off", "agend_session_now"]); after(who, off.set);
+    const page = await f.page({ headers: { ...who.headers, "x-test-renamed": "1" } }); expect([page.state, both(page.set)]).toEqual(["off", ["agend_chat_copy_off", "agend_session_now"]]);
+    expect(both((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-test-renamed": "1" }, { on: true })).set)).toEqual(["agend_chat_copy_off", "agend_session_now"]);
   });
   it("a refused choice says so and changes nothing: never 'on' for someone who asked for off, nor a key for a choice that wasn't made", async () => {
     let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: scratch(), write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } })), who = f.as({}, { adapterId: "discord", userId: "u1" });
