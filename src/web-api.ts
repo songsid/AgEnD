@@ -7228,8 +7228,8 @@ function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyCo
     const a = chatCopyAdmission(req, ctx);
     if (!a) return "";
     if (a.off) {
-      const again = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, true);
-      if (again) addCookies(res, again);                       // the choice lasts for as long as the person comes back
+      const renewed = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, true);
+      if (renewed) addCookies(res, renewed);                   // the choice lasts for as long as the person comes back
       return ' data-chat-copy="off"';
     }
     const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));
