@@ -18,20 +18,23 @@ const SEEN = `(() => {
 })()`;
 for (const c of matrix(process.env.MATRIX ?? "quick")) {
   for (const [name, path, code, data, ready] of [
-    ["settings", "/settings/agents", /\/ui\/js\/panel-settings\.js/, /\/api\/settings\//, ".s-agent-context"],
-    ["chat", `/ui/chat/${encodeURIComponent(agent)}`, /\/ui\/js\/panel-chat\.js/, /\/ui\/history\?/, "#msgIn, .composer"]] as const)
+    ["settings", "/settings/agents", /\/ui\/js\/(v-[^/]+\/)?panel-settings\.js$/, /\/api\/settings\//, ".s-agent-context"],
+    ["chat", `/ui/chat/${encodeURIComponent(agent)}`, /\/ui\/js\/(v-[^/]+\/)?panel-chat\.js$/, /\/ui\/history\?/, "#msgIn, .composer"]] as const)
     for (const [kind, held] of [["code", code], ["data", data]] as const) {
       const key = `${caseName(c)}-${name}-${kind}`, { ctx, page, csp } = await fx.page(c), errors: string[] = [];
       page.on("pageerror", (e: Error) => errors.push(e.message));
-      let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
-      await ctx.route((u: URL) => held.test(u.pathname + u.search), async (route: any) => { await gate; await route.continue().catch(() => {}); });
-      await page.goto(fx.base + path, { waitUntil: "commit" }); await page.waitForSelector(".panel-head, .skeleton", { timeout: 15000 }); await page.waitForTimeout(700);
+      let hits = 0, open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+      await ctx.route((u: URL) => held.test(u.pathname + u.search), async (route: any) => { hits++; await gate; await route.continue().catch(() => {}); });
+      await page.goto(fx.base + path, { waitUntil: "commit" }); await page.waitForSelector(".panel-head, .skeleton", { timeout: 15000 });
+      // Measured only once something is really held (the URLs carry a version: a filter that matches nothing would prove nothing).
+      for (let i = 0; i < 100 && !hits; i++) await page.waitForTimeout(50);
+      await page.waitForTimeout(700);
       const seen: any = await page.evaluate(SEEN); mkdirSync(shotPath(SMOKE, c, "x").replace(/\/[^/]*$/, ""), { recursive: true });
       await page.screenshot({ path: shotPath(SMOKE, c, `${name}-${kind}`) });
       open(); const arrived = await page.waitForSelector(ready, { timeout: 15000 }).then(() => true, () => false); await page.waitForTimeout(300);
       const left = await page.evaluate(`document.querySelectorAll(".sk-say").length`), reports = await csp();
-      out[key] = { ...seen, arrived, left, errors, csp: reports };
-      if (!seen.say || !seen.head || seen.opacity < 1 || !seen.onScreen || seen.contrast < 4.5 || !arrived || left || errors.length || reports.length) fail.push(key);
+      out[key] = { held: hits, ...seen, arrived, left, errors, csp: reports };
+      if (!hits || !seen.say || !seen.head || seen.opacity < 1 || !seen.onScreen || seen.contrast < 4.5 || !arrived || left || errors.length || reports.length) fail.push(key);
       await ctx.close();
     }
 }
