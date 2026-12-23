@@ -18,8 +18,9 @@ import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomA
 import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
-import { boundedRoomText as trim, roomContext } from "./context.js";
+import { boundedRoomText as trim, roomContext, visibleReplyTarget } from "./context.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
+import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
 import { RoomAutomation } from "./automation.js";
 import { RoomContextCursor } from "./context-cursor.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY, roomContextRequestSchema, roomContextInputSchema,
@@ -291,6 +292,28 @@ export class HubRoomAgents {
     const legacy = visible.map(({ fileCount, ...row }) => row);
     return JSON.stringify(legacy) === JSON.stringify(ask.context) ? visible : ask.context;
   }
+  /**
+   * M-5375 (#5824): the files of the one message a person's own question replies to, as they stand now. Only while the asker and
+   * the agent may both see that message, and within one question's limits after its own files. Never for an agent's or an AI
+   * app's post, or one made on someone's behalf.
+   */
+  private repliedFiles(db: DB, d: Delivery): HubRoomRepliedFiles | undefined {
+    const store = this.core.deps.attachments; if (!store || d.on_behalf || d.source_exposure_id) return;
+    const parent = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NULL").get(d.parent_id, d.room_id) as RoomPostRow | undefined;
+    if (!parent?.reply_to || parent.author_kind !== "person" || roomDeliveryAsker(db, parent, d)?.kind !== "person") return;
+    const members = db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND id IN (?,?)")
+      .all(d.room_id, d.asker_member, d.agent_member) as { joined_sequence: number }[];
+    if (members.length !== 2) return;
+    const target = visibleReplyTarget(db, parent, Math.max(...members.map(m => m.joined_sequence)));
+    if (!target) return { unavailable: true };
+    const own = this.postFiles(db, parent.id), files: HubAttachmentRef[] = [], omitted: string[] = [];
+    let count = own.length, bytes = own.reduce((n, f) => n + f.size, 0);
+    for (const f of this.postFiles(db, target.id)) {
+      if (count >= store.limits.files || f.size > store.limits.fileBytes || bytes + f.size > store.limits.messageBytes) { omitted.push(f.name); continue; }
+      files.push(f); count++; bytes += f.size;
+    }
+    return files.length || omitted.length ? { ...(files.length ? { files } : {}), ...(omitted.length ? { omitted } : {}) } : undefined;
+  }
   private sourceValid(db: DB, d: Delivery): boolean {
     if (!d.source_exposure_id) return !!db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=? AND kind='person' AND subject=?").get(d.asker_member, d.room_id, d.asker);
     const e = readExposure(db, d.source_exposure_id);
@@ -320,7 +343,7 @@ export class HubRoomAgents {
     const store = this.core.deps.attachments; if (!store) throw new HubProtocolError("incompatible");
     const find = (db: DB) => { const row = store.row(db, input.id);
       const d = row?.state === "bound" && row.message_id ? db.prepare("SELECT * FROM hub_room_deliveries WHERE parent_id=? AND fleet_id=? AND state IN ('queued','sent') ORDER BY created_at DESC LIMIT 1")
-        .get(row.message_id, link.fleetId) as Delivery | undefined : undefined; return { row, d }; };
+        .get(row.message_id, link.fleetId) as Delivery | undefined ?? this.repliedDelivery(db, row, link) : undefined; return { row, d }; };
     const found = this.core.atomic(find);
     if (!found.row || !found.d || found.row.room_id !== found.d.room_id) throw new HubProtocolError("not-found");
     const permit = await this.permission(found.d, link);
@@ -333,6 +356,13 @@ export class HubRoomAgents {
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: d.parent_id, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
       return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
     }, permit);
+  }
+  /** M-5375: the open question that passes this file on from the message it replies to, every rule re-checked at this read. */
+  private repliedDelivery(db: DB, row: { id: string; room_id: string | null; message_id: string | null }, link: HubLinkContext): Delivery | undefined {
+    if (!link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY)) return;
+    const open = db.prepare(`SELECT d.* FROM hub_room_deliveries d JOIN hub_room_posts p ON p.id=d.parent_id
+      WHERE d.room_id=? AND d.fleet_id=? AND d.state IN ('queued','sent') AND p.reply_to=? ORDER BY d.created_at DESC`).all(row.room_id, link.fleetId, row.message_id) as Delivery[];
+    return open.find(d => this.core.now() < d.expires_at && this.valid(db, d) && this.repliedFiles(db, d)?.files?.some(f => f.id === row.id));
   }
   private async permission(d: Delivery, link: HubLinkContext, resend = false) {
     // M-5127: a re-send of a delivery this link already took re-checks every permission, but an unchanged "allowed" is not
@@ -459,6 +489,11 @@ export class HubRoomAgents {
           }
           if (link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && ask.context.length && this.core.deps.attachments) {
             ask.context = this.contextFileCounts(db, current, ask);
+          }
+          if (link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY) && roomFilesNegotiated(link.features)) {
+            const replied = this.repliedFiles(db, current);
+            // Never at the cost of the question itself: a frame that is already full goes as before.
+            if (replied && Buffer.byteLength(JSON.stringify({ ...ask, repliedFiles: replied })) + 512 <= HUB_LIMITS.frame) ask.repliedFiles = replied;
           }
           return ask;
         }, permit);

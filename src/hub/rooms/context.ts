@@ -10,11 +10,15 @@ export const boundedRoomText = (value: string, bytes: number): string => {
   for (const c of value) { const n = Buffer.byteLength(c); if (used + n > bytes) break; out += c; used += n; }
   return out;
 };
+/** The replied-to post, while both sides of the ask may see it: in this room, not deleted, posted at or after `floor`. */
+export function visibleReplyTarget(db: Database.Database, post: { room_id: string; reply_to: string | null }, floor: number): { id: string } | undefined {
+  return post.reply_to ? db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND deleted_at IS NULL").get(post.reply_to, post.room_id, floor, floor) as { id: string } | undefined : undefined;
+}
 export function roomContext(core: HubCore, db: Database.Database, post: { id: string; room_id: string; sequence: number; reply_to: string | null }, floor: number, after = 0, includeFileCount = false): HubRoomContextRow[] {
   type Row = { id: string; sequence: number; author_name: string; content_ref: string; created_at: number };
   const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence<? AND sequence>=? AND sequence>? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND deleted_at IS NULL AND author_kind<>'system' AND (stage IS NULL OR stage='answered') ORDER BY sequence DESC LIMIT 30")
     .all(post.room_id, post.sequence, floor, after, floor) as Row[];
-  const anchor = post.reply_to ? db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND deleted_at IS NULL").get(post.reply_to, post.room_id, floor, floor) as Row | undefined : undefined;
+  const anchor = visibleReplyTarget(db, post, floor) as Row | undefined;
   if (anchor && !rows.some(r => r.id === anchor.id)) rows.push(anchor);
   const files = includeFileCount ? core.deps.attachments?.countsForMessages(db, post.room_id, rows.map(row => row.id)) : undefined;
   return rows.sort((a, b) => a.sequence - b.sequence).map(row => {

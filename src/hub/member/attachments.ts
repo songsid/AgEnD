@@ -30,8 +30,9 @@ export class HubMemberFiles {
   private readonly limits = attachmentLimits();
   constructor(private readonly options: HubMemberFilesOptions) {}
 
-  /** Pull each file whole, check its size and SHA-256, write it into the agent's inbox; returns the lines for the text. */
-  async receive(agent: string, messageId: string, files: readonly HubAttachmentRef[], fetch: HubFileFetch): Promise<string[]> {
+  /** Pull each file whole, check its size and SHA-256, write it into the agent's inbox; returns the lines for the text.
+   * `first`: how many files of this message are already there (their positions name them). */
+  async receive(agent: string, messageId: string, files: readonly HubAttachmentRef[], fetch: HubFileFetch, first = 0): Promise<string[]> {
     const inbox = this.options.inboxDir(agent);
     if (!inbox || files.length > this.limits.files || files.reduce((n, f) => n + f.size, 0) > this.limits.messageBytes) throw new HubProtocolError("invalid");
     await mkdir(inbox, { recursive: true, mode: 0o700 });
@@ -52,7 +53,7 @@ export class HubMemberFiles {
       // The stored name is opaque and bounded: the whole message id and the file's position (a retried hand-off rewrites the
       // same file; another message never can), plus the plain extension. The display name stays in the line for the agent.
       const ext = /\.([a-z0-9]{1,10})$/i.exec(f.name)?.[1]?.toLowerCase();
-      const path = join(inbox, `hub-${messageId}-${i + 1}${ext ? `.${ext}` : ""}`);
+      const path = join(inbox, `hub-${messageId}-${first + i + 1}${ext ? `.${ext}` : ""}`);
       const fh = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
       try { await fh.writeFile(bytes); } finally { await fh.close(); }
       lines.push(isInlineImage(f.mime) ? `[📷 Image: ${path}]` : `[📎 File: ${f.name} → ${path}]`);
