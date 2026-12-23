@@ -582,8 +582,11 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .perm-card .err { color: var(--danger); }
 /* #3731: the mode marker of an agent that runs over ACP (sidebar row, chat header, details) and the form's warning. */
 .mode-badge { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); padding: 0 var(--s-1); border-radius: var(--r-full); border: 1px solid var(--border); color: var(--text-3); white-space: nowrap; }
-.mode-badge.hd-mode { margin-left: var(--s-2); align-self: center; }
+.mode-badge.hd-mode { margin-inline: var(--s-1); align-self: center; }
 .mode-badge.unverified { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+.inst-nav.compact .inst-line { overflow: hidden; gap: var(--s-1); }
+.inst-nav.compact .inst-line > .inst-name { min-width: 2.2em; }
+.inst-nav.compact .mode-badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 4.8em; }
 .v-nopane { padding: var(--s-6) var(--s-4); }
 .v-nopane-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-2); margin-top: var(--s-3); }
 .p-details .d-edit { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-2); }
