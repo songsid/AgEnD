@@ -152,6 +152,7 @@ export interface OutboundContext {
   requestWindowsConfig?(requester: string, name: string, patch: Record<string, unknown>): Promise<WindowsRequestView>;
   /** M-2297: the fleet's stop (lifecycle transition; a native pane closed, never detached). Throws when it cannot. */
   stopInstance(name: string): Promise<{ backgroundWorkEnded: boolean }>;
+  stopInstanceByPerson(name: string): Promise<{ backgroundWorkEnded: boolean }>;
   /** #3715: a ClassicBot room's account (backend_options.<cli>.credential_profile), written and relaunched as Settings does. */
   switchClassicRoomProfile?(name: string, backendOptions: unknown): Promise<
     { ok: true; channel: string; backend: string; profile: string | null; changed: boolean } | { ok: false; error: string; loginCommand?: string }>;
@@ -1279,7 +1280,7 @@ const stopInstance: Handler = async (ctx, rawArgs, respond) => {
     // Windows pane — its CLI kept running unsupervised and kept a machine slot — and this then answered "stopped". The
     // lifecycle closes a native pane (kill confirmed → its positive exit → the slot released) and throws when that exit
     // is unconfirmed, which is answered as a failure below, never "stopped".
-    await ctx.stopInstance(v.data.name);
+    await ctx.stopInstanceByPerson(v.data.name);
     respond({ success: true, status: "stopped" });
   } catch (err) {
     respond(null, `Failed to stop '${v.data.name}': ${(err as Error).message}`);
