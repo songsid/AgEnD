@@ -130,7 +130,6 @@ describe("the New chat welcome", () => {
     await settle(10); expect(used.root.querySelector('[data-welcome="ready"]')).toBe(null);
   });
   it("M-5075: with nothing to talk to yet, that next step is the page; an agent's owner to ask only where somebody connected", async () => {
-    g.localStorage.removeItem("agend_hub_ready_dismissed");
     const empty = h("p", { id: "ask-owner" }, "Ask the agent's owner"), rooms = h("p", { id: "rooms-who" }, "who"), props = { features: ["company-join-v1"], emptyState: empty, emptyKind: "none-shared", roomNote: rooms };
     const see = async (f: any, more: object) => { const pg = await mountWith(f.c, h(welcome.ChatLauncherFrame, { ...props, ...more })); await settle(10); return ["ready", "first-step", "ask-owner", "rooms-who"].map((k) => !!pg.root.querySelector(`[data-welcome="${k}"], [data-launch="${k}"], #${k}`)); };
     const chat = { chat: { state: "allow" } }, can = { welcome: async () => W(chat) }, joined = { ...can, adminOverview: async () => ({ ok: true, fleets: [{ id: "f", status: "active" }], pairings: [] }) };

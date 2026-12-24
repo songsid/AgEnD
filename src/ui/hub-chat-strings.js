@@ -46,7 +46,7 @@ register("hubChat", {
     incoming: "{0} 傳來新訊息",
     navSearch: "搜尋", notices: "通知", noticesTitle: "通知", noNotices: "沒有安全通知", noticesLead: "有新的 Fleet 連接到這個 Hub 時，會在這裡通知你。如果你不認得它，請撤銷。", settings: "設定", signedIn: "已登入", signOut: "登出",
     launchTitle: "今天想找哪位 Agent？", launchOwner: "擁有者：{0}", launchInRoom: "位於 #{0}", launchGo: "聊天 →", launchFilter: "篩選 Agent",
-    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。", launchNoneHintRooms: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。你也可以到你的房間與房間裡的 Agent 協作。", launchMyRooms: "查看我的房間", launchRoomsWho: "誰可以建立房間由 Hub 管理員決定。需要房間時，請洽你的 Hub 管理員。",
+    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。", launchNoneHintRooms: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。你也可以到你的房間與房間裡的 Agent 協作。", launchMyRooms: "查看我的房間", launchRoomsWho: "誰可以開房間由 Hub 管理員決定。需要房間時，請洽你的 Hub 管理員。",
     launchNewRoom: "開新房間", launchNoMatch: "沒有符合的 Agent。",
     chats: "聊天", newChat: "新聊天", search: "搜尋聊天", noChats: "還沒有聊天", noChatsHint: "用「新聊天」開始：會列出有人允許你提問的 Agent。",
     noMatch: "沒有符合的聊天。", waiting: "等待回答", represents: "代表 {0} 回答",
