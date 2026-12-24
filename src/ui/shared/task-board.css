@@ -135,7 +135,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tb-seg-btn:hover { background: var(--surface-2); color: var(--text); }
 .tb-seg-btn.active { background: var(--bg); color: var(--text); font-weight: var(--fw-semibold); box-shadow: var(--shadow-1); }
 .tb-seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.tb-find { flex: 0 1 260px; min-width: 160px; }
+.tb-find { flex: 1 1 140px; max-width: 260px; min-width: 120px; }
 .tb-find input { min-height: 30px; }
 
 /* ── The list: a header to sort by, folding groups, priority and ⋯ per row ─────────────────────────────────────── */
@@ -650,7 +650,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tb-view-actions .btn { --drawn: 34px; padding-inline: var(--s-3); }
   .tb-search-toggle { --bx: var(--grow); display: inline-flex; width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; margin-inline: calc(-1 * var(--grow)); }
   .tb-view-bar .tb-view-actions .menu-list { left: auto; right: 0; }
-  .tb-find { flex: 1 1 100%; order: 1; min-width: 0; }
+  .tb-find { flex: 1 1 100%; order: 1; min-width: 0; max-width: none; }
   .tb-find.is-closed { display: none; }
   .tb-filters > * { order: 2; }
   /* The statuses: ONE row of pills that scrolls sideways (the picked one is brought into view: fleet-tasks.js); a status without
