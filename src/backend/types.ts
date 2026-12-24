@@ -600,6 +600,11 @@ export interface RuntimeDialog {
      */
     completeRequest?: (pane: string) => string | null };
   /**
+   * #5906: AgEnD declined something in the agent's name: why, in code-owned words (never the command), from the screen that was
+   * answered. Told to the person once the prompt is proven gone after the key. Needs {@link postDismissNotice}.retryAfterDismissal.
+   */
+  declinedReason?: (pane: string) => string;
+  /**
    * A key used only for the daemon's generation fence.  Implementations must
    * return a stable, non-secret value; never include pane contents or tokens.
    */

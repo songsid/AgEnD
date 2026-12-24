@@ -141,7 +141,7 @@ describe("M-4433: a danger prompt whose choices cannot be read is cancelled with
   it("if it stays, Needs you offers Cancel (Esc) when the choices cannot be read, and never Yes", () => {
     const hold = (backend.getRuntimeDialogs() as any[]).find(d => d.holdOnly && d.interactionKind === "dangerous_command");
     const card = hold.remoteCard(unproven);
-    expect(card).toMatchObject({ kind: "question", options: [{ n: 1, title: "Cancel", submitKey: "Escape" }], noSkip: true, humanOnly: true });
+    expect(card).toMatchObject({ kind: "question", options: [{ n: 1, title: "No", submitKey: "Escape" }], noSkip: true, humanOnly: true });
     expect(card.question).toContain("Do you want to proceed?");
     expect(JSON.stringify(card)).not.toMatch(/"title":"Yes/);
     expect(claudeDangerousCancelCard("no prompt here")).toBeNull();
