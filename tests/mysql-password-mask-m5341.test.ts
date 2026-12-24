@@ -1,0 +1,117 @@
+/**
+ * M-5341: the password glued to -p after a MySQL / MariaDB client is masked however the command is written, a -p that is
+ * another command's own option is not, and the work grows with the length of the text only. The passwords are made up.
+ */
+import { describe, expect, it } from "vitest";
+import { inputOf, maskSecrets, type LogStep } from "../src/log-steps.js";
+import { maskMysqlPasswords as mask } from "../src/mysql-password-mask.js";
+
+const R = "-p[REDACTED]";
+
+describe("M-5341: the MySQL password mask", () => {
+  it("masks a value that crosses or follows character 2,000 of its line, whole", () => {
+    for (const before of [1985, 1995, 2000, 2600]) {
+      const head = `mysql -u root ${"x".repeat(before - 16)} `;
+      expect(mask(`${head}-pMadeUpPw-0123456789-tail shop`)).toBe(`${head}${R} shop`);
+      expect(mask(`${head}-p'made up pw with spaces' shop`)).toBe(`${head}${R} shop`);
+    }
+  });
+
+  it("follows a command onto its next lines (sh, PowerShell, cmd), and not past its end", () => {
+    for (const next of ["\\\n", "\\\r\n", "`\n", "^\r\n"]) expect(mask(`mysql -u root ${next}  -pMadeUp1 shop`), JSON.stringify(next)).toBe(`mysql -u root ${next}  ${R} shop`);
+    expect(mask("mysql -u root -pMade\\\nUp1 shop")).toBe(`mysql -u root ${R} shop`);
+    expect(mask("mysql -u root \\ -pMadeUp1 shop")).toBe(`mysql -u root \\ ${R} shop`);   // the lines already joined into one
+    for (const next of ["\\\n", "\\ ", "\\\n  "]) expect(mask(`ssh db "mysql -u root ${next}-pMadeUp1 shop"`), JSON.stringify(next)).toBe(`ssh db "mysql -u root ${next}${R} shop"`);
+    const two = "mysql -u root shop\nmkdir -pv build"; expect(mask(two)).toBe(two);
+    expect(mask("mysql -u root -p'never closed\nls -la")).toBe(`mysql -u root ${R}\nls -la`);
+  });
+
+  it("masks a quoted value whole when the command is inside JSON text", () => {
+    for (const command of [`mysql -u root -p"made up pw" shop`, `mysql -u root -p"a\\"b c" shop`, "mysql -u root -p'made up pw' shop", "mysql -u root \\\n -pMadeUp1 shop", "cd /srv\nmysql -u root -pMadeUp1 shop"]) {
+      const json = JSON.stringify({ command, description: "Open the shop" }), shown = mask(json);
+      expect(shown, command).toContain(`${R} shop"`);
+      expect(JSON.parse(shown), command).toEqual({ command: command.replace(/-p.* shop$/s, `${R} shop`), description: "Open the shop" });
+    }
+    expect(mask('["mysql","-u","root","-pMadeUp1","shop"]')).toBe(`["mysql","-u","root","${R}","shop"]`);
+    expect(mask('["mysql", "-uroot", "-pmade up", "shop"]')).toBe(`["mysql", "-uroot", "${R}", "shop"]`);
+  });
+
+  /** What a command can be in, and how that escapes it. */
+  const LAYERS: Record<string, (command: string) => string> = {
+    "sh -c '…'": c => `sh -c '${c.replaceAll("'", "'\\''")}' && ls`, "'…' with \"'\"": c => `sh -c '${c.replaceAll("'", `'"'"'`)}' && ls`,
+    'ssh "…"': c => `ssh db "${c.replace(/[\\"$`]/g, "\\$&")}" && ls`, "JSON": c => JSON.stringify({ command: c, description: "Don't stop" }), "a piece of JSON": c => `and": "x", \\"command\\": ${JSON.stringify(JSON.stringify(c)).slice(1, -1)}, \\"n\\": 1`,
+  };
+  const nested = Object.entries(LAYERS).flatMap(([a, f]) => [[a, f] as const, ...Object.entries(LAYERS).filter(([b]) => b !== "a piece of JSON").map(([b, g]) => [`${b} in ${a}`, (c: string) => f(g(c))] as const)]);
+  it.each(nested)("only the password is hidden when the command is in %s", (_name, wrap) => {
+    for (const value of ["MadeUp1", "'made up'", '"made up"', '"a\\"b c"', "'it'\\''s made up'", "made\\ up", '$(echo "made up")', "$'made\\' up'", '"made;up"', '"made\'up x"'])
+      for (const [before, after] of [["mysql -u root ", " shop"], ["docker exec db mysql -e 'use a; b' ", ""], ["cd /srv\nmysql -u root \\\n  ", " > a.sql"], ["mysql -u root \\\n", "; echo 'x y'"]] as const)
+        expect(mask(wrap(`${before}-p${value}${after}`)), `${before}-p${value}${after}`).toBe(wrap(`${before}${R}${after}`));
+    for (const [open, close] of [["'", "'"], ['"', '"']]) expect(mask(wrap(`mysql -u root ${open}-pmade up${close} shop`))).toBe(wrap(`mysql -u root ${open}${R}${close} shop`));
+    for (const plain of ["mysql -u root -p shop", "mysql -u root -p", "mysql shop; mkdir -pv x", "find /etc/mysql -print"]) expect(mask(wrap(plain)), plain).toBe(wrap(plain));
+  });
+
+  it("knows the clients in any case, and the ones the first list left out", () => {
+    for (const client of ["MYSQL", "MySQL.EXE", "MySqlDump", "mysqlsh", "mysqlpump", "mysqlslap", "mysqlbinlog", "mysql_upgrade", "mariadb-check", "mariadb-import", "mariadb-show", "MariaDB-Dump", "C:\\Program` Files\\MySQL\\mysql.exe", '"/opt/my sql/mysql"'])
+      expect(mask(`${client} -u root -pMadeUp1 shop`), client).toBe(`${client} -u root ${R} shop`);
+  });
+
+  it("masks a value that runs a command or names a variable, to its real end", () => {
+    for (const value of ["$(echo MadeUp1 | base64 -d)", '"$(echo "made up" | tr a b)"', "$(printf '%s)' $(cat pw))x", "`echo MadeUp1 | rev`", '"`echo MadeUp1`"', "${PW:-MadeUp1}", "$'made\\'up 1'", '"$PW"'])
+      expect(mask(`mysql -u root -p${value} shop; ls -la`), value).toBe(`mysql -u root ${R} shop; ls -la`);
+  });
+
+  it("a separator inside a quoted argument does not end the command", () => {
+    expect(mask(`mysql -u root -e "use shop; select 1 | 2" -pMadeUp1`)).toBe(`mysql -u root -e "use shop; select 1 | 2" ${R}`);
+    expect(mask("mysql -e 'select 1;\nselect 2;' -pMadeUp1 shop")).toBe(`mysql -e 'select 1;\nselect 2;' ${R} shop`);
+    expect(mask(`docker exec mysql sh -c "mysql -u root -pMadeUp1 shop"`)).toBe(`docker exec mysql sh -c "mysql -u root ${R} shop"`);
+  });
+
+  it("masks an argument quoted as a whole, and a quote closed around the variable", () => {
+    expect(mask(`mysql -u root "-pmade up" shop`)).toBe(`mysql -u root "${R}" shop`);
+    expect(mask(`mysql -u root '-pmade up'tail shop`)).toBe(`mysql -u root '${R} shop`);
+    for (const q of ["'", '"']) expect(mask(`mysql -u root ${q}-pmade up shop\nls`)).toBe(`mysql -u root ${q}${R}\nls`);   // cut before its end
+    expect(mask(`ssh db 'mysql -u root -p'"made up"' shop'`)).toBe(`ssh db 'mysql -u root ${R} shop'`);
+  });
+
+  it("keeps what follows the command visible: a permission card must show all of it", () => {
+    expect(mask(`bash -c "mysql -pMadeUp1" && rm -rf "$HOME/x"`)).toBe(`bash -c "mysql ${R}" && rm -rf "$HOME/x"`);
+    expect(mask(`bash -c "mysql -u root -p" && rm -rf "$HOME/x"`)).toBe(`bash -c "mysql -u root -p" && rm -rf "$HOME/x"`);
+    expect(mask("Run `mysql -pMadeUp1` and then `rm -rf x`.")).toBe(`Run \`mysql ${R}\` and then \`rm -rf x\`.`);
+    expect(mask("mysql -p'made up'; rm -rf 'x'")).toBe(`mysql ${R}; rm -rf 'x'`);
+  });
+
+  it("leaves another command's own -p… alone", () => {
+    for (const plain of [
+      "find /etc/mysql -name '*.cnf' -print", "find /var/lib/mysql -prune -o -print0", "find /etc/mysql -perm 600 -path '*x'",
+      "docker run -d --name mysql -p3306:3306 mysql:8", "docker run --name mysql -p127.0.0.1:3307:3306/tcp mysql", "podman create --name mysql -p3306:3306 mysql",
+      "gcc -o mysql main.c -pthread", "g++ -I/usr/include/mysql db.cc -pthread", "mkdir /var/lib/mysql -pv", "sudo cp /etc/mysql /backup/mysql -pr",
+      "mysql -u root -p shop", "mysql -P3306 -u root", "(use mysql -p)", "my_mysql -pfoo", "mysql_config -pfoo", "apt install mysql-client; ssh -p8080 host",
+    ]) expect(mask(plain), plain).toBe(plain);
+    // The same shapes after the client itself are passwords.
+    for (const value of ["rint", "thread", "3306:3306", "v"]) expect(mask(`mysql -u root -p${value} shop`), value).toBe(`mysql -u root ${R} shop`);
+    expect(mask("find . -name x -exec mysql -u root -pMadeUp1 {} +")).toBe(`find . -name x -exec mysql -u root ${R} {} +`);
+    expect(mask("docker run --rm mysql mysql -h db -pMadeUp1")).toBe(`docker run --rm mysql mysql -h db ${R}`);
+  });
+
+  it("the work grows with the text only: 16 times the text takes nowhere near 256 times as long", () => {
+    const time = (text: string) => { let best = Infinity; for (let k = 0; k < 5; k++) { const t = performance.now(); mask(text); best = Math.min(best, performance.now() - t); } return best; };
+    const shapes: Record<string, (n: number) => string> = {
+      "words": n => `mysql ${"ab ".repeat(n)}-pMadeUp1`, "one long word": n => `mysql ${"a".repeat(3 * n)}`, "names": n => "mysql ".repeat(n), "values": n => `mysql ${"-pa ".repeat(n)}`,
+      "open quotes": n => `mysql ${"-p'a ".repeat(n)}`, "escaped quotes": n => `mysql ${'-p\\"a '.repeat(n)}`, "one escaped quote each line": n => `mysql \\\n${'-p\\"a \\\n'.repeat(n)}`, "backticks": n => `mysql -p${"`a".repeat(n)}`,
+      "substitutions": n => `mysql -p${"$(".repeat(n)}`, "backslashes": n => `mysql -p"${"\\".repeat(3 * n)}`, "quotes in words": n => `mysql ${`a="b' `.repeat(n)}`, "escaped quotes before a quote": n => `mysql "${'\\" '.repeat(n)}`, "JSON": n => JSON.stringify({ a: JSON.stringify({ c: "mysql -p'a b' \"x\" ".repeat(n / 8) }) }), "layers side by side": n => `mysql ${`-e "x 'y' z" `.repeat(n / 4)}`, "layers that never close": n => `mysql ${`("'\`$( `.repeat(n)}`, "lines of escaped quotes": n => 'mysql \\"a -p\\"b\n'.repeat(n / 4), "values in backticks": n => `mysql ${"-p`a` ".repeat(n)}`, "commas": n => `["mysql"${',"-p"'.repeat(n)}]`,
+    };
+    for (const [name, make] of Object.entries(shapes)) {
+      const n = name === "values in backticks" ? 17_000 : 4_000, small = time(make(n)), large = time(make(16 * n));   // that one is quick: it shows only on more text
+      expect(large, `${name}: ${small.toFixed(2)} ms, then ${large.toFixed(2)} ms`).toBeLessThan(Math.max(40, small * 80));
+    }
+  }, 30_000);
+
+  it("is the rule the Log, the chat's steps and the permission cards use", () => {
+    // A command as a list of its words (each is masked by itself, so the client's name is another string).
+    const step = (input: unknown) => { const s = {} as LogStep; inputOf(s, input); return JSON.stringify(s); };
+    expect(step({ command: ["sudo", "/usr/bin/mysql", "-u", "root", "-pmade up", "-p", "shop"] })).toContain(R);
+    expect(step({ command: ["sudo", "/usr/bin/mysql", "-u", "root", "-pmade up", "-p", "shop"] })).not.toContain("made up");
+    expect(step({ command: ["mkdir", "-pv", "mysql"] })).toContain("-pv");
+    expect(maskSecrets("MYSQL -u root \\\n -p'made up' shop")).toBe(`MYSQL -u root \\\n ${R} shop`);
+  });
+});
