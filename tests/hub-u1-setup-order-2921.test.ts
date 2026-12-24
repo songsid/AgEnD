@@ -11,7 +11,7 @@ afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount()
 const paired = { state: "paired", binding: "b".repeat(64), hub: { hubId: "11111111-2222-4333-8444-555555555555", name: null, memberOrigin: "https://member.example.test", webOrigin: "https://hub.example.test", fingerprint: { kind: "hub-key", digest: "f".repeat(64) } }, link: "online" };
 
 async function section(pairing: unknown, folded = false, { hubHost = false, hash = "" } = {}) {
-  const pg = page({ url: "http://127.0.0.1:19280/settings/hub", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+  const pg = page({ url: "http://127.0.0.1:19280/settings/hub" + hash, storage: { agend_tour_done: "1" } }); mounted.push(pg);
   pg.document.body.dataset.hubSetup = "1";
   // Answer every read the cards make as the real server would for this one pairing (the embedded pairing card re-reads
   // /api/hub/member/pairing; an empty answer there would read as "not connected" and unfold the card mid-test).
@@ -23,7 +23,6 @@ async function section(pairing: unknown, folded = false, { hubHost = false, hash
   };
   (await import("/assets/app-i18n.js")).setLang("en", { store: false });
   const { HubSection } = await import("/ui/js/settings-hub-section.js");
-  if (hash) pg.window.location.hash = hash;
   await pg.mount(h(HubSection, { hubHost, hubOrigin: hubHost ? "https://hub.example.test:19443" : "", overPublicLink: false }));
   // The fold follows the connection card's reported state (an effect after its read): wait for the state this case expects.
   await until(() => { const c = pg.root.querySelector("#hub-connection"); return c && c.getAttribute("data-state") !== "unknown" && (hubHost ? pg.root.querySelector(".hub-run-settings a") : pg.root.querySelector("#hub-setup"))
