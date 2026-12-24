@@ -29,7 +29,9 @@ it("the replies' list is as high with a scrollbar as without: its room is there 
   expect(read("src/ui/shared/app.css")).toContain(".qr-line { min-height: calc(var(--qr-btn) + 8px); }"); expect(read("src/ui/shared/tokens.css")).toMatch(/--s-2: 8px;/);
 });
 it("the chip's counts that don't fit take no room; asked anew each time", async () => {
-  const dom = installDom({}); const { fitCounts } = await import("../src/ui/subagent-row.js") as any; dom.restore();
+  const dom = installDom({});
+  // @ts-expect-error -- a browser module without type declarations
+  const { fitCounts } = await import("../src/ui/subagent-row.js"); dom.restore();
   const at: Record<string, string> = {}; let below = 0; const chip = { querySelector: (q: string) => ({ offsetTop: q.endsWith(".note") ? below : 0 }), setAttribute: (k: string, v: string) => { at[k] = v; }, removeAttribute: (k: string) => { delete at[k]; } };
   fitCounts(chip); expect(at).toEqual({}); below = 28; fitCounts(chip); expect(at).toEqual({ "data-counts": "off" }); below = 0; fitCounts(chip); expect(at).toEqual({});
   expect(css).toContain('.work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }');
