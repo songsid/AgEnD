@@ -129,6 +129,10 @@ export function validRoomEmoji(s: unknown): s is string {
 const patchSchema = z.strictObject({ external:z.strictObject({id:uuid,allow:z.boolean()}).optional(), name: label.optional(), purpose:purpose.optional(), allMention: z.boolean().optional(), membersCanAddOwnAgents: z.boolean().optional(), historyForNew: z.enum(["since-join", "all"]).optional(), archived: z.boolean().optional(), assistant: z.boolean().optional(),
   office: z.strictObject({ enabled: z.boolean().optional(), style: z.enum(ROOM_OFFICE_STYLES).optional() }).optional() });
 
+/** An event's data as this person may see it: an agent's owner also gets why it can't answer. The shared data itself for everyone else. */
+const ownerPresence = (event: RoomEvent, person: string): Record<string, unknown> =>
+  event.ownerOnly && event.ownerOnly.person === person ? { ...event.data, ...event.ownerOnly.data } : event.data;
+
 export class HubRoomRefusal extends Error {
   constructor(readonly status: number, readonly code: string, readonly details: Record<string, string | number> = {}) { super(`Room: ${code}`); }
 }
@@ -462,7 +466,7 @@ export class HubGroupRooms {
         const withdrawnRow = row.stage === "not-answered" && (reason === "asker-withdrawn" || reason === "withdrawn-by-other" || row.author_kind === "assistant"
           && !!db.prepare("SELECT 1 FROM hub_room_assistant_calls WHERE reply_id=? AND reason IN ('withdrawn','withdrawn-by-other')").get(row.id));
         const reactions = this.reactions(db, row.id), buttons = row.author_kind === "agent" ? this.buttons.view(db, row.id, id => this.memberName(db, id)) : undefined;
-        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(withdrawnRow ? { reasonCode: "asker-withdrawn" as const } : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
+        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(row.stage === "not-answered" && reason === "cannot-answer" ? {reasonCode:"cannot-answer" as const} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(withdrawnRow ? { reasonCode: "asker-withdrawn" as const } : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
   }
   /** M-3127: a post's reactions, each emoji in the order it first appeared, its members in the order they reacted. */
   private reactions(db: DB, postId: string): NonNullable<RoomMessage["reactions"]> {
@@ -652,7 +656,7 @@ export class HubGroupRooms {
       }
       const members = (db.prepare("SELECT * FROM hub_room_members WHERE room_id=? ORDER BY kind,id LIMIT 201").all(room.id) as MemberRow[]).map(m => {
         if (m.kind === "assistant") return { id: "assistant", kind: m.kind, name: "Hub assistant", presence: this.assistant.presence(room.id) };
-        if (m.kind === "agent") { const e = readExposure(db, m.subject); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, owner: { name: this.name(db, m.owner_at_join ?? "") }, ...this.agents.presence(m.subject) }; }
+        if (m.kind === "agent") { const e = readExposure(db, m.subject); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, owner: { name: this.name(db, m.owner_at_join ?? "") }, ...this.agents.presenceFor(m.subject, personKeyString(link.owner), db) }; }
         return { id: m.subject, kind: m.kind, name: this.name(db, m.subject), presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
       });
       const visible=link.features.has("external-agent-v1")?[...members,...this.externalRoster(db,room.id).map(({intro,...m})=>m)]:members;
@@ -1083,7 +1087,7 @@ export class HubGroupRooms {
         if (m.kind === "assistant") return { id: "assistant", kind: m.kind, name: "Hub assistant", role: m.role, presence: this.assistant.presence(id) };
         if (m.kind === "agent") { const e = readExposure(db, m.subject), look = memberLook(e?.fleet_id ? lookOf(e.fleet_id, m.subject) : null); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, ...(look ? { look } : {}), ...agentIntro(db,m.subject), role: m.role,
           ...(e ? { agentKind: e.source_kind === "personal" ? "personal" as const : "fleet" as const } : {}),
-          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presence(m.subject, db), canAsk: canAsk.has(m.subject) || ownerAsks(m.subject) }; }
+          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presenceFor(m.subject, me, db), canAsk: canAsk.has(m.subject) || ownerAsks(m.subject) }; }
         return { id: m.id, kind: m.kind, name: this.name(db, m.subject), role: m.role,
           signedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(m.subject),
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
@@ -2059,7 +2063,7 @@ export class HubGroupRooms {
       snapshot.joined_sequence !== member.joined_sequence)) return undefined;
     if (event.type === "unread.changed") return { roomId: event.roomId, unread: snapshot!.count };
     if ((event.type === "presence.changed" || event.type === "member.changed") &&
-      !event.includeUnread && event.sequence === undefined && !event.data.message) return event.data;
+      !event.includeUnread && event.sequence === undefined && !event.data.message) return ownerPresence(event, member.subject);
     if (event.type === "room.changed" && event.sequence === undefined && !event.includeUnread && !event.data.message) {
       // Session expiry and assistant presence can change without any SQL writes.
       return this.core.atomic(db => {
@@ -2125,7 +2129,7 @@ export class HubGroupRooms {
         if (typeof memberId !== "string" || !db.prepare(
           "SELECT 1 FROM hub_room_members WHERE room_id=? AND kind IN ('assistant','agent') AND subject=?"
         ).get(roomId, memberId)) return null;
-        const status = memberId === "assistant" ? { presence: this.assistant.presence(roomId) } : this.agents.presence(memberId, db);
+        const status = memberId === "assistant" ? { presence: this.assistant.presence(roomId) } : this.agents.presenceFor(memberId, enrolled.subject, db);
         event = { ...event, data: { roomId, memberId, ...status } };
       }
       return this.projectEvent(db, member, event, undefined);
@@ -2160,6 +2164,6 @@ export class HubGroupRooms {
     }
     if (event.includeUnread) return { ...event.data, ...unreadData() };
     if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };
-    return event.data;
+    return ownerPresence(event, me);
   }
 }

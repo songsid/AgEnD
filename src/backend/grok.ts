@@ -331,6 +331,15 @@ function grokMemoryDialog(): RuntimeDialog {
   };
 }
 
+/** S-678: Grok's sign-in screen: its menu, or the code to approve in a browser, down to the last row (1.0.77, 1.0.89 captures). */
+export function grokSignInScreenActive(pane: string): boolean {
+  const menu = grokSignInDialog();
+  if (menu.isActive!(pane)) return true;
+  const rows = pane.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+  return /^ctrl\+q +quit$/.test(rows.at(-1) ?? "") && /^Waiting for approval\b/.test(rows.at(-2) ?? "")
+    && rows.slice(-8).includes("Approve in your browser to finish signing in.");
+}
+
 function grokSignInDialog(): RuntimeDialog {
   const pattern = /^[ \t]*Sign in with Grok[ \t]+l[ \t]*\r?\n[ \t]*Quit[ \t]+q[ \t]*$/m;
   return {

@@ -21,13 +21,13 @@ export interface RoomMessage {
   files?: { id: string; name: string; size: number; mime: string; url: string }[];
   warning?: "assistant-unavailable";
   /** M-4399: `withdrawn` answers ended because the asker withdrew the question (counted in neither failed nor blocked). */
-  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; withdrawn?: number; /** M-5127 */ withdrawnBy?: "other"; reason?: "share-needs-reshare" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" | "withdrawn" };
+  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; withdrawn?: number; /** M-5127 */ withdrawnBy?: "other"; reason?: "share-needs-reshare" | "cannot-answer" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" | "withdrawn" };
   answerTo?: string;
   /** A completed reaction has no text bubble and is never a pending worker. */
   acknowledgedByReaction?: true;
   /** The immediate question's person-member id (same identity as room.me.id), never an agent owner's id. */
   askedBy?: string;
-  reasonCode?: "sharing-policy-wait" | "sharing-policy-released" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare" | "asker-withdrawn";
+  reasonCode?: "sharing-policy-wait" | "sharing-policy-released" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare" | "cannot-answer" | "asker-withdrawn";
   stage?: "queued" | "working" | "answered" | "not-answered";
   /** M-3951, a 1:1 question (the asker's own): the Hub's receipt stage its delivery mark shows (Fleet chat ticks). */
   receiptStage?: import("../types.js").HubReceiptStage;
@@ -55,5 +55,7 @@ export interface RoomEvent {
   readPerson?: string;
   /** Project the post and unread count under the same viewer check. */
   includeUnread?: true;
+  /** S-678: more data for this one person's own pages (why their agent is paused). Never part of `data`, which every member gets. */
+  ownerOnly?: { person: string; data: Record<string, unknown> };
   sequence?: number;
 }

@@ -82,6 +82,7 @@ import { readAgentFile } from "./agent-file-read.js";
 import { sendTaskWrite } from "./task-attach-client.js";
 import { ASSET_UPLOAD_MAX_BYTES, receivePreview, sendAssetInParts, writePreview } from "./web-asset-parts.js";
 import { LOGIN_FLOWS } from "./login-flows.js";
+import { signInScreenActive } from "./signin-screen.js";
 import { ProgressAccumulator, isSearchProgram, summarizeProgress } from "./tool-progress.js";
 import { assembleSystemPrompt, resolveWorkflowText, type PromptFileContext } from "./prompt-file-ref.js";
 import { isCrossInstanceVisibility } from "./cross-instance-notice.js";
@@ -158,7 +159,7 @@ import { codexPackageProblemMessage } from "./backend/codex-package.js";
 import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
-import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
+import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
 import { unrecognisedPromptShape, type PromptShape } from "./unrecognised-prompt.js";
 import { selectionCard } from "./selection-card.js";
 import type { InteractionOwner, InteractionSnapshot } from "./backend/types.js";
@@ -2052,6 +2053,27 @@ export class Daemon extends EventEmitter {
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
+  /** S-678: this CLI's sign-in screen as the last reads of the pane found it: since when, and when last. null: the last read was without it. */
+  private signInSeen: { owner: InteractionOwner; since: number; at: number } | null = null;
+
+  private noteSignInScreen(pane: string, monotonicAt: number): void {
+    const owner = this.interactionOwner(), had = this.signInSeen;
+    this.signInSeen = !signInScreenActive(this.config.backend ?? "claude-code", pane) ? null
+      : { owner, since: had && sameInteractionOwner(had.owner, owner) ? had.since : monotonicAt, at: monotonicAt };
+  }
+
+  /**
+   * S-678: how this running CLI is known to be signed out. `screen`: its sign-in screen is up, in two reads of the pane or more
+   * and not long ago. `ended`: it said itself that its sign-in ended (Claude's own record). null: not known to be. Nothing is
+   * read or probed here, and an auth failure only suspected from words on the pane doesn't count.
+   */
+  signInNeeded(): "screen" | "ended" | null {
+    const seen = this.signInSeen;
+    if (seen && sameInteractionOwner(seen.owner, this.interactionOwner())
+      && seen.at - seen.since >= INTERACTION_CONFIRM_MS && performance.now() - seen.at < INTERACTION_STALE_MS) return "screen";
+    return this.claudeSignInLostIssue() ? "ended" : null;
+  }
+
   /** #2795: the auth pattern match the token-free check is still to judge; it arms nothing until confirmAuthFailure(). */
   private unverifiedAuthMatch: { key: string; at: number; gate: boolean } | null = null;
   /**
@@ -5647,6 +5669,7 @@ export class Daemon extends EventEmitter {
         // The scan of this pane is synchronous until it answers a dialog (an await) or ends: attributed (#1235).
         scanStartedAt = performance.now();
         if (stale()) return;
+        this.noteSignInScreen(pane, captureMono);
         if (!dialogsOnly) this.trackUnrecognisedPrompt(pane, captureMono, this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt);
         // The backend's dialogs, and #1691's catch-all while an unrecognised prompt is active (decided just above).
         const dialogs = this.runtimeDialogs();

@@ -5,9 +5,13 @@ import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import {roomDeliveryAsker} from "./asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,ROOM_ASKER_FRESH_MS,ROOM_ASKER_RETENTION_MS} from "../room-asker-identity-model.js";
 import {roomAskIdentityDigest} from "../room-asker-identity.js";
-import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
+import {HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_CANNOT_ANSWER_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "../room-brief-model.js";
 import {roomRoster,previousRoster,buildRoomBrief,confirmRoomBrief} from "./brief.js";
+/** What a room shows of an agent: its state and, for its owner only, why it can't answer. */
+export interface RoomAgentPresence { presence: "online" | "idle" | "working" | "paused" | "offline" | "later"; presenceReason?: string; presenceNote?: string }
+/** S-678: what everyone in the room may know. "Its Fleet needs an AgEnD update" is no pause: whoever wants to ask it is told to see its owner. */
+const sharedPresence = (p: RoomAgentPresence): RoomAgentPresence => ({ presence: p.presence, ...(p.presence === "offline" && p.presenceReason === "update" ? { presenceReason: "update" } : {}) });
 /** Durable group-room deliveries. Room consent is separate from one-to-one grants. */
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -110,19 +114,28 @@ export class HubRoomAgents {
     const ids = this.core.atomic(db => db.prepare("SELECT id FROM hub_exposures WHERE fleet_id=?").all(fleetId) as { id: string }[]);
     for (const row of ids) this.presenceChanged(row.id);
   }
+  /** An agent's state as anyone in the room may know it. Why it is paused or offline is its owner's alone: presenceFor. */
   presence(exposureId: string, batchDb?: import("better-sqlite3").Database) {
+    return { presence: this.fullPresence(exposureId, batchDb).presence };
+  }
+  /** S-678 (user, 12-24): the same, with why it can't answer only when `person` is the agent's owner. */
+  presenceFor(exposureId: string, person: string, batchDb?: import("better-sqlite3").Database): RoomAgentPresence {
+    const { owner, ...full } = this.fullPresence(exposureId, batchDb);
+    return owner !== null && owner === person ? full : sharedPresence(full);
+  }
+  private fullPresence(exposureId: string, batchDb?: import("better-sqlite3").Database): RoomAgentPresence & { owner: string | null } {
     const read = <T>(work: (db: import("better-sqlite3").Database) => T): T => batchDb ? work(batchDb) : this.core.atomic(work);
     return read(db => {
       const row = readExposure(db, exposureId);
-      if (!row) return { presence: "offline" as const };
-      const e = exposureOf(row), link = e.fleetId?this.links.get(e.fleetId):undefined;
-      if (e.state !== "published") return { presence: "paused" as const, presenceReason: "operator" as const };
-      if(e.kind==="personal")return {presence:this.core.deps.personal?.presence(exposureId)??"offline" as const};
-      if (!link?.current()) return { presence: "offline" as const };
-      if (!this.supports(link)) return { presence: "offline" as const, presenceReason: "update" as const };
+      if (!row) return { owner: null, presence: "offline" as const };
+      const owner = row.owner, e = exposureOf(row), link = e.fleetId?this.links.get(e.fleetId):undefined;
+      if (e.state !== "published") return { owner, presence: "paused" as const, presenceReason: "operator" as const };
+      if(e.kind==="personal")return {owner,presence:this.core.deps.personal?.presence(exposureId)??"offline" as const};
+      if (!link?.current()) return { owner, presence: "offline" as const };
+      if (!this.supports(link)) return { owner, presence: "offline" as const, presenceReason: "update" as const };
       const state = this.states.get(exposureId);
       const value = state?.link === link ? state.value : null;
-      return { presence: value?.state ?? "idle", ...(value?.reason ? { presenceReason: value.reason } : {}), ...(value?.note ? { presenceNote: value.note } : {}) };
+      return { owner, presence: value?.state ?? "idle", ...(value?.reason ? { presenceReason: value.reason } : {}), ...(value?.note ? { presenceNote: value.note } : {}) };
     });
   }
   publicationChanged(fleetId?: string, exposureId?: string): void {
@@ -133,9 +146,10 @@ export class HubRoomAgents {
     for (const row of ids) this.presenceChanged(row.subject); this.wake();
   }
   private presenceChanged(exposureId: string): void {
-    const projection = this.presence(exposureId);
+    // Everyone gets the state. The reason goes along beside it, for the owner's own pages only (service.ts presenceData).
+    const { owner, ...full } = this.fullPresence(exposureId), shared = sharedPresence(full);
     const rooms = this.core.atomic(db => db.prepare("SELECT room_id FROM hub_room_members WHERE kind='agent' AND subject=?").all(exposureId) as { room_id: string }[]);
-    for (const { room_id: roomId } of rooms) this.emit({ type: "presence.changed", roomId, data: { roomId, memberId: exposureId, ...projection } });
+    for (const { room_id: roomId } of rooms) this.emit({ type: "presence.changed", roomId, data: { roomId, memberId: exposureId, ...shared }, ...(owner !== null && (full.presenceReason || full.presenceNote) ? { ownerOnly: { person: owner, data: { ...full } } } : {}) });
   }
   /** M-3596: whether this agent's state was reported on its fleet's current link (an older member never reports it). */
   reported(exposureId: string): boolean {
@@ -208,9 +222,10 @@ export class HubRoomAgents {
     const missing=total===1&&failed===1&&db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='finished-without-answer'").get(parentId);
     const stopped = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='owner-stopped-sharing'").get(parentId);
     const lapsed = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='share-needs-reshare'").get(parentId);
+    const cannot = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='cannot-answer'").get(parentId);
     return { total, answered: n("answered"), working: n("sent"), later: n("queued"),
       ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}), ...(byOther ? { withdrawnBy: "other" as const } : {}),
-      ...(total === 1 && failed === 1 ? { reason: missing?"finished-without-answer" as const:"expired" as const } : total === 1 && blocked === 1 ? { reason: lapsed ? "share-needs-reshare" as const : stopped ? "owner-stopped-sharing" as const : "retired" as const }
+      ...(total === 1 && failed === 1 ? { reason: missing?"finished-without-answer" as const:"expired" as const } : total === 1 && blocked === 1 ? { reason: lapsed ? "share-needs-reshare" as const : stopped ? "owner-stopped-sharing" as const : cannot ? "cannot-answer" as const : "retired" as const }
         : total === 1 && withdrawn === 1 ? { reason: "withdrawn" as const } : {}) };
   }
   /** Called inside the person's message transaction, once per idempotency key. */
@@ -596,7 +611,7 @@ export class HubRoomAgents {
     // A late missing-answer marker cannot undo acknowledgement. A real answer may recover a lost reaction result.
     if (body.notAnswered && reactionAnswered(d)) return ack();
     if(body.notAnswered){
-      if(!link.features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))throw new HubProtocolError("incompatible");
+      if(!link.features.has(body.notAnswered==="cannot-answer"?HUB_ROOM_CANNOT_ANSWER_CAPABILITY:HUB_ROOM_ANSWER_STATUS_CAPABILITY))throw new HubProtocolError("incompatible");
       if(d.answer_id||!pending(d)||!this.core.atomic(db=>this.valid(db,d))||this.core.now()>=d.expires_at)return ack();
       const permit=await this.permission(d,link);
       if(!await this.core.eligible(personFromString(d.asker))||!await this.core.eligible(link.owner))throw new HubProtocolError("unavailable");
@@ -604,8 +619,9 @@ export class HubRoomAgents {
         const now=db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(d.id) as Delivery;
         if(!link.current())throw new HubProtocolError("stale");
         if(now.answer_id||!pending(now)||!this.valid(db,now)||this.core.now()>=now.expires_at||now.reason_code==="finished-without-answer")return;
-        settleDelivery(db, d.id, { kind: "missing" });
-        this.core.audit(tx,{requestId:body.answerId,actor:{kind:"person",person:link.owner},action:"room.answer-missing",result:"completed",roomId:d.room_id,messageId:d.reply_id,exposureId:d.exposure_id,fleetId:link.fleetId,reasonCode:"finished-without-answer"});
+        // S-678: an agent that can take no Hub question at all has no late answer either: that question ends for good.
+        settleDelivery(db, d.id, body.notAnswered === "cannot-answer" ? { kind: "retired", reason: "cannot-answer" } : { kind: "missing" });
+        this.core.audit(tx,{requestId:body.answerId,actor:{kind:"person",person:link.owner},action:"room.answer-missing",result:"completed",roomId:d.room_id,messageId:d.reply_id,exposureId:d.exposure_id,fleetId:link.fleetId,reasonCode:body.notAnswered});
       },permit);this.update(d);return ack();
     }
     if (d.answer_id) {

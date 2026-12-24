@@ -144,4 +144,10 @@ describe("the words", () => {
     expect(ended()).toBe("A didn't answer. You can ask again."); expect(ended({}, { total: 1, failed: 1 })).toBe("A didn't answer. You can ask again.");
     expect(ended({}, { total: 1, blocked: 1 })).toBeNull(); expect(ended({ reasonCode: "owner-declined" })).toBeNull(); expect(ended({ author: { kind: "assistant", name: "x" } })).toBeNull();
   });
+  it.each([["en", "A can't take questions from the Hub. Its owner, Olga, can check it.", "A can't take questions from the Hub. Its owner can check it."],
+    ["zh-TW", "A 無法接收 Hub 的問題，可以請擁有者 Olga 檢查。", "A 無法接收 Hub 的問題，可以請擁有者檢查。"]])("S-678: an agent that can take no Hub question: says so, and who can check it (%s)", (lang, named, unnamed) => {
+    i18n.setLang(lang, { store: false });
+    const ended = (author: any) => waiting.endedText({ ...row("A", "not-answered"), reasonCode: "cannot-answer", author }, { total: 1, blocked: 1, reason: "cannot-answer" });
+    expect(ended({ kind: "agent", id: "A", name: "A", owner: { name: "Olga" } })).toBe(named); expect(ended({ kind: "agent", id: "A", name: "A" })).toBe(unnamed);
+  });
 });

@@ -35,8 +35,10 @@ it("adds only an owner's own published agent directly and projects portable pres
   const w = await world(), detail = (await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.id}`)).json;
   expect(detail.members.find((m: any) => m.kind === "agent")).toMatchObject({ id: w.e.id, name: "Notes", owner: { name: "Hub Admin" }, presence: "idle" });
   await r!.http.receive(r!.frame("agent.state", { exposureId: w.e.id, state: "paused", reason: "auth" }, w.link) as never, w.link);
-  const held = (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}`)).json.members.find((m: any) => m.id === w.e.id);
-  expect(held).toMatchObject({ presence: "paused", presenceReason: "auth" }); expect(held.presenceNote).toBeUndefined();
+  const held = async (who: typeof w.a) => (await r!.call(who, "GET", `/hub/v1/rooms/${w.id}`)).json.members.find((m: any) => m.id === w.e.id);
+  // S-678: why it is paused is for its owner only.
+  expect(await held(w.admin)).toMatchObject({ presence: "paused", presenceReason: "auth" }); expect((await held(w.admin)).presenceNote).toBeUndefined();
+  expect(await held(w.a)).toMatchObject({ presence: "paused" }); expect(await held(w.a)).not.toHaveProperty("presenceReason");
   const other = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.id}/members`, { kind: "agent", id: randomUUID() }); expect(other.status).toBe(404);
 });
 

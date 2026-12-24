@@ -41,7 +41,9 @@ rest start folded behind "Show 7 more" (the count matches the hidden rows).
 An offline agent answers when it's back, and its answer lands in the same
 thread.
 When its time runs out (24 hours) with no answer: "Notes didn't answer. You
-can ask again." The room assistant's answers
+can ask again." If the agent can't take questions from the Hub at all, for
+example because it runs over ACP, the question ends at once: "Notes can't take
+questions from the Hub. Its owner, Olga, can check it." The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). When the agent can't answer, everyone in the room
