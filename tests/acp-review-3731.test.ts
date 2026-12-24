@@ -99,7 +99,7 @@ describe("must-fix 1: an ACP runner never runs with fewer limits than a tmux one
     expect(() => h.runner.registerHubContactAdmission("cid", "q", async () => () => true)).toThrow(/Hub questions are not available/);
     const daemonsGet = vi.fn();
     const fake = { shuttingDown: false, requestContextAdmission: undefined, hubAgentConfig: () => ({ backend: "grok", cli_adapter: "acp" }),
-      instanceRunsAcp: (name: string) => name === "worker", logger: { info: vi.fn(), warn: vi.fn() }, daemons: { get: daemonsGet } };
+      instanceRunsAcp: (name: string) => name === "worker", hubQuestionRefusal: (FleetManager.prototype as any).hubQuestionRefusal, logger: { info: vi.fn(), warn: vi.fn() }, daemons: { get: daemonsGet } };
     const delivered = await (FleetManager.prototype as any).deliverHubQuestion.call(fake, { agent: "worker", stillCurrent: () => true, correlationId: "c" });
     expect(delivered).toBe(false);
     expect(daemonsGet).not.toHaveBeenCalled();

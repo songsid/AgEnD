@@ -30,7 +30,7 @@ import { codexMetadataHomes } from "./backend/codex-metadata.js";
 import { claudeMinimumError, cliVersionBelow } from "./claude-model-minimum.js";
 import { quotaNoticeProblem } from "./quota-notice-config.js";
 import { quotaHistoryCount, quotaAfterInput } from "./pane-quota-history.js";
-import { dialogScreenText } from "./dialog-screen-text.js";
+import { dialogQuestion, dialogScreenText } from "./dialog-screen-text.js";
 import { readActiveKiroModel } from "./backend/kiro.js";
 import { dashboardAccessOf } from "./dashboard-permissions.js";
 import { sendPackSources } from "./web-office-pack-read.js";
@@ -158,10 +158,10 @@ import { codexPackageProblemMessage } from "./backend/codex-package.js";
 import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
-import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
+import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
 import { unrecognisedPromptShape, type PromptShape } from "./unrecognised-prompt.js";
 import { selectionCard } from "./selection-card.js";
-import type { InteractionOwner, InteractionSnapshot } from "./backend/types.js";
+import type { InteractionKind, InteractionOwner, InteractionSnapshot } from "./backend/types.js";
 import type { KiroLogLaunch } from "./kiro-log-gate.js";
 
 
@@ -779,6 +779,12 @@ const CODEX_SWITCH_ROLLOUT_READ = 4 * 1024 * 1024;
 interface CodexSwitchBefore { rollout: { path: string; offset: number } | null; answers: number; version: string | null }
 /** A blocking dialog still on screen this long after first being seen is reported for a human. */
 const DIALOG_PARKED_NOTIFY_MS = 60_000;
+/** #5906: one AgEnD never answers (`holdOnly`) has nothing to wait for: reported after this long, once it is no repaint. */
+const DIALOG_HELD_NOTIFY_MS = 10_000;
+/** #5906: a reported dialog still on screen is said again this long after the report, then each time after the last one. */
+const DIALOG_REMINDER_MS = [15 * 60_000, 60 * 60_000];
+/** #5906 (leader 12-24): a prompt no table knows is a reading of the screen's shape, which can be wrong: this many reminders at most. */
+const UNRECOGNISED_REMINDERS_MAX = 3;
 /** #2675: a card a person can answer from the chat is posted once it has been on screen, unchanged, this long. */
 const REMOTE_CARD_STABLE_MS = 1_500;
 /** #1691: a prompt no table knows must sit unchanged this long (monotonic) before it holds deliveries and is reported. */
@@ -1685,6 +1691,12 @@ export class Daemon extends EventEmitter {
   private heldReasonLoggedKey: string | null = null;
   private dialogParkedInteractionEpisode: number | null = null;
   private dialogParkedReported = false;
+  /** #5906: since when (monotonic) every read has shown a hold-only entry of the tracked dialog; null: the last one did not. */
+  private dialogHeldSince: number | null = null;
+  /** #5906: when (monotonic) the tracked dialog was last said, first seen, and how many reminders went out. */
+  private dialogSaidAt = 0;
+  private dialogFirstSeenAt = 0;
+  private dialogReminders = 0;
   /**
    * #2897: a "needs a human" notice is out for a dialog, and what it lives with: "parked" — the parked clock (retired when
    * that dialog leaves the pane or another replaces it); "answer" — an answer episode of a dialog the parked clock does
@@ -1766,6 +1778,9 @@ export class Daemon extends EventEmitter {
   } | null = null;
   /** Current stdin-owning runtime dialog, independent from execution state. */
   private inputBlockedDialogKey: string | null = null;
+  /** #5906: what kind of dialog that is, for a notice (never the pattern it is matched by). */
+  private inputBlockedDialogKind: InteractionKind = "dialog";
+  private inputBlockedDialogQuestion: string | null = null;
   private readonly interactionObservation = new InteractionObservation();
   private interactionConfirmationTimer: ReturnType<typeof setTimeout> | null = null;
   private interactionOutputRevision = 0;
@@ -2052,6 +2067,31 @@ export class Daemon extends EventEmitter {
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
+  /**
+   * S-678: this CLI's sign-in screen as the last accepted reads of the pane found it: since when, and when last. null: the last
+   * one was without it. Only reads that observeInteractionPane took count: one that ends after a newer read says nothing.
+   */
+  private signInSeen: { owner: InteractionOwner; since: number; at: number } | null = null;
+
+  private noteSignInScreen(pane: string, monotonicAt: number): void {
+    const owner = this.interactionOwner(), had = this.signInSeen;
+    // After a gap in the reads it has to be confirmed again: what was on the pane meanwhile is not known.
+    const goesOn = had && sameInteractionOwner(had.owner, owner) && monotonicAt - had.at < INTERACTION_STALE_MS;
+    this.signInSeen = this.backend?.signInScreenActive?.(pane) !== true ? null : { owner, since: goesOn ? had.since : monotonicAt, at: monotonicAt };
+  }
+
+  /**
+   * S-678: how this running CLI is known to be signed out. `screen`: its sign-in screen is up, in two reads of the pane or more
+   * and not long ago. `ended`: it said itself that its sign-in ended (Claude's own record). null: not known to be. Nothing is
+   * read or probed here, and an auth failure only suspected from words on the pane doesn't count.
+   */
+  signInNeeded(): "screen" | "ended" | null {
+    const seen = this.signInSeen;
+    if (seen && sameInteractionOwner(seen.owner, this.interactionOwner())
+      && seen.at - seen.since >= INTERACTION_CONFIRM_MS && performance.now() - seen.at < INTERACTION_STALE_MS) return "screen";
+    return this.claudeSignInLostIssue() ? "ended" : null;
+  }
+
   /** #2795: the auth pattern match the token-free check is still to judge; it arms nothing until confirmAuthFailure(). */
   private unverifiedAuthMatch: { key: string; at: number; gate: boolean } | null = null;
   /**
@@ -4172,7 +4212,7 @@ export class Daemon extends EventEmitter {
     if (this.claudeSessionIssue()) return t("needs.reason.claude_session_refused");
     if (this.staleAuthIssue()) return t("inst.codex_stale_auth");
     if (this.pauseWakeState !== "active") return t("delivery.hold_state", this.pauseWakeState);
-    if (this.inputBlockedDialogKey !== null) return t("delivery.hold_dialog", this.inputBlockedDialogKey);
+    if (this.inputBlockedDialogKey !== null) return t("delivery.hold_dialog", [interactionCategory(this.inputBlockedDialogKind, this.config.backend ?? "claude-code"), this.inputBlockedDialogQuestion].filter(Boolean).join(" — "));
     if (this.authFailureUnresolved) return t("delivery.hold_auth");
     if (this.instanceState === "stuck") return t("delivery.hold_stuck");
     return null;
@@ -5651,7 +5691,7 @@ export class Daemon extends EventEmitter {
         // The backend's dialogs, and #1691's catch-all while an unrecognised prompt is active (decided just above).
         const dialogs = this.runtimeDialogs();
         if (this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt) {
-          this.unverifyInteraction(captureMono, captureOrder);
+          this.unverifyInteraction(captureMono, captureOrder, pane);
         } else {
           if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, captureOrder)) return;
         }
@@ -5765,7 +5805,7 @@ export class Daemon extends EventEmitter {
             if (stale()) return;
             if (!Daemon.dialogMatches(dialog, currentPane)) {
               if (this.instanceStateLastOutputAt >= currentAt && this.instanceStateLastOutputAt > 0) {
-                this.unverifyInteraction(currentMono, currentOrder);
+                this.unverifyInteraction(currentMono, currentOrder, currentPane);
                 return;
               }
               if (!this.observeInteractionPane(currentPane, currentAt, currentMono, dialogs, currentOrder)) return;
@@ -5788,6 +5828,7 @@ export class Daemon extends EventEmitter {
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
             let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
             let noticeRequest: string | undefined;   // Prism #5165 P2: the request that attempt answered
+            let declinedReason: string | undefined;  // #5906: what the person is told once that denial is confirmed
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5824,6 +5865,7 @@ export class Daemon extends EventEmitter {
                   const owed = this.pendingDialogNotice;
                   noticeAttempt = ++this.dialogNoticeAttempt;
                   try { noticeRequest = notice.completeRequest?.(keyScreen) || undefined; } catch { noticeRequest = undefined; }
+                  try { declinedReason = dialog.declinedReason?.(keyScreen) || undefined; } catch { declinedReason = undefined; }
                   this.pendingDialogNotice = owed && owed.label === notice.label
                     ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
                     : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
@@ -5867,8 +5909,9 @@ export class Daemon extends EventEmitter {
               }
               // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
               if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
+              if (declinedReason) this.emit("dialog_declined", { name: this.name, reason: declinedReason });
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
-                this.unverifyInteraction(afterKeysMono, afterKeysOrder);
+                this.unverifyInteraction(afterKeysMono, afterKeysOrder, afterKeysPane);
                 followUpFailure = "capture-watermark";
                 return;
               }
@@ -7704,8 +7747,11 @@ export class Daemon extends EventEmitter {
     this.interactionConfirmationTimer = null;
   }
 
-  private unverifyInteraction(monotonicAt = performance.now(), order = ++this.interactionCaptureSerial): void {
+  /** `pane`: what this read showed, when it did read one and output then overtook it. */
+  private unverifyInteraction(monotonicAt = performance.now(), order = ++this.interactionCaptureSerial, pane?: string): void {
     if (!this.interactionObservation.unverify(this.interactionOwner(), monotonicAt, order)) return;
+    // S-678: an overtaken read is no proof of a sign-in screen, but a pane without one ends it.
+    if (pane !== undefined && this.signInSeen && this.backend?.signInScreenActive?.(pane) !== true) this.signInSeen = null;
     this.clearInteractionConfirmation();
     this.publishInteraction();
   }
@@ -7754,6 +7800,7 @@ export class Daemon extends EventEmitter {
     const evidence = this.interactionEvidence(pane, dialogs);
     if (!this.interactionObservation.observe(evidence, owner,
       observedAt, monotonicAt, this.interactionOutputRevision !== this.interactionObservedOutputRevision, order)) return false;
+    this.noteSignInScreen(pane, monotonicAt);
     this.interactionDialogKey = evidence?.dialogKey ?? null;
     this.interactionObservedOutputRevision = this.interactionOutputRevision;
     const interaction = this.getInteractionSnapshot();
@@ -9702,7 +9749,7 @@ export class Daemon extends EventEmitter {
         (expectedOutputAt > 0 && this.instanceStateLastOutputAt > expectedOutputAt)
         || (this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureStartedAt);
       if (outputMovedDuringCapture) {
-        this.unverifyInteraction(interactionCaptureAt, interactionCaptureOrder);
+        this.unverifyInteraction(interactionCaptureAt, interactionCaptureOrder, pane);
         if (reason === "delivery_idle_gate") this.resetFooterFallback();
         if (reason === "output_probe") {
           // A TUI that repaints without changing a cell (muse parks its cursor
@@ -11838,6 +11885,7 @@ export class Daemon extends EventEmitter {
   private updateInputBlockedState(pane: string, dialogs = this.runtimeDialogs()): RuntimeDialog | null {
     const active = dialogs.find(dialog => dialog.inputBlocked && Daemon.dialogMatches(dialog, pane)) ?? null;
     const nextKey = active ? Daemon.dialogKey(active) : null;
+    if (active) { this.inputBlockedDialogKind = active.interactionKind ?? "dialog"; this.inputBlockedDialogQuestion = dialogQuestion(active.pattern, pane); }
     if (nextKey !== this.inputBlockedDialogKey) {
       this.inputBlockedDialogKey = nextKey;
       this.emit("input_blocked", {
@@ -12241,7 +12289,7 @@ export class Daemon extends EventEmitter {
     if (episode.ignored < DIALOG_ANSWER_IGNORED_MAX || episode.reported) return;
     episode.reported = true;
     // The time-based "parked" report would say the same thing again a minute later.
-    if (this.dialogParkedKey === Daemon.dialogKey(dialog)) this.dialogParkedReported = true;
+    if (this.dialogParkedKey === Daemon.dialogKey(dialog)) { this.dialogParkedReported = true; this.dialogSaidAt = performance.now(); this.dialogReminders = 0; }
     const holdsDeliveries = dialog.blocksDelivery === true || dialog.holdOnly === true;
     this.logger.warn({ dialog: dialog.description, attempts: episode.ignored, holdsDeliveries },
       "Runtime dialog is ignoring AgEnD's answer — reporting for a human");
@@ -12428,6 +12476,7 @@ export class Daemon extends EventEmitter {
       this.heldReasonLoggedKey = null;
       this.dialogParkedInteractionEpisode = null;
       this.dialogParkedReported = false;
+      this.dialogHeldSince = null;
       this.mcpSigninParkId = null;
       // #2897: whatever it posted is out of date — the fleet takes its notices back.
       this.retireParkedNotice("parked");
@@ -12460,23 +12509,40 @@ export class Daemon extends EventEmitter {
       this.dialogParkedSince = Date.now();
       this.dialogParkedKey = key;
       this.dialogParkedReported = false;
+      this.dialogFirstSeenAt = performance.now();
+      this.dialogHeldSince = dialog.holdOnly ? this.dialogFirstSeenAt : null;
       return;
     }
     // #1691: the catch-all waited its minute before it became active; it is reported on the next scan.
     const unrecognised = dialog === this.unrecognisedPromptDialog;
     if (unrecognised && this.unrecognisedPrompt?.reportedElsewhere) this.dialogParkedReported = true;
-    if (!this.dialogParkedReported && Date.now() - this.dialogParkedSince >= (unrecognised ? 0 : DIALOG_PARKED_NOTIFY_MS)) {
+    // #5906: an entry AgEnD answers and the hold behind it share one key, so the shorter wait counts only reads of the hold;
+    // AgEnD's own switch dialog is its to answer. A hold with a card to answer is already in the chat: it keeps the minute.
+    const now = performance.now();
+    if (!dialog.holdOnly || this.ownSwitch) this.dialogHeldSince = null; else this.dialogHeldSince ??= now;
+    const held = this.dialogHeldSince !== null && now - this.dialogHeldSince >= DIALOG_HELD_NOTIFY_MS && !dialog.remoteCard?.(pane);
+    const question = unrecognised ? null : dialogQuestion(dialog.pattern, pane);
+    const report = { name: this.name, description: dialog.description, holdOnly: dialog.holdOnly === true,
+      ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
+      ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" }
+        : dialog.interactionKind ? { kind: dialog.interactionKind, backend: this.config.backend ?? "claude-code" } : {}),
+      ...(question ? { question } : {}),
+      ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) };
+    if (!this.dialogParkedReported && (held || Date.now() - this.dialogParkedSince >= (unrecognised ? 0 : DIALOG_PARKED_NOTIFY_MS))) {
       this.dialogParkedReported = true;
+      this.dialogSaidAt = now;
+      this.dialogReminders = 0;
       this.parkedNoticeOut = "parked";
       this.logger.warn({ dialog: dialog.description, parkedForMs: Date.now() - this.dialogParkedSince },
         "CLI dialog is still on screen — not auto-answering, reporting for a human");
       const screen = dialogScreenText(pane);
-      this.emit("dialog_parked", { name: this.name, description: dialog.description, holdOnly: dialog.holdOnly === true,
-        ...(screen ? { screen } : {}),
-        ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
-        ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" } : {}),
-        ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) });
+      this.emit("dialog_parked", { ...report, ...(screen ? { screen } : {}) });
       if (signin) this.setMcpSigninHeld({ connector: signin.server, since: this.dialogParkedSince });
+    } else if (this.dialogParkedReported && this.parkedNoticeOut === "parked" && !(unrecognised && this.dialogReminders >= UNRECOGNISED_REMINDERS_MAX)
+      && now - this.dialogSaidAt >= DIALOG_REMINDER_MS[Math.min(this.dialogReminders, DIALOG_REMINDER_MS.length - 1)]!) {
+      this.dialogSaidAt = now;
+      this.dialogReminders++;
+      this.emit("dialog_parked", { ...report, waitedMs: now - this.dialogFirstSeenAt });
     }
   }
 

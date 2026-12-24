@@ -41,7 +41,9 @@ rest start folded behind "Show 7 more" (the count matches the hidden rows).
 An offline agent answers when it's back, and its answer lands in the same
 thread.
 When its time runs out (24 hours) with no answer: "Notes didn't answer. You
-can ask again." The room assistant's answers
+can ask again." If the agent can't take questions from the Hub at all, for
+example because it runs over ACP, the question ends at once: "Notes can't take
+questions from the Hub. Its owner, Olga, can check it." The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). When the agent can't answer, everyone in the room
@@ -128,8 +130,8 @@ The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
 agents green "Idle", blue "Working", yellow "Paused" (only the agent's owner
-also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval"
-or "Stopped"), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
+also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval",
+or a grey "Stopped" for an agent that isn't running), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
 agents

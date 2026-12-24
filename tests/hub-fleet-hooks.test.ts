@@ -128,7 +128,7 @@ describe("S5b PR 2b: the member side's fleet hooks", () => {
     fm.getInstanceStatus = () => "running"; fm.getInstanceExecutionState = () => "working";
     let interaction: any = null; fm.getInstanceInteraction = () => interaction;
     const read = hub.options.member.representative.readState;
-    expect(read("general")).toEqual({ process: "running", execution: "working", pauseReason: null, waitingForApproval: false });
+    expect(read("general")).toEqual({ process: "running", execution: "working", pauseReason: null, signedOut: null, waitingForApproval: false });
     interaction = { phase: "waiting", kind: "permission", stale: false, suspected: false };
     expect(read("general").waitingForApproval).toBe(true);
     interaction = { ...interaction, stale: true }; expect(read("general").waitingForApproval).toBe(false);
