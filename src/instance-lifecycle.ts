@@ -541,6 +541,8 @@ export interface LifecycleCreateArgs {
   description?: string;
   model?: string;
   backend?: string;
+  /** How the instance runs its CLI (`acp` for grok/antigravity; unset/tmux is the default). */
+  cli_adapter?: "tmux" | "acp";
   /** Backend-specific launch options, e.g. { codex: { provider: "glm" } }. */
   backend_options?: Record<string, Record<string, unknown>>;
   branch?: string;
@@ -3776,6 +3778,8 @@ export class InstanceLifecycle {
         ...(args.model ? { model: args.model } : {}),
         ...(args.backend ? { backend: args.backend } : {}),
         ...(args.backend_options ? { backend_options: args.backend_options } : {}),
+        // #3731: only "acp" is ever stored (tmux is the default); the web handler validated it against the backend.
+        ...(args.cli_adapter === "acp" ? { cli_adapter: "acp" as const } : {}),
         ...(args.model_failover ? { model_failover: args.model_failover } : {}),
         ...(args.tool_set ? { tool_set: args.tool_set } : {}),
         ...(args.skipPermissions != null ? { skipPermissions: args.skipPermissions } : {}),

@@ -498,11 +498,11 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     if (config.web.chat_copy !== undefined && typeof config.web.chat_copy !== "boolean") {
       err("web.chat_copy", "must be a boolean");
     }
-    if (config.web.log_tab !== undefined && typeof config.web.log_tab !== "boolean") {
-      err("web.log_tab", "must be a boolean");
-    }
     if (config.web.log_thinking !== undefined && typeof config.web.log_thinking !== "boolean") {
       err("web.log_thinking", "must be a boolean");
+    }
+    if (config.web.log_tab !== undefined && typeof config.web.log_tab !== "boolean") {
+      err("web.log_tab", "must be a boolean");
     }
     // #2293: the global search's index.
     if (config.web.search !== undefined) {
