@@ -930,7 +930,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
-    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
+    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
       ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
       : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
@@ -1015,28 +1015,29 @@ const MODEL_TAIL_MIN = 64;
 /**
  * What the header's row beside the name gives up for the rest to be whole, in this order (M-5469, M-5472), so that no label is
  * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
- * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; and last, the names of the parent
- * and the computer end in "…". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
+ * computer end in "…"; and last, "Archive sub-topic" is its icon, and an offline computer's name is in the tooltip. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
  * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
 export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const model = strip.querySelector(".chat-cli-model"), short = model?.getAttribute("data-short");
-  const over = () => row.scrollWidth > row.clientWidth || strip.scrollWidth > strip.clientWidth;
-  const whole = () => !over() && !(model && model.scrollWidth > model.clientWidth);
+  const wider = (el) => !!el && el.scrollWidth > el.clientWidth, topic = row.querySelector(".sub-topic-of");   // topic: what it can't hold lies on its neighbour
+  const over = () => wider(row) || wider(strip) || wider(topic);
+  const whole = () => !over() && !wider(model);
   const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
   for (const [el, name] of [[row, "data-note"], [row, "data-names"], [strip, "data-cli"]]) el.removeAttribute(name);
   show("full");
   if (whole()) return "full";
-  if (row.querySelector(".sub-topic-kept")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
+  if (row.querySelector(".sub-topic-kept, .sub-topic-paused")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
   if (model) {
     if (short) { show("short"); if (whole()) return "short"; }
     else { show("tail"); if (!over() && model.clientWidth >= MODEL_TAIL_MIN) return "tail"; }
     show("none"); if (!over()) return "none";
   }
-  if (!strip.querySelector(".cli-product-mark")) { row.setAttribute("data-names", "short"); return "none"; }
-  strip.setAttribute("data-cli", "logo");
-  if (over()) row.setAttribute("data-names", "short");
-  return "logo";
+  const logo = !!strip.querySelector(".cli-product-mark");
+  if (logo) strip.setAttribute("data-cli", "logo");
+  for (const names of ["short", "off"]) if (over()) row.setAttribute("data-names", names);
+  return logo ? "logo" : "none";
 }
 /**
  * The desktop header's "Claude Code · Opus 5.6": two ways to /backend and /model (#5552), or the same as text for a guest.

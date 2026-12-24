@@ -83,12 +83,18 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:first-child,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-new { flex: none; }
 /* M-5472: only the CLI and the model give way by themselves; everything else in the row is whole, or gone, as fitHeaderRow
-   (panel-chat.js) says. Last of all the names of the parent and the computer end in "…". */
+   (panel-chat.js) says. The notes give way first, the names of the parent and the computer end in "…" after the CLI's; and last
+   "Archive sub-topic" is its icon, and an offline computer's name is in the tooltip of its state. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) > :not(.chat-cli),
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-of > * { flex: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"] .sub-topic-kept { display: none; }
-.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="short"]:has(.chat-cli) > :is(.sub-topic-of, .runtime-machine-tag) { flex: 0 1 auto; min-width: 5rem; }
-.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="short"]:has(.chat-cli) .sub-topic-of > a { flex: 0 1 auto; min-width: 5rem; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"]:has(.chat-cli) > .sub-topic-of:has(> .sub-topic-paused),
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) > :is(.sub-topic-of, .runtime-machine-tag) { flex: 0 1 auto; min-width: 5rem; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"]:has(.chat-cli) .sub-topic-paused { flex: 0 1 auto; min-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) .sub-topic-of > :is(a, span.sub-topic-hd) { flex: 0 1 auto; min-width: 5rem; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="off"]:has(.chat-cli) .sub-topic-word,
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="off"]:has(.chat-cli) .runtime-machine-tag:has(+ .runtime-machine-offline) { display: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="off"]:has(.chat-cli) button.sub-topic-hd > svg { display: inline-block; vertical-align: middle; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .chat-cli-name { display: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .cli-product-mark { margin-right: 0; }
 /* M-5469: as much of the model as fits: all of it, its short name, an ID's end, or nothing. */
