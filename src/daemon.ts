@@ -845,6 +845,8 @@ const DIALOG_PARKED_NOTIFY_MS = 60_000;
 const DIALOG_HELD_NOTIFY_MS = 10_000;
 /** #5906: a reported dialog still on screen is said again this long after the report, then each time after the last one. */
 const DIALOG_REMINDER_MS = [15 * 60_000, 60 * 60_000];
+/** #5906 (leader 12-24): a prompt no table knows is a reading of the screen's shape, which can be wrong: this many reminders at most. */
+const UNRECOGNISED_REMINDERS_MAX = 3;
 /** #2675: a card a person can answer from the chat is posted once it has been on screen, unchanged, this long. */
 const REMOTE_CARD_STABLE_MS = 1_500;
 /** #1691: a prompt no table knows must sit unchanged this long (monotonic) before it holds deliveries and is reported. */
@@ -12324,7 +12326,7 @@ export class Daemon extends EventEmitter {
       const screen = dialogScreenText(pane);
       this.emit("dialog_parked", { ...report, ...(screen ? { screen } : {}) });
       if (signin) this.setMcpSigninHeld({ connector: signin.server, since: this.dialogParkedSince });
-    } else if (this.dialogParkedReported && this.parkedNoticeOut === "parked"
+    } else if (this.dialogParkedReported && this.parkedNoticeOut === "parked" && !(unrecognised && this.dialogReminders >= UNRECOGNISED_REMINDERS_MAX)
       && now - this.dialogSaidAt >= DIALOG_REMINDER_MS[Math.min(this.dialogReminders, DIALOG_REMINDER_MS.length - 1)]!) {
       this.dialogSaidAt = now;
       this.dialogReminders++;
