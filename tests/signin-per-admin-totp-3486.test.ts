@@ -15,7 +15,7 @@ import { Readable } from "node:stream";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Counts the real HMAC primitive evaluations (every TOTP code is one) so the tests can show the work is the same, not only that every admin was visited.
 const hmac = vi.hoisted(() => ({ calls: 0 }));
@@ -41,7 +41,11 @@ const secretFor = (user: string) => base32Encode(Buffer.from(`secret-for-${user}
 /** The code of an app (a secret) `offset` time steps from now. Each step is accepted once per app. */
 const codeOf = (secret: string, offset = 0) => hotp(base32Decode(secret)!, totpStep(Date.now()) + offset);
 const roots: string[] = [], fleets: any[] = [];
+// Codes are made at a step offset from Date.now() and AgEnD reads Date.now() again to check them, so a 30 s step boundary in between turned a
+// good code into a wrong one. Each test holds the wall clock in the middle of a step. Only Date is faked.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Math.floor(Date.now() / 30_000) * 30_000 + 15_000); });
 afterEach(() => {
+  vi.useRealTimers();
   for (const a of fleets.splice(0)) { a.fm.stormWindow.shutdown(); a.fm.spawnGate.shutdown(); }
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
   vi.restoreAllMocks();
