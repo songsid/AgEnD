@@ -763,8 +763,9 @@ async function fleetAnswers(): Promise<boolean> {
 }
 
 /** M-5487: setup's last step, the first agent's answer. Says by itself how it ended. */
-const lastStep = (rl: import("node:readline/promises").Interface, fleetStarting: boolean) => finishSetup({ dataDir: DATA_DIR, port: dashboardPort(FLEET_CONFIG_PATH),
-  command: "agend quickstart", say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting });
+const lastStep = (rl: import("node:readline/promises").Interface, service: { running: boolean; failed: boolean }) => finishSetup({ dataDir: DATA_DIR, port: dashboardPort(FLEET_CONFIG_PATH),
+  command: "agend quickstart", startCommand: service.failed ? "agend fleet start --direct" : "agend start",
+  say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting: service.running });
 
 /** M-5487: this platform's token as a setup that was stopped left it in .env. */
 function keptToken(type: "telegram" | "discord"): string | null {
@@ -816,7 +817,7 @@ export async function runQuickstart(): Promise<void> {
         if (already) console.log(`  ${green("✓")} ${t("setup.resume.running")}`);
         const service = already ? { running: true, failed: false } : await offerService(rl);
         printDashboard();
-        await lastStep(rl, service.running);
+        await lastStep(rl, service);
         return;
       }
       console.log();
@@ -1265,7 +1266,7 @@ export async function runQuickstart(): Promise<void> {
       console.log(`  ${yellow("⚠")}  Completion setup skipped (${(err as Error).message})`);
     }
 
-    const outcome = await lastStep(rl, serviceRunning);
+    const outcome = await lastStep(rl, { running: serviceRunning, failed: serviceFailed });
     if (outcome === "unfinished") return;
 
     const hasDiscord = platforms.some(p => p.type === "discord");

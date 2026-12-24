@@ -107,7 +107,7 @@ describe("the ending on the command line", () => {
     const dir = scratch(); writeFileSync(join(dir, "web.token"), "tok\n"); const out: string[] = [], calls: string[] = []; let clock = 0;
     const doFetch = vi.fn(async (_url: string, init: { method: string; headers: Record<string, string> }) => { calls.push(init.method); const v = views.length > 1 ? views.shift()! : views[0]!; if (!v) throw Error("refused"); return { ok: true, json: async () => v }; });
     const ask = vi.fn(async () => answer);
-    return { out, calls, ask, doFetch, run: (fleetStarting = true) => finishSetup({ dataDir: dir, port: 1, command: "agend quickstart", say: l => out.push(strip(l)), ask, fetch: doFetch as never, now: () => clock, sleep: async ms => { clock += ms; } }, { fleetStarting }) };
+    return { out, calls, ask, doFetch, run: (fleetStarting = true, startCommand?: string) => finishSetup({ dataDir: dir, port: 1, command: "agend quickstart", startCommand, say: l => out.push(strip(l)), ask, fetch: doFetch as never, now: () => clock, sleep: async ms => { clock += ms; } }, { fleetStarting }) };
   }
   const G = "general";
   it("says complete only after the answer", async () => {
@@ -131,6 +131,9 @@ describe("the ending on the command line", () => {
   });
   it("AgEnD not running: says so without waiting when nobody has just started it", async () => {
     setLocale("en"); const x = terminal([null]); expect(await x.run(false)).toBe("unfinished"); expect(x.calls).toEqual(["GET"]); expect(x.out.join("\n")).toContain("Start it with agend start.");
+  });
+  it("after a failed service install it names the start that works (#2356)", async () => {
+    setLocale("en"); const x = terminal([null]); expect(await x.run(false, "agend fleet start --direct")).toBe("unfinished"); expect(x.out.join("\n")).toContain("Start it with agend fleet start --direct.");
   });
   it("a fleet that restarts in between is asked again, and a fleet from before says nothing", async () => {
     const x = terminal([{ state: "open", agent: G }, { state: "waiting", agent: G }, null, null, { state: "open", agent: G }, { state: "waiting", agent: G }, { state: "answered", agent: G }]);

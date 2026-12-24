@@ -23,6 +23,8 @@ export interface FinishDeps {
   port: number;
   /** The command that continues here. */
   command: string;
+  /** How a fleet that isn't running is started: `agend start` refuses beside a service that could not be installed (#2356). */
+  startCommand?: string;
   say(line: string): void;
   ask(question: string): Promise<string>;
   fetch?: typeof fetch;
@@ -65,7 +67,7 @@ export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boole
     deps.say(`  ${t("setup.check.starting")}`);
     for (const until = now() + SETUP_FLEET_WAIT_MS; !view && now() < until; view = await call("GET")) await sleep(1_000);
   }
-  if (!view) return unfinished(t("setup.check.reason.fleet_down", bold("agend start")), false);
+  if (!view) return unfinished(t("setup.check.reason.fleet_down", bold(deps.startCommand ?? "agend start")), false);
   if (view.state === "none") return "unavailable";
   if (view.state === "answered") return done(view.agent);
 
@@ -88,5 +90,5 @@ export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boole
     }
     await sleep(1_000);
   }
-  return unfinished(t("setup.check.reason.fleet_down", bold("agend start")), false);
+  return unfinished(t("setup.check.reason.fleet_down", bold(deps.startCommand ?? "agend start")), false);
 }

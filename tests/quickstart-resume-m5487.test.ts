@@ -13,7 +13,7 @@ class Stopped extends Error {}
 vi.mock("node:readline/promises", () => ({ createInterface: () => ({ question: async (q: string) => { x.asked.push(q.replace(/\x1b\[[0-9;]*m/g, "").trim());
   if (!x.answers.length) throw new Error(`unscripted question: ${q}`); const a = x.answers.shift()!; if (a === "^C") throw new Stopped("^C"); return a; }, close: () => {}, once: () => {}, off: () => {} }) }));
 vi.mock("node:child_process", async load => ({ ...await load<typeof import("node:child_process")>(), execSync: (cmd: string) => { if (/^which (claude|codex)$/.test(cmd)) return Buffer.from("/bin/x"); throw Error("not found"); },
-  spawnSync: () => ({ status: 1, stdout: "", stderr: "" }) }));
+  spawnSync: () => ({ status: 0, stdout: "Code: ABCD-EFGH", stderr: "" }) }));   // `agend web --code`
 vi.mock("../src/hub/init/identity.js", () => ({ hubIdentityProvider: () => ({ available: false }) }));
 vi.mock("../src/tmux-binary.js", async load => ({ ...await load<typeof import("../src/tmux-binary.js")>(), resolveTmux: () => ({ path: "/bin/tmux" }) }));
 vi.mock("../src/service-installer.js", async load => ({ ...await load<typeof import("../src/service-installer.js")>(), installService: x.service, activateService: x.activate }));
@@ -96,6 +96,13 @@ describe("stopped after the files were written", () => {
     const dir = await written(); const p = progress(dir); writeFileSync(join(dir, "setup-progress.json"), JSON.stringify({ ...p, answeredAt: "2026-12-24T00:00:00Z" }));
     expect((await run(dir, ["5"])).asked).toHaveLength(1);
     const old = home(); writeFileSync(join(old, "fleet.yaml"), "instances: {}\n"); expect((await run(old, ["5"])).asked).toHaveLength(1); expect(existsSync(join(old, "setup-progress.json"))).toBe(false);
+  });
+});
+
+describe("a service that can't be installed", () => {
+  it("the last step is told which start works", async () => {
+    x.activate.mockImplementationOnce(() => { throw Error("no bus"); }); await run(home(), ["", "1", "helper", "", "", ""]);
+    expect(x.finish.mock.calls[0]![0]).toMatchObject({ startCommand: "agend fleet start --direct" }); expect(x.finish.mock.calls[0]![1]).toEqual({ fleetStarting: false });
   });
 });
 

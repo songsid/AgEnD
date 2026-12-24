@@ -785,7 +785,7 @@ export async function runSetupWizard(): Promise<void> {
   // ── System service (optional) ──
   console.log();
   const installSvc = await confirm(rl, "Install as system service?", false);
-  let serviceRunning = false;
+  let serviceRunning = false, serviceFailed = false;
   if (installSvc) {
     // #1519 P7: installed AND started, as quickstart does — the unit is com.agend.fleet, not "agend" (the old hint
     // named a unit that does not exist).
@@ -804,6 +804,7 @@ export async function runSetupWizard(): Promise<void> {
       serviceRunning = true;
     } catch (err) {
       console.log(`  ${yellow("⚠")}  Could not install the service automatically (${(err as Error).message}).`);
+      serviceFailed = true;
     }
   }
 
@@ -831,7 +832,7 @@ export async function runSetupWizard(): Promise<void> {
   console.log();
 
   await finishSetup({ dataDir: DATA_DIR, port: dashboardPort(FLEET_CONFIG_PATH), command: "agend quickstart",
-    say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting: serviceRunning });
+    startCommand: serviceFailed ? "agend fleet start --direct" : "agend start", say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting: serviceRunning });
 
   rl.close();
 }
