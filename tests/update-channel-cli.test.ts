@@ -22,7 +22,7 @@ function systemctlStub(log: string, _unitPath: string): string {
 }
 
 /** Run `agend update <args>` from an install of `installed`, with npm's tags pointing at `tags`. */
-function update(installed: string, tags: { beta: string; latest: string }, args: string[], opts: { brokenNative?: boolean; staleFleet?: boolean; lookupFails?: boolean; secretOf?: string; answer?: string; unitExec?: (paths: { globalCli: string; runningCli: string }) => string } = {}) {
+function update(installed: string, tags: { beta: string; latest: string }, args: string[], opts: { brokenNative?: boolean; staleFleet?: boolean; lookup?: "fails" | "lists"; secretOf?: string; answer?: string; unitExec?: (paths: { globalCli: string; runningCli: string }) => string } = {}) {
   const home = mkdtempSync(join(tmpdir(), "agend-update-cli-"));
   dirs.push(home);
   const agendHome = join(home, ".agend");
@@ -60,7 +60,7 @@ function update(installed: string, tags: { beta: string; latest: string }, args:
   writeFileSync(join(bin, "npm"), `#!/bin/sh
 echo "npm $*" >> '${log}'
 case "$*" in
-  ${opts.lookupFails ? "view*) exit 1;;" : ""}
+  ${opts.lookup === "fails" ? "view*) exit 1;;" : opts.lookup === "lists" ? `view*) printf "@songsid/agend@2.4.5 '2.4.5'\\n@songsid/agend@2.4.6 '2.4.6'\\n";;` : ""}
   "view @songsid/agend@beta version") echo '${tags.beta}';;
   "view @songsid/agend@latest version") echo '${tags.latest}';;
   view*) echo "$2" | sed 's/.*@//';;
@@ -201,20 +201,24 @@ describe("agend update stays on the installed channel (built CLI, stubbed npm)",
   });
 });
 
-// M-5523 (#5931 review): npm's lookup fails, and the install is still handed the version asked for.
-describe("`agend update --version 2.4.6` when npm's version lookup fails (built CLI, stubbed npm)", () => {
+// M-5523 (#5931 review): npm's lookup gives no one exact version, and the install is still handed what was asked for.
+describe("`agend update --version` to before 2.5 without one exact answer from npm (built CLI, stubbed npm)", () => {
   const TAGS = { beta: "2.5.0-beta.11", latest: "2.4.6" }, LOST = "Until you enter them again there, these agents have none: atlas.";
-  it.each(["2.4.6", "v2.4.6"])("%s: a no at the question installs nothing", version => {
-    const { r, installs, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookupFails: true, secretOf: "atlas", answer: "n" });
+  it.each([["2.4.6", "fails"], ["v2.4.6", "fails"], ["2.4", "fails"], ["2.4", "lists"], ["2.4.x", "lists"]] as const)("%s, the lookup %s: a no at the question installs nothing", (version, lookup) => {
+    const { r, installs, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup, secretOf: "atlas", answer: "n" });
     expect(out).toContain(LOST); expect(out).toContain("Nothing was changed."); expect(out).not.toMatch(/deploy-key|fixture-value/);
     expect(installs, out).toEqual([]); expect(r.signal, out).toBeNull();
   });
+  it.each(["2.5.x", "latest", "^2.4", "2.4.6 || 2.5.0"])("%s may be 2.5: no warning, and the update goes on", version => {
+    const { calls, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup: "lists", secretOf: "atlas", answer: "n" });
+    expect(out).not.toContain("these agents have none"); expect(out).not.toContain("[y/N]"); expect(calls.some(c => c.startsWith("npm exec")), out).toBe(true);
+  });
   it("a yes goes on to the install", () => {
-    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6"], { lookupFails: true, secretOf: "atlas", answer: "y" });
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6"], { lookup: "fails", secretOf: "atlas", answer: "y" });
     expect(out).toContain(LOST); expect(installs[0], out).toContain("@songsid/agend@2.4.6 ");
   });
   it("--yes prints the warning, asks nothing and goes on", () => {
-    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6", "--yes"], { lookupFails: true, secretOf: "atlas", answer: "n" });
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6", "--yes"], { lookup: "fails", secretOf: "atlas", answer: "n" });
     expect(out).toContain(LOST); expect(out).not.toContain("[y/N]"); expect(installs[0], out).toContain("@songsid/agend@2.4.6 ");
   });
 });

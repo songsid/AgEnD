@@ -2140,8 +2140,9 @@ program
     }
 
     // M-5523: an older version asked for by name can't read the agents' secrets: said before anything is touched.
-    // When the lookup gave no version, npm is still handed the one asked for (`pkg` above), so that one is judged.
-    const goingTo = targetVersion ?? (opts.version && isExactVersion(opts.version) ? opts.version : null);
+    // Without one exact answer (the lookup failed, or `2.4` matches several), npm is handed what was asked for (`pkg`
+    // above), so that is judged.
+    const goingTo = targetVersion ?? opts.version;
     if (goingTo && !await olderSecretsOk(goingTo, opts.yes)) { failUpdateRecord(t("older.secrets.stayed")); return; }
 
     // Check before any wait and again under the home lock on each install path.

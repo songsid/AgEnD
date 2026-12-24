@@ -12,7 +12,8 @@ const home = () => { const d = mkdtempSync(join(tmpdir(), "m5523-")); dirs.push(
 const save = (dir: string, agent: string) => new AgentSecretStore(dir, agent).put(NAME, VALUE, { savedBy: "fixture" });
 afterEach(() => { setLocale(locale); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-it.each([["2.4.6", true], ["v2.4.0-beta.1", true], ["2.3.5", true], ["1.22.0", true], ["2.5.0-beta.9", false], ["2.5.0", false], ["2.10.0", false], ["3.0.0", false], ["latest", false], ["", false]])("%s is from before the store: %s", (v, older) => expect(beforeSecretStore(v)).toBe(older));
+it.each([["2.4.6", true], ["v2.4.0-beta.1", true], ["2.3.5", true], ["1.22.0", true], ["2.5.0-beta.9", false], ["2.5.0", false], ["2.10.0", false], ["3.0.0", false], ["latest", false], ["", false],
+  ["2.4", true], ["2.4.x", true], ["v2.4", true], ["1.22.x", true], ["2.5", false], ["2.5.x", false], ["2.10", false], ["2", false], ["^2.4", false], ["~2.4.6", false], [">=2.4.0", false], ["2.4.6 || 2.5.0", false], ["2.4 || 2.5", false], ["2.4.0 - 2.5.0", false], ["2.4.6.1", false]])("%s is from before the store: %s", (v, older) => expect(beforeSecretStore(v)).toBe(older));
 
 describe("the agents with a secret", () => {
   it("are found by their configured name, whatever script it is in, and by their folder when they are not configured", () => {

@@ -8,10 +8,14 @@ import { join } from "node:path";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { validSecretName } from "./agent-secrets.js";
 import { t } from "./locale.js";
+import { isExactVersion } from "./update-semver.js";
 
-/** Whether this version is from before the store (2.5). One that can't be read as a version is not judged. */
+/**
+ * Whether this version is from before the store (2.5): an exact one, or a whole `2.4` or `2.4.x`, which npm only fills with
+ * that minor's releases. Anything else (a tag, a range that could also reach 2.5) is not judged.
+ */
 export function beforeSecretStore(version: string): boolean {
-  const m = /^v?(\d+)\.(\d+)\./.exec(version.trim());
+  const asked = version.trim(), m = isExactVersion(asked) ? /^v?(\d+)\.(\d+)\./i.exec(asked) : /^v?(\d+)\.(\d+)(?:\.x)?$/.exec(asked);
   return !!m && (Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 5));
 }
 
