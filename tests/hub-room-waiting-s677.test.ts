@@ -10,7 +10,7 @@ import { page, h, type AppPage } from "./helpers/app-harness.js";
 import { personKeyString } from "../src/hub/identity.js";
 import type { HubExposure } from "../src/hub/types.js";
 
-const MIN = 60_000, HOUR = 60 * MIN, caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "sharing-policy-wait-v1"];
+const MIN = 60_000, HOUR = 60 * MIN, caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "sharing-policy-wait-v1", "room-cannot-answer-v1"];
 let waiting: any, current: any, thread: any, members: any, i18n: any, r: Awaited<ReturnType<typeof s3bRig>> | undefined, pg: AppPage | undefined;
 const realNow = Date.now;
 beforeAll(async () => {
@@ -55,7 +55,10 @@ async function world(before: "idle" | "offline" | "auth" | "send fails") {
   /** Notes' Fleet holds the question for its owner. */
   const hold = async () => { const ask = hub.sent.find(s => s.frame.type === "room.ask")!.frame;
     await hub.http.receive(hub.frame("sharing-policy.wait", { scope: "room", exposureId: notes.id, messageId: ask.requestId, waiting: true, reason: "owner-decision" }, link) as never, link); };
-  return { see, state, offline, hold };
+  /** Notes' Fleet says that Notes can take no Hub question. */
+  const refuse = async () => { const ask = hub.sent.find(s => s.frame.type === "room.ask")!.frame as any;
+    await hub.http.receive(hub.frame("room.answer", { messageId: ask.requestId, roomId: room.split("/").at(-1), exposureId: notes.id, answerId: randomUUID(), text: "", notAnswered: "cannot-answer" }, link) as never, link); };
+  return { see, state, offline, hold, refuse };
 }
 
 describe("a question in a group room that has no answer yet", () => {
@@ -143,5 +146,20 @@ describe("the words", () => {
     const ended = (more = {}, ask: any = undefined) => waiting.endedText({ ...row("A", "not-answered"), ...more }, ask);
     expect(ended()).toBe("A didn't answer. You can ask again."); expect(ended({}, { total: 1, failed: 1 })).toBe("A didn't answer. You can ask again.");
     expect(ended({}, { total: 1, blocked: 1 })).toBeNull(); expect(ended({ reasonCode: "owner-declined" })).toBeNull(); expect(ended({ author: { kind: "assistant", name: "x" } })).toBeNull();
+  });
+  it.each([["en", "A can't take questions from the Hub. Its owner, Olga, can check it.", "A can't take questions from the Hub. Its owner can check it."],
+    ["zh-TW", "A 無法接收 Hub 的問題，可以請擁有者 Olga 檢查。", "A 無法接收 Hub 的問題，可以請擁有者檢查。"]])("S-678: an agent that can take no Hub question: says so, and who can check it (%s)", (lang, named, unnamed) => {
+    i18n.setLang(lang, { store: false });
+    const ended = (author: any) => waiting.endedText({ ...row("A", "not-answered"), reasonCode: "cannot-answer", author }, { total: 1, blocked: 1, reason: "cannot-answer" });
+    expect(ended({ kind: "agent", id: "A", name: "A", owner: { name: "Olga" } })).toBe(named); expect(ended({ kind: "agent", id: "A", name: "A" })).toBe(unnamed);
+  });
+  it("S-678: in the room, members are told who can check the agent, and its owner that they can", async () => {
+    const w = await world("idle"); await w.refuse();
+    for (const [lang, others, owner] of [["en", /^Notes can't take questions from the Hub\. Its owner, .+, can check it\.$/, "Notes can't take questions from the Hub. You can check it."],
+      ["zh-TW", /^Notes 無法接收 Hub 的問題，可以請擁有者 .+ 檢查。$/, "Notes 無法接收 Hub 的問題，你可以檢查一下。"]] as const) {
+      i18n.setLang(lang, { store: false });
+      for (const who of ["alex", "sam"]) expect((await w.see(who)).rows.at(-1)).toMatch(others);
+      const mine = await w.see("admin"); expect(mine.rows.at(-1)).toBe(owner); expect(mine.bar).toBeNull();
+    }
   });
 });

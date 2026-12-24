@@ -655,6 +655,15 @@ function ownedComposerRow(rows: readonly string[]): number {
   return -1;
 }
 
+/** S-678: Codex's own sign-in menu, or its "Sign in another way" page: everything from the welcome line to the last row (0.156 to 0.167 captures). */
+export function codexSignInScreenActive(pane: string): boolean {
+  const rows = pane.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+  if (rows.at(-1) === "Press esc to go back") rows.pop();
+  if (rows.pop() !== "Press enter to continue") return false;
+  const start = rows.lastIndexOf("Welcome to Codex, OpenAI's command-line coding agent"), menu = start < 0 ? [] : rows.slice(start);
+  return menu.length <= 14 && menu.some(row => /^(?:[>›❯] +)?1\. +(?:Sign in with ChatGPT|Use an OpenAI API key)$/.test(row));
+}
+
 /** Unknown pickers own stdin too; never type or press Enter into one. */
 function codexUnknownSelectionVisible(pane: string): boolean {
   const rows = codexPaneRows(pane);
@@ -1302,6 +1311,10 @@ export class CodexPaneDetectors {
     return !!frame && prompt >= 0 && this.getReadyPattern().test(pane)
       && (!/^[>›][ \t⋆]+Ask Codex to do anything[ \t⋆]*$/.test(frame.rows[prompt])
         || frame.rows.slice(prompt + 1).some(row => row.replace(/⋆/gu, "").trim() !== ""));
+  }
+
+  signInScreenActive(pane: string): boolean {
+    return codexSignInScreenActive(pane);
   }
 
   getReadyPattern(): RegExp {

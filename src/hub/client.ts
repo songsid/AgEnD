@@ -12,7 +12,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY } from "./question-close-model.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "./receipt-reason.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "./room-asker-identity-model.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "./direct-posts-model.js";
-import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "./room-answer-status-model.js";
+import {HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_CANNOT_ANSWER_CAPABILITY} from "./room-answer-status-model.js";
 import {HUB_ROOM_MEMBERS_CAPABILITY} from "./room-members-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "./room-brief-model.js";
 import {HUB_AGENT_INTRO_CAPABILITY} from "./agent-intro-model.js";
@@ -275,6 +275,7 @@ export class HubMemberClient implements HubMemberTransport {
       if (this.options.agentCharacters && features.has(HUB_AGENT_PICTURES_CAPABILITY) && frame.payload.capabilities?.includes(HUB_AGENT_CHARACTERS_CAPABILITY)) features.add(HUB_AGENT_CHARACTERS_CAPABILITY);
       if (this.options.roomContext && features.has(HUB_ROOM_ASK_CAPABILITY) && frame.payload.capabilities?.includes(HUB_ROOM_CONTEXT_CAPABILITY)) features.add(HUB_ROOM_CONTEXT_CAPABILITY);
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY))features.add(HUB_ROOM_ANSWER_STATUS_CAPABILITY);
+      if(features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_CANNOT_ANSWER_CAPABILITY))features.add(HUB_ROOM_CANNOT_ANSWER_CAPABILITY);
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&features.has(HUB_ROOM_REACT_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_REACT_ACK_CAPABILITY))features.add(HUB_ROOM_REACT_ACK_CAPABILITY);
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_HISTORY_CAPABILITY))features.add(HUB_ROOM_HISTORY_CAPABILITY);
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_MEMBERS_CAPABILITY))features.add(HUB_ROOM_MEMBERS_CAPABILITY);
@@ -292,7 +293,7 @@ export class HubMemberClient implements HubMemberTransport {
           if (value.type === "owner.request" && !features.has(HUB_OWNER_MANAGE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if ((value.type === "agent.pictures" || value.type === "agent.picture") && !features.has(HUB_AGENT_PICTURES_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "agent.catalog") return Promise.reject(new HubProtocolError("incompatible"));   // S-345: never negotiated
-          if(value.type==="room.answer"&&value.payload.notAnswered&&!features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
+          if(value.type==="room.answer"&&value.payload.notAnswered&&!features.has(value.payload.notAnswered==="cannot-answer"?HUB_ROOM_CANNOT_ANSWER_CAPABILITY:HUB_ROOM_ANSWER_STATUS_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
           if(value.type==="room.history"&&!features.has(HUB_ROOM_HISTORY_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
           if(value.type==="room.members"&&value.payload.v2&&!features.has(HUB_ROOM_MEMBERS_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
           if(value.type==="room.context-state"&&value.payload.brief&&!features.has(HUB_ROOM_BRIEF_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));

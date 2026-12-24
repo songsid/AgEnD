@@ -122,7 +122,7 @@ type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "registerHubReplyInput" | "captureHubReplyCompletion" | "adoptFleetDeliveryEpoch" | "launchedModel" | "dismissMcpMissing"
   | "connectorSignin" | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"
   | "usagePauseInfo" | "heldDeliveries"
-  | "claudeSignInLostIssue" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
+  | "claudeSignInLostIssue" | "signInNeeded" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
   // M-4350: the agent's own process group, ended before its worktree is removed (none: nothing to wait for).
   | "processGroup"
   // M-5324: a settled pause. Without it an idle check reads the runner's process status alone.
