@@ -6,6 +6,7 @@
 .hub-launch-banner { display: flex; align-items: center; gap: 10px; min-height: 40px; box-sizing: border-box; padding: 0 4px 0 14px; border: 1px solid var(--border);
   border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); }
 .hub-launch-banner > span { flex: 1; min-width: 0; }
+.hub-launch-banner > .btn { flex: none; }
 .hub-launch-foot { margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-sm); }
 .hub-launch-foot a { color: inherit; }
 .hub-launch-ok { color: var(--ok); }
