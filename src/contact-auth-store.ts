@@ -95,6 +95,12 @@ export interface OriginVia { kind: "human" | "delivery"; ref: string }
 export const ORIGIN_WAITING = "origin-waiting";
 /** M-5518: the same for a closed sub-topic's conclusion: it goes out only with the agent's next message, so waiting alone doesn't help. */
 export const ORIGIN_CONCLUSION_WAITING = "origin-conclusion-waiting";
+/** M-5516: a room isn't switched to restricted while its agent, or one of its sub-topics, runs over ACP: ACP can't apply the limits. */
+export const RESTRICTED_ACP_ROOM = "restricted-acp-room", RESTRICTED_ACP_SUB_TOPIC = "restricted-acp-sub-topic";
+export class RestrictedOverAcpError extends Error {
+  /** `agent`: the running one, by the name people see. */
+  constructor(code: typeof RESTRICTED_ACP_ROOM | typeof RESTRICTED_ACP_SUB_TOPIC, readonly agent: string) { super(code); }
+}
 /** Not in the agent's conversation yet. A receipt or delivery that is gone, delivered, given up or uncertain isn't waiting. */
 const STILL_WAITING = `((kind='human' AND EXISTS (SELECT 1 FROM human_delivery_receipts r WHERE r.receipt_id=ref AND r.state='queued'))
   OR (kind='delivery' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.source_key=ref AND d.state IN ('queued','retry_wait','delivering','submission_started'))))`;

@@ -18,6 +18,8 @@ import { ca } from "./contact-auth-strings.js";
 import { getPermissions, getTicket, putPermissions, dismissSuggestion } from "./contact-auth-client.js";
 import { TicketCard } from "./contact-authorizations.js";
 import { notCovered, wouldDisableMore, wouldDisableText } from "./contact-permissions.js";
+// A namespace import: a tab still open across an update may hold the older module, without this export.
+import * as permissions from "./contact-permissions.js";
 // M-3736 J (S-228): where the same-card host is installed, a request's item is its one card (Sentinel, #4492: the item is
 // an ordinary contact_request for every recognized managing admin, verified or not; no count-only line).
 import { getCard, RC_ID, sameCardState } from "./request-contact-client.js";
@@ -78,7 +80,7 @@ function SuggestionNeed({ item }) {
       const ok = await confirmDialog({ title: ca("confirmRestricted"), confirmLabel: ca("suggestSwitch"), message: [ca("modeRestrictedNote"), ca("switchOriginNote"), wouldDisableText(p.roomTools, p.nativeGuard)].join("\n\n"), more: wouldDisableMore(p.roomTools) });
       if (!ok) return;
       const w = await putPermissions(name, { revision: p.revision, mode: "restricted" });
-      toast(ca(w.ok ? "saved" : w.code === "conflict" ? "stale" : w.code === "forbidden" ? "forbidden" : "saveFailed"), w.ok);
+      toast((!w.ok && permissions.acpRefusal?.(w)) || ca(w.ok ? "saved" : w.code === "conflict" ? "stale" : w.code === "forbidden" ? "forbidden" : "saveFailed"), w.ok);
     } finally { setBusy(false); }
   };
   const later = async () => {
