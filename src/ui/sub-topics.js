@@ -9,6 +9,7 @@ import { chatPath } from "/assets/app-route.js";
 import { navigate } from "/assets/app-nav.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Menu } from "/assets/ui-menu.js";
+import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { namesOf } from "/assets/instance-nav.js";
@@ -216,14 +217,15 @@ export function SubTopicChip({ name, inst }) {
   if (!mayStartSubTopic(inst)) return null;
   const open = childrenOf(app.instances, name, ["open", "closing"]);
   // None open: the header's New sub-topic (A2). Some: the chip (C1) lists them, with New sub-topic under them.
-  if (!open.length) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
+  const count = inst.kept_subs ?? open.length;                            // M-5491: from the saved copy (headOf), before the agents are known
+  if (!count) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
   const items = [
     ...open.map((c) => ({ key: `sub:${c.name}`, label: c.sub_topic.title, onSelect: () => navigate(chatPath(c.name)) })),
     { key: "new", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
   ];
   // M-4429: its list in the top layer, placed to fit — the header clips what it holds (the chip's list was cut off).
-  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" fit=${true} topLayer=${true} label=${ts("chip", open.length)} items=${items}
-    trigger=${html`<span>${ts("chip", open.length)}</span>`} />`;
+  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" fit=${true} topLayer=${true} label=${ts("chip", count)} items=${items}
+    trigger=${html`<span>${ts("chip", count)}</span>`} />`;
 }
 /** The chat ⋯ menu's Archived sub-topics (only when there are some). */
 export function archivedMenuItems(name, inst, instances, onOpen) {
@@ -296,11 +298,13 @@ export function SubTopicChildLine({ name, inst }) {
   const sub = subTopicOf(inst);
   const busy = useArchiving(name);
   if (!sub) return null;
-  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", shownAs(inst.parent))}</a>
-    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span role="status">${ts("discordPaused")}</span>` : null}
+  // M-5472: its tooltip has what the row may have no room for: the parent's whole name, and that it is kept open.
+  const of = ts("of", inst.kept_parent ?? shownAs(inst.parent)), whole = !guestPage() && sub.state === "open" && sub.keep_open ? `${of} · ${ts("keptOpenNote")}` : of;
+  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)} title=${whole} aria-label=${whole}><${Icon} name="back" size=${14} /><span class="sub-topic-word">${of}</span></a>
+    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span class="sub-topic-paused" role="status" title=${ts("discordPaused")} aria-label=${ts("discordPaused")}><${Icon} name="alert" size=${14} /><span class="sub-topic-word">${ts("discordPaused")}</span></span>` : null}
     ${!guestPage() && sub.state === "open" && sub.keep_open ? html`<span class="sub-topic-kept">${ts("keptOpenNote")}</span>` : null}
-    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>`
-      : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
+    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" title=${ts("close")} aria-label=${ts("close")} disabled=${busy} onClick=${() => closeSubTopic(name)}><${Icon} name="clock" size=${14} /><span class="sub-topic-word">${ts("close")}</span></button>`
+      : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status" title=${ts("writing")}>${ts("writing")}</span>` : null}</span>`;
 }
 /** Settings, on a child's own page (D9): it takes its settings from its parent; Archive sub-topic while open. */
 export function SubTopicSettingsNote({ name }) {

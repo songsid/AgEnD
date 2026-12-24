@@ -47,7 +47,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { vi, afterEach } from "vitest";
-import { claudeDangerousBlockedNotice, claudeDangerousCancelCard, claudeDangerWarning } from "../src/backend/claude-code.js";
+import { claudeClippedDangerNotice, claudeDangerousBlockedNotice, claudeDangerousCancelCard, claudeDangerWarning } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
 
 const main346 = readFileSync(new URL("./fixtures/claude-2.1.346-bypass-dangerous-rm-prompt.pane.txt", import.meta.url), "utf8");
@@ -90,8 +90,10 @@ describe("M-4433: the notice is code-owned words with recognised metadata only (
   it("every auto-answering danger entry that ends a prompt builds its notice from the answered screen", () => {
     const answering = (backend.getRuntimeDialogs() as any[]).filter(d => d.interactionKind === "dangerous_command" && d.postDismissNotice);
     expect(answering.map(d => d.description)).toEqual(["Claude dangerous-command prompt — confirm No",
-      "Claude dangerous-command prompt (choices not readable) — cancel with Esc, never Yes"]);
-    for (const d of answering) expect(d.postDismissNotice.build).toBe(claudeDangerousBlockedNotice);
+      "Claude dangerous-command prompt (choices not readable) — cancel with Esc, never Yes",
+      "Claude dangerous-command prompt (too long to show in full) — cancel with Esc, never Yes"]);
+    // #5906: that last one has its own words, as the card's title (whose command it was) is off the screen.
+    expect(answering.map(d => d.postDismissNotice.build)).toEqual([claudeDangerousBlockedNotice, claudeDangerousBlockedNotice, claudeClippedDangerNotice]);
   });
 });
 
@@ -141,7 +143,7 @@ describe("M-4433: a danger prompt whose choices cannot be read is cancelled with
   it("if it stays, Needs you offers Cancel (Esc) when the choices cannot be read, and never Yes", () => {
     const hold = (backend.getRuntimeDialogs() as any[]).find(d => d.holdOnly && d.interactionKind === "dangerous_command");
     const card = hold.remoteCard(unproven);
-    expect(card).toMatchObject({ kind: "question", options: [{ n: 1, title: "Cancel", submitKey: "Escape" }], noSkip: true, humanOnly: true });
+    expect(card).toMatchObject({ kind: "question", options: [{ n: 1, title: "No", submitKey: "Escape" }], noSkip: true, humanOnly: true });
     expect(card.question).toContain("Do you want to proceed?");
     expect(JSON.stringify(card)).not.toMatch(/"title":"Yes/);
     expect(claudeDangerousCancelCard("no prompt here")).toBeNull();

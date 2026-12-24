@@ -12,6 +12,9 @@ import { setupGuideUrl } from "./setup-guide.js";
 import { canonicalCliEntry } from "./cli-entry.js";
 import { dashboardLines, dashboardPort, webOnlyConfigFile } from "./next-steps.js";
 import { DEFAULT_DAILY_SUMMARY, NEW_FLEET_IDLE_MINUTES } from "./config.js";
+import { t } from "./locale.js";
+import { beginSetup } from "./setup-progress.js";
+import { finishSetup } from "./setup-finish.js";
 
 const DATA_DIR = getAgendHome();
 const FLEET_CONFIG_PATH = join(DATA_DIR, "fleet.yaml");
@@ -777,11 +780,12 @@ export async function runSetupWizard(): Promise<void> {
 
   writeFileSync(FLEET_CONFIG_PATH, yaml.dump(fleetData, { lineWidth: 120 }));
   console.log(`  ${green("✓")} ${FLEET_CONFIG_PATH}`);
+  beginSetup(DATA_DIR, "init");   // M-5487: finished once the first agent has answered; `agend quickstart` goes on from here
 
   // ── System service (optional) ──
   console.log();
   const installSvc = await confirm(rl, "Install as system service?", false);
-  let serviceRunning = false;
+  let serviceRunning = false, serviceFailed = false;
   if (installSvc) {
     // #1519 P7: installed AND started, as quickstart does — the unit is com.agend.fleet, not "agend" (the old hint
     // named a unit that does not exist).
@@ -800,11 +804,12 @@ export async function runSetupWizard(): Promise<void> {
       serviceRunning = true;
     } catch (err) {
       console.log(`  ${yellow("⚠")}  Could not install the service automatically (${(err as Error).message}).`);
+      serviceFailed = true;
     }
   }
 
   // ── Done ──
-  console.log(`\n${green("✓")} ${bold("Setup complete!")}`);
+  console.log(`\n${green("✓")} ${bold(t("setup.files_written"))}`);
   console.log(`  Bot: ${channelType === "telegram" ? "@" : ""}${botUsername}`);
   console.log(`  Config: ${FLEET_CONFIG_PATH}`);
   console.log();
@@ -825,6 +830,9 @@ export async function runSetupWizard(): Promise<void> {
     console.log(`  ${dim("and let you bind it to a project.")}`);
   }
   console.log();
+
+  await finishSetup({ dataDir: DATA_DIR, port: dashboardPort(FLEET_CONFIG_PATH), command: "agend quickstart",
+    startCommand: serviceFailed ? "agend fleet start --direct" : "agend start", say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting: serviceRunning });
 
   rl.close();
 }

@@ -76,13 +76,23 @@ describe("the chat drawn from the copy", () => {
     copies["writer-t123456"] = { saved: Date.parse(NOW), head: head("writer-t123456"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("writer-t123456")); await settle(10);
     expect(title()).toBe("Report Writer"); expect(p.root.textContent).toContain("answer"); expect(q(".p-chat textarea")).not.toBeNull(); expect(q(".kept-line")).not.toBeNull();
     for (const s of [".panel-head .panel-actions", ".panel-head .panel-sub", ".work-line"]) expect(q(s)?.inert, s).toBe(true);
-    expect([q(".btn-send").disabled, q(".panel-sub .status").textContent.trim(), waiting.some((w) => w.path.startsWith("/ui/history"))]).toEqual([true, "", false]);
+    expect([q(".btn-send").disabled, q(".panel-sub .status"), waiting.some((w) => w.path.startsWith("/ui/history"))]).toEqual([true, null, false]);
   });
   it("goes on as the same chat when the agent is known: the header, the box and what was typed in it stay", async () => {
     copies["w-t2"] = { saved: Date.parse(NOW), head: head("w-t2"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("w-t2")); await settle(10);
     const was = [q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")]; store.setDraft("w-t2", "typed early"); status("w-t2"); await settle(10);
     expect([q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")].map((e, i) => e === was[i])).toEqual([true, true, true, true]);
     expect([title(), store.state.drafts["w-t2"], q(".panel-head .panel-actions").inert, q(".btn-send").disabled]).toEqual(["Report Writer", "typed early", false, false]); expect(waiting.filter((w) => w.path.startsWith("/ui/history"))).toHaveLength(1);
+  });
+  it("a sub-topic's parent has its name, open sub-topics are counted, and a computer is not called offline before that is known", async () => {
+    const keep = await import("/ui/js/chat-copy-keep.js" as string), parent = head("boss-t70"), sub = { title: "Invoices", state: "open" }, child = { ...head("kid-t71"), parent: "boss-t70", sub_topic: sub }, all = [parent, child];
+    expect([keep.headOf(child, all).kept_parent, keep.headOf(child, all).kept_subs, keep.headOf(parent, all).kept_subs, "kept_parent" in keep.headOf(parent, all)]).toEqual(["Report Writer", undefined, 1, false]);
+    const open = async (name: string, inst: any) => { app.appStore.set({ ready: false, instances: [] }); copies[name] = { saved: Date.parse(NOW), head: keep.headOf(inst, all), messages: [row(2, "answer")] }; await p.mount(panel(name)); await settle(10); };
+    await open("kid-t71", child); const of = q(".sub-topic-of a").textContent; expect(of).toContain("Report Writer"); expect(of).not.toContain("boss-t70"); await p.unmount();
+    await open("boss-t70", parent); const chip = q(".sub-topic-chip").textContent; expect(q(".sub-topic-new")).toBeNull();
+    app.applyStatus({ uptime: 1, connections: 0, instances: all.map((i) => ({ ...i, status: "running", state: "idle" })) }); await settle(10); expect(q(".sub-topic-chip").textContent).toBe(chip); await p.unmount();
+    const far = { ...head("far-t72"), machine_id: "m-1", machine_name: "Studio" }; await open("far-t72", far); expect([q(".runtime-machine-tag").textContent, q(".runtime-machine-offline")]).toEqual(["Studio", null]);
+    app.applyStatus({ uptime: 1, connections: 0, instances: [{ ...far, machine_status: "offline", status: "running", state: "idle" }] }); await settle(10); expect(q(".runtime-machine-offline")).not.toBeNull();
   });
   it("without a copy, or with one from before this: never the raw id, and no search icon that the real header doesn't have", async () => {
     for (const [name, copy] of [["raw-t99", null], ["old-t98", { saved: Date.parse(NOW), messages: [row(2, "answer")] }]] as const) {

@@ -251,7 +251,7 @@ register("hubRoom", {
     handedUnknown: "已交給 {0}，等它回答",
     directBusyNext: "對方正在回覆上一則，回完就會收到",
     workPaused: "已暫停：{0} 恢復後會繼續處理你的問題", workOffline: "離線：{0} 上線後會繼續處理你的問題",
-    composer: "在「{0}」說話；@ 一個 Agent 請它回答",
+    composer: "在「{0}」說話。@ 一個 Agent 請它回答",
     composerShort: "說話，或 @ Agent 請它回答",
     mentionAllHint: "{0} 個都會回答", mentionAssistant: "@房間助理",
     mentionAssistantHint: "Hub 提供",

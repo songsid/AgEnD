@@ -245,6 +245,10 @@ describe("the header and the child's notice", () => {
     expect(card()).not.toContain("data-arg");
     await pg.mount(h(sub.SubTopicChildLine, { name: "atlas-sub1", inst: kept }));
     expect(pg.root.querySelector(".sub-topic-kept")?.textContent).toBe("Kept open: it won't be archived for being idle.");
+    // M-5472: the header's row may have no room for the note: the link's tooltip and name say it too.
+    expect(["title", "aria-label"].map((k) => pg.root.querySelector(".sub-topic-of a")!.getAttribute(k))).toEqual(Array(2).fill(expect.stringMatching(/^Sub-topic of .+ · Kept open: it won't be archived for being idle\.$/)));
+    // …and the button may be its icon there: its name and tooltip stay.
+    const archive = pg.root.querySelector(".sub-topic-of button")!; expect([archive.textContent, archive.getAttribute("title"), archive.getAttribute("aria-label"), !!archive.querySelector("svg")]).toEqual(["Archive sub-topic", "Archive sub-topic", "Archive sub-topic", true]);
     store.appStore.set({ instances: [parent, child("archived")] });
     expect(card()).toContain("Archived.");
   });

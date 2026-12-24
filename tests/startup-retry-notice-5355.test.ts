@@ -81,6 +81,15 @@ const scheduled = (...names: string[]) => t("fleet.startup_retry_scheduled", nam
 const ledger = () => JSON.parse(readFileSync(join(dir, STARTUP_RETRY_NOTICE_LEDGER_FILE), "utf8"));
 const soon = { timeout: 5_000 };
 
+describe("M-5487: setup's last step tries a failed start at once", () => {
+  it("runs the pending try now, once; nothing for an agent without one", async () => {
+    const { fm, failAll } = fleet(null, "discord", false); await failAll("a"); clearTimeout(fm.startupRetries.get("a").timer);
+    const start = vi.mocked(fm.startConfiguredInstance); start.mockImplementation((async (n: string) => { fm.daemons.set(n, {}); }) as never);
+    fm.retryStartNow("b"); fm.retryStartNow("a"); fm.retryStartNow("a");
+    await vi.waitFor(() => expect(fm.daemons.has("a")).toBe(true), soon); expect(start).toHaveBeenCalledOnce(); expect(fm.pendingStartupRetry("a")).toBeNull();
+  });
+});
+
 describe("M-5355: the notice in General follows the retries", () => {
   it.each(["discord", "telegram"])("%s: edited to those still failing, deleted when all have started", async type => {
     const c = chat(), { failAll, retry } = fleet(c, type);

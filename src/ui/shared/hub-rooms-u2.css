@@ -39,6 +39,9 @@ li.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; j
 .hub-member-open:hover, .hub-member-open:focus-visible { background: var(--surface-2); }
 .hub-member-state { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
 .hub-member-owner { overflow-wrap: anywhere; }
+/* S-679 (Lumen): whose agent it is follows its state as running text, so a narrow list never starts a row with the dot between them. */
+.hub-member-state:has(> .hub-member-owner) { display: block; }
+.hub-member-state:has(> .hub-member-owner) > .dot { display: inline-block; vertical-align: middle; margin-inline-end: var(--s-1); }
 .hub-member-card { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-2); margin: var(--s-1) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
 .hub-member-card .field-row { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .hub-invitations { display: flex; flex-direction: column; gap: var(--s-2); }

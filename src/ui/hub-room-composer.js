@@ -21,6 +21,7 @@ register("hubExternalComposer",{
 });
 import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
+import { silentHint, silentLine } from "./hub-room-silent.js";
 import { presenceDot } from "./hub-room-presence.js";
 import { pasteToAttach } from "./hub-attachments.js";
 import { holdSend, registerDraftSource } from "/assets/page-reload.js";
@@ -53,7 +54,7 @@ export function mentionOptions(detail, query = "") {
     out.push({ kind: "all", key: "all", label: hroom("mentionAll"), hint: hroom("mentionAllHint", String(agents.length)) });
   if ((detail?.members || []).some((m) => m.kind === "assistant") && hit(hroom("mentionAssistant")))
     out.push({ kind: "assistant", key: "assistant", label: hroom("mentionAssistant"), hint: hi("assistant") });
-  for (const a of agents) if (hit(a.name, a.owner?.name)) out.push({ kind: "agent", key: a.id, label: `@${a.name}`, ...(a.answerOnly?{answerOnly:true}:{}), hint: [a.intro,a.answerOnly?hp("answerOnlyAsker"):a.owner?.name].filter(Boolean).join(" · "), dot: presenceDot(a.presence, a.presenceReason) });
+  for (const a of agents) if (hit(a.name, a.owner?.name)) out.push({ kind: "agent", key: a.id, label: `@${a.name}`, ...(a.answerOnly?{answerOnly:true}:{}), hint: [silentHint(a)||a.intro,a.answerOnly?hp("answerOnlyAsker"):a.owner?.name].filter(Boolean).join(" · "), dot: presenceDot(a.presence, a.presenceReason) });
   for(const a of (detail?.members||[]).filter(m=>m.kind==="external")) if(hit(a.name,a.owner?.name))
     out.push({kind:"external",key:a.id,label:`@${a.name}`,hint:[t("hubExternalComposer.external"),a.owner?.name].join(" · ")});
   for (const p of (detail?.members || []).filter((m) => m.kind === "person" && m.id !== detail?.me?.id)) if (hit(p.name)) out.push({ kind: "person", key: p.id, label: `@${p.name}`, hint: "" });
@@ -620,7 +621,10 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   if (closed) return html`<p class="hub-banner warn" role="status">${detail?.room?.kind === "direct" && detail.room.state === "closed" ? closedChatText("closed") : hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
   // M-4052: no box while the shared agent is paused; why, in its place (the caller's words).
   if (blockedNote) return html`<p class="hub-banner warn hub-share-paused" role="status">${blockedNote}</p>`;
-  return html`<div class="composer-box hub-room-composer">
+  // S-679: an agent that left the last questions here unanswered: said before the next one is asked, whatever else the room shows.
+  const silent = group ? silentLine(detail?.members, value.includes("@") ? boundMentions(value, detail, bindings.current) : []) : null;
+  return html`${silent ? html`<p class="note hub-room-silent" role="status">${silent}</p>` : null}
+  <div class="composer-box hub-room-composer">
     ${pending}
     ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${hroom("mentionAll")}>
       ${palette.map((o) => html`<li key=${o.key} id=${optId(o)} role="option" aria-selected=${o === chosen ? "true" : "false"} class=${o === chosen ? "on" : ""}

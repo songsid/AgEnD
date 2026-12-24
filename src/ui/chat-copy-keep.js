@@ -4,6 +4,7 @@ import { dropChatCopy, lockOf, openChatCopy, takeChatCopyMark } from "/assets/ch
 import { appStore } from "/assets/app-store.js";
 import { register } from "/assets/app-i18n.js";
 import { forgetLook } from "/assets/first-look.js";
+import { childrenOf, shownAs, subTopicOf } from "./sub-topics.js";
 
 register("chatCopy", {
   en: {
@@ -45,10 +46,15 @@ export function startChatCopy(body) {
 /**
  * M-5491: what a chat's header and box are drawn with, from the agent's status row: names, CLI, model. Not what it is doing: that is only known now.
  * With it the kept chat opens in its final form. It is kept inside the encrypted copy, like the messages.
+ * Two things the header takes from other agents' rows: a sub-topic's parent by its name (`kept_parent`), and how many sub-topics are open (`kept_subs`).
  */
 const HEAD = ["name", "display_name", "backend", "runtime", "cli_adapter", "model", "model_source", "effort", "effort_observed", "effort_supported", "context_pct", "capabilities", "general_topic",
   "parent", "sub_topic", "machine_id", "machine_name", "native_cli_version", "native_cli_verification", "pane_view"];
-export const headOf = (inst) => Object.fromEntries(HEAD.filter((k) => inst[k] !== undefined && inst[k] !== null).map((k) => [k, inst[k]]));
+export function headOf(inst, instances = []) {
+  const head = Object.fromEntries(HEAD.filter((k) => inst[k] !== undefined && inst[k] !== null).map((k) => [k, inst[k]]));
+  const parent = subTopicOf(inst) ? instances.find((x) => x.name === inst.parent) : null, subs = childrenOf(instances, inst.name, ["open", "closing"]).length;
+  return { ...head, ...(parent ? { kept_parent: shownAs(parent.name, parent) } : {}), ...(subs ? { kept_subs: subs } : {}) };
+}
 
 /** Only an agent's own chat: a Classic room holds other people's messages from Discord or Telegram. */
 const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && !i.classic; };
@@ -59,7 +65,7 @@ export function keepChats(store, below = () => null) {
     const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (!rows) return;
     const px = below(name), before = emptied, c = await copy; if (before !== emptied) return;
     const inst = (appStore.get().instances || []).find((x) => x.name === name);
-    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null, inst ? headOf(inst) : null);
+    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null, inst ? headOf(inst, appStore.get().instances || []) : null);
   };
   store.subscribe((name, kind) => {
     if (kind !== "msgs" || !offered() || !store.settledMessages(name)) return;

@@ -1,4 +1,5 @@
 import { settleDelivery } from "./delivery-state.js";
+import { takeMissNotice } from "./unanswered.js";
 import { sharingWaitReason, expiredSharingWait } from "../sharing-wait-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "../question-withdraw-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -443,7 +444,9 @@ export class HubRoomAgents {
   private update(d: Delivery, added = false): void {
     const data = this.core.atomic(db => {
       const reply = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.reply_id) as RoomPostRow;
-      return { value: { roomId: d.room_id, message: this.project(reply), parent: { id: d.parent_id, ask: this.project(db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.parent_id) as RoomPostRow).ask } }, sequence: reply.sequence };
+      // S-679: said once, with the end itself, never again for a later change of the same question.
+      const notice = reply.stage === "not-answered" && takeMissNotice(db, d);
+      return { value: { roomId: d.room_id, message: this.project(reply), ...(notice ? { missNotice: true } : {}), parent: { id: d.parent_id, ask: this.project(db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.parent_id) as RoomPostRow).ask } }, sequence: reply.sequence };
     });
     this.emit({ type: added ? "message.added" : "message.updated", roomId: d.room_id, data: data.value, sequence: data.sequence }); this.emit({ type: "unread.changed", roomId: d.room_id, data: { roomId: d.room_id } });
   }
