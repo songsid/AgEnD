@@ -28,7 +28,7 @@
 @media (min-width: 1200px) {
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(19rem); }
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .qr { grid-row: 1; grid-column: 2; }
-  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(30rem); }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(7.5rem, 1fr) fit-content(30rem); }
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .work-line { grid-column: 3; }
 }
 /* Writing a quick reply takes the whole width: the state is above it, in a row that stays as long as that does. */
