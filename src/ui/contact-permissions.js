@@ -27,8 +27,10 @@ import { AuthorizeChip } from "/assets/web-authorize.js";
 import { sameCardState } from "./request-contact-client.js";
 
 register("rcperm", {
-  en: { originHistory: "Retained origin (history)", originHistoryNote: "Contact requests are now judged one request at a time, on their own card. What this agent retained, and any earlier clearing, stays here as history." },
-  "zh-TW": { originHistory: "保留的來源（歷史）", originHistoryNote: "聯絡申請現在逐筆在各自的卡片上判斷。這個 Agent 先前保留的來源，以及之前的清除紀錄，會留在這裡作為歷史。" },
+  en: { originWaiting: "Not cleared: a message from someone who needs approval is still waiting for this agent. Try again after the agent has received it.",
+    originHistory: "Retained origin (history)", originHistoryNote: "Contact requests are now judged one request at a time, on their own card. What this agent retained, and any earlier clearing, stays here as history." },
+  "zh-TW": { originWaiting: "沒有清除：還有一則需要核准的訊息在等這個 Agent 接收。請等它收到後再試一次。",
+    originHistory: "保留的來源（歷史）", originHistoryNote: "聯絡申請現在逐筆在各自的卡片上判斷。這個 Agent 先前保留的來源，以及之前的清除紀錄，會留在這裡作為歷史。" },
 });
 const tq = (k) => t(`rcperm.${k}`);
 
@@ -165,6 +167,7 @@ export function ContactPermissionsPanel({ name }) {
     const r = await clearOrigin(name, { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation });
     setBusy(false);
     if (r.ok) { perm.setData(r.data); toast(ca("originCleared"), true); return; }
+    if (r.code === "origin-waiting") { toast(tq("originWaiting"), false); return; }
     if (r.code === "conflict") { await perm.read(); toast(ca("stale"), false); return; }
     toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : "saveFailed"), false);
   };

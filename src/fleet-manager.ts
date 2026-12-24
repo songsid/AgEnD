@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -523,7 +523,7 @@ import type { OwnedService } from "./install-ownership.js";
 import { serviceLockSenderLive } from "./service-lock.js";
 import { processFleetLockRecord } from "./fleet-lock.js";
 import { createRequire as createRequireForUpdate } from "node:module";
-import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
+import { attemptDir as updateAttemptDir, listHandback, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { ForcedUpdates } from "./forced-updates.js";
@@ -641,7 +641,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -2610,6 +2610,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           payload.meta = stripped.meta;
           if (stripped.receiptId) outbox.markHumanReceiptUncertain(stripped.receiptId, target);
         }
+        // M-5515: the copy is now the message on its way.
+        const origin = this.heldCopyOrigin(target, body);
+        if (origin) outbox.contactAuthorizations.noteWaiting(target, origin, { kind: "delivery", ref: sourceKey });
         const admitted = outbox.admit({ operationId: sourceKey, sourceKey, sourceInstance: UPDATE_HANDBACK_SOURCE, sourceDaemonBootId: this.managerBootId,
           targetInstance: target, kind: UPDATE_HANDBACK_COPY_KIND, payload });
         return { deliveryId: admitted.delivery.deliveryId };
@@ -9937,7 +9940,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     service.host.store.clearOrigin(name, parsed.data, actor, () => {
       if (!service.canManage(name, actor)) throw Error("forbidden");
       return this.contactGeneration(name);
-    });
+    }, origin => service.originNeedsApproval(name, origin), () => this.heldUpdateOrigins(name));
     this.emitSseEvent("contact-auth", { instance: name, revision: parsed.data.revision,
       originRevision: service.host.store.originRevision(name) });
     return this.contactPermissions(name, actor);
@@ -10227,7 +10230,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (action === "confirm" && stillCurrent) {
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
-      } catch { text = t("contactProposal.failed"); }
+      } catch (err) { text = t((err as Error)?.message === ORIGIN_WAITING ? "contactProposal.originWaiting" : "contactProposal.failed"); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
@@ -10624,7 +10627,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // admitted, so a delivery never goes out without its origin.
     const admitted = outbox.admitWith({ ...input, sourceDaemonBootId, sourceKey }, (a) => {
       if (a.inserted && inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
-        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
+        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] }, { kind: "delivery", ref: sourceKey });
     });
     if (admitted.inserted) this.quiescence?.noteAdmission(admitted.delivery.deliveryId, admitted.delivery.createdSeq);
     if (admitted.inserted) this.publishTraffic(admitted.delivery);
@@ -14049,6 +14052,53 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
   }
 
+  /**
+   * M-3830 (user 11-26, Fable): a person's message becomes contact origin only in a restricted ClassicBot room. Who may
+   * talk to a fleet agent in its own topic is the admin's channel access (#754); recording it only once some earlier
+   * inheritance had created a row made a cleared agent re-arm on its next topic message (a project lead, 11-26). What an
+   * agent inherits from peers, rooms, new instances and board notes still carries its origin.
+   */
+  private takesPersonOrigin(instance: string): boolean {
+    return isRoomChild(this.fleetConfig, instance) ? this.classicContactRestricted(instance) : this.contactRoom(instance)?.restrictedMode === true;
+  }
+  private contactPersonOf(origin: HumanOrigin): ContactPerson | undefined {
+    const authority = origin.authority;
+    const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
+    const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
+      : { adapter_id: origin.adapter_id, user_id: origin.user_id };
+    const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
+    const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
+    return actor?.adapter_id && actor.user_id
+      && (platform === "discord" || platform === "telegram" || (actor.adapter_id === "host" && actor.user_id === "operator"))
+      ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
+        adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
+  }
+  private personOrigin(instance: string, person: ContactPerson | undefined, receiptMessageId?: string): ContactOrigin {
+    return { kind: person ? "human" : "unknown", people: person ? [person] : [], receiptIds: receiptMessageId ? [receiptMessageId] : [], chain: [instance] };
+  }
+  /**
+   * M-5515: whose message a copy an update held is, read from its receipt (the receipt itself is uncertain after the restart).
+   * One without its receipt is of unknown origin. Null: this agent takes no origin from people.
+   */
+  private heldCopyOrigin(instance: string, body: unknown): ContactOrigin | null {
+    if (!this.takesPersonOrigin(instance)) return null;
+    const id = (body as { meta?: { human_receipt_id?: unknown } } | null)?.meta?.human_receipt_id;
+    const row = typeof id === "string" ? this.deliveryOutbox?.getHumanReceipt(id) : undefined;
+    if (row?.target_instance !== instance) return this.personOrigin(instance, undefined);
+    // A verified web sender is stored next to the origin, not in it (#1939).
+    const origin = JSON.parse(row.origin_json) as HumanOrigin;
+    return this.personOrigin(instance, this.contactPersonOf({ ...origin, authority: receiptAuthority(origin, row.authority_json ?? null) }), row.message_id);
+  }
+  /** M-5515: from the restart until the hand-back, a held message is only in the update's journal. */
+  private heldUpdateOrigins(instance: string): ContactOrigin[] {
+    const read = readUpdateJournal(this.dataDir);
+    if (read.state !== "open" && read.state !== "manual") return [];
+    return listHandback(this.dataDir, read.attempt.id).flatMap(entry => {
+      if (entry.kind !== "inbox" || entry.acked || entry.item.kind !== "copy" || entry.item.target !== instance) return [];
+      return this.heldCopyOrigin(instance, entry.item.body) ?? [];
+    });
+  }
+
   /** Evidence-only admission. Bots/system/agent payloads have no trusted origin. */
   private humanReceiptPayload(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string): Record<string, unknown> {
     // #1939 S3: "via web (verified)" comes only from the receipt written here — never from a caller's meta.
@@ -14065,26 +14115,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         origin: { ...origin }, inputKind: String(payload.type), managerBootId: this.managerBootId });
     // Installed work uses its admitted request only; lifetime history is no longer a permission input or shadow.
     const contactStore = scoped?undefined:this.deliveryOutbox.contactAuthorizations;
-    const restricted = !scoped && (isRoomChild(this.fleetConfig, instanceName)
-      ? this.classicContactRestricted(instanceName) : this.contactRoom(instanceName)?.restrictedMode === true);
+    const restricted = !scoped && this.takesPersonOrigin(instanceName);
     if (restricted && !contactStore) throw Error("Contact origin storage unavailable");
-    // M-3830 (user 11-26, Fable): a person's message becomes contact origin only in a restricted ClassicBot room. Who may
-    // talk to a fleet agent in its own topic is the admin's channel access (#754); recording it only once some earlier
-    // inheritance had created a row made a cleared agent re-arm on its next topic message (a project lead, 11-26). What an
-    // agent inherits from peers, rooms, new instances and board notes still carries its origin.
     if (contactStore && restricted) {
-      const authority = origin.authority;
-      const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
-      const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
-        : { adapter_id: origin.adapter_id, user_id: origin.user_id };
-      const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
-      const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
-      const person: ContactPerson | undefined = actor?.adapter_id && actor.user_id
-        && (platform === "discord" || platform === "telegram" || (actor.adapter_id === "host" && actor.user_id === "operator"))
-        ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
-          adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
-      contactStore.inheritOrigin(instanceName, { kind: person ? "human" : "unknown", people: person ? [person] : [],
-        receiptIds: [row.message_id], chain: [instanceName] });
+      const person = this.contactPersonOf(origin);
+      contactStore.inheritOrigin(instanceName, this.personOrigin(instanceName, person, row.message_id), { kind: "human", ref: row.receipt_id });
       if ((!person || !this.contactAdminOf(instanceName, person))
         && typeof payload.content === "string" && (payload.type === "fleet_inbound" || payload.type === "steer")) {
         payload = { ...payload, content: `${t(person ? "contact.originNonAdmin" : "contact.originUnknown")}\n\n${payload.content}` };
@@ -33490,7 +33525,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const inherited = Object.values(origins).flat().filter((o): o is ContactOrigin => !!o && typeof o === "object" && Array.isArray((o as ContactOrigin).chain));
     if (inherited.length) {
       const store = this.contactService().host.store;
-      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] });
+      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] }, { kind: "delivery", ref: key });
     }
     outbox.admitSystemNotice(instance, key, message, new Date());
     return true;
