@@ -48,7 +48,7 @@ register("taskcard", {
     saving: "Saving…", notSaved: "Not saved — click away or press Ctrl+Enter to try again",
     conflictInline: "This changed meanwhile. Overwrite it with your text?", overwrite: "Overwrite", discard: "Discard my change",
     checklistEmpty: "(none yet — click to add)", editList: "Edit the list", onePerLine: "One per line; an item whose text changes is unchecked again · click away or Ctrl+Enter saves", items: "{0}/{1} items",
-    subs: "Sub tasks", quickAdd: "+ New sub task: type a title and press Enter (small work needs no split)",
+    subs: "Sub tasks", quickAdd: "+ New sub task: type a title and press Enter (small jobs don't need splitting)",
     activity: "Activity", activityShow: "Show", "show.all": "All", "show.comments": "Comments", "show.log": "Progress", "show.history": "History",
     noActivity: "Nothing yet — a comment, a progress note or a change shows here", nothingHere: "Nothing of this kind yet",
     rejectTag: "Sent back", approveTag: "Confirmed", commentTo: "Comment to {0} — @ names an instance (Ctrl+Enter sends)", commentHint: "Comment — @ names an instance (Ctrl+Enter sends)", send: "Send",

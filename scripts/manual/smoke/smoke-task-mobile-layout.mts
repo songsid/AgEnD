@@ -20,7 +20,7 @@
 //     each box (the centre and the four edge middles, 2px in) reaches that control itself (document.elementFromPoint): nothing covers it,
 //     no clip cuts it, so the box a number says is the box a finger gets.
 // The desk (1366px, mouse) is the control: its head keeps the buttons at the right, the search field is open, there is no 🔍 and
-// no pill row, and each status is a framed column. Cards: not changed (no check here; the tile's own smokes cover them).
+// no pill row, and the board shows four active columns beside the collapsible Done rail. Cards: not changed (no check here; the tile's own smokes cover them).
 // The shots are the "before" when run on the base commit with SHOTS_ONLY=1 (same seed; the checks name new things).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> MATRIX=desk-light-en,phone-dark-zh-TW HP=48650 \
 //   npx tsx scripts/manual/smoke/smoke-task-mobile-layout.mts
@@ -523,7 +523,8 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
           list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-find input", scrollL: ".tb-scroll-nav .tb-seg-btn:nth-child(1)", scrollR: ".tb-scroll-nav .tb-seg-btn:nth-child(2)" });
         r.tablet = T;
         chk.tabletKeepsTheDeskLayout = !(await page.locator(".tb-status-seg").isVisible()) && !(await page.locator(".tb-search-toggle").isVisible()) && (await page.locator(".tb-find input").isVisible())
-          && (await page.locator(".tb-col").evaluateAll((els: any[]) => els.length === 5 && els.every((el) => getComputedStyle(el).display !== "none" && getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)")))
+          && (await page.locator(".tb-col:not(.st-done)").evaluateAll((els: any[]) => els.length === 4 && els.every((el) => getComputedStyle(el).display !== "none")))
+          && (await page.locator(".tb-done-rail").isVisible())
           && !!T.add && T.add.x > 1024 / 2 && !!T.insights && !!T.board && sameRow(T.board, T.filter, 14);
         r.tabletTaps = Object.fromEntries(Object.entries(T).map(([k, b]) => [k, b && tappable(b)]));
         chk.tabletTappable = Object.entries(T).every(([k, b]) => (k.startsWith("scroll") && !b) || tappable(b));
@@ -555,15 +556,15 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         await page.screenshot({ path: shotPath(SMOKE, c, "10b-closeup-2x-filter-menu-open"), clip: { x: 0, y: tbar.y - 8, width: 390, height: 380 } });
         await page.keyboard.press("Escape"); await page.waitForTimeout(150);
       } else {
-        // the desk, as it was: the head's buttons at the right of the title, the search open, no 🔍, no pill row, a framed column each
+        // the desk: the head's buttons at the right of the title, the search open, no 🔍, no pill row, four active columns beside the collapsible Done rail
         chk.deskActionsAtTheRight = !!B.add && B.add.x > 1366 / 2;
         chk.deskInsightsInTheStatsLine = !!B.insights && !!B.pct && sameRow(B.insights, B.pct, 8) && B.insights.x > B.pct.x;
         chk.deskSearchOpen = await page.locator(".tb-find input").isVisible();
         chk.deskNoSearchToggle = !(await page.locator(".tb-search-toggle").isVisible());
         chk.deskNoPillRow = !(await page.locator(".tb-status-seg").isVisible());
-        const frames = await page.locator(".tb-col").evaluateAll((els: any[]) => els.map((el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, pad: s.paddingLeft, rad: s.borderTopLeftRadius }; }));
-        r.deskColumns = frames.length;
-        chk.deskFiveFramedColumns = frames.length === 5 && frames.every((f) => !/rgba\(0, 0, 0, 0\)/.test(f.bg) && f.pad !== "0px" && f.rad !== "0px");
+        const cols = await page.locator(".tb-col").evaluateAll((els: any[]) => els.map((el) => ({ done: el.classList.contains("st-done"), shown: getComputedStyle(el).display !== "none", w: el.getBoundingClientRect().width })));
+        r.deskColumns = cols.filter((x: any) => x.shown).length;
+        chk.deskFourActiveColumnsAndDoneRail = cols.length === 5 && cols.filter((x: any) => !x.done).every((x: any) => x.shown && x.w >= 200) && (await page.locator(".tb-done-rail").isVisible());
         chk.deskToolbarInARow = sameRow(B.board, B.filter, 14) && sameRow(B.board, B.display, 14);
         r.deskBtnH = { agent: B.agent!.h, filter: B.filter!.h };
         chk.deskStaysDense = B.agent!.h < TAP && B.filter!.h < TAP && B.back!.h < TAP;

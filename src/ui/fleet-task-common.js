@@ -28,7 +28,7 @@ register("tasks", {
     allProjects: "All projects", back: "Projects",
     nobody: "Unassigned",
     recent: "Last 7 days", all: "All", toggleDone: "Show the last 7 days / everything",
-    expandDone: "Show Done column", collapseDone: "Collapse Done column",
+    expandDone: "Expand Done column", collapseDone: "Collapse Done column",
     emptyBoard: "No main tasks here yet", emptyFiltered: "No main tasks match the filter",
     emptyBoardHint: "A main task is an outcome you want. Assign it to an instance: it does a small one directly and splits a big one into sub tasks.",
     subProgress: "Sub tasks {0}/{1}", showSubs: "Show sub tasks", hideSubs: "Hide sub tasks", olderSubs: "{0} more finished earlier",
