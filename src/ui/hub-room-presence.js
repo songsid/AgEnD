@@ -62,6 +62,8 @@ const groupIndex = (presence) => { const i = GROUP_ORDER.indexOf(presence); retu
  * reason can never render as a raw hubRoom.* key. An offline member whose note
  * is 需要更新 AgEnD shows as offline with its own word; a paused room assistant
  * shows 暫時無法回答.
+ *
+ * M-5466: why an agent is paused (quota, sign-in, approval, stopped) is for its owner only (`owner.mine`, from the Hub): everyone else sees 暫停.
  */
 export function presenceView(member) {
   const presence = member?.presence;
@@ -70,6 +72,7 @@ export function presenceView(member) {
       ? { dot: "paused", word: "stAssistantDown" }
       : { dot: DOT[presence] ?? "offline", word: WORD[presence] ?? "stOffline" };
   }
+  if (presence === "paused" && member?.owner?.mine !== true) return { dot: DOT.paused, word: WORD.paused };
   const reason = REASON[member?.presenceReason];
   if (reason && reason.when.includes(presence)) return { dot: reason.dot, word: reason.word, ...(reason.noteKey ? { noteKey: reason.noteKey } : {}) };
   const noteKey = NOTE_KEY[member?.presenceNote];

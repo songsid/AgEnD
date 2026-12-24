@@ -188,7 +188,7 @@ describe("the thread's mapping (pure)", () => {
     // A final "not answered" with no text still shows, in words (Ridge: only queued and working wait unseen).
     const gone = { ...w, id: "a3", stage: "not-answered" };
     const withGone = thread.toThreadMessages([q, a, gone], { meId: FIXTURE_ME.id, ids: new Map() });
-    expect(withGone.map((x: any) => x.text)).toEqual(["@Notes 好嗎", "好", "沒有回答"]);
+    expect(withGone.map((x: any) => x.text)).toEqual(["@Notes 好嗎", "好", `${w.author.name} 沒有回答，可以再問一次。`]);
     expect(small[1].replyTo).toMatchObject({ boot: "room", id: small[0].id, text: "@Notes 好嗎" });
     expect(out.find((x: any) => x.sender === "房間助理 · Hub 提供")).toBeTruthy();
     expect(out[0]).toMatchObject({ role: "status", text: "王經理 建立了這個房間。" });
@@ -838,7 +838,9 @@ describe("a room on the page", () => {
     try {
       const col = pg.root.querySelector(".hub-room-page .hub-chat-main > .dock.hub-dock > .dock-col") as any;
       expect(col, "the dock's column").toBeTruthy();
-      expect([...col.children].map((n: any) => n.className.split(" ")[0])).toEqual(["composer-box", "composer-row"]);
+      expect([...col.children].map((n: any) => n.className.split(" ")[0])).toEqual(["work-bar", "composer-box", "composer-row"]);
+      // Four of the agents its @all asked are paused or away (M-5466).
+      expect(col.querySelector(".work-bar .lbl")!.textContent).toBe("4 agents can't answer right now. They get the question when they're back.");
       expect(col.querySelector(".composer-row .hint.hub-room-hint")!.textContent).toBe("Messages with no @agent are seen only by people in the room; agents will not answer.");
       expect(col.querySelector(".composer-box .hub-room-hint")).toBeNull();
       expect(pg.document.activeElement).toBe(col.querySelector("textarea"));
