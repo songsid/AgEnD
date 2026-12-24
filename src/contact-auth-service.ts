@@ -40,7 +40,12 @@ export class ContactAuthService {
     if (this.host.legacyClassic?.(instance)) return false;
     const origin = this.origin(instance);
     if (!this.host.restricted(instance) && !origin) return false;
-    if (!origin || origin.kind !== "human" || origin.people.length !== 1) return true;
+    return !origin || this.originNeedsApproval(instance, origin);
+  }
+  /** Whether work of this origin needs approval on this agent: anything but one known administrator of it. */
+  originNeedsApproval(instance: string, origin: ContactOrigin): boolean {
+    if (this.host.legacyClassic?.(instance)) return false;
+    if (origin.kind !== "human" || origin.people.length !== 1) return true;
     return !this.host.adminOf(instance, origin.people[0]!);
   }
   requireApplication(input: Omit<ContactRequest, "origin" | "sourceGeneration" | "targetGeneration">): string | undefined {
