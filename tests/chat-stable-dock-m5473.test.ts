@@ -1,0 +1,21 @@
+/**
+ * M-5473 (the user): the agent's state, Stop, its subagents and "Waking…" come and go above the message box without moving a
+ * message, the quick replies or the box. They have one place that is always there (.work-line): on a desk at the end of the
+ * quick replies' group, on a phone the line above the box. That nothing moves is measured in a real browser:
+ * scripts/manual/smoke/smoke-m5473-stable-dock.mts.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+const read = (p: string) => readFileSync(join(import.meta.dirname, "..", p), "utf-8"), panel = read("src/ui/panel-chat.js"), css = read("src/ui/shared/chat-work-bar.css"), row = read("src/ui/subagent-row.js");
+const rule = (sel: string) => { const i = css.indexOf(`${sel} {`); expect(i, sel).toBeGreaterThan(-1); return css.slice(i + sel.length + 2, css.indexOf("}", i)); };
+
+it("one place holds the state and the subagents; the dock has no line of its own for either", () => {
+  const dock = panel.slice(panel.indexOf("function Dock("), panel.indexOf("function openBackendSignIn")), line = dock.slice(dock.indexOf("const workLine"), dock.indexOf('return html`<div data-trust="composer" class="dock">', dock.indexOf("const workLine")));
+  for (const part of ["${SubagentProgress}", "${ChatMetaLine}", "${WorkBar}"]) expect(line, part).toContain(`<${part}`);
+  const drawn = dock.slice(dock.indexOf(line) + line.length); expect(drawn).not.toMatch(/SubagentProgress|\$\{WorkBar\}|\$\{ChatMetaLine\}/); expect(drawn.match(/workLine/g)).toHaveLength(2);
+});
+it("the subagents' list opens over the messages: out of the flow, upward", () => {
+  expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toContain("flex-wrap: nowrap;");
+});
+it("a phone's line about a full context keeps its place while the agent works", () => { expect(css).toContain(".p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }"); });

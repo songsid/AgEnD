@@ -6513,7 +6513,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
    wrapper). With chips, wrap the two groups at the current pane width. */
 .composer-shortcuts { display: contents; }
 .composer-shortcuts:has(> .qr) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-2); }
-.composer-hit:has(.composer-shortcuts > .qr) > .work-bar.idle { display: none; }
 .composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0; max-width: 100%; }
 .composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }
 .composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%; }
