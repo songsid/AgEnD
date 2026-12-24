@@ -23,6 +23,10 @@
 .composer-shortcuts:has(> .qr) > .qr { grid-column: 1; min-width: 0; max-width: 100%; }
 .composer-shortcuts:has(> .qr) > .work-line { grid-column: 2; position: static; order: 0; }
 .composer-shortcuts:has(> .qr) > .work-line > .work-bar.idle { display: none; }
+/* Where scrollbars take room (Windows, or a Mac set to show them), the replies get one when the state joins their row, and the
+   row grew by it (Prism, #5902). So the list has one height with or without: the chips and, under them, 12 px for a thin
+   scrollbar, 8 of which are the gap to the box that is there anyway. */
+.composer-shortcuts .qr-list { box-sizing: border-box; block-size: calc(var(--qr-btn) + 16px); margin-block-end: calc(-1 * var(--s-2)); padding: 4px 4px 0; align-items: flex-start; overflow-y: hidden; scrollbar-width: thin; }
 /* With the context's controls: theirs is the first row, and the state's; the quick replies have the second. */
 .composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: 30px; }
 .composer-shortcuts:has(> .qr):has(> .quick-actions) > .qr { grid-row: 2; grid-column: 1 / -1; }
@@ -44,6 +48,7 @@
 /* One line high and wrapping: counts that don't fit whole go to a second line nobody sees, instead of being cut to "1…". */
 .work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
 .work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
+.work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }
 .subagent-count { display: none; }
 .work-line .subagent-panel { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; right: 0; max-width: 40rem; margin-inline-start: auto; padding-top: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); }
 .dock:has(.subagent-progress[open]) { z-index: 6; }
