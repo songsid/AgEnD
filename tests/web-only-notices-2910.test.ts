@@ -67,7 +67,7 @@ describe("#2910 D2 the store", () => {
     expect([again.view().items.length, again.add({ kind: "fleet", text: "after" }).id]).toEqual([NOTICES_MAX, NOTICES_MAX + 6]);
     const first = new WebNotices(join(dir, "other.json"), log());
     expect(first.add({ kind: "fleet", text: "y".repeat(NOTICE_TEXT_MAX + 1) }).text.length).toBe(NOTICE_TEXT_MAX);
-  });
+  }, 60_000);   // slow, not stuck: about 500 notices, each saved to disk (M-5520)
   it("read: up to an id (never back, never past the newest); unread counts what is newer; latest of a kind", () => {
     const store = new WebNotices(join(temp("agend-2910-seen-"), WEB_NOTICES_FILE), log());
     for (const kind of ["fleet", "update", "instance", "update"] as const) store.add({ kind, text: kind });
