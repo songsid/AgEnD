@@ -268,4 +268,16 @@ describe("Must-Fix 1 & §4: durable delivery, human receipt settlement, and runn
     expect(h2.runner.inboxOrder()).toEqual([]);
     expect(calls(h2.state).filter(c => c.interject || c.cancelled)).toEqual([]);
   });
+
+  it("§4 runner offline: interruptQueued on a started runner whose child process is not running returns null without popping the inbox", async () => {
+    const h = await boot({ grok: true });
+    h.fleet.send({ type: "fleet_inbound", content: "first #slow", meta: person("m1", "alice") });
+    await working(h);
+    h.fleet.send({ type: "fleet_inbound", content: "queued while paused", meta: person("m2", "alice") });
+    await until(() => h.runner.inboxOrder().includes("queued while paused"), 3000, "m2 queued");
+    // Simulate a started runner whose child process is crashed/paused (health().process !== "running").
+    vi.spyOn(h.adapter, "health").mockReturnValue({ process: "crashed", lastEventAt: Date.now() });
+    expect(h.runner.interruptQueued("m2", true)).toBeNull();
+    expect(h.runner.inboxOrder()).toContain("queued while paused");
+  });
 });

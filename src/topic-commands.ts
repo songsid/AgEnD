@@ -1298,7 +1298,7 @@ export class TopicCommands {
       ? this.ctx.sendHumanControl(instanceName, payload, msg.humanOrigin, msg.humanOriginalBody ?? content, { admin: isAdmin })
       : ipc.send(payload) !== false;
     if (!sent) return t("steer.not_connected");
-    if (restrictedNonAdmin && !acp) return t("steer.queued_restricted", instanceName);
+    if (restrictedNonAdmin) return t("steer.queued_restricted", instanceName);
     if (!acp) return t("steer.sent", instanceName);
     return t(mode === "add" ? "steer.added_acp" : mode === "interrupt" ? "steer.interrupted_acp" : mode === "held" ? "steer.held_acp"
       : mode === "held_unverified" ? "steer.held_unverified_acp" : "steer.idle_acp", instanceName);

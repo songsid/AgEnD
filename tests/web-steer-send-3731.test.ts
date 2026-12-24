@@ -194,24 +194,28 @@ describe("POST /ui/send with steer: true (Ctrl+Enter / /steer)", () => {
     vi.spyOn(fm, "classicContactRestricted").mockReturnValue(true);
     // Non-admin member on /ui/send to a restricted-room instance: steer ignored.
     const r = await post({ instance: "t", message: "room steer", steer: true }, memberSession(BOB));
-    if (r.status === 200) {
-      expect(JSON.parse(r.body).steer).toBeUndefined();
-      expect(normal).toHaveBeenCalledOnce();
-    }
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body).steer).toBeUndefined();
+    expect(normal).toHaveBeenCalledOnce();
     expect(steer).not.toHaveBeenCalled();
     expect(mode).not.toHaveBeenCalled();
 
-    // Non-admin /steer in TopicCommands on a restricted-room instance sends fleet_inbound, never steer.
-    const payloads: any[] = [];
-    const tc = new TopicCommands({
-      fleetConfig: { instances: { t: { backend: "claude-code", working_directory: dir } }, defaults: {} } as any,
-      instanceIpcClients: new Map([["t", { connected: true, send: (p: any) => { payloads.push(p); return true; } }]]) as any,
-      humanOriginIsAdmin: () => false,
-      classicContactRestricted: () => true,
-    } as any);
-    const reply = tc.sendSteer("t", "restricted note", { chatId: "c1", messageId: "m1", username: "bob", userId: "u-bob", adapterId: "discord", source: "discord" });
-    expect(reply).toMatch(/restricted room/i);
-    expect(payloads[0]?.type).toBe("fleet_inbound");
+    // Non-admin /steer in TopicCommands on a restricted-room instance (both tmux and ACP) sends fleet_inbound and returns queued_restricted.
+    for (const acp of [false, true]) {
+      const payloads: any[] = [];
+      const tc = new TopicCommands({
+        fleetConfig: { instances: { t: { backend: acp ? "grok" : "claude-code", ...(acp ? { cli_adapter: "acp" } : {}), working_directory: dir } }, defaults: {} } as any,
+        instanceIpcClients: new Map([["t", { connected: true, send: (p: any) => { payloads.push(p); return true; } }]]) as any,
+        humanOriginIsAdmin: () => false,
+        classicContactRestricted: () => true,
+        instanceRunsAcp: () => acp,
+        getInstanceExecutionState: () => "working",
+      } as any);
+      const reply = tc.sendSteer("t", "restricted note", { chatId: "c1", messageId: "m1", username: "bob", userId: "u-bob", adapterId: "discord", source: "discord" });
+      expect(reply, `acp=${acp}`).toMatch(/restricted room/i);
+      expect(reply, `acp=${acp}`).not.toMatch(/someone else/i);
+      expect(payloads[0]?.type, `acp=${acp}`).toBe("fleet_inbound");
+    }
   });
 });
 
@@ -259,6 +263,22 @@ describe("POST /ui/send-now (Must-Fix 3, sub-topics, Hub gateway, and §4 runner
     const gw = await viaGateway("/ui/send-now", { instance: "a", messageId: "web-gw-1" }, gatewayAdminSession());
     expect([gw.status, gw.body]).toEqual([403, { error: "not_over_public_link" }]);
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("restricted Classic room: non-admin author calling POST /ui/send-now is refused with 403 restricted_room, while admin succeeds", async () => {
+    const spy = vi.spyOn(fm, "sendQueuedNow").mockReturnValue("added");
+    vi.spyOn(fm, "classicContactRestricted").mockReturnValue(true);
+    const mid = "web-rest-1";
+    fm.emitSseEvent("message", { instance: "a", sender: "alice", role: "user", text: "queued in restricted room", ts: new Date().toISOString(), messageId: mid, from: `${ALICE.adapterId}:${ALICE.userId}` });
+    fm.reactMessageStatus("a", "", mid, "queued");
+    // Alice is the message's own author, but NOT an admin in a restricted Classic room -> 403 restricted_room, never calls sendQueuedNow.
+    const denied = await now({ instance: "a", messageId: mid }, memberSession(ALICE));
+    expect([denied.status, JSON.parse(denied.body)]).toEqual([403, { error: "restricted_room" }]);
+    expect(spy).not.toHaveBeenCalled();
+    // Fleet admin still succeeds.
+    const ok = await now({ instance: "a", messageId: mid }, adminSession());
+    expect([ok.status, JSON.parse(ok.body)]).toEqual([200, { sent: true, steer: "added" }]);
+    expect(spy).toHaveBeenCalledWith("a", mid, true);
   });
 
   it("§4 daemon/runner offline: POST /ui/send-now answers not_queued when runner is absent, and never replays when a runner later attaches", async () => {

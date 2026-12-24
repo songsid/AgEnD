@@ -3964,7 +3964,9 @@ export function handleWebRequest(
       // Only a message of this chat that still waits: one that went meanwhile (the turn ended, it was delivered) is not sent again.
       if (!row || row.role !== "user" || row.delivery !== "queued") { json(res, 200, { sent: false, reason: "not_queued" }); return; }
       // #3731 review must-fix 3: Send now is the message's author's, or a fleet admin's — never another member's (applies to sub-topic child chats too).
+      // In a restricted Classic room, non-admin Send now is refused just like non-admin /steer so it cannot bypass room restrictions.
       const admin = adminAdmissionOf(req, url, ctx) !== null;
+      if (!admin && ctx.classicContactRestricted?.(instance) === true) { json(res, 403, { error: "restricted_room" }); return; }
       const author = row.from ? row.from === person.voterKey : !person.bound && row.sender === person.name;
       if (!author && !admin) { json(res, 403, { error: "not_your_message" }); return; }
       const steer = ctx.sendQueuedNow(instance, messageId, admin);

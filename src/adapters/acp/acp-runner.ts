@@ -950,7 +950,7 @@ export class AcpRunner extends EventEmitter {
    * `held` / `held_unverified`: it could not interject, and keeps its place in the queue.
    */
   interruptQueued(messageId: string, admin = false): InterruptPlan | null {
-    if (this.stopping || !this.started && this.adapter.health().process !== "running") return null;
+    if (this.stopping || !this.started || this.adapter.health().process !== "running") return null;
     const at = this.inbox.findIndex(i => !i.raw && i.meta.message_id === messageId);
     if (at < 0) return null;
     const item = this.inbox[at]!;
