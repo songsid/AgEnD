@@ -36,7 +36,9 @@ for (const c of matrix(process.env.CASES ?? "phone-dark-zh-TW,phone-light-en,des
   const settled = async () => { await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]") && !!document.querySelector(".p-chat textarea"), null, { timeout: 20_000 }); await wait(1_200); };
   await page.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await settled();
   const frames = await page.evaluate("window.__frames") as any[], v = await csp(), paint = await page.evaluate(() => Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1)), end = frames.at(-1);
-  const links = await page.evaluate(() => { const l = [...document.querySelectorAll('link[rel="stylesheet"]')], at = (n: string) => l.findIndex((x) => x.getAttribute("href")!.includes(`/${n}.css`)); return { body: l.filter((x) => !document.head.contains(x)).length, order: ["tokens", "app", "loading", "chat-work-bar"].map(at) }; });
+  // As text: tsx gives a named function in here a helper that the page doesn't have.
+  const links = await page.evaluate(`(() => { const l = [...document.querySelectorAll('link[rel="stylesheet"]')];
+    return { body: l.filter((x) => !document.head.contains(x)).length, order: ["tokens", "app", "loading", "chat-work-bar"].map((n) => l.findIndex((x) => x.getAttribute("href").includes("/" + n + ".css"))) }; })()`) as { body: number; order: number[] };
   const go = page.goto(`${fx.base}/ui`, { waitUntil: "commit" }).catch(() => {}), t0 = Date.now(), shots: Array<[number, Buffer]> = [];
   await go; for (let k = 0; k < 14; k++) { try { shots.push([Date.now() - t0, await page.screenshot({ timeout: 3_000 })]); } catch { /* the page is moving on */ } await wait(120); }
   for (const [ms, png] of shots) writeFileSync(join(OUT, `${tag}-${String(ms).padStart(5, "0")}.png`), png); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
