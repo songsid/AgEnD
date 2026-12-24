@@ -11,14 +11,16 @@ register("hubRoomWaiting", {
     unstarted: "Sent to {0}. No sign yet that it has started.", unstartedMany: "Sent to {0} agents. No sign yet that they have started.",
     busyMany: "Waiting: {0} agents are busy with other work",
     lateOffline: "{0}. It is offline.", latePaused: "{0}. It is paused.", ended: "{0} didn't answer. You can ask again.",
-    cannot: "{0} can't take questions from the Hub. Its owner can check it.", cannotOwner: "{0} can't take questions from the Hub. Its owner, {1}, can check it." },
+    cannot: "{0} can't take questions from the Hub. Its owner can check it.", cannotOwner: "{0} can't take questions from the Hub. Its owner, {1}, can check it.",
+    cannotMine: "{0} can't take questions from the Hub. You can check it." },
   "zh-TW": { offline: "{0} 離線中，上線後會收到問題。", paused: "{0} 已暫停，恢復後會收到問題。",
     restingMany: "{0} 個 Agent 暫時無法回答，恢復後會收到問題。",
     offlineNow: "{0} 離線中", pausedNow: "{0} 已暫停", restingNowMany: "{0} 個 Agent 暫時無法回答",
     unstarted: "已送給 {0}，還沒有開始處理的跡象。", unstartedMany: "已送給 {0} 個 Agent，還沒有開始處理的跡象。",
     busyMany: "等待中：{0} 個 Agent 正在處理其他工作",
     lateOffline: "{0}，目前離線中。", latePaused: "{0}，目前暫停中。", ended: "{0} 沒有回答，可以再問一次。",
-    cannot: "{0} 無法接收 Hub 的問題，可以請擁有者檢查。", cannotOwner: "{0} 無法接收 Hub 的問題，可以請擁有者 {1} 檢查。" },
+    cannot: "{0} 無法接收 Hub 的問題，可以請擁有者檢查。", cannotOwner: "{0} 無法接收 Hub 的問題，可以請擁有者 {1} 檢查。",
+    cannotMine: "{0} 無法接收 Hub 的問題，你可以檢查一下。" },
 });
 
 /** "paused" | "offline" for an agent that can't answer now, else null. Why it is paused is its owner's to know, not the room's. */
@@ -57,12 +59,12 @@ export function lateText(late, members) {
 
 /**
  * An agent's question that ended with no answer and no reason of its own: its time ran out, or its Fleet said none is coming.
- * One that ended because its agent can take no Hub question (S-678) says so, and who can look at it.
+ * One that ended because its agent can take no Hub question (S-678) says so, and who can look at it: `mine` when that is the reader.
  * null for any other end, and when the agent can't be asked again (`ask.blocked`: it left, or is no longer shared).
  */
-export function endedText(answer, ask) {
+export function endedText(answer, ask, mine = false) {
   const name = String(answer?.author?.name || ""), owner = String(answer?.author?.owner?.name || "");
-  if (answer?.stage === "not-answered" && answer.reasonCode === "cannot-answer" && name) return owner ? t("hubRoomWaiting.cannotOwner", name, owner) : t("hubRoomWaiting.cannot", name);
+  if (answer?.stage === "not-answered" && answer.reasonCode === "cannot-answer" && name) return mine ? t("hubRoomWaiting.cannotMine", name) : owner ? t("hubRoomWaiting.cannotOwner", name, owner) : t("hubRoomWaiting.cannot", name);
   return answer?.author?.kind === "agent" && answer.stage === "not-answered" && !answer.reasonCode && !ask?.blocked && answer.author.name
     ? t("hubRoomWaiting.ended", String(answer.author.name)) : null;
 }

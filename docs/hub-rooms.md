@@ -130,8 +130,8 @@ The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
 agents green "Idle", blue "Working", yellow "Paused" (only the agent's owner
-also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval"
-or "Stopped"), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
+also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval",
+or a grey "Stopped" for an agent that isn't running), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
 agents

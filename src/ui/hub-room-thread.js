@@ -330,7 +330,7 @@ export function membershipCard(row) {
  * Seam-1 messages (newest last) → the thread's messages. `ids`: a Map from a message id to its number in this thread
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
  */
-export function toThreadMessages(messages, { meId, ids, roomId, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
+export function toThreadMessages(messages, { meId, ids, roomId, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false, ownAgents = new Set() }) {
   // Single O(N) pre-pass (M-4849 W2-10): index sender identities, byId, first message index, mention-stop buckets,
   // and per-parent answer metadata so the projection loop below does O(1) lookups per message.
   const senders = new Map();
@@ -505,7 +505,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),
-      ...(!uncertain && m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):endedText(m, byId.get(m.answerTo)?.ask) ?? hroom("noAnswer") } : {}) });
+      ...(!uncertain && m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):endedText(m, byId.get(m.answerTo)?.ask, ownAgents.has(author.id)) ?? hroom("noAnswer") } : {}) });
     if (uncertain)
       out.push({ boot: BOOT, id: num(`uncertain:${m.id}`), role: "status", sender: "", text: hc("uncertain"), bare: true, wrap: true });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
@@ -764,6 +764,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (st.parked && subs.size === 0) { viewDirty = true; return; }
     viewDirty = false; armRateStops();
     recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+    ownAgents: new Set((st.detail?.members || []).filter((x) => x?.kind === "agent" && x.owner?.mine === true).map((x) => x.id)),
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: namesOf(),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.

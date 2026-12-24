@@ -2052,13 +2052,17 @@ export class Daemon extends EventEmitter {
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
-  /** S-678: this CLI's sign-in screen as the last reads of the pane found it: since when, and when last. null: the last read was without it. */
+  /**
+   * S-678: this CLI's sign-in screen as the last accepted reads of the pane found it: since when, and when last. null: the last
+   * one was without it. Only reads that observeInteractionPane took count: one that ends after a newer read says nothing.
+   */
   private signInSeen: { owner: InteractionOwner; since: number; at: number } | null = null;
 
   private noteSignInScreen(pane: string, monotonicAt: number): void {
     const owner = this.interactionOwner(), had = this.signInSeen;
-    this.signInSeen = this.backend?.signInScreenActive?.(pane) !== true ? null
-      : { owner, since: had && sameInteractionOwner(had.owner, owner) ? had.since : monotonicAt, at: monotonicAt };
+    // After a gap in the reads it has to be confirmed again: what was on the pane meanwhile is not known.
+    const goesOn = had && sameInteractionOwner(had.owner, owner) && monotonicAt - had.at < INTERACTION_STALE_MS;
+    this.signInSeen = this.backend?.signInScreenActive?.(pane) !== true ? null : { owner, since: goesOn ? had.since : monotonicAt, at: monotonicAt };
   }
 
   /**
@@ -5668,12 +5672,11 @@ export class Daemon extends EventEmitter {
         // The scan of this pane is synchronous until it answers a dialog (an await) or ends: attributed (#1235).
         scanStartedAt = performance.now();
         if (stale()) return;
-        this.noteSignInScreen(pane, captureMono);
         if (!dialogsOnly) this.trackUnrecognisedPrompt(pane, captureMono, this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt);
         // The backend's dialogs, and #1691's catch-all while an unrecognised prompt is active (decided just above).
         const dialogs = this.runtimeDialogs();
         if (this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt) {
-          this.unverifyInteraction(captureMono, captureOrder);
+          this.unverifyInteraction(captureMono, captureOrder, pane);
         } else {
           if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, captureOrder)) return;
         }
@@ -5787,7 +5790,7 @@ export class Daemon extends EventEmitter {
             if (stale()) return;
             if (!Daemon.dialogMatches(dialog, currentPane)) {
               if (this.instanceStateLastOutputAt >= currentAt && this.instanceStateLastOutputAt > 0) {
-                this.unverifyInteraction(currentMono, currentOrder);
+                this.unverifyInteraction(currentMono, currentOrder, currentPane);
                 return;
               }
               if (!this.observeInteractionPane(currentPane, currentAt, currentMono, dialogs, currentOrder)) return;
@@ -5890,7 +5893,7 @@ export class Daemon extends EventEmitter {
               // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
               if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
-                this.unverifyInteraction(afterKeysMono, afterKeysOrder);
+                this.unverifyInteraction(afterKeysMono, afterKeysOrder, afterKeysPane);
                 followUpFailure = "capture-watermark";
                 return;
               }
@@ -7726,8 +7729,11 @@ export class Daemon extends EventEmitter {
     this.interactionConfirmationTimer = null;
   }
 
-  private unverifyInteraction(monotonicAt = performance.now(), order = ++this.interactionCaptureSerial): void {
+  /** `pane`: what this read showed, when it did read one and output then overtook it. */
+  private unverifyInteraction(monotonicAt = performance.now(), order = ++this.interactionCaptureSerial, pane?: string): void {
     if (!this.interactionObservation.unverify(this.interactionOwner(), monotonicAt, order)) return;
+    // S-678: an overtaken read is no proof of a sign-in screen, but a pane without one ends it.
+    if (pane !== undefined && this.signInSeen && this.backend?.signInScreenActive?.(pane) !== true) this.signInSeen = null;
     this.clearInteractionConfirmation();
     this.publishInteraction();
   }
@@ -7776,6 +7782,7 @@ export class Daemon extends EventEmitter {
     const evidence = this.interactionEvidence(pane, dialogs);
     if (!this.interactionObservation.observe(evidence, owner,
       observedAt, monotonicAt, this.interactionOutputRevision !== this.interactionObservedOutputRevision, order)) return false;
+    this.noteSignInScreen(pane, monotonicAt);
     this.interactionDialogKey = evidence?.dialogKey ?? null;
     this.interactionObservedOutputRevision = this.interactionOutputRevision;
     const interaction = this.getInteractionSnapshot();
@@ -9724,7 +9731,7 @@ export class Daemon extends EventEmitter {
         (expectedOutputAt > 0 && this.instanceStateLastOutputAt > expectedOutputAt)
         || (this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureStartedAt);
       if (outputMovedDuringCapture) {
-        this.unverifyInteraction(interactionCaptureAt, interactionCaptureOrder);
+        this.unverifyInteraction(interactionCaptureAt, interactionCaptureOrder, pane);
         if (reason === "delivery_idle_gate") this.resetFooterFallback();
         if (reason === "output_probe") {
           // A TUI that repaints without changing a cell (muse parks its cursor

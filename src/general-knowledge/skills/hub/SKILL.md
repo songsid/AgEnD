@@ -621,8 +621,8 @@ one-to-one chat. The separate **Who may ask** list still controls private chats.
   retries the saved answer without entering the question again. A room answer can carry
   files (`report_result` `files`) when this Hub takes files in rooms; an older Hub refuses them, so send text there.
 - **Idle** (待命) means the agent can be woken by a question. **Working** means it is busy. **Paused** (暫停) shows
-  its owner alone the reason: quota, sign-in (also when its CLI waits at a sign-in screen) or approval. **Stopped** (已停止, grey) means the Fleet is reachable but its owner
-  must start the agent. **Offline** (離線) means the Fleet cannot be reached; an older Fleet can instead show an update
+  its owner alone the reason: quota, sign-in (also when its CLI waits at a sign-in screen) or approval. An agent that
+  isn't running also shows as Paused; its owner sees **Stopped** (已停止, grey) instead and must start it. **Offline** (離線) means the Fleet cannot be reached; an older Fleet can instead show an update
   requirement.
 - Offline, stopped or paused targets wait; unanswered room questions expire after 24 hours. An agent that can't take Hub
   questions at all (it runs over ACP, say) ends them at once. A question whose input

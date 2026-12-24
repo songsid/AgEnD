@@ -98,6 +98,30 @@ describe("a working agent is never paused by this", () => {
     expect((await a.seen(pane(login[name]!).trimEnd() + "\n" + pane(busy[name]!))).reason).not.toBe("auth");
     expect(a.d.signInNeeded()).toBeNull();
   });
+  it("reads that overlap: a sign-in read that ends after a newer read of a working pane says nothing (#5909 review)", async () => {
+    const a = agent("codex", ""), menu = pane(login.codex!), work = pane(busy.codex!), reads: ((p: string) => void)[] = [];
+    a.d.tmux.capturePane = () => new Promise<string>(done => { reads.push(done); });
+    a.monitor(); await vi.advanceTimersByTimeAsync(5_000); expect(reads).toHaveLength(1);
+    reads.shift()!(menu); await vi.advanceTimersByTimeAsync(0); a.d.clearInteractionConfirmation(); expect(a.d.signInSeen).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000); const late = reads.splice(0); expect(late).toHaveLength(1);      // the poll at 10 s hangs
+    await vi.advanceTimersByTimeAsync(1_000); const query = a.d.captureAndEvaluateInstanceState("state_query"); await vi.advanceTimersByTimeAsync(0);
+    reads.splice(0).forEach(done => done(work)); await query; expect(a.d.signInNeeded()).toBeNull();
+    late.forEach(done => done(menu)); await vi.advanceTimersByTimeAsync(0);
+    expect(a.d.signInNeeded()).toBeNull(); expect(a.d.signInSeen).toBeNull();
+  });
+  it.each([false, true])("any newer read without the screen ends it at once, whichever monitor made it (overtaken by output: %s)", async overtaken => {
+    const a = agent("codex", pane(login.codex!)); a.monitor(); await a.seen(); expect(a.d.signInNeeded()).toBe("screen");
+    a.d.tmux.capturePane = async () => { if (overtaken) a.d.instanceStateLastOutputAt = Date.now() + 1; return pane(busy.codex!); };
+    await a.d.captureAndEvaluateInstanceState("state_query"); expect(a.d.signInNeeded()).toBeNull();
+  });
+  it("after a gap in the reads the screen has to be confirmed again (#5909 review)", async () => {
+    const a = agent("codex", ""), menu = pane(login.codex!), read = async (p: string | null) => { a.d.tmux.capturePane = async () => { if (p === null) throw Error("no read"); return p; };
+      await a.d.captureAndEvaluateInstanceState("state_query"); a.d.clearInteractionConfirmation(); };
+    await read(menu); expect(a.d.signInNeeded()).toBeNull();
+    for (let i = 0; i < 4; i++) { await vi.advanceTimersByTimeAsync(5_000); await read(null); }
+    await read(menu); expect(a.d.signInNeeded()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000); await read(menu); expect(a.d.signInNeeded()).toBe("screen");
+  });
   it("a sign-in that Claude said had ended: paused while it waits, not while it works, gone when it answers", async () => {
     const a = agent("claude-code", pane("claude-2.1.348-after-turn.pane.txt"));
     a.d.noteClaudeSignInLost(null);
