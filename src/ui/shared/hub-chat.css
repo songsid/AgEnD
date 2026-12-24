@@ -113,6 +113,7 @@
   display: flex; flex-direction: column; gap: 8px; }
 .hub-launch-empty strong { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-lg); }
 .hub-launch-empty p { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
+:is(.hub-launch-empty p, .hub-launch-banner > span) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }   /* Chinese breaks at its punctuation */
 .hub-launch:has([data-launch="first-step"]) .hub-launch-title { display: none; }   /* M-5075: nobody to talk to yet: the next step is the page */
 .hub-launch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .hub-launch-pill { min-height: 36px; border-radius: 999px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }

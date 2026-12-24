@@ -7,6 +7,12 @@
   border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); }
 .hub-launch-banner > span { flex: 1; min-width: 0; }
 .hub-launch-banner > .btn { flex: none; }
+/* M-5075: on a phone the button goes under the words; beside them it left the words a column one word wide. */
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-launch-banner:has(> .btn) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 10px 4px 12px 14px; }
+  .hub-launch-banner > .btn { grid-column: 2; grid-row: 2; justify-self: start; }
+  .hub-launch-banner > .icon-btn { grid-column: 3; grid-row: 1; }
+}
 .hub-launch-foot { margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-sm); }
 .hub-launch-foot a { color: inherit; }
 .hub-launch-ok { color: var(--ok); }
