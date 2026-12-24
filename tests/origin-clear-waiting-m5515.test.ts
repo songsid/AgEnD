@@ -41,8 +41,8 @@ function rig(restrictedMode = true) {
     { platform: "discord", adapter_id: "fake-bot", user_id: who.userId, username: who.label, platform_message_id: `m-${who.userId}`, ingress: "message" },
     `${who.label} asks`).meta.human_receipt_id;
   /** Delivered for real: bound to its pane and settled on a positive proof. */
-  const deliver = (id: string): void => {
-    const row = outbox.bindHumanReceipt(id, "worker", "owned-pane", "the text as written", "fake-boot");
+  const deliver = (id: string, boot = "fake-boot"): void => {
+    const row = outbox.bindHumanReceipt(id, "worker", "owned-pane", "the text as written", boot);
     expect(outbox.settleHumanReceipt(id, "worker", "owned-pane", { receipt_id: id, verification_id: row.message_id, owner_key: "owned-pane",
       wire_sha256: row.wire_sha256, mode: "idle_submit", tag: "unique-id-pane" }, "owned-pane")).toBe(true);
   };
@@ -130,7 +130,7 @@ it("another agent's message that brings a member's origin waits the same way, un
   expect(r.clear().originState.kind).toBe("human");
 });
 
-it("a member's message an update held and handed back when it was abandoned still holds the Clear, until the copy is delivered", () => {
+it("a member's message an update holds keeps holding the Clear: after the restart, and as the copy handed back, until that is delivered", () => {
   const r = rig();
   const id = newAttemptId(new Date(), "0badcafe"), version = (v: string) => ({ name: "@songsid/agend", version: v, integrity: null });
   // A pid no process can have: never this one's, which takes over as the old fleet.
@@ -148,18 +148,31 @@ it("a member's message an update held and handed back when it was abandoned stil
   // The old version is started again, and takes back what the update held.
   r.fm.quiescence = null; r.fm.managerBootId = "fake-boot-2";
   r.outbox.recoverForBoot("fake-boot-2");
+  expect(r.outbox.getHumanReceipt(taken.meta.human_receipt_id)?.state).toBe("uncertain");
+  expect(() => r.clear(), "only in the update's journal").toThrow(ORIGIN_WAITING);
+  r.deliver(r.takeIn(admin), "fake-boot-2");   // a newer message drops the notes of receipts that no longer wait
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
   const nonce = "d".repeat(32);
   let attempt = advance(r.dir, opened.attempt, "abandoning", { note: "test" });
   attempt = planGeneration(r.dir, attempt, "old", nonce);
   attempt = ackGeneration(r.dir, attempt, nonce, process.pid);
   attempt = substep(r.dir, attempt, "restart-old");
   r.fm.walkUpdateHandback(attempt, { nonce, pid: process.pid });
-  expect(r.outbox.getHumanReceipt(taken.meta.human_receipt_id)?.state).toBe("uncertain");
   expect(row(r.outbox).state).toBe("queued");
   expect(() => r.clear()).toThrow(ORIGIN_WAITING);
   expect(r.needsApproval()).toBe(true);
   arrived(r.outbox);
   expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
+});
+
+it("a held copy whose receipt is gone counts as unknown, and an administrator's own holds nothing", () => {
+  const r = rig();
+  const copy = (key: string, id: string) => r.fm.updateHandbackPorts().admitCopy(key, { type: "fleet_inbound", content: "held", meta: { human_receipt_id: id } }, "worker", false);
+  const own = r.takeIn(admin);
+  copy("update-handback:x:000000000001", own);
+  expect(r.clear().originState.kind).toBe("human");
+  copy("update-handback:x:000000000002", "no-such-receipt");
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
 });
 
 it("the notes about waiting messages don't pile up: delivered ones go when the next message comes, all go with a Clear", () => {

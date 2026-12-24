@@ -2,6 +2,8 @@
 // runs the Permissions tab's own path (FleetManager.clearContactOrigin → ContactAuthStore.clearOrigin): the admin's
 // identity replaces the origin, recorded in the history. Proposing writes nothing; only a managing admin's Confirm on
 // the live card applies it; an agent with no restricting origin is refused with a sentence. Nothing real is started.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -24,7 +26,7 @@ function rig() {
   const adapter: any = { id: "demo", type: "discord", getBotUserId: () => "fake-bot", notifyAlert: vi.fn(async () => ({ chatId: "channel", messageId: "prompt", threadId: "thread" })),
     editMessageRemoveButtons: vi.fn(async () => {}) };
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    fleetConfig: { defaults: { scheduler: { default_timezone: "Asia/Taipei" } }, instances: { general: { general_topic: true }, worker: { display_name: "Demo worker" } } },
+    dataDir: join(tmpdir(), "no-such-agend-home"), fleetConfig: { defaults: { scheduler: { default_timezone: "Asia/Taipei" } }, instances: { general: { general_topic: true }, worker: { display_name: "Demo worker" } } },
     pendingNonceButtons: new Map(), adapters: new Map([["demo", adapter]]), webPromptClicks: new WeakSet(), webPromptClaims: new WeakSet(),
     logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() }, renderPlaces: (_id: string, text: string) => ({ text, opts: {} }),
     webPromptGone: vi.fn(), collapseNoncePrompt: vi.fn(async () => {}), retireNonceButtons: vi.fn(async () => {}), hubContactRestricted: () => false, lifecyclePin: () => () => true,

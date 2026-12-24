@@ -153,10 +153,7 @@ export class ContactAuthStore {
   /** `via`: the message that brings the origin (it may still have to wait for the agent). Omit it when nothing is on its way. */
   inheritOrigin(instance: string, origin: ContactOrigin, via?: OriginVia): ContactOrigin {
     return this.db.transaction(() => {
-      if (via) {
-        this.db.prepare(`DELETE FROM contact_auth_origin_waiting WHERE instance=? AND NOT (kind=? AND ref=?) AND NOT ${STILL_WAITING}`).run(instance, via.kind, via.ref);
-        this.db.prepare("INSERT INTO contact_auth_origin_waiting VALUES (?,?,?,?)").run(instance, via.kind, via.ref, JSON.stringify(normalizeContactOrigin(origin)));
-      }
+      if (via) this.noteWaiting(instance, origin, via);
       const combined = mergeContactOrigins(this.origin(instance), origin);
       this.db.prepare("INSERT INTO contact_auth_origins VALUES (?,?) ON CONFLICT(instance) DO UPDATE SET origin_json=excluded.origin_json")
         .run(instance, JSON.stringify(combined));
@@ -164,9 +161,12 @@ export class ContactAuthStore {
       return combined;
     })();
   }
-  /** An update hands a held message back as a copy: what waits is now that delivery, not the message's own receipt. */
-  moveWaitingToCopy(instance: string, receiptId: string, sourceKey: string): void {
-    this.db.prepare("UPDATE contact_auth_origin_waiting SET kind='delivery',ref=? WHERE instance=? AND kind='human' AND ref=?").run(sourceKey, instance, receiptId);
+  /** Only the note that `via` is on its way: the agent's origin stays as it is (a held message handed back was counted at intake). */
+  noteWaiting(instance: string, origin: ContactOrigin, via: OriginVia): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM contact_auth_origin_waiting WHERE instance=? AND NOT (kind=? AND ref=?) AND NOT ${STILL_WAITING}`).run(instance, via.kind, via.ref);
+      this.db.prepare("INSERT INTO contact_auth_origin_waiting VALUES (?,?,?,?)").run(instance, via.kind, via.ref, JSON.stringify(normalizeContactOrigin(origin)));
+    })();
   }
   private bumpOriginRevision(instance: string): void {
     this.db.prepare("INSERT INTO contact_auth_origin_revisions VALUES (?,1) ON CONFLICT(instance) DO UPDATE SET revision=revision+1").run(instance);
@@ -183,16 +183,17 @@ export class ContactAuthStore {
   /**
    * The administrator accepts the agent's current conversation as their own work. A message still on its way isn't in it
    * yet, and nothing counts its sender again when it arrives (M-5515): while one that `needsApproval` waits, refused.
+   * `waitingElsewhere`: the origins of messages that wait outside this database (held in an update's journal).
    */
   clearOrigin(instance: string, input: ContactOriginClear, actor: ContactPerson, currentGeneration: () => string,
-    needsApproval: (origin: ContactOrigin) => boolean = () => true): void {
+    needsApproval: (origin: ContactOrigin) => boolean = () => true, waitingElsewhere: () => ContactOrigin[] = () => []): void {
     this.db.transaction(() => {
       const generation = currentGeneration();
       if (generation !== input.generation || this.policy(instance, generation).revision !== input.revision
         || this.originRevision(instance) !== input.originRevision) throw Error("conflict");
       const before = this.origin(instance);
       if (!before) throw Error("conflict");
-      if (this.waitingOrigins(instance).some(needsApproval)) throw Error(ORIGIN_WAITING);
+      if ([...this.waitingOrigins(instance), ...waitingElsewhere()].some(needsApproval)) throw Error(ORIGIN_WAITING);
       const after: ContactOrigin = { kind: "human", people: [actor], receiptIds: [], chain: [instance] };
       this.db.prepare("UPDATE contact_auth_origins SET origin_json=? WHERE instance=?").run(JSON.stringify(after), instance);
       this.db.prepare("DELETE FROM contact_auth_origin_waiting WHERE instance=?").run(instance);
