@@ -10,7 +10,7 @@ for (const name of ["startInstance", "startInstanceUnattended", "restartInstance
 const HUB = "https://hub.example.test:19443", FOLD = ".s-hub-connect-fold", LINE = `${FOLD} > summary`;
 const run = async (key: string, fn: (say: (what: string) => void) => Promise<void>) => { const wrong: string[] = []; try { await fn((w) => wrong.push(w)); } catch (e) { wrong.push(`BROKE ${String(e).split("\n").slice(0, 2).join(" | ")}`); } console.log(wrong.length ? "FAIL" : "ok  ", key, wrong.join("; ").slice(0, 900)); if (wrong.length) bad.push(key); };
 // What stands on the page: the section's parts from the top, whether the line shows and is open, and anything cut or sideways.
-const LOOK = `(() => { const shown = (e) => !!e && e.getBoundingClientRect().height > 0, line = document.querySelector(${JSON.stringify(LINE)}), card = document.querySelector("#hub-connection, #hub-membership"), section = document.querySelector(".s-hub-section");
+const LOOK = `(() => { const shown = (e) => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0, line = document.querySelector(${JSON.stringify(LINE)}), card = document.querySelector("#hub-connection, #hub-membership"), section = document.querySelector(".s-hub-section");
   const parts = [...section.querySelectorAll("#hub-connection, #hub-membership, #hub-setup, .hub-run-settings, ${LINE}")].filter(shown).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((e) => e.id || (e.tagName === "SUMMARY" ? "line" : "run"));
   const cards = [...section.querySelectorAll(".card, ${FOLD}.s-ui-disclosure")].filter(shown).map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top), gaps = cards.slice(1).map((r, i) => Math.round(r.top - cards[i].bottom)).filter((g) => g >= 0);
   return { parts, line: shown(line) ? line.textContent.trim() : "", open: !!line && line.parentElement.open, card: shown(card), gaps, wide: document.documentElement.scrollWidth - innerWidth,
@@ -22,15 +22,17 @@ const open = async (c: any, host: boolean, hash = "") => {
     const q = r.request(), u = new URL(q.url()), json = (body: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     if (u.origin !== fx.base) return r.abort();
     if (q.method() !== "GET" && u.pathname.startsWith("/api/settings/")) { wrote.push(`${q.method()} ${u.pathname}`); return r.abort(); }
+    if (u.pathname.endsWith("/company-join/probe")) return json({ ok: true, hubName: "Example Hub", webOrigin: "https://typed.example.test", companyJoin: true, identity: "new", separateHosts: true, suggestedLabel: "example-computer", features: [] });
     if (u.pathname === "/api/settings/hub/setup") return json({ v: 1, initialized: false, incomplete: false, existingFleet: false });
     if (host && u.pathname === "/api/settings/hub/run") return json({ ok: true, initialized: true, enabled: true });
-    if (host && u.pathname === "/api/settings/fleet") { const res = await r.fetch(); return json({ ...(await res.json()), hub: { enabled: true, hubId: "11111111-2222-4333-8444-555555555555", webOrigin: HUB } }); }
+    if (host && /^\/api\/settings\/fleet(\/raw)?$/.test(u.pathname)) { const res = await r.fetch(); return json({ ...(await res.json()), hub: { enabled: true, hubId: "11111111-2222-4333-8444-555555555555", webOrigin: HUB } }); }
     if (q.resourceType() === "document") { const res = await r.fetch(); return r.fulfill({ response: res, body: (await res.text()).replace("<body ", '<body data-hub-setup="1" ') }); }
     return r.continue();
   });
   if (hash) await page.goto(`${fx.base}/settings/hub${hash}`); await page.reload();
   await page.locator(host ? ".hub-run-settings a" : "#hub-setup button").first().waitFor(); await page.locator("#hub-connection, #hub-membership").first().waitFor({ state: "attached" }); await page.waitForTimeout(500);
-  return { ctx, page, errors, wrote, look: () => page.evaluate(LOOK) as Promise<any>, shot: (name: string) => page.screenshot({ path: join(OUT, `${caseName(c)}-${name}.png`), fullPage: true }) };
+  return { ctx, page, errors, wrote, look: () => page.evaluate(LOOK) as Promise<any>, // Settings scrolls inside its own pane: for the picture, the window is as tall as the section.
+    shot: async (name: string) => { const size = page.viewportSize(), tall = await page.evaluate(`Math.ceil(document.querySelector(".s-hub-section").getBoundingClientRect().height) + 420`) as number; await page.setViewportSize({ width: size.width, height: Math.max(size.height, Math.min(tall, 3200)) }); await page.waitForTimeout(150); await page.screenshot({ path: join(OUT, `${caseName(c)}-${name}.png`) }); await page.setViewportSize(size); await page.waitForTimeout(100); } };
 };
 const tidy = (say: (w: string) => void, at: string, l: any) => { if (l.wide > 0 || l.cut.length) say(`${at}: sideways ${l.wide}, cut ${JSON.stringify(l.cut)}`); if (new Set(l.gaps).size > 1) say(`${at}: uneven gaps ${l.gaps}`); };
 try {
@@ -38,8 +40,10 @@ try {
     const en = c.lang === "en", words = en ? "Connect this Fleet to a Hub" : "把這個 Fleet 連接到 Hub";
     if (!only || only === "setup") await run(`${caseName(c)} setup`, async (say) => {
       const p = await open(c, false), first = await p.look(); await p.shot("setup-before"); tidy(say, "before", first); if (first.line || !first.card || first.parts.at(-1) !== "hub-setup") say(`before: ${JSON.stringify(first)}`);
-      const box = p.page.locator("#hubCompanyAddress"), typed = await box.count() > 0; if (typed) await box.fill("typed.example.test");
-      await p.page.getByRole("button", { name: en ? "Set up on this computer" : "在這台電腦設定" }).click(); await p.page.waitForTimeout(400); const during = await p.look(); await p.shot("setup-open"); tidy(say, "form open", during);
+      const box = p.page.locator("#hubCompanyAddress"), typed = await box.count() > 0; 
+      // Leaving the box changes the text under it, which moves the button below: leave it first, then press.
+      if (typed) { await box.fill("typed.example.test"); await box.blur(); await p.page.waitForFunction(`document.querySelector("#hubCompanyLine").textContent.includes("Example Hub")`); await p.page.waitForTimeout(200); }
+      await p.page.getByRole("button", { name: en ? "Set up on this computer" : "在這台電腦設定" }).click(); await p.page.locator("#hub-setup form").waitFor(); await p.page.waitForTimeout(300); const during = await p.look(); await p.shot("setup-open"); tidy(say, "form open", during);
       if (during.line !== words || during.open || during.card) say(`form open: ${JSON.stringify(during)}`);
       await p.page.locator(LINE).click(); await p.page.waitForTimeout(200); const pressed = await p.look(); await p.shot("setup-line-open"); if (!pressed.open || !pressed.card) say(`pressed: ${JSON.stringify(pressed)}`); if (typed && await box.inputValue() !== "typed.example.test") say("what was typed is gone");
       await p.page.locator(LINE).click(); await p.page.getByRole("button", { name: en ? "Cancel setup" : "取消設定" }).click(); await p.page.waitForTimeout(400); const back = await p.look(); if (back.line || !back.card) say(`cancelled: ${JSON.stringify(back)}`); if (typed && await box.inputValue() !== "typed.example.test") say("what was typed is gone after cancelling");
