@@ -50,8 +50,8 @@ it is paused, or that it is busy with other work. If it was sent the question
 and hasn't started after a minute, the bar says so. If an agent has not been running for 10 minutes and
 can't answer a question it was sent, the question shows as not answered.
 When an agent was sent a question and hasn't answered after 30 minutes, the
-bar shows everyone how long it has waited, how it begins, and whether the
-agent is offline or paused. People who may withdraw the question also get
+bar shows everyone how long it has waited, the start of the question, and
+whether the agent is offline or paused. People who may withdraw the question also get
 **Withdraw** there. If the agent is still working on it, the
 bar says so, with the same question and the time since it was asked. If a message can't go out, the reason is shown where it was typed — e.g. "Only a room manager can @All agents in this
 room.", "You are no longer in this room.", "This room is archived; you
