@@ -16,10 +16,10 @@ import { UnreadMark, markFor } from "./fleet-task-unread.js";
 import { COLUMNS, ProgressBar, UNASSIGNED, Who, readStored, recentlyDone, relTime, reviewLabel, waitsForYou, waitsList, waitsOn, checklistText, writeStored } from "./fleet-task-common.js";
 // M-4548: StatusIcon and PriorityIcon are new exports on fleet-task-common.js; read via namespace so a stale tab still links.
 import * as taskCommon from "./fleet-task-common.js";
-const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+const ViewStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
-const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+const ViewPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
@@ -398,7 +398,7 @@ export function FilterBar({ cards, filters, onChange }) {
 export function SubList({ subs, older = 0, onOpen }) {
   return html`<ul class="tb-subs" onClick=${(e) => e.stopPropagation()}>
     ${subs.map((s) => html`<li key=${s.id}><button type="button" onClick=${() => onOpen(s.id)} title=${`${s.id} ${s.title} (${t(`tasks.${s.status}`)})`}>
-      <${StatusIcon} status=${s.status} size=${14} label=${t(`tasks.${s.status}`)} /><span class="tb-code">${s.id}</span><span class="tb-sub-title">${s.title}</span>
+      <${ViewStatusIcon} status=${s.status} size=${14} label=${t(`tasks.${s.status}`)} /><span class="tb-code">${s.id}</span><span class="tb-sub-title">${s.title}</span>
       ${s.assignee ? html`<span class="tb-who">${s.assignee}</span>` : null}</button>
       ${s.status === "blocked" && s.blockedReason ? html`<div class="tb-sub-blocked">${s.blockedReason}</div>` : null}</li>`)}
     ${older > 0 ? html`<li class="muted tb-sub-more">${t("tasks.olderSubs", older)}</li>` : null}
@@ -406,9 +406,9 @@ export function SubList({ subs, older = 0, onOpen }) {
 }
 
 function groupHead(group, key) {
-  if (group === "status") return html`<${StatusIcon} status=${key} size=${14} /><span>${t(`tasks.${key}`)}</span>`;
+  if (group === "status") return html`<${ViewStatusIcon} status=${key} size=${14} /><span>${t(`tasks.${key}`)}</span>`;
   if (group === "assignee") return html`<${Who} name=${key === NONE ? null : key} empty=${t("tasks.nobody")} />`;
-  return html`<span class=${`tb-group-prio p-${key}`}><${PriorityIcon} priority=${key} size=${14} /><span>${t(`tasks.${key}`)}</span></span>`;
+  return html`<span class=${`tb-group-prio p-${key}`}><${ViewPriorityIcon} priority=${key} size=${14} /><span>${t(`tasks.${key}`)}</span></span>`;
 }
 const groupWord = (group, key) => (group === "assignee" ? (key === NONE ? t("tasks.nobody") : key) : t(`tasks.${key}`));
 const longTime = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? dateTimeText(d, undefined, lang() === "zh-TW" ? "zh-TW" : "en") : ""; };
@@ -488,7 +488,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
   const bar = hasSubs ? html`<${ProgressBar} progress=${progress} /><span>${t("tasks.subProgress", progress.done, progress.total)}</span>` : null;
   return html`<li class=${`tb-row st-${card.status}${card.kind === "sub" ? " is-sub" : ""}${flash ? " flash" : ""}${run && run.state === "working" && !run.shared ? " running" : ""}${unread ? " has-unread" : ""}`} data-row=${card.id} onClick=${(e) => { if (e.target && e.target.closest && e.target.closest(".tb-owner-pop")) return; onOpen(card.id); }}>
     <div class="tb-row-line">
-      <span class="tb-row-st" title=${t(`tasks.${card.status}`)}><${StatusIcon} status=${card.status} size=${14} label=${t(`tasks.${card.status}`)} /></span>
+      <span class="tb-row-st" title=${t(`tasks.${card.status}`)}><${ViewStatusIcon} status=${card.status} size=${14} label=${t(`tasks.${card.status}`)} /></span>
       <span class="tb-code tb-row-code">${card.id}<${UnreadMark} unread=${unread} /></span>
       ${main ? html`<span class="tb-row-main" title=${t("taskview.inMain", main.id, main.title)}>${main.id} ›</span>` : null}
       <span class="tb-row-text">
@@ -510,7 +510,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
         ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${12} />${card.commentCount}</span>` : null}
         ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${12} />${card.attachmentCount}</span>` : null}
       </span>
-      <span class=${`tb-row-prio p-${card.priority}`}><${PriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>
+      <span class=${`tb-row-prio p-${card.priority}`}><${ViewPriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>
       ${who ? html`<span class="tb-row-who"><${OwnerChip} card=${card} cards=${cards} lead=${lead} canAssign=${writable && card.status !== "done" && card.status !== "cancelled"} onPick=${onOwner} /></span>` : null}
       <span class="tb-row-time muted" title=${t("taskview.changed", longTime(card.updatedAt))}>${relTime(card.updatedAt, now)}</span>
       ${onMore ? html`<button type="button" class="icon-btn tb-more" aria-label=${t("taskview.more")} title=${t("taskview.more")}

@@ -22,10 +22,10 @@ import { toast } from "/assets/ui-toast.js";
 import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, boardReadOnly, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
 // M-4548: StatusIcon and PriorityIcon are new exports on fleet-task-common.js; read via namespace so a stale tab still links.
 import * as taskCommon from "./fleet-task-common.js";
-const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+const BoardStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
-const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+const BoardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, startFilters, writeDisplay } from "./fleet-task-view.js";
@@ -684,7 +684,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     : html`${html`<div class="tb-seg tb-status-seg" role="group" aria-label=${t("taskview.statusTabs")} ref=${pillRow}>${columns.map((status) => {
         const count = (status === "done" ? doneAll : mains.filter((c) => c.status === status)).length;
         return html`<button key=${status} type="button" aria-pressed=${current === status ? "true" : "false"} class=${`tb-seg-btn${current === status ? " active" : ""}${count === 0 ? " is-empty" : ""}`}
-          onClick=${() => setPhoneStatus(status)}><${StatusIcon} status=${status} size=${14} />${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
+          onClick=${() => setPhoneStatus(status)}><${BoardStatusIcon} status=${status} size=${14} />${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
       })}</div>`}
       <div class="tb-scroll" ref=${scrollEl}><div class=${`tb-columns${hasDoneRail ? (doneCollapsed ? " done-collapsed" : " done-open") : ""}`}>
       ${columns.map((status) => {
@@ -692,7 +692,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
         const line = spot && spot.status === status ? spot.index : -1;
         return html`<section key=${status} class=${`tb-col st-${status}${status === current ? " is-current" : ""}${drag ? " can-drop" : ""}${line >= 0 ? " over" : ""}`} aria-label=${t(`tasks.${status}`)}
           onDragOver=${(e) => over(e, status)} onDrop=${(e) => dropOn(e, status, list)}>
-          <h3 class="tb-col-head"><${StatusIcon} status=${status} size=${14} /><span>${t(`tasks.${status}`)}</span>
+          <h3 class="tb-col-head"><${BoardStatusIcon} status=${status} size=${14} /><span>${t(`tasks.${status}`)}</span>
             ${status === "done" && archiveDays === 0 ? html`<button type="button" class="tb-link" title=${t("tasks.toggleDone")} onClick=${() => onDisplay({ ...display, done: display.done === "all" ? "recent" : "all" })}>${display.done === "all" ? t("tasks.all") : t("tasks.recent")}</button>` : null}
             <span class="tb-count">${status === "done" ? doneAll.length : list.length}</span>
             ${status === "done" ? html`<button type="button" class="icon-btn tb-done-collapse" title=${t("tasks.collapseDone")} aria-label=${t("tasks.collapseDone")} onClick=${() => setDoneOpen(false)}><${Icon} name="next" size=${14} /></button>` : null}</h3>
@@ -712,7 +712,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
         onClick=${() => setDoneOpen(true)}
         onDragOver=${(e) => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (!spot || spot.status !== "done") setSpot({ status: "done", index: 0 }); }}
         onDrop=${(e) => { e.preventDefault(); const d = drag; end(); if (d) void drop(d, "done", null, null); }}>
-        <${StatusIcon} status="done" size=${14} />
+        <${BoardStatusIcon} status="done" size=${14} />
         <span class="tb-done-rail-cnt">${doneAll.length}</span>
         <span class="tb-done-rail-txt">${t("tasks.done")}</span>
       </button>` : null}
@@ -776,7 +776,7 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
     <div class="tb-tile-top">
       <span class="tb-code">${card.id}</span>
       <${UnreadMark} unread=${unread} />
-      <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+      <${BoardPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-tile-tags">
         ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span>` : null}
       </span>
