@@ -282,7 +282,7 @@ describe("Must-Fix 1 & §4: durable delivery, human receipt settlement, and runn
     h.fleet.send({ type: "fleet_inbound", content: "first #slow", meta: person("m1", "alice") });
     await working(h);
     h.fleet.send({ type: "steer", content: "fast folded note", meta: person("m2", "alice") });
-    await until(() => (h.ev.message_confirmed?.filter(x => x.messageId === "m2").length ?? 0) >= 1 && !h.runner.getBusy?.() && h.runner.inboxOrder().length === 0, 6000, "fast fold settled");
+    await until(() => (h.ev.message_confirmed?.filter(x => x.messageId === "m2").length ?? 0) >= 1 && h.runner.getInstanceState() === "idle" && h.runner.inboxOrder().length === 0, 6000, "fast fold settled");
     // Give any stray duplicate turn a moment to show up if it were re-admitted.
     await new Promise(r => setTimeout(r, 250));
     const log = calls(h.state);
