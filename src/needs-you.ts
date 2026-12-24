@@ -722,6 +722,7 @@ export function renderSignature(items: readonly NeedsYouItem[], nowMs: number): 
       i.quotaGroup.resumeFailedAgents,
       i.quotaGroup.stateHash,
     ] : null,
+    i.hubUnanswered?.count ?? null,   // S-699: one more unanswered question is another line, the same item
   ]));
 }
 

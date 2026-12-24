@@ -155,6 +155,8 @@ const tn = (k, ...v) => t(`needs.${k}`, ...v);
 function itemReason(item) {
   if (item.deliveryCount) return tn("deliveryGroup", item.deliveryCount);
   if (item.runtimeUpdate) return runtimeUpdateText("attention");
+  // Filled in here: an older shell's reasonText finds this panel's words for it, but gives them no number and no time (S-699).
+  if (item.hubUnanswered) return t("app.needs_reason_hub_unanswered", item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, dateTimeText(new Date(item.since), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
   const text = reasonText(item);
   if (item.reason === "claude_session_refused" && text === "app.needs_reason_claude_session_refused") return item.detail;
   if (typeof text === "string" && text.startsWith("app.needs_reason_") && (item.type === "missed" || item.reason === "missed_offline")) {

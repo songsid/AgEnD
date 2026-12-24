@@ -398,12 +398,13 @@ function HubOwnerFleetList({ client }) {
 function HubSharedAgentList({ client }) {
   const [cat, reload] = useRead(() => client.catalog());
   const mine = fleetShared(cat?.mine);
-  return html`<div class="card" data-hub-shared-agents>
+  // S-699: the line is its row's second one, drawn by the rules of Connected Fleets' version facts: a tab from before has them too.
+  return html`<div class="card hub-fleet-list" data-hub-shared-agents>
     ${!cat ? html`<${Skeleton} variant="rows" lines=${2} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />`
       : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
-      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class=${`s-row hub-row hub-row-link${silentNote(e) ? " hub-row-two" : ""}`} href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
+      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
         <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
-        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<small class="note hub-row-below" data-hub-silent>${silentNote(e)}</small>` : null}</a>`)}</div>`}
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<small class="note hub-fleet-version" data-hub-silent>${silentNote(e)}</small>` : null}</a>`)}</div>`}
   </div>`;
 }
 

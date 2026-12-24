@@ -59,7 +59,7 @@ async function world(historyForNew: "all" | "since-join" = "all", resumable = fa
       expect(sent.status, JSON.stringify(sent.json)).toBe(200); await settle(); return (sent.json.message ?? sent.json).id as string;
     },
     wake: async () => { await hub.http.receive(hub.frame("agent.state", { exposureId: notes.id, state: "idle" }, link) as never, link); await settle(); },
-    later: async (ms: number) => { at += ms; await w.wake(); },
+    now: () => at, later: async (ms: number) => { at += ms; await w.wake(); },
     /** The open questions' time runs out now, with no day passing for the people signed in. */
     runOut: async () => { hub.db.prepare("UPDATE hub_room_deliveries SET expires_at=? WHERE state IN ('queued','sent')").run(at); await w.wake(); },
     frameOf: (question: string, agent = notes) => { const d = hub.db.prepare("SELECT id FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=?").get(question, agent.id) as { id: string };
@@ -177,6 +177,31 @@ describe("the count for the agent's owner, over all rooms (S-699)", () => {
     expect((await w.hub.call(await w.hub.signIn("alex"), "DELETE", `${w.room}/messages/${id}`)).status).toBe(200); expect(total(w)).toBeUndefined();
     await w.later(HOUR); await w.ask("alex", [w.notes], other); await w.runOut(); expect(total(w)?.count).toBe(2);
     expect((await w.hub.call(await w.hub.signIn("admin"), "DELETE", `${other}/members/${w.notes.id}`)).status).toBe(200); expect(total(w)).toBeUndefined();
+  });
+  /** Asked and left without an answer, `n` times, an hour apart. */
+  const miss = async (w: Awaited<ReturnType<typeof world>>, n: number, path = w.room) => { for (let i = 0; i < n; i++) { await w.later(HOUR); await w.ask("alex", [w.notes], path); await w.runOut(); } };
+  it("an answer in one room still counts after the agent has left that room", async () => {
+    const w = await world(), other = await w.open("Release"); await miss(w, 2); expect(total(w)?.count).toBe(2);
+    await w.later(HOUR); const heard = await w.ask("sam", [w.notes], other); await w.later(1000); await w.answer(heard); expect(total(w)).toBeUndefined();
+    expect((await w.hub.call(await w.hub.signIn("admin"), "DELETE", `${other}/members/${w.notes.id}`)).status).toBe(200);
+    expect(total(w), "nothing from before that answer comes back").toBeUndefined(); expect((await w.of())?.count, "the first room keeps its own line").toBe(2);
+    await miss(w, 1); expect(total(w), "counted from that answer on").toBeUndefined(); await miss(w, 1); expect(total(w)?.count).toBe(2); expect((await w.of())?.count).toBe(4);
+  });
+  it("an answer after a reaction to the same question is the later response, for the owner and in its room", async () => {
+    const w = await world(), other = await w.open("Release"), { settleDelivery } = await import("../src/hub/rooms/delivery-state.js");
+    const react = async (question: string) => { const d = w.hub.db.prepare("SELECT id FROM hub_room_deliveries WHERE parent_id=?").get(question) as { id: string }; settleDelivery(w.hub.db, d.id, { kind: "reaction", at: w.now() }); };
+    await w.later(HOUR); const open = await w.ask("sam", [w.notes], other); await react(open);
+    await miss(w, 2); expect(total(w)?.count, "both came after the reaction").toBe(2);
+    await w.later(1000); await w.answer(open); expect(total(w)).toBeUndefined(); expect((await w.of())?.count, "the first room keeps its own line").toBe(2);
+    // The same in one room: a question asked before the answer, and ended after it, is not in a row with later ones.
+    await w.later(HOUR); const again = await w.ask("sam", [w.notes], other); await react(again); await w.later(1000); const between = await w.ask("alex", [w.notes], other);
+    await w.later(1000); await w.answer(again); await w.answer(between, "finished-without-answer"); expect(await w.of("sam", w.notes, other)).toBeUndefined();
+    await miss(w, 1, other); expect(await w.of("sam", w.notes, other), "one since that answer").toBeUndefined(); expect(total(w)).toBeUndefined();
+  });
+  it("an upgrade knows the answers there are", async () => {
+    const w = await world(), other = await w.open("Release"); await miss(w, 2); await w.later(HOUR); await w.answer(await w.ask("sam", [w.notes], other)); await miss(w, 1); expect(total(w)).toBeUndefined();
+    const kept = w.hub.db.prepare("SELECT * FROM hub_room_responses").all(), own = HUB_HTTP_MIGRATIONS.find(m => m.component === "s3-room-response")!; expect(kept).toHaveLength(1);
+    w.hub.db.exec("DROP TABLE hub_room_responses"); own.up(w.hub.db); expect(w.hub.db.prepare("SELECT * FROM hub_room_responses").all()).toEqual(kept); expect(total(w)).toBeUndefined();
   });
 });
 

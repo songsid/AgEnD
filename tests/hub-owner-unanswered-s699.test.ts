@@ -62,7 +62,10 @@ it.each([["", "the list"], [`?agent=${AGENT}`, "the agent's page"]])("My shared 
     if (query) { const words = unanswered ? "No one has asked it one-to-one yet. Questions from rooms aren't listed here." : "No one has asked yet.", card = () => p!.root.querySelector("[data-hub-recent-questions]").textContent;
       for (let i = 0; i < 400 && !card().includes(words); i++) await settle(3); expect(card()).toContain(words); }
     // In the list it is the row's own second line, not in the narrow column beside the status; a row without it stays as it was.
-    if (!query) { const row = p.root.querySelector("[data-hub-shared-agents] .hub-row"); expect(row.classList.contains("hub-row-two")).toBe(!!unanswered); if (unanswered) expect(row.querySelector("[data-hub-silent]").parentElement).toBe(row); }
+    if (!query) { const row = p.root.querySelector("[data-hub-shared-agents] .hub-row"); const line = row.querySelector("[data-hub-silent]"); expect(!!line).toBe(!!unanswered); if (line) expect(line.parentElement).toBe(row);
+      // By rules that the stylesheet had before: a tab from before the upgrade keeps that one.
+      const css = readFileSync(new URL("../src/ui/shared/hub-owner.css", import.meta.url), "utf8"); expect(css).toContain(".hub-fleet-list .hub-rows .s-row.hub-row { flex-wrap: wrap; }"); expect(css).toContain(".hub-fleet-list .s-row.hub-row > .hub-fleet-version { order: 1; flex: 1 1 100%; }");
+      if (line) expect(line.matches(".hub-fleet-list .hub-rows .s-row.hub-row > .hub-fleet-version")).toBe(true); }
     await p.unmount(); p.restore(); p = undefined;
   }
 });

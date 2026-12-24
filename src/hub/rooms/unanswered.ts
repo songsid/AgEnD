@@ -31,10 +31,21 @@ INSERT INTO hub_room_unanswered SELECT d.agent_member,d.created_at,d.id,${AUDIEN
   AND p.deleted_at IS NULL AND ${PERSON_ASKED} AND d.created_at>COALESCE(a.at,-1)`);
 } });
 
+/**
+ * S-699: when an agent last responded in a room: a reaction, or an answer, also one that follows its reaction to the same
+ * question (`answered_at` keeps the first). It outlives the agent's membership and the room's questions, so leaving a room
+ * brings back nothing that an answer there had ended.
+ */
+export const HUB_ROOM_RESPONSE_MIGRATION = Object.freeze({ component: "s3-room-response", version: 1, up(db: DB) {
+  db.exec(`CREATE TABLE hub_room_responses(exposure_id TEXT NOT NULL,room_id TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(exposure_id,room_id)) WITHOUT ROWID;
+INSERT INTO hub_room_responses SELECT exposure_id,room_id,MAX(COALESCE(answered_at,created_at)) FROM hub_room_deliveries
+  WHERE state='answered' OR answered_at IS NOT NULL GROUP BY exposure_id,room_id`);
+} });
+
 /** A question ended with no answer: its time ran out, its agent finished without one, or its agent takes no Hub question. */
 export function questionMissed(db: DB, delivery: string): void {
   const d = db.prepare(`SELECT d.agent_member,d.asker_member,d.created_at,${AUDIENCE} audience,p.deleted_at IS NULL AND NOT EXISTS(
-      SELECT 1 FROM hub_room_deliveries a WHERE a.agent_member=d.agent_member AND a.answered_at>=d.created_at) in_a_row
+      SELECT 1 FROM hub_room_responses a WHERE a.exposure_id=d.exposure_id AND a.room_id=d.room_id AND a.at>=d.created_at) in_a_row
     FROM hub_room_deliveries d JOIN hub_room_members m ON m.id=d.agent_member JOIN hub_room_posts p ON p.id=d.parent_id
     LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id WHERE d.id=? AND ${PERSON_ASKED}`).get(delivery) as
     { agent_member: string; asker_member: string; created_at: number; audience: number; in_a_row: number } | undefined;
@@ -47,7 +58,9 @@ export function questionMissed(db: DB, delivery: string): void {
 }
 
 /** The agent answered or reacted to a question here: nothing is unanswered in a row any more. */
-export function agentAnswered(db: DB, delivery: string): void {
+export function agentAnswered(db: DB, delivery: string, at: number): void {
+  db.prepare(`INSERT INTO hub_room_responses SELECT exposure_id,room_id,? FROM hub_room_deliveries WHERE id=?
+    ON CONFLICT(exposure_id,room_id) DO UPDATE SET at=MAX(at,excluded.at)`).run(at, delivery);
   db.prepare("DELETE FROM hub_room_unanswered WHERE agent_member=(SELECT agent_member FROM hub_room_deliveries WHERE id=?)").run(delivery);
   db.prepare("DELETE FROM hub_room_missed WHERE member_id=(SELECT asker_member FROM hub_room_deliveries WHERE id=?) AND delivery_id=?").run(delivery, delivery);
 }
@@ -80,12 +93,12 @@ export function unansweredInRoom(db: DB, room: string, floor: number): Map<strin
 
 /**
  * S-699, for the agent's owner: how many questions in a row have no answer over all the rooms this agent is in, and when the
- * first of them was asked. An answer or a reaction in any room ends the row everywhere: the agent works. Undefined below two.
+ * first of them was asked. An answer or a reaction in any room, also one it has left since, ends the row everywhere: the agent
+ * works. Undefined below two.
  */
 export function unansweredAnywhere(db: DB, agent: string): { count: number; since: number } | undefined {
   const members = "FROM hub_room_members m WHERE m.kind='agent' AND m.subject=@agent";
-  const { heard } = db.prepare(`SELECT COALESCE(MAX((SELECT MAX(d.answered_at) FROM hub_room_deliveries d WHERE d.agent_member=m.id AND d.answered_at IS NOT NULL)),-1) heard ${members}`)
-    .get({ agent }) as { heard: number };
+  const { heard } = db.prepare("SELECT COALESCE(MAX(at),-1) heard FROM hub_room_responses WHERE exposure_id=?").get(agent) as { heard: number };
   const missed = "FROM hub_room_unanswered u WHERE u.agent_member=m.id AND u.counted=1 AND u.asked_at>@heard";
   const row = db.prepare(`SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM hub_room_members m JOIN hub_room_unanswered u ON u.agent_member=m.id
       WHERE m.kind='agent' AND m.subject=@agent AND u.counted=1 AND u.asked_at>@heard LIMIT ${COUNT_LIMIT})) count,
