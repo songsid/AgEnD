@@ -54,7 +54,7 @@ register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已�
 register("hubOrcaCard",{
   en:{
     title:"Connect an external agent (Orca / herdr)",
-    lead:"An agent in Orca or herdr can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
+    lead:"An agent in Orca or herdr can answer @mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
     safety:"Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.",
     install:"Install the bridge.",
     off:"This is off for your account on this Hub. A Hub administrator can turn it on in Administration → Features → AI apps.",
@@ -71,7 +71,7 @@ register("hubOrcaCard",{
     loginTerminal:"Open a new Orca terminal for the bridge. Log in there, then approve in your browser. Replace Helper with the name the room will see, and the part after = with what you copied.",
     run:"Start the bridge and keep it running.",
     runTerminal:"Start the bridge in that same terminal and keep it running.",
-    admin:"Members can connect an agent from Orca or herdr through a bridge on their own computer. It only answers @-mentions, in rooms where a room manager allows it.",
+    admin:"Members can connect an agent from Orca or herdr through a bridge on their own computer. It only answers @mentions, in rooms where a room manager allows it.",
     adminSteps:"See the steps in My AI apps",
     adminFirst:"Turn on \"Let people connect their own AI apps\" first.",
     room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
@@ -87,7 +87,7 @@ register("hubOrcaCard",{
     lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。",
     safety:"Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。",
     install:"安裝 bridge。",
-    off:"這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI App」中開啟。",
+    off:"這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI\u00a0App」中開啟。",
     openSettings:"開啟 AI App 設定",
     kind:"你要連接哪一種 Agent？",
     chat:"Orca 聊天",

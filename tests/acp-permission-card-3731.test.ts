@@ -243,13 +243,10 @@ describe("the card's text", () => {
     expect(maskSecrets("mysql -u root -p$'a\\'b c' shop")).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets("mysql -u root -p'unclosed secret with spaces")).toBe("mysql -u root -p[REDACTED]");
     expect(maskSecrets('mysql -u root -p"a;b" ; echo ok')).toBe("mysql -u root -p[REDACTED] ; echo ok");
-    // Work bound: only the first 2,000 characters of a line are scanned (masks early values quickly; ignores past 2,000 chars).
-    const earlyOnLong = `mysql -u root -pEarlyPw99 ${"a ".repeat(25_000)}`;
-    const maskedEarly = maskSecrets(earlyOnLong);
+    // A long line is masked too, wherever the password is in it (tests/mysql-password-mask-m5341.test.ts has the work bound).
+    const maskedEarly = maskSecrets(`mysql -u root -pEarlyPw99 ${"a ".repeat(25_000)}`);
     expect(maskedEarly.startsWith("mysql -u root -p[REDACTED] a ")).toBe(true);
-    expect(maskedEarly).not.toContain("EarlyPw99");
-    const pastLimit = `mysql ${"a ".repeat(1500)}-pPast2000Pw shop`;
-    expect(maskSecrets(pastLimit)).toBe(pastLimit);
+    expect(maskSecrets(`mysql ${"a ".repeat(1500)}-pPast2000Pw shop`).endsWith("a -p[REDACTED] shop")).toBe(true);
   });
   it("a terminal card keeps its own closing line", () => {
     const card = { kind: "question", identity: "i", title: "Q", question: "q", page: "options", options: [{ n: 1, title: "Yes", recommended: false, description: null }], freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true } as any;

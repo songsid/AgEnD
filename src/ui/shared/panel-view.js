@@ -34,6 +34,7 @@ import { Dialog } from "./ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
 import "./view-strings.js";
+import { acpText } from "./acp-mode-shared.js";
 import { BannerFocusPreview, checkCard, fitPicture, IdentityCard, useBannerPreview, useCard } from "./identity-card.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { openColorDialog } from "./identity-color.js";
@@ -63,7 +64,7 @@ function tn(key, values = {}) {
  * view.rev word) — and a stale one is read again, once per page: the stylesheet re-linked after the one in force, the
  * words imported again (register() replaces them). The query only makes it a new request: /assets/ serves the file.
  */
-export const VIEW_REV = "2";
+export const VIEW_REV = "3";
 const healed = { css: false, words: false };
 export function healStalePage(doc = typeof document !== "undefined" ? document : null, load = (u) => import(u), onWords = () => {}) {
   if (!doc) return { css: false, words: false };
@@ -197,6 +198,8 @@ export function ViewPanel({ route, navKey }) {
   const density = ts.viewFit ? "fit" : ts.size;
   const name = route.instance;
   const it = name ? v.roster.find((r) => r.instance_name === name) : null;
+  // #3731: an agent that runs over ACP has no terminal pane (the status frame's pane_view): nothing is read for it.
+  const noPane = !!name && (instances || []).some((i) => i.name === name && i.pane_view === false);
 
   useEffect(() => { if (pane?.focused !== false) viewStore.set({ current: name }); }, [name, pane?.focused]);
   useEffect(() => { if (pane?.focused !== false) setTitle(it ? (it.display_name || it.instance_name) : tn("title")); }, [name, it && it.display_name, navKey, pane?.focused]);
@@ -274,8 +277,8 @@ export function ViewPanel({ route, navKey }) {
   else if (guest && !trusted) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("guestNeedsTrusted")} hint=${tn("guestNeedsTrustedHint")} /></div>`;
   else if (noView) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("noTerminalTitle")} hint=${tn("noTerminalHint")} /></div>`;
   else if (guest) body = html`<p data-trust="panel-content" class="v-watching" role="note">${tn("guestWatching")}</p>
-    <${Terminal} key=${name} name=${name} lease=${lease} density=${density} every=${GUEST_PANE_MS} backend=${it.backend || ""} signedIn=${false} />`;
-  else body = html`<${Terminal} key=${name} name=${name} lease=${lease} density=${density} backend=${it.backend || ""} signedIn=${!viewOnly} />
+    ${noPane ? html`<${NoPane} name=${name} signedIn=${false} />` : html`<${Terminal} key=${name} name=${name} lease=${lease} density=${density} every=${GUEST_PANE_MS} backend=${it.backend || ""} signedIn=${false} />`}`;
+  else body = html`${noPane ? html`<${NoPane} name=${name} signedIn=${!viewOnly} />` : html`<${Terminal} key=${name} name=${name} lease=${lease} density=${density} backend=${it.backend || ""} signedIn=${!viewOnly} />`}
     <${ViewIdentity} it=${it} viewOnly=${viewOnly} onEdit=${() => setDialog("edit")} />`;
 
   return html`<div data-effect-panel="view" class="panel p-view">
@@ -287,6 +290,13 @@ export function ViewPanel({ route, navKey }) {
     ${open === "edit" && it ? html`<${EditProfile} key=${navKey} it=${it} onClose=${() => setDialog(null)} />` : null}
     ${open === "help" ? html`<${HelpDialog} onClose=${() => setDialog(null)} />` : null}
   </div>`;
+}
+
+/** #3731: View of an agent with no terminal (it runs over ACP): why, and where its work is (Chat and Log, for a signed-in reader). */
+function NoPane({ name, signedIn }) {
+  const logOn = signedIn && typeof document !== "undefined" && document.body?.dataset?.logTab === "1";
+  return html`<div data-trust="panel-content" class="v-nopane center" role="note"><p class="note">${acpText("noPaneBody")}</p>
+    ${signedIn ? html`<p class="v-nopane-actions"><a class="btn btn-sm" href=${chatPath(name)}>${acpText("noPaneChat")}</a><a class="btn btn-sm" href=${logOn ? logPath(name) : sectionPath("web-dashboard")}>${acpText(logOn ? "noPaneLog" : "noPaneLogOff")}</a></p>` : null}</div>`;
 }
 
 /** #2855: how often a guest's View reads the pane (the server allows it two reads a second). */

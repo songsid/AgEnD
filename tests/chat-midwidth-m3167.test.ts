@@ -27,7 +27,8 @@ beforeAll(async () => {
   chat.boot({ stream: { on() {} }, boot: null, deps: { fetch: () => new Promise(() => {}) } });
   dom.restore();
 });
-afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
+// The last one first: each page puts back what was there before it, which for a second page is the first (as web-usage-rail-1673).
+afterEach(async () => { for (const p of mounted.splice(0).reverse()) { await p.unmount(); p.restore(); } });
 const PANELS = () => new Map<string, any>([["chat", { load: async () => chat.ChatPanel }],
   ...["view", "fleet", "settings", "needs", "details", "log"].map((k) => [k, { Component: () => h("div", { class: `stub-${k}` }, k) }] as [string, any])]);
 
@@ -87,6 +88,13 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
       const s = strip(room, full, short); expect([chat.fitHeaderModel(s.el), s.at["data-fit"]], `${room} for ${full}/${short}`).toEqual([want, want]);
     }
     expect(chat.fitHeaderModel({ querySelector: () => null })).toBe("full");
+  });
+  it("an ID is cut at its start, so its telling end stays, on the button and on the text without one (Prism, #5900)", async () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), rtl = css.split("\n").filter((l) => l.includes("direction: rtl"));
+    expect(rtl).toEqual([".p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli > .chat-cli-model { direction: rtl; }"]);
+    const id = "openrouter/example/some-long-model-name-2026-preview", both = [{}, { capabilities: { chat: true, commands: false } }], seen: unknown[] = [];
+    for (const more of both) { const { pg } = await app(1000, { model: id, ...more }), m = $(pg, ".chat-cli > .chat-cli-model"); seen.push([m.tagName.toLowerCase(), m.querySelector("bdi").textContent, String(m.getAttribute("title")).includes(id), m.getAttribute("data-short")]); }
+    expect(seen).toEqual([["button", id, true, null], ["span", id, true, null]]);
   });
   it("…its whole name stays in the page and on its button; without room for the button, on the CLI's", async () => {
     let room = 500; const rows = new Set<{ fn: () => void }>(); const before = (globalThis as any).ResizeObserver;

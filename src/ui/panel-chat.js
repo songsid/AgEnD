@@ -266,6 +266,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
+import { ModeBadge } from "./adapter-mode.js";
 import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
@@ -927,6 +928,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
+    <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
@@ -1049,7 +1051,7 @@ function HeaderCli({ inst, guest, onPick }) {
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${cli}</button>
         <span class="chat-cli-dot" aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry chat-cli-model" data-short=${short} title=${modelTitle} aria-label=${modelTitle}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); onPick("model"); }}><bdi>${model}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short}><bdi>${model}</bdi></span>` : ""}`}
+        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
     </span>`;
 }
 

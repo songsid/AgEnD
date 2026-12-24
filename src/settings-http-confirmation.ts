@@ -299,7 +299,7 @@ export class SettingsHttpConfirmation {
     const createBody=body&&typeof body==="object"&&!Array.isArray(body)?body as Record<string,unknown>:null;
     const ordinaryCreate = method === "POST" && url.pathname === "/ui/instances" && createBody
       && Object.keys(createBody).every(key => ["runtime", "native_adapter", "channel_id", "machineId",
-        "directory", "topic_name", "backend", "model", "description", "systemPrompt", "sandbox", "tags", "branch",
+        "directory", "topic_name", "backend", "cli_adapter", "model", "description", "systemPrompt", "sandbox", "tags", "branch",
         "detach", "worktree_path", "workflow", "backend_options", "credentialProfile"].includes(key))
       && (createBody.runtime==="windows"||sanitizeInstanceName(typeof createBody.topic_name==="string"?createBody.topic_name:basename(typeof createBody.directory==="string"?createBody.directory:""))!=="general");
     // AGEND-122 (Prism P2): this shortcut is a confirmation like any other — it follows the same policy (Only this computer can

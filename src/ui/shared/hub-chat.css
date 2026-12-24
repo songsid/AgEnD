@@ -294,7 +294,7 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 /* Keep the active line tall enough for Withdraw. Long agent names may take another
    line, even if a Fleet chat loaded its fixed-height work bar in the same tab. */
 .hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
-.hub-dock .work-bar .lbl { white-space: normal; }
+.hub-dock .work-bar .lbl { white-space: normal; text-wrap: balance; }
 .hub-dock .work-bar .elapsed { flex: none; }
 /* M-5370 (Lumen): the waiting question's quote goes on a line of its own under the sentence, at every width (a split pane
    is as narrow as a phone): beside it, the quote and Withdraw left the sentence no room. The quote is what gets cut. */

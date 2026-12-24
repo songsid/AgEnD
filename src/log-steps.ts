@@ -15,6 +15,7 @@ import { parseClaudeModelRecord, type ModelSwitch } from "./claude-model-observa
  */
 import { open, type FileHandle } from "node:fs/promises";
 import { LINE_MAX_BYTES, LONG_HEAD_BYTES, boundaryBefore, openTranscript, type LongLine } from "./transcript-jsonl.js";
+import { maskMysqlPasswords, maskMysqlWords } from "./mysql-password-mask.js";
 import { redactSecrets, shellProgramName, type ToolProgressLevel } from "./tool-progress.js";
 
 export type StepKind = "user" | "assistant" | "thinking" | "tool" | "error" | "turn_end" | "state" | "permission";
@@ -127,71 +128,6 @@ const ASSIGN_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})(\\s*[=:]\\s*)${VA
  * when it looks like a key — 16+ key characters with a letter and a digit — so prose after the word stays.
  */
 const POSITIONAL_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})([ \\t]+)([A-Za-z0-9/+=_.-]{16,})(?![A-Za-z0-9/+=_.-])`, "gim");
-/**
- * The MySQL / MariaDB clients' password glued to `-p` (`mysql -u root -pS3cret shop`): no name, no `=`, so no rule above sees it. Only
- * after one of those commands, only lowercase `-p` followed by a value (`-P3306` is the port; a bare `-p` asks for the password), so
- * `mkdir -p`, `ssh -p 8080` and `-pthread` are left alone. Consumes everything after `-p` up to the next unquoted whitespace (or shell
- * command separator), quotes and escapes included, and bounds scanning to the first 2,000 characters of each line.
- */
-const MYSQL_CLIENT_IN_LINE = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b/;
-const MYSQL_MASK_LINE_LIMIT = 2000;
-
-function maskMysqlLine(line: string): string {
-  const head = line.length > MYSQL_MASK_LINE_LIMIT ? line.slice(0, MYSQL_MASK_LINE_LIMIT) : line;
-  if (!MYSQL_CLIENT_IN_LINE.test(head)) return line;
-  const tail = line.length > MYSQL_MASK_LINE_LIMIT ? line.slice(MYSQL_MASK_LINE_LIMIT) : "";
-  let out = "";
-  let i = 0;
-  let inMysqlCmd = false;
-  let changed = false;
-  while (i < head.length) {
-    const ch = head[i]!;
-    if (ch === " " || ch === "\t") { out += ch; i++; continue; }
-    if (ch === ";" || ch === "|" || ch === "&") { inMysqlCmd = false; out += ch; i++; continue; }
-    if (inMysqlCmd && head.startsWith("-p", i) && i + 2 < head.length && !/[\s;|&]/.test(head[i + 2]!)) {
-      let j = i + 2;
-      let quote: "'" | '"' | "$'" | null = null;
-      while (j < head.length) {
-        const c = head[j]!;
-        if (quote === "'") {
-          if (c === "'") quote = null;
-          j++;
-        } else if (quote === "$'") {
-          if (c === "\\" && j + 1 < head.length) j += 2;
-          else { if (c === "'") quote = null; j++; }
-        } else if (quote === '"') {
-          if (c === "\\" && j + 1 < head.length) j += 2;
-          else { if (c === '"') quote = null; j++; }
-        } else {
-          if (c === " " || c === "\t" || c === ";" || c === "|" || c === "&") break;
-          if (c === "\\" && j + 1 < head.length) { j += 2; continue; }
-          if (c === "$" && head[j + 1] === "'") { quote = "$'"; j += 2; continue; }
-          if (c === "'" || c === '"') { quote = c; j++; continue; }
-          j++;
-        }
-      }
-      out += "-p[REDACTED]";
-      changed = true;
-      i = j;
-      continue;
-    }
-    let j = i;
-    while (j < head.length) {
-      const c = head[j]!;
-      if (c === " " || c === "\t" || c === ";" || c === "|" || c === "&") break;
-      j++;
-    }
-    const token = head.slice(i, j);
-    if (!inMysqlCmd && MYSQL_CLIENT_IN_LINE.test(token)) inMysqlCmd = true;
-    out += token;
-    i = j;
-  }
-  return changed ? out + tail : line;
-}
-
-function maskMysqlPasswords(text: string): string {
-  return text.replace(/[^\r\n]+/g, maskMysqlLine);
-}
 /** A value that is not a secret whatever its name says: a number (max_tokens: 100), a boolean, null. */
 const PLAIN = /^(?:-?\d+(?:\.\d+)?|true|false|null|none|\[REDACTED\])$/i;
 /**
@@ -279,7 +215,7 @@ function maskArgs(v: unknown, max: number, dropped: { n: number }, depth = 0): u
   }
   if (v === null || typeof v !== "object") return v;
   if (depth >= 32) return "[…]";
-  if (Array.isArray(v)) return v.map(x => maskArgs(x, max, dropped, depth + 1));
+  if (Array.isArray(v)) return maskMysqlWords(v).map(x => maskArgs(x, max, dropped, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     const named = k.length <= 200 && (SECRET_KEY.test(k) || COOKIE_NAME.test(k));

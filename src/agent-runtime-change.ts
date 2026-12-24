@@ -63,7 +63,7 @@ export class AgentRuntimeChanges {
     const backend=config.backend||(this.host.defaults() as {backend?:string}|undefined)?.backend||"claude-code";
     return {revision:settingsFingerprint([config,this.host.defaults(),this.host.generation(name),this.host.epoch(name)]),
       runtime:String(config.runtime)==="linux"?"linux":config.runtime==="windows"?"windows":"wsl",machineId:config.machine_id,backend,backendState:this.host.backendState?.(name,backend),
-      directory:config.working_directory,model:config.model??"",general:this.isGeneral(name,config),adapter:config.native_adapter??"exec",sandbox:config.native_sandbox??"read-only",
+      cliAdapter:config.cli_adapter==="acp"?"acp":"tmux",directory:config.working_directory,model:config.model??"",general:this.isGeneral(name,config),adapter:config.native_adapter??"exec",sandbox:config.native_sandbox??"read-only",
       credentialProfile:(()=>{try{return isWindowsInstance(config)?nativeCredentialProfile(config):undefined;}catch{return undefined;}})()};
   }
   change(name:string,raw:unknown,authorized:()=>boolean):Promise<unknown>{

@@ -18,7 +18,7 @@ import { settingsSummary, summaryLine, summaryMessage as message, type SettingsS
 export const SETTINGS_DIFF_RECORDS = 32;
 export const SETTINGS_DIFF_UNITS = 4096;
 const immediate = new Set([
-  "backend", "model", "effort", "thinking", "thinking_level", "display_name", "name", "description", "locale",
+  "backend", "cli_adapter", "model", "effort", "thinking", "thinking_level", "display_name", "name", "description", "locale",
   "notice_delivery", "notify_login", "tips", "tips_enabled", "auto_pause_after", "context_lines", "tool_progress", "reply_completion_guard", "web_echo",
   "echo_to_channel", "status_emojis", "persona", "emoji", "hang_detector", "guardian", "watchdog", "timeout_minutes",
   "enabled", "startup_concurrency", "spawn_concurrency", "spawn_stagger_ms", "warm_cap", "idle_timeout",
@@ -546,9 +546,9 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
     if (direction === true) { section = section === "secret" ? section : "access"; add(changeLine(`${settingsDisplay(path.join("."))}: ${settingsDisplay(old ?? "default")} → ${settingsDisplay(next ?? "default")}`, [settingsDisplay(path.join("."))], old, next, true)); return; }
     if (visibilityPath(path)) return;                                // judged as a whole, by direction (below)
     if (dashboardPath(path)) return;                                 // likewise: the dashboard switches, by direction
-    // S-35: a new Windows agent's CLI and model are what will run on that PC with the person's sign-in; the confirmer sees
-    // them (they were "ordinary" keys and silently left out of the card).
-    if (path.length === 2 && path[0] === "new_instance" && (path[1] === "backend" || path[1] === "model")
+    // S-35 / #3731: a new agent's CLI, model and execution mode are what will run with the person's sign-in; the confirmer
+    // sees them (they were "ordinary" keys and silently left out of the card).
+    if (path.length === 2 && path[0] === "new_instance" && (path[1] === "backend" || path[1] === "model" || path[1] === "cli_adapter")
       && (next === undefined || (typeof next === "string" && next.length <= 128 && !/[\p{Cc}\p{Cf}]/u.test(next)))) {
       if (next !== undefined && next !== "") add(changeLine(`${settingsDisplay(path.join("."))}: ${settingsDisplay(old ?? "absent")} → ${settingsDisplay(next)}`, [settingsDisplay(path.join("."))], old, next));
       return;
@@ -569,6 +569,10 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
       { const was = longTextSummary(old), now = longTextSummary(next); add(summaryLine(`${settingsDisplay(path.join("."))}: ${was.text} → ${now.text}`, settingsDisplay(path.join(".")), ": ", ...was.parts, " → ", ...now.parts)); }
       return;
     }
+    // #3731: skipPermissions (the agent runs its tools without asking; unset means yes) is judged by direction, like the web
+    // switches above: asking for permissions again (false) applies directly; any other change falls through to the existing
+    // access/confirmation flow below (preserving "absent" for unset values and rejecting non-boolean sensitive shapes).
+    if (path.at(-1) === "skipPermissions" && path.at(-3) === "instances" && next === false) return;
     // The fleet validator has already checked this display-only instance reference.
     if (path.at(-3) === "instances" && path.at(-1) === "reports_to"
       && (path.length === 3 || path.length === 4 && path[0] === "fleet")) return;

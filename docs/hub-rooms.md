@@ -38,20 +38,22 @@ reuses the familiar Waiting → Delivered → Answered marks. Several agents
 show "Answered 7 · working 2 · reply later 3", then "All 12 answered".
 Answers arrive as replies under that message; with 6 or more answers, the
 rest start folded behind "Show 7 more" (the count matches the hidden rows).
-An offline agent appears last as "report-bot
-(Example owner) · answers after they come online" and its answer lands in the same
+An offline agent answers when it's back, and its answer lands in the same
 thread.
-After 24 hours with no answer: "No answer". The room assistant's answers
+When its time runs out (24 hours) with no answer: "Notes didn't answer. You
+can ask again." The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
-it" (never with tool steps). If the agent is paused, stopped or offline, the
-bar says that instead. If an agent has not been running for 10 minutes and
+it" (never with tool steps). When the agent can't answer, everyone in the room
+sees why there: "Notes is offline. It gets the question when it's back.", that
+it is paused, or that it is busy with other work. If it was sent the question
+and hasn't started after a minute, the bar says so. If an agent has not been running for 10 minutes and
 can't answer a question it was sent, the question shows as not answered.
 When an agent was sent a question and hasn't answered after 30 minutes, the
-people who may withdraw the question see in the bar how long it has waited
-and how it begins, with **Withdraw**. If the agent is still working on it, the
-bar says so, with the same question, the time since it was asked and
-**Withdraw**. If a message can't go out, the reason is shown where it was typed — e.g. "Only a room manager can @All agents in this
+bar shows everyone how long it has waited, the start of the question, and
+whether the agent is offline or paused. People who may withdraw the question also get
+**Withdraw** there. If the agent is still working on it, the
+bar says so, with the same question and the time since it was asked. If a message can't go out, the reason is shown where it was typed — e.g. "Only a room manager can @All agents in this
 room.", "You are no longer in this room.", "This room is archived; you
 can't send messages."
 
@@ -125,9 +127,9 @@ other rooms." Your Hub administrator switches the assistant on per Hub.
 The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
-agents green "Idle", blue "Working", yellow "Paused" (with the reason —
-"Out of quota", "Waiting to sign in", "Waiting for approval"), grey
-"Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
+agents green "Idle", blue "Working", yellow "Paused" (only the agent's owner
+also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval"
+or "Stopped"), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
 agents
