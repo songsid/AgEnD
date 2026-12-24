@@ -39,7 +39,7 @@ it("Telegram fences receive and stops polling immediately, preserves a lower flo
 it("concurrent notice places serialize complete snapshots and dispose drains accepted work", async () => {
   const file = target(), blocked = gate(), entered = gate(); let syncs = 0, next = 0;
   const post = vi.fn(async () => ({ adapterId: "fixture", chatId: "chat", messageId: String(++next) }));
-  const logger = { debug: vi.fn(), warn: vi.fn() };
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
   const notices = new ParkedNotices({ file, logger: logger as any, post, adapterFor: () => undefined,
     resolvedText: () => "resolved", render: (_row, text) => text });
   (notices as any).writes = new OrderedAtomicFileWriter(file, { mode: 0o600, sync: async handle => {
@@ -58,7 +58,7 @@ it("concurrent notice places serialize complete snapshots and dispose drains acc
 it("a notice persistence failure reaches its mutation and the same-text retry rewrites dirty state", async () => {
   const file = target(); let files = 0;
   const post = vi.fn(async () => ({ adapterId: "fixture", chatId: "chat", messageId: "1" }));
-  const notices = new ParkedNotices({ file, logger: { debug() {}, warn() {} } as any, post,
+  const notices = new ParkedNotices({ file, logger: { debug() {}, info() {}, warn() {} } as any, post,
     adapterFor: () => undefined, resolvedText: () => "resolved", render: (_row, text) => text });
   (notices as any).writes = new OrderedAtomicFileWriter(file, { sync: async handle => {
     if ((await handle.stat()).isFile() && ++files === 1) throw Error("disk failed"); await handle.sync();
@@ -95,7 +95,7 @@ it("a successful platform edit retries a dirty ledger without posting a duplicat
   const file = target(); let files = 0;
   const post = vi.fn(async () => ({ adapterId: "fixture", chatId: "chat", messageId: "1" }));
   const editMessage = vi.fn(async () => {});
-  const notices = new ParkedNotices({ file, logger: { debug() {}, warn() {} } as any, post,
+  const notices = new ParkedNotices({ file, logger: { debug() {}, info() {}, warn() {} } as any, post,
     adapterFor: () => ({ editMessage } as any), resolvedText: () => "resolved", render: (_row, text) => text });
   (notices as any).writes = new OrderedAtomicFileWriter(file, { sync: async handle => {
     if ((await handle.stat()).isFile() && ++files === 1) throw Error("disk failed"); await handle.sync();

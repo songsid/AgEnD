@@ -1604,6 +1604,8 @@ const claudeRetryRow = (statuses: string): RegExp =>
 export const CLAUDE_DANGEROUS_COMMAND_PROMPT = /^[ \t]*Do you want to proceed\?[ \t]*$/im;
 const DANGER_OPTION_ROW = /^[ \t]*([❯›])?[ \t]*([12])\.[ \t]*(Yes|No)\b[^\n]*$/i;
 const DANGER_FOOTER = /Esc(?:ape)?[ \t]+to[ \t]+cancel/i;
+/** M-4945: the scroll row a card shows when its command box is cut ("↑ 7 more lines"), alone on its row. */
+const DANGER_SCROLL_ROW = /^[ \t]*[↑↓][ \t]*\d+ more lines?[ \t]*$/;
 
 export type ClaudeDangerousCommandCursor = "yes" | "no" | "unknown";
 export interface ClaudeDangerousCommandPromptState {
@@ -1638,7 +1640,11 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
   const second = DANGER_OPTION_ROW.exec(rows[optionStart + 1]);
   if (!first || !second) return { active: false, cursor: "unknown" };
 
+  // M-4945: a command taller than the card's box adds one scroll row between "2. No" and the footer ("↑ 7 more lines",
+  // Claude 2.1.353, captured): it is the card's own row, not other output.
   const trailing = rows.slice(optionStart + 2).filter(row => row.trim().length > 0);
+  const scroll = trailing.findIndex(row => DANGER_SCROLL_ROW.test(row));
+  if (scroll >= 0 && scroll < trailing.length - 1) trailing.splice(scroll, 1);
   const active = trailing.length > 0 && trailing.length <= 2 && trailing.every(row => DANGER_FOOTER.test(row));
   if (!active) return { active: false, cursor: "unknown" };
 
@@ -2167,17 +2173,44 @@ export function claudeDangerWarning(pane: string): ClaudeDangerWarning | null {
   // suffix on it, as the report hint was, still counts; another title, or none, does not).
   const titleAt = card.findIndex(row => row.trim() !== "");
   if (titleAt < 0 || titleAt >= open || !/^[ \t]*(?:Bash command|PowerShell command|Run command|Run PowerShell command)\b/.test(card[titleAt]!)) return null;
-  // Right after the box: blank rows, then the `│` block, then only blank rows or the auto-block countdown up to the question.
-  const after = card.slice(close + 1);
+  return dangerWarningAfterBox(card.slice(close + 1));
+}
+
+/** Right after the box: blank rows, then the `│` block, then only blank rows or the auto-block countdown up to the question. */
+function dangerWarningAfterBox(after: string[]): ClaudeDangerWarning | null {
   let i = 0;
   while (i < after.length && after[i]!.trim() === "") i++;
   const block: string[] = [];
   while (i < after.length && /^[ \t]*│/.test(after[i]!)) block.push(after[i++]!.replace(/^[ \t]*│[ \t]?/, "").trim());
-  if (!block.length || after.slice(i).some(row => row.trim() !== "" && !AUTO_DENY_ROW_LIKE.test(row))) return null;
+  // M-4945: a narrow pane wraps the countdown's fixed tail onto the next row (" up an unattended session", 2.1.353 at 80
+  // columns, captured); that row belongs to the countdown only when the two rows together are exactly Claude's row.
+  const rest = after.slice(i).filter(row => row.trim() !== "");
+  const tailOk = (k: number) => k > 0 && AUTO_DENY_ROW_LIKE.test(rest[k - 1]!)
+    && CLAUDE_AUTO_DENY_COUNTDOWN.test(`${rest[k - 1]!.trimEnd()} ${rest[k]!.trim()}`);
+  if (!block.length || rest.some((row, k) => !AUTO_DENY_ROW_LIKE.test(row) && !tailOk(k))) return null;
   const text = block.join(" ");
   const named = /^Dangerous ([a-z]+) operation\b/.exec(text);
   if (named) return { op: named[1]! };
   return /\bcan't rule out a dangerous removal\b/.test(text) ? { op: null } : null;
+}
+/**
+ * #5906: the same warning on a card too tall for the pane: its top rule and title are off the screen, so claudeDangerWarning
+ * proves nothing. What is left still proves whose card it is: every row of the command box starts with `│`, so the bare dashed
+ * rule that closes the box cannot come from the command, and only Claude writes between that rule and its question. null: a
+ * top rule is on screen (the whole-card reader decides), an MCP row, any other text in the box, or no such warning.
+ */
+export function claudeClippedDangerWarning(pane: string): ClaudeDangerWarning | null {
+  const rows = claudeRows(pane);
+  let question = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i]!)) { question = i; break; }
+  if (question < 0) return null;
+  const card = rows.slice(0, question);
+  if (card.some(row => /^[ \t]*─{20,}[ \t]*$/.test(row) || /^[ \t]*Tool use[ \t]*$/.test(row) || /\(MCP\)[ \t]*$/.test(row))) return null;
+  const dashed = card.flatMap((row, i) => /^[ \t]*╌{10,}[ \t]*$/.test(row) ? [i] : []);
+  if (dashed.length < 1 || dashed.length > 2) return null;              // the closing rule, and the opening one when it is still in view
+  const close = dashed[dashed.length - 1]!, box = card.slice(dashed.length === 2 ? dashed[0]! + 1 : 0, close);
+  if (!box.some(row => row.trim()) || box.some(row => row.trim() !== "" && !/^[ \t]*│/.test(row))) return null;
+  return dangerWarningAfterBox(card.slice(close + 1));
 }
 const AUTO_DENY_ROW_LIKE = /^[ \t]*⚠[ \t]+Claude Code will automatically (?:deny|block) this request\b/;
 
@@ -2213,6 +2246,25 @@ export function claudeDangerousBlockedNotice(pane: string): string {
 /** M-4433: the Esc fallback is for a dangerous-command prompt only — Claude's own danger warning, in its place (above). */
 const dangerPromptUnreadable = (pane: string): boolean => dangerPromptUnknown(pane) && claudeDangerWarning(pane) !== null;
 
+/**
+ * #5906 (leader 12-24, decision e836a515 rule 2): a command so long that the top of its card is off the screen, with Claude's
+ * own warning in its place under the command box: declined with Esc like the others, never approved.
+ */
+const dangerPromptClipped = (pane: string): boolean => dangerPromptUnknown(pane) && claudeClippedDangerWarning(pane) !== null;
+/** #5906: why it was declined, for the person: Claude's kind of danger (a known operation word), never the command. */
+function claudeClippedDeclinedReason(pane: string): string {
+  const op = claudeClippedDangerWarning(pane)?.op;
+  return op && DANGER_NOTICE_OPS.has(op) ? t("claude.danger.reason_op", op) : t("claude.danger.reason_removal");
+}
+/** #5906: the agent's notice for it. Whose command it was is off the screen with the title. Code-owned words, two lines (above). */
+export function claudeClippedDangerNotice(pane: string): string {
+  const op = claudeClippedDangerWarning(pane)?.op;
+  const flagged = op && DANGER_NOTICE_OPS.has(op) ? `a dangerous \`${op}\` operation` : "a removal it couldn't read safely";
+  return "[system:dangerous-command-blocked]\n"
+    + `AgEnD's safety guard refused a long command from you or one of your subagents. The person did not decline it, and it did not run. Claude Code flagged it as ${flagged}. `
+    + "Do not send it again as it is. Rewrite it as short, separate commands: write files with your file tools instead of a heredoc, and put any deletion in its own command with literal paths. If you can't, ask the person to run it.";
+}
+
 /** The static fallback (a notice that cannot be built): code-owned, never the command. */
 export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
   "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it or rewrite it to get past the guard: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.";
@@ -2244,13 +2296,17 @@ const claudeSelectionCard = (pane: string) => selectionCard(pane, "Claude Code")
  */
 export function claudeDangerousCancelCard(pane: string): RemoteQuestionCard | null {
   // Prism #5165 P2: only a supported shell danger prompt — Claude's own warning in its place — never the shared footer alone.
-  if (pane.length > SELECTION_REQUEST_MAX || !dangerPromptCandidate(pane) || !claudeDangerWarning(pane)) return null;
+  if (pane.length > SELECTION_REQUEST_MAX || !dangerPromptCandidate(pane)) return null;
+  // #5906: or a card whose top is off the screen, with that same warning under its command box.
+  const clipped = !claudeDangerWarning(pane) && claudeClippedDangerWarning(pane) !== null;
+  if (!clipped && !claudeDangerWarning(pane)) return null;
   const rows = claudeRows(pane);
   let question = -1, top = -1;
   for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i]!)) { question = i; break; }
   for (let i = question - 1; i >= 0; i--) if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i]!)) { top = i; break; }
-  if (question < 0 || top < 0) return null;
-  const body = rows.slice(top + 1, question + 1);
+  if (question < 0 || (top < 0 && !clipped)) return null;
+  // The countdown ticks: with it in the text, every read would be another request.
+  const body = rows.slice(top + 1, question + 1).filter(row => !AUTO_DENY_ROW_LIKE.test(row));
   if (body.some(row => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(row))) return null;
   const paragraphs: string[] = [];
   let open = false;
@@ -2261,10 +2317,14 @@ export function claudeDangerousCancelCard(pane: string): RemoteQuestionCard | nu
     if (open) paragraphs[paragraphs.length - 1] += ` ${text}`; else paragraphs.push(text);
     open = true;
   }
-  const question_ = paragraphs.join("\n");
+  const text = paragraphs.join("\n");
+  // A cut-off card shows the warning and the question only: the part of the command still in view reads as the whole one.
+  const box = body.map(row => /^[ \t]*╌{10,}[ \t]*$/.test(row)).lastIndexOf(true);
+  const question_ = !clipped ? text : [body.slice(box + 1).filter(row => /^[ \t]*│/.test(row)).map(row => row.replace(/^[ \t]*│[ \t]?/, "").trim()).join(" "),
+    body[body.length - 1]!.trim()].join("\n");
   return {
-    kind: "question", identity: `claude-dangerous-cancel\n${question_}`, title: "Claude Code", question: question_, page: "options",
-    options: [{ n: 1, title: "Cancel", recommended: true, description: null, submitKey: "Escape" }],
+    kind: "question", identity: `claude-dangerous-cancel\n${text}`, title: "Claude Code", question: question_, page: "options",
+    options: [{ n: 1, title: t("claude.danger.no"), recommended: true, description: null, submitKey: "Escape" }],
     freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
   };
 }
@@ -2797,6 +2857,24 @@ export class ClaudePaneDetectors {
         verifyAfterKeys: true,
         postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice, completeRequest: claudeDangerCompleteRequest },
         autoResolutionKey: "claude-dangerous-command-unread",
+        retrySafe: { max: 3, afterMs: 4_000 },                 // Esc on this prompt only ever cancels it
+        answeredByAgend: true,
+      },
+      // #5906: the same for a command so long that its card's title is off the screen; the person is told too, since a long
+      // command is often one that deletes nothing. Its request is all that is still in view (the title is what usually names it).
+      {
+        pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
+        isActive: dangerPromptClipped,
+        requestIdentity: pane => claudeDangerousCancelCard(pane)?.identity ?? claudeCommandRequestIdentity(pane),
+        interactionKind: "dangerous_command",
+        keys: ["Escape"],
+        description: "Claude dangerous-command prompt (too long to show in full) — cancel with Esc, never Yes",
+        blocksDelivery: true,
+        inputBlocked: true,
+        verifyAfterKeys: true,
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeClippedDangerNotice },
+        declinedReason: claudeClippedDeclinedReason,
+        autoResolutionKey: "claude-dangerous-command-clipped",
         retrySafe: { max: 3, afterMs: 4_000 },                 // Esc on this prompt only ever cancels it
         answeredByAgend: true,
       },

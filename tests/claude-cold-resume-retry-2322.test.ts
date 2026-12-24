@@ -98,7 +98,7 @@ describe("fixtures", () => {
     // the retrySafe flag is on answers whose every meaning is safe to repeat only: the cold-resume Escape, and (Prism #5165 P1)
     // the dangerous-command menu's declining Enter on No and its Esc cancel
     const retrySafe = [...b.getStartupDialogs!(), ...b.getRuntimeDialogs!()].filter(d => d.retrySafe).map(d => d.autoResolutionKey);
-    expect(new Set(retrySafe)).toEqual(new Set(["claude-cold-resume-prompt", "claude-dangerous-command-no", "claude-dangerous-command-unread"]));
+    expect(new Set(retrySafe)).toEqual(new Set(["claude-cold-resume-prompt", "claude-dangerous-command-no", "claude-dangerous-command-unread", "claude-dangerous-command-clipped"]));
   });
 });
 
