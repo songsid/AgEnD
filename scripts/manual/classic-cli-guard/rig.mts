@@ -92,7 +92,7 @@ const run = (command: string, cwd: string, env: Record<string, string | undefine
   child.on("close", code => { clearTimeout(timer); resolve({ code, output }); });
 });
 try {
-  for (const version of (process.env.GUARD_RIG_VERSIONS || "2.1.295,2.1.327").split(",")) {
+  for (const version of process.env.GUARD_RIG_VERSIONS!.split(",")) {
     for (const [name, tool, mutation] of [
       ["reply", "mcp__agend__reply"], ["public-search", "WebSearch"], ["public-fetch", "WebFetch"],
       ["selected", "mcp__selected__lookup"], ["other-selected-tool", "mcp__selected__write"],
