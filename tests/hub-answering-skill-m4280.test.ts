@@ -62,8 +62,8 @@ describe("hub-answering skill (M-4280)", () => {
     expect(skill).toContain("A one-to-one post takes no `receipt_id`");
   });
 
-  it("the hub and hub-sharing-policy skills point to it", () => {
-    expect(read("src/general-knowledge/skills/hub/SKILL.md")).toContain("load the hub-answering skill");
+  it("the hub-share-agents and hub-sharing-policy skills point to it", () => {
+    expect(read("src/general-knowledge/skills/hub-share-agents/SKILL.md")).toContain("load the hub-answering skill");
     expect(read("src/general-knowledge/skills/hub-sharing-policy/SKILL.md")).toContain("load the hub-answering skill");
   });
 });

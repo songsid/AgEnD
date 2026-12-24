@@ -13,7 +13,7 @@ const ROOT = process.cwd(), UI = join(ROOT, "src/ui");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 const hubUi = readdirSync(UI).filter(f => /^(hub-.*|panel-hub|settings-hub-.*)\.js$/.test(f)).map(f => [f, readFileSync(join(UI, f), "utf8")] as const);
 const docs = (dir: string) => readdirSync(join(ROOT, dir)).filter(f => /^hub.*\.md$/.test(f)).map(f => [`${dir}/${f}`, read(`${dir}/${f}`)] as const);
-const guides = [...docs("website/src/content/docs/docs"), ...docs("website/src/content/docs/zh-tw/docs"), ["hub SKILL.md", read("src/general-knowledge/skills/hub/SKILL.md")] as const];
+const guides = [...docs("website/src/content/docs/docs"), ...docs("website/src/content/docs/zh-tw/docs"), ...["hub", "hub-share-agents", "hub-admin"].map(name => [`${name} SKILL.md`, read(`src/general-knowledge/skills/${name}/SKILL.md`)] as const)];
 
 describe("the new words, en and zh-TW", () => {
   const has: Array<[string, string[]]> = [

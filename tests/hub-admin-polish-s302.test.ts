@@ -98,7 +98,7 @@ describe("the words", () => {
     ["src/ui/hub-group-search.js", ['placeholder: "Start of the name, e.g. eng"', 'placeholder: "AD 群組名稱的開頭，例如 eng"']],
     ["src/ui/hub-roles-strings.js", ['"roleDescriptionAdmin": "Manages this Hub: how Fleets connect, roles and the audit log."', '"roleDescriptionAdmin": "管理這個 Hub：Fleet 怎麼連接、角色與稽核紀錄。"']],
     ["src/ui/hub-this-hub.js", ["Its name is shown on the sign-in page and under AgEnD Hub in the sidebar.", "名稱會顯示在登入頁，以及側邊欄的 AgEnD Hub 下方。"]],
-    ["src/general-knowledge/skills/hub/SKILL.md", ['**"Only Hub administrators can see this"** on Administration']],
+    ["src/general-knowledge/skills/hub-admin/SKILL.md", ['**"Only Hub administrators can see this"** on Administration']],
     ["docs/hub-group-permissions.md", ["Hub administrators can open and change it. Either:", "choose **Administration** in the sidebar, then the **Permissions** tab", "open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab)", "can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list", "Someone with neither sees *\"Only Hub administrators can see this\"*"]],
     // #4918 (M-4223): the website names the Allowed list sub-tab, and Edit the allowed list opens it too (leader copy PASS).
     ["website/src/content/docs/docs/hub-group-permissions.md", ["Hub administrators can open and change it. Either:", "choose **Administration** in the sidebar, then the **Permissions** tab", "choose its **Allowed list** sub-tab (**Administration → Permissions → Allowed list**)", "**Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab) opens it too", "can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list", "Someone with neither sees *\"Only Hub administrators can see this\"*"]],
@@ -110,7 +110,7 @@ describe("the words", () => {
   // is refused (people with a management role open Administration, without the allowed list).
   const RETIRED = ["Only the Hub administrator can see this", "**Open group permissions**", "選擇**開啟群組權限**", "Only the Hub's directory administrator", "Hub 的目錄管理員能開啟", "Someone who is not a Hub administrator sees", "不是 Hub 管理員的人", "Start of the AD group's name", "Manages this Hub: joining", "加入方式、Fleet", "when you point at AgEnD Hub", "滑鼠移到側邊欄"];
   it("the old words are gone", () => {
-    const files = ["src/ui/hub-strings.js", "src/ui/hub-group-search.js", "src/ui/hub-roles-strings.js", "src/ui/hub-this-hub.js", "src/general-knowledge/skills/hub/SKILL.md",
+    const files = ["src/ui/hub-strings.js", "src/ui/hub-group-search.js", "src/ui/hub-roles-strings.js", "src/ui/hub-this-hub.js", "src/general-knowledge/skills/hub/SKILL.md", "src/general-knowledge/skills/hub-share-agents/SKILL.md", "src/general-knowledge/skills/hub-admin/SKILL.md",
       "docs/hub-group-permissions.md", "website/src/content/docs/docs/hub-group-permissions.md", "docs/hub-group-permissions.zh-TW.md",
       "website/src/content/docs/zh-tw/docs/hub-group-permissions.md"];
     expect(files.flatMap(f => RETIRED.filter(w => read(f).includes(w)).map(w => `${f}: ${w}`))).toEqual([]);
