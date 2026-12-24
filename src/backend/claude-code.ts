@@ -2324,7 +2324,7 @@ export function claudeDangerousCancelCard(pane: string): RemoteQuestionCard | nu
     body[body.length - 1]!.trim()].join("\n");
   return {
     kind: "question", identity: `claude-dangerous-cancel\n${text}`, title: "Claude Code", question: question_, page: "options",
-    options: [{ n: 1, title: "No", recommended: true, description: null, submitKey: "Escape" }],
+    options: [{ n: 1, title: t("claude.danger.no"), recommended: true, description: null, submitKey: "Escape" }],
     freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
   };
 }

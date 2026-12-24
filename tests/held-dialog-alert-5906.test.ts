@@ -65,6 +65,9 @@ describe("#5906: a card whose top is off the screen", () => {
   it("still on screen after the Esc: a card with No only, bound to this command, that the countdown does not change", () => {
     const c = claudeDangerousCancelCard(card)!;
     expect(c.options.map(o => [o.title, o.submitKey])).toEqual([["No", "Escape"]]);
+    setLocale("zh-TW");
+    expect(claudeDangerousCancelCard(card)!.options[0]!.title).toBe("否");
+    setLocale("en");
     expect(c).toMatchObject({ webOnly: true, humanOnly: true, noSkip: true });
     expect(c.question).toBe("Dangerous rm operation on statically-unresolvable target: command substitution output\nDo you want to proceed?");
     expect(claudeDangerousCancelCard(card.replace("in 1:59", "in 1:12"))!.identity).toBe(c.identity);
