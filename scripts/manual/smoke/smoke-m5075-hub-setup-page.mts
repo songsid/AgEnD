@@ -44,7 +44,7 @@ try {
       const p = await open(c, false), first = await p.look(); await p.shot("setup-before"); tidy(say, "before", first); if (first.frames[0] !== first.frames[1]) say(`the two cards differ: ${first.frames.join(" | ")}`); if (first.line || !first.card || first.parts.at(-1) !== "hub-setup") say(`before: ${JSON.stringify(first)}`);
       const box = p.page.locator("#hubCompanyAddress"), typed = await box.count() > 0; 
       // Leaving the box changes the text under it, which moves the button below: leave it first, then press.
-      if (typed) { await box.fill("typed.example.test"); await box.blur(); await p.page.waitForFunction(`document.querySelector("#hubCompanyLine").textContent.includes("Example Hub")`); await p.page.waitForTimeout(200); }
+      if (typed) { await box.fill("typed.example.test"); await box.blur(); await p.page.locator("#hubCompanyLine").filter({ hasText: "Example Hub" }).waitFor(); await p.page.waitForTimeout(200); }
       await p.page.getByRole("button", { name: en ? "Set up on this computer" : "在這台電腦設定" }).click(); await p.page.locator("#hub-setup form").waitFor(); await p.page.waitForTimeout(300); const during = await p.look(); await p.shot("setup-open"); tidy(say, "form open", during);
       if (during.line !== words || during.open || during.card) say(`form open: ${JSON.stringify(during)}`);
       await p.page.locator(LINE).click(); await p.page.waitForTimeout(200); const pressed = await p.look(); await p.shot("setup-line-open"); if (pressed.frames[0].split(" ")[2] !== "0px") say(`a card in a card: ${pressed.frames[0]}`); if (!pressed.open || !pressed.card) say(`pressed: ${JSON.stringify(pressed)}`); if (typed && await box.inputValue() !== "typed.example.test") say("what was typed is gone");
