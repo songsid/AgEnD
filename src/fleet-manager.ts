@@ -2601,7 +2601,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return "claimed";
       },
       admitCopy: (sourceKey, body, target, keepReceipt) => {
-        if (!this.fleetConfig?.instances[target]) return null;
+        // M-5519: a ClassicBot room's agent isn't in fleet.yaml, and its held messages were dropped here.
+        if (!this.isKnownInstance(target)) { this.reportHeldMessageRefused(target, body); return null; }
         const payload = { ...(body as Record<string, unknown>) };
         const meta = payload.meta && typeof payload.meta === "object" ? payload.meta as Record<string, unknown> : undefined;
         // M-3770 §10.4: a copy this process journaled (the commit in the trial's own boot) keeps its receipt.
@@ -2617,9 +2618,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           targetInstance: target, kind: UPDATE_HANDBACK_COPY_KIND, payload });
         return { deliveryId: admitted.delivery.deliveryId };
       },
-      runDeferred: job => { this.scheduler?.runDeferredOccurrence(job.scheduleId, job.runId, name => !!this.fleetConfig?.instances[name]); },
+      runDeferred: job => { this.scheduler?.runDeferredOccurrence(job.scheduleId, job.runId, name => this.isKnownInstance(name)); },
       recordInterrupted: job => { this.scheduler?.recordInterruptedOccurrence(job.scheduleId, job.runId); },
     };
+  }
+
+  /**
+   * M-5519: the agent was removed while an update held this message, so it can't be handed back. Its sender is told where
+   * they wrote it; when that can't be done (the web chat went with the agent, the bot is gone, the post failed), General is.
+   */
+  private reportHeldMessageRefused(target: string, body: unknown): void {
+    const meta = ((body as { meta?: unknown } | null)?.meta ?? {}) as Record<string, unknown>;
+    const text = (key: string) => typeof meta[key] === "string" && meta[key] ? meta[key] as string : undefined;
+    const receipt = text("human_receipt_id"), row = receipt ? this.deliveryOutbox?.getHumanReceipt(receipt) : undefined;
+    const origin = row ? JSON.parse(row.origin_json) as HumanOrigin : undefined;
+    const adapter = origin?.platform !== "web" && origin?.adapter_id ? this.adapters.get(origin.adapter_id) : undefined;
+    const chat = text("chat_id"), who = text("user") ?? origin?.username ?? undefined;
+    const tellGeneral = () => {
+      // The hand-back goes on whatever happens here: the messages after this one wait for it.
+      try { this.notifyFleetError(who ? t("update.held_message_refused_from", target, who) : t("update.held_message_refused_unknown", target), { throttle: false, sendOpts: { allowedMentions: { parse: [] } } }); }
+      catch (err) { this.logger.error({ err, target }, "Update hand-back: nobody could be told that a held message was refused"); }
+    };
+    if (!adapter || !chat) { tellGeneral(); return; }
+    void Promise.resolve().then(() => adapter.sendText(chat, t("update.held_message_refused", target), { threadId: text("thread_id"), allowedMentions: { parse: [] } }))
+      .catch(err => { this.logger.warn({ err, target }, "Update hand-back: the sender couldn't be told their message was refused"); tellGeneral(); });
   }
 
   private children: Map<string, import("node:child_process").ChildProcess> = new Map();
