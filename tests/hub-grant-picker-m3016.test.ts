@@ -40,6 +40,18 @@ it("offers person and AD group selection inside the current owner grant dialog (
   expect(p.root.textContent).toContain("Find an AD group"); expect(p.root.textContent).toContain("Direct members");
   expect(p.root.textContent).toContain("90 days");
 });
+it("M-5075: pressing anywhere on a person's row chooses them, once, as the row's button does; until then the page says a choice is due", async () => {
+  for (const what of [".hub-hit strong", ".hub-hit .btn"]) {
+    const { p, calls } = await mount(true, true, {}, false, false); await until(() => p.root.querySelector("[data-grant-picker]"));
+    const allow = () => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent.trim() === "Allow") as any, field = p.root.querySelector("#hubGrantPerson") as any;
+    field.value = "Ale"; fire(field, "input"); await until(() => p.root.querySelector(what));
+    expect([p.root.querySelector("#hubGrantPersonNote")!.textContent, allow().disabled]).toEqual(["Choose a person from the list.", true]);
+    fire(p.root.querySelector(what) as any, "click"); await settle(10);
+    expect([allow().disabled, p.root.querySelector(".hub-hit"), p.root.querySelector("[data-grant-picker]")!.textContent!.split("Alex Chen").length - 1]).toEqual([false, null, 1]);
+    expect([...(p.root.querySelector("[data-grant-days]") as any).querySelectorAll("option")].map((o: any) => o.textContent)).toEqual(["1 day", "7 days", "30 days", "90 days"]);
+    expect(calls.filter((c) => (c.method ?? "GET") !== "GET" && !c.path.endsWith("/search"))).toEqual([]);   // nothing is allowed by choosing
+  }
+});
 it("M-4147: an owner who is not a Hub admin is offered people (and teams) only — no AD group option, no group search, no AD hint", async () => {
   const { p, calls } = await mount(true, true, {}, true, false); await until(() => p.root.querySelector("[data-grant-picker]"));
   const kinds = [...(p.root.querySelector("[data-grant-kind]") as any).querySelectorAll("option")].map((o: any) => o.value);
