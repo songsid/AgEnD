@@ -30,6 +30,8 @@ export interface SetupProgress {
   /** When the first agent was asked for an answer, and when one was seen. */
   askedAt?: string;
   answeredAt?: string;
+  /** The person put the dashboard's card away for good ("Later"). Settings keeps the way back. */
+  laterAt?: string;
 }
 
 const str = (v: unknown, max = 512): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}]/u.test(v);
@@ -67,7 +69,8 @@ export function readSetupProgress(dataDir: string): SetupProgress | null {
   try { raw = JSON.parse(readFileSync(join(dataDir, SETUP_PROGRESS_FILE), "utf8")) as Record<string, unknown>; } catch { return null; }
   if (!raw || typeof raw !== "object" || raw.v !== 1 || !time(raw.startedAt) || !(raw.by === "quickstart" || raw.by === "init" || raw.by === "setup")) return null;
   return { v: 1, startedAt: raw.startedAt, by: raw.by, ...(raw.answers ? { answers: answersOf(raw.answers) } : {}),
-    ...(time(raw.askedAt) ? { askedAt: raw.askedAt } : {}), ...(time(raw.answeredAt) ? { answeredAt: raw.answeredAt } : {}) };
+    ...(time(raw.askedAt) ? { askedAt: raw.askedAt } : {}), ...(time(raw.answeredAt) ? { answeredAt: raw.answeredAt } : {}),
+    ...(time(raw.laterAt) ? { laterAt: raw.laterAt } : {}) };
 }
 
 function write(dataDir: string, progress: SetupProgress): SetupProgress {
@@ -95,6 +98,10 @@ export function noteAsked(dataDir: string, now = new Date()): void {
 export function noteAnswered(dataDir: string, now = new Date()): void {
   const p = readSetupProgress(dataDir);
   if (p && !p.answeredAt) { const { answers: _answers, ...rest } = p; void _answers; write(dataDir, { ...rest, answeredAt: now.toISOString() }); }
+}
+export function noteLater(dataDir: string, now = new Date()): void {
+  const p = readSetupProgress(dataDir);
+  if (p && !p.answeredAt && !p.laterAt) write(dataDir, { ...p, laterAt: now.toISOString() });
 }
 /** A setup was begun here and no agent has answered yet. */
 export const setupUnfinished = (p: SetupProgress | null): p is SetupProgress => !!p && !p.answeredAt;

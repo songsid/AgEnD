@@ -6,7 +6,8 @@
  * Any answer an agent gave since the setup began is the proof, also one to the person's own first message: then nothing is
  * sent. The proof is a reply in the chat, through the agent's reply tool: the CLI is signed in, runs, and reaches AgEnD.
  */
-import { noteAnswered, noteAsked, readSetupProgress } from "./setup-progress.js";
+import { tForLocale, type Locale } from "./locale.js";
+import { noteAnswered, noteAsked, noteLater, readSetupProgress } from "./setup-progress.js";
 
 export const SETUP_READY_MS = 3 * 60_000;
 export const SETUP_ANSWER_MS = 3 * 60_000;
@@ -19,6 +20,18 @@ export type SetupCheckView =
   | { state: "none" }
   | { state: "open" | "waiting" | "asked" | "answered"; agent: string | null }
   | { state: "failed"; agent: string | null; reason: SetupCheckReason };
+
+/** What is missing, and the next step: the one wording for the command line and the dashboard. */
+export function setupReasonLine(locale: Locale, reason: SetupCheckReason, agent: string | null): string {
+  return tForLocale(locale, `setup.check.reason.${reason}`, agent ?? "", "agend logs");
+}
+/** The dashboard card's sentence for where the check is; the command line says the same ones. */
+export function setupLine(locale: Locale, view: SetupCheckView): string {
+  if (view.state === "none") return "";
+  if (view.state === "failed") return setupReasonLine(locale, view.reason, view.agent);
+  if (view.state === "answered") return `${view.agent ? tForLocale(locale, "setup.check.answered", view.agent) : tForLocale(locale, "setup.check.answered_before")} ${tForLocale(locale, "setup.check.complete")}`;
+  return tForLocale(locale, view.state === "open" ? (view.agent ? "setup.check.offer" : "setup.check.reason.no_agent") : view.state === "asked" ? "setup.check.asked" : "setup.check.waiting", view.agent ?? "");
+}
 
 export interface SetupCheckHost {
   dataDir: string;
@@ -80,6 +93,15 @@ export class SetupCheck {
     }).finally(() => { this.run = null; });
     return this.live;
   }
+
+  /** "Later" on the dashboard's card: put away for good on this computer. */
+  later(): void { noteLater(this.host.dataDir); }
+  /** What the dashboard's status frame says while setup is unfinished; nothing on every other fleet. */
+  frame(): { setup?: { agent: string | null; later: boolean } } {
+    const view = this.view();
+    return view.state === "none" || view.state === "answered" ? {} : { setup: { agent: view.agent, later: this.putAway } };
+  }
+  get putAway(): boolean { return !!readSetupProgress(this.host.dataDir)?.laterAt; }
 
   /** For the tests: the check under way has ended. */
   async settled(): Promise<void> { await this.run; }
