@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { lstatSync, readdirSync, unlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { AgentSecretStore } from "./agent-secret-store.js";
+import { beforeSecretStore } from "./older-version-secrets.js";
 import { AgentSecretError, SECRETS_DIR, validSecretName, validSecretValue } from "./agent-secrets.js";
 import { checkedSecretPath, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
 import { localSecretWorkspaces, type AgentSecretEntries } from "./agent-secret-target.js";
@@ -46,18 +47,46 @@ function originals(receipt: string, legacy: string, recipients: string) {
   return files;
 }
 
+/**
+ * One plaintext file into every agent's store, then removed: read twice around the copies, and only while it is the file
+ * that was listed. False: it is already gone (every copy was verified before it was removed).
+ */
+function moveFile(legacy: string, name: string, expected: string, take: (value: string) => void): boolean {
+  const path = join(legacy, name), current = identity(path);
+  if (current === null) return false;
+  if (current !== expected) throw new AgentSecretError("folder");
+  const st = checkedSecretPath(path, "file");
+  const data = readSecretBytes(path, 16 * 1024);
+  if (!st || !data) throw new AgentSecretError("folder");
+  try {
+    const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+    if (identity(path) !== expected || !validSecretValue(value)) throw new AgentSecretError("invalid_value");
+    take(value);
+    const same = readSecretBytes(path, 16 * 1024);
+    try {
+      const live = checkedSecretPath(path, "file");
+      if (!same?.equals(data) || live?.ino !== st.ino || live.dev !== st.dev) throw new AgentSecretError("folder");
+      unlinkSync(path);
+      syncSecretDirectory(legacy);
+    } finally { same?.fill(0); }
+    return true;
+  } finally { data.fill(0); }
+}
+
+function workspaceGroups(instances: AgentSecretEntries): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const [agent, root] of localSecretWorkspaces(instances)) groups.set(root, [...(groups.get(root) ?? []), agent]);
+  return groups;
+}
+const recipientsOf = (agents: readonly string[], instances: AgentSecretEntries): string => digest(JSON.stringify([...agents].sort().map(name => [name, instances[name]?.agent_nonce])));
+
 /** Copy to every agent sharing the workspace before removing the only plaintext copy. */
 export function migrateAgentSecrets(home: string, instances: AgentSecretEntries): {
   moved: Map<string, string[]>;
   retained: string[][];
   shared: string[][];
 } {
-  const roots = localSecretWorkspaces(instances), groups = new Map<string, string[]>();
-  for (const [agent, root] of roots) {
-    const group = groups.get(root) ?? [];
-    group.push(agent);
-    groups.set(root, group);
-  }
+  const groups = workspaceGroups(instances);
   const moved = new Map<string, string[]>(), retained: string[][] = [], shared: string[][] = [];
   for (const [root, agents] of groups) {
     const legacy = join(root, SECRETS_DIR);
@@ -66,36 +95,14 @@ export function migrateAgentSecrets(home: string, instances: AgentSecretEntries)
       const receipts = join(home, "secret-migrations");
       secretDirectory(receipts, true);
       const receipt = join(receipts, digest(root));
-      const recipients = digest(JSON.stringify([...agents].sort().map(name => [name, instances[name]?.agent_nonce])));
+      const recipients = recipientsOf(agents, instances);
       const entries = originals(receipt, legacy, recipients);
       if (!entries.length) continue;
       for (const { name, identity: expected } of entries) {
-        const path = join(legacy, name);
         try {
-          const current = identity(path);
-          if (current === null) continue; // Already unlinked after all copies were verified.
-          if (current !== expected) throw new AgentSecretError("folder");
-          const st = checkedSecretPath(path, "file");
-          const data = readSecretBytes(path, 16 * 1024);
-          if (!st || !data) throw new AgentSecretError("folder");
-          try {
-            const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
-            if (identity(path) !== expected || !validSecretValue(value)) throw new AgentSecretError("invalid_value");
-            for (const agent of agents) new AgentSecretStore(home, agent, [...groups.keys()]).migrate(name, value);
-            const same = readSecretBytes(path, 16 * 1024);
-            try {
-              const live = checkedSecretPath(path, "file");
-              if (!same?.equals(data) || live?.ino !== st.ino || live.dev !== st.dev) throw new AgentSecretError("folder");
-              unlinkSync(path);
-              syncSecretDirectory(legacy);
-            } finally { same?.fill(0); }
-            for (const agent of agents) {
-              const names = moved.get(agent) ?? [];
-              names.push(name);
-              moved.set(agent, names);
-            }
-            migrated = true;
-          } finally { data.fill(0); }
+          if (!moveFile(legacy, name, expected, value => { for (const agent of agents) new AgentSecretStore(home, agent, [...groups.keys()]).migrate(name, value); })) continue;
+          for (const agent of agents) moved.set(agent, [...(moved.get(agent) ?? []), name]);
+          migrated = true;
         } catch { failed = true; }
       }
       if (!failed) {
@@ -107,4 +114,91 @@ export function migrateAgentSecrets(home: string, instances: AgentSecretEntries)
     if (migrated && agents.length > 1) shared.push(agents);
   }
   return { moved, retained, shared };
+}
+
+// ── M-5524: back on an older version for a while, and then here again ──
+// The one-time move above stays one-time (M-4462): a file that turns up in a working folder later is never imported. Only a
+// trip `agend rollback` itself recorded opens that door again, once per folder, and only for files changed since.
+
+const TRIP_FILE_LIMIT = 4096;
+const tripFile = z.strictObject({ from: z.string(), to: z.string(), closedAt: z.string() });
+const tripState = z.strictObject({ v: z.literal(1), trip: z.number().int(), done: z.boolean(), recipients: z.string(), files: pending.shape.files });
+
+/**
+ * When this computer went from 2.5 or later back to a version before it, as `agend rollback` wrote it down (tmux-rollback.ts,
+ * in AGEND_HOME, beside the store's own key). Null: no such trip, or a record that isn't exactly that.
+ */
+export function tripBefore25(home: string, now = Date.now()): number | null {
+  try {
+    const path = join(home, "rollback.json"), st = lstatSync(path);
+    if (!st.isFile() || st.size > TRIP_FILE_LIMIT || (process.getuid && st.uid !== process.getuid())) return null;
+    const { from, to, closedAt } = tripFile.parse(JSON.parse(readFileSync(path, "utf8")));
+    const at = Date.parse(closedAt);
+    if (!/^v?\d+\.\d+\.\d/.test(from) || beforeSecretStore(from) || !beforeSecretStore(to)) return null;
+    return Number.isFinite(at) && new Date(at).toISOString() === closedAt && at <= now ? at : null;
+  } catch { return null; }
+}
+
+/** The files with a secret's name still lying in a working folder, whatever they are. */
+function leftFiles(legacy: string): { name: string; identity: string }[] {
+  if (!secretDirectory(legacy, false)) return [];
+  return readdirSync(legacy).filter(validSecretName).sort().flatMap(name => { const stamp = identity(join(legacy, name)); return stamp ? [{ name, identity: stamp }] : []; });
+}
+
+export interface SecretTripResult {
+  /** Per agent, what came in from the older version: names only. */
+  taken: Map<string, { added: string[]; replaced: string[] }>;
+  retained: string[][];
+  /** Folders with secret files AgEnD doesn't use, each set of files told once. */
+  unread: { agents: string[]; folder: string; count: number }[];
+}
+
+/** After `migrateAgentSecrets`, on every Fleet start. `trip`: tripBefore25(home). */
+export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries, trip: number | null): SecretTripResult {
+  const groups = workspaceGroups(instances), receipts = join(home, "secret-migrations");
+  const result: SecretTripResult = { taken: new Map(), retained: [], unread: [] };
+  for (const [root, agents] of groups) {
+    const legacy = join(root, SECRETS_DIR), receipt = join(receipts, digest(root)), statePath = `${receipt}.trip`, toldPath = `${receipt}.unread`;
+    try {
+      // The first move comes first: while its own list is unfinished, nothing else is taken from this folder.
+      if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
+      const recipients = recipientsOf(agents, instances);
+      const save = (state: z.infer<typeof tripState>) => { const bytes = Buffer.from(JSON.stringify(state)); if (bytes.length > RECEIPT_LIMIT) throw new AgentSecretError("folder"); writeSecretBytes(statePath, bytes, true); };
+      // An interrupted list is finished before another trip's is made. Each trip opens each folder once.
+      for (;;) {
+        const saved = readSecretBytes(statePath, RECEIPT_LIMIT);
+        let state = saved ? tripState.parse(JSON.parse(saved.toString("utf8"))) : null;
+        if (!state || state.done) {
+          if (trip === null || (state && state.trip >= trip)) break;
+          const since = BigInt(trip) * 1_000_000n;
+          const files = leftFiles(legacy).filter(f => { const st = lstatSync(join(legacy, f.name), { bigint: true, throwIfNoEntry: false }); return !!st && st.isFile() && st.ctimeNs > since; });
+          save(state = { v: 1, trip, done: false, recipients, files });
+        }
+        if (state.recipients !== recipients) throw new AgentSecretError("folder");
+        let failed = false;
+        for (const { name, identity: expected } of state.files) {
+          const outcome = new Map<string, "added" | "replaced" | "same">();
+          try { moveFile(legacy, name, expected, value => { for (const agent of agents) outcome.set(agent, new AgentSecretStore(home, agent, [...groups.keys()]).adopt(name, value)); }); }
+          catch { failed = true; }
+          for (const [agent, how] of outcome) {
+            if (how === "same") continue;
+            const taken = result.taken.get(agent) ?? { added: [], replaced: [] };
+            taken[how].push(name); result.taken.set(agent, taken);
+          }
+        }
+        if (failed) throw new AgentSecretError("folder");
+        save({ ...state, done: true, files: [] });
+      }
+    } catch { result.retained.push(agents); }
+    // Whatever is left is not used by AgEnD, with or without a trip: said once for this set of files.
+    try {
+      if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
+      const left = leftFiles(legacy), told = readSecretBytes(toldPath, 128)?.toString("utf8") ?? "";
+      const now = left.length ? digest(JSON.stringify(left)) : "";
+      if (now === told) continue;
+      writeSecretBytes(toldPath, Buffer.from(now), true);
+      if (left.length) result.unread.push({ agents, folder: legacy, count: left.length });
+    } catch { /* a folder that isn't AgEnD's own any more: nothing is read there, so nothing is said of it */ }
+  }
+  return result;
 }
