@@ -3,7 +3,7 @@
 // in its middle: through every state in turn, no message, no quick reply and not the box may move (0 px), and the end stays the end. On a desk with and
 // without quick replies, with a full context (its Compact row), in half a split view, and on a phone. The subagents' list opens over the messages, and
 // moves nothing either. The state, its timer, Stop and the subagents' chip are whole, not cut. Run it on the base too: it must fail there.
-//   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [PW_SCROLLBARS=1: scrollbars that take room, as on Windows] [ONLY=replies-split] npx tsx scripts/manual/smoke/smoke-m5473-stable-dock.mts
+//   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [PW_SCROLLBARS=1: scrollbars that take room, as on Windows] [ONLY=replies-split] [PALETTE=meadow] npx tsx scripts/manual/smoke/smoke-m5473-stable-dock.mts
 import { bootFixture, matrix, caseName, seedChat, shotPath } from "../smoke-fixture/index.mts";
 import { publicRoster } from "../smoke-fixture/public-roster.mts";
 const SMOKE = "smoke-m5473-stable-dock", roster = publicRoster(4), me = roster[1]!.name, bad: string[] = [], fx = await bootFixture({ port: 0, roster, instances: 4, classic: false }); let ctxPct = 40, execNow = "idle", checks = 0;
@@ -20,7 +20,7 @@ const LONG = ["Go on", "Please summarize", "Run the tests and tell me what fails
 const CASES: Array<[string, { qr?: boolean; full?: boolean; split?: boolean; fit?: boolean }]> = [["replies", { qr: true }], ["replies-fit", { qr: true, fit: true }], ["no-replies", {}], ["replies-full", { qr: true, full: true }], ["replies-split", { qr: true, split: true }]];
 for (const c of matrix("desk-dark-zh-TW,desk-light-en,phone-dark-zh-TW")) for (const [what, o] of CASES) {
   if ((o.split && c.device === "phone") || (process.env.ONLY && process.env.ONLY !== what)) continue; ctxPct = o.full ? 82 : 40; const key = `${caseName(c)}-${what}`, errors: string[] = []; let subs = 0;
-  const { ctx, page, csp } = await fx.page(c, {}); page.setDefaultTimeout(8000);
+  const { ctx, page, csp } = await fx.page(c, process.env.PALETTE ? { storage: { agend_palette: process.env.PALETTE } } : {}); page.setDefaultTimeout(8000);
   for (const a of roster.slice(1, 3)) fx.fm.webPrefs.updateReplies(`agent:${a.name}`, o.qr ? (o.fit ? FIT : LONG) : []);   // after fx.page, which resets every preference
   page.on("pageerror", (e: Error) => errors.push(e.message)); await ctx.addInitScript(() => { const later = window.setTimeout; (window as any).setTimeout = (f: any, ms: any, ...a: any[]) => later(f, ms === 6000 ? 250 : ms, ...a);   /* the subagents' poll, so a state doesn't take 6 s */ document.addEventListener("readystatechange", () => { if (document.body) document.body.dataset.subagents = "1"; }); });
   await page.route("**/ui/subagents*", (r: any) => r.fulfill({ json: { subagents: 1, status: "ok", owner: "o", runs: Array.from({ length: subs }, (_, i) => run(i ? "completed" : "running", i + 1)) } }));
