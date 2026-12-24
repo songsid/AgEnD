@@ -21,10 +21,10 @@ import { AgentTag, claimedSince, liveGroupOf } from "./fleet-task-run.js";
 import * as taskCommon from "./fleet-task-common.js";
 import * as taskFiles from "./fleet-task-files.js";
 import * as taskRun from "./fleet-task-run.js";
-const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+const CmdStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
-const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+const CmdPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.validId(f) : !!f && typeof f.id === "string" && /^[0-9a-f]{32}$/.test(f.id));
 const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
@@ -32,9 +32,9 @@ import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
 
 register("taskcmd", {
   en: {
-    askTitle: "Needs your reply & decision",
-    askHint: "Only questions for you and work awaiting your confirmation — internal Agent discussion stays quiet below.",
-    askEmpty: "Nothing waiting for your reply or confirmation — Agents are moving forward on their own.",
+    askTitle: "Needs your reply or decision",
+    askHint: "Only questions for you and work waiting for your confirmation. Discussion between agents stays below.",
+    askEmpty: "Nothing is waiting for your reply or confirmation. The agents are carrying on by themselves.",
     badgeQuestion: "Question for you",
     badgeConfirm: "Ready to confirm",
     fromWho: "from {0}",
@@ -43,11 +43,11 @@ register("taskcmd", {
     noSummary: "Ready for your confirmation.",
     replyPlaceholder: "Type your decision and resume…",
     replyLabel: "Reply to {0}",
-    replySend: "Reply & resume",
+    replySend: "Reply and resume",
     confirmDone: "Confirm done",
     sendBack: "Send back",
-    lanesTitle: "Agent live activity",
-    lanesHint: "Click any card to inspect live steps and Agent discussion, or steer and stop in place.",
+    lanesTitle: "Live agent activity",
+    lanesHint: "Click any card to inspect live steps and agent discussion, or steer and stop in place.",
     scopeLabel: "Swimlane scope",
     scopeProject: "This project",
     scopeAll: "All projects",
@@ -74,7 +74,7 @@ register("taskcmd", {
     peekLiveTitle: "{0} live steps",
     peekNotRunning: "Idle right now",
     peekThreadTitle: "Discussion (watch mode)",
-    peekThreadNote: "Agent-to-Agent discussion stays here without interrupting you. Watch anytime, steer directly, or leave a card comment below.",
+    peekThreadNote: "Agent-to-agent discussion stays here without interrupting you. Watch anytime, steer directly, or leave a card comment below.",
     peekThreadEmpty: "No comments yet.",
     peekLogTag: "Progress",
     peekInputPlaceholder: "Steer {0} or leave a card comment…",
@@ -93,8 +93,8 @@ register("taskcmd", {
     waitShowLess: "Show less",
   },
   "zh-TW": {
-    askTitle: "需要你回應和拍板",
-    askHint: "只顯示問你的問題和等你確認的交件；Agent 內部溝通不打擾這裡",
+    askTitle: "需要你回應和確認",
+    askHint: "只顯示問你的問題和等你確認的交件。Agent 之間的討論不會打擾這裡。",
     askEmpty: "目前沒有需要你回應的問題或待確認項目，Agent 們正自行推進中。",
     badgeQuestion: "詢問你的問題",
     badgeConfirm: "交件等你確認",
@@ -108,7 +108,7 @@ register("taskcmd", {
     confirmDone: "確認完成",
     sendBack: "退回修改",
     lanesTitle: "Agent 即時動態",
-    lanesHint: "隨時點卡片旁觀執行步驟和 Agent 之間的討論，也可直接「插話」或「立即終止」",
+    lanesHint: "隨時點卡片旁觀執行步驟和 Agent 之間的討論，也可直接「插話」或「中斷」",
     scopeLabel: "泳道顯示範圍",
     scopeProject: "本專案",
     scopeAll: "全部專案",
@@ -118,15 +118,15 @@ register("taskcmd", {
     activeCardsN: "{0} 張卡",
     waitingYourReply: "等待你處理 {0}",
     steer: "插話",
-    steerPlaceholder: "直接對 {0} 插話指示（不用跳去聊天室）…",
+    steerPlaceholder: "直接對 {0} 插話（不用切到聊天）…",
     steerLabel: "對 {0} 插話",
     steerSend: "送出插話",
     steerSent: "已送出插話給 {0}",
     steerFailed: "無法送出插話給 {0}：{1}",
-    stop: "立即終止",
-    stopping: "正在終止…",
-    stopSent: "{0}：已送出終止訊號",
-    stopFailed: "無法終止 {0}：{1}",
+    stop: "中斷",
+    stopping: "正在中斷…",
+    stopSent: "{0}：已送出中斷",
+    stopFailed: "無法中斷 {0}：{1}",
     shownAbove: "已顯示於上方待回應",
     internalWait: "內部相依或等待中（無需你介入）",
     internalChat1: "內部討論 1 則",
@@ -138,7 +138,7 @@ register("taskcmd", {
     peekThreadNote: "Agent 之間的討論預設留在這裡不打擾你；你隨時可以檢視，或在下方直接插話或留一則卡片留言。",
     peekThreadEmpty: "尚無留言紀錄。",
     peekLogTag: "進度",
-    peekInputPlaceholder: "對 {0} 插話指示，或留一則卡片留言…",
+    peekInputPlaceholder: "對 {0} 插話，或留一則卡片留言…",
     peekCommentPlaceholder: "留一則卡片留言…",
     peekInputLabel: "對 {0} 插話或留言",
     peekCommentBtn: "留言",
@@ -147,7 +147,7 @@ register("taskcmd", {
     workFailed: "目前無法更新 Fleet 工作清單。",
     askFilesLabel: "卡片附件",
     askMoreImages: "還有 {0} 張圖片",
-    askOpenFiles: "在快速預覽檢視附件",
+    askOpenFiles: "在快速旁觀中檢視附件",
     quickPeek: "旁觀",
     quickPeekTip: "開啟快速旁觀抽屜",
     waitShowMore: "顯示其餘 {0} 張",
@@ -371,7 +371,7 @@ function AskFiles({ cardId, files, onPeek }) {
         const url = fileUrl(f);
         const label = `${t("taskfiles.openImage")}: ${f.name}`;
         return html`<a key=${f.id} class="cmd-ask-thumb" href=${url} target="_blank" rel="noopener noreferrer" title=${label} aria-label=${label}>
-          <img src=${url} alt=${f.name} loading="lazy" />
+          <img src=${url} alt=${f.name} loading="lazy" decoding="async" />
         </a>`;
       })}
       ${extra > 0 ? html`<button type="button" class="cmd-ask-thumb-more" title=${t("taskcmd.askMoreImages", extra)} aria-label=${t("taskcmd.askMoreImages", extra)} onClick=${() => onPeek(cardId)}>${`+${extra}`}</button>` : null}
@@ -402,7 +402,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, wri
   return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}`} data-ask-card=${card.id} data-wait=${waitAttr ? card.id : undefined}>
     <div class="cmd-ask-top">
       <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
-      <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+      <${CmdPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-code">${card.id}</span>
       ${projectName ? html`<span class="cmd-ask-project" title=${projectName}>${projectName}</span>` : null}
       ${card.assignee ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>` : null}
@@ -527,10 +527,10 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
         const running = c.status === "claimed" && lane.state === "working";
         return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
           <div class="cmd-tcard-top">
-            <${StatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
+            <${CmdStatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
             <span class="tb-code">${c.id}</span>
             <span class="cmd-tcard-st">${t(`tasks.${c.status}`)}</span>
-            <${PriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
+            <${CmdPriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
             ${isAskCard(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
           </div>
           <button type="button" class="cmd-tcard-title" onClick=${(e) => { e.stopPropagation(); onPeek(c.id); }}>${c.title}</button>
@@ -691,7 +691,7 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable,
         <h3 class="cmd-peek-title">${card.title}</h3>
         <div class="cmd-peek-meta">
           <${StatusPill} status=${card.status} card=${card} />
-          <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+          <${CmdPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
           ${assignee ? html`<${Who} name=${assignee} presence />` : html`<span class="muted">${t("tasks.nobody")}</span>`}
         </div>
         ${card.status === "blocked" && card.blockedReason ? html`<p class="cmd-peek-callout is-q">${card.blockedReason}</p>` : null}
@@ -928,7 +928,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
         <span class="cmd-sec-hint">${t("taskcmd.askHint")}</span>
       </div>
       ${asks.length === 0
-        ? html`<div class="cmd-ask-empty"><${StatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
+        ? html`<div class="cmd-ask-empty"><${CmdStatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
         : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])} writable=${writable} busy=${busyCards.has(c.id)}
             onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} />`)}</div>`}
     </section>

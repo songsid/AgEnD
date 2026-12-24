@@ -1,9 +1,9 @@
 /**
  * Fleet › Tasks Command view:
  *  1. View switch ("Board" | "List" | "Command") persists on device and returns to Command from CardPage.
- *  2. Zone 1 ("Needs your reply & decision") surfaces only waitsForPerson cards (inline reply for blocked,
- *     Confirm / Send back for review) with 409 version-conflict recovery; internal Agent-to-Agent waits stay quiet in Zone 2.
- *  3. Zone 2 ("Agent live activity") combines /ui/tasks/work + /ui/tasks/board with project/all scope switching,
+ *  2. Zone 1 ("Needs your reply or decision") surfaces only waitsForPerson cards (inline reply for blocked,
+ *     Confirm / Send back for review) with 409 version-conflict recovery; internal agent-to-agent waits stay quiet in Zone 2.
+ *  3. Zone 2 ("Live agent activity") combines /ui/tasks/work + /ui/tasks/board with project/all scope switching,
  *     inline Steer (POST /ui/send), and immediate Stop (chatOwner.cancelReply or POST /ui/cancel/:name).
  *  4. Zone 3 (Quick Peek drawer) shows live Agent steps, internal discussion with safe @mention/#M-n rendering,
  *     inline Steer/Comment/Stop, and jump to the full CardPage.
@@ -344,14 +344,13 @@ describe("Fleet › Tasks Command view", () => {
         return () => { if (ev === "tasks") streamTasks = null; };
       },
     });
-    let resolveM1Comment: ((v: any) => void) | null = null;
-    let resolveM1Refresh: ((v: any) => void) | null = null;
+    const pendingM1: { comment?: (v: any) => void; refresh?: (v: any) => void } = {};
     let m1DetailCalls = 0;
     const baseHandler = handler;
     handler = (path, method, body) => {
       if (method === "GET" && path === "/ui/tasks/cards/M-1") {
         m1DetailCalls++;
-        if (m1DetailCalls === 2) return new Promise((r) => { resolveM1Refresh = r; });
+        if (m1DetailCalls === 2) return new Promise((r) => { pendingM1.refresh = r; });
         return baseHandler(path, method, body);
       }
       if (method === "GET" && path === "/ui/tasks/cards/M-3") {
@@ -362,7 +361,7 @@ describe("Fleet › Tasks Command view", () => {
         };
       }
       if (method === "POST" && path === "/ui/tasks/cards/M-1") {
-        return new Promise((r) => { resolveM1Comment = r; });
+        return new Promise((r) => { pendingM1.comment = r; });
       }
       return baseHandler(path, method, body);
     };
@@ -398,8 +397,8 @@ describe("Fleet › Tasks Command view", () => {
     await settle(2);
 
     // Now resolve the stale M-1 refresh and M-1 comment write -> must NOT overwrite M-3's detail or draft!
-    resolveM1Refresh?.({ card: M1, parent: null, children: [], comments: [{ id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "Stale M-1", at: ago(1) }], logs: [], history: [] });
-    resolveM1Comment?.({ card: M1, notes: [] });
+    pendingM1.refresh?.({ card: M1, parent: null, children: [], comments: [{ id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "Stale M-1", at: ago(1) }], logs: [], history: [] });
+    pendingM1.comment?.({ card: M1, notes: [] });
     await settle(10);
     expect(text(q("dialog.cmd-peek-dlg .cmd-peek-title"))).toBe("Unify status icons");
     expect(text(q("dialog.cmd-peek-dlg .cmd-peek-list"))).toContain("M-3 ready");
@@ -570,13 +569,13 @@ describe("Fleet › Tasks Command view", () => {
     const m3NoFiles = { ...M3, attachmentCount: 0 };
     let boardRev = 1;
     let m4Calls = 0;
-    let resolveTickFetch: ((v: any) => void) | null = null;
+    const pendingTick: { resolve?: (v: any) => void } = {};
     const baseHandler = handler;
     handler = (path, method, body) => {
       if (path.startsWith("/ui/tasks/board")) return { rev: boardRev, projects: [PROJECT], cards: [M1, S1, m3NoFiles, currentM4, UNASSIGNED], boardOff: [] };
       if (method === "GET" && path === "/ui/tasks/cards/M-4") {
         m4Calls++;
-        if (m4Calls === 2) return new Promise((r) => { resolveTickFetch = r; });
+        if (m4Calls === 2) return new Promise((r) => { pendingTick.resolve = r; });
         return { card: currentM4, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files };
       }
       return baseHandler(path, method, body);
@@ -596,6 +595,11 @@ describe("Fleet › Tasks Command view", () => {
     expect(thumbs[0].getAttribute("rel")).toContain("noopener");
     expect(thumbs[0].querySelector("img").getAttribute("src")).toBe(`/ui/tasks/files/${ID.p1}`);
     expect(thumbs[0].querySelector("img").getAttribute("alt")).toBe("shot-1.png");
+    for (const thumb of thumbs) {
+      const img = thumb.querySelector("img");
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("decoding")).toBe("async");
+    }
     const moreBtn = q('[data-ask-card="M-4"] .cmd-ask-thumb-more');
     expect(text(moreBtn)).toBe("+2");
     const otherBtn = q('[data-ask-card="M-4"] .cmd-ask-other');
@@ -626,7 +630,7 @@ describe("Fleet › Tasks Command view", () => {
     expect(m4Calls, "version bump on M-4 triggers on-demand refetch").toBe(2);
     expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
     expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
-    resolveTickFetch?.({ card: currentM4, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files });
+    pendingTick.resolve?.({ card: currentM4, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files });
     await settle(6);
     expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
     expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
@@ -770,6 +774,42 @@ describe("Fleet › Tasks Command view", () => {
       expect(guestDlg.querySelector(".tp-files")).toBeTruthy();
     } finally {
       delete (globalThis as any).AgendPreview;
+    }
+  });
+
+  it("waiting card thumbnails always set loading='lazy' and decoding='async' while keeping the 4-thumbnail cap", async () => {
+    const mkImg = (ch: string, idx: number) => ({
+      id: ch.repeat(32), cardId: "M-4", entryId: 1, name: `thumb-${idx}.png`,
+      mime: "image/png", kind: "photo", size: 512, author: "dev-b", authorKind: "instance", at: ago(1),
+    });
+    const four = [mkImg("a", 1), mkImg("b", 2), mkImg("c", 3), mkImg("d", 4)];
+    await p.mount(h(cmd.AskCard, {
+      card: M4, files: four, writable: true, busy: false,
+      onReply: async () => true, onConfirm: async () => true, onSendBack: async () => true, onPeek: () => {},
+    }));
+    await settle(4);
+    const imgs4 = qa('[data-ask-card="M-4"] .cmd-ask-thumb img');
+    expect(imgs4).toHaveLength(4);
+    expect(q('[data-ask-card="M-4"] .cmd-ask-thumb-more')).toBeNull();
+    for (const img of imgs4) {
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("decoding")).toBe("async");
+    }
+
+    // 5 images stay capped at 3 thumbnails + "+2" overflow chip, with lazy + async on every <img>.
+    const five = [...four, mkImg("e", 5)];
+    await p.unmount();
+    await p.mount(h(cmd.AskCard, {
+      card: M4, files: five, writable: true, busy: false,
+      onReply: async () => true, onConfirm: async () => true, onSendBack: async () => true, onPeek: () => {},
+    }));
+    await settle(4);
+    const imgs5 = qa('[data-ask-card="M-4"] .cmd-ask-thumb img');
+    expect(imgs5).toHaveLength(3);
+    expect(text(q('[data-ask-card="M-4"] .cmd-ask-thumb-more'))).toBe("+2");
+    for (const img of imgs5) {
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("decoding")).toBe("async");
     }
   });
 });
