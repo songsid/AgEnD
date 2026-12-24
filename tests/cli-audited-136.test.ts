@@ -105,34 +105,36 @@ describe("where an installed CLI stands", () => {
     expect(cliUpdateView("claude-code", "2.1.316 (Claude Code)", true)).toMatchObject({ state: "behind", audited: "2.1.358", button: true });
   });
   it("behind, but the CLI updates itself (no update in the registry): the versions only, no button", () => {
-    expect(cliUpdateView("muse", "1.4.12-R6909.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.12-R6909.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.4.12-R6909.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.12-R6909.1", button: false, latest: false });
     // M-3290: the release audited before (1.4.20, kept as its number) is behind the newest too
-    expect(cliUpdateView("muse", "1.4.20-R8619.1", false)).toMatchObject({ state: "behind", audited: "1.5.4-R11531.1", button: false });
+    expect(cliUpdateView("muse", "1.4.20-R8619.1", false)).toMatchObject({ state: "behind", audited: "1.5.5-R11585.1", button: false });
     // Muse: the same x.y.z but another build is not the audited release — and it says which, faithfully
-    expect(cliUpdateView("muse", "Muse Code 1.4.28-R10000.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.28-R10000.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "Muse Code 1.4.28-R10000.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.28-R10000.1", button: false, latest: false });
   });
   it("at the audited release: current, no button", () => {
     expect(cliUpdateView("codex", "codex-cli 0.180.0", true)).toEqual({ state: "current", audited: "0.180.0", installed: "0.180.0", button: false, latest: false });
-    expect(cliUpdateView("muse", "1.5.4-R11531.1", false)).toEqual({ state: "current", audited: "1.5.4-R11531.1", installed: "1.5.4-R11531.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.5.5-R11585.1", false)).toEqual({ state: "current", audited: "1.5.5-R11585.1", installed: "1.5.5-R11585.1", button: false, latest: false });
   });
   it("M-3396: the previous build stays audited and is now behind the new target", () => {
     expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.4.23-R8977.1", "1.4.24-R9131.1"]));
-    expect(cliUpdateView("muse", "1.4.23-R8977.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.23-R8977.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.4.23-R8977.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.23-R8977.1", button: false, latest: false });
     // M-3550: 1.4.24-R9131.1 stays audited and is now behind 1.4.25-R9361.1 in turn
     expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.4.24-R9131.1", "1.4.25-R9361.1"]));
-    expect(cliUpdateView("muse", "1.4.24-R9131.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.24-R9131.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.4.24-R9131.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.24-R9131.1", button: false, latest: false });
     // M-4287: 1.4.25-R9361.1 stays audited and is now behind 1.4.28-R10562.1
     expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.4.25-R9361.1", "1.4.28-R10562.1"]));
-    expect(cliUpdateView("muse", "1.4.25-R9361.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.25-R9361.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.4.25-R9361.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.25-R9361.1", button: false, latest: false });
     // M-4657: 1.4.28-R10562.1 stays audited and is now behind 1.5.0-R11039.1
     expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.4.28-R10562.1", "1.5.0-R11039.1"]));
-    expect(cliUpdateView("muse", "1.4.28-R10562.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.4.28-R10562.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.4.28-R10562.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.4.28-R10562.1", button: false, latest: false });
     // M-4822: 1.5.0-R11039.1 stays audited and is behind
     expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.5.0-R11039.1", "1.5.1-R11278.1"]));
-    expect(cliUpdateView("muse", "1.5.0-R11039.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.5.0-R11039.1", button: false, latest: false });
-    // M-5433: 1.5.1-R11278.1 stays audited and is now behind 1.5.4-R11531.1
-    expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.5.1-R11278.1", "1.5.4-R11531.1"]));
-    expect(cliUpdateView("muse", "1.5.1-R11278.1", false)).toEqual({ state: "behind", audited: "1.5.4-R11531.1", installed: "1.5.1-R11278.1", button: false, latest: false });
+    expect(cliUpdateView("muse", "1.5.0-R11039.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.5.0-R11039.1", button: false, latest: false });
+    // M-5521: 1.5.4-R11531.1 stays audited and is now behind 1.5.5-R11585.1
+    expect(cliUpdateView("muse", "1.5.4-R11531.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.5.4-R11531.1", button: false, latest: false });
+    // M-5433: 1.5.1-R11278.1 stays audited and is behind them
+    expect(AUDITED_CLI_VERSIONS.muse).toEqual(expect.arrayContaining(["1.5.1-R11278.1", "1.5.4-R11531.1", "1.5.5-R11585.1"]));
+    expect(cliUpdateView("muse", "1.5.1-R11278.1", false)).toEqual({ state: "behind", audited: "1.5.5-R11585.1", installed: "1.5.1-R11278.1", button: false, latest: false });
   });
   it("newer than anything audited (a host that updated itself ahead of the ledger): not verified, never a button", () => {
     expect(cliUpdateView("claude-code", "2.1.358 (Claude Code)", true)).toEqual({ state: "current", audited: "2.1.358", installed: "2.1.358", button: false, latest: false });
