@@ -43,6 +43,7 @@ import { timeText } from "/assets/clock-text.js";
 
 // Local registration also works when this lazy page is paired with retained string modules.
 register("agentNavigation", { en: { backToChat: "Back to chat" }, "zh-TW": { backToChat: "回到聊天" } });
+import { modeFieldLabel, modeText } from "./adapter-mode.js";
 register("agentPage", {
   en: { loadedTruncatesAgy: "Antigravity reads only the first {0} of each rules file; the rest is cut off. Shorten it, or move details into skills. " },
   "zh-TW": { loadedTruncatesAgy: "Antigravity 每個規則檔只讀前 {0}，後面的內容會被截掉。請縮短，或把細節移到 skill。" },
@@ -200,6 +201,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
         ${row(t("chat.dTags"), Array.isArray(d.tags) && d.tags.length ? html`<span class="d-tags">${d.tags.map((x) => html`<span key=${x} class="tag">${x}</span>`)}</span>` : "--")}</section>
       <section class="card"><h3>${t("chat.dRuntime")}</h3>
         ${row(t("chat.dBackend"), d.backend || "--")}
+        ${inst.cli_adapter === "acp" ? row(modeFieldLabel(), modeText(inst)) : null}
         ${row(observed ? observationLabel("selection") : t("chat.dModel"), observed ? modelName(observed.session) || observationLabel("unresolved") : `${(d.model && modelText(d)) || sl.model?.display_name || "--"}${d.model_source === "live" ? "" : src(d.model_source)}`)}
         ${observed ? html`${row(observationLabel("configured"), modelName(observed.configured) || observationLabel("unresolved"))}
           ${row(observationLabel("served"), modelName(observed.lastServed) || observationLabel("unresolved"))}

@@ -86,12 +86,14 @@ export function adapterAfterRuntimeChange<T extends { cli_adapter?: unknown; run
  * switch: a Windows agent with an adapter, an adapter its backend cannot run. A switch that gives one is
  * refused, so a `fleet.yaml` that would not load again is never written. Null: fine.
  */
-export function runtimeConfigProblem(config: { cli_adapter?: unknown; runtime?: unknown; backend?: unknown }, defaultBackend?: string): string | null {
+export function runtimeConfigProblem(config: { cli_adapter?: unknown; runtime?: unknown; backend?: unknown; backend_options?: unknown }, defaultBackend?: string): string | null {
   const backend = (typeof config.backend === "string" ? config.backend : undefined) ?? defaultBackend ?? "claude-code";
   if (config.runtime === "windows") {
     const windows = windowsAdapterProblem(config);
     if (windows) return `${windows.key} ${windows.message}`;
   }
   const adapter = cliAdapterProblem(config.cli_adapter, backend);
-  return adapter ? `cli_adapter ${adapter}` : null;
+  if (adapter) return `cli_adapter ${adapter}`;
+  const account = acpAccountProblem(config, backend);
+  return account ? `cli_adapter ${account}` : null;
 }

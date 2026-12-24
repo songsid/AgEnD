@@ -718,6 +718,8 @@ A row's **⋯** menu (**Open beside**, **Settings**) and the ★ favourite share
 agent's settings page, see Settings → Agents in `web-dashboard-settings`; it has **Back to chat** 「回到聊天」, and a pane header's ✕ only
 closes that pane).
 - **View** — the live terminal (read only), the identity card, and **Edit profile** (or **Sign in to edit** when signed out).
+  An ACP agent (`cli_adapter: acp`) has no terminal, so its View tab is disabled and visiting `/view/<name>` explains there is
+  no terminal and points to **Chat** and **Log**.
   Scrolling up (or **Earlier output**) shows what scrolled off: tmux's scrollback; for Claude Code, its earlier
   conversation from its transcript, drawn in Claude's own terminal style above the live screen under **History above**
   (long output folded, click to expand; older pages near the top; the latest ~1000 steps), tool results included.
@@ -814,6 +816,7 @@ so nothing to read). kiro shows fleet events only; other backends, or an agent w
 is no readable transcript. Secrets are masked.
 A dialog or prompt the agent stopped at is a row with its text folded: **Show what was on screen** / **Hide what was on
 screen** (「顯示當時的畫面」). Confirmed Claude account conversation copies are recorded here without posting a chat notice.
+An ACP agent streams its tool steps, waiting permission cards (local fleet admin only), and thinking (admin-only when `web.log_thinking` is on, in the chat activity block) live from ACP `session/update`, including sub-topic children in their own sub-chat. Context % reported over ACP appears in the sidebar, chat header and `/status`. An ACP agent running on an unverified CLI release shows an **ACP · unverified** badge on its card and sidebar row without entering **Needs you**.
 
 ## Settings
 

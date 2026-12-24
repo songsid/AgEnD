@@ -455,7 +455,7 @@ import { pairedLinux, type FleetLinuxChat } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_TOOL_SET_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
 import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./native-instance-api.js";
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
-import { LogService, thinkingOn, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
+import { LogService, thinkingOn, type LiveSteps, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
 import { viewHistory, type ViewHistoryAnswer, type ViewHistoryQuery } from "./view-history.js";
 import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebChatMessage } from "./web-chat-history.js";
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
@@ -581,6 +581,7 @@ import { idleGateTimeoutLog } from "./idle-gate-log.js";
 import { DEFAULT_STUCK_TIMEOUT_MS, INPUT_ROUTES, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
 import type { InstanceRunner } from "./adapters/types.js";
 import { adapterOf, cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner, requestContextTmuxRunnerOrSkip } from "./adapters/registry.js";
+import { adapterUiView } from "./adapters/ui-view.js";
 import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
 import type { AcpRunner } from "./adapters/acp/acp-runner.js";
 import { splitAcpModel } from "./adapters/acp/model-id.js";
@@ -11665,6 +11666,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.lastActivity.get(name) ?? 0;
   }
 
+  /** The context an ACP agent reports itself, for the places that otherwise read it off a screen (/ctx, /status, the dashboard). */
+  reportedContext(name: string): { context: number; tokenRatio: import("./context-percent.js").TokenContextRatio | null } | null {
+    const runner = this.daemons.get(name);
+    return runner && adapterOf(runner)?.id === "acp" ? (runner as unknown as { contextReport?(): { context: number; tokenRatio: import("./context-percent.js").TokenContextRatio | null } | null }).contextReport?.() ?? null : null;
+  }
+
   /** Capture the current daemon and delivery owner for a background context read. */
   getPaneContextSource(name: string): import("./pane-context-cache.js").PaneContextSource | null {
     const daemon = this.daemons.get(name);
@@ -12843,6 +12850,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** #1218: GET /ui/steps — an instance's steps, read on demand (null: no such instance). */
   logSteps(name: string, q: LogQuery): Promise<LogAnswer | null> { return this.log.steps(name, q); }
 
+  /** #3731: GET /ui/steps for a local fleet admin — includes ACP permission options (and thinking when web.log_thinking is on). */
+  logStepsAsAdmin(name: string, q: LogQuery): Promise<LogAnswer | null> { return this.log.steps(name, { ...q, admin: true }); }
+
   /**
    * #3731: POST /ui/permission — a fleet admin answers an ACP instance's waiting permission request, named by the step id AgEnD gave it
    * (never the agent's JSON-RPC id). Null: applied; else why it was not.
@@ -12866,7 +12876,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const instances = this.fleetConfig?.instances ?? {};
     const config = Object.prototype.hasOwnProperty.call(instances, name) ? instances[name] : undefined;
     const backend = this.pendingRuntimeIdentity(name)?.backend ?? config?.backend ?? (config ? null : this.classicRoomFor(name)?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-    const live = this.lifecycle.daemons.get(name)?.logTranscriptPath() ?? null;
+    const runner = this.lifecycle.daemons.get(name);
+    // An instance that runs over ACP has no transcript file: its steps are built live, from the agent's own updates.
+    const acpSteps = runner && adapterOf(runner)?.id === "acp" ? (runner as unknown as { liveSteps?: LiveSteps }).liveSteps : undefined;
+    if (acpSteps) return { backend, path: null, format: null, live: acpSteps };
+    // An `acp` instance that is not running (stopped, or its CLI is not signed in) has nothing to read: its steps exist only
+    // while it runs, and a transcript from an earlier terminal-mode run is not its conversation. Never "unsupported" (that text
+    // sends the reader to a View an acp instance does not have).
+    if (!runner && adapterUiView(undefined, config, this.fleetConfig?.defaults).cli_adapter === "acp") return { backend, path: null, format: null, reason: "not_running" };
+    const live = runner?.logTranscriptPath() ?? null;
     if (backend === "claude-code") {
       let path = live;
       if (!path) {
@@ -35010,6 +35028,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const backend = inst.backend ?? fleet?.defaults?.backend ?? "claude-code";
       return JSON.stringify({ backend, options: { ...fleet?.defaults?.backend_options?.[backend], ...inst.backend_options?.[backend] } });
     };
+    const modeOf = (fleet: FleetConfig | null, name: string) => fleet?.instances[name]?.cli_adapter ?? fleet?.defaults?.cli_adapter ?? "tmux";
     for (const name of Object.keys(this.fleetConfig?.instances ?? {})) {
       if (isWindowsInstance(this.fleetConfig?.instances[name])) continue;
       const backend = this.backendNameForInstance(name);
@@ -35019,7 +35038,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // though its account signature is unchanged. Keep the conservative fence and
       // re-arm the current binding, unless its answer or flight is already present.
       if (previous && signature(previous, name) === signature(this.fleetConfig, name)
-          && (!binding.scoped || this.webModelEnv(backend, name) || this.webModelRefreshes.has(binding.key))) continue;
+          && (!binding.scoped || this.webModelEnv(backend, name) || this.webModelRefreshes.has(binding.key))) {
+        // Switching how the same CLI runs (tmux ↔ ACP) keeps its account, so only refresh if the catalog is empty or stale.
+        if (modeOf(previous, name) !== modeOf(this.fleetConfig, name)) void this.ensureModelCatalog(backend, name);
+        continue;
+      }
       const work = this.discoverModels(backend, name, binding);
       void work?.catch(err => this.logger.debug({ backend, name, err }, "Background model discovery failed"));
     }
@@ -40537,7 +40560,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const backend = this.fleetConfig?.instances[name]?.backend
             ?? this.fleetConfig?.defaults?.backend
             ?? "claude-code";
-          const { context } = resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name) });
+          const { context } = resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), reported: this.reportedContext(name) });
           return {
             name,
             status: this.getInstanceStatus(name),
@@ -41103,7 +41126,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Align with /ctx: statusline for claude-code, pane scrape for kiro/grok/codex.
       const classic = classicOnly.includes(name);
       const backend = this.backendNameForInstance(name);
-      const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
+      const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline, reported: this.reportedContext(name) });
       // context_pct: null when unavailable, not 0
       const context_pct = context ?? null;
       // M-4428: the window, the tokens in use and Claude's last automatic compaction, where the CLI reports them.
@@ -41187,6 +41210,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         model_source,
         ...(backend === "claude-code" ? { model_observation: this.modelObservationForInstance(name) } : {}),
         backend,
+        // How it runs: the effective cli_adapter, whether it has a terminal pane, and (acp) the approve-all switch and version state.
+        ...adapterUiView(this.daemons.get(name), classic ? undefined : this.fleetConfig?.instances[name], this.fleetConfig?.defaults),
         // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
         // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
         // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.

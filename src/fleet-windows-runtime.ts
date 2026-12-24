@@ -222,7 +222,7 @@ export class FleetWindowsRuntime {
       if(target.credentialProfile)config.backend_options={[agent.cli]:{credential_profile:assertCredentialProfileName(target.credentialProfile)}};
       nativeCredentialProfile(config);
       if(before.backend!==target.backend)config.model_failover=[];
-      // A Windows Agent runs through its native_adapter and takes no cli_adapter; skipPermissions stays.
+      // A Windows Agent runs through its native_adapter and takes no cli_adapter (an ACP agent goes back to native execution); skipPermissions stays.
       adapterAfterRuntimeChange(config);
       return {config,discard,current:targetCurrent};}
     catch(error){discard();throw error;}

@@ -205,7 +205,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // M-3328: a module's later stylesheets and pictures under the page's version (static, no data).
     "asset-url.js",
     // #1408 step 2: View is public (an anonymous reader opens it under web.view_access: open), loaded on demand.
-    "panel-view.js", "view-strings.js",
+    "panel-view.js", "view-strings.js", "acp-mode-shared.js",
     // Claude history in the View: its renderer, loaded by View when a Claude agent's View is scrolled up (static code; the
     // history is read through the pane's own route and gate).
     "view-history.js",

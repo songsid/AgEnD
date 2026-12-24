@@ -15,6 +15,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { reportingTree } from "/assets/reporting-tree.js";
 import { backendLabel, modelText, namesOf } from "/assets/instance-nav.js";
+import { acpText } from "/assets/acp-mode-shared.js";
 
 register("org", {
   en: {
@@ -149,6 +150,7 @@ function Node({ n, sending, children = [] }) {
     ${n.manager ? html`<p class="muted org-manager">${to("reportsTo", namesOf(n.manager).primary)}</p>` : null}
     ${outgoing?.length ? html`<${Sending} list=${outgoing} />` : null}
     ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip">${Mark ? html`<${Mark} id=${n.i.backend} size=${14} />` : null}${backendLabel(n.i.backend)}</span>` : null}
+      ${n.i.cli_adapter === "acp" ? html`<span class="org-chip" title=${acpText("badgeTitle")}>${acpText("badge")}</span>` : null}
       ${model ? html`<span class="org-model mono" title=${model}>${model}</span>` : null}
       ${n.info.classic ? html`<span class="org-chip">${to("classic")}</span>` : null}</div>` : null}
     ${n.i?.model_observation?.active ? html`<p class="note model-switch" role="status">${modelSwitchText(n.i.model_observation.active)}</p>` : null}
