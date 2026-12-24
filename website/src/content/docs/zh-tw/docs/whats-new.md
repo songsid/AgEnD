@@ -21,7 +21,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 - **看得到每個 Agent 用的 CLI。** 側欄、聊天標題列和 Fleet 概覽都會顯示 Agent 用的 CLI，點聊天標題列上的 CLI 就能切換。
 - **更快的 Hub（實驗性）。** Hub 頁面開啟、重新載入和切換房間都快了很多，長聊天也很順。可以撤回問題、在一對一聊天釘選訊息，也能把兩個對話並排或在獨立視窗開啟。
 - **Hub 房間裡的外部 Agent。** Hub 管理員開啟這項功能後，Orca、herdr 等其他工具裡的 Agent，可以透過擁有者電腦上的 bridge 回答房間裡的 @ 提及。
-- **請被中斷的 Agent 接著做。** 更新或重啟後，AgEnD 確認可以安全接續時，會請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。
+- **會請被中斷的 Agent 接著做。** 更新或重啟後，AgEnD 確認可以安全接續時，會請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。
 - **給 Agent 的指示更精簡。** AgEnD 為 Claude Code 和 Antigravity Agent 加上的指示少了約三分之一，Codex 少得更多，安全和回覆規則不變。
 
 ## 升級前
@@ -115,7 +115,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 - **更新的 CLI 版本。** 「更新到…」會更新到 Claude Code 2.1.358、Codex 0.180.0、Kiro CLI 3.14.0、Grok 1.0.116 和 OpenCode 2.6.7，Antigravity 則會更新到它的最新版。在 Windows 電腦上，「安裝 CLI」會安裝 Claude Code 2.1.358、Codex 0.180.0 和 Antigravity 1.6.4。
 - **OpenCode 2** 會告訴 Agent 為什麼 AgEnD 拒絕了危險指令，「等你處理」會顯示「危險指令已暫停：請檢查」。
 - **Claude 的檔案權限詢問與超長危險指令。** 設成動作前先詢問的 Claude Agent 要讀寫資料夾以外的檔案時，詢問會出現在「等你處理」和 Agent 的聊天裡。Claude Code 卡片放不下的危險指令，現在會像其他危險指令一樣回答「No」，認不出卡片時則留給你決定。
-- **請被中斷的 Agent 接著做。** 更新或重啟約兩分鐘後，AgEnD 會請工作到一半被中斷的 Agent 先檢查哪些已經做完，再繼續工作。只有確定還在同一個對話裡的 Agent 才會收到。以 ACP 執行的 Agent 一律不會收到。當時在回答 Hub 提問、訪客或受限房間的 Agent，以及你自己停止的 Agent，也不會收到。重啟讓 Claude Code Agent 的背景工作結束時，AgEnD 也會告訴它。這項功能從升到 2.5 之後的第一次重啟開始生效。要關閉，請設定 `resume_interrupted_work: false`。
+- **會請被中斷的 Agent 接著做。** 更新或重啟約兩分鐘後，AgEnD 會請工作到一半被中斷的 Agent 先檢查哪些已經做完，再繼續工作。只有確定還在同一個對話裡的 Agent 才會收到。以 ACP 執行的 Agent 一律不會收到。當時在回答 Hub 提問、訪客或受限房間的 Agent，以及你自己停止的 Agent，也不會收到。重啟讓 Claude Code Agent 的背景工作結束時，AgEnD 也會告訴它。這項功能從升到 2.5 之後的第一次重啟開始生效。要關閉，請設定 `resume_interrupted_work: false`。
 - **Grok 和 Antigravity 可以不用終端機。** 把 Agent 的「執行模式」設為「ACP（沒有終端機）」，就會透過 CLI 的 Agent Client Protocol 執行。它沒有「檢視」分頁，也收不到 Hub 的提問。切換既有 Agent 會開始新對話。預設仍是終端機。
 - **電腦忙碌時仍能順暢回應。** 處理器全滿時，會優先執行 AgEnD，Agent 自己的工作會少分到一點處理器時間。要關閉，請在 fleet.yaml 設定 `cpu_priority: normal`。
 - **從 AI 工具匯入連接器更安全也更完整。** 網址裡重複出現的金鑰不會再以明文儲存，傳給 `mcp-remote` 的金鑰可以改存成 AgEnD 機密，重新匯入也能更新既有連接器並保留已選擇的 Agent。預覽會列出略過的設定，TLS 憑證檢查被關閉時也會提醒。匯入失敗會列出所有要修正的欄位，紀錄裡不保存任何金鑰或設定值。
