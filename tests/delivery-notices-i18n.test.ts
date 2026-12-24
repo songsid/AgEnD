@@ -213,9 +213,10 @@ describe.each<Locale>(["en", "zh-TW"])("delivery notices in %s", locale => {
     d.instanceState = "stuck";
     readable(d.notAcceptingReason(), locale);
     d.instanceState = "idle";
-    d.inputBlockedDialogKey = "confirm";
+    d.inputBlockedDialogKey = "^confirm\\?$/im";
     readable(d.notAcceptingReason(), locale);
-    expect(d.notAcceptingReason()).toContain("confirm");
+    expect(d.notAcceptingReason()).toContain(t("interactive.kind.dialog"));
+    expect(d.notAcceptingReason()).not.toContain("confirm");                        // #5906: never the pattern it is matched by
     d.inputBlockedDialogKey = null;
     d.pauseWakeState = "paused";
     readable(d.notAcceptingReason(), locale);

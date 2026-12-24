@@ -2319,7 +2319,7 @@ export function claudeDangerousCancelCard(pane: string): RemoteQuestionCard | nu
   }
   const text = paragraphs.join("\n");
   // A cut-off card shows the warning and the question only: the part of the command still in view reads as the whole one.
-  const box = body.findLastIndex(row => /^[ \t]*╌{10,}[ \t]*$/.test(row));
+  const box = body.map(row => /^[ \t]*╌{10,}[ \t]*$/.test(row)).lastIndexOf(true);
   const question_ = !clipped ? text : [body.slice(box + 1).filter(row => /^[ \t]*│/.test(row)).map(row => row.replace(/^[ \t]*│[ \t]?/, "").trim()).join(" "),
     body[body.length - 1]!.trim()].join("\n");
   return {
