@@ -46,18 +46,30 @@ daemon status port, path quoting, stale/current receipt and file tampering.
 Reversals removing the tool allowlist and current-launch checks each fail their
 semantic test, with exact source restoration afterward.
 
-Replay with retained real binaries, a fresh output directory and no account:
+## Later versions
 
-```sh
-CLAUDE_294=/path/to/claude-2.1.294 \
-CLAUDE_295=/path/to/claude-2.1.295 \
-CLAUDE_327=/path/to/claude-2.1.327 \
-GUARD_RIG_OUTPUT=/path/to/fresh-owned-directory \
-bash scripts/manual/classic-cli-guard/run.sh
-```
+**2.1.354 to 2.1.358** passed the same 20 cases each on 2026-12-24, with 2.1.327
+run beside them as the control. Exit code, guard state, calls and the tools
+offered to the model matched 2.1.327's in every case. Each version's results are
+in `tests/fixtures/classic-cli-guard-m3339/<version>.json`. 2.1.328 to 2.1.353
+were not run and are not covered. `manifest.json` describes the first evidence only.
+
+## Adding a version
+
+1. Add it to `CLASSIC_GUARD_CLAUDE_VERSIONS` (`src/classic-cli-guard.ts`), so that the rig can use the production launch.
+2. Run the rig with the real Linux x64 binary, named by its version in one folder. It needs no account and has no network; one version takes about 10 seconds.
+
+   ```sh
+   CLAUDE_BINARIES=/path/to/folder GUARD_RIG_VERSIONS=2.1.358 \
+   GUARD_RIG_OUTPUT=/path/to/fresh-owned-directory \
+   bash scripts/manual/classic-cli-guard/run.sh
+   ```
+
+3. If every case passes, store the results: `node scripts/manual/classic-cli-guard/to-observations.mjs <run label> <output folder>`.
+4. If a case fails, take the version out of the list again and fix that case first. Until then the page says "not covered" for it.
 
 Use `GUARD_RIG_CASE=missing-hook GUARD_RIG_VERSIONS=2.1.294` for the minimum
-version control. The regular invocation covers both supported versions.
+version control.
 Do not publish raw homes, certificates, private keys, downloaded binaries or
 unsanitized captures. The committed observations retain only synthetic tool
 results and generic rig paths.

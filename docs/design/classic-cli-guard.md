@@ -34,7 +34,9 @@ the Fleet lifecycle and daemon.
 
 Local Linux x64 Claude in MCP mode is the initial covered path. Versions are added
 only with real-binary isolated evidence. The documented failure-blocking minimum
-is 2.1.295; the preceding 2.1.294 is a negative control. Unknown versions, other
+is 2.1.295; the preceding 2.1.294 is a negative control. The covered versions are
+`CLASSIC_GUARD_CLAUDE_VERSIONS`, and a test holds each to its 20 recorded cases and
+requires every release audited from 2.1.354 on. Unknown versions, other
 backends, CLI mode and unproved operating systems report not-covered. Ordinary
 Fleet launches and legacy rooms keep their existing behavior.
 
