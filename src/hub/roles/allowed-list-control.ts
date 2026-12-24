@@ -66,7 +66,16 @@ export function createHubRoleAllowedListControl(options:{
    if(key.realm!==root.realm)throw new HubProtocolError("unavailable");return{ok:true,realm:key.realm,objectId:key.objectId,dn:validated(resolveRequest,{dn:found.group.dn}).dn};
   },
   async search(input,incoming){if(!roleMode())return legacy.search?legacy.search(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
-   try{const rows=await roleAdmin.search(c,{kind:"group",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,groups:rows.map(r=>({objectId:r.key.objectId,cn:r.name,dn:r.dn!})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
+   // M-5093: this route's own answers, as without roles. A directory with no group search is "unsupported", so the page offers
+   // the distinguished name instead. One that can't be read, or whose reply is refused, is "unknown", not a failed request.
+   if(!directory.searchPolicyGroups||directory.groupPolicy!=="ad-direct-guid")return{ok:false,reason:"unsupported"};
+   try{const rows=await roleAdmin.search(c,{kind:"group",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,groups:rows.map(r=>({objectId:r.key.objectId,cn:r.name,dn:r.dn!})),truncated:rows.length>=20};}
+   catch(error){
+    if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};
+    if(!(error instanceof HubProtocolError)||error.code!=="unavailable")throw error;
+    // The caller is proved again first: someone who is no longer an administrator is refused, never told "unknown".
+    const proof=await admin(c);proof.assertCurrent();return{ok:false,reason:"unknown"};
+   }
   },
   async resolvePeople(input,incoming){if(!roleMode())return legacy.resolvePeople?legacy.resolvePeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const out=await roleAdmin.resolve(c,{entries:input.entries});const proof=await admin(c);proof.assertCurrent();
