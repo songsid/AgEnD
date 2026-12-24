@@ -2492,7 +2492,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .s-inherited a { color: var(--accent); }
 /* M-5057: an agent's AgEnD connectors, laid out like its neighbours: the label, and below it the names with "Change" beside them. */
 .agent-connectors-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); }
-.agent-connectors-row > .label { flex: 0 0 100%; color: var(--text-2); font-weight: var(--fw-medium); }
+.agent-connectors-row > .label { flex: 0 0 100%; color: var(--text); font-weight: var(--fw-semibold); }   /* as .s-lab label */
 .agent-connectors-list { min-width: 0; overflow-wrap: anywhere; }
 .agent-connectors-row > .link-btn { color: var(--accent); white-space: nowrap; }
 @media (max-width: 899px), (pointer: coarse) { .agent-connectors-row > .link-btn { display: inline-flex; align-items: center; min-height: var(--tap); } }

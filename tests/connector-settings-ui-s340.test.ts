@@ -125,7 +125,9 @@ describe("the Tools & modes row", () => {
     expect(Array.from(line.children).map((c: any) => c.className)).toEqual(["label", "agent-connectors-list", "link-btn"]);
     const css = readFileSync("src/ui/shared/app.css", "utf8"), rule = (selector: string) => css.split("\n").find(l => l.startsWith(`${selector} {`)) ?? "";
     expect(rule(".agent-connectors-row")).toMatch(/display: flex; flex-wrap: wrap;.* gap: var\(--s-1\) var\(--s-3\)/);
-    expect(rule(".agent-connectors-row > .label")).toContain("flex: 0 0 100%");
+    const label = rule(".agent-connectors-row > .label"), neighbour = rule(".s-lab label, .s-lab .s-lab-text");
+    expect(label).toContain("flex: 0 0 100%");
+    for (const property of ["color", "font-weight"]) { const value = new RegExp(`[{;] ${property}: ([^;]+);`).exec(neighbour)?.[1]; expect(value).toBeTruthy(); expect(label).toContain(`${property}: ${value};`); }
     expect(rule(".agent-connectors-row > .link-btn")).toContain("color: var(--accent)");
   });
 });
