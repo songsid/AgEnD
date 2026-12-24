@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -9187,7 +9187,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       mode: room?.restrictedMode === true ? "restricted" : "legacy", approvers: service.approvers(name),
       eligibleApprovers: service.host.defaultApprovers(name),
       inheritedApprovers: policy.approvers === undefined,
-      nativeGuard,
+      nativeGuard, ...(room?.restrictedMode === true ? { subTopicsToRestart: this.subTopicsToRestart(name) } : {}),
       canManage, canSetMode, suggestRestricted: !!room && room.restrictedMode !== true && !store.suggestionDismissed(name),
       roomTools: { ...policy.roomTools, wouldDisable: [...new Set([...removedTools, ...(nativeGuard.wouldDisable ?? [])])] }, grants: policy.grants, history: store.histories(name, this.contactGeneration(name)),
       ...(service.needsApplication(name) ? { originRestriction: { active: true as const,
@@ -9888,6 +9888,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch { return userId; }
   }
 
+  /** The sub-topics that follow this room's mode (one whose room was replaced doesn't). */
+  private roomSubTopics(room: string): string[] {
+    return Object.entries(this.fleetConfig?.instances ?? {})
+      .filter(([child, cfg]) => cfg.parent === room && subTopicOf(cfg)?.room && !FleetManager.detachedRoomChild(this, child)).map(([child]) => child);
+  }
+
+  /** M-5516: the running agents only. One that is stopped is refused when it starts (`AcpRunner.setClassicRestriction`). */
+  private refuseRestrictedOverAcp(room: string): void {
+    if (this.acpRunnerOf(room)) throw new RestrictedOverAcpError(RESTRICTED_ACP_ROOM, room);
+    const child = this.roomSubTopics(room).find(name => this.acpRunnerOf(name));
+    if (child) throw new RestrictedOverAcpError(RESTRICTED_ACP_SUB_TOPIC, this.fleetConfig!.instances[child]!.display_name ?? child);
+  }
+
+  /** The room's running sub-topics whose CLI hasn't loaded its limits: started before the switch, or before a change to the room's tools. */
+  private subTopicsToRestart(room: string): string[] {
+    return this.roomSubTopics(room).filter(child => {
+      const runner = this.daemons.get(child) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
+      return runner?.getProcessStatus?.() === "running" && runner.classicNativeGuard?.().state === "restart-required";   // a paused one takes them when it wakes
+    }).map(child => this.fleetConfig!.instances[child]!.display_name ?? child);
+  }
+
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
     const parsed = ContactPermissionsSchema.safeParse(raw);
     if (!parsed.success) throw Error("invalid-request");
@@ -9912,12 +9933,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (input.revision !== before.revision) throw Error("conflict");
     // Mode persists in the existing Classic configuration; absent historical fields remain legacy.
     if (input.mode) {
+      if (input.mode === "restricted") this.refuseRestrictedOverAcp(name);   // before anything is saved: a half-applied switch is worse
       if (input.mode === "restricted" && before.mode !== "restricted") store.inheritOrigin(name, { kind: "unknown", people: [], receiptIds: [], chain: [name] });
       this.classicChannels!.setRestrictedMode(name, input.mode === "restricted");
     }
     const policy = store.writePolicy(name, input, actor, instance => this.contactGeneration(instance));
-    for (const [child, cfg] of Object.entries(this.fleetConfig?.instances ?? {})) {
-      if (cfg.parent !== name || !subTopicOf(cfg)?.room || FleetManager.detachedRoomChild(this, child)) continue;
+    for (const child of this.roomSubTopics(name)) {
       if (input.mode === "restricted" && before.mode !== "restricted") this.inheritContactOrigin(name, child);
       const running = this.daemons.get(child);
       if (running) this.configureClassicRestriction(child, running);
@@ -10244,7 +10265,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
       } catch (err) { const code = (err as Error)?.message;
-        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting" : "contactProposal.failed"); }
+        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting"
+          : code === RESTRICTED_ACP_ROOM ? "contactProposal.restrictedAcpRoom" : code === RESTRICTED_ACP_SUB_TOPIC ? "contactProposal.restrictedAcpSubTopic" : "contactProposal.failed",
+          err instanceof RestrictedOverAcpError ? err.agent : ""); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;

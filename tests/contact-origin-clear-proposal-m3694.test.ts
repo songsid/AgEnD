@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { FleetManager } from "../src/fleet-manager.js";
-import { ContactAuthStore, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING } from "../src/contact-auth-store.js";
+import { ContactAuthStore, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError } from "../src/contact-auth-store.js";
 import { ContactAuthService } from "../src/contact-auth-service.js";
 import { contactProposalRefusal, prepareContactChange, ProposeContactChangeArgs } from "../src/contact-change-proposals.js";
 import { contactStateView } from "../src/contact-state-view.js";
@@ -95,6 +95,16 @@ it.each([[ORIGIN_WAITING, "Not cleared: a message from someone who needs approva
   expect(JSON.stringify(r.fm.retireNonceButtons.mock.calls.map((c: unknown[]) => c[2])))
     .toContain(line);
   expect(r.store.origin("worker")?.kind).toBe("mixed");
+});
+
+it.each([[RESTRICTED_ACP_SUB_TOPIC, "Not switched: Release notes runs over ACP, which can't apply restricted mode yet."],
+  [RESTRICTED_ACP_ROOM, "Not switched: this room's agent runs over ACP, which can't apply restricted mode yet."]] as const)("M-5516: a mode change refused as %s says so on the card", async (code, line) => {
+  const r = rig();
+  r.held();
+  const e = await r.post();
+  e.contactChange.plan.apply = () => { throw new RestrictedOverAcpError(code, "Release notes"); };
+  await r.click(e);
+  expect(JSON.stringify(r.fm.retireNonceButtons.mock.calls.map((c: unknown[]) => c[2]))).toContain(line);
 });
 
 it("#4555 F1: one non-admin person's origin holds the agent too — listed and clearable, by the gate's own rule", async () => {
