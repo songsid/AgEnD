@@ -2,11 +2,12 @@
 // fixture (scratch home, loopback only, made-up agents), from 1024 to 1600 px and on a phone, zh-TW and English, for an agent with sub-topics (a short and
 // a long name), a sub-topic, and an agent on another computer. Idle, working, stuck and waiting: no state in the header, the row at the message box says it,
 // and nothing in the header moves. Queued, starting, paused, stopped and crashed: the header says so, whole and after the CLI, on a phone with the dot alone,
-// and to a screen reader with the word; the name and the sub-topics stay in place unless the name itself had to give room.
+// and to a screen reader with the word; the name and the sub-topics stay in place unless the name itself had to give room. Beside a computer's name at
+// 1024 px the dot alone is allowed; it is counted.
 //   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [KINDS=short,child] npx tsx scripts/manual/smoke/smoke-m5498-header-state.mts
 import { bootFixture, matrix, caseName, shotPath } from "../smoke-fixture/index.mts";
 import { publicRoster } from "../smoke-fixture/public-roster.mts";
-const SMOKE = "smoke-m5498-header-state", WIDTHS = [1600, 1440, 1366, 1200, 1024], roster = publicRoster(6), bad: string[] = [], me = roster[1]!.name; let looks = 0, moved = 0;
+const SMOKE = "smoke-m5498-header-state", WIDTHS = [1600, 1440, 1366, 1200, 1024], roster = publicRoster(6), bad: string[] = [], me = roster[1]!.name; let looks = 0, moved = 0; const dots: string[] = [];
 const fx = await bootFixture({ port: 0, roster, instances: 6, classic: false }), at = () => new Date().toISOString();
 const topic = (extra = {}) => ({ sub_topic: { title: "Check the release notes", state: "open", folder: "main", started_by: "you", started_at: at(), ...extra } });
 const kids = (all: any[]) => { for (const i of all.slice(2, 4)) Object.assign(i, { parent: me }, topic()); }, mine = (all: any[]) => all.find((i) => i.name === me);
@@ -24,7 +25,7 @@ fx.fm.getUiStatus = () => { const s = structuredClone(real()); Object.assign(s.i
 const LOOK = `(() => { const head = document.querySelector(".p-chat > .panel-head"), row = head.querySelector(".panel-sub"), h1 = head.querySelector("h1"), R = (e) => { const r = e?.getBoundingClientRect(); return r && r.width > 0.5 ? [r.left, r.right].map((x) => Math.round(x * 10) / 10) : null; };
   const status = head.querySelector(".status"), dot = status?.querySelector(".dot"), parts = [...row.children].filter((e) => R(e)).sort((a, b) => R(a)[0] - R(b)[0]), work = [...document.querySelectorAll(".work-bar:not(.idle), .chat-meta")].filter((e) => R(e)).map((e) => e.textContent.trim()).join(" ");
   const clip = [Math.max(row.getBoundingClientRect().left, 0), Math.min(row.getBoundingClientRect().right, (head.querySelector(".inst-switch, .panel-actions")?.getBoundingClientRect() || { left: innerWidth }).left || innerWidth)];
-  return { name: R(h1), whole: h1.scrollWidth <= h1.clientWidth, topic: R(row.querySelector(".sub-topic-of > a, .sub-topic-chip, .sub-topic-new")), first: parts[0]?.className ?? "", cli: R(row.querySelector(".chat-cli, .cli-badge")), status: R(status), word: status ? status.textContent.trim() : "", drawn: !!status && parseFloat(getComputedStyle(status).fontSize) > 4, dot: R(dot), inside: !status || (R(status)[0] >= clip[0] - 0.6 && R(status)[1] <= clip[1] + 0.6),
+  return { name: R(h1), whole: h1.scrollWidth <= h1.clientWidth, topic: R(row.querySelector(".sub-topic-of > a, .sub-topic-chip, .sub-topic-new")), first: parts[0]?.className ?? "", cli: R(row.querySelector(".chat-cli, .cli-badge")), status: R(status), word: status ? status.textContent.trim() : "", drawn: !!status && parseFloat(getComputedStyle(status).fontSize) > 4, dot: R(dot), state: row.dataset.state || "", inside: !status || (R(status)[0] >= clip[0] - 0.6 && R(status)[1] <= clip[1] + 0.6),
     over: parts.some((e, i) => i && R(e)[0] < R(parts[i - 1])[1] - 0.6), work }; })()`;
 for (const c of matrix("desk-light-zh-TW,desk-dark-en,phone-dark-zh-TW,phone-light-en")) for (const k of (process.env.KINDS ?? Object.keys(KINDS).join(",")).split(",")) {
   kind = k; state = {}; const phone = c.device === "phone", key = `${caseName(c)}-${k}`, wrong: string[] = [], { ctx, page, csp } = await fx.page(c, { path: `/ui/chat/${me}` }); page.on("pageerror", (e: Error) => wrong.push(e.message)); page.setDefaultTimeout(8000);
@@ -36,10 +37,10 @@ for (const c of matrix("desk-light-zh-TW,desk-dark-en,phone-dark-zh-TW,phone-lig
       const same = (m: any) => JSON.stringify([m.name, m.topic, m.cli]);
       for (const [name, s] of [...QUIET, ["idle again", {}] as [string, State]]) { await set(s); const m: any = await page.evaluate(LOOK); looks++; idle ??= m;
         if (m.status || m.dot) say(name, `the header still says "${m.word}"`); if (same(m) !== same(idle)) say(name, `moved ${same(idle)} → ${same(m)}`); if (m.over) say(name, "parts overlap");
-        if (!phone && (!m.topic || !/sub-topic/.test(m.first) || m.topic[0] - m.name[1] > 24 || m.topic[0] < m.name[1])) say(name, `the sub-topics aren't right after the name (${m.first}, ${JSON.stringify([m.name, m.topic])})`);
+        if (!phone && (!m.topic || !/sub-topic/.test(m.first) || m.topic[0] - m.name[1] > 20 || m.topic[0] < m.name[1])) say(name, `the sub-topics aren't right after the name (${m.first}, ${JSON.stringify([m.name, m.topic])})`);
         if (s.exec && !m.work) say(name, "the row at the message box says nothing"); if (name === "working" || name === "idle") await page.screenshot({ path: shotPath(SMOKE, c, `${k}-${w || "phone"}-${name}`), ...(phone ? {} : { clip: { x: 0, y: 0, width: w, height: 60 } }) }); }
       for (const [name, s, word] of LOUD) { await set(s); const m: any = await page.evaluate(LOOK); looks++; const heard = await page.locator(".p-chat > .panel-head .panel-sub").ariaSnapshot();
-        if (!m.status || !m.dot || !word.test(m.word)) { say(name, `no such state in the header ("${m.word}")`); continue; } if (!heard.includes(m.word)) say(name, "a screen reader doesn't get the word"); if (m.drawn === phone) say(name, phone ? "the word shows on a phone" : "the word isn't drawn");
+        if (!m.status || !m.dot || !word.test(m.word)) { say(name, `no such state in the header ("${m.word}")`); continue; } if (!heard.includes(m.word)) say(name, "a screen reader doesn't get the word"); if (!phone && !m.drawn && k === "computer" && w === 1024 && m.state === "dot") dots.push(`${key} ${name}`); else if (m.drawn === phone) say(name, phone ? "the word shows on a phone" : "the word isn't drawn");
         if (m.cli && m.status[0] < m.cli[1] - 0.6) say(name, "it stands before the CLI"); if (!m.inside) say(name, "cut or under the tabs"); if (m.over) say(name, "parts overlap"); if (m.name[0] !== idle.name[0]) say(name, "the name moved");
         const shift = Math.abs((m.topic?.[0] ?? 0) - (idle.topic?.[0] ?? 0)); if (shift && m.whole) say(name, `the sub-topics moved ${shift} px though the name is whole`); moved = Math.max(moved, shift);
         if (name === "crashed") await page.screenshot({ path: shotPath(SMOKE, c, `${k}-${w || "phone"}-${name}`), ...(phone ? {} : { clip: { x: 0, y: 0, width: w, height: 60 } }) }); }
@@ -48,4 +49,4 @@ for (const c of matrix("desk-light-zh-TW,desk-dark-en,phone-dark-zh-TW,phone-lig
   } catch (e) { wrong.push(`BROKE ${String(e).split("\n").slice(0, 2).join(" | ")}`); }
   console.log(wrong.length ? "FAIL" : "ok  ", key, wrong.length ? `${wrong.length}: ${wrong.slice(0, 4).join("; ").slice(0, 700)}` : ""); if (wrong.length) bad.push(key); await ctx.close();
 }
-console.log(bad.length ? `FAILED ${bad.length}` : `all ok, ${looks} looks; where a long name had to give room to an exception, the sub-topics moved at most ${Math.round(moved)} px`); await fx.close(); process.exit(bad.length ? 1 : 0);
+console.log(bad.length ? `FAILED ${bad.length}` : `all ok, ${looks} looks; where a long name had to give room to an exception, the sub-topics moved at most ${Math.round(moved)} px; the dot alone at 1024 px: ${dots.length ? dots.join(", ") : "nowhere"}`); await fx.close(); process.exit(bad.length ? 1 : 0);

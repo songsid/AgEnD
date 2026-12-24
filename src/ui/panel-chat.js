@@ -1034,7 +1034,8 @@ const MODEL_TAIL_MIN = 64;
  * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
  * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
  * computer end in "…"; "Archive sub-topic" and "Discord sync paused" are icons, and an offline computer's name is in its
- * tooltip; and last, so are the way to the parent and "Windows". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * tooltip; and last, so are the way to the parent and "Windows". If an exception (M-5498) still lacks room then, a long name gives
+ * it a little more, and only if that isn't enough is it its dot, as on a phone. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
  * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
 export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
@@ -1043,7 +1044,7 @@ export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const over = () => wider(row) || wider(strip) || wider(topic);
   const whole = () => !over() && !wider(model);
   const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
-  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [strip, "data-cli"]]) el.removeAttribute(name);
+  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [row, "data-state"], [strip, "data-cli"]]) el.removeAttribute(name);
   show("full");
   if (whole()) return "full";
   if (row.querySelector(".sub-topic-kept, .sub-topic-paused")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
@@ -1055,6 +1056,7 @@ export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const logo = !!strip.querySelector(".cli-product-mark");
   if (logo) strip.setAttribute("data-cli", "logo");
   for (const names of ["short", "off", "least"]) if (over()) row.setAttribute("data-names", names);
+  if (row.querySelector(".chat-exception")) for (const state of ["tight", "dot"]) if (over()) row.setAttribute("data-state", state);
   return logo ? "logo" : "none";
 }
 /**
@@ -1071,6 +1073,9 @@ function HeaderCli({ inst, guest, onPick }) {
   useLayoutEffect(() => {
     const el = strip.current, row = el?.closest?.(".panel-sub"), room = el?.closest?.(".panel-title");
     if (!el || !row || !room || typeof ResizeObserver !== "function") return undefined;
+    // M-5498: a short name keeps its own width free, not the least a long one needs, so what follows stands right after it.
+    const own = room.querySelector?.("h1")?.scrollWidth;
+    if (own > 0) room.style?.setProperty?.("--hd-name-own", `${own + 1}px`);
     const fit = () => setGone(["none", "logo"].includes(fitHeaderRow(row, el)));
     fit();
     const watch = new ResizeObserver(fit);                     // the room it has: the window, the sidebar, the tabs beside it
