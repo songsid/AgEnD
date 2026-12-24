@@ -17,12 +17,14 @@ import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { chatConnections } from "./web-only-fleet.js";
 import { BACKENDS, validateBotToken, verifyBotToken } from "./setup-wizard.js";
 import { ensureWorkspaceGit, getAgendHome } from "./paths.js";
-import { envLineKey } from "./env-file.js";
+import { envLineKey, parseEnvText } from "./env-file.js";
 import { setupGuideUrl } from "./setup-guide.js";
 import { canonicalCliEntry, delayedSelfCommand } from "./cli-entry.js";
 import { dashboardLines, dashboardPort, webOnlyConfigFile } from "./next-steps.js";
 import { platformGeneralPlan } from "./platform-general.js";
 import { quickstartReload } from "./fleet-pid-signal.js";
+import { beginSetup, dropAnswers, readSetupProgress, saveAnswers, savedPlatform, setupUnfinished, type SavedPlatform, type SetupAnswers } from "./setup-progress.js";
+import { finishSetup, yes } from "./setup-finish.js";
 
 /** `agend restart` in 2 s, on this Node and this CLI (C5: never `sh -c agend …` through PATH): the service-aware
  *  restart — systemd unit, launchd job or detached hand-off (#2356; never the in-process `fleet restart --reload`). */
@@ -268,8 +270,11 @@ interface PlatformResult {
   generalChannelId?: string;
 }
 
+/** M-5487: a token kept from a setup that was stopped (checked again before it is used), and where a checked one is kept. */
+interface TokenMemory { token?: string | null; keep?(tokenEnvName: string, token: string): void }
+
 /** `step`: "Step 3/4" when it is a step of the whole setup (#1519 P7); none when it adds a platform later. */
-async function runTelegramFlow(rl: import("node:readline/promises").Interface, step?: string): Promise<PlatformResult> {
+async function runTelegramFlow(rl: import("node:readline/promises").Interface, step?: string, memory: TokenMemory = {}): Promise<PlatformResult> {
   console.log(bold(step ? `${step}: Telegram Bot` : "Telegram Bot"));
   console.log(`  1. Open BotFather: ${dim("https://t.me/BotFather")}`);
   console.log(`  2. Send /newbot and pick a name`);
@@ -279,20 +284,26 @@ async function runTelegramFlow(rl: import("node:readline/promises").Interface, s
   let token = "";
   let botUsername = "";
   const tokenEnvName = "AGEND_BOT_TOKEN";
-  while (true) {
-    token = (await rl.question("  Paste token: ")).trim();
-    if (!validateBotToken(token)) {
+  const kept = memory.token && validateBotToken(memory.token) ? await verifyBotToken(memory.token) : null;
+  if (kept?.valid) {
+    token = memory.token!; botUsername = kept.username ?? "";
+    console.log(`  ${green("✓")} ${t("setup.resume.kept", "Bot", `@${botUsername}`)}\n`);
+  }
+  while (!token) {
+    const typed = (await rl.question("  Paste token: ")).trim();
+    if (!validateBotToken(typed)) {
       console.log(`  ${yellow("Invalid format.")} Should look like: 123456789:ABCdef...`);
       continue;
     }
-    const result = await verifyBotToken(token);
+    const result = await verifyBotToken(typed);
     if (!result.valid) {
       console.log(`  ${yellow("Token rejected by Telegram.")} Try again.`);
       continue;
     }
+    token = typed;
     botUsername = result.username ?? "";
+    memory.keep?.(tokenEnvName, token);
     console.log(`  ${green("✓")} Bot verified: @${botUsername}\n`);
-    break;
   }
 
   console.log(`  Add @${botUsername} to a Telegram group, then send /start in the group.\n`);
@@ -317,7 +328,7 @@ async function runTelegramFlow(rl: import("node:readline/promises").Interface, s
   return { type: "telegram", token, tokenEnvName, botUsername, groupId, userId };
 }
 
-export async function runDiscordFlow(rl: import("node:readline/promises").Interface, step?: string): Promise<PlatformResult> {
+export async function runDiscordFlow(rl: import("node:readline/promises").Interface, step?: string, memory: TokenMemory = {}): Promise<PlatformResult> {
   console.log(bold(step ? `${step}: Discord Bot` : "Discord Bot"));
   console.log(`  1. Go to Discord Developer Portal: ${dim("https://discord.com/developers/applications")}`);
   console.log(`  2. New Application → Bot → Reset Token → Copy`);
@@ -327,17 +338,23 @@ export async function runDiscordFlow(rl: import("node:readline/promises").Interf
   let token = "";
   let botUsername = "";
   const tokenEnvName = "AGEND_DISCORD_TOKEN";
-  while (true) {
-    token = (await rl.question("  Paste bot token: ")).trim();
-    if (!token) continue;
-    const result = await verifyDiscordToken(token);
+  const kept = memory.token ? await verifyDiscordToken(memory.token) : null;
+  if (kept?.valid) {
+    token = memory.token!; botUsername = kept.username ?? "";
+    console.log(`  ${green("✓")} ${t("setup.resume.kept", "Bot", botUsername)}\n`);
+  }
+  while (!token) {
+    const typed = (await rl.question("  Paste bot token: ")).trim();
+    if (!typed) continue;
+    const result = await verifyDiscordToken(typed);
     if (!result.valid) {
       console.log(`  ${yellow("Token rejected by Discord.")} Try again.`);
       continue;
     }
+    token = typed;
     botUsername = result.username ?? "";
+    memory.keep?.(tokenEnvName, token);
     console.log(`  ${green("✓")} Bot verified: ${botUsername}\n`);
-    break;
   }
 
   let groupId = "";
@@ -482,15 +499,20 @@ export function retireOldBotTokens(envPath: string, oldFleet: unknown, now = Dat
 }
 
 /** #2910: the web-only path's first agent — a name, and a folder (none typed: its own workspace under AGEND_HOME). */
-export async function askFirstAgent(rl: Pick<import("node:readline/promises").Interface, "question">, step: string): Promise<{ name: string; workingDirectory: string; ownWorkspace: boolean }> {
+export async function askFirstAgent(rl: Pick<import("node:readline/promises").Interface, "question">, step: string,
+  /** A name answered last time (it goes on at the folder), and where a name just answered is kept (M-5487). */
+  kept: { name?: string; keepName?(name: string): void } = {}): Promise<{ name: string; workingDirectory: string; ownWorkspace: boolean }> {
   const { defaultWorkingDirectory, instanceNameInvalid } = await import("./quickstart-api.js");
   console.log(`\n${bold(t("qs.agent_title", step))}`);
-  let name: string;
-  for (;;) {
+  let name = kept.name ?? "";
+  const known = !!name && !instanceNameInvalid(name);
+  if (known) keptLine("Agent", name);
+  while (!known) {
     name = (await rl.question(`  ${t("qs.agent_name", "agent-1")} `)).trim() || "agent-1";
     if (!instanceNameInvalid(name)) break;
     console.log(`  ${yellow(t("qs.agent_name_invalid"))}`);
   }
+  if (!known) kept.keepName?.(name);
   const own = defaultWorkingDirectory(name);
   for (;;) {
     const typed = (await rl.question(`  ${t("qs.agent_dir", own)} `)).trim();
@@ -710,6 +732,64 @@ async function addPersonaBot(rl: import("node:readline/promises").Interface): Pr
 
 // ── Main ─────────────────────────────────────────────────
 
+/** Offers the system service, which also starts the fleet. */
+async function offerService(rl: import("node:readline/promises").Interface): Promise<{ running: boolean; failed: boolean }> {
+  let serviceRunning = false;
+  let serviceFailed = false;
+  const installAnswer = await rl.question("  Install as system service? [Y/n] ");
+  if (!installAnswer || installAnswer.toLowerCase() === "y" || installAnswer.toLowerCase() === "yes") {
+    try {
+      const { installService, activateService } = await import("./service-installer.js");
+      const DATA_DIR = (await import("./paths.js")).getAgendHome();
+      const { join } = await import("node:path");
+      const svcPath = installService({
+        label: "com.agend.fleet",
+        execPath: canonicalCliEntry(),
+        path: process.env.PATH!,
+        workingDirectory: DATA_DIR,
+        logPath: join(DATA_DIR, "fleet.log"),
+      });
+      activateService(svcPath, join(DATA_DIR, "fleet.pid"));
+      console.log(`\n  ${green("✅")} Fleet service installed and running.`);
+      serviceRunning = true;
+    } catch (err) {
+      console.log(`\n  ${yellow("⚠")}  ${t("qs.service_install_failed", (err as Error).message)}`);
+      // #2356: the service file may already be written, and `agend start` then refuses a fleet beside it.
+      console.log(`     ${t("qs.start_direct", bold("agend fleet start --direct"), bold("agend start"))}`);
+      serviceFailed = true;
+    }
+  }
+  return { running: serviceRunning, failed: serviceFailed };
+}
+
+/** M-5487: a fleet answers on the dashboard's port (any answer will do: only a running one gives it). */
+async function fleetAnswers(): Promise<boolean> {
+  try { return (await fetch(`http://127.0.0.1:${dashboardPort(FLEET_CONFIG_PATH)}/health`, { signal: AbortSignal.timeout(2_000) })).status > 0; } catch { return false; }
+}
+
+/** M-5487: setup's last step, the first agent's answer. Says by itself how it ended. */
+const lastStep = (rl: import("node:readline/promises").Interface, service: { running: boolean; failed: boolean }) => finishSetup({ dataDir: DATA_DIR, port: dashboardPort(FLEET_CONFIG_PATH),
+  command: "agend quickstart", startCommand: service.failed ? "agend fleet start --direct" : "agend start",
+  say: line => console.log(line), ask: q => rl.question(q) }, { fleetStarting: service.running });
+
+/** M-5487: this platform's token as a setup that was stopped left it in .env. */
+function keptToken(type: "telegram" | "discord"): string | null {
+  try { return parseEnvText(readFileSync(ENV_PATH, "utf-8")).get(type === "telegram" ? "AGEND_BOT_TOKEN" : "AGEND_DISCORD_TOKEN") || null; } catch { return null; }
+}
+function keepToken(tokenEnvName: string, token: string): void {
+  const before = existsSync(ENV_PATH) ? readFileSync(ENV_PATH, "utf-8") : "";
+  const lines = before.split("\n").filter(l => l !== "" && envLineKey(l) !== tokenEnvName);
+  warnIfEnvNotPrivate(writeSecretFile(ENV_PATH, [...lines, `${tokenEnvName}=${token}`].join("\n") + "\n"));
+}
+/** A platform answered in full last time, if its token still works. */
+async function keptPlatform(p: SavedPlatform, token: string): Promise<PlatformResult | null> {
+  const check = p.type === "telegram" ? await verifyBotToken(token) : await verifyDiscordToken(token);
+  return check.valid && (p.type === "telegram" || p.generalChannelId) ? { ...savedPlatform(p), token } : null;
+}
+
+/** M-5487: the line for an answer kept from a setup that was stopped. */
+const keptLine = (what: string, value: string) => console.log(`  ${green("✓")} ${t("setup.resume.kept", what, value)}`);
+
 export async function runQuickstart(): Promise<void> {
   // Quickstart requires an interactive terminal for prompts.
   if (!stdin.isTTY) {
@@ -732,6 +812,24 @@ export async function runQuickstart(): Promise<void> {
   const printDone = () => { printDashboard(); console.log(`\n${bold("═══ Done ═══")}\n`); };
   try {
     console.log(`\n${bold("═══ AgEnD Quickstart ═══")}\n`);
+
+    // M-5487: a setup that was stopped goes on where it was. Only one begun by this version or a later one is known here.
+    const earlier = readSetupProgress(DATA_DIR);
+    let saved: SetupAnswers = {};
+    if (setupUnfinished(earlier) && existsSync(FLEET_CONFIG_PATH)) {
+      if (yes(await rl.question(`  ${t("setup.resume.fleet")} [Y/n] `))) {
+        const already = await fleetAnswers();
+        if (already) console.log(`  ${green("✓")} ${t("setup.resume.running")}`);
+        const service = already ? { running: true, failed: false } : await offerService(rl);
+        printDashboard();
+        await lastStep(rl, service);
+        return;
+      }
+      console.log();
+    } else if (setupUnfinished(earlier) && earlier.answers && Object.keys(earlier.answers).length > 0) {
+      if (yes(await rl.question(`  ${t("setup.resume.answers")} [Y/n] `))) saved = earlier.answers;
+      console.log();
+    }
 
     // Check existing config
     if (existsSync(FLEET_CONFIG_PATH)) {
@@ -903,7 +1001,7 @@ export async function runQuickstart(): Promise<void> {
     // #3095: the first question of a fresh setup (an existing fleet keeps its menu above), asked only once this build
     // can actually set up a Hub (its key generation ships with the Hub transport); until then quickstart is unchanged.
     // A team Hub is set up by its own wizard and needs no tmux or AI CLI, so it is asked before those checks.
-    if ((await import("./hub/init/identity.js")).hubIdentityProvider().available) {
+    if (!saved.mode && (await import("./hub/init/identity.js")).hubIdentityProvider().available) {
       console.log(bold(t("qs.machine_title")));
       console.log(`    1. ${t("qs.machine_fleet")}`);
       console.log(`    2. ${t("qs.machine_hub")}`);
@@ -925,11 +1023,21 @@ export async function runQuickstart(): Promise<void> {
     // #2910 (the user, hmsg-41f549f7): web first — a fleet with no Discord or Telegram is the first choice (and the
     // default). The bot path below it is as it was.
 
-    console.log(bold(t("qs.mode_title")));
-    console.log(`    1. ${t("qs.mode_web")}`);
-    console.log(`    2. ${t("qs.mode_chat")}`);
-    const webOnly = quickstartMode(await rl.question(`  Choose [1]: `)) === "web";
-    if (webOnly) console.log(`  ${green("✓")} ${t("qs.mode_web_chosen")}`);
+    // A kept answer is one line: the question and its choices would read as if they were asked again (M-5487).
+    if (!saved.mode) {
+      console.log(bold(t("qs.mode_title")));
+      console.log(`    1. ${t("qs.mode_web")}`);
+      console.log(`    2. ${t("qs.mode_chat")}`);
+    }
+    // M-5487: from here on the answers are kept as they are given, so a setup that is stopped goes on where it was. Not
+    // while an existing fleet is being replaced: it stays as it is, its tokens included, until the new files are written.
+    const fresh = !existsSync(FLEET_CONFIG_PATH);
+    if (fresh && !saved.mode) { ensureAgendHome(DATA_DIR); beginSetup(DATA_DIR, "quickstart"); }
+    const keep = (answers: SetupAnswers) => { if (fresh) saveAnswers(DATA_DIR, answers); };
+    const webOnly = (saved.mode ?? quickstartMode(await rl.question(`  Choose [1]: `))) === "web";
+    if (saved.mode) keptLine(t("setup.resume.mode"), t(webOnly ? "qs.mode_web" : "qs.mode_chat"));
+    keep({ mode: webOnly ? "web" : "bot" });
+    if (webOnly && !saved.mode) console.log(`  ${green("✓")} ${t("qs.mode_web_chosen")}`);
     console.log();
     const steps = webOnly ? 3 : 4;
 
@@ -939,7 +1047,11 @@ export async function runQuickstart(): Promise<void> {
     const found = detectBackends();
 
     let backend: string;
-    if (found.length === 0) {
+    const keptBackend = found.find(f => f.id === saved.backend);
+    if (keptBackend) {
+      backend = keptBackend.id;
+      keptLine("CLI", keptBackend.label);
+    } else if (found.length === 0) {
       console.log(`  No supported backend found in PATH.`);
       console.log(`  Install Claude Code: ${dim("curl -fsSL https://claude.ai/install.sh | bash")}`);
       process.exit(1);
@@ -958,27 +1070,43 @@ export async function runQuickstart(): Promise<void> {
       backend = found[idx].id;
       console.log(`  ${green("✓")} Selected: ${found[idx].label}`);
     }
+    keep({ backend });
 
     // ── Step 2: Channel (or, web only, the first agent) ──
 
     const platforms: PlatformResult[] = [];
     let agent: Awaited<ReturnType<typeof askFirstAgent>> | null = null;
-    if (webOnly) agent = await askFirstAgent(rl, `2/${steps}`);
-    else {
+    if (webOnly) {
+      agent = saved.agent ?? await askFirstAgent(rl, `2/${steps}`, { name: saved.agentName, keepName: agentName => keep({ agentName }) });
+      if (saved.agent) { console.log(`\n${bold(t("qs.agent_title", `2/${steps}`))}`); keptLine("Agent", `${agent.name} → ${agent.workingDirectory}`); console.log(); }
+      keep({ agent });
+    } else {
       console.log(`\n${bold("Step 2/4: Channel")}`);
-      console.log("    1. Telegram");
-      console.log("    2. Discord");
-      console.log("    3. Both (Telegram + Discord)");
-      const chChoice = await rl.question(`  Choose [1]: `);
-      const channelChoice = chChoice.trim() === "3" ? "both" : chChoice.trim() === "2" ? "discord" : "telegram";
+      if (!saved.channels) {
+        console.log("    1. Telegram");
+        console.log("    2. Discord");
+        console.log("    3. Both (Telegram + Discord)");
+      }
+      const chChoice = saved.channels ? "" : await rl.question(`  Choose [1]: `);
+      const channelChoice = saved.channels ? (saved.channels.length > 1 ? "both" : saved.channels[0]!)
+        : chChoice.trim() === "3" ? "both" : chChoice.trim() === "2" ? "discord" : "telegram";
+      keep({ channels: channelChoice === "both" ? ["telegram", "discord"] : [channelChoice] });
       console.log(`  ${green("✓")} ${channelChoice}\n`);
 
       // Collect platform configs
-      if (channelChoice === "telegram" || channelChoice === "both") {
-        platforms.push(await runTelegramFlow(rl, "Step 3/4"));
-      }
-      if (channelChoice === "discord" || channelChoice === "both") {
-        platforms.push(await runDiscordFlow(rl, "Step 3/4"));
+      for (const type of ["telegram", "discord"] as const) {
+        if (channelChoice !== type && channelChoice !== "both") continue;
+        const before = saved.platforms?.find(p => p.type === type);
+        const token = fresh && saved.mode ? keptToken(type) : null;   // "start over" starts without it
+        const complete = before && token ? await keptPlatform(before, token) : null;
+        if (complete) keptLine(type === "telegram" ? "Telegram" : "Discord", complete.botUsername);
+        else {
+          // A checked token goes to .env at once, where it ends up anyway — nowhere else — so making the group may take a day.
+          const memory: TokenMemory = { token, ...(fresh ? { keep: keepToken } : {}) };
+          platforms.push(type === "telegram" ? await runTelegramFlow(rl, "Step 3/4", memory) : await runDiscordFlow(rl, "Step 3/4", memory));
+        }
+        if (complete) platforms.push(complete);
+        keep({ platforms: platforms.map(savedPlatform) });
       }
     }
 
@@ -989,8 +1117,9 @@ export async function runQuickstart(): Promise<void> {
     console.log(bold(`Step ${steps}/${steps}: Project Roots (optional)`));
     console.log(`  ${dim("Directories containing your projects. Agents use these to find repos.")}\n`);
 
-    const roots = detectProjectRoots();
-    let projectRoots: string[] = [];
+    const roots = saved.projectRoots ? [] : detectProjectRoots();
+    let projectRoots: string[] = saved.projectRoots ?? [];
+    if (saved.projectRoots) keptLine(t("setup.resume.projects"), projectRoots.join(", ") || "-");
     if (roots.length > 0) {
       console.log("  Detected project directories:");
       for (const r of roots) {
@@ -1003,7 +1132,7 @@ export async function runQuickstart(): Promise<void> {
         console.log(`  ${green("✓")} ${best.path}`);
       }
     }
-    if (projectRoots.length === 0) {
+    if (projectRoots.length === 0 && !saved.projectRoots) {
       const manual = (await rl.question("  Enter path (or leave blank to skip): ")).trim();
       if (manual) {
         const expanded = resolve(manual.replace(/^~/, homedir()));
@@ -1016,6 +1145,7 @@ export async function runQuickstart(): Promise<void> {
         console.log(`  ${dim("Skipped")}`);
       }
     }
+    keep({ projectRoots });
     console.log();
 
     // ── Write config ─────────────────────────────────────
@@ -1042,6 +1172,7 @@ export async function runQuickstart(): Promise<void> {
       }
     }
     writeFileSync(FLEET_CONFIG_PATH, yaml.dump(fleetObj, { quotingType: '"', forceQuotes: false }));
+    if (!fresh) beginSetup(DATA_DIR, "quickstart");   // M-5487: this new fleet's setup, not the replaced one's
     console.log(`\n  ${green("✓")} ${FLEET_CONFIG_PATH}`);
 
     if (agent) {
@@ -1055,6 +1186,8 @@ export async function runQuickstart(): Promise<void> {
       warnIfEnvNotPrivate(writeSecretFile(ENV_PATH, envLines));
       console.log(`  ${green("✓")} ${ENV_PATH}`);
     }
+
+    dropAnswers(DATA_DIR);   // the files are what counts now
 
     // ── ClassicBot setup (Discord only) ──────────────────
 
@@ -1094,35 +1227,10 @@ export async function runQuickstart(): Promise<void> {
 
     // ── Next steps ───────────────────────────────────────
 
-    console.log(`\n${bold("═══ Setup Complete ═══")}\n`);
+    console.log(`\n${bold(`═══ ${t("setup.files_written")} ═══`)}\n`);
     console.log(`  1. ${dim("(Optional)")} Edit ~/.agend/fleet.yaml to customize\n`);
 
-    // Ask to install as system service
-    let serviceRunning = false;
-    let serviceFailed = false;
-    const installAnswer = await rl.question("  Install as system service? [Y/n] ");
-    if (!installAnswer || installAnswer.toLowerCase() === "y" || installAnswer.toLowerCase() === "yes") {
-      try {
-        const { installService, activateService } = await import("./service-installer.js");
-        const DATA_DIR = (await import("./paths.js")).getAgendHome();
-        const { join } = await import("node:path");
-        const svcPath = installService({
-          label: "com.agend.fleet",
-          execPath: canonicalCliEntry(),
-          path: process.env.PATH!,
-          workingDirectory: DATA_DIR,
-          logPath: join(DATA_DIR, "fleet.log"),
-        });
-        activateService(svcPath, join(DATA_DIR, "fleet.pid"));
-        console.log(`\n  ${green("✅")} Fleet service installed and running.`);
-        serviceRunning = true;
-      } catch (err) {
-        console.log(`\n  ${yellow("⚠")}  ${t("qs.service_install_failed", (err as Error).message)}`);
-        // #2356: the service file may already be written, and `agend start` then refuses a fleet beside it.
-        console.log(`     ${t("qs.start_direct", bold("agend fleet start --direct"), bold("agend start"))}`);
-        serviceFailed = true;
-      }
-    }
+    const { running: serviceRunning, failed: serviceFailed } = await offerService(rl);
 
     if (!serviceRunning && !serviceFailed) {
       console.log(`  ${t("qs.start_fleet", bold("agend start"))}`);
@@ -1168,7 +1276,9 @@ export async function runQuickstart(): Promise<void> {
       console.log(`  ${yellow("⚠")}  Completion setup skipped (${(err as Error).message})`);
     }
 
-    console.log("");
+    const outcome = await lastStep(rl, { running: serviceRunning, failed: serviceFailed });
+    if (outcome === "unfinished") return;
+
     const hasDiscord = platforms.some(p => p.type === "discord");
     if (agent) {
       console.log(`    • ${t("qs.web_talk", agent.name)}\n`);
