@@ -81,14 +81,14 @@ describe("agend quickstart", () => {
     // #2910: the first and last steps count the path's steps: 4 with a bot, 3 web only (its step 2 is the first agent).
     expect([qs.includes("const steps = webOnly ? 3 : 4;"), qs.includes("bold(`Step 1/${steps}: Backend`)"),
       qs.includes("bold(`Step ${steps}/${steps}: Project Roots (optional)`)"), qs.includes("askFirstAgent(rl, `2/${steps}`)")]).toEqual([true, true, true, true]);
-    expect(qs).toContain('runTelegramFlow(rl, "Step 3/4")');
-    expect(qs).toContain('runDiscordFlow(rl, "Step 3/4")');
+    expect(qs).toContain('runTelegramFlow(rl, "Step 3/4", memory)');
+    expect(qs).toContain('runDiscordFlow(rl, "Step 3/4", memory)');
     // Every way out that says Done says where the dashboard is first: one Done, printed by printDone (five exits).
     expect([qs.match(/═══ Done ═══/g)?.length ?? 0, qs.match(/printDone\(\);/g)?.length ?? 0]).toEqual([1, 5]);
     // A fresh setup (most people's path) prints it too, once the fleet is started or the way to start it is said, and
-    // before the shell-completion question (#1550 review): printDone's call, and this one.
-    expect(qs.match(/printDashboard\(\);/g)?.length ?? 0).toBe(2);
-    const fresh = qs.slice(qs.indexOf("═══ Setup Complete ═══"));
+    // before the shell-completion question (#1550 review): printDone's call, this one, and a continued setup's (M-5487).
+    expect(qs.match(/printDashboard\(\);/g)?.length ?? 0).toBe(3);
+    const fresh = qs.slice(qs.indexOf('t("setup.files_written")'));
     const at = (s: string) => fresh.indexOf(s);
     const pos = [at('t("qs.start_fleet", bold("agend start"))'), at("printDashboard();"), at("completion-install.js")];   // #2390: in the fleet's language
     expect([pos.every(p => p >= 0), pos[0] < pos[1], pos[1] < pos[2]], JSON.stringify(pos)).toEqual([true, true, true]);

@@ -1,0 +1,132 @@
+/**
+ * M-5487: setup's last step. The running fleet asks its first agent for one short answer and says whether it came, and if
+ * not, why. `agend quickstart`, `agend init` and the dashboard share this one check, so a person who has both open sends one
+ * message. It is started by a person only (it uses a little of their AI quota), never by a fleet start.
+ *
+ * Any answer an agent gave since the setup began is the proof, also one to the person's own first message: then nothing is
+ * sent. The proof is a reply in the chat, through the agent's reply tool: the CLI is signed in, runs, and reaches AgEnD.
+ */
+import { noteAnswered, noteAsked, readSetupProgress } from "./setup-progress.js";
+
+export const SETUP_READY_MS = 3 * 60_000;
+export const SETUP_ANSWER_MS = 3 * 60_000;
+/** A problem must stand this long before it ends the wait: a starting CLI passes through screens that look like one. */
+export const SETUP_PROBLEM_HOLD_MS = 5_000;
+const TICK_MS = 1_000;
+
+export type SetupCheckReason = "no_agent" | "signin" | "usage_limit" | "attention" | "stopped" | "not_ready" | "send_failed" | "no_answer";
+export type SetupCheckView =
+  | { state: "none" }
+  | { state: "open" | "waiting" | "asked" | "answered"; agent: string | null }
+  | { state: "failed"; agent: string | null; reason: SetupCheckReason };
+
+export interface SetupCheckHost {
+  dataDir: string;
+  /** The fleet is up and not shutting down. */
+  current(): boolean;
+  /** The agent a new fleet starts with: its General, else the first one. */
+  firstAgent(): string | null;
+  status(agent: string): "running" | "paused" | "stopped" | "crashed";
+  /** It takes a message now: its CLI has started and rests. */
+  ready(agent: string): boolean;
+  /** Every reason for which "Needs you" lists this agent or its CLI. */
+  needsYou(agent: string): string[];
+  /** An answer by this agent, in its chat, at or after this time. */
+  answeredSince(agent: string, atMs: number): boolean;
+  send(agent: string, current: () => boolean): Promise<boolean>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  log(message: string, extra?: Record<string, unknown>): void;
+}
+
+/** What "Needs you" names, in the order in which it matters: an agent that isn't signed in may be listed for more than that. */
+const REASONS: ReadonlyArray<[SetupCheckReason, ReadonlySet<string>]> = [
+  ["signin", new Set(["login", "backend_signin", "stale_auth", "auth_paused", "claude_session_refused"])],
+  ["usage_limit", new Set(["usage_limit"])],
+  ["stopped", new Set(["crashed", "backend_missing", "exited"])],
+  ["attention", new Set(["dialog", "question", "permission", "dangerous_command", "terminal_input", "assist", "hang", "model_unavailable", "connector_signin"])],
+];
+
+export function setupProblem(status: ReturnType<SetupCheckHost["status"]>, needsYou: readonly string[]): SetupCheckReason | null {
+  for (const [reason, names] of REASONS) if (needsYou.some(n => names.has(n))) return reason;
+  return status === "crashed" ? "stopped" : null;
+}
+
+export class SetupCheck {
+  private live: SetupCheckView | null = null;
+  private run: Promise<void> | null = null;
+  constructor(private readonly host: SetupCheckHost) {}
+
+  view(): SetupCheckView {
+    const p = readSetupProgress(this.host.dataDir);
+    if (!p) return { state: "none" };
+    if (p.answeredAt) return { state: "answered", agent: this.live && "agent" in this.live ? this.live.agent : this.host.firstAgent() };
+    const agent = this.host.firstAgent();
+    // An answer after the wait ended, or to the person's own first message, finishes setup just as well.
+    if (!this.run && agent && this.host.answeredSince(agent, Date.parse(p.startedAt))) {
+      noteAnswered(this.host.dataDir); return this.live = { state: "answered", agent };
+    }
+    return this.live ?? { state: "open", agent };
+  }
+
+  /** Starts it, or joins the one under way. Null: no unfinished setup here. */
+  start(): SetupCheckView {
+    const before = this.view();
+    if (before.state === "none" || before.state === "answered" || this.run) return before;
+    this.live = { state: "waiting", agent: this.host.firstAgent() };
+    this.run = this.check().catch(err => {
+      this.host.log("Setup check failed", { err: (err as Error).message });
+      this.live = { state: "failed", agent: this.host.firstAgent(), reason: "send_failed" };
+    }).finally(() => { this.run = null; });
+    return this.live;
+  }
+
+  /** For the tests: the check under way has ended. */
+  async settled(): Promise<void> { await this.run; }
+
+  private async check(): Promise<void> {
+    const host = this.host, begun = Date.parse(readSetupProgress(host.dataDir)!.startedAt);
+    const fail = (agent: string | null, reason: SetupCheckReason): void => { this.live = { state: "failed", agent, reason }; host.log("Setup check: no answer", { agent, reason }); };
+    const answered = (agent: string): boolean => {
+      if (!host.answeredSince(agent, begun)) return false;
+      noteAnswered(host.dataDir); this.live = { state: "answered", agent }; host.log("Setup check: the first agent answered", { agent });
+      return true;
+    };
+    let agent = host.firstAgent();
+    let problem = null as { reason: SetupCheckReason; since: number } | null;
+    /** The reason that has stood long enough, or null. */
+    const standing = (name: string): SetupCheckReason | null => {
+      const reason = setupProblem(host.status(name), host.needsYou(name));
+      if (!reason) { problem = null; return null; }
+      if (problem?.reason !== reason) problem = { reason, since: host.now() };
+      return host.now() - problem.since >= SETUP_PROBLEM_HOLD_MS ? reason : null;
+    };
+
+    for (const until = host.now() + SETUP_READY_MS;; await host.sleep(TICK_MS)) {
+      if (!host.current()) return fail(agent, "stopped");
+      agent = host.firstAgent();
+      if (agent) {
+        this.live = { state: "waiting", agent };
+        if (answered(agent)) return;
+        const reason = standing(agent);
+        if (reason) return fail(agent, reason);
+        if (!problem && host.ready(agent)) break;
+      }
+      const seen = problem as { reason: SetupCheckReason } | null;
+      if (host.now() >= until) return fail(agent, !agent ? "no_agent" : seen?.reason ?? (host.status(agent) === "running" ? "not_ready" : "stopped"));
+    }
+
+    const name = agent!;
+    noteAsked(host.dataDir);
+    this.live = { state: "asked", agent: name };
+    if (!await host.send(name, () => host.current())) return fail(name, "send_failed");
+    problem = null;
+    for (const until = host.now() + SETUP_ANSWER_MS;; await host.sleep(TICK_MS)) {
+      if (answered(name)) return;
+      if (!host.current()) return fail(name, "stopped");
+      const reason = standing(name);
+      if (reason) return fail(name, reason);
+      if (host.now() >= until) return fail(name, "no_answer");
+    }
+  }
+}

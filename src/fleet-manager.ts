@@ -1,3 +1,4 @@
+import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
 import { lastSeat, rememberSeat, pruneDefaultUsageSignins } from "./usage/claude-usage-signin.js";
@@ -20533,6 +20534,38 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Withdrawn before anyone saw it → it never happened. See removeReaction.
       this.eventLog?.removeReaction(instanceName, r.messageId, r.username, r.emoji);
     }
+  }
+
+  private setupCheckInstance: SetupCheck | null = null;
+  /**
+   * M-5487: setup's last step (setup-check.ts): one short message to the first agent, asked for by a person. It goes the way
+   * the owner's local app writes to an agent, so a paused agent is woken and nothing new types into a CLI.
+   */
+  setupCheck(): SetupCheck {
+    return this.setupCheckInstance ??= new SetupCheck({
+      dataDir: this.dataDir,
+      current: () => !this.shuttingDown && !!this.fleetConfig,
+      firstAgent: () => {
+        const names = Object.keys(this.fleetConfig?.instances ?? {});
+        return names.find(name => isGeneralInstance(this.fleetConfig, name)) ?? names[0] ?? null;
+      },
+      status: name => this.getInstanceStatus(name),
+      ready: name => !!this.ownerAppHost && (this.getInstanceStatus(name) === "paused" || this.getInstanceExecutionState(name) === "idle"),
+      needsYou: name => {
+        const backend = this.fleetConfig?.instances[name]?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+        return (this.needsYou?.webItems() ?? []).filter(item => item.type === "backend" ? item.detail === backend
+          : (item.type === "instance" || item.type === "prompt") && item.instance === name).map(item => item.reason);
+      },
+      answeredSince: (name, at) => this.webChatHistory.list(name).some(m => m.role === "agent" && Date.parse(m.ts) >= at),
+      send: async (name, current) => {
+        const host = this.ownerAppHost;
+        if (!host) return false;
+        return await host.deliver(name, t("setup.check.message"), `setup-${randomUUID()}`, current,
+          { user: "AgEnD setup", userId: "agend-setup", source: "app" }) !== false;
+      },
+      now: () => performance.now(), sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }),
+      log: (message, extra) => this.logger.info(extra ?? {}, message),
+    });
   }
 
   /**
