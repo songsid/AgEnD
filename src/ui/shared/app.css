@@ -2490,6 +2490,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* #2347 §10: the value in effect (an empty field's, an inherited one's) in plain text; "default" marks what nobody set. */
 .s-effect, .s-inherited { margin: 0; font-size: var(--fs-xs); color: var(--text-2); }
 .s-inherited a { color: var(--accent); }
+/* M-5057: an agent's AgEnD connectors, laid out like its neighbours: the label, and below it the names with "Change" beside them. */
+.agent-connectors-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); }
+.agent-connectors-row > .label { flex: 0 0 100%; color: var(--text-2); font-weight: var(--fw-medium); }
+.agent-connectors-list { min-width: 0; overflow-wrap: anywhere; }
+.agent-connectors-row > .link-btn { color: var(--accent); white-space: nowrap; }
+@media (max-width: 899px), (pointer: coarse) { .agent-connectors-row > .link-btn { display: inline-flex; align-items: center; min-height: var(--tap); } }
 .tag.s-default { font-weight: var(--fw-regular); }
 .impact { font-size: var(--fs-2xs); font-weight: var(--fw-regular); color: var(--text-3); margin-left: var(--s-1); }
 .check .impact { margin-left: auto; }
