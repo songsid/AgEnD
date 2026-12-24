@@ -7133,6 +7133,33 @@ export function withEarlyReads(page: string): string {
 }
 
 /**
+ * M-5491: a chat page's first frame, drawn before anything but the page itself has arrived. The style sheets and agend-auth.js go behind the frame (the
+ * browser waits for them there, with the frame on screen, and before any module runs), theme.js and the frame's own script and styles into the page. On an
+ * iPhone's home-screen app the screen is black until the first paint. The frame has the chat's shape and, from its last visit, its colours. A file that
+ * can't be read, or a page that isn't as expected: the page as it was.
+ */
+const FRAME = '<div class="fp" role="status" aria-busy="true" aria-label="Loading…"><div class="fp-head" aria-hidden="true"></div><div class="fp-fill"></div>'
+  + '<div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div></div>';
+let firstPaint: { theme: string; script: string; css: string } | null = null;
+export function withFirstPaint(page: string): string {
+  try {
+    const file = (name: string) => readFileSync(join(__dirname, "ui", "shared", name), "utf-8");
+    const bare = (js: string) => js.replace(/^\s*\/\/.*\n/gm, "").trim();
+    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), css: file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
+  } catch { return page; }
+  const { theme, script, css } = firstPaint;
+  const themeTag = /<script src="[^"]*\/theme\.js"><\/script>/, boot = /<!--app-boot-->[\s\S]*?<!--\/app-boot--><\/div>/;
+  const sheets = page.match(/<link rel="stylesheet" href="[^"]+">\n?/g) ?? [], auth = /<script src="[^"]*\/agend-auth\.js"><\/script>\n?/.exec(page)?.[0];
+  if (!themeTag.test(page) || !boot.test(page) || !sheets.length || !auth || /<\/(?:script|style)/i.test(theme + script + css)) return page;
+  // Asked for at once all the same, ahead of the modules.
+  const preload = sheets.map(s => s.trim().replace('rel="stylesheet"', 'rel="preload" as="style"')).join("\n");
+  let out = page; for (const s of [...sheets, auth]) out = out.replace(s, "");
+  return out.replace(themeTag, () => `<script>${theme}</script>\n<style>${css}</style>\n<script>${script}</script>`)
+    .replace("<title>", () => `${preload}\n<title>`)
+    .replace(boot, () => `${FRAME}</div>\n${sheets.join("")}${auth}`);
+}
+
+/**
  * AgEnD Hub P1, slice 3: the app shell as a Hub's own workspace (served only by the Hub's listener, at its own origin).
  * It boots Hub-only (app.js: no fleet stream, chat, Needs you, preferences or themes). Nothing of the request is read
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
@@ -7288,7 +7315,7 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the
     // plain one (no-store files, as before this change), never one that names <V> over files it does not describe.
     const shell = assetsUnchanged() ? versionShell(page, assetVersion(), preload, mode === "full" && !guest ? appModuleGraph() : undefined) : page;
-    sendPanelHtml(res, chatPage ? withEarlyReads(shell) : shell, 200, {},
+    sendPanelHtml(res, chatPage ? withEarlyReads(withFirstPaint(shell)) : shell, 200, {},
       { ...(frameSrc ? { frameSrc } : {}), mediaSrc });
   } catch {
     json(res, 500, { error: "app.html not found" });

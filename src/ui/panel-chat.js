@@ -272,6 +272,8 @@ import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { keepChats, startChatCopy } from "./chat-copy-keep.js";
+import { keepLook } from "/assets/first-look.js";
+import * as shellModule from "/assets/app-shell.js";
 import { chatTime } from "/assets/chat-time.js";
 import { timeChatOpen } from "./chat-open-time.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
@@ -723,6 +725,9 @@ export function ChatPanel({ route, navKey }) {
     return () => { live = false; };
   }, [name, app.ready]);
 
+  // M-5491: with the copy comes what the chat's header and box are drawn with. The chat is drawn with it as it will be, and goes on when the agent is known.
+  const early = !app.ready && !inst && kept === name ? store.keptHead?.(name) ?? null : null, seen = inst ?? early;
+
   useEffect(() => {
     if (store.show) {
       if (!name || !inst) return;
@@ -733,7 +738,7 @@ export function ChatPanel({ route, navKey }) {
     return () => store.setCurrent(null); // old cached store: the legacy single-panel path
   }, [name, !!inst]);
   useEffect(() => { shown.current?.focus(pane?.focused !== false); }, [name, !!inst, pane?.focused]);
-  useEffect(() => { if (pane?.focused !== false) setTitle(inst?.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name || t("app.chat")); }, [name, navKey, inst?.runtime, inst?.display_name, inst?.sub_topic?.title, pane?.focused]);
+  useEffect(() => { if (pane?.focused !== false) setTitle(seen?.runtime === "windows" ? seen.display_name || name : subTitleOf(seen) || name || t("app.chat")); }, [name, navKey, seen?.runtime, seen?.display_name, seen?.sub_topic?.title, pane?.focused]);
   if (!name) {
     // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
     // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
@@ -745,12 +750,18 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
-  if (!app.ready && kept === name) return html`<${KeptChat} key=${`kept-${name}`} name=${name} />`;
-  if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} say=${true} /></div></div>`;
-  if (!inst) return html`<${NotFound} name=${name} />`;
-  return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
+  if (!early && !app.ready && kept === name) return html`<${KeptChat} key=${`kept-${name}`} name=${name} />`;
+  if (!early && (!app.ready || (!inst && deleting))) return html`<div class="panel p-chat"><${PanelHeader} title=${app.ready ? name : nameToCome(name)} waiting=${!app.ready} />${!app.ready && typeof shellModule.ChatToCome === "function" ? html`<${shellModule.ChatToCome} lines=${5} />`
+    : html`<div class="panel-body"><${Skeleton} lines=${5} say=${true} /></div>`}</div>`;
+  if (!seen) return html`<${NotFound} name=${name} />`;
+  return html`<${ChatView} key=${name} name=${name} inst=${seen} early=${!!early} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
 }
+
+/** M-5491: room for the agent's name until it is known. By feature: a tab open across an update may hold the app-shell.js from before. */
+const nameToCome = (name) => (typeof shellModule.NameToCome === "function" ? html`<${shellModule.NameToCome} />` : name);
+/** What can be pressed in a chat drawn before its agent is known: nothing of it works yet. The box itself does: what is typed is a draft. */
+const NOT_YET = ".panel-head .panel-sub, .panel-head .inst-switch, .panel-head .panel-actions, .work-line, .composer-shortcuts, .composer-row";
 
 /** M-5444: what stands under a shown chat's messages (the composer with this person's quick replies, a notice), in px; null when the chat isn't shown. */
 function roomBelow(name) {
@@ -770,7 +781,7 @@ function KeptChat({ name }) {
     if (el && b && b.width === globalThis.innerWidth && b.px > 0 && b.px < globalThis.innerHeight / 2) el.style.setProperty("height", `${b.px}px`);
   }).current;
   const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
-  return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
+  return html`<div class="panel p-chat"><${PanelHeader} title=${nameToCome(name)} waiting=${true} />
     <div class="chat-split"><div class="chat-main">
       <${Thread} name=${name} bindings=${bindings} th=${thread} handsOver=${true} />
       <div class="kept-room" aria-hidden="true" ref=${room}></div>
@@ -803,7 +814,8 @@ function useResolvedMode(lease) {
   return mode;
 }
 
-function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
+/** `early` (M-5491): drawn from this device's copy before the server has said which agents there are: `inst` is the copy's (headOf), and the agent's state is unknown. */
+function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) {
   const [previewPopout, setPreviewPopout] = useState(null);
   useEffect(() => {
     let alive = true, owner = null; setPreviewPopout(null);
@@ -861,6 +873,14 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const openPins = () => setPinsOpen(true);
   const jumpPin = (p) => { setPinsOpen(false); void thread.current?.jumpTo(p.key, { onGone: () => setPinCopy(p) }); };
   useLayoutEffect(() => { applyTheme(view.current, theme, mode); }, [themeKey, mode]);
+  useLayoutEffect(() => { for (const el of view.current?.querySelectorAll(NOT_YET) ?? []) el.inert = early; }, [early]);
+  // M-5491: how it looks now is what the next page starts with (first-look.js), once the host's themes are known. A split pane or a pop-out isn't that page.
+  const themesRev = themesStore.get().rev;
+  useEffect(() => {
+    if (early || pane || guestPage() || themesRev < 0 || new URLSearchParams(location.search).get("presentation")) return undefined;
+    const h = lease.timeout(() => keepLook(name, view.current, themesStore.get().themes[name] ?? null, mode), 1_000);
+    return () => lease.clear(h);
+  }, [name, early, themeKey, mode, themesRev]);
   useLayoutEffect(() => {
     const img = bg.current;
     if (img && img.style && theme && theme.background) img.style.setProperty("--th-bg-opacity", String(theme.background.opacity));
@@ -875,10 +895,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   // First visit to this instance's chat on this page: its history (a navigation — it counts as use). Back again: nothing.
   // #2188: left before it answered (passing through on the way to another chat) — the read is aborted.
   useEffect(() => {
+    if (early) return undefined;                                            // M-5491: its read comes with the first status, as before
     const ac = typeof AbortController === "function" ? new AbortController() : null;
     store.openHistory(name, lease, ac?.signal);
     return () => ac?.abort();
-  }, [name]);
+  }, [name, early]);
   useEffect(() => { try { if (pane?.focused !== false) localStorage.setItem("agend_last_instance", name); } catch { /* none */ } }, [name, pane?.focused]);
   // Files dragged over the chat show where they go; a drop attaches them (counted, so moving over messages does not flicker).
   useEffect(() => {
@@ -913,7 +934,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     ...(hasSubTopics("subTopicMenuItems")
       ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
       : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
-  const cls = statusClass(inst, exec, awaiting);
+  const cls = early ? "off" : statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
   const guest = guestPage();
@@ -923,7 +944,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
   modelPickerStyles();
-  const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
+  const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${early ? null : statusLabel(inst, exec, awaiting)}</span>
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
@@ -955,7 +976,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         ${inst.native_blocked ? html`<${TopNotice} cls="windows-agent-blocked" role="alert" summary=${stripText("blocked")} actions=${html`<button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button>`}><p>${t("chat.nativeBlocked")}</p></${TopNotice}>` : null}
         <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name} th=${thread} firstLine=${subTopicFirstLine(inst)} />
         <${SubTopicNotice} name=${name} inst=${inst} />
-        ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
+        ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} early=${early} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
       </div>
       <${PreviewPanel} name=${name} split=${split} msgs=${() => store.state.msgs[name] || []} subscribe=${(fn) => store.subscribe(fn)}
@@ -1561,7 +1582,7 @@ function SubagentProgress({ name }) {
 }
 
 /** Everything under the thread: prompts, the working line, a failed send, files waiting, and the composer. */
-function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, focused }) {
+function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, focused, early = false }) {
   useChatTick(name, ["state"]);
   const s = store.state;
   if (guestReadOnly()) {
@@ -1586,7 +1607,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     ${metaLine ? workLine(false) : null}
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
-    <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
+    <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
   </div></div></div>`;
@@ -1964,7 +1985,7 @@ function replySnippet(r) {
   return text || (r.media === "photo" ? t("chat.replyPhoto") : r.media === "document" ? t("chat.replyFile") : "");
 }
 
-function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true, status = null }) {
+function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true, status = null, early = false }) {
   const s = store.state;
   const input = bindings.input;
   const [, tick] = useState(0);
@@ -1994,7 +2015,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const webAuth = useWebAuthorization({ live: true });   // verified from the line under the composer: 📎 offers Send a secret at once
   const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
-  const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
+  const sendingBlocked = early || machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
   // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;

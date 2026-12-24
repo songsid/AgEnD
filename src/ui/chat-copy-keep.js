@@ -3,6 +3,7 @@
 import { dropChatCopy, lockOf, openChatCopy, takeChatCopyMark } from "/assets/chat-copy.js";
 import { appStore } from "/assets/app-store.js";
 import { register } from "/assets/app-i18n.js";
+import { forgetLook } from "/assets/first-look.js";
 
 register("chatCopy", {
   en: {
@@ -37,9 +38,17 @@ async function drop() {
 export function startChatCopy(body) {
   marked = locked(takeChatCopyMark(body)); ended = false;
   if (offered()) void opened(); else void dropChatCopy();
-  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); });
+  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); forgetLook(); });
   return { read: async (name) => (await copy)?.read(name) ?? null };
 }
+
+/**
+ * M-5491: what a chat's header and box are drawn with, from the agent's status row: names, CLI, model. Not what it is doing: that is only known now.
+ * With it the kept chat opens in its final form. It is kept inside the encrypted copy, like the messages.
+ */
+const HEAD = ["name", "display_name", "backend", "runtime", "cli_adapter", "model", "model_source", "effort", "effort_observed", "effort_supported", "context_pct", "capabilities", "general_topic",
+  "parent", "sub_topic", "machine_id", "machine_name", "native_cli_version", "native_cli_verification", "pane_view"];
+export const headOf = (inst) => Object.fromEntries(HEAD.filter((k) => inst[k] !== undefined && inst[k] !== null).map((k) => [k, inst[k]]));
 
 /** Only an agent's own chat: a Classic room holds other people's messages from Discord or Telegram. */
 const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && !i.classic; };
@@ -49,7 +58,8 @@ export function keepChats(store, below = () => null) {
     clearTimeout(waiting.get(name)); waiting.delete(name);
     const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (!rows) return;
     const px = below(name), before = emptied, c = await copy; if (before !== emptied) return;
-    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null);
+    const inst = (appStore.get().instances || []).find((x) => x.name === name);
+    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null, inst ? headOf(inst) : null);
   };
   store.subscribe((name, kind) => {
     if (kind !== "msgs" || !offered() || !store.settledMessages(name)) return;

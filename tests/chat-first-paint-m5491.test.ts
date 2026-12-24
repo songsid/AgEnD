@@ -1,0 +1,116 @@
+/**
+ * M-5491 (the user's recording, an iPhone home-screen app): a second of black, the raw agent id, a flashing search icon, messages that jump, a theme that
+ * changes. The page's first frame needs nothing but the page; the kept chat is the chat itself, drawn from the copy, and goes on when the agent is known.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { withEarlyReads, withFirstPaint } from "../src/web-api.js";
+
+const ui = (f: string) => readFileSync(join(__dirname, "..", "src", "ui", f), "utf8"), html = ui("app.html");
+
+describe("the page's first frame", () => {
+  const out = withEarlyReads(withFirstPaint(html)), body = out.slice(out.indexOf("<body>")), head = out.slice(0, out.indexOf("<body>"));
+  it("is drawn with nothing but the page: every style sheet and script that would hold it back comes after it", () => {
+    expect(head).not.toMatch(/<link rel="stylesheet"|<script src=/); expect(head.match(/<link rel="preload" as="style"/g)).toHaveLength(3);
+    const frame = body.indexOf('class="fp"'); expect(frame).toBeGreaterThan(0);
+    for (const f of ["tokens.css", "app.css", "loading.css", "agend-auth.js"]) expect(body.indexOf(`/assets/${f}"`), f).toBeGreaterThan(frame);
+    expect(out.match(/<script type="module" src="\/assets\/app\.js">/g)).toHaveLength(1); expect(out.match(/theme\.js|sk-boot|app-boot/g)).toBeNull();
+    expect(body).toMatch(/<div id="app" class="app-root"><div class="fp"[\s\S]*<\/div><\/div>\n<link rel="stylesheet"/);
+  });
+  it("its script and styles are bare tags, which sendPanelHtml gives the page's nonce; the theme is chosen before the frame's script reads it", () => {
+    expect(head.match(/<script>/g)).toHaveLength(3); expect(head.match(/<style>/g)).toHaveLength(1); expect(head.indexOf("window.AgendTheme")).toBeLessThan(head.indexOf("agend_first_look"));
+    expect(head.indexOf("agend_first_look")).toBeGreaterThan(0); expect(out).not.toMatch(/ style="/);
+  });
+  it("a page that isn't as expected is left as it is", () => {
+    for (const broken of [html.replace("<!--app-boot-->", ""), html.replace('src="/assets/theme.js"', 'src="/assets/other.js"'), "<title>x</title>"]) expect(withFirstPaint(broken)).toBe(broken);
+  });
+  it("without a remembered look it has AgEnD's own colours, dark and light", () => {
+    const tokens = ui("shared/tokens.css"), css = ui("shared/first-paint.css");
+    const first = (block: string, name: string) => new RegExp(`${name}: (#[0-9a-f]{6})`).exec(block)![1];
+    const dark = tokens.slice(tokens.indexOf(":root")), light = tokens.slice(tokens.indexOf(':root[data-theme="light"]'));
+    for (const [block, from] of [[dark, css], [light, css.slice(css.indexOf(':root[data-theme="light"]'))]] as const)
+      expect([first(from, "--fp-main"), first(from, "--fp-head"), first(from, "--fp-box"), first(from, "--fp-text")]).toEqual([first(block, "--bg"), first(block, "--bg"), first(block, "--surface"), first(block, "--text")]);
+  });
+});
+
+describe("the look remembered from the last visit", () => {
+  const paint = { palette: "", head: "rgb(33, 33, 33)", main: "rgb(24, 20, 12)", box: "rgb(40, 34, 24)", text: "rgb(236, 236, 236)" }, size = { width: 390, headH: 91, footH: 141, boxH: 60 };
+  const run = (stored: unknown, { path = "/ui/chat/ann", last = "ann", theme = "dark", palette = "", width = 390 } = {}) => {
+    const set: Record<string, string> = {}, items: Record<string, string> = { agend_last_instance: last, agend_first_look: typeof stored === "string" ? stored : JSON.stringify(stored) };
+    const root = { getAttribute: (k: string) => (k === "data-theme" ? theme : palette) || null, style: { setProperty: (k: string, v: string) => { set[k] = v; } } };
+    new Function("document", "location", "localStorage", "window", ui("shared/first-paint.js"))({ documentElement: root }, { pathname: path }, { getItem: (k: string) => items[k] ?? null },
+      { innerWidth: width, innerHeight: 844, matchMedia: () => ({ matches: false }) });
+    return set;
+  };
+  const look = { v: 1, name: "ann", paint: { dark: paint }, size };
+  it("colours and sizes for the chat that opens, also from the app's start address", () => {
+    const want = { "--look-head": paint.head, "--look-main": paint.main, "--look-box": paint.box, "--look-text": paint.text, "--look-head-h": "91px", "--look-foot-h": "141px", "--look-box-h": "60px" };
+    expect(run(look)).toEqual(want); expect(run(look, { path: "/ui" })).toEqual(want); expect(run(look, { path: "/" })).toEqual(want);
+  });
+  it("nothing for another chat, mode, palette or page, or a damaged record; no sizes at another width", () => {
+    for (const none of [run(look, { path: "/ui/chat/bob" }), run(look, { theme: "light" }), run(look, { palette: "mint" }), run(look, { path: "/settings" }), run("{oops"), run({ ...look, v: 2 }), run(null)]) expect(none).toEqual({});
+    expect(Object.keys(run(look, { width: 844 })).filter((k) => k.endsWith("-h"))).toEqual([]);
+    const odd = run({ ...look, paint: { dark: { ...paint, main: "red; } body { display:none", head: 7 } }, size: { ...size, footH: 9999, headH: "1px" } });
+    expect([odd["--look-main"], odd["--look-head"], odd["--look-foot-h"], odd["--look-head-h"], odd["--look-box-h"]]).toEqual([undefined, undefined, undefined, undefined, "60px"]);
+  });
+});
+
+describe("the chat drawn from the copy", () => {
+  const NOW = "2026-12-24T08:00:00.000Z"; let p: AppPage, app: any, chat: any, i18n: any, store: any, copies: Record<string, any> = {}, waiting: Array<{ path: string; reply: (r: any) => void }> = [];
+  const fetchFake = (url: string) => new Promise<any>((resolve) => { waiting.push({ path: String(url).replace("http://127.0.0.1:19280", ""), reply: (r) => resolve({ ok: true, status: 200, json: async () => r.body ?? {} }) }); });
+  beforeAll(async () => {
+    p = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } }); (globalThis as any).fetch = fetchFake;
+    i18n = await import("/assets/app-i18n.js" as string); app = await import("/assets/app-store.js" as string); chat = await import("/ui/js/panel-chat.js" as string);
+    chat.boot({ stream: { on: () => () => {} }, boot: null, deps: { fetch: fetchFake, chatCopy: { read: async (n: string) => copies[n] ?? null } } }); store = chat.store;
+  });
+  beforeEach(() => { waiting = []; copies = {}; app.appStore.set({ ready: false, instances: [] }); }); afterEach(async () => { await p.unmount(); }); afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
+  const q = (s: string) => p.root.querySelector(s) as any, title = () => q(".p-chat .panel-head h1")?.textContent ?? "";
+  const row = (id: number, text: string) => ({ boot: "b0", id, role: id % 2 ? "user" : "agent", sender: id % 2 ? "Han" : "x", text, ts: NOW });
+  const head = (name: string, more = {}) => ({ name, display_name: "Report Writer", backend: "claude-code", model: "claude-opus-5-6", ...more });
+  const panel = (name: string) => h(chat.ChatPanel, { route: { panel: "chat", instance: name }, navKey: `chat:${name}|1|${i18n.lang()}` });
+  const status = (name: string, more = {}) => app.applyStatus({ uptime: 1, connections: 0, instances: [{ ...head(name), status: "running", state: "idle", execution_state: "idle", ...more }] });
+
+  it("opens with the agent's name, its box and its controls in place; what can't work yet can't be pressed, and nothing says what the agent is doing", async () => {
+    copies["writer-t123456"] = { saved: Date.parse(NOW), head: head("writer-t123456"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("writer-t123456")); await settle(10);
+    expect(title()).toBe("Report Writer"); expect(p.root.textContent).toContain("answer"); expect(q(".p-chat textarea")).not.toBeNull(); expect(q(".kept-line")).not.toBeNull();
+    for (const s of [".panel-head .panel-actions", ".panel-head .panel-sub", ".work-line"]) expect(q(s)?.inert, s).toBe(true);
+    expect([q(".btn-send").disabled, q(".panel-sub .status").textContent.trim(), waiting.some((w) => w.path.startsWith("/ui/history"))]).toEqual([true, "", false]);
+  });
+  it("goes on as the same chat when the agent is known: the header, the box and what was typed in it stay", async () => {
+    copies["w-t2"] = { saved: Date.parse(NOW), head: head("w-t2"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("w-t2")); await settle(10);
+    const was = [q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")]; store.setDraft("w-t2", "typed early"); status("w-t2"); await settle(10);
+    expect([q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")].map((e, i) => e === was[i])).toEqual([true, true, true, true]);
+    expect([title(), store.state.drafts["w-t2"], q(".panel-head .panel-actions").inert, q(".btn-send").disabled]).toEqual(["Report Writer", "typed early", false, false]); expect(waiting.filter((w) => w.path.startsWith("/ui/history"))).toHaveLength(1);
+  });
+  it("without a copy, or with one from before this: never the raw id, and no search icon that the real header doesn't have", async () => {
+    for (const [name, copy] of [["raw-t99", null], ["old-t98", { saved: Date.parse(NOW), messages: [row(2, "answer")] }]] as const) {
+      app.appStore.set({ ready: false, instances: [] }); if (copy) copies[name] = copy; await p.mount(panel(name)); await settle(10);
+      expect(title(), name).not.toContain(name); expect(q(".panel-head .name-to-come"), name).not.toBeNull(); expect(q(".panel-head .sb-search"), name).toBeNull(); status(name); await settle(10); expect(title(), name).toBe("Report Writer"); await p.unmount();
+    }
+  });
+  it("a head that names another agent is not used", async () => {
+    copies["c-t3"] = { saved: Date.parse(NOW), head: head("someone-else"), messages: [row(2, "answer")] }; await p.mount(panel("c-t3")); await settle(10); expect([title().includes("Report Writer"), q(".p-chat textarea")]).toEqual([false, null]);
+  });
+  it("an answer keeps the room of its copy button, with nothing to press in it", async () => {
+    copies["d-t4"] = { saved: Date.parse(NOW), head: head("d-t4"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("d-t4")); await settle(10);
+    expect([p.root.querySelectorAll(".p-chat .msg.agent .msg-tools").length, p.root.querySelectorAll(".p-chat .msg.user .msg-tools").length, p.root.querySelectorAll(".p-chat .msg-tools button").length]).toEqual([1, 0, 0]);
+  });
+  it("the copy's head says who the agent is, never what it was doing", async () => {
+    const keep = await import("/ui/js/chat-copy-keep.js" as string), got = keep.headOf({ ...head("e"), status: "running", state: "working", execution_state: "working", interaction_summary: "secret question", card_v: 4, effort: null });
+    expect(got).toEqual(head("e"));
+  });
+});
+
+describe("the theme of the last chat", () => {
+  it("is what a page starts with, checked like the host's; words an agent chose are not kept outside the encrypted copy", async () => {
+    const kept = { v: 1, name: "ann", theme: { accent: "#d9a13b", colors: { dark: { bg: "#18140c", text: "javascript:1" } } }, paint: {} };
+    const p = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_first_look: JSON.stringify(kept) } });
+    try {
+      vi.resetModules(); const { themeFor } = await import("/assets/app-themes.js" as string), look = await import("/assets/first-look.js" as string);
+      expect(look.lastThemes()).toEqual({ ann: kept.theme }); expect(themeFor("ann")).toEqual({ accent: "#d9a13b", colors: { light: {}, dark: { bg: "#18140c" } } }); expect(themeFor("bob")).toBeNull(); look.forgetLook(); expect(look.lastThemes()).toEqual({});
+      expect(ui("shared/first-look.js")).toContain("workingLabel: _words");
+    } finally { p.restore(); }
+  });
+});
