@@ -50,14 +50,14 @@ const sha = (b: Buffer): string => createHash("sha512").update(b).digest("hex");
 // AGEND-153: the named exception through the whole stack — real coordinator, real Runtime client and socket, the real installer with a fake PowerShell. The dashboard asks `cli.update` (the CLI id and
 // the asker's handle); the Runtime's capability, its owner's switch, its closed table, the manifest, the checksum and the signer decide.
 describe("cli.update: Antigravity to the vendor's latest, through the server's account.request", () => {
-  const old = Buffer.from("MZ-agy-1.5.3"), fresh = Buffer.from("MZ-agy-1.6.4");
-  const URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-6604829099950080/windows-x64/cli_windows_x64.exe";
+  const old = Buffer.from("MZ-agy-1.5.3"), fresh = Buffer.from("MZ-agy-1.6.5");
+  const URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6604829099950080/windows-x64/cli_windows_x64.exe";
   const stack = (options: { content?: Buffer; manifest?: string } = {}) => {
     const reads: string[] = [];
     const root = join(scratch(), "cli");
     const installer = managedInstaller({ root, nodePath: join(root, "no-node.exe"), pins: { antigravity: { ...INSTALLABLE_CLIS.antigravity, bytes: old.length, sha512: sha(old) } },
       run: async (_file, args, { env }) => {
-        if (args[args.length - 1] === MANIFEST_COMMAND) { reads.push("manifest"); return { code: 0, stdout: options.manifest ?? JSON.stringify({ version: "1.6.4", url: URL, sha512: sha(fresh) }) }; }
+        if (args[args.length - 1] === MANIFEST_COMMAND) { reads.push("manifest"); return { code: 0, stdout: options.manifest ?? JSON.stringify({ version: "1.6.5", url: URL, sha512: sha(fresh) }) }; }
         reads.push("download"); writeFileSync(env.AGEND_DOWNLOAD_FILE!, env.AGEND_DOWNLOAD_URL === URL ? options.content ?? fresh : old); return { code: 0, stdout: "" };
       },
       signerOf: async () => ({ status: "Valid", subject: GOOGLE }) });
@@ -78,9 +78,9 @@ describe("cli.update: Antigravity to the vendor's latest, through the server's a
   it("with the switch on: reads the manifest, downloads, verifies, records `cli.update` started/ok, and answers with the version that landed", async () => {
     const s = stack(), f = await fixture({ remoteAccounts: s.remoteAccounts });
     setRemoteSwitch(f.dir, "install", true, 3_600_000);
-    expect(await f.hub.callAccount(f.machineId, "cli.update", { cli: "antigravity", actor: ACTOR })).toEqual({ version: "1.6.4" });
+    expect(await f.hub.callAccount(f.machineId, "cli.update", { cli: "antigravity", actor: ACTOR })).toEqual({ version: "1.6.5" });
     expect(s.reads).toEqual(["manifest", "download"]);
-    expect(managedCliExecutable(s.root, "antigravity")).toMatchObject({ version: "1.6.4" });
+    expect(managedCliExecutable(s.root, "antigravity")).toMatchObject({ version: "1.6.5" });
     expect(audit(f.dir).map(line => JSON.parse(line)).map(line => `${line.action}|${line.outcome}|${line.cli}|${line.actor}`)).toEqual([`cli.update|started|antigravity|${ACTOR}`, `cli.update|ok|antigravity|${ACTOR}`]);
   });
   it("a file that is not the manifest's checksum is refused with the reason and recorded as failed; the old copy stays", async () => {
