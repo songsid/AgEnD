@@ -299,8 +299,8 @@ export function SubTopicChildLine({ name, inst }) {
   if (!sub) return null;
   // M-5472: its tooltip has what the row may have no room for: the parent's whole name, and that it is kept open.
   const of = ts("of", shownAs(inst.parent)), whole = !guestPage() && sub.state === "open" && sub.keep_open ? `${of} · ${ts("keptOpenNote")}` : of;
-  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)} title=${whole} aria-label=${whole}>${of}</a>
-    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span class="sub-topic-paused" role="status" title=${ts("discordPaused")}>${ts("discordPaused")}</span>` : null}
+  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)} title=${whole} aria-label=${whole}><${Icon} name="back" size=${14} /><span class="sub-topic-word">${of}</span></a>
+    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span class="sub-topic-paused" role="status" title=${ts("discordPaused")} aria-label=${ts("discordPaused")}><${Icon} name="alert" size=${14} /><span class="sub-topic-word">${ts("discordPaused")}</span></span>` : null}
     ${!guestPage() && sub.state === "open" && sub.keep_open ? html`<span class="sub-topic-kept">${ts("keptOpenNote")}</span>` : null}
     ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" title=${ts("close")} aria-label=${ts("close")} disabled=${busy} onClick=${() => closeSubTopic(name)}><${Icon} name="clock" size=${14} /><span class="sub-topic-word">${ts("close")}</span></button>`
       : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status" title=${ts("writing")}>${ts("writing")}</span>` : null}</span>`;

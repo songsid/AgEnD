@@ -923,14 +923,16 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
   modelPickerStyles();
+  // M-5472: these tooltips have what the row may have no room for.
+  const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
-    ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
-    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
+    ${inst.runtime === "windows" ? html`<span class="tag hd-windows">Windows</span>` : null}
+    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline" title=${`${t(offlineKey)} · ${machineTitle}`}>${t(offlineKey)}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
       ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
       : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
@@ -1016,7 +1018,8 @@ const MODEL_TAIL_MIN = 64;
  * What the header's row beside the name gives up for the rest to be whole, in this order (M-5469, M-5472), so that no label is
  * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
  * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
- * computer end in "…"; and last, "Archive sub-topic" is its icon, and an offline computer's name is in the tooltip. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * computer end in "…"; "Archive sub-topic" and "Discord sync paused" are icons, and an offline computer's name is in its
+ * tooltip; and last, so are the way to the parent and "Windows". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
  * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
 export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
@@ -1036,7 +1039,7 @@ export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   }
   const logo = !!strip.querySelector(".cli-product-mark");
   if (logo) strip.setAttribute("data-cli", "logo");
-  for (const names of ["short", "off"]) if (over()) row.setAttribute("data-names", names);
+  for (const names of ["short", "off", "least"]) if (over()) row.setAttribute("data-names", names);
   return logo ? "logo" : "none";
 }
 /**

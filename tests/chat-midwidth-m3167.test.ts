@@ -80,24 +80,24 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
   // M-5469, M-5472: a label cut to ")" or "Cla" read like a fault, and a long note cut the button after it.
   it("the header's row gives up its parts in a fixed order until the rest is whole", () => {
     /** The row as a browser lays it out: only the model (and in it nothing else) shrinks; what `at` hides takes no room. */
-    const row = (room: number, w: { cli: number; model?: number; short?: number; note?: number; rest: number; names?: [number, number] }, mark = true) => {
+    const row = (room: number, w: { cli: number; model?: number; short?: number; note?: number; rest: number; names?: [number, number, number] }, mark = true) => {
       const at: Record<string, string | undefined> = {}, on = (o: object) => Object.assign(o, { setAttribute: (k: string, v: string) => { at[k] = v; }, removeAttribute: (k: string) => { delete at[k]; } });   // not a copy: the widths are getters
-      const text = () => (at["data-fit"] === "none" ? 0 : at["data-fit"] === "short" ? w.short! : w.model ?? 0), cli = () => (at["data-cli"] ? 20 : w.cli), others = () => w.rest + (at["data-note"] ? 0 : w.note ?? 0) - (w.names ? { short: w.names[0], off: w.names[1] }[at["data-names"]!] ?? 0 : 0), left = () => Math.max(0, room - others() - cli());
+      const text = () => (at["data-fit"] === "none" ? 0 : at["data-fit"] === "short" ? w.short! : w.model ?? 0), cli = () => (at["data-cli"] ? 20 : w.cli), others = () => w.rest + (at["data-note"] ? 0 : w.note ?? 0) - (w.names ? { short: w.names[0], off: w.names[1], least: w.names[2] }[at["data-names"]!] ?? 0 : 0), left = () => Math.max(0, room - others() - cli());
       const model = w.model === undefined ? null : { getAttribute: () => (w.short === undefined ? null : "x"), get scrollWidth() { return text(); }, get clientWidth() { return Math.min(text(), left()); } };
       const strip = on({ querySelector: (q: string) => (q === ".cli-product-mark" ? (mark ? {} : null) : model), get scrollWidth() { return cli() + Math.min(text(), left()); }, get clientWidth() { return Math.min(cli() + Math.min(text(), left()), Math.max(0, room - others())); } });
       return { at, strip, el: on({ querySelector: (q: string) => (w.note && q.includes(".sub-topic-kept") ? {} : null), clientWidth: room, get scrollWidth() { return others() + cli(); } }) };
     };
     const says = (room: number, w: Parameters<typeof row>[1], mark = true) => { const r = row(room, w, mark), how = chat.fitHeaderRow(r.el, r.strip); return [how, r.at["data-note"] ?? "", r.at["data-names"] ?? ""].join(" ").trim(); };
     const named = { cli: 90, model: 190, short: 50, rest: 150 }, kept = { ...named, note: 250 }, id = { cli: 90, model: 300, rest: 150 };
-    expect([430, 429, 290, 289, 240, 239, 170, 169].map((n) => says(n, named))).toEqual(["full", "short", "short", "none", "none", "logo", "logo", "logo  off"]);
-    // The names end in "…" while that is enough; then the button is its icon.
-    const child = { ...named, names: [40, 100] as [number, number] }; expect([170, 169, 130, 129, 70].map((n) => says(n, child))).toEqual(["logo", "logo  short", "logo  short", "logo  off", "logo  off"]);
+    expect([430, 429, 290, 289, 240, 239, 170, 169].map((n) => says(n, named))).toEqual(["full", "short", "short", "none", "none", "logo", "logo", "logo  least"]);
+    // The names end in "…" while that is enough; then the button is its icon; last, so is the way to the parent.
+    const child = { ...named, names: [40, 100, 150] as [number, number, number] }; expect([170, 169, 130, 129, 70, 69].map((n) => says(n, child))).toEqual(["logo", "logo  short", "logo  short", "logo  off", "logo  off", "logo  least"]);
     // The note goes first, and alone where that is enough: it is a sentence, the model a name.
     expect([680, 679, 430, 429, 240, 239].map((n) => says(n, kept))).toEqual(["full", "full off", "full off", "short off", "none off", "logo off"]);
     // An ID without a short name shows its end, while that is at least 64 px.
     expect([540, 539, 304, 303, 239].map((n) => says(n, id))).toEqual(["full", "tail", "tail", "none", "logo"]);
     // No model known, or no logo for this CLI: its name stays.
-    expect([says(240, { cli: 90, rest: 150 }), says(239, { cli: 90, rest: 150 }), says(239, { ...named, names: [40, 100] }, false)]).toEqual(["full", "logo", "none  short"]);
+    expect([says(240, { cli: 90, rest: 150 }), says(239, { cli: 90, rest: 150 }), says(239, { ...named, names: [40, 100, 150] }, false)]).toEqual(["full", "logo", "none  short"]);
   });
   it("an ID is cut at its start, so its telling end stays, on the button and on the text without one (Prism, #5900)", async () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), rtl = css.split("\n").filter((l) => l.includes("direction: rtl"));
