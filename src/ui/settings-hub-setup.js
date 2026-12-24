@@ -268,7 +268,7 @@ export function HubSetupSettings({ onHold, onOpen } = {}) {
       <form class="form" onSubmit=${step === 3 ? prepare : step === 4 ? e => e.preventDefault() : next}>
       <fieldset class="form" disabled=${busy}>
       ${step === 1 ? html`${field("name", { required: false, max: HUB_NAME_MAX, hint: "nameHint" })}${field("address", { hint: "addressExample" })}
-        ${addresses?.length ? html`<div class="s-row hub-setup-here"><span class="note">${hs("addressHere")}</span>${addresses.map(a => html`<button type="button" class="btn btn-sm mono" key=${a} onClick=${() => update("address", a.includes(":") ? `[${a}]` : a)}>${a}</button>`)}</div>` : null}
+        ${addresses?.length ? html`<div class="field-row hub-setup-here"><span class="note">${hs("addressHere")}</span>${addresses.map(a => html`<button type="button" class="btn btn-sm mono" key=${a} onClick=${() => update("address", a.includes(":") ? `[${a}]` : a)}>${a}</button>`)}</div>` : null}
         ${answer ? html`<p class="note hub-setup-plan" role="status">${hs("plan", form.webOrigin, form.memberOrigin)}${form.webHost && form.webHost === form.memberHost ? " " + hs("planListen", form.webHost, form.webPort, form.memberPort) : ""}${answer.port < 1024 ? " " + hs("planProxy", answer.port, form.webPort) : ""}</p>` : null}
         ${answer && place?.host === answer.host && PLACE_TEXT[place.place] ? html`<div class="form hub-setup-place"><p class="note" role="alert">${hs(PLACE_TEXT[place.place], form.address.trim())}</p>
           ${place.place !== "this-computer" && addresses?.length > 1 ? html`<label class="field" for="hubSetup-listenOn">${hs("listenOn")}<select id="hubSetup-listenOn" value=${form.webHost} onChange=${e => listenOn(e.target.value)} required>
