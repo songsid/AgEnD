@@ -180,6 +180,13 @@ it("a held copy whose receipt is gone counts as unknown, and an administrator's 
   const own = r.takeIn(admin);
   copy("update-handback:x:000000000001", own);
   expect(r.clear().originState.kind).toBe("human");
+  // From the web chat, with the sender verified: the same person, stored next to the message's origin.
+  const fromWeb = (who: ContactPerson): string => r.fm.humanReceiptPayload("worker", { type: "fleet_inbound", content: "from the web", meta: {} },
+    { platform: "web", adapter_id: null, user_id: null, username: null, platform_message_id: null, ingress: "web",
+      authority: { kind: "web-verified", actor: { adapter_id: "fake-bot", user_id: who.userId }, authority_epoch: 0,
+        session: { handle: "fake-session", peer: "loopback", signed_in_at: "2026-12-24T00:00:00.000Z", authorized_at: "2026-12-24T00:00:00.000Z" } } }, "from the web").meta.human_receipt_id;
+  copy("update-handback:x:000000000003", fromWeb(admin));
+  expect(r.clear().originState.people).toEqual([admin]);
   copy("update-handback:x:000000000002", "no-such-receipt");
   expect(() => r.clear()).toThrow(ORIGIN_WAITING);
 });

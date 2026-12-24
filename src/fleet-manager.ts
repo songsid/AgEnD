@@ -641,7 +641,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -14097,8 +14097,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!this.takesPersonOrigin(instance)) return null;
     const id = (body as { meta?: { human_receipt_id?: unknown } } | null)?.meta?.human_receipt_id;
     const row = typeof id === "string" ? this.deliveryOutbox?.getHumanReceipt(id) : undefined;
-    return row?.target_instance === instance ? this.personOrigin(instance, this.contactPersonOf(JSON.parse(row.origin_json) as HumanOrigin), row.message_id)
-      : this.personOrigin(instance, undefined);
+    if (row?.target_instance !== instance) return this.personOrigin(instance, undefined);
+    // A verified web sender is stored next to the origin, not in it (#1939).
+    const origin = JSON.parse(row.origin_json) as HumanOrigin;
+    return this.personOrigin(instance, this.contactPersonOf({ ...origin, authority: receiptAuthority(origin, row.authority_json ?? null) }), row.message_id);
   }
   /** M-5515: from the restart until the hand-back, a held message is only in the update's journal. */
   private heldUpdateOrigins(instance: string): ContactOrigin[] {
