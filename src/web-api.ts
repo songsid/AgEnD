@@ -3976,7 +3976,7 @@ export function handleWebRequest(
     if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
-    json(res, 200, method === "POST" ? check.start() : check.view());
+    json(res, 200, method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view());
     return true;
   }
 

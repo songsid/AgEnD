@@ -42,10 +42,10 @@ export function reasonLine(reason: SetupCheckReason, agent: string | null): stri
 
 export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boolean }): Promise<FinishOutcome> {
   const doFetch = deps.fetch ?? fetch, now = deps.now ?? (() => performance.now()), sleep = deps.sleep ?? (ms => new Promise<void>(r => { setTimeout(r, ms); }));
-  const call = async (method: "GET" | "POST"): Promise<SetupCheckView | null> => {
+  const call = async (method: "GET" | "POST", agent?: string): Promise<SetupCheckView | null> => {
     try {
       const token = readFileSync(join(deps.dataDir, "web.token"), "utf8").trim();
-      const res = await doFetch(`http://127.0.0.1:${deps.port}/ui/setup-check`, { method, headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(5_000) });
+      const res = await doFetch(`http://127.0.0.1:${deps.port}/ui/setup-check${agent === undefined ? "" : `?agent=${encodeURIComponent(agent)}`}`, { method, headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(5_000) });
       return res.ok ? await res.json() as SetupCheckView : null;
     } catch { return null; }
   };
@@ -71,11 +71,16 @@ export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boole
   if (view.state === "none") return "unavailable";
   if (view.state === "answered") return done(view.agent);
 
-  if (!yes(await deps.ask(`  ${t("setup.check.offer", view.agent ?? "")} [Y/n] `))) {
+  /** The agent the person agreed to ask; null: not now. */
+  const agree = async (agent: string): Promise<string | null> => {
+    if (yes(await deps.ask(`  ${t("setup.check.offer", agent)} [Y/n] `))) return agent;
     deps.say(`  ${t("setup.check.later", bold(deps.command))}\n`);
-    return "later";
-  }
-  view = await call("POST");
+    return null;
+  };
+  if (!view.agent) return unfinished(reasonLine("no_agent", null), true);
+  let target = await agree(view.agent);
+  if (!target) return "later";
+  view = await call("POST", target);
   let told = "", missed = 0;
   for (const until = now() + CHECK_CAP_MS; now() < until; view = await call("GET")) {
     // The fleet may restart under us (an update, a crash): a few missed answers are not the end.
@@ -83,7 +88,12 @@ export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boole
     missed = 0;
     if (view.state === "answered") return done(view.agent);
     if (view.state === "failed") return unfinished(reasonLine(view.reason, view.agent), true);
-    if (view.state === "open") { view = await call("POST"); await sleep(1_000); continue; }   // a restarted fleet: asked again, as the person wanted
+    if (view.state === "open") {
+      if (!view.agent) return unfinished(reasonLine("no_agent", null), true);
+      // Another agent is the first one now: the person is asked about it too. The same one: a restarted fleet, asked again as they wanted.
+      if (view.agent !== target) { target = await agree(view.agent); if (!target) return "later"; told = ""; }
+      view = await call("POST", target); await sleep(1_000); continue;
+    }
     if (view.state !== "none" && view.state !== told) {
       told = view.state;
       deps.say(`  ${t(view.state === "asked" ? "setup.check.asked" : "setup.check.waiting", view.agent ?? "")}`);

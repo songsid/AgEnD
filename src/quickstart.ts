@@ -499,15 +499,20 @@ export function retireOldBotTokens(envPath: string, oldFleet: unknown, now = Dat
 }
 
 /** #2910: the web-only path's first agent — a name, and a folder (none typed: its own workspace under AGEND_HOME). */
-export async function askFirstAgent(rl: Pick<import("node:readline/promises").Interface, "question">, step: string): Promise<{ name: string; workingDirectory: string; ownWorkspace: boolean }> {
+export async function askFirstAgent(rl: Pick<import("node:readline/promises").Interface, "question">, step: string,
+  /** A name answered last time (it goes on at the folder), and where a name just answered is kept (M-5487). */
+  kept: { name?: string; keepName?(name: string): void } = {}): Promise<{ name: string; workingDirectory: string; ownWorkspace: boolean }> {
   const { defaultWorkingDirectory, instanceNameInvalid } = await import("./quickstart-api.js");
   console.log(`\n${bold(t("qs.agent_title", step))}`);
-  let name: string;
-  for (;;) {
+  let name = kept.name ?? "";
+  const known = !!name && !instanceNameInvalid(name);
+  if (known) keptLine("Agent", name);
+  while (!known) {
     name = (await rl.question(`  ${t("qs.agent_name", "agent-1")} `)).trim() || "agent-1";
     if (!instanceNameInvalid(name)) break;
     console.log(`  ${yellow(t("qs.agent_name_invalid"))}`);
   }
+  if (!known) kept.keepName?.(name);
   const own = defaultWorkingDirectory(name);
   for (;;) {
     const typed = (await rl.question(`  ${t("qs.agent_dir", own)} `)).trim();
@@ -1072,7 +1077,7 @@ export async function runQuickstart(): Promise<void> {
     const platforms: PlatformResult[] = [];
     let agent: Awaited<ReturnType<typeof askFirstAgent>> | null = null;
     if (webOnly) {
-      agent = saved.agent ?? await askFirstAgent(rl, `2/${steps}`);
+      agent = saved.agent ?? await askFirstAgent(rl, `2/${steps}`, { name: saved.agentName, keepName: agentName => keep({ agentName }) });
       if (saved.agent) { console.log(`\n${bold(t("qs.agent_title", `2/${steps}`))}`); keptLine("Agent", `${agent.name} → ${agent.workingDirectory}`); console.log(); }
       keep({ agent });
     } else {
