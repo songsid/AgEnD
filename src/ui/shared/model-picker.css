@@ -87,8 +87,8 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model > bdi { display: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model::after { content: attr(data-short); direction: ltr; unicode-bidi: isolate; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="none"] > :is(.chat-cli-dot, .chat-cli-model) { display: none; }
-/* Clip the start of long IDs. The isolated label keeps its reading order. */
-.p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:last-child { direction: rtl; }
+/* Clip the start of long IDs, on the button and on the text a guest has (Prism, #5900). The isolated label keeps its reading order. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli > .chat-cli-model { direction: rtl; }
 .p-chat > .panel-head:not(.ws-pane-head) .chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .hd-chip { min-height: var(--tap); }

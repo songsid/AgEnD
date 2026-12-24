@@ -1049,7 +1049,7 @@ function HeaderCli({ inst, guest, onPick }) {
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${cli}</button>
         <span class="chat-cli-dot" aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry chat-cli-model" data-short=${short} title=${modelTitle} aria-label=${modelTitle}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); onPick("model"); }}><bdi>${model}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short}><bdi>${model}</bdi></span>` : ""}`}
+        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
     </span>`;
 }
 

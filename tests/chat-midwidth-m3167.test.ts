@@ -88,6 +88,13 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     }
     expect(chat.fitHeaderModel({ querySelector: () => null })).toBe("full");
   });
+  it("an ID is cut at its start, so its telling end stays, on the button and on the text without one (Prism, #5900)", async () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), rtl = css.split("\n").filter((l) => l.includes("direction: rtl"));
+    expect(rtl).toEqual([".p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli > .chat-cli-model { direction: rtl; }"]);
+    const id = "openrouter/example/some-long-model-name-2026-preview", both = [{}, { capabilities: { chat: true, commands: false } }], seen: unknown[] = [];
+    for (const more of both) { const { pg } = await app(1000, { model: id, ...more }), m = $(pg, ".chat-cli > .chat-cli-model"); seen.push([m.tagName.toLowerCase(), m.querySelector("bdi").textContent, String(m.getAttribute("title")).includes(id), m.getAttribute("data-short")]); }
+    expect(seen).toEqual([["button", id, true, null], ["span", id, true, null]]);
+  });
   it("…its whole name stays in the page and on its button; without room for the button, on the CLI's", async () => {
     let room = 500; const rows = new Set<{ fn: () => void }>(); const before = (globalThis as any).ResizeObserver;
     (globalThis as any).ResizeObserver = class { constructor(public fn: () => void) {} observe(el: any) { if (el.classList?.contains("panel-title")) rows.add(this); } disconnect() { rows.delete(this); } };
