@@ -104,6 +104,7 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:is([data-names="off"], [data-names="least"]):has(.chat-cli) .sub-topic-of > .sub-topic-paused,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="least"]:has(.chat-cli) .sub-topic-of > a,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="least"]:has(.chat-cli) > .sub-topic-of:not(:has(> span.sub-topic-hd)) { flex: none; min-width: 0; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="least"]:has(.chat-cli) .sub-topic-of > span.sub-topic-hd { min-width: 4rem; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="least"]:has(.chat-cli) > .runtime-machine-offline { flex: 0 1 auto; min-width: 5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .chat-cli-name { display: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .cli-product-mark { margin-right: 0; }
