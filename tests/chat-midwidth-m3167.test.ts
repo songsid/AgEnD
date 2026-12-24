@@ -27,7 +27,8 @@ beforeAll(async () => {
   chat.boot({ stream: { on() {} }, boot: null, deps: { fetch: () => new Promise(() => {}) } });
   dom.restore();
 });
-afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
+// The last one first: each page puts back what was there before it, which for a second page is the first (as web-usage-rail-1673).
+afterEach(async () => { for (const p of mounted.splice(0).reverse()) { await p.unmount(); p.restore(); } });
 const PANELS = () => new Map<string, any>([["chat", { load: async () => chat.ChatPanel }],
   ...["view", "fleet", "settings", "needs", "details", "log"].map((k) => [k, { Component: () => h("div", { class: `stub-${k}` }, k) }] as [string, any])]);
 
