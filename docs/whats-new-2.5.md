@@ -15,7 +15,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ## Highlights
 
-- **Sub-topics.** Branch a conversation into a child chat with its own copy of the agent, worktree and branch. **Archive sub-topic** first asks the sub-topic to write a conclusion for its agent. If that turn doesn't finish, it is archived without one.
+- **Sub-topics.** Branch a conversation into a child chat with its own copy of the agent, worktree and branch. **Archive sub-topic** first asks the sub-topic to write a conclusion for its agent. If the conclusion isn't finished, the sub-topic is archived without one.
 - **Quick replies.** Save up to three messages per agent or team and send one with a tap above the message box, from Telegram's buttons or with `/q` in Discord.
 - **Agent secrets you control.** AgEnD stores agents' secrets encrypted outside their workspaces. Paste a secret into a masked web form and choose **Secret**, which the agent can read, or **Top secret**, which the agent can use but not read.
 - **Needs you remembers what you've seen.** **Got it** hides a reminder until it changes, and **Mark as read** clears the unread count while the decision stays open. Quota problems show as one line per account.
@@ -27,7 +27,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ## Before you upgrade
 
-- **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** Coming from 2.4.x has no **Go back**: going back to 2.4 means restoring this backup. Back up your agents' working folders as well, not only `~/.agend`.
+- **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** There is no **Go back** from 2.4.x, so going back to 2.4 means restoring this backup. Back up your agents' working folders as well, not only `~/.agend`.
 - **A Hub upgraded to 2.5 can't go back on its own.** 2.4.x refuses the new Hub database, so a Hub host goes back to 2.4 only by restoring its backup.
 - **Agent secrets move into encrypted storage.** AgEnD verifies an encrypted copy of each existing secret file before it moves it. 2.4 can't read the encrypted copies, so after going back, any secret that isn't in your backup has to be entered again.
 - **Updates still start right away.** `agend update` and **Update now** use the same updater as 2.4.x. Trial updates and **Go back** are optional; see Setup and updates below.
@@ -146,7 +146,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - Accounts stay visible during a partial usage refresh, waiting accounts show usage sooner, and a usage reading never moves to a recreated account.
 - On phones, the drawer's agent filter sits right above the iPhone keyboard, and showing or hiding quick replies no longer makes the message box jump.
 - AgEnD uses less CPU when several parts read the same agent's screen, and stays responsive while loading large usage records.
-- When a Claude usage sign-in's access token can't be renewed, the account card, sign-in dialog and sidebar all prompt you to sign in again instead of showing "Connected" or "Waiting for update".
+- When a Claude usage sign-in's access token can't be renewed, the account card, sign-in dialog and sidebar all prompt you to sign in again instead of showing "Connected" or "Renewal pending".
 - Accounts keep their place in the usage panel when a refresh fails.
 - After a crash or a reboot, stopping or reloading AgEnD never ends another program that got AgEnD's old process number.
 - A page, chat or list that couldn't load says so, with a way to try again, instead of looking empty.
