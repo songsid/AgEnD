@@ -737,4 +737,74 @@ describe("List multi-select batch operations (status, assignee, priority, projec
     await settle(6);
     expect(q(".tb-batch-bar")).toBeNull();
   });
+
+  it("Home keyboard shortcuts (J/K + Enter, C, /, ?) work on upgraded Waiting Zone 1 cards and stay isolated while typing replies", async () => {
+    const mAsk = card({ id: "M-5", projectId: 2, title: "Need product sign-off", status: "blocked", assignee: "dev-b", waitsForPerson: true, blockedReason: "Ship dark default?", priority: "urgent", version: 2, sort: 1 });
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [P1, P2, P_ARCH], cards: [M1, M2, M3, M4, mAsk], boardOff: ["off-bot"] };
+      if (path === "/ui/tasks/cards/M-5" && method === "GET") {
+        return { card: mAsk, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [] };
+      }
+      return baseHandler(path, method, body);
+    };
+    await p.unmount();
+    (globalThis as any).localStorage.removeItem("agend_tasks_project");
+    await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|home-kbd-${++mounts}|en` }));
+    await settle(10);
+
+    // Waiting cards on Home: M-5 (question) then M-3 (review).
+    expect(qa("section.tb-waiting [data-wait]").map((el) => el.getAttribute("data-wait"))).toEqual(["M-5", "M-3"]);
+
+    // J selects M-5, J again selects M-3, K moves back to M-5; focus lands on .cmd-ask-title.
+    fire((globalThis as any).document, "keydown", { key: "j" });
+    await settle(4);
+    expect(q(".cmd-ask-card.is-kbd-selected")?.getAttribute("data-wait")).toBe("M-5");
+    expect((globalThis as any).document.activeElement).toBe(q('[data-wait="M-5"] .cmd-ask-title'));
+
+    fire((globalThis as any).document, "keydown", { key: "j" });
+    await settle(4);
+    expect(q(".cmd-ask-card.is-kbd-selected")?.getAttribute("data-wait")).toBe("M-3");
+
+    fire((globalThis as any).document, "keydown", { key: "k" });
+    await settle(4);
+    expect(q(".cmd-ask-card.is-kbd-selected")?.getAttribute("data-wait")).toBe("M-5");
+
+    // Typing inside M-5's inline reply input must NOT fire shortcuts (C, ?, /).
+    const replyInput = q('[data-wait="M-5"] .cmd-ask-reply input');
+    replyInput.focus();
+    fire(replyInput, "keydown", { key: "c" });
+    fire(replyInput, "keydown", { key: "?", shiftKey: true });
+    await settle(4);
+    expect(q("dialog")).toBeNull();
+    (globalThis as any).document.body.focus?.();
+    if ((globalThis as any).document.activeElement === replyInput) (globalThis as any).document.activeElement = (globalThis as any).document.body;
+
+    // Enter on selected M-5 opens its CardPage.
+    fire((globalThis as any).document, "keydown", { key: "Enter" });
+    await settle(10);
+    expect(q(".tp")?.getAttribute("data-card")).toBe("M-5");
+    fire(q(".tp-back"), "click");
+    await settle(8);
+    expect(q(".tb-home")).toBeTruthy();
+
+    // / focuses Home SearchBox input.
+    fire((globalThis as any).document, "keydown", { key: "/" });
+    await settle(4);
+    expect((globalThis as any).document.activeElement).toBe(q(".tb-home .tb-search input"));
+    (globalThis as any).document.activeElement = (globalThis as any).document.body;
+
+    // C opens CreateMainDialog from Home; ? opens Shortcuts dialog.
+    fire((globalThis as any).document, "keydown", { key: "c" });
+    await settle(6);
+    expect(q("dialog .tb-qc")).toBeTruthy();
+    fire(q("dialog .dlg-x"), "click");
+    await settle(6);
+
+    fire((globalThis as any).document, "keydown", { key: "?", shiftKey: true });
+    await settle(6);
+    expect(q("dialog .tb-shortcuts")).toBeTruthy();
+    fire(q("dialog .dlg-x"), "click");
+    await settle(6);
+  });
 });
