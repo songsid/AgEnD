@@ -10,6 +10,49 @@
 .work-bar .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-bar .elapsed, .work-bar .pulse { flex: none; }
 @media (max-width: 899px), (pointer: coarse) { .work-bar { block-size: var(--tap, 44px); min-block-size: var(--tap, 44px); max-block-size: var(--tap, 44px); } }
+/* M-5473 (the user): the agent's state, Stop and its subagents come and go without moving a message or the box. They have
+   one place that is always there (panel-chat.js .work-line): with quick replies the right end of their row, which gives
+   them room by scrolling (the chips keep their places); without, the strip above; on a phone the line above the box.
+   Nothing here wraps, and no row's height depends on whether they show. */
+.work-line { position: relative; order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.work-line > :is(.work-bar, .chat-meta) { flex: 1 1 auto; min-width: 0; }
+.composer-shortcuts:has(> .qr) { position: relative; display: grid; grid-template-columns: minmax(9rem, 1fr) fit-content(19rem); align-items: center; column-gap: var(--s-2); }
+.composer-shortcuts:has(> .qr):has(.subagent-progress) { grid-template-columns: minmax(8rem, 1fr) fit-content(30rem); }
+/* A reply's width doesn't follow the row's: as a share of it, each one shrank as the state came, and moved the next. */
+.composer-shortcuts:has(> .work-line) .qr-chip { max-width: 22rem; }
+.composer-shortcuts:has(> .qr) > .qr { grid-column: 1; min-width: 0; max-width: 100%; }
+.composer-shortcuts:has(> .qr) > .work-line { grid-column: 2; position: static; order: 0; }
+.composer-shortcuts:has(> .qr) > .work-line > .work-bar.idle { display: none; }
+/* Where scrollbars take room (Windows, or a Mac set to show them), the replies get one when the state joins their row, and the
+   row grew by it (Prism, #5902). So the list has one height with or without: the chips and, under them, 12 px for a thin
+   scrollbar, 8 of which are the gap to the box that is there anyway. */
+.composer-shortcuts .qr-list { box-sizing: border-box; block-size: calc(var(--qr-btn) + 16px); margin-block-end: calc(-1 * var(--s-2)); padding: 4px 4px 0; align-items: flex-start; overflow-y: hidden; scrollbar-width: thin; }
+/* With the context's controls: theirs is the first row, and the state's; the quick replies have the second. */
+.composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: 30px; }
+.composer-shortcuts:has(> .qr):has(> .quick-actions) > .qr { grid-row: 2; grid-column: 1 / -1; }
+/* …on a wide desk all three share one row, as before (not in a split pane, which is half as wide). */
+@media (min-width: 1200px) {
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(19rem); }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .qr { grid-row: 1; grid-column: 2; }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(6.5rem, 1fr) fit-content(30rem); }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .work-line { grid-column: 3; }
+}
+/* Writing a quick reply takes the whole width: the state is above it, in a row that stays as long as that does. */
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .qr { grid-row: 2; grid-column: 1 / -1; }
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: 30px; }
+/* The subagents: a chip on that line; their list opens upward over the messages. */
+.work-line > .subagent-progress { flex: none; min-width: 0; margin: 0; border-radius: var(--r-full); }
+/* Beside quick replies the chip gives way first, down to its name; the state has what it needs, to the pixel. (Shrinking both
+   by a flex ratio takes a fraction of a pixel from the state too, enough for "處理…".) */
+.composer-shortcuts:has(> .qr) > .work-line:has(> .subagent-progress) { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, max-content); }
+/* One line high and wrapping: counts that don't fit whole go to a second line nobody sees, instead of being cut to "1…". */
+.work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
+.work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
+.work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }
+.composer-shortcuts:has(> .qr) > .work-line:has(> .subagent-progress[data-counts="off"]) { grid-template-columns: max-content minmax(0, max-content); }   /* the chip is its name, in any language */
+.subagent-count { display: none; }
+.work-line .subagent-panel { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; right: 0; max-width: 40rem; margin-inline-start: auto; padding-top: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); }
+.dock:has(.subagent-progress[open]) { z-index: 6; }
 /* M-3167: the context ring and the model picker beside the box are drawn wherever the composer has them — a phone (M-3115)
    and a desk up to 1439 px (panel-chat.js COMPOSER_TOOLS_Q) — so they are always styled. Outside a media query: a window
    resized across 899 px left them unstyled (a grey "56" box, the model on a grey block). */
@@ -84,7 +127,15 @@
   .chat-meta-right .webauth-row :is(button, a) { min-height: 32px; color: var(--warn); font-weight: var(--fw-semibold); }
   .chat-meta-stop { min-height: 32px; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font: inherit; font-weight: var(--fw-semibold); }
   .p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .chat-meta-stop { display: none; }   /* M-3198: files-only, Stop stays */
-  .p-chat .dock:has(.chat-meta.busy) .qa-line { display: none; }
+  .p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }   /* M-5473: unseen while the agent works, its place kept */
+  /* The chip: a full tap target, drawn as small as the line. How many there are is all it says; its title and its list say the rest. */
+  .work-line { gap: var(--s-1); }
+  .work-line > .subagent-progress > summary { position: relative; height: 24px; min-height: 24px; padding: 0 6px; gap: var(--s-1); flex-wrap: nowrap; font-size: var(--fs-xs); line-height: 24px; overflow: visible; }
+  .work-line > .subagent-progress > summary::after { content: ""; position: absolute; inset: calc((24px - var(--tap)) / 2) 0; }
+  .work-line > .subagent-progress { flex: none; min-width: 0; }
+  .work-line .subagent-count { display: inline; font-weight: var(--fw-regular); }
+  .work-line > .subagent-progress > summary .note { display: none; }
+  .work-line .subagent-panel { margin-inline: 0; }
   .p-chat .dock:has(.chat-meta) .composer-row { display: none; }
   /* Five lines, then it scrolls: the box's padding is in its height (border-box), and since M-3222 one line with its padding is
      a tap target tall — so the cap is four more lines on top of that (Fable, #4038). */
