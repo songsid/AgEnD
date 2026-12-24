@@ -102,11 +102,15 @@ describe("one fleet UI across runtimes",()=>{
     const status={instances:[linuxRow,remote],windows_cli:true};app.applyStatus(status);emit("status",status);
     await mountNative();expect(p.root.querySelector(".runtime-machine-tag").textContent).toBe("Build desktop");
     expect(p.root.querySelector(".runtime-machine-offline").textContent).toBe("Computer offline");
+    // To a screen reader one tag says it all, whatever the header has room for (Prism, #5910): its state while offline, else the computer's.
+    const said=()=>[".hd-windows",".runtime-machine-tag",".runtime-machine-offline"].map(q=>p.root.querySelector(`.panel-sub ${q}`)).map(e=>e&&[e.getAttribute("role"),e.getAttribute("aria-label"),e.getAttribute("aria-hidden")]);
+    expect(said()).toEqual([[null,null,"true"],[null,null,"true"],["img","Computer offline · Computer: Build desktop · Windows",null]]);
     const input=p.root.querySelector("#msgIn");input.value="Keep remote draft";fire(input,"input");await settle();fire(input,"keydown",{key:"Enter"});await settle();
     expect(p.root.querySelector("#sendBtn").disabled).toBe(true);expect(input.value).toBe("Keep remote draft");expect(sent.some(item=>item.path==="/ui/send")).toBe(false);
     expect(p.root.querySelector(".runtime-machine-unavailable").textContent).toContain("Build desktop");
     const online={instances:[linuxRow,{...remote,machine_status:"online"}],windows_cli:true};app.applyStatus(online);emit("status",online);await settle();
     expect(p.root.querySelector("#sendBtn").disabled).toBe(false);expect(input.value).toBe("Keep remote draft");expect(p.root.querySelector(".runtime-machine-unavailable")).toBeNull();
+    expect(said()).toEqual([[null,null,"true"],["img","Computer: Build desktop · Windows",null],null]);
   });
   it("labels a native agent whose CLI version AgEnD has not audited (cc3ce4fe), and nothing for a verified one",async()=>{
     const unverified={...nativeRow(),machine_id:nativeId,machine_name:"Build desktop",machine_status:"online",native_cli_version:"0.199.0",native_cli_verification:"unverified"};

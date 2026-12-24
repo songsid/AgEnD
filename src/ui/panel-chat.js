@@ -923,16 +923,18 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
   modelPickerStyles();
-  // M-5472: these tooltips have what the row may have no room for.
+  // M-5472: these tooltips have what the row may have no room for. To a screen reader one tag says it all, whichever are drawn
+  // (Prism, #5910): the computer's, or its state while it is offline; the others are hidden from it, so nothing is read twice.
   const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
+  const offlineTitle = inst.machine_id && inst.machine_status !== "online" ? `${t(offlineKey)} · ${machineTitle}` : "";
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
-    ${inst.runtime === "windows" ? html`<span class="tag hd-windows">Windows</span>` : null}
-    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline" title=${`${t(offlineKey)} · ${machineTitle}`}>${t(offlineKey)}</span>` : null}` : null}
+    ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
+    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
       ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
       : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
@@ -1062,7 +1064,9 @@ function HeaderCli({ inst, guest, onPick }) {
     watch.observe(room);
     return () => watch.disconnect();
   });
-  return html`<span class="chat-cli" ref=${strip} title=${!buttons && gone ? `${cli}${model ? ` · ${model}` : ""}` : undefined}>
+  // Text without buttons: one image to a screen reader, named in full whatever of it is drawn (Prism, #5910). The buttons have names of their own.
+  const whole = `${cli}${model ? ` · ${model}` : ""}`;
+  return html`<span class="chat-cli" ref=${strip} role=${buttons ? undefined : "img"} aria-label=${buttons ? undefined : whole} title=${!buttons && gone ? whole : undefined}>
       ${buttons ? html`
         <button type="button" class="hd-chip chat-model-entry" title=${gone ? cliName : mw("backend")} aria-label=${cliName}
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} /><span class="chat-cli-name">${cli}</span></button>

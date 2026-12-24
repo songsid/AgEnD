@@ -105,6 +105,9 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     const id = "openrouter/example/some-long-model-name-2026-preview", both = [{}, { capabilities: { chat: true, commands: false } }], seen: unknown[] = [];
     for (const more of both) { const { pg } = await app(1000, { model: id, ...more }), m = $(pg, ".chat-cli > .chat-cli-model"); seen.push([m.tagName.toLowerCase(), m.querySelector("bdi").textContent, String(m.getAttribute("title")).includes(id), m.getAttribute("data-short")]); }
     expect(seen).toEqual([["button", id, true, null], ["span", id, true, null]]);
+    // The text without buttons is one image to a screen reader, named in full whatever of it is drawn (Prism, #5910).
+    const { pg } = await app(1000, { model: "claude-opus-5-5", capabilities: { chat: true, commands: false } }), strip = $(pg, ".chat-cli");
+    expect([strip.getAttribute("role"), strip.getAttribute("aria-label"), strip.getAttribute("title")]).toEqual(["img", expect.stringMatching(/^Claude Code · .*claude-opus-5-5/), null]);
   });
   it("…its whole name stays in the page and on its button; without room for the button, on the CLI's", async () => {
     let room = 500; const rows = new Set<{ fn: () => void }>(); const before = (globalThis as any).ResizeObserver;

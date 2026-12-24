@@ -5,6 +5,7 @@
 // belong to an offline computer. Counted per label, letter by letter as drawn: a cut one shows more than three letters, or it isn't there and
 // its whole text is a tooltip or a name of something in the row that is drawn. No button is cut or missing (but the reasoning level's, which the page
 // leaves out below 1440 px), nothing overlaps, and no step is taken while the one before it would do.
+// And apart from the tooltips: at every width, with all of them taken out, the names a screen reader gets (Playwright's aria snapshot) hold every text whole.
 //   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [KINDS=plain,child] npx tsx scripts/manual/smoke/smoke-m5472-header-labels.mts
 import { bootFixture, matrix, caseName, shotPath } from "../smoke-fixture/index.mts";
 import { publicRoster } from "../smoke-fixture/public-roster.mts";
@@ -24,6 +25,10 @@ const KINDS: Record<string, (all: any[]) => void> = {
   unverified: (all) => { Object.assign(all.find((i) => i.name === me), { runtime: "windows", native_adapter: "pane", native_cli_verification: "unverified", native_cli_version: "2.9.9", capabilities: { chat: true, settings: true, commands: true, effort: false, log: true, details: true } }); },
   textonly: (all) => { Object.assign(all.find((i) => i.name === me), { capabilities: { chat: true, settings: true, commands: false, effort: true, log: true, details: true } }); },
 };
+// Every text of the row, drawn or not, and the row as a screen reader has it, without tooltips.
+const TEXTS = `(() => { const row = document.querySelector(".p-chat > .panel-head .panel-sub"), out = [], walk = (n) => { for (const c of n.childNodes) if (c.nodeType === 3) { if (/[\\p{L}\\p{N}]/u.test(c.data) && !(c.parentElement.closest(".panel-sub > .hd-chip") && innerWidth < 1440)) out.push(c.data.trim()); } else if (c.nodeType === 1 && !c.matches("svg, .menu-list")) walk(c); }; walk(row);
+  for (const e of [row, ...row.querySelectorAll("[title]")]) if (e.title) { e.dataset.tip = e.title; e.removeAttribute("title"); } return out; })()`, TIPS = `(() => { for (const e of document.querySelectorAll("[data-tip]")) { e.title = e.dataset.tip; delete e.dataset.tip; } })()`;
+const letters = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 let kind = "plain"; const real = fx.fm.getUiStatus.bind(fx.fm);
 fx.fm.getUiStatus = () => { const s = structuredClone(real()), mine = s.instances.find((i: any) => i.name === me); Object.assign(mine, named); KINDS[kind]!(s.instances); return s; };
 const LOOK = `(() => { const head = document.querySelector(".p-chat > .panel-head"), row = head.querySelector(".panel-sub"), clip = row.getBoundingClientRect(), bad = [], out = [], drawn = (e) => { const s = getComputedStyle(e); return s.display !== "none" && s.visibility !== "hidden"; };
@@ -45,7 +50,8 @@ for (const c of matrix("desk-light-zh-TW,desk-dark-en")) for (const k of (proces
   if (open && !["plain", "child", "textonly"].includes(k)) continue; kind = k; const key = `${caseName(c)}-${k}${open ? "-panel-open" : ""}`, { ctx, page, csp } = await fx.page(c, { path: `/ui/chat/${me}`, storage: { agend_usage_rail: open ? "1" : "0" } }), errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
   try {
     await page.setViewportSize({ width: 1440, height: 800 }); await page.locator(".p-chat > .panel-head .panel-sub").waitFor({ state: "attached" }); await page.waitForTimeout(400); const seen: string[] = []; let last = "";
-    for (const w of [...WIDTHS].reverse()) { await page.setViewportSize({ width: w, height: 800 }); await page.waitForTimeout(60); const m: any = await page.evaluate(LOOK); if (m.bad.length) seen.push(`${w}: ${m.bad.join("; ")}`); if (process.env.ROWS === "1" && (m.out !== last || w === 1024)) { console.log(`      ${key} ${w}: ${m.out} ${m.room} px left`); last = m.out; }
+    for (const w of [...WIDTHS].reverse()) { await page.setViewportSize({ width: w, height: 800 }); await page.waitForTimeout(60); const m: any = await page.evaluate(LOOK); if (m.bad.length) seen.push(`${w}: ${m.bad.join("; ")}`); const texts = await page.evaluate(TEXTS) as string[], heard = letters(await page.locator(".p-chat > .panel-head .panel-sub").ariaSnapshot()), lost = texts.filter((x) => !heard.includes(letters(x))); await page.evaluate(TIPS); if (lost.length) seen.push(`${w}: a screen reader misses ${lost.map((x) => JSON.stringify(x.slice(0, 30))).join(", ")}`);
+      if (process.env.ROWS === "1" && (m.out !== last || w === 1024)) { console.log(`      ${key} ${w}: ${m.out} ${m.room} px left`); last = m.out; }
       if (!open && [1024, 1104, 1200, 1392].includes(w)) await page.screenshot({ path: shotPath(SMOKE, c, `${k}-${w}`), clip: { x: 0, y: 0, width: w, height: 60 } }); }
     const said = [...errors, ...(await csp())]; if (said.length) seen.push(said.join(" | ")); console.log(seen.length ? "FAIL" : "ok  ", key, seen.length ? `${seen.length} of ${WIDTHS.length} widths; first: ${seen[0]}; last: ${seen.at(-1)}` : ""); if (seen.length) bad.push(key);
   } catch (e) { bad.push(key); console.log("BROKE", key, String(e).split("\n").slice(0, 2).join(" | ")); }
