@@ -75,7 +75,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
   });
 
   it.each([["en", "This is off for your account on this Hub. A Hub administrator can turn it on in Administration → Features → AI apps.", "Open AI apps settings"],
-    ["zh-TW", "這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI App」中開啟。", "開啟 AI App 設定"]])("#5877: the off card says who can turn it on, with no command; only an administrator gets the button (%s)", async (lang, off, open) => {
+    ["zh-TW", "這個 Hub 尚未對你的帳號開放這項功能。Hub 管理員可以在「管理 → 功能 → AI\u00a0App」中開啟。", "開啟 AI App 設定"]])("#5877: the off card says who can turn it on, with no command; only an administrator gets the button (%s)", async (lang, off, open) => {
     for (const admin of [false, true]) {
       for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }   // one page at a time
       const pg = page({ url: `http://127.0.0.1:19280${AI_APPS}` }); mounted.push(pg); i18n.setLang(lang, { store: false });
