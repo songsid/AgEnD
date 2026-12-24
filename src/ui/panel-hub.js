@@ -98,10 +98,10 @@ const ha = key => t(`hubAccess.${key}`);
 // M-3162: Administration's tabs. S-297 (S-293 §3): six tabs, each answering one question — Overview, People and Fleets,
 // Teams, Permissions, Features, This Hub; "Manage" is gone (its cards went to the tab that owns them).
 register("hubAdminTabs", {
-  en: { label: "Administration", overview: "Overview", manage: "Manage", people: "People and Fleets", permissions: "Permissions", features: "Features", teams: "Teams", groups: "Groups", roles: "Roles and permissions",allowedList:"Allowed list", thisHub: "This Hub",
+  en: { label: "Administration", overview: "Overview", manage: "Manage", people: "People and Fleets", permissions: "Permissions", features: "Features", teams: "Teams", groups: "Groups", roles: "Roles and permissions",allowedList:"Allowed list", thisHub: "This Hub", links: "Shared links",
     featuresLead: "Each feature’s switch, and who can use it. You cannot read anyone’s chats here.",
     signInTitle: "Who can sign in", signInBody: "Everyone in the directory connection’s range can sign in with their organization account. Connecting a Fleet is set separately below.", signInEdit: "Edit AD connection" },
-  "zh-TW": { label: "管理", overview: "總覽", manage: "管理項目", people: "成員與 Fleet", permissions: "權限", features: "功能", teams: "團隊", groups: "群組", roles: "角色與權限",allowedList:"允許清單", thisHub: "這個 Hub",
+  "zh-TW": { label: "管理", overview: "總覽", manage: "管理項目", people: "成員與 Fleet", permissions: "權限", features: "功能", teams: "團隊", groups: "群組", roles: "角色與權限",allowedList:"允許清單", thisHub: "這個 Hub", links: "分享連結",
     featuresLead: "每個功能的開關，以及誰可以用。這裡看不到任何人的對話。",
     signInTitle: "誰可以登入", signInBody: "目錄連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
 });
@@ -528,7 +528,7 @@ export function HubPanel({ route }) {
   useEffect(() => { if (oldSettings) navigate(movedSettingsPath(oldSettings), { replace: true }); }, [oldSettings]);
   const consentPage = appConsentPage(s, tab, view);
   const retired = tab === "personal-retired" || (tab !== "ask" && sectionParam() === "personal-agents");
-  const pageName = retired ? pointer("personalTitle") : companyPage ? joinTitle() : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "person" ? personText("title") : view === "settings" ? hc("settings") : view === "teams" ? ht("mine") : hc("chats");
+  const pageName = retired ? pointer("personalTitle") : companyPage ? joinTitle() : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "person" ? personText("title") : view === "settings" ? hc("settings") : view === "teams" ? ht("mine") : view === "links" ? hat("links") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
     : html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><${Skeleton} variant="rows" lines=${4} /></div>`
@@ -553,6 +553,9 @@ export function HubPanel({ route }) {
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person, takeInitialSeed: () => takeTeamsSeed(hubClient(), "page") }} /></div></div></div>`;
+  if (s && tab === "ask" && view === "links" && linksLive(s)) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-links">
+    <${PanelHeader} title=${hat("links")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner s-section-layout">
+      <${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-shared-links.js")} name="SharedLinks" props=${{ client: hubClient() }} /></div></div></div>`;
   // The chats draw their own header (the room's); the other pages keep the panel's.
   // M-4170: keyed — another page is a new panel, not this one's body moved under (or out from under) a header.
   if (s !== null && tab === "ask" && !legacyApps) return html`<div key="hub-chats" data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
@@ -1147,17 +1150,18 @@ export function HubSide({ onPick } = {}) {
   const tab = route && route.panel === "hub" ? route.tab : "ask";
   const view = viewParam();
   const consent = appConsentPage(s, tab, view);
-  const here = (key) => key === "teams" ? tab === "ask" && view === key
-    : key === "ask" ? tab === "ask" && !consent && view !== "settings" && view !== "teams" : tab === key;
+  const here = (key) => key === "teams" || key === "links" ? tab === "ask" && view === key
+    : key === "ask" ? tab === "ask" && !consent && view !== "settings" && view !== "teams" && view !== "links" : tab === key;
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const row = (key, href, icon, label) => html`<a class=${`side-row${here(key) ? " active" : ""}`} href=${href} aria-current=${here(key) ? "page" : undefined}
     onClick=${(e) => go(e, href)}><${Icon} name=${icon} /><span class="grow">${label}</span></a>`;
   // On the chats' own home (no room open, no filter) the page already says "No chats yet": the list doesn't say it twice (Argon #19).
-  const home = tab === "ask" && view !== "settings" && !roomParam();
+  const home = tab === "ask" && view !== "settings" && view !== "links" && !roomParam();
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
       ${row("exposures", MY_AGENTS_PATH, "globe", hc("mine"))}
       ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" optional=${true} props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick, takeInitialSeed: () => takeTeamsSeed(hubClient(), "nav") }} />` : null}
+      ${/* #5914: the person's own live links */ linksLive(s) ? html`<${LazyRoomPart} load=${() => import("./hub-shared-links.js")} name="SharedLinksEntry" optional=${true} props=${{ client: hubClient(), active: here("links"), onPick }} />` : null}
       ${manages(s) ? row("admin", "/ui/hub/admin", "key", hc("admin")) : null}
       <button type="button" class="side-row side-search" onClick=${openFilter} title=${`${hc("search")} (${searchShortcut()})`}
         aria-keyshortcuts=${isMacLike() ? "Meta+K" : "Control+K"}><${Icon} name="search" /><span class="grow">${hc("navSearch")}</span><kbd class="kbd-hint" aria-hidden="true">${searchShortcut()}</kbd></button>
@@ -2105,7 +2109,7 @@ export function OwnerAgentMessages(props) {
  */
 // S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
 const ADMIN_TAB_VIEWS = { overview: "overview", people: "people", manage: "people", teams: "teams", permissions: "permissions", groups: "permissions", "allowed-list": "permissions",
-  roles: "permissions", features: "features", "ai-apps": "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
+  roles: "permissions", features: "features", "ai-apps": "features", links: "links", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -2122,7 +2126,7 @@ function AdminTabs({ tabs, current }) {
     link.addEventListener("load", show, { once: true });
     return () => link.removeEventListener("load", show);
   }, [current]);
-  const label = { overview: hat("overview"), people: hat("people"), teams: hat("teams"), permissions: hat("permissions"), features: hat("features"), "this-hub": hat("thisHub") };
+  const label = { overview: hat("overview"), people: hat("people"), teams: hat("teams"), permissions: hat("permissions"), features: hat("features"), links: hat("links"), "this-hub": hat("thisHub") };
   return html`<div class="hub-admin-tabs-wrap"><nav class="hub-admin-tabs" aria-label=${hat("label")} ref=${row}>
     ${tabs.map((k) => html`<a key=${k} href=${`/ui/hub/admin?view=${k}`} class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined}
       onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openAdminTab(k); }}>${label[k]}</a>`)}
@@ -2141,7 +2145,7 @@ function HubAdmin({ admin }) {
   const overview = !overviewGone && s?.features?.includes("admin-dashboard-v1") && typeof hubClient()?.adminDashboard === "function";
   const features = admin && (roomsLive() || assistantLive(s) || s?.features?.includes("mcp-apps-v1"));
   const tabs = [admin && overview ? "overview" : null, canManage ? "people" : null, admin && teams ? "teams" : null, (roles && canRole) || (admin && groups) ? "permissions" : null,
-    features ? "features" : null, admin ? "this-hub" : null].filter(Boolean);
+    features ? "features" : null, admin && linksLive(s) ? "links" : null, admin ? "this-hub" : null].filter(Boolean);
   const view = adminView();
   const selected = ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
@@ -2158,6 +2162,7 @@ function HubAdmin({ admin }) {
     ${emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
     ${view === "email" ? html`<${ScrollToCard} selector="#hub-admin-email" />` : null}</div></div>`}`;
   if (current === "features") return html`${bar}<${HubAdminFeatures} session=${s} />`;
+  if (current === "links") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${hat("links")}</h2><${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-shared-links.js")} name="SharedLinks" props=${{ client: hubClient(), admin: true }} /></div>`;
   // Permissions (S-299): a Hub administrator sees "Who can do what" first; then the Roles and Allowed list sub-tabs where
   // both are offered (?view=allowed-list or the older ?view=groups opens the allowed list), else the one page there is.
   if (current === "permissions") {
@@ -2240,6 +2245,7 @@ export function LazyRoomPart({ load, name, props = {}, optional = false }) {
   if (failed && !optional) return html`<${ErrorState} message=${t("app.loadFailed")} onRetry=${() => setAttempt((n) => n + 1)} />`;
   return C ? html`<${C} ...${props} />` : null;
 }
+const linksLive = (s) => s?.features?.includes("preview-shares-v1") === true;
 const teamsLive = () => { const c = hubClient(); return typeof c.teamsLive === "function" && c.teamsLive() === true; };
 const roomPurposeLive=()=>session?.features?.includes("room-purpose-v1")&&hubClient().roomPurposeV1===true;
 // M-3340: personal pins — a Hub that keeps them (room-pins-v1) and a client that can ask; an older Hub shows no Pin at all.

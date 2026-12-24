@@ -298,7 +298,7 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
  const methods = policy || { scope: "aiAppsScope", settings: "aiAppsSettings", save: "saveAiAppsSettings",
   search: "searchAiAppSubjects", resolve: "resolveAiAppPeople" };
  const scope=useMemo(()=>client[methods.scope]?.(),[client]),[view,reload]=useRead(client,methods.settings,undefined,scope),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
- useEffect(()=>{if(view?.ok)setDraft({...(view.gateway?{gateway:true}:{}),revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[]});},[view]);
+ useEffect(()=>{if(view?.ok)setDraft({...(view.gateway?{gateway:true}:{}),revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[],...(view.maxMinutes?{maxMinutes:view.maxMinutes}:{})});},[view]);
  const search=useMemo(()=>(kind,q)=>client[methods.search](scope,kind,q),[client,scope,methods.search]);
  const pick=(kind,row)=>{const id=kind==="person"?`${row.person?.realm}/${row.person?.objectId}`:kind==="team"?row.id:row.objectId,name=row.name||row.displayName||row.cn||row.login;
   setDraft(old=>old.subjects.some(s=>s.kind===kind&&s.id===id)?old:{...old,subjects:[...old.subjects,{kind,id,name}]});};
@@ -312,5 +312,6 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
     view.gateway?html`<${ExternalStepsLink} client=${client} scope=${scope}/>`:null}`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
+  ${policy?.extra&&draft.maxMinutes?policy.extra(draft,setDraft,busy||!draft.enabled):null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;
 }

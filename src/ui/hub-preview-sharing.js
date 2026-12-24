@@ -2,20 +2,24 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
-import { clockFormat } from "/assets/clock-text.js";
 import { AudienceAdminCard } from "./hub-ai-apps.js";
-import { DURATIONS, tp } from "/assets/page-share-strings.js";
+import { tp } from "/assets/page-share-strings.js";
+import { navigate } from "/assets/app-nav.js";
+import { SHARED_LINKS_PATH, linkTime } from "./hub-shared-links.js";
 
 register("hubPreviewShare", {
   en: {
     adminTitle: "Preview page sharing",
     adminSwitch: "Let people share preview pages",
-    narrowWarning: "Turning this off or limiting who can share ends all current links.",
+    narrowWarning: "Turning this off ends all current links. Limiting who can share ends the links of people who can no longer share.",
+    longest: "Longest time a link can last",
+    longestHint: "Choosing a shorter time also shortens current links that would last longer.",
+    counts: "Each person can have up to {0} live links. This Hub can have up to {1}, and {2} MB of pages in all.",
+    d3: "3 days", d7: "7 days", d30: "30 days",
+    ends: "Expires {0}.", mine: "See your shared links",
     reach: "Anyone who can reach the Hub's preview address can open this page without signing in.",
-    snapshot: "The link shows the page as it is now. It ends when you stop sharing, when it expires, or if the Hub restarts.",
+    snapshot: "The link shows the page as it is now. It ends when you stop sharing, when it expires, or when the reply is deleted.",
     once: "The link is shown only once. Copy it before closing this window.",
-    sharer: "Shared by {0}",
-    created: "Created {0}",
     invalid: "The Hub couldn't recognize this page. Reload the chat and open the preview again.",
     gone: "This page is no longer available to share. Open the original reply and try again.",
     denied: "You don't have permission to share this page. Ask a Hub administrator for access.",
@@ -26,17 +30,19 @@ register("hubPreviewShare", {
     offline: "Couldn't reach the Hub. Check your connection and try again.",
     failed: "The page couldn't be shared.",
     stopFailed: "The link couldn't be stopped. Try again.",
-    origin: "Preview address",
   },
   "zh-TW": {
     adminTitle: "預覽頁面分享",
     adminSwitch: "允許成員分享預覽頁面",
-    narrowWarning: "關閉這個功能或縮小可以分享的人，會結束所有目前的分享連結。",
+    narrowWarning: "關閉這個功能會結束所有目前的分享連結。縮小可以分享的人時，不能再分享的人的連結會結束。",
+    longest: "連結最長可以維持多久",
+    longestHint: "選擇較短的時間時，目前會超過這個時間的連結也會一起縮短。",
+    counts: "每個人最多可以有 {0} 個有效連結。這個 Hub 最多 {1} 個，頁面總共最多 {2} MB。",
+    d3: "3 天", d7: "7 天", d30: "30 天",
+    ends: "{0} 到期。", mine: "查看你的分享連結",
     reach: "只要能連到 Hub 的預覽位址，不用登入就能開啟這個頁面。",
-    snapshot: "連結顯示的是頁面現在的樣子。停止分享、到期或 Hub 重新啟動時，連結就會失效。",
+    snapshot: "連結顯示的是頁面現在的樣子。停止分享、到期或回覆被刪除時，連結就會失效。",
     once: "連結只會顯示這一次，請在關閉視窗前複製。",
-    sharer: "由 {0} 分享",
-    created: "建立於 {0}",
     invalid: "Hub 無法辨識這個頁面。請重新載入對話，再開啟預覽。",
     gone: "這個頁面已無法分享。請開啟原本的回覆再試一次。",
     denied: "你沒有分享這個頁面的權限。請向 Hub 管理員申請權限。",
@@ -47,17 +53,23 @@ register("hubPreviewShare", {
     offline: "無法連上 Hub。請檢查網路連線再試一次。",
     failed: "無法分享這個頁面。",
     stopFailed: "無法停止這個分享連結，請再試一次。",
-    origin: "預覽位址",
   },
 });
 const words = (key, ...args) => t(`hubPreviewShare.${key}`, ...args);
-const when = (ms) => clockFormat({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+/** Every choice; a Hub's limit leaves out the longer ones. An older Hub names no limit and takes a day at most. */
+const DURATIONS = [["m15", 15, tp], ["h1", 60, tp], ["h8", 480, tp], ["h24", 1440, tp], ["d3", 4320, words], ["d7", 10080, words], ["d30", 43200, words]];
+const upTo = (max) => DURATIONS.filter(([, minutes]) => minutes <= (max || 1440));
 const policy = {
   scope: "previewShareScope", settings: "previewShareSettings", save: "savePreviewShareSettings",
   search: "searchPreviewShareSubjects", resolve: "resolvePreviewSharePeople",
+  extra: (draft, setDraft, disabled) => html`<label class="field"><span>${words("longest")}</span>
+    <select class="input" value=${draft.maxMinutes} disabled=${disabled} onChange=${(e) => { const maxMinutes = Number(e.target.value); setDraft((old) => ({ ...old, maxMinutes })); }}>
+      ${DURATIONS.map(([key, minutes, say]) => html`<option value=${minutes}>${say(key)}</option>`)}</select></label>
+    <p class="note">${words("longestHint")}</p><p class="note">${words("counts", ...COUNTS)}</p>`,
 };
+const COUNTS = [20, 200, 512];   // HUB_PREVIEW_SHARE_LIMITS
 
-function useShares(client, scope, admin = false) {
+function useShares(client, scope) {
   const [revision, setRevision] = useState(0);
   const [read, setRead] = useState(null);
   useEffect(() => {
@@ -65,7 +77,7 @@ function useShares(client, scope, admin = false) {
     let live = true, timer;
     const refresh = async () => {
       let result;
-      try { result = await client.previewShares(scope, admin); } catch { result = { ok: false }; }
+      try { result = await client.previewShares(scope); } catch { result = { ok: false }; }
       if (!live) return;
       setRead({ scope, result });
       const soonest = Math.min(...(result.shares ?? []).map(share => share.expiresAt));
@@ -74,39 +86,12 @@ function useShares(client, scope, admin = false) {
     };
     void refresh();
     return () => { live = false; clearTimeout(timer); };
-  }, [client, scope, admin, revision]);
+  }, [client, scope, revision]);
   return [read?.scope === scope ? read.result : null, () => setRevision(n => n + 1)];
 }
 
-export function SharedPreviewPages({ client, admin = false }) {
-  const scope = client.previewShareScope?.();
-  const [read, reload] = useShares(client, scope, admin);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const stop = async (id) => {
-    if (busy) return;
-    setBusy(true);
-    let result;
-    try { result = await client.stopPreviewShare(scope, id, admin); } catch { result = { ok: false }; }
-    setMessage(result.ok ? tp("stopped") : words("stopFailed"));
-    setBusy(false);
-    reload();
-  };
-  if (!read || !read.ok || (!admin && !read.canShare && !read.shares?.length)) return null;
-  return html`<section class="card"><h3>${tp("cardTitle")}</h3>
-    ${admin ? html`<p class="note">${words("origin")} <bdi>${read.origin}</bdi></p><p class="note">${words("reach")}</p>` : null}
-    ${read.shares.length ? html`<ul class="os-rows">${read.shares.map(share => html`<li class="os-row" key=${share.id}>
-      <div class="os-what"><strong>${admin ? words("sharer", share.sharer) : share.title || tp("untitled")}</strong>
-        <div class="note">${words("created", when(share.createdAt))} · ${tp("ends", when(share.expiresAt))}</div>
-      </div>
-      <button type="button" class="btn danger" disabled=${busy} onClick=${() => stop(share.id)}>${tp("stop")}</button>
-    </li>`)}</ul>` : html`<p class="note">${tp("none")}</p>`}
-    ${message ? html`<p role="status">${message}</p>` : null}
-  </section>`;
-}
-
 export function PreviewSharingAdmin({ client }) {
-  return html`<${AudienceAdminCard} client=${client} policy=${policy} words=${words}/><${SharedPreviewPages} client=${client} admin=${true}/>`;
+  return html`<${AudienceAdminCard} client=${client} policy=${policy} words=${words}/>`;
 }
 
 function shareRefusal(code) {
@@ -122,8 +107,9 @@ function shareRefusal(code) {
   }
 }
 
-function HubShareDialog({ preview, onClose, reload }) {
-  const [minutes, setMinutes] = useState(60);
+function HubShareDialog({ preview, onClose, reload, max }) {
+  const choices = upTo(max);
+  const [minutes, setMinutes] = useState(Math.min(60, choices.at(-1)[1]));
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -153,9 +139,10 @@ function HubShareDialog({ preview, onClose, reload }) {
     <div class="os ps"><p>${words("reach")}</p><p>${words("snapshot")}</p>
       ${result ? html`<div class="os-made"><input class="input mono os-url" readonly value=${result.url} aria-label=${tp("copy")} onFocus=${event => event.target.select()}/>
         <button type="button" class="btn" onClick=${copy}>${tp("copy")}</button>
-        <p class="note">${tp("shared", when(result.share.expiresAt))}. ${words("once")}</p></div>`
+        <p class="note">${words("ends", linkTime(result.share.expiresAt))} ${words("once")}</p>
+        <p><a href=${SHARED_LINKS_PATH} onClick=${event => { if (event.metaKey || event.ctrlKey) return; event.preventDefault(); onClose(); navigate(SHARED_LINKS_PATH); }}>${words("mine")}</a></p></div>`
         : html`<label>${tp("how")} <select class="input" value=${minutes} disabled=${busy} onChange=${event => setMinutes(Number(event.target.value))}>
-          ${DURATIONS.map(([label, duration]) => html`<option value=${duration}>${tp(label)}</option>`)}
+          ${choices.map(([key, duration, say]) => html`<option value=${duration}>${say(key)}</option>`)}
         </select></label>`}
       ${error ? html`<p role="alert">${error}</p>` : null}
     </div>
@@ -173,5 +160,5 @@ function SharePageAction({ preview, Icon }) {
   return html`<button type="button" class="btn btn-sm" aria-label=${tp("share")} title=${tp("shareTitle")} onClick=${() => setOpen(true)}>
     <${Icon} name="link" size=${14}/><span class="lbl">${tp("share")}</span>
   </button>
-  ${open ? html`<${HubShareDialog} preview=${preview} reload=${reload} onClose=${() => setOpen(false)}/>` : null}`;
+  ${open ? html`<${HubShareDialog} preview=${preview} max=${read?.maxMinutes} reload=${reload} onClose=${() => setOpen(false)}/>` : null}`;
 }
