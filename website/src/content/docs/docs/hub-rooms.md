@@ -51,8 +51,8 @@ thread.
 If an agent doesn't answer, the room says "report-bot didn't answer. You can
 ask again." That can take up to 24 hours, or less when the agent can no longer
 answer. After two questions in a row without an answer, a line above the
-message box suggests asking the agent's owner, by name when it's about one
-agent and the name is known. The room assistant's answers
+message box suggests asking the agent's owner. It can give the owner's name
+when it's about one agent and the name is known. The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). If a message can't go out, the reason is shown
