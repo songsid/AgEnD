@@ -1094,7 +1094,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .tick-failed { color: var(--danger); font-weight: var(--fw-bold); }
 .tick-cancelled { color: var(--text-3); }
 /* #3731: a message that asked to interject (with how it went), and one waiting for the running turn. */
-.steer-mark, .queue-mark { display: inline-block; margin-left: var(--s-1); padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); line-height: 1.6; border: 1px solid var(--border); color: var(--text-2); }
+.steer-mark, .queue-mark { display: inline-block; margin-left: var(--s-1); padding: 1px 8px; border-radius: 12px; font-size: var(--fs-xs); line-height: 1.5; border: 1px solid var(--border); color: var(--text-2); max-width: 100%; }
 .steer-mark { color: var(--accent, var(--text-2)); }
 .steer-unsupported, .steer-refused, .steer-interrupted, .steer-held, .steer-held_unverified { color: var(--warn, var(--text-2)); }
 .queue-mark { color: var(--text-3); border-style: dashed; }
@@ -1423,9 +1423,9 @@ img.amb-p { object-fit: contain; }
 .msg .meta .send-now:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .msg .meta .send-now:disabled { opacity: .5; cursor: default; }
 @media (pointer: coarse) { .msg .meta .send-now { min-height: 32px; padding: 0 var(--s-3); } }
-/* A narrow screen: the name and the marks keep their words whole, and the button goes to the next line, at the right, rather than squeezing them. */
-.msg .meta:has(.send-now) { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-1); }
-.msg .meta:has(.send-now) .sender, .msg .meta:has(.send-now) .queue-mark { white-space: nowrap; }
+/* A narrow screen or long status mark: the name and marks keep their words whole, wrapping cleanly to the next right-aligned line rather than squeezing them. */
+.msg .meta:has(.send-now, .steer-mark, .queue-mark) { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-1); }
+.msg .meta:has(.send-now, .steer-mark, .queue-mark) .sender, .msg .meta:has(.send-now, .steer-mark, .queue-mark) .queue-mark { white-space: nowrap; }
 .msg-quote { display: flex; align-items: center; gap: 4px; max-width: 100%; margin: 0 0 4px; padding: 2px var(--s-2) 2px calc(var(--s-2) + 3px); border: 0;
   --lbar-color: var(--border-strong, var(--border)); --lbar-inset: 4px; --lbar-left: 2px; border-radius: var(--r-sm); background: transparent; color: var(--text-3);
   font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; overflow: hidden; }
