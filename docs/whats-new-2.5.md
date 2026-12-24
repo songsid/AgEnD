@@ -26,7 +26,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ## Before you upgrade
 
-- **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** Coming from 2.4.x has no **Go back**: going back to 2.4 means restoring this backup.
+- **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** Coming from 2.4.x has no **Go back**: going back to 2.4 means restoring this backup. Back up your agents' working folders as well, not only `~/.agend`.
 - **A Hub upgraded to 2.5 can't go back on its own.** 2.4.x refuses the new Hub database, so a Hub host goes back to 2.4 only by restoring its backup.
 - **Agent secrets move into encrypted storage.** AgEnD verifies an encrypted copy of each existing secret file before it moves it. 2.4 can't read the encrypted copies, so after going back, any secret that isn't in your backup has to be entered again.
 - **Updates still start right away.** `agend update` and **Update now** use the same updater as 2.4.x. Trial updates and **Go back** are optional; see Updates below.
@@ -142,7 +142,7 @@ There's no **Go back** from 2.4.x to 2.5, so going back means restoring the back
 1. Stop the Fleet (and the Hub, if you run one).
 2. Reinstall the 2.4 version you came from, for example `npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.6`.
 3. Put your `~/.agend` backup back. A Hub host must restore its backup too: 2.4.x refuses the 2.5 Hub database.
-4. Start the Fleet, and enter again any secrets you added or changed since the upgrade.
+4. Start the Fleet, and enter again every secret that isn't in the backup. For an agent whose working folder is outside `~/.agend`, that's all of its secrets: 2.5 moved them out of that folder.
 
 Work done on 2.5 after the backup, such as sub-topics, quick replies and new secrets, isn't in the restored copy.
 

@@ -184,6 +184,19 @@ describe("the card's agent share and pending rows", () => {
     expect((pg.root.querySelector(".hub-exposure input") as any).disabled).toBe(true);
     expect(pg.root.querySelector(".hub-exposure-why")!.textContent).toBe("Sharing isn't available on this fleet yet: Hub questions can't reach an agent here.");
   });
+  it.each([["acp", "ACP"], ["windows", "Windows Runtime"]])("M-5468: an agent that can take no question (%s): off can't be switched on, on can be switched off, and both say why", async (why, name) => {
+    const i18n = await import("/assets/app-i18n.js"), off = { ...ROW, enforceable: false, reason: `cannot_answer_${why}` };
+    const on = { ...off, state: "published", exposureId: "11111111-2222-4333-8444-555555555555", revision: 1, policy: { dataView: "agent", tools: [] } };
+    try { for (const [lang, can, shared] of [["en", "can't be shared", "Hub questions can't reach it and end without an answer"], ["zh-TW", "這個 Agent 無法分享", "所以問題都會直接結束，沒有回答"]] as const) {
+      i18n.setLang(lang, { store: false });
+      const close = async (pg: any) => { await pg.unmount(); pg.restore(); mounted.splice(mounted.indexOf(pg), 1); };
+      const a = await cardWith(fakeClient([off])), said = a.root.querySelector(".hub-exposure-why")!.textContent; expect(said).toContain(can); expect(said).toContain(name);
+      expect((a.root.querySelector(".hub-exposure-main input") as any).disabled).toBe(true); await close(a);
+      const send = vi.fn(async () => ({ ok: true })), b = await cardWith(fakeClient([on], send)), why2 = [...b.root.querySelectorAll(".hub-exposure-why")]; expect(why2).toHaveLength(1); expect(why2[0]!.textContent).toContain(shared); expect(why2[0]!.textContent).toContain(name);
+      expect(b.root.querySelector(".hub-exposure-why button")).toBeNull(); const sw = b.root.querySelector(".hub-exposure-main input") as any; expect(sw.checked).toBe(true); expect(sw.disabled).toBe(false);
+      sw.checked = false; fire(sw, "change"); await until(() => send.mock.calls.length > 0); expect((send.mock.calls as any)[0].slice(0, 3)).toEqual(["atlas", false, 1]); await settle(5); await close(b);
+    } } finally { i18n.setLang("en", { store: false }); }
+  });
   it("a pending row says so and its switch waits", async () => {
     const pg = await cardWith(fakeClient([{ ...ROW, pending: { expiresAt: 9 } }]));
     expect(pg.root.querySelector(".hub-exposure-pending")!.textContent).toBe("Waiting for your confirmation");
