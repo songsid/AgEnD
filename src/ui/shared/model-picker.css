@@ -82,6 +82,11 @@
 }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:first-child,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-new { flex: none; }
+/* M-5469: as much of the model as fits (panel-chat.js fitHeaderModel): all of it, its short name, an ID's end, or nothing. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .chat-cli-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model > bdi { display: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model::after { content: attr(data-short); direction: ltr; unicode-bidi: isolate; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="none"] > :is(.chat-cli-dot, .chat-cli-model) { display: none; }
 /* Clip the start of long IDs. The isolated label keeps its reading order. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:last-child { direction: rtl; }
 .p-chat > .panel-head:not(.ws-pane-head) .chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }

@@ -76,6 +76,32 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     const set = /--hd-name-min: ([^;]+);/.exec(css)![1]!; expect(set).toContain("var(--fs-lg)"); expect(set).not.toMatch(/\d(ch|em|ex)\b/); expect(css.match(/--hd-name-min:/g)).toHaveLength(1);
   });
 
+  // M-5469: a label cut to ")" read like a fault.
+  it("the header's model: all of it, else its short name, else an ID's end while that says something, else nothing", () => {
+    const strip = (room: number, full: number, short?: number) => {
+      const at: Record<string, string> = {}, size = () => (at["data-fit"] === "short" ? short! : full);
+      const model = { getAttribute: () => (short === undefined ? null : "x"), get scrollWidth() { return Math.max(size(), Math.min(size(), room)); }, get clientWidth() { return Math.min(size(), room); } };
+      return { at, el: { querySelector: () => model, setAttribute: (k: string, v: string) => { at[k] = v; } } };
+    };
+    for (const [room, full, short, want] of [[300, 200, 40, "full"], [200, 200, 40, "full"], [199, 200, 40, "short"], [40, 200, 40, "short"], [39, 200, 40, "none"], [0, 200, 40, "none"], [199, 200, undefined, "tail"], [64, 200, undefined, "tail"], [63, 200, undefined, "none"]] as const) {
+      const s = strip(room, full, short); expect([chat.fitHeaderModel(s.el), s.at["data-fit"]], `${room} for ${full}/${short}`).toEqual([want, want]);
+    }
+    expect(chat.fitHeaderModel({ querySelector: () => null })).toBe("full");
+  });
+  it("…its whole name stays in the page and on its button; without room for the button, on the CLI's", async () => {
+    let room = 500; const rows = new Set<{ fn: () => void }>(); const before = (globalThis as any).ResizeObserver;
+    (globalThis as any).ResizeObserver = class { constructor(public fn: () => void) {} observe(el: any) { if (el.classList?.contains("panel-title")) rows.add(this); } disconnect() { rows.delete(this); } };
+    const resized = async () => { expect(rows.size).toBe(1); for (const w of [...rows]) w.fn(); await settle(6); };
+    try {
+      const { pg } = await app(1000, { model: "Opus 5.5 (claude-opus-5-5)" }), model = () => $(pg, ".chat-cli .chat-cli-model"), cli = () => $(pg, ".chat-cli button");
+      expect([model().getAttribute("data-short"), model().textContent, model().getAttribute("aria-label")]).toEqual(["Opus 5.5", "Opus 5.5 (claude-opus-5-5)", expect.stringContaining("claude-opus-5-5")]);
+      const el = model(); Object.defineProperty(el, "scrollWidth", { configurable: true, get: () => 160 }); Object.defineProperty(el, "clientWidth", { configurable: true, get: () => Math.min(160, room) });
+      expect(cli().getAttribute("aria-label")).not.toContain("claude-opus-5-5"); room = 10; await resized();
+      expect([$(pg, ".chat-cli").getAttribute("data-fit"), cli().getAttribute("title"), cli().getAttribute("aria-label")]).toEqual(["none", expect.stringContaining("Opus 5.5 (claude-opus-5-5)"), expect.stringContaining("Opus 5.5 (claude-opus-5-5)")]);
+      room = 500; await resized(); expect([$(pg, ".chat-cli").getAttribute("data-fit"), cli().getAttribute("title")]).toEqual(["full", expect.not.stringContaining("claude-opus-5-5")]);
+    } finally { (globalThis as any).ResizeObserver = before; }
+  });
+
   it("at 920 px: the ring and the short model chip (the full name its title); ", async () => {
     const { pg } = await app(920);
     expect([$(pg, ".composer-tools .ctx-ring") !== null, $(pg, ".composer-pick b")?.textContent, $(pg, ".composer-pick")?.getAttribute("title")])
