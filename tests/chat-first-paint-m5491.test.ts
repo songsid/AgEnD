@@ -32,13 +32,21 @@ describe("the page's first frame", () => {
     expect(sheets(at("v-0123456789ab/")).slice(3)).toEqual(['<link rel="stylesheet" href="/assets/v-0123456789ab/chat-work-bar.css" data-chat-work-bar-css="1">', '<link rel="stylesheet" href="/assets/v-0123456789ab/chat-motion.css" data-chat-motion-css="1">', '<link rel="stylesheet" href="/assets/v-0123456789ab/model-picker.css">']);
     for (const mark of ["chat-work-bar", "chat-motion"]) expect(ui("panel-chat.js")).toContain(`link[data-${mark}-css="1"]`); expect(ui("model-picker.js")).toContain('link[href="${assetUrl("/assets/model-picker.css")}"]');
   });
-  it("moves its sheets to the head, in order, before any module links one of its own; one goes from the body only when its own is there", () => {
-    const made: any[] = [], link = (href: string): any => ({ href, on: {} as Record<string, () => void>, removed: false, addEventListener(k: string, f: () => void) { this.on[k] = f; }, remove() { this.removed = true; }, cloneNode() { const c = link(href); made.push(c); return c; } });
-    const inBody = ["tokens", "app", "work-bar"].map(link), inHead: any[] = [];
-    new Function("document", ui("shared/first-paint-sheets.js"))({ querySelectorAll: (s: string) => (s === 'body > link[rel="stylesheet"]' ? inBody : []), head: { appendChild: (e: any) => inHead.push(e) } });
-    expect(inHead.map((l) => l.href)).toEqual(["tokens", "app", "work-bar"]); expect(inBody.some((l) => l.removed)).toBe(false);
-    made[1].on.load(); made[2].on.error(); expect([inBody.map((l) => l.removed), made.map((l) => l.removed)]).toEqual([[false, true, false], [false, false, true]]);
+  /** The page's own script for its sheets, run on a head that already holds `linked` (what the app linked meanwhile). */
+  const placing = (linked: string[] = []) => {
+    const made: any[] = [], frames: Array<() => void> = [], timers: Array<[() => void, number]> = [], link = (href: string): any => ({ href, on: {} as Record<string, () => void>, removed: false, addEventListener(k: string, f: () => void) { this.on[k] = f; }, remove() { this.removed = true; }, cloneNode() { const c = link(href); made.push(c); return c; } });
+    const inBody = ["tokens", "app", "work-bar"].map(link), title = { href: "title" }, inHead: any[] = [title, ...linked.map(link)];
+    new Function("document", "requestAnimationFrame", "setTimeout", ui("shared/first-paint-sheets.js"))({ querySelector: (s: string) => (s === "title" ? title : null), querySelectorAll: (s: string) => (s === 'body > link[rel="stylesheet"]' ? inBody : []),
+      head: { insertBefore: (e: any, at: any) => inHead.splice(inHead.indexOf(at), 0, e) } }, (f: () => void) => frames.push(f), (f: () => void, ms: number) => timers.push([f, ms]));
+    return { made, inBody, order: () => inHead.map((l) => l.href), frame: () => { for (const f of frames.splice(0)) f(); }, later: (ms: number) => { for (const [f, at] of timers.splice(0)) if (at <= ms) f(); else timers.push([f, at]); } };
+  };
+  it("moves its sheets to the head only after the first frame, in order, before what the app has linked; one goes from the body only when its own is there", () => {
+    const p = placing(["hub", "owner"]); expect(p.order()).toEqual(["title", "hub", "owner"]); p.later(0); expect(p.made).toHaveLength(0);       // no frame yet: nothing in the head for WebKit to wait for
+    p.frame(); expect(p.made).toHaveLength(0); p.later(0); expect(p.order()).toEqual(["tokens", "app", "work-bar", "title", "hub", "owner"]); expect(p.inBody.some((l) => l.removed)).toBe(false);
+    p.made[1].on.load(); p.made[2].on.error(); expect([p.inBody.map((l) => l.removed), p.made.map((l) => l.removed)]).toEqual([[false, true, false], [false, false, true]]);
+    p.later(1000); expect(p.made).toHaveLength(3);                                                    // once
   });
+  it("a page in the background, which draws no frame, moves them a second later", () => { const p = placing(); p.later(999); expect(p.made).toHaveLength(0); p.later(1000); expect(p.order()).toEqual(["tokens", "app", "work-bar", "title"]); });
   it("a page that isn't as expected is left as it is", () => {
     for (const broken of [html.replace("<!--app-boot-->", ""), html.replace('src="/assets/theme.js"', 'src="/assets/other.js"'), "<title>x</title>"]) expect(withFirstPaint(broken)).toBe(broken);
   });
