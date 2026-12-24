@@ -1,3 +1,4 @@
+import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
 import { lastSeat, rememberSeat, pruneDefaultUsageSignins } from "./usage/claude-usage-signin.js";
@@ -15727,6 +15728,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return run;
   }
 
+  /** M-5487: a person asks for this agent now: its pending automatic retry runs at once, and the backoff begins again. */
+  private retryStartNow(name: string): void {
+    const pending = this.startupRetries.get(name);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    void this.runStartupRetry(name, 0);
+  }
+
   private async runStartupRetry(name: string, attempt: number): Promise<void> {
     try { await this.attemptStartupRetry(name, attempt); }
     finally { this.settleStartupRetryNotice(name); }
@@ -20543,6 +20552,50 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Withdrawn before anyone saw it → it never happened. See removeReaction.
       this.eventLog?.removeReaction(instanceName, r.messageId, r.username, r.emoji);
     }
+  }
+
+  private setupCheckInstance: SetupCheck | null = null;
+  /**
+   * M-5487: setup's last step (setup-check.ts): one short message to the first agent, asked for by a person. It goes the way
+   * the owner's local app writes to an agent, so a paused agent is woken and nothing new types into a CLI.
+   */
+  setupCheck(): SetupCheck {
+    return this.setupCheckInstance ??= new SetupCheck({
+      dataDir: this.dataDir,
+      current: () => !this.shuttingDown && !!this.fleetConfig,
+      firstAgent: () => {
+        const names = Object.keys(this.fleetConfig?.instances ?? {});
+        return names.find(name => isGeneralInstance(this.fleetConfig, name)) ?? names[0] ?? null;
+      },
+      status: name => this.getInstanceStatus(name),
+      startFailed: name => this.startupRetries.has(name),
+      prepare: async name => {
+        const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend) ?? null;
+        this.lifecycle.forgetAuthVerdict(backend, profile);   // from before the person signed in
+        if (this.lifecycle.isPaused(name) && isSignInPause(readPauseReason(this.getInstanceDir(name)))
+          && await this.lifecycle.verifyBackendAuth(backend, profile) === "valid") this.liftSignInPauseAfterLoginChange(name, { signedInAgain: true });
+        this.retryStartNow(name);
+      },
+      signIn: name => {
+        const backend = this.backendNameForInstance(name);
+        return this.lifecycle.verifyBackendAuth(backend, this.credentialProfileOf(name, backend) ?? null);
+      },
+      ready: name => !!this.ownerAppHost && (this.getInstanceStatus(name) === "paused" || this.getInstanceExecutionState(name) === "idle"),
+      needsYou: name => {
+        const backend = this.fleetConfig?.instances[name]?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+        return (this.needsYou?.webItems() ?? []).filter(item => item.type === "backend" ? item.detail === backend
+          : (item.type === "instance" || item.type === "prompt") && item.instance === name).map(item => item.reason);
+      },
+      answeredSince: (name, at) => this.webChatHistory.list(name).some(m => m.role === "agent" && Date.parse(m.ts) >= at),
+      send: async (name, current) => {
+        const host = this.ownerAppHost;
+        if (!host) return false;
+        return await host.deliver(name, t("setup.check.message"), `setup-${randomUUID()}`, current,
+          { user: "AgEnD setup", userId: "agend-setup", source: "app" }) !== false;
+      },
+      now: () => performance.now(), sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }),
+      log: (message, extra) => this.logger.info(extra ?? {}, message),
+    });
   }
 
   /**
@@ -26647,9 +26700,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * nothing wakes a sign-in pause on its own. Lift it to an ordinary pause instead: the item clears, the next message
    * wakes the agent on its current login, and if that login cannot sign in either, the new pause names it.
    * `force`: the caller has just changed this agent's login (the recorded one may be missing: paused before M-4314).
+   * `signedInAgain`: the same login, and its CLI has just said that it is signed in again (M-5487).
    * Returns true when it lifted one. Never starts the agent; never throws (it runs from read paths too).
    */
-  liftSignInPauseAfterLoginChange(name: string, opts: { force?: boolean } = {}): boolean {
+  liftSignInPauseAfterLoginChange(name: string, opts: { force?: boolean; signedInAgain?: boolean } = {}): boolean {
     try {
       if (!this.lifecycle.isPaused(name)) return false;
       const dir = this.getInstanceDir(name);
@@ -26659,9 +26713,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const now = { backend, profile: this.credentialProfileOf(name, backend) ?? null };
       const was = readPausedLogin(dir);
       const moved = was ? was.backend !== now.backend || was.profile !== now.profile : opts.force === true;
-      if (!moved) return false;
+      if (!moved && !opts.signedInAgain) return false;
       writePausedMarker(dir, readPausedAt(dir) ?? Date.now(), "idle");
-      this.logger.info({ name, reason, was, now }, "Sign-in pause lifted: the agent now uses another login");
+      this.logger.info({ name, reason, was, now }, moved ? "Sign-in pause lifted: the agent now uses another login" : "Sign-in pause lifted: its login is signed in again");
       this.eventLog?.insert(name, "instance_pause_lifted", { reason, ...(was ? { from_backend: was.backend, from_profile: was.profile } : {}), to_backend: now.backend, to_profile: now.profile });
       this.onAttentionChanged(name);
       this.wakeCoordinator?.kick();

@@ -957,6 +957,9 @@ export class InstanceLifecycle {
     return promise;
   }
 
+  /** M-5487: the next question asks the CLI again: a person says that they have just signed in. */
+  forgetAuthVerdict(backend: string, profile: string | null): void { this.authVerifyCache.delete(InstanceLifecycle.loginKey(backend, profile)); }
+
   /**
    * Startup pre-flight: warm the per-backend auth verification cache so the
    * detectors that fire seconds later (login-screen scan, MCP-died gate) get an

@@ -757,6 +757,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly officeActs?: Pick<OfficeActs, "live">;
   /** M-3293: an Office pat or feed for the instance's next real message (FleetManager.officeTell); whether it was stored. */
   officeTell?(instance: string, person: string, kind: "pat" | "feed"): boolean;
+  /** M-5487: setup's last step, the first agent's answer (setup-check.ts). */
+  setupCheck?(): import("./setup-check.js").SetupCheck;
   /** M-4350 PR 2: the sub-topic lifecycle (sub-topic-controller.ts). */
   subTopics?(): import("./sub-topic-controller.js").SubTopicController;
   /** #2636: Office share links (office-share-service.ts): the open ones, making and ending one. */
@@ -3964,6 +3966,17 @@ export function handleWebRequest(
       if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
       json(res, 200, { queued: ctx.officeTell?.(instance, person.name, kind) ?? false });
     })();
+    return true;
+  }
+
+  // M-5487: setup's last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
+  // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
+  if (path === "/ui/setup-check" && (method === "GET" || method === "POST")) {
+    req.resume();
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    const check = ctx.setupCheck?.();
+    if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
+    json(res, 200, method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view());
     return true;
   }
 
