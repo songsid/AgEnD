@@ -1,5 +1,5 @@
 /** M-5487: setup is complete once the first agent has really answered. The progress file, the shared check, and the command line's ending. */
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,8 @@ import { SETUP_ANSWER_MS, SETUP_PROBLEM_HOLD_MS, SETUP_READY_MS, SetupCheck, set
 import { SETUP_PROGRESS_FILE, beginSetup, dropAnswers, noteAnswered, readSetupProgress, saveAnswers, setupUnfinished, type SavedPlatform } from "../src/setup-progress.js";
 import { finishSetup, reasonLine } from "../src/setup-finish.js";
 import { getLocale, setLocale, t } from "../src/locale.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { readPauseReason, writePausedLogin, writePausedMarker } from "../src/pause-marker.js";
 
 const dirs: string[] = [], locale = getLocale();
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "m5487-")); dirs.push(d); return d; };
@@ -135,6 +137,25 @@ describe("the check", () => {
     const x = fleet(); rmSync(join(x.dir, SETUP_PROGRESS_FILE)); expect(x.check.start()).toEqual({ state: "none" }); expect(x.host.send).not.toHaveBeenCalled();
   });
   it("an agent that isn't signed in is told so, also when more is wrong", () => expect(setupProblem("crashed", ["usage_limit", "stale_auth"])).toBe("signin"));
+});
+
+describe("continuing after a sign-in, in the real fleet", () => {
+  /** The fleet's own pause file, pause login and lift; only the CLI's word on its sign-in is played. */
+  function paused(verdicts: string[], reason: "auth" | "operator" = "auth") {
+    const dir = scratch(), fm = new FleetManager(dir) as any, home = fm.getInstanceDir("helper"); fleets.push(fm); mkdirSync(home, { recursive: true });
+    fm.fleetConfig = { defaults: { backend: "claude-code" }, channels: [], instances: { helper: { working_directory: join(dir, "w") } } };
+    writePausedMarker(home, 1_000, reason); writePausedLogin(home, { backend: "claude-code", profile: null });
+    vi.spyOn(fm.lifecycle, "isPaused").mockReturnValue(true); const forget = vi.spyOn(fm.lifecycle, "forgetAuthVerdict"), ask = vi.spyOn(fm.lifecycle, "verifyBackendAuth").mockImplementation(async () => (verdicts.length > 1 ? verdicts.shift() : verdicts[0]) as never);
+    return { home, forget, ask, prepare: () => fm.setupCheck().host.prepare("helper") as Promise<void> };
+  }
+  const fleets: any[] = [];
+  afterEach(() => { for (const fm of fleets.splice(0)) { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); } });
+  it("the pause for the sign-in ends once the CLI is signed in again, with the same login: the next message wakes the agent", async () => {
+    const x = paused(["valid"]); await x.prepare(); expect(readPauseReason(x.home)).toBe("idle");
+    expect(x.forget.mock.invocationCallOrder[0]).toBeLessThan(x.ask.mock.invocationCallOrder[0]!);   // never the answer from before the sign-in
+  });
+  it.each(["invalid", "unknown"])("%s: it stays", async verdict => { const x = paused([verdict]); await x.prepare(); expect(readPauseReason(x.home)).toBe("auth"); });
+  it("a pause a person chose is not this one's to end", async () => { const x = paused(["valid"], "operator"); await x.prepare(); expect(readPauseReason(x.home)).toBe("operator"); });
 });
 
 describe("the ending on the command line", () => {
