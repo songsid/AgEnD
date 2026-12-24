@@ -49,15 +49,14 @@ const newCommand = (client = false): Command => ({ client, seen: false, first: "
 function read(cmd: Command, word: string): void {
   if (!word) return;
   const client = CLIENT.test(word.slice(-WORD_TAIL)), { before } = cmd;
-  if (/[`(]/.test(word)) Object.assign(cmd, newCommand(cmd.client));   // $(…), `…`: a command of its own
   if (client) cmd.client = cmd.seen = true;
   cmd.before = "";
   if (word.length > 200) { cmd.first ||= "?"; return; }
   const name = word.replace(/^.*[/\\"'`(]/, "");
   if (!cmd.first && !/^\w+=/.test(word) && name !== "sudo" && name !== "env") cmd.first = name;
   else if (CONTAINER.test(cmd.first) && (name === "run" || name === "create")) cmd.container = true;
-  // The image of a container comes before the command run in it; so does find's -exec.
-  else if (cmd.container ? client && !word.startsWith("-") && !CONTAINER_VALUE.test(before) : cmd.first === "find" && FIND_RUNS.test(word)) cmd.run = true;
+  // The image of a container (or its --entrypoint) comes before the options of the command run in it; so does find's -exec.
+  else if (cmd.container ? client && (word.startsWith("--entrypoint=") || (!word.startsWith("-") && !CONTAINER_VALUE.test(before))) : cmd.first === "find" && FIND_RUNS.test(word)) cmd.run = true;
   cmd.before = word;
 }
 function ownOption(cmd: Command, value: string): boolean {
@@ -84,6 +83,11 @@ class Scanner {
   readonly ranges: Range[] = [];
   /** Where a client's `-p` has no value, or `-p…` is another command's own option. */
   readonly own = new Set<number>();
+  /**
+   * Where the first `(` or backtick is. After it no `-p…` counts as another command's own option: a command in `$(…)` can have
+   * quotes and commands of its own in it, so which command a later word belongs to is not certain: `mysql -h $(ls x) -p…`.
+   */
+  private readonly nested: number;
   /** The next place of a mark, found once. */
   private readonly found = new Map<string, number>();
   /** What `unit` read: one character as the innermost layer means it ("" for one with no meaning), and its length in the text. */
@@ -92,6 +96,7 @@ class Scanner {
 
   constructor(private readonly text: string) {
     this.n = text.length;
+    const nested = text.search(/[(`]/); this.nested = nested < 0 ? this.n : nested;
     this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: this.cmd, none: {} }];
   }
   private get depth(): number { return this.layers.length - 1; }
@@ -167,12 +172,11 @@ class Scanner {
   }
   /**
    * Back to the command the innermost layer is an argument of. It keeps no option of its own if the layer ran a client
-   * (`"mysql"` alone is only its name), or closed inside a `$(…)`: then the quotes pair up differently (`"$(ssh db "mysql …")"`).
+   * (`"mysql"` alone is only its name).
    */
   private close(): void {
     const { cmd, start, end } = this.layers.pop()!, { client, seen, first } = this.cmd, body = this.text.slice(start, end);
-    const run = cmd.run || (seen && /\s/.test(body)) || body.lastIndexOf("$(") > body.lastIndexOf(")") || body.split("`").length % 2 === 0;
-    this.cmd = { ...cmd, client: cmd.client || client, seen: cmd.seen || seen, first: cmd.first || first, run };
+    this.cmd = { ...cmd, client: cmd.client || client, seen: cmd.seen || seen, first: cmd.first || first, run: cmd.run || (seen && /\s/.test(body)) };
   }
   /** The place after a layer's closing quote. */
   private after(layer = this.depth): number { const { end } = this.layers[layer]!; if (NEWLINE.test(this.text[end] ?? "\n")) return end; this.unit(end, layer - 1); return end + this.len; }
@@ -256,7 +260,7 @@ class Scanner {
           if (start < layer.end || !ends) { let end = layer.end; if (!ends) { end = this.after(); this.close(); end = this.valueEnd(end); } cut(i, end); i = end; continue; }
         } else if (start >= 0 && start <= layer.end && !SPACE.test(this.unit(start, this.depth)) && !SEPARATOR.test(this.ch)) {
           const cmd = this.cmd, end = this.valueEnd(start), value = text.slice(start, end);
-          if (!value || ownOption(cmd, value)) this.own.add(i); else if (!/^[).,]+$/.test(value)) cut(i, end);
+          if (!value || (i < this.nested && ownOption(cmd, value))) this.own.add(i); else if (!/^[).,]+$/.test(value)) cut(i, end);
           i = Math.max(end, start); last = ""; continue;
         }
         if ((c === '"' || c === "'") && this.closing(c, i + length) < 0) {   // the same, and the quote never closes

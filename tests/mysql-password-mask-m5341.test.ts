@@ -90,12 +90,18 @@ describe("M-5341: the MySQL password mask", () => {
     `rsync -a -e "mysql -u root -pab" x y`, "tar xf dump.tar --to-command='sudo mysql -u root -pabc shop'", "mysql -u root -D find -prune", "mysql -u root -D gcc -pthread", `find "$(mysql -u root -prune -Ne 'select dir from t')" -name x`,
     "find . -name x -exec mysql -prune {} +", "docker run --rm mysql mysql -p80:80", "mysql -u root -D docker run -p80:80", `docker run -e "X=$(mysql -p80:80)" x`, `"mysql" -u root -D find -prune`,
     "find . -name x -exec env 'A=b c' mysql -prune {} +", `"mysql" find -prune`, `/opt/${"x".repeat(220)}/mysql ls -pabc`,
+    "mysql -h $(ls /etc/hosts.d) -u root -pab", "mysql --defaults-file=$(ls ~/.my.cnf) -pabc", "mysql -u $(cp a b) -pXy", `mysql -e "select 1" $(ls x) -pab`, "mysql -u root -D $(find . -name db) -prune shop",
+    "mysql -h $(cc --version) -pthread", "mysql -h $(docker run --rm img) -u root -p12:34", "mysql -h <(ls x) -pab", `ssh db "mysql -h $(ls /etc/hosts.d) -u root -pab"`, `"mysql" -h $(ls x) -pab`, "mysql -h a`ls x` -pab",
+    `docker run -e "X=$(mysql \`ls x\` -path )" img`, `mkdir "$(mysqldump -h $(ls $(ls x)) -h "$(ls x)" -pabc )"`, "mysql -h $(date; ls mysql) -pab", "mysql -h $(date\nls mysql) -pab",
+    "docker run --entrypoint=mysql img -p80:80", "docker run --entrypoint mysql img -p80:80", `find "$(dirname x)" /etc/mysql -print`,
+    "find . -exec env mysql -h $(ls x) $(ls y) -pab {} +", "$(which mysql) -h $(ls x) -pab",
+    `tar xf d.tar --to-command='mysql -e '\\''x y'\\'' -pabc '`, `rsync -a -e "mysql -u root" -pab x y`,
     `mkdir "$(ssh db "mysql -path ")"`, `mkdir "$(tar xf d.tar --to-command='mysql -e '\\''x y'\\'' -pabc ')"`, 'mkdir "`ssh db "mysql -path "`"',
   ])("no other command's option is taken for one where a client runs: %s", line => {
-    const value = /-p([a-z\d:]+)/.exec(line)![1]!; expect(maskAsBefore(line)).toContain("-p[REDACTED]"); expect(mask(line)).toContain("-p[REDACTED]"); expect(mask(line)).not.toContain(`-p${value}`);
+    const value = /-p([a-z\d:]+)/i.exec(line)![1]!; expect(maskAsBefore(line)).toContain("-p[REDACTED]"); expect(mask(line)).toContain("-p[REDACTED]"); expect(mask(line)).not.toContain(`-p${value}`);
   });
   it.each([
-    "sudo find /etc/mysql -print", `bash -c "find /etc/mysql -print; ls mysql -pR"`, `find "/etc/mysql" -print`, `docker run --name "mysql" -p3306:3306 mysql:8`, "sudo gcc mysql.c -pthread", `find "$(dirname x)" /etc/mysql -print`,
+    "sudo find /etc/mysql -print", "ls mysql -pab $(date)", "find /etc/mysql -print; echo `date`", `bash -c "find /etc/mysql -print; ls mysql -pR"`, `find "/etc/mysql" -print`, `docker run --name "mysql" -p3306:3306 mysql:8`, "sudo gcc mysql.c -pthread",
     `{"command":"sh -c 'mysql -p'","description":"x"}`, `{"command":"mysql -p","description":"x"}`, `["mysql -p", "x"]`, `run("mysql -p", x)`, `(see "mysql -p"). Then`, `{"a":["mysql -p"],"b":1}`, "docker run --name mysql -p3306:3306 mysql:8", "docker run -v /srv/mysql:/d -p 1:1 -p3306:3306 mysql:8", "find /etc/mysql -name x -print",
     `{"command":"sh -c 'mysql -p'\\nls"}`, `["mysql -p","next"]`,
   ])("and what follows a closed string stays: %s", line => { expect(mask(line)).toBe(line); });
