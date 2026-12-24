@@ -3,7 +3,7 @@
 import { dropChatCopy, lockOf, openChatCopy, takeChatCopyMark } from "/assets/chat-copy.js";
 import { appStore } from "/assets/app-store.js";
 import { register } from "/assets/app-i18n.js";
-import { forgetLook } from "/assets/first-look.js";
+import { forgetLook, keepsLook } from "/assets/first-look.js";
 import { childrenOf, shownAs, subTopicOf } from "./sub-topics.js";
 
 register("chatCopy", {
@@ -31,15 +31,15 @@ const opened = () => { copy = offered() ? openChatCopy(marked).catch(() => null)
 /** Chats waiting to be written; `emptied` counts the deletions. What was to be written before one is not written after it: deleted is deleted. */
 const waiting = new Map(); let emptied = 0;
 async function drop() {
-  emptied++; for (const timer of waiting.values()) clearTimeout(timer); waiting.clear();
+  forgetLook(); emptied++; for (const timer of waiting.values()) clearTimeout(timer); waiting.clear();
   const c = await copy; c?.close(); copy = Promise.resolve(null); await dropChatCopy();
 }
 
 /** Takes the key off the page, once. A page without one deletes whatever copy it finds. Returns what the chat's store reads from. */
 export function startChatCopy(body) {
-  marked = locked(takeChatCopyMark(body)); ended = false;
+  marked = locked(takeChatCopyMark(body)); ended = false; keepsLook(offered());      // M-5491: how the last chat looked is kept, and goes, with the copy
   if (offered()) void opened(); else void dropChatCopy();
-  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); forgetLook(); });
+  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); keepsLook(false); });
   return { read: async (name) => (await copy)?.read(name) ?? null };
 }
 
@@ -89,7 +89,7 @@ export async function chooseChatCopy(on) {
   const b = await ask({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => null);
   if (b && !b.on) marked = { off: true };
   else if (b?.on && b.key && /^[0-9a-f]{16}$/.test(b.mark || "")) { marked = locked({ on: true, key: b.key, mark: b.mark }); ended = false; }
-  if (offered()) await opened();
+  keepsLook(offered()); if (offered()) await opened();
   return b ? { offered: b.offered, on: b.on } : null;
 }
 /** Deletes the copy and starts an empty one; what is on screen stays. */

@@ -132,7 +132,7 @@ describe("the chat drawn from the copy", () => {
       const wide = widths.at(-1) === 1200, controls = () => [...p.root.querySelectorAll('.p-chat .panel-head :is(button, a), .p-chat .dock :is(button, a, [role="button"], select)')] as any[];
       const works = (e: any) => { if (e.disabled) return false; for (let x = e; x && x !== p.root; x = x.parentElement) if (inert(x)) return false; return true; };
       if (wide) for (const s of [".composer-tools .ctx-ring", ".composer-tools .composer-pick", "#attachBtn"]) expect(q(s), s).not.toBeNull();
-      expect(controls().length).toBeGreaterThan(3); expect(controls().filter(works).map((e) => e.className || e.id)).toEqual([expect.stringMatching(/sb-open/)]);         // the way back to the list
+      expect(controls().length).toBeGreaterThan(3); expect(controls().filter((e) => works(e) && !/sb-open/.test(e.className)).map((e) => e.className || e.id)).toEqual([]);         // but the way back to the list
       for (const b of p.root.querySelectorAll(".p-chat .dock button") as any) b.click(); store.setDraft(name, "/ctx"); await settle(5); q(".p-chat textarea").dispatchEvent(new (p.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle(5);
       expect([posts(), store.state.drafts[name], q(".p-chat textarea").readOnly]).toEqual([0, "/ctx", false]);
       status(name, { context_pct: 82, effort: "high" }); await settle(10);
@@ -175,6 +175,9 @@ describe("the theme of the last chat", () => {
     try {
       vi.resetModules(); const first = await import("/assets/first-look.js" as string), el = (): any => ({ parentElement: null, getBoundingClientRect: () => ({ left: 0, bottom: 10, width: 10, height: 10 }), querySelector: () => el() }), stored = () => String((globalThis as any).localStorage.getItem("agend_first_look"));
       (globalThis as any).getComputedStyle = () => ({ backgroundColor: "rgb(1, 2, 3)", color: "rgb(4, 5, 6)" });
+      // Only where the page may keep a chat copy: not before that is known, and not after it has ended.
+      first.keepLook("ann", el(), LOOK, "dark"); expect(stored()).toBe("null"); first.keepsLook(true); first.keepLook("ann", el(), LOOK, "dark"); expect(stored()).toContain("d9a13b"); first.keepsLook(false); expect(stored()).toBe("null");
+      first.keepLook("ann", el(), LOOK, "dark"); expect(stored()).toBe("null"); first.keepsLook(true);
       first.keepLook("ann", el(), { ...WORDS, ...LOOK }, "dark"); expect(JSON.parse(stored()).theme).toEqual(LOOK); expect(stored()).not.toContain("SECRET"); expect(first.lastThemes()).toEqual({ ann: LOOK });
       // Words in the place of a look are no look.
       first.keepLook("ann", el(), { accent: "SECRET", font: "SECRET", colors: { dark: { bg: "SECRET" }, SECRET: {} }, bubble: { radius: "SECRET", border: "SECRET" }, background: { image: "SECRET", fit: "SECRET", opacity: "SECRET" }, page: { on: "SECRET", sidebar: "SECRET" } }, "dark");

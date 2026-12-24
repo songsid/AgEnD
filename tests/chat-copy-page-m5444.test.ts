@@ -99,6 +99,15 @@ describe("the page's side", () => {
   it("the pages that load none of this delete the same database by its name", () => {
     for (const f of ["app.js", "signin.js"]) expect(readFileSync(`src/ui/shared/${f}`, "utf8")).toContain(`deleteDatabase("${DB_NAME}")`);
   });
+  it("how the last chat looked is kept only where the copy is, and goes with it (M-5491)", async () => {
+    const key = "agend_first_look", store = new Map<string, string>(), was = g.localStorage; g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+    const on = () => ({ chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" });
+    try {
+      for (const d of [{}, { chatCopy: "off" }] as Array<Record<string, string>>) { store.set(key, "x"); keep.startChatCopy(body(d)); expect(store.has(key), JSON.stringify(d)).toBe(false); }
+      store.set(key, "x"); keep.startChatCopy(body(on())); expect(store.has(key)).toBe(true); await keep.deleteChatCopyNow(); expect(store.has(key)).toBe(false);
+      store.set(key, "x"); keep.startChatCopy(body(on())); expect(store.has(key)).toBe(true); end(); expect(store.has(key)).toBe(false);
+    } finally { g.localStorage = was; }
+  });
   it("and how the last chat looked goes in the same places, for a session that ended without a sign-out (M-5491)", () => {
     const key = /const KEY = "([^"]+)"/.exec(readFileSync("src/ui/shared/first-look.js", "utf8"))![1]!, at = (f: string) => readFileSync(`src/ui/shared/${f}`, "utf8").split("\n").filter((l) => l.includes(`localStorage.removeItem("${key}")`));
     expect(at("signin.js")).toEqual([expect.stringContaining("if (r.status === 401)")]); expect(at("app.js")).toEqual([expect.stringContaining('if (mode !== "full")')]);

@@ -1,7 +1,9 @@
 // M-5491: how the chat that was open last looks, kept in this browser so that the next page starts with it: its agent's theme and the colours
 // and sizes of its frame, and the agent's name, which this browser keeps already (agend_last_instance). No words an agent or a person wrote: of the
 // theme only the fields named in LOOK are kept, each with a value of its own kind (a colour, a number, one of a few words, a picture's id). What has
-// words in it (the display name, the model) is in the encrypted chat copy instead (chat-copy-keep.js). It goes when the session ends.
+// words in it (the display name, the model) is in the encrypted chat copy instead (chat-copy-keep.js). 
+// It is kept only where this page may keep a chat copy, and goes whenever that goes (keepsLook, from chat-copy-keep.js): never for a guest, at a
+// temporary link's address, or for a person who has turned the copy off.
 const KEY = "agend_first_look";
 const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || "null"); return v && v.v === 1 && typeof v.name === "string" ? v : null; } catch { return null; } };
 
@@ -42,6 +44,9 @@ function painted(el) {
   }
   return null;
 }
+let kept = false;
+/** Whether this page keeps a look, as it keeps a chat copy. No: one that is here goes. */
+export function keepsLook(on) { kept = on === true; if (!kept) forgetLook(); }
 /** Where the frame's parts are, in px, at this window's width. */
 function sizes(main, head, foot, box) {
   const [m, d, f, b] = [main, head, foot, box].map((el) => el.getBoundingClientRect()), r = Math.round;
@@ -49,6 +54,7 @@ function sizes(main, head, foot, box) {
 }
 /** Keeps the look of the chat `view` (.p-chat) of agent `name`: `theme` as the host sent it (null: none), in `mode`. */
 export function keepLook(name, view, theme, mode) {
+  if (!kept) return;
   try {
     const head = view?.querySelector(".panel-head"), main = view?.querySelector(".chat-main"), foot = main?.querySelector(".dock"), box = foot?.querySelector(".composer-box");
     if (!head || !box) return;
