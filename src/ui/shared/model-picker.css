@@ -92,6 +92,7 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"]:has(.chat-cli) > .sub-topic-of:has(> .sub-topic-paused),
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) > :is(.sub-topic-of, .runtime-machine-tag) { flex: 0 1 auto; min-width: 5rem; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"]:has(.chat-cli) .sub-topic-paused { flex: 0 1 auto; min-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) > .chat-cli { flex: none; }   /* a logo squeezed with the names would read as "no room" */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) .sub-topic-of > a,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names]:has(.chat-cli) .sub-topic-of > span.sub-topic-hd { flex: 0 1 auto; min-width: 5rem; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:is([data-names="off"], [data-names="least"]):has(.chat-cli) .sub-topic-of > :is(button, .sub-topic-paused) > .sub-topic-word,
