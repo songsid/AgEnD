@@ -15718,6 +15718,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return run;
   }
 
+  /** M-5487: a person asks for this agent now: its pending automatic retry runs at once, and the backoff begins again. */
+  private retryStartNow(name: string): void {
+    const pending = this.startupRetries.get(name);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    void this.runStartupRetry(name, 0);
+  }
+
   private async runStartupRetry(name: string, attempt: number): Promise<void> {
     try { await this.attemptStartupRetry(name, attempt); }
     finally { this.settleStartupRetryNotice(name); }
@@ -20550,6 +20558,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return names.find(name => isGeneralInstance(this.fleetConfig, name)) ?? names[0] ?? null;
       },
       status: name => this.getInstanceStatus(name),
+      startFailed: name => this.startupRetries.has(name),
+      prepare: async name => {
+        const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend) ?? null;
+        this.lifecycle.forgetAuthVerdict(backend, profile);   // from before the person signed in
+        if (this.lifecycle.isPaused(name) && isSignInPause(readPauseReason(this.getInstanceDir(name)))
+          && await this.lifecycle.verifyBackendAuth(backend, profile) === "valid") this.liftSignInPauseAfterLoginChange(name, { force: true });
+        this.retryStartNow(name);
+      },
+      signIn: name => {
+        const backend = this.backendNameForInstance(name);
+        return this.lifecycle.verifyBackendAuth(backend, this.credentialProfileOf(name, backend) ?? null);
+      },
       ready: name => !!this.ownerAppHost && (this.getInstanceStatus(name) === "paused" || this.getInstanceExecutionState(name) === "idle"),
       needsYou: name => {
         const backend = this.fleetConfig?.instances[name]?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
