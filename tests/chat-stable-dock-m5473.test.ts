@@ -20,6 +20,6 @@ it("beside quick replies the state is its own word, not cut behind the agent's n
   expect(row).toContain('<span class="subagent-count">${runs.length}</span>'); expect(rule(".subagent-count")).toContain("display: none;"); expect(rule("  .work-line .subagent-count")).toContain("display: inline;");
 });
 it("the subagents' list opens over the messages: out of the flow, upward", () => {
-  expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toContain("flex-wrap: nowrap;");
+  expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toMatch(/height: 28px;.*flex-wrap: wrap;.*overflow: hidden;/);
 });
 it("a phone's line about a full context keeps its place while the agent works", () => { expect(css).toContain(".p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }"); });

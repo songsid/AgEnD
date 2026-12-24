@@ -28,15 +28,17 @@
 @media (min-width: 1200px) {
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(19rem); }
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .qr { grid-row: 1; grid-column: 2; }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(30rem); }
   .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .work-line { grid-column: 3; }
 }
 /* Writing a quick reply takes the whole width: the state is above it, in a row that stays as long as that does. */
 .composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .qr { grid-row: 2; grid-column: 1 / -1; }
 .composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: 30px; }
 /* The subagents: a chip on that line; their list opens upward over the messages. */
-.work-line > .subagent-progress { flex: 0 1 auto; min-width: 5rem; margin: 0; border-radius: var(--r-full); max-width: 60%; }
-.work-line > .subagent-progress > summary { min-height: 28px; padding: 0 var(--s-3); flex-wrap: nowrap; white-space: nowrap; font-size: var(--fs-sm); overflow: hidden; }
-.work-line > .subagent-progress > summary .note { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.work-line > .subagent-progress { flex: 0 1000 auto; min-width: 5.75rem; margin: 0; border-radius: var(--r-full); }   /* gives way before the state does */
+/* One line high and wrapping: counts that don't fit whole go to a second line nobody sees, instead of being cut to "1…". */
+.work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
+.work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
 .subagent-count { display: none; }
 .work-line .subagent-panel { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; right: 0; max-width: 40rem; margin-inline-start: auto; padding-top: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); }
 .dock:has(.subagent-progress[open]) { z-index: 6; }
@@ -116,7 +118,8 @@
   .p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .chat-meta-stop { display: none; }   /* M-3198: files-only, Stop stays */
   .p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }   /* M-5473: unseen while the agent works, its place kept */
   /* The chip: a full tap target, drawn as small as the line. How many there are is all it says; its title and its list say the rest. */
-  .work-line > .subagent-progress > summary { position: relative; min-height: 24px; padding: 0 var(--s-2); font-size: var(--fs-xs); overflow: visible; }
+  .work-line { gap: var(--s-1); }
+  .work-line > .subagent-progress > summary { position: relative; height: 24px; min-height: 24px; padding: 0 6px; gap: var(--s-1); flex-wrap: nowrap; font-size: var(--fs-xs); line-height: 24px; overflow: visible; }
   .work-line > .subagent-progress > summary::after { content: ""; position: absolute; inset: calc((24px - var(--tap)) / 2) 0; }
   .work-line > .subagent-progress { flex: none; min-width: 0; }
   .work-line .subagent-count { display: inline; font-weight: var(--fw-regular); }
