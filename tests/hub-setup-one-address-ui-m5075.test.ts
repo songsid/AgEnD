@@ -44,9 +44,8 @@ describe("step 1", () => {
     expect(at(p)).toBe("address"); expect(said(p)).toContain(words); await go(p); expect(at(p)).toBe("address"); expect(error(p)).toContain("Enter which address of this computer the Hub uses");
     await fill(p, "listenOn", "198.51.100.7"); await go(p); expect([at(p), asked.length]).toEqual(["directory", 1]);
   });
-  it("this computer's own name, which leads to itself: its one address is used without a question; with several, it asks", async () => {
-    const one = await step1({ addresses: ONE, place: { place: "self" } }); await fill(one, "address", "hub.example.test"); await go(one); expect(at(one)).toBe("directory");
-    const two = await step1({ addresses: TWO, place: { place: "self" } }); await fill(two, "address", "hub.example.test"); await go(two); expect([at(two), said(two).includes("leads only to itself")]).toEqual(["address", true]);
+  it.each([["its one address is used without a question", ONE, "directory", false], ["with several, it asks", TWO, "address", true]] as const)("this computer's own name, which leads to itself: %s", async (_name, addresses, where, asks) => {
+    const p = await step1({ addresses: [...addresses], place: { place: "self" } }); await fill(p, "address", "hub.example.test"); await go(p); expect([at(p), said(p).includes("leads only to itself")]).toEqual([where, asks]);
   });
   it("only this computer: allowed, and said first", async () => {
     const p = await step1({ addresses: ONE, place: { place: "this-computer", listen: "127.0.0.1" } }); await fill(p, "address", "localhost"); await go(p); expect([at(p), said(p).includes("Only this computer can open this Hub"), el(p, "listenOn")]).toEqual(["address", true, null]);
@@ -68,8 +67,7 @@ describe("step 1", () => {
     const p = await step1(); await fill(p, "address", "hub.example.test"); await go(p); expect([at(p), asked, (p.root.querySelector("details") as any).open]).toEqual(["address", [], true]);
     await fill(p, "webHost", "192.0.2.10"); await fill(p, "memberHost", "192.0.2.10"); await go(p); expect(at(p)).toBe("directory");
   });
-  it("beside a Fleet: a sentence, and the matching use is already chosen", async () => {
-    const p = await step1({ addresses: ONE, existingFleet: true }); expect(el(p, "coexistence").value).toBe("same-user-pilot"); expect(p.root.textContent).toContain("The Hub runs beside it");
-    const q = await step1({ addresses: ONE }); expect(el(q, "coexistence").value).toBe("dedicated"); expect(q.root.textContent).not.toContain("The Hub runs beside it");
+  it.each([[true, "same-user-pilot"], [false, "dedicated"]] as const)("a Fleet runs here already: %s; the matching use is already chosen, and a sentence says it", async (existingFleet, use) => {
+    const p = await step1({ addresses: ONE, existingFleet }); expect(el(p, "coexistence").value).toBe(use); expect(p.root.textContent.includes("The Hub runs beside it")).toBe(existingFleet);
   });
 });
