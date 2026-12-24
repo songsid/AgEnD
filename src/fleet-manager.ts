@@ -5051,7 +5051,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             locale: getLocale(),
             readState: agent => this.hubAgentState(agent),
             deliver: input => this.deliverHubQuestion(input),
-            cannotAnswer: agent => this.hubQuestionRefusal(agent) !== null,
+            cannotAnswer: agent => this.hubQuestionRefusal(agent),
             stopHubTurn: (agent, cid, current) => this.stopWithdrawnHubTurn(agent, cid, current),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
@@ -5742,13 +5742,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
         && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
   }
-  /** Why this agent can take no Hub question, as it is set up (not a state that passes), for the log; null: it can. */
-  private hubQuestionRefusal(agent: string): string | null {
+  /** Why this agent can take no Hub question, as it is set up (not a state that passes); null: it can. It isn't offered for sharing either (M-5468). */
+  private hubQuestionRefusal(agent: string): import("./hub/member/agent-mode.js").HubCannotAnswer | null {
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
-    if (isNativeExecInstance(this.hubAgentConfig(agent) ?? undefined)) return "the agent runs in the Windows runtime";
+    if (isNativeExecInstance(this.hubAgentConfig(agent) ?? undefined)) return "windows";
     // An agent that runs over ACP has no Hub question path yet (no contact window, no answer-only policy, no reply route): it takes no
     // Hub question rather than one without those limits (#3731 review, must-fix 1).
-    return this.instanceRunsAcp(agent) ? "the agent runs over ACP" : null;
+    return this.instanceRunsAcp(agent) ? "acp" : null;
   }
   private async deliverHubQuestion(input: import("./hub/representative.js").HubRepresentativeDelivery): Promise<boolean> {
     if(this.requestContextAdmission&&!await this.requestContextAdmission.wait(()=>!this.shuttingDown&&input.stillCurrent()))return false;
@@ -5757,7 +5757,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.shuttingDown || !config) return false;
     // Refused before anything is written or opened.
     const refusal = this.hubQuestionRefusal(input.agent);
-    if (refusal) { this.logger.info({ agent: input.agent }, `Hub question not delivered: ${refusal}`); return false; }
+    if (refusal) { this.logger.info({ agent: input.agent }, `Hub question not delivered: the agent runs ${refusal === "acp" ? "over ACP" : "in the Windows runtime"}`); return false; }
     const consent = input.sharingConsent;
     const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
     const view = readView();
@@ -5971,7 +5971,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** The connected member adapter; never an agent-selectable identity. */
   private hubAgentRooms: import("./hub/member/room-post.js").AgentRoomPort | null = null;
   /** M-3543: which shared agents' Hub shares lapsed (backend/folder changed since they were shared; #3147). */
-  private hubShareLapse: { lapsed(agent: string): boolean; agents(): string[] } | null = null;
+  private hubShareLapse: import("./hub/runtime.js").HubShareLapsePort | null = null;
+  /** M-5468: when each shared agent was first seen unable to take a Hub question, as it is set up. */
+  private hubShareBlockSeen = new Map<string, number>();
+  /** M-5468: the shared agents that can take no Hub question, for Needs you: one per agent and why, until it can or is no longer shared. */
+  hubShareBlocks(): import("./needs-you.js").HubShareBlockInput[] {
+    let blocked: ReturnType<NonNullable<import("./hub/runtime.js").HubShareLapsePort["blocked"]>> = [];
+    try { blocked = this.hubShareLapse?.blocked?.() ?? []; } catch { blocked = []; }
+    const live = new Set(blocked.map(b => `${b.agent}\u0000${b.why}`));
+    for (const id of live) if (!this.hubShareBlockSeen.has(id)) this.hubShareBlockSeen.set(id, Date.now());
+    for (const id of [...this.hubShareBlockSeen.keys()]) if (!live.has(id)) this.hubShareBlockSeen.delete(id);
+    return blocked.map(b => ({ ...b, since: this.hubShareBlockSeen.get(`${b.agent}\u0000${b.why}`)! }));
+  }
   /** M-3543: when each lapse (agent + its incarnation) was first seen — the Needs-you item's "since". */
   private hubShareLapseSeen = new Map<string, number>();
   /** M-3543: the shared agents whose Hub share lapsed, for Needs you: one per agent and incarnation, until shared again. */
@@ -27323,6 +27334,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       signInKeepAlive: () => { const kept = this.keepAliveAttention(); return [...kept, ...this.loginEndsAttention(kept)]; },
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubShareBlocks: () => this.hubShareBlocks(),
       hubAccess: () => this.hubAccess,
       hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],

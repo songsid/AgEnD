@@ -14,7 +14,7 @@ import { settingsSummary, summaryLine, summaryMessage, type SettingsSummaryPrese
  * agent again through the same confirmed, revision-checked publish; it is never converted silently.
  */
 import type { HubExecutionReadiness, HubLocalExposure } from "../execution/service.js";
-import { HUB_AGENT_MODE, isAgentDescriptor } from "./agent-mode.js";
+import { HUB_AGENT_MODE, isAgentDescriptor, type HubCannotAnswer } from "./agent-mode.js";
 import { HubExposureRefusal, publishExposure, type HubExposureStore, type HubExposureCommit } from "./exposures.js";
 
 export interface HubExposureView {
@@ -79,12 +79,14 @@ export function createHubMemberExposureApi(deps: {
   refused?(): boolean;
   /** M-3543: is this agent's published share lapsed (its backend/folder changed since it was shared)? */
   lapsed?(agent: string): boolean;
+  /** M-5468: why this agent can take no Hub question, as it is set up. It isn't shareable, and a published row says so ("cannot_answer_…"). */
+  cannotAnswer?(agent: string): HubCannotAnswer | null;
 }): HubMemberExposureApi {
   const agentOf = (name: string) => deps.agents().find((a) => a.name === name) ?? null;
   /** Publish readiness (asked again inside the atomic publish): the exact descriptor of a still-configured agent. */
   const readiness = (c: HubLocalExposure): HubExecutionReadiness => {
     if (!isAgentDescriptor(c)) return { ok: false, reasonCode: "policy-unavailable" };
-    if (!agentOf(c.agent)) return { ok: false, reasonCode: "provider-unavailable" };
+    if (!agentOf(c.agent) || deps.cannotAnswer?.(c.agent)) return { ok: false, reasonCode: "provider-unavailable" };
     return deps.readinessCandidate ? deps.readinessCandidate(c) : { ok: false, reasonCode: "provider-unavailable" };
   };
   const viewOf = (a: HubMemberAgent): HubExposureView => {
@@ -92,7 +94,9 @@ export function createHubMemberExposureApi(deps: {
     const legacy = !!c && !!e && e.state !== "withdrawn" && !isAgentDescriptor(c);
     // M-3543: shared, but its backend/folder changed since (#3147: the consent does not carry over) — Share again republishes.
     const lapsed = !legacy && !!e && e.state === "published" && (() => { try { return deps.lapsed?.(a.name) === true; } catch { return false; } })();
-    const reason = legacy ? "republish_required" : lapsed ? "share_lapsed" : !deps.readinessCandidate ? "delivery_unavailable"
+    // First: sharing such an agent again would be refused too.
+    const cannot = e?.state === "frozen" ? null : deps.cannotAnswer?.(a.name) ?? null;
+    const reason = cannot ? `cannot_answer_${cannot}` : legacy ? "republish_required" : lapsed ? "share_lapsed" : !deps.readinessCandidate ? "delivery_unavailable"
       : e?.state === "published" && deps.refused?.() ? "hub_refused" : null;
     return { agent: a.name, display: a.display, ...(a.kind?{kind:a.kind}:{}), exposureId: e?.id ?? null, revision: e?.revision ?? 0, state: e?.state ?? "withdrawn",
       sharingPolicyNotice: deps.store.sharingPolicyNotice?.() || undefined,
