@@ -40,7 +40,8 @@ function held(platform: "telegram" | "web" = "telegram") {
   fm.quiescence = barrier;
   const payload = fm.humanReceiptPayload("room", { type: "fleet_inbound", targetSession: "room", content: "please look",
     meta: { chat_id: "chat-1", thread_id: "topic-2", message_id: "m-1", user: "Ada" } },
-  { platform, adapter_id: platform === "web" ? null : "bot", user_id: "u-1", username: "Ada", platform_message_id: "m-1", ingress: platform === "web" ? "web" : "message" }, "please look");
+  platform === "web" ? { platform, adapter_id: null, user_id: null, username: null, platform_message_id: null, ingress: "web" }
+    : { platform, adapter_id: "bot", user_id: "u-1", username: "Ada", platform_message_id: "m-1", ingress: "message" }, "please look");
   expect(fm.holdPaneSend("room", payload)).toBe(true);
   writeDeferred(dir, id, 2, { scheduleId: "s-1", runId: "r-1" });
   fm.quiescence = null; fm.managerBootId = "boot-new"; outbox.recoverForBoot("boot-new");
