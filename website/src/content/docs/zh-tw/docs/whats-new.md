@@ -4,8 +4,8 @@ description: "寫給從 AgEnD 2.4.x 升級的人：升級前要做的事與退�
 ---
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態，與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
-  <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態，與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 Agent 和各自的狀態，與 Agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 Agent 和各自的狀態，與 Agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
 </p>
 
 AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更安全。你可以把對話分出子主題、輕點一下就送出常用訊息，也能把機密交給 Agent 使用而不讓它讀到內容。「等你處理」會記得你已經看過什麼。Hub（仍是實驗性的預覽版）快了很多，其他工具裡的 Agent 也能在 Hub 房間裡回答問題。
@@ -14,7 +14,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 ## 重點
 
-- **子主題。** 把對話分出一個子聊天，裡面是這個 Agent 的副本，有自己的 worktree 和分支。按「封存子主題」時，會先請子主題為原本的 Agent 寫一份結論。這一輪沒有完成時，會直接封存、不寫結論。
+- **子主題。** 把對話分出一個子聊天，裡面是這個 Agent 的副本，有自己的 worktree 和分支。按「封存子主題」時，會先請子主題為原本的 Agent 寫一份結論。結論沒有寫完時，會直接封存子主題。
 - **常用訊息。** 每個 Agent 或團隊最多可以儲存 3 則訊息，在訊息輸入框上方輕點一下就能送出，也可以用 Telegram 的按鈕或在 Discord 輸入 `/q`。
 - **由你掌控的 Agent 機密。** AgEnD 會加密 Agent 的機密，並存放在工作區之外。把機密貼進網頁的遮罩表單，選擇「機密」（Agent 可以讀取）或「極機密」（Agent 只能使用、不能讀取）。
 - **「等你處理」記得你看過什麼。** 「知道了」會隱藏提醒，內容改變時才再出現。「標為已讀」會清掉未讀數，需要決定的事仍會保留。用量用完的問題會依帳號合併成一行。
@@ -63,7 +63,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 - **加密的 Agent 機密。** AgEnD 會加密 Agent 的機密，並存放在工作區之外。Agent 用 `agend secret exec` 使用已儲存的欄位。「極機密」無法透過 `agend secret get` 讀取，只有儲存它的人能在之後允許 Agent 讀取。Discord 和 Telegram 不會在聊天裡收機密，而是引導你開啟網頁表單。名稱含中文或其他非拉丁字元的 Agent 也能使用機密，儲存機密失敗時也會說明原因，不再只寫「請再試一次」。Agent 需要機密時會送出請求，不會在聊天裡索取。
 - **刪除 Agent 時，未提交的工作會保留，除非你選擇捨棄。** Agent 自己的 worktree 有未提交的變更時，刪除對話框會說有幾項，刪除就會捨棄這些變更。開啟對話框後若檔案又有變動，AgEnD 會保留這個 Agent，請你重新檢查。Agent 呼叫 `delete_instance` 會被拒絕，直到它提交變更，或加上 `discard_changes: true`。分支和已提交的內容一律保留。
-- **權限詢問會等人決定。** 設定 `skipPermissions: false` 後，Grok、OpenCode 1 和 Muse 的權限詢問現在也會等人決定。這時送來的訊息不會再誤按同意，AgEnD 也不會替你選「一律允許」或「這次工作階段都允許」。
+- **權限詢問會等人決定。** 設定 `skipPermissions: false` 後，Grok、OpenCode 1 和 Muse 的權限詢問現在也會等人決定。這時送來的訊息不會再誤按同意，AgEnD 也不會替你選永久同意，或整個工作階段都同意。
 - **受限房間支援目前版本的 Claude Code。** 在受限模式的房間裡，對 CLI 自己的 shell、檔案和子 Agent 工具的限制，現在也支援 Linux x64 上的 Claude Code 2.1.354 到 2.1.358。如果房間已經是受限模式，它的 Agent 會在下次啟動時失去這些工具。
 - **Agent 可以刪除自己建立的 Agent。** 除了 General 和 Agent 自己，用 `create_instance` 或 `deploy_template` 建立它的 Agent 也可以刪除它。被刪除的 Agent 已儲存的機密會一併移除。
 - **壓縮對話後讀 soul.md。** 在 Agent 的「設定」分頁、「工具與模式」裡開啟這個選項後，它的對話被壓縮時，AgEnD 會請它先讀 `soul.md` 再繼續。預設關閉，建議 General 和看板負責人開啟。
@@ -152,7 +152,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 - 緊接在 `-p` 後面的 MySQL 或 MariaDB 密碼，會在紀錄、聊天的活動步驟和權限卡片中隱藏。
 - AgEnD 改用 ws 8.23.4，修正了已連接的電腦或 Fleet 可能耗盡記憶體或讓 AgEnD 停止運作的問題。
 - Fleet 用量現在可以正確統計 agy 1.5 和 1.6 的 Antigravity Agent 用量，也能估算名稱中帶有推理強度的模型費用（例如 `claude-opus-5-5-high`）。
-- Antigravity 的 Agent 用完額度時不會再執行 `/upgrade`。AgEnD 會直接關掉選單、只暫停那個 Agent，同帳號上還有額度的模型會繼續顯示在用量裡，讀不到輸入框時也會先暫留訊息再重試。
+- Antigravity 的 Agent 用完額度時不會再執行 `/upgrade`。AgEnD 會直接關掉選單、只暫停那個 Agent，同帳號上還有額度的模型會繼續顯示在用量裡，讀不到輸入框時也會先暫留訊息。
 - 刪除 Agent 後若 AgEnD 馬上關閉，該 Agent 的網頁聊天紀錄不會再重新出現。
 
 ## 回到 2.4
