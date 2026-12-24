@@ -210,8 +210,8 @@ describe("`agend update --version` to before 2.5 without one exact answer from n
     expect(installs, out).toEqual([]); expect(r.signal, out).toBeNull();
   });
   it.each(["2.5.x", "latest", "^2.4", "2.4.6 || 2.5.0"])("%s may be 2.5: no warning, and the update goes on", version => {
-    const { calls, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup: "lists", secretOf: "atlas", answer: "n" });
-    expect(out).not.toContain("these agents have none"); expect(out).not.toContain("[y/N]"); expect(calls.some(c => c.startsWith("npm exec")), out).toBe(true);
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup: "lists", secretOf: "atlas", answer: "n" });
+    expect(out).not.toContain("these agents have none"); expect(out).not.toContain("[y/N]"); expect(installs, out).toEqual([`npm install -g @songsid/agend@${version} --allow-scripts=@songsid/agend`]);
   });
   it("a yes goes on to the install", () => {
     const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6"], { lookup: "fails", secretOf: "atlas", answer: "y" });
