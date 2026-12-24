@@ -112,7 +112,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 - **更精簡的指示。** AgEnD 為 Claude Code 和 Antigravity Agent 加上的文字少了約三分之一，Codex 少得更多，同樣的規則只說一次。Antigravity Agent 的指示超過 Antigravity 會讀的 24,000 位元組，或多個 Agent 共用同一個工作目錄時，Agent 的「設定」分頁和啟動時也會提醒。
 - **信任問題。** Claude Code 對 Agent 資料夾的信任問題都會自動回答「Yes」，包括會信任整個 git 儲存庫、你的家目錄或所有 worktree 的問題。Muse Code 的「Trust this host?」會等你在 Agent 的終端畫面裡回答。
-- **更新的 CLI 版本。** 「更新到…」會更新到 Claude Code 2.1.357、Codex 0.180.0、Kiro CLI 3.14.0、Grok 1.0.116 和 OpenCode 2.6.7，Antigravity 則會更新到它的最新版。在 Windows 電腦上，「安裝 CLI」會安裝 Claude Code 2.1.357、Codex 0.180.0 和 Antigravity 1.6.3。
+- **更新的 CLI 版本。** 「更新到…」會更新到 Claude Code 2.1.358、Codex 0.180.0、Kiro CLI 3.14.0、Grok 1.0.116 和 OpenCode 2.6.7，Antigravity 則會更新到它的最新版。在 Windows 電腦上，「安裝 CLI」會安裝 Claude Code 2.1.358、Codex 0.180.0 和 Antigravity 1.6.4。
 - **OpenCode 2** 會告訴 Agent 為什麼 AgEnD 拒絕了危險指令，「等你處理」會顯示「危險指令已暫停：請檢查」。
 - **Claude 的檔案權限詢問與超長危險指令。** 設成動作前先詢問的 Claude Agent 要讀寫資料夾以外的檔案時，詢問會出現在「等你處理」和 Agent 的聊天裡。Claude Code 卡片放不下的危險指令，現在會像其他危險指令一樣回答「No」，認不出卡片時則留給你決定。
 - **被中斷的 Agent 會接著做。** 更新或重啟約兩分鐘後，AgEnD 會請每個工作到一半被中斷的 Agent（不論使用哪個 CLI）先檢查哪些已經做完，再繼續工作。重啟讓 Claude Code Agent 的背景工作結束時，也會告訴它。當時在回答 Hub 提問、訪客或受限房間的 Agent 不會收到，你自己停止的也不會。這項功能從升到 2.5 之後的第一次重啟開始生效。要關閉，請設定 `resume_interrupted_work: false`。
