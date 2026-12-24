@@ -64,6 +64,15 @@ describe("stopped before the files are written", () => {
     expect(r.text).not.toContain("How will you use AgEnD?");   // a kept answer is one line, not the question again
     expect(r.text).toContain("Codex"); expect(r.text).toContain("helper → "); expect(yaml(dir)).toMatch(/helper:[\s\S]*backend: codex/);
   });
+  it("stopped at the folder: the agent's name is kept, and Enter doesn't turn it into agent-1", async () => {
+    const dir = home(); expect((await run(dir, ["", "1", "atlas", "^C"])).stopped).toBe(true); expect(progress(dir).answers).toMatchObject({ agentName: "atlas" }); expect(progress(dir).answers).not.toHaveProperty("agent");
+    const r = await run(dir, ["", "", "", ""]); expect(r.asked.some(q => q.startsWith("Agent name"))).toBe(false); expect(r.asked[1]).toMatch(/^Project folder/);
+    expect(r.text).toContain("Agent: atlas (from last time)"); expect(yaml(dir)).toContain("atlas:"); expect(yaml(dir)).not.toContain("agent-1");
+  });
+  it("a kept name that is no name for an agent is asked for again", async () => {
+    const dir = home(); await run(dir, ["", "1", "atlas", "^C"]); const p = progress(dir); writeFileSync(join(dir, "setup-progress.json"), JSON.stringify({ ...p, answers: { ...p.answers, agentName: "../x" } }));
+    expect((await run(dir, ["", "helper", "", "", ""])).asked[1]).toMatch(/^Agent name/); expect(yaml(dir)).toContain("helper:");
+  });
   it("a bot: the checked token is in .env only, and is not asked for again while the group is still missing", async () => {
     const dir = home(); x.group.mockRejectedValueOnce(new Stopped("closed at the group step"));
     expect((await run(dir, ["2", "1", "1", TOKEN])).stopped).toBe(true);

@@ -3979,7 +3979,7 @@ export function handleWebRequest(
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
     if (path.endsWith("/later")) check.later();
-    const view = path === "/ui/setup-check" && method === "POST" ? check.start() : check.view();
+    const view = path === "/ui/setup-check" && method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view();
     json(res, 200, { ...view, line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view), later: check.putAway });
     return true;
   }

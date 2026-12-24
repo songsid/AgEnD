@@ -5024,15 +5024,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           representative: {
             quota: agent => this.hubAgentQuota(agent),
             locale: getLocale(),
-            readState: agent => {
-              const process = this.getInstanceStatus(agent), interaction = this.getInstanceInteraction(agent);
-              const reason = process === "paused" ? readPauseReason(this.getInstanceDir(agent)) : null;
-              return { process, execution: this.getInstanceExecutionState(agent),
-                pauseReason: reason === "stale_auth" ? "error" : isOpenCodeLimit(reason) ? "quota" : reason,
-                waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
-                  && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
-            },
+            readState: agent => this.hubAgentState(agent),
             deliver: input => this.deliverHubQuestion(input),
+            cannotAnswer: agent => this.hubQuestionRefusal(agent) !== null,
             stopHubTurn: (agent, cid, current) => this.stopWithdrawnHubTurn(agent, cid, current),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
@@ -5713,16 +5707,32 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return resolver.capture(input);
     };
   }
+  /** What the Hub is told of an agent's state (agentPresence): read from what this Fleet already knows, nothing is probed. */
+  private hubAgentState(agent: string): import("./hub/member/room-ask.js").AgentStateInput {
+    const process = this.getInstanceStatus(agent), interaction = this.getInstanceInteraction(agent);
+    const reason = process === "paused" ? readPauseReason(this.getInstanceDir(agent)) : null;
+    return { process, execution: this.getInstanceExecutionState(agent),
+      pauseReason: reason === "stale_auth" ? "error" : isOpenCodeLimit(reason) ? "quota" : reason,
+      signedOut: this.daemons.get(agent)?.signInNeeded?.() ?? null,
+      waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
+        && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
+  }
+  /** Why this agent can take no Hub question, as it is set up (not a state that passes), for the log; null: it can. */
+  private hubQuestionRefusal(agent: string): string | null {
+    // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
+    if (isNativeExecInstance(this.hubAgentConfig(agent) ?? undefined)) return "the agent runs in the Windows runtime";
+    // An agent that runs over ACP has no Hub question path yet (no contact window, no answer-only policy, no reply route): it takes no
+    // Hub question rather than one without those limits (#3731 review, must-fix 1).
+    return this.instanceRunsAcp(agent) ? "the agent runs over ACP" : null;
+  }
   private async deliverHubQuestion(input: import("./hub/representative.js").HubRepresentativeDelivery): Promise<boolean> {
     if(this.requestContextAdmission&&!await this.requestContextAdmission.wait(()=>!this.shuttingDown&&input.stillCurrent()))return false;
     const { HUB_REPORT_TARGET } = await import("./hub/representative.js");
     const config=this.hubAgentConfig(input.agent);
     if (this.shuttingDown || !config) return false;
-    // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
-    if (isNativeExecInstance(config)) return false;
-    // An agent that runs over ACP has no Hub question path yet (no contact window, no answer-only policy, no reply route): it takes no
-    // Hub question rather than one without those limits (#3731 review, must-fix 1). Refused before anything is written or opened.
-    if (this.instanceRunsAcp(input.agent)) { this.logger.info({ agent: input.agent }, "Hub question not delivered: the agent runs over ACP"); return false; }
+    // Refused before anything is written or opened.
+    const refusal = this.hubQuestionRefusal(input.agent);
+    if (refusal) { this.logger.info({ agent: input.agent }, `Hub question not delivered: ${refusal}`); return false; }
     const consent = input.sharingConsent;
     const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
     const view = readView();
@@ -26584,10 +26594,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * A held CLI dialog's notices: the instance-topic one and the General one, each edited in place while the
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
-  showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
+  showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null, opts?: { again?: boolean }): void {
     if (this.shuttingDown) return;
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText, opts?.again).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText, opts?.again).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */

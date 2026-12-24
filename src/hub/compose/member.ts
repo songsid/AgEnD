@@ -177,6 +177,8 @@ export interface HubRepresentativeHost {
   quota?(agent: string): Promise<import("../types.js").HubQuota>;
   /** Room composition opt-in: cached Fleet state only, no pane probe or vendor request. */
   readState?(agent: string): AgentStateInput | Promise<AgentStateInput>;
+  /** S-678: true: as it is set up, this agent can take no Hub question (`deliver` always refuses it). */
+  cannotAnswer?(agent: string): boolean;
   locale?: "en" | "zh-TW";
   /** Ordinary cross-instance delivery to the published agent, with beforeInput run immediately before the IPC hand-off. */
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
@@ -745,6 +747,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         deliver: input => options.representative.deliver(input), ...(memberFiles ? { files: memberFiles } : {}),
         agentRunning: agent => { const state = options.representative.readState?.(agent); return !state || state instanceof Promise || state.process === "running"; },
+        ...(options.representative.cannotAnswer ? { cannotAnswer: options.representative.cannotAnswer } : {}),
         ...(options.representative.updateHeld ? { updateHeld: options.representative.updateHeld } : {}) });
       function pendingOwnerQuestions() {
         return decisions.waiting().flatMap(key => {

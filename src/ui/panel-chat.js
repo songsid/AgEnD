@@ -924,14 +924,18 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
   modelPickerStyles();
+  // M-5472: these tooltips have what the row may have no room for. To a screen reader one tag says it all, whichever are drawn
+  // (Prism, #5910): the computer's, or its state while it is offline; the others are hidden from it, so nothing is read twice.
+  const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
+  const offlineTitle = inst.machine_id && inst.machine_status !== "online" ? `${t(offlineKey)} · ${machineTitle}` : "";
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
-    ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
-    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
+    ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
+    ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
       ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
       : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
@@ -1015,22 +1019,37 @@ const narrowScreen = () => typeof matchMedia === "function" && matchMedia(PHONE_
 /** M-5469: the least of a model ID without a shorter name that is worth showing (its end, after "…"): about ten letters. */
 const MODEL_TAIL_MIN = 64;
 /**
- * M-5469: how the header shows the model, as the room allows: all of it; its short name; the end of an ID that has none; or
- * nothing, never a leftover like ")". Tried in that order on the drawn strip (model-picker.css reads data-fit), before anything is painted.
+ * What the header's row beside the name gives up for the rest to be whole, in this order (M-5469, M-5472), so that no label is
+ * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
+ * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
+ * computer end in "…"; "Archive sub-topic" and "Discord sync paused" are icons, and an offline computer's name is in its
+ * tooltip; and last, so are the way to the parent and "Windows". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
-export function fitHeaderModel(strip) {
+export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const model = strip.querySelector(".chat-cli-model"), short = model?.getAttribute("data-short");
-  if (!model) return "full";
-  const cut = () => model.scrollWidth > model.clientWidth;
+  const wider = (el) => !!el && el.scrollWidth > el.clientWidth, topic = row.querySelector(".sub-topic-of");   // topic: what it can't hold lies on its neighbour
+  const over = () => wider(row) || wider(strip) || wider(topic);
+  const whole = () => !over() && !wider(model);
   const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
+  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [strip, "data-cli"]]) el.removeAttribute(name);
   show("full");
-  if (!cut()) return "full";
-  if (short) return show("short") && !cut() ? "short" : show("none");
-  return model.clientWidth >= MODEL_TAIL_MIN ? show("tail") : show("none");
+  if (whole()) return "full";
+  if (row.querySelector(".sub-topic-kept, .sub-topic-paused")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
+  if (model) {
+    if (short) { show("short"); if (whole()) return "short"; }
+    else { show("tail"); if (!over() && model.clientWidth >= MODEL_TAIL_MIN) return "tail"; }
+    show("none"); if (!over()) return "none";
+  }
+  const logo = !!strip.querySelector(".cli-product-mark");
+  if (logo) strip.setAttribute("data-cli", "logo");
+  for (const names of ["short", "off", "least"]) if (over()) row.setAttribute("data-names", names);
+  return logo ? "logo" : "none";
 }
 /**
  * The desktop header's "Claude Code · Opus 5.6": two ways to /backend and /model (#5552), or the same as text for a guest.
- * The model's whole name is its button's name and tooltip; while there is no room for that button, they are the CLI's.
+ * The model's whole name is its button's name and tooltip; while there is no room for that button, they are the CLI's, as is
+ * the CLI's own name while only its logo shows.
  */
 function HeaderCli({ inst, guest, onPick }) {
   const strip = useRef(null), [gone, setGone] = useState(false);
@@ -1039,21 +1058,23 @@ function HeaderCli({ inst, guest, onPick }) {
   const brief = shortModelName(String(model).replace(/\s*（[^）]*）\s*$/, "")), short = brief && brief !== model ? brief : undefined;
   const modelTitle = inst.model ? t("chat.chipModel", modelText(inst)) : mw("model"), cliName = `${mw("backend")} · ${cli}${gone ? ` · ${model}` : ""}`;
   useLayoutEffect(() => {
-    const el = strip.current, row = el?.closest?.(".panel-title");
-    if (!el || !row || typeof ResizeObserver !== "function") return undefined;
-    const fit = () => setGone(fitHeaderModel(el) === "none");
+    const el = strip.current, row = el?.closest?.(".panel-sub"), room = el?.closest?.(".panel-title");
+    if (!el || !row || !room || typeof ResizeObserver !== "function") return undefined;
+    const fit = () => setGone(["none", "logo"].includes(fitHeaderRow(row, el)));
     fit();
-    const watch = new ResizeObserver(fit);                     // the row's own width: the window, the sidebar, the tabs beside it
-    watch.observe(row);
+    const watch = new ResizeObserver(fit);                     // the room it has: the window, the sidebar, the tabs beside it
+    watch.observe(room);
     return () => watch.disconnect();
   });
-  return html`<span class="chat-cli" ref=${strip} title=${!buttons && gone ? model : undefined}>
+  // Text without buttons: one image to a screen reader, named in full whatever of it is drawn (Prism, #5910). The buttons have names of their own.
+  const whole = `${cli}${model ? ` · ${model}` : ""}`;
+  return html`<span class="chat-cli" ref=${strip} role=${buttons ? undefined : "img"} aria-label=${buttons ? undefined : whole} title=${!buttons && gone ? whole : undefined}>
       ${buttons ? html`
         <button type="button" class="hd-chip chat-model-entry" title=${gone ? cliName : mw("backend")} aria-label=${cliName}
-          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${cli}</button>
+          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} /><span class="chat-cli-name">${cli}</span></button>
         <span class="chat-cli-dot" aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry chat-cli-model" data-short=${short} title=${modelTitle} aria-label=${modelTitle}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); onPick("model"); }}><bdi>${model}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
+        : html`<${CliProductMark} id=${inst.backend} size=${14} /><span class="chat-cli-name">${cli}</span>${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
     </span>`;
 }
 
@@ -1575,15 +1596,20 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   // M-3166 (Argon 0): a phone's one line above the box — model · effort · context, or what the agent is doing — instead of
   // the working bar; the line under the box goes with it (its Not verified is this line's right end).
   const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)") && !guestPage();
+  // M-5473 (the user): what comes and goes while the agent works — its state and Stop, its subagents, "Waking…" — has one
+  // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
+  // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
+  // `brief`: beside quick replies there is room for the state's own word only (the header has the agent's name).
+  const workLine = (brief) => html`<div class="work-line" data-composer-focus><${SubagentProgress} name=${name} />${metaLine
+    ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
+    : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} brief=${brief} />`}</div>`;
   return html`<div data-trust="composer" class="dock"><div class="dock-col">
     <${Prompts} name=${name} />
-    <${SubagentProgress} name=${name} />
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
-    ${metaLine ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
-      : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} />`}
+    ${metaLine ? workLine(false) : null}
     <${CommandCard} name=${name} lease=${lease} />
-    ${s.waking[name] ? html`<p class="send-waking" role="status">${t("chat.waking", name)}</p>` : null}
-    <${Composer} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
+    ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
+    <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
   </div></div></div>`;
@@ -1908,7 +1934,8 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const label = `${model}${effort ? ` · ${effort}` : ""}`;
   return html`<div class=${`chat-meta${kind ? ` busy ${kind}` : ""}`} data-trust="status" role="status" data-composer-focus>
-    ${kind ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span><span data-composer-focus>${doing}${tail}</span></span>`
+    ${!kind && s.waking[name] ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span><span data-composer-focus>${t("chat.waking", shownName(inst, name))}</span></span>`
+      : kind ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span><span data-composer-focus>${doing}${tail}</span></span>`
       : commands ? html`<button type="button" class="chat-meta-left chat-meta-model" title=${t("chat.chipModel", label)} aria-label=${t("chat.chipModel", label)}
           onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}><span>${label}${tail}</span><span class="chev" aria-hidden="true">⌄</span></button>`
       : html`<span class="chat-meta-left" data-composer-focus><span data-composer-focus>${label}${tail}</span></span>`}
@@ -1916,7 +1943,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
-function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true }) {
+function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false }) {
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
@@ -1940,9 +1967,12 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids,
     const h = lease.interval(() => tick(n => n + 1), 1000);      // ticks only while it shows, cleared with the lease
     return () => lease.clear(h);
   }, [kind, lease]);
+  // M-5473: a paused agent that a message is waking: said here, not in a line of its own.
+  if (!kind && s.waking[name]) return html`<${WorkBarView} barRef=${bar} ids=${ids} kind="working" label=${t("chat.waking", shown)} elapsed="" elapsedTitle="" />`;
   if (!kind) return html`<div class="work-bar idle" ref=${bar} data-composer-focus aria-hidden="true"></div>`;
   // #1629: the agent's own working label (its theme), shown as text — only for "working", never for the other states.
   const label = kind === "working" && workingLabel ? workingLabel
+    : brief ? t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking")
     : t(kind === "stuck" ? "chat.stuck" : kind === "stopping" ? "chat.stopping" : kind === "awaiting" ? "chat.awaiting" : "chat.working", shown);   // M-4327: the header's name
   const since = s.workingSince[name];
   // M-2904: Stop is the bar's, while the agent is busy — in the composer row it took the box's width away.
@@ -1957,7 +1987,7 @@ function replySnippet(r) {
   return text || (r.media === "photo" ? t("chat.replyPhoto") : r.media === "document" ? t("chat.replyFile") : "");
 }
 
-function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true }) {
+function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true, status = null }) {
   const s = store.state;
   const input = bindings.input;
   const [, tick] = useState(0);
@@ -2210,6 +2240,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       <${QuickActions} name=${name} inst=${inst} lease=${lease} />
       <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
         store=${store} target=${name} />
+      ${status?.(!!lists?.[scope]?.length)}
     </div>
     <div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}

@@ -647,15 +647,35 @@ describe("#1691: the episode", () => {
     } finally { r.stop(); }
   });
 
-  it("held for an hour: one report, one Needs-you item, no keys", async () => {
+  it("held for an hour: one report and one reminder (#5906), one Needs-you item, no keys", async () => {
     const r = rig();
     try {
       await r.poll(60 * 60_000);
-      expect(unrecognised(r.parked)).toHaveLength(1);
+      expect(unrecognised(r.parked).map((e: any) => e.waitedMs !== undefined)).toEqual([false, true]);
       expect(r.needsYou()).toHaveLength(1);
       expect(await r.held()).toBe("dialog");
       expect([r.keys, r.pasted]).toEqual([[], []]);
     } finally { r.stop(); }
+  });
+
+  it("#5906: three reminders at most (15 min, then two hourly); the agent moving on ends them sooner", async () => {
+    const reminders = (parked: any[]) => unrecognised(parked).filter(e => e.waitedMs !== undefined).map(e => Math.round(e.waitedMs / 60_000));
+    const r = rig();
+    try {
+      await r.poll(6 * 60 * 60_000);
+      const at = reminders(r.parked);
+      expect(at).toHaveLength(3);
+      expect([at[1]! - at[0]!, at[2]! - at[1]!]).toEqual([60, 60]);
+      expect(r.needsYou()).toHaveLength(1);                                         // still held, and still on Needs you
+    } finally { r.stop(); }
+    const moved = rig();
+    try {
+      await moved.poll(20 * 60_000);
+      expect(reminders(moved.parked)).toHaveLength(1);
+      moved.screen.text = AT_PROMPT;
+      await moved.poll(3 * 60 * 60_000);
+      expect(reminders(moved.parked)).toHaveLength(1);
+    } finally { moved.stop(); }
   });
 });
 

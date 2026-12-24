@@ -1,5 +1,5 @@
 // Optional admin-only observation. No entries in the chat ledger; no child execution/approval controls.
-import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { ErrorState } from "/assets/ui-states.js";
 import { assetUrl } from "/assets/asset-url.js";
@@ -51,7 +51,22 @@ function styles() {
   if (document.querySelector(`link[href="${assetUrl("/assets/subagent-row.css")}"]`)) return;
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = assetUrl("/assets/subagent-row.css"); document.head.appendChild(link);
 }
+/** M-5473: whether the counts stand beside the title, whole. Where they don't (chat-work-bar.css wraps them out of sight), they
+ *  take no room either, so the chip is as wide as its name. Asked with them shown, so the answer is the row's alone. */
+export function fitCounts(chip) {
+  const [title, note] = ["summary > span", "summary > .note"].map((q) => chip.querySelector(q));
+  chip.removeAttribute("data-counts");
+  if (title && note && note.offsetTop > title.offsetTop + 4) chip.setAttribute("data-counts", "off");
+}
 export function SubagentRow({ name }) {
+  const chip = useRef(null);
+  useLayoutEffect(() => {
+    const row = chip.current?.closest?.(".composer-shortcuts");
+    if (!row || typeof ResizeObserver !== "function") return undefined;
+    const fit = () => { if (chip.current) fitCounts(chip.current); }, watch = new ResizeObserver(fit);
+    fit(); watch.observe(row);
+    return () => watch.disconnect();
+  });
   const [value, setValue] = useState({ owner: null, runs: [], error: false }), [tick, setTick] = useState(Date.now());
   const observer = useRef(null);
   useEffect(() => { styles(); setValue({ owner: null, runs: [], error: false }); const o = observeSubagents(name, { changed: setValue }); observer.current = o; return () => { o.stop(); observer.current = null; }; }, [name]);
@@ -62,7 +77,7 @@ export function SubagentRow({ name }) {
   const counts = ["completed", "running", "unknown"].map(s => { const n = runs.filter(r => r.state === s).length; return n ? copy(s, n) : null; }).filter(Boolean);
   const groups = new Map();
   for (const row of runs) { if (!groups.has(row.parentTurn)) groups.set(row.parentTurn, []); groups.get(row.parentTurn).push(row); }
-  return html`<details class="subagent-progress" data-trust="subagent-observation"><summary><span>${copy("title")}</span><span class="note">${counts.join(" · ")}</span></summary><p class="note subagent-scroll-hint">${copy("scroll")}</p><div class="subagent-scroll">
+  return html`<details class="subagent-progress" ref=${chip} data-trust="subagent-observation"><summary title=${`${copy("title")} · ${counts.join(" · ")}`}><span>${copy("title")}</span><span class="subagent-count">${runs.length}</span><span class="note">${counts.join(" · ")}</span></summary><div class="subagent-panel"><p class="note subagent-scroll-hint">${copy("scroll")}</p><div class="subagent-scroll">
     ${value.error ? html`<${ErrorState} message=${copy("failed")} onRetry=${() => observer.current?.retry()} />` : null}
     ${[...groups].map(([turn, rows]) => html`<section key=${turn} class="subagent-group"><p class="note subagent-parent">${rows[0].parentTask ? copy("parent", rows[0].parentTask) : copy("turn", dateTimeText(Math.min(...rows.map(r => r.parentStartedAt))))}</p>
       ${rows.map(r => html`<article key=${r.key} class="subagent-item"><div class="subagent-head"><strong>${r.name || copy("fallback")}</strong>${r.type ? html`<span class="note">${r.type}</span>` : null}<span class="tag">${copy(r.state === "completed" ? "done" : r.state === "running" ? "live" : "unsure")}</span></div>
@@ -70,5 +85,5 @@ export function SubagentRow({ name }) {
         ${r.state === "completed" && r.summary ? html`<p class="subagent-report">${r.summary}</p>` : null}</article>`)}
     </section>`)}
     ${runs.some(r => r.state === "unknown") ? html`<p class="note">${copy("gap")}</p>` : null}<p class="note">${copy("note")}</p>${runs.length >= 16 ? html`<p class="note">${copy("bound")}</p>` : null}
-  </div></details>`;
+  </div></div></details>`;
 }

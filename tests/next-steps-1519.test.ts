@@ -80,7 +80,7 @@ describe("agend quickstart", () => {
     expect([...new Set(steps)].sort()).toEqual(["2/4", "3/4"]);                                   // the bot path's own steps
     // #2910: the first and last steps count the path's steps: 4 with a bot, 3 web only (its step 2 is the first agent).
     expect([qs.includes("const steps = webOnly ? 3 : 4;"), qs.includes("bold(`Step 1/${steps}: Backend`)"),
-      qs.includes("bold(`Step ${steps}/${steps}: Project Roots (optional)`)"), qs.includes("askFirstAgent(rl, `2/${steps}`)")]).toEqual([true, true, true, true]);
+      qs.includes("bold(`Step ${steps}/${steps}: Project Roots (optional)`)"), qs.includes("askFirstAgent(rl, `2/${steps}`, {")]).toEqual([true, true, true, true]);
     expect(qs).toContain('runTelegramFlow(rl, "Step 3/4", memory)');
     expect(qs).toContain('runDiscordFlow(rl, "Step 3/4", memory)');
     // Every way out that says Done says where the dashboard is first: one Done, printed by printDone (five exits).

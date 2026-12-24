@@ -1998,6 +1998,7 @@ img.amb-p { object-fit: contain; }
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
   font-size: var(--fs-xs); line-height: 20px; cursor: pointer; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .sub-topic-hd:hover { background: var(--surface); color: var(--text); }
+.sub-topic-of > :is(.sub-topic-hd, .sub-topic-paused) > svg { display: none; }   /* M-5472: only where the chat header has no room for the word (model-picker.css) */
 /* M-4429: the chip's menu (a block .menu) sits in the header's one-line subtitle: inline, or it breaks the line in rows. */
 .panel-sub .sub-topic-chip { display: inline-block; vertical-align: middle; }
 /* Its list in the top layer, where Menu anchors it (--menu-x / --menu-y): placed there, not by .menu-list's own absolute
@@ -6552,7 +6553,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
    wrapper). With chips, wrap the two groups at the current pane width. */
 .composer-shortcuts { display: contents; }
 .composer-shortcuts:has(> .qr) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-2); }
-.composer-hit:has(.composer-shortcuts > .qr) > .work-bar.idle { display: none; }
 .composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0; max-width: 100%; }
 .composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }
 .composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%; }

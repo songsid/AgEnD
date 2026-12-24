@@ -1439,6 +1439,10 @@ export class MuseBackend implements CliBackend {
     return true;
   }
 
+  signInScreenActive(pane: string): boolean {
+    return museLoginScreenActive(pane);
+  }
+
   getReadyPattern(): RegExp {
     // The ready screen carries the `Muse Code <version>` header and an empty
     // `❯` input row. Both survive scrollback, which is fine — this pattern only

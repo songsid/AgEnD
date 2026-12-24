@@ -17,6 +17,8 @@ export interface SetupAnswers {
   mode?: "web" | "bot";
   backend?: string;
   agent?: { name: string; workingDirectory: string; ownWorkspace: boolean };
+  /** The first agent's name, while its folder is still the open question. */
+  agentName?: string;
   channels?: Array<"telegram" | "discord">;
   platforms?: SavedPlatform[];
   /** Asked and answered, also with none ([]). */
@@ -53,6 +55,7 @@ function answersOf(raw: unknown): SetupAnswers {
   if (agent && typeof agent === "object" && str(agent.name, 128) && str(agent.workingDirectory, 4096)) {
     out.agent = { name: agent.name, workingDirectory: agent.workingDirectory, ownWorkspace: agent.ownWorkspace === true };
   }
+  else if (str(a.agentName, 128)) out.agentName = a.agentName;
   if (Array.isArray(a.channels) && a.channels.length > 0 && a.channels.every(kind)) out.channels = [...new Set(a.channels)];
   if (Array.isArray(a.platforms)) {
     out.platforms = (a.platforms as Array<Record<string, unknown>>).filter(p => !!p && typeof p === "object" && kind(p.type) && str(p.tokenEnvName, 128)

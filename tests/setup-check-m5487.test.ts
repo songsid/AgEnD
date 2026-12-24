@@ -113,6 +113,26 @@ describe("the check", () => {
     const x = fleet({ signIn: vi.fn(async () => "valid" as const) }, (ms, f) => { f.needs = ms < 50_000 ? ["backend_signin"] : []; f.answered = ms >= 60_000; }); x.f.needs = ["backend_signin"];
     x.check.start(); await x.check.settled(); expect(x.check.view().state).toBe("answered"); expect(x.host.send).toHaveBeenCalledOnce();
   });
+  describe("another first agent", () => {
+    const swap = (over: Partial<SetupCheckHost> = {}, script?: Parameters<typeof fleet>[1]) => { const at = { agent: "a" as string | null }; return Object.assign(fleet({ firstAgent: () => at.agent, ...over }, script), { at }); };
+    it("replaced after a failed check, without a fleet restart: the view names the new one, and so does the next attempt", async () => {
+      const x = swap(); x.check.start(); await x.check.settled(); expect(x.check.view()).toEqual({ state: "failed", agent: "a", reason: "no_answer" });
+      x.at.agent = "b"; expect(x.check.view()).toEqual({ state: "open", agent: "b" });
+      expect(x.check.start("b")).toEqual({ state: "waiting", agent: "b" }); await x.check.settled(); expect(vi.mocked(x.host.send).mock.calls.map(c => c[0])).toEqual(["a", "b"]);
+    });
+    it("no agent yet, then one is added: said at once, and then it is asked by its name", async () => {
+      const x = swap(); x.at.agent = null; expect(x.check.view()).toEqual({ state: "open", agent: null }); expect(x.check.start()).toEqual({ state: "failed", agent: null, reason: "no_agent" }); expect(x.now.ms).toBe(0);
+      x.at.agent = "b"; expect(x.check.view()).toEqual({ state: "open", agent: "b" }); x.check.start("b"); await x.check.settled(); expect(vi.mocked(x.host.send).mock.calls.map(c => c[0])).toEqual(["b"]);
+    });
+    it("the last one removed after a failed check: no name from before", async () => { const x = swap(); x.check.start(); await x.check.settled(); x.at.agent = null; expect(x.check.view()).toEqual({ state: "open", agent: null }); });
+    it("replaced between the question and the yes: nothing starts, nothing is sent", () => {
+      const x = swap(); x.at.agent = "b"; expect(x.check.start("a")).toEqual({ state: "open", agent: "b" }); expect(x.check.view()).toEqual({ state: "open", agent: "b" }); expect(x.host.send).not.toHaveBeenCalled();
+    });
+    it("replaced while it is waited for: the new one gets no message the person didn't agree to", async () => {
+      const x = swap({ ready: () => x.now.ms >= 10_000 }, ms => { if (ms >= 5_000) x.at.agent = "b"; }); x.check.start("a"); await x.check.settled();
+      expect(x.host.send).not.toHaveBeenCalled(); expect(x.check.view()).toEqual({ state: "open", agent: "b" });
+    });
+  });
   it("a screen that only looks like a problem while the CLI starts does not end the wait", async () => {
     const x = fleet({}, (ms, f) => { f.needs = ms < 3_000 ? ["dialog"] : []; f.answered = ms >= 9_000; }); x.f.needs = ["dialog"];
     x.check.start(); await x.check.settled(); expect(x.check.view().state).toBe("answered");
@@ -172,6 +192,14 @@ describe("the ending on the command line", () => {
     expect(await x.run()).toBe("answered"); const text = x.out.join("\n");
     expect(text).toContain("general answered."); expect(text.trimEnd().endsWith("Setup is complete.")).toBe(true); expect(x.calls.filter(m => m === "POST")).toHaveLength(1); expect(x.ask).toHaveBeenCalledOnce();
     expect(x.out.filter(l => l.includes("Asked general"))).toHaveLength(1);
+  });
+  it("asks for the agent it named; another first agent by then is offered by its own name", async () => {
+    setLocale("en"); const x = terminal([{ state: "open", agent: "a" }, { state: "open", agent: "b" }, { state: "waiting", agent: "b" }, { state: "answered", agent: "b" }]); expect(await x.run()).toBe("answered");
+    expect(x.ask.mock.calls.map(c => String((c as unknown[])[0]).match(/Ask (\w+) for/)![1])).toEqual(["a", "b"]);
+    expect(x.doFetch.mock.calls.filter(c => c[1].method === "POST").map(c => new URL(c[0]).searchParams.get("agent"))).toEqual(["a", "b"]);
+  });
+  it("no agent at all: says so, and offers nothing to nobody", async () => {
+    setLocale("en"); const x = terminal([{ state: "open", agent: null }]); expect(await x.run()).toBe("unfinished"); expect(x.ask).not.toHaveBeenCalled(); expect(x.calls).toEqual(["GET"]); expect(x.out.join("\n")).toContain("There is no agent yet.");
   });
   it("a no sends nothing and says how to finish later", async () => {
     setLocale("en"); const x = terminal([{ state: "open", agent: G }], "n"); expect(await x.run()).toBe("later"); expect(x.calls).toEqual(["GET"]);
