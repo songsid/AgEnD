@@ -22,7 +22,7 @@ import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "./room-mention-feedback-mo
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "./owner-manage-model.js";
 /** Dedicated TLS machine listener. No Hub browser routes or ordinary fleet authority lives here. */
-import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_MAX, HUB_WELCOME_WIDE_CAPABILITY, HUB_WELCOME_WIDE_MAX } from "./protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ROOM_UNANSWERED_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_MAX, HUB_WELCOME_WIDE_CAPABILITY, HUB_WELCOME_WIDE_MAX } from "./protocol.js";
 import { createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -442,6 +442,7 @@ export class HubServer {
     if (frame.type === "pairing.notice-v2" && (!connection.context.features.has("pairing-notices-v2") || !connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-reviewed" && !connection.context.features.has(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "access.pending" && !connection.context.features.has(HUB_ACCESS_NOTICE_CAPABILITY)) throw new HubProtocolError("incompatible");
+    if (frame.type === "room.unanswered" && !connection.context.features.has(HUB_ROOM_UNANSWERED_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "hub.restarting" && !connection.context.features.has(HUB_RESTART_NOTICE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "question.withdraw" && !connection.context.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) throw new HubProtocolError("incompatible");   // M-4399
     if (frame.type === "pairing.notice-v3" && (!connection.context.features.has("pairing-notices-v3") || !connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");

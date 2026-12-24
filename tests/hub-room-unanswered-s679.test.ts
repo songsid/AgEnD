@@ -15,6 +15,9 @@ import { HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-
 import { HUB_WEB_ADDRESS_MIGRATION } from "../src/hub/settings-web-address-decision.js";
 import { HUB_MEMBER_ADDRESS_MIGRATION } from "../src/hub/settings-member-address-decision.js";
 import type { HubExposure } from "../src/hub/types.js";
+import { UNANSWERED_NOTICE_MS } from "../src/hub/rooms/unanswered-notice.js";
+import { HUB_HEADER_FEATURES, HUB_ROOM_UNANSWERED_CAPABILITY, parseServerFrame } from "../src/hub/protocol.js";
+import { unansweredAnywhere } from "../src/hub/rooms/unanswered.js";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "room-cannot-answer-v1", "room-react-v1"];
 let silent: any, notify: any, thread: any, composer: any, i18n: any, r: Awaited<ReturnType<typeof s3bRig>> | undefined, pg: AppPage | undefined;
@@ -149,6 +152,54 @@ describe("the count behind the line", () => {
     expect(w.hub.db.prepare("SELECT agent_member,asked_at,delivery_id,audience,asker_member,counted FROM hub_room_unanswered ORDER BY 1,2,3").all()).toEqual(kept); expect(kept).toHaveLength(4);
     expect(await w.of()).toEqual({ count: 3, since: since[0] }); expect(await w.unread("alex")).toBe(1);   // the answer from before; nobody is told about old ended questions
     const db = new Database(":memory:"); try { applyHubMigrations(db, HUB_HTTP_MIGRATIONS); expect(() => applyHubMigrations(db, HUB_HTTP_MIGRATIONS.filter(m => m !== own))).toThrow(/s3-room-unanswered/); } finally { db.close(); }
+  });
+});
+
+describe("the count for the agent's owner, over all rooms (S-699)", () => {
+  const total = (w: Awaited<ReturnType<typeof world>>, agent = w.notes) => unansweredAnywhere(w.hub.db, agent.id);
+  it("adds up the rooms, starts at two, and an answer in any of them ends it", async () => {
+    const w = await world(), other = await w.open("Release");
+    await w.ask(); await w.runOut(); expect(total(w)).toBeUndefined();
+    await w.later(HOUR); await w.ask("sam", [w.notes], other); await w.runOut();
+    expect(total(w)).toEqual({ count: 2, since: Date.UTC(2026, 11, 22, 1, 10) });
+    expect(await w.of(), "one in each room is not a row in either").toBeUndefined();
+    await w.later(HOUR); await w.ask("sam", [w.notes], other); await w.runOut(); expect(total(w)?.count).toBe(3);
+    await w.later(HOUR); const heard = await w.ask(); await w.later(1000); await w.answer(heard);
+    expect(total(w)).toBeUndefined();
+    expect((await w.of("sam", w.notes, other))?.count, "the other room keeps its own line").toBe(2);
+    await w.later(HOUR); await w.ask(); await w.runOut(); expect(total(w), "counted from that answer on").toBeUndefined();
+  });
+  it("is each agent's own, without withdrawn or deleted questions, and gone with the room it was in", async () => {
+    const w = await world(), other = await w.open("Release");
+    const id = await w.ask("alex", [w.notes, w.helper]); await w.runOut();
+    await w.later(HOUR); await w.ask("alex", [w.notes], other); await w.runOut();
+    expect([total(w)?.count, total(w, w.helper)]).toEqual([2, undefined]);
+    expect((await w.hub.call(await w.hub.signIn("alex"), "DELETE", `${w.room}/messages/${id}`)).status).toBe(200); expect(total(w)).toBeUndefined();
+    await w.later(HOUR); await w.ask("alex", [w.notes], other); await w.runOut(); expect(total(w)?.count).toBe(2);
+    expect((await w.hub.call(await w.hub.signIn("admin"), "DELETE", `${other}/members/${w.notes.id}`)).status).toBe(200); expect(total(w)).toBeUndefined();
+  });
+});
+
+describe("the owner's Fleet is told (S-699)", () => {
+  const told = (w: Awaited<ReturnType<typeof world>>) => w.hub.sent.filter(s => s.frame.type === "room.unanswered");
+  const lists = (w: Awaited<ReturnType<typeof world>>) => told(w).map(s => (parseServerFrame(JSON.stringify(s.frame)).payload as any).agents);
+  const gathered = () => new Promise(done => setTimeout(done, UNANSWERED_NOTICE_MS + 150));
+  const connect = async (w: Awaited<ReturnType<typeof world>>, features = [...caps, HUB_ROOM_UNANSWERED_CAPABILITY], owner = w.hub.admin, fleet = w.notes.fleetId!) => {
+    w.hub.http.memberReady!(w.hub.link(fleet, owner, 1, features) as never); await settle(); };
+  it("on connect, and when its agents fall silent or answer: the agent, how many and since when, and nothing else", async () => {
+    const w = await world(); await connect(w); expect(lists(w), "nothing to say").toEqual([]);
+    await w.ask(); await w.runOut(); await w.later(HOUR); await w.ask("sam"); await w.runOut(); await gathered();
+    const since = Date.UTC(2026, 11, 22, 1, 10); expect(lists(w)).toEqual([[{ exposureId: w.notes.id, count: 2, since }]]);
+    expect(JSON.stringify(told(w))).not.toMatch(/Weekly|Alex|Sam|status\?/);
+    await gathered(); expect(told(w), "no change, no message").toHaveLength(1);
+    await connect(w); expect(lists(w), "again after a new connection").toHaveLength(2); expect(lists(w)[1]).toEqual(lists(w)[0]);
+    await w.later(HOUR); const q = await w.ask(); await w.answer(q); await gathered(); expect(lists(w).at(-1)).toEqual([]);
+  }, 30_000);
+  it("only a Fleet that knows the message, and only its own agents to their owner", async () => {
+    const w = await world(); await w.ask(); await w.runOut(); await w.later(HOUR); await w.ask(); await w.runOut();
+    await connect(w, caps); await connect(w, undefined, w.hub.admin, randomUUID()); await connect(w, undefined, w.hub.addPerson("lee", "Lee"));
+    expect(told(w)).toEqual([]); await connect(w); expect(told(w)).toHaveLength(1);
+    expect(HUB_HEADER_FEATURES, "the hello is full: a name there would send every Fleet to the legacy offer").toContain(HUB_ROOM_UNANSWERED_CAPABILITY);
   });
 });
 
