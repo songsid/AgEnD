@@ -34,7 +34,7 @@ description: 循序漸進學習 AgEnD 的指南，從初次安裝與第一個 Ag
 - [連接 Claude Code：訂閱登入、setup-token 或 API key](/AgEnD/zh-tw/docs/claude-credentials/) — 比較訂閱帳號登入、setup-token 與 Anthropic API key 的計費與使用方式，以及替換或撤銷憑證
 - [設定](/AgEnD/zh-tw/docs/configuration/) — 完整的 `fleet.yaml`、憑證 profile 與 `classicBot.yaml` 參考
 
-**動手試試：** 打開 **設定 → AI 帳號與金鑰** 看各帳號的狀態，再在儀表板依設定檔篩選 Agent 清單，看哪些 Agent 用了它。Fleet 管理員也可以在 Discord 的 Fleet 主題或 Telegram 的 General 傳送 `/status`。
+**動手試試：** 打開 **設定 → AI 帳號與金鑰** 看各帳號的狀態，再打開**用量**，點帳號的 ⓘ，看哪些 Agent 用了它。Fleet 管理員也可以在 Discord 的 Fleet 主題或 Telegram 的 General 傳送 `/status`。
 
 ## 階段 4：團隊協作（預覽版）
 

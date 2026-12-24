@@ -60,7 +60,7 @@ The page says what happened and what to do. The most common messages:
 | The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
 | The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
-| Another connection with a pairing code is still in progress for you. | Finish or stop it on the Hub first. |
+| Another connection is still in progress for you, such as a pairing code from your administrator. | Finish it, or wait for it to end by itself within 10 minutes. You can also stop a pairing code in **My agents** on the Hub. |
 | The result could not be confirmed. | Choose **Check again**. Do not start again. |
 | The Hub did not accept this join code… | It may have ended or been mistyped, or your account may not connect a Fleet. Ask your Hub administrator for a current code, then start again. |
 | This join code is no longer valid or has been used up. | Ask your Hub administrator for a new code. |
@@ -72,6 +72,7 @@ The page says what happened and what to do. The most common messages:
 
 - If the connection stops (the Hub revoked it, it expired, or it was refused), the card shows **Reconnect**. One press ends the old connection and opens the Hub's sign-in again. If the Hub's identity has changed, it stops and tells you, as above.
 - **Remove this connection** ends it from your side. The agents you share stop answering on the Hub.
+- To stop a pairing that is waiting for you, open **My agents** on the Hub and choose **Stop** beside it.
 
 ### When the address or certificate changes
 
@@ -96,7 +97,7 @@ Under the card:
 - **Individual invitations** lets one named person connect without being in an allowed group.
 - **Link with key fingerprint (Advanced)** is a link that also carries the Hub's identity, for a member who must check the fingerprint by hand. They paste it into the same Hub address box.
 
-The **Connected fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**.
+The **Connected Fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**.
 
 ### Join codes
 

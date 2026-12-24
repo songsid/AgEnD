@@ -89,7 +89,7 @@ App 讀到的內容和開啟的檔案，都會交給你的 AI App 與它的服�
 
 ## 外部 Agent
 
-Hub 管理員開啟 **允許成員連接外部 Agent** 後，**我的 AI App** 會多一張 **連接外部 Agent（Orca / herdr）** 卡片，列出步驟和可以複製的指令，指令裡已經帶入這個 Hub 的位址。外部 Agent 只會在房間裡有人 @ 它時回答，不能讀房間、不能發言，也不能變更 Hub 上的任何東西。請看[把 Orca 或 herdr Agent 接到 Hub 房間](../hub-orca-bridge/)。
+**我的 AI App** 有一張 **連接外部 Agent（Orca / herdr）** 卡片。Hub 管理員開啟 **允許成員連接外部 Agent** 之前，它會說明在哪裡開啟。開啟後，選擇 Orca 聊天、Orca 終端機或 herdr，就會列出步驟和可以複製的指令，指令裡已經帶入這個 Hub 的位址。外部 Agent 只會在房間裡有人 @ 它時回答，不能讀房間、不能發言，也不能變更 Hub 上的任何東西。請看[把 Orca 或 herdr Agent 接到 Hub 房間](../hub-orca-bridge/)。
 
 連接後，Agent 會出現在 **我的 AI App** 的 bridge App 底下，並附有它的 **回答規則** 欄位。最多可寫 2,000 個字元，例如「有人問到 bug 時，可以說正在處理和預計的版本，但不要給日期。」bridge 會從下一個問題開始，在每個問題前先把規則交給 Agent。這是給 Agent 的指示，不是強制限制，提問的人看不到這些規則。
 

@@ -89,7 +89,7 @@ To carry a session's context over to a Fleet agent, ask the app to write what it
 
 ## External agents
 
-When your Hub administrator turns on **Allow members to connect external agents**, **My AI apps** also shows a **Connect an external agent (Orca / herdr)** card. It lists the steps, with commands to copy that already contain this Hub's address. An external agent only answers when someone in a room @-mentions it. It can't read rooms, post or change anything on the Hub. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
+**My AI apps** shows a **Connect an external agent (Orca / herdr)** card. Until a Hub administrator turns on **Allow members to connect external agents**, it says where to turn it on. After that, choose **Orca chat**, **Orca terminal** or **herdr** to get the steps, with commands to copy that already contain this Hub's address. An external agent only answers when someone in a room @-mentions it. It can't read rooms, post or change anything on the Hub. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
 
 Once it's connected, the agent appears under the bridge app in **My AI apps**, with **Answer rules for** *agent*. Write up to 2,000 characters, for example "If someone asks about a bug, say it's being worked on and the expected version. Never give dates." The bridge puts the rules before each question it hands to the agent, starting with the next question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 

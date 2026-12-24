@@ -14,7 +14,7 @@ AgEnD 把你的 AI coding agent 變成系統服務，放進 Telegram 或 Discord
 - 要從 Telegram 或 Discord 聊天：Telegram bot token（跟 [@BotFather](https://t.me/BotFather) 要）或 Discord bot token。沒有 bot 也能只用網頁儀表板，見[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
 - 至少一個已安裝並登入的 AI coding CLI — 見[安裝後端](#安裝後端)
 
-支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。原生 Windows 是 alpha 預覽功能：AgEnD 可以用這台電腦的 Windows CLI 和已配對的 Windows 電腦（見**設定 → Runtime**）。否則請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
+支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。原生 Windows 支援是實驗性功能：AgEnD 可以用這台電腦的 Windows CLI 和已配對的 Windows 電腦（見**設定 → Runtime**）。否則請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
 
 ## 安裝
 
@@ -32,7 +32,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://songsid.github.io/AgEnD/insta
 
 Windows 全新安裝要試用 beta：先在同一個 PowerShell 視窗執行 `$env:AGEND_VERSION = 'beta'`，再執行上面的安裝指令。也接受 `latest` 或完整版本號，例如 `2.4.0`。未設定時使用 latest；取得系統管理員權限和重新開機接續時都會保留選擇。已安裝的 AgEnD 請用 `agend update --beta`。
 
-已經有 Node 和 tmux：
+已經有 Node：
 
 ```bash
 npm install -g --allow-scripts=@songsid/agend @songsid/agend
@@ -78,7 +78,7 @@ agend quickstart
 
 它會先問你要怎麼使用 AgEnD：
 
-- **1. Web only（只用網頁）**（預設——直接按 Enter）：不用 bot、不用 token。它會設定你的 AI coding CLI、你的第一個 agent（名稱，以及它自己的工作區或你指定的資料夾）和專案位置，寫好沒有聊天連線的 fleet，最後顯示 `agend web --code` 的裝置登入碼（或網址加上那個指令），讓你登入網頁儀表板。其他事情——更多 agent、排程、設定——都在那裡完成；之後也可以在設定裡加上 Telegram 或 Discord bot。
+- **1. Web only（只用網頁）**（預設——直接按 Enter）：不用 bot、不用 token。它會設定你的 AI coding CLI、你的第一個 agent（名稱，以及它自己的工作區或你指定的資料夾）和專案位置，寫好沒有聊天連線的 fleet，最後顯示 `agend web --code` 的裝置登入碼（或網址加上那個指令），讓你登入網頁儀表板。其他事情——更多 agent、排程、設定——都在那裡完成；之後也可以在設定裡加上 Telegram 或 Discord bot。接著會請第一個 Agent 簡短回答一句，它回答後才會顯示設定完成。
 - **2. 接 Discord 或 Telegram bot**：照下面四步。
 
 接 bot 時分四步：
@@ -88,7 +88,7 @@ agend quickstart
 3. 檢查你的 bot token。Telegram 會在你到群組裡傳 `/start` 後找出那個群組和你的 user ID。Discord 會列出 bot 所在的伺服器；如果它還不在任何伺服器，就請你貼上伺服器 ID。接著最多等 30 秒，從你在該伺服器或 bot 私訊送出的訊息偵測帳號，再請你確認顯示的 username 與 ID。偵測失敗或拒絕採用時，必須手動輸入有效的 17–20 位 user ID。另需 General 頻道 ID（開發者模式 → 複製 ID），並可選擇設定 ClassicBot。
 4. 問你的專案放在哪裡。
 
-它會寫好 `~/.agend/fleet.yaml`（存取權鎖定給你的 user ID），bot token 則寫進 `~/.agend/.env`。最後它會提議把 fleet 裝成系統服務並啟動，接著告訴你網頁儀表板在哪裡。
+它會寫好 `~/.agend/fleet.yaml`（存取權鎖定給你的 user ID），bot token 則寫進 `~/.agend/.env`。最後它會提議把 fleet 裝成系統服務並啟動，接著告訴你網頁儀表板在哪裡，再請第一個 Agent 簡短回答一句，它回答後設定才算完成。中途停止時，再執行一次 `agend quickstart`，就會從停下的地方繼續，並保留你的回答。
 
 逐步的 bot 設定教學：[Telegram](/AgEnD/zh-tw/setup-telegram/)、[Discord](/AgEnD/zh-tw/setup-discord/)。
 

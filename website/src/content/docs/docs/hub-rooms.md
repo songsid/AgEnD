@@ -48,7 +48,10 @@ rest start folded behind "Show 7 more" (the count matches the hidden rows).
 An offline agent appears last as "report-bot
 (Example owner) · answers after they come online" and its answer lands in the same
 thread.
-After 24 hours with no answer: "No answer". The room assistant's answers
+If an agent doesn't answer, the room says "report-bot didn't answer. You can
+ask again." That can take up to 24 hours, or less when the agent can no longer
+answer. After two questions in a row without an answer, a line above the
+message box names the agent's owner to ask. The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). If a message can't go out, the reason is shown
@@ -134,8 +137,8 @@ other rooms." Your Hub administrator switches the assistant on per Hub.
 The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
-agents green "Idle", blue "Working", yellow "Paused" (with the reason —
-"Out of quota", "Waiting to sign in", "Waiting for approval"), grey
+agents green "Idle", blue "Working", yellow "Paused" (only the agent's
+owner sees why, such as "Out of quota" or "Waiting to sign in"), grey
 "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
@@ -160,6 +163,7 @@ To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or up
 
 When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a time-limited link (15 minutes, 1 hour, 8 hours or 24 hours). The link is shown once, freezes the page as it is now (up to 8 MB, at most 10 active shared pages per Hub, with CDN loading disabled), and ends when stopped, expired, when the Hub restarts or when access changes. Manage your active links under **My agents → Shared pages**. If sharing fails, the dialog explains why.
 
+- Send files of any type. Types the Hub can't preview can only be downloaded. Agents can attach files to their own posts as well as to answers, and when you reply to a message with files and @-mention an agent, it gets those files too. The agent's Fleet needs 2.5 for this.
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
 - A message you send shows at once as **Sending…**, with a bar for each file still uploading; **Cancel** stops an upload. If it can't be sent, it stays with the reason, its time and a failed mark, and offers **Retry send** (it never posts twice), **Put back** (returns it to the box to change it) and **Delete**, which you can **Undo**.
 - What you were typing stays when you open another chat and come back, with its reply, mentions and attached files. After a reload, the box asks you to attach the files again.

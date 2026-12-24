@@ -1,5 +1,5 @@
 ---
-title: Settings guide for 2.4
+title: Settings guide for 2.5
 description: Find each dashboard setting, its built-in default and who can change it.
 ---
 
@@ -11,7 +11,7 @@ Edit a field or choose **Done** in its dialog, then read the pending-change bar.
 
 **What moved since 2.3.5?** Old tab addresses redirect to the corresponding Settings view.
 
-| Where you looked in 2.3.5 | Where to go in 2.4 |
+| Where you looked in 2.3.5 | Where to go in 2.4 and later |
 | --- | --- |
 | Device preferences for theme | Look. Language and names stay in Preferences. |
 | Agents for backend sign-ins and keys | AI accounts & keys. An individual agent's account selection stays in Agents. |
@@ -27,6 +27,7 @@ Choose how the dashboard addresses you and displays your list. The signed-in ope
 - **Name** starts with the account identity or `web-user`. Enter a display name or use the account name again. **Names** puts the nickname first by default; choose **Real name first** to identify the instance by its configured name.
 - **Language** selects English or Traditional Chinese for the dashboard; the initial language follows the detected locale. The reply language lives in Shared agent settings.
 - **Sidebar agent list** starts compact on desktop and detailed on phones. In compact mode choose the display or instance name. **Allow HTML previews** is initially off.
+- **Keep recent chats in this browser** is on for administrators. It keeps the text of the last 50 messages of 10 chats, encrypted, for at most 7 days, so a chat you open again shows at once. **Delete now** removes the copy.
 - **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
 
 <img src="/AgEnD/assets/settings-guide/preferences.en.png" width="1320" height="940" alt="Preferences tab in the example Fleet" loading="lazy">
@@ -38,6 +39,7 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 - **Theme** follows the system until you choose Light or Dark. **Colours → Choose** previews Default, Clear Sky, Meadow, Night Violet and Mint. Apply or cancel the palette on this device. **Settings content width** applies immediately; choose 1000, **1200** (default) or 1440 px.
 - **Identity cards** start at Medium; choose Small or Large, or override an individual card's size. **Identity colours** can appear on the name, left bar and ring; all three start on. Turning off colours keeps your choices.
 - **Show agents' themes, effects and widgets** starts on. **Effects: follow the system's reduced-motion setting** starts off on this device.
+- **Show CLI icons on avatars** and **Show CLI icons in the compact list** choose where CLI icons appear.
 - **Your sidebar widget** accepts a personal widget definition. **Custom CSS** starts without a personal sheet. Add assets, save and try a revision, then keep it within 15 seconds or it reverts. Select an earlier version, disable it everywhere, or switch it off only on this device. **Mods** lets the operator inspect, import, enable or remove an optional modification; review what it changes first. **Restore defaults** lists the appearance choices it will reset before applying them.
 
 <img src="/AgEnD/assets/settings-guide/look.en.png" width="1320" height="940" alt="Look tab in the example Fleet" loading="lazy">
@@ -51,6 +53,7 @@ Find an agent to change its settings or lifecycle. Fleet administrators can crea
 - **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
 - In **Settings → Basic info**, edit display name, description and tags. Non-Windows agents also have an instructions card. Edit instructions there. **Export** saves a portable template. **Load template** previews the fields it will fill. New agents have no custom instructions or tags unless configured.
 - **Runtime & model** selects the execution computer, available CLI/backend and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. The account picker appears for non-Windows agents on backends that support named accounts. An unset account follows the Fleet default. Leave the model unset to inherit the configured shared model when a non-Windows agent uses the Fleet default backend. Otherwise an unset model uses the CLI default. Changing the execution computer keeps its conversation history separate.
+- **Execution mode**, for a Grok or Antigravity agent, is **Terminal (tmux)** by default. **ACP (no terminal)** runs it over the CLI's Agent Client Protocol: it has no View tab and can't answer Hub questions. Switching starts a new conversation.
 - **Workspace** selects where files are read and written. **Channels** manages the chat binding and General topic. **Advanced** includes auto-pause, stuck timeout, agent mode/tool set, dashboard permissions, tool progress, bot-to-bot visibility, log level, delivered-reply guard, tips, lightweight/fallback options and status emojis. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
 - **Quick replies** holds the messages shown above the agent's message box; teams have their own list. A list holds 3 by default, and an administrator can set **Quick replies per list** from 1 to 10 for every agent and team. Lowering it keeps the replies already saved. **Read soul.md after a compaction**, under **Tools & modes**, is off by default and suggested for General and the board leader: after the conversation is compacted, AgEnD tells the agent to read its soul.md before it continues. For an Antigravity agent, the page warns when its instructions go past the first 24,000 bytes Antigravity reads from each rules file, or when several Antigravity agents share one working directory. When the agent's own worktree has uncommitted changes, **Delete** says how many; deleting discards them, and the branch and its commits stay.
 
@@ -145,7 +148,7 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 - **Web authority** starts on, **Only this computer** off, named- and temporary-link authority on, valid for up to 48 hours. You can revoke other devices' authorization. **Browser terminal** starts on for 10 minutes.
 - **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. **Add a person** can also add someone who hasn't written yet: **Add by Discord ID** looks up a member of this Fleet's Discord server by user ID or @username, with no channel access needed, and **Add by Telegram invite link** creates a 24-hour link they open in a private chat with your bot, after which you choose their agents and send a sign-in code. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
 - **Public & sharing**: offering temporary links starts on; no link opens until requested. A quick link defaults to 120 minutes using HTTP/2. Fixed hostname, preview address and connector credential start unset; fixed-address origin port defaults to 19282. Auto-open after restart starts off. Set or clear the connector credential and test the preview address where offered. Office links and shared preview pages are read-only; stop an active share to revoke it.
-- **Request-based contact approvals** cannot be enabled in 2.4.0. [Dashboard access](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.md)
+- **Request-based contact approvals** can't be turned on yet. [Dashboard access](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.md)
 - **Personal assistant**: no token exists until you create one in **Personal assistant**. A token is bound to the administrator who created it, and its messages show in that agent's chat as sent by you via Muse. The address is this dashboard's origin plus `/mcp/fleet`; in Muse, add the address and token as a custom connector (Muse's owner-registered `api_hosts`; moving the address means registering a new connection). Tokens work only on this computer's local dashboard or your named link. Short replies come straight back; longer work is handed off and read back later. Revoking stops a token at once; removing the connector in Muse leaves the token valid, so revoke it here too.
   Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
 

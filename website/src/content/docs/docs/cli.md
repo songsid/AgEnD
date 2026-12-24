@@ -122,7 +122,7 @@ agend ls
 
 `--json` for structured output, `--names-only` for one name per line.
 
-Attach to an instance's tmux window — accepts the real name, the display label shown by `agend ls` (including CJK/emoji labels), or a fuzzy prefix; shows a menu with no argument:
+Attach to an instance's tmux window (an agent that runs over ACP has none) — accepts the real name, the display label shown by `agend ls` (including CJK/emoji labels), or a fuzzy prefix; shows a menu with no argument:
 
 ```bash
 agend attach <name>
@@ -380,6 +380,7 @@ These run in the chat app. On **Discord** they work in any fleet-topic channel. 
 | `/model` | Switch backend model | 🔒 admin |
 | `/effort` | Adjust AI reasoning effort | 🔒 admin |
 | `/backend` | Move instance to another CLI backend | 🔒 admin |
+| `/subtopic` | Start a sub-topic from the agent's Discord text channel (**Web echo** must be on) | 🔒 admin |
 | `/pause` | Pause an instance | 🔒 admin |
 | `/wake` | Wake a paused instance | 🔒 admin |
 | `/restart` | Restart every instance in place | 🔒 admin |

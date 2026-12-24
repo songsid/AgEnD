@@ -52,6 +52,7 @@ agend validate
 | `web.verified_authority.quick_link` | `true` | 讓你已驗證的瀏覽器透過 `/web` 開出的臨時公開連結以你的帳號行事（每個瀏覽器仍須在私訊中確認）。設為 `false` 即關閉 |
 | `web.search.retention_days` | 2.3.0 為 `90`；從 2.3.1 起未設定（`0`） | 從 2.3.1 起，未設定與 `0` 都不限天數（仍上限 30 萬筆）；1–3650 依天數清理。2.3.0 預設仍是 90 天 |
 | `web.experimental.canvas_worker` | — | 已忽略：Canvas Worker 特效已移除（#2793），已存的值照常載入。內建的環境效果不受影響 |
+| `web.chat_copy` | `true` | `false` 會讓所有管理員的瀏覽器都不再保留最近聊天的加密內容 |
 | `web.echo_to_channel` | `true` | `false` 就不會把網頁聊天的訊息複製到該 instance 的 Telegram 或 Discord topic |
 
 登入、session 和公開連結，請看[網頁 dashboard 說明](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md)。
@@ -131,6 +132,13 @@ Telegram 吃：
 | `scheduler.retry_count` / `.retry_interval_ms` | number | `3` / `30000` | 排程投遞失敗的重試 |
 | `webhooks` | WebhookConfig[] | — | 對外通知 |
 
+下面兩個可以寫在這裡，也可以設在個別 instance：
+
+| 欄位 | 型別 | 預設 | 作用 |
+|---|---|---|---|
+| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效 |
+| `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請每個工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。`false` 會關閉 |
+
 ### instances
 
 ```yaml
@@ -146,7 +154,7 @@ instances:
 |---|---|---|---|
 | `working_directory` | string | 自動建立 | 專案的絕對路徑 |
 | `backend` | string | `claude-code` | `claude-code`、`codex`、`opencode`、`opencode2`、`kiro-cli`、`antigravity`、`grok`、`muse` |
-| `cli_adapter` | `tmux` | `tmux` | Agent 以什麼方式執行 CLI。只接受 `tmux`，也就是每個 Agent 現在的執行方式。可以設在個別 Agent 或 `defaults` 底下。填了其他值的 Agent 會維持停止，錯誤訊息會寫出設定名稱和它的值。其他 Agent 照常啟動，`agend validate` 也會回報。Windows runtime 的 Agent 不接受這個設定 |
+| `cli_adapter` | `tmux` \| `acp` | `tmux` | Agent 以什麼方式執行 CLI。`tmux` 在終端機裡執行，所有後端都能用。`acp` 透過 CLI 的 Agent Client Protocol 執行，沒有終端機，適用 `grok` 1.0.77 以上和 `antigravity` 1.5.8 以上。可以設在個別 Agent 或 `defaults` 底下。填了其他值的 Agent 會維持停止，錯誤訊息會寫出設定名稱和它的值。其他 Agent 照常啟動，`agend validate` 也會回報。Windows runtime 的 Agent 不接受這個設定 |
 | `model` | string | — | 覆寫模型；格式依後端而定 |
 | `model_failover` | string[] | — | 遇到 rate limit 時依序退回的模型 |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`。只要安裝的 CLI 吃這個設定，每次啟動都會帶上，並夾到它接受的範圍（OpenCode 2 在 Google AI Plan 使用 Gemini 4 Neon 或 Hydrogen 時支援 `low`/`medium`/`high`/`xhigh`，重啟後生效），否則沿用 CLI 自己的設定，並在 Log 分頁說明原因。可在聊天用 `/effort` 改 |

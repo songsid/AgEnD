@@ -122,7 +122,7 @@ agend ls
 
 `--json` 給結構化輸出，`--names-only` 一行一個名字。
 
-接進某個 instance 的 tmux window — 接受真實名稱、`agend ls` 顯示的顯示標籤（含中文／emoji 標籤），或模糊前綴；不給參數就出選單：
+接進某個 instance 的 tmux window（以 ACP 執行的 Agent 沒有） — 接受真實名稱、`agend ls` 顯示的顯示標籤（含中文／emoji 標籤），或模糊前綴；不給參數就出選單：
 
 ```bash
 agend attach <name>
@@ -380,6 +380,7 @@ zsh 需要先初始化補全系統。如果 `~/.zshrc` 裡還沒有 `autoload -U
 | `/model` | 切換後端模型 | 🔒 管理員 |
 | `/effort` | 調整 AI 推理強度 | 🔒 管理員 |
 | `/backend` | 將 instance 移至另一個 CLI 後端 | 🔒 管理員 |
+| `/subtopic` | 在 Agent 的 Discord 文字頻道開子主題（要先開啟「Web 同步」） | 🔒 管理員 |
 | `/pause` | 暫停 instance | 🔒 管理員 |
 | `/wake` | 喚醒暫停中的 instance | 🔒 管理員 |
 | `/restart` | 就地重啟所有 instance | 🔒 管理員 |

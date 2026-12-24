@@ -34,7 +34,7 @@ After this stage, you can run multiple agents on different AI accounts or creden
 - [Connect Claude Code: login, setup token, or API key](/AgEnD/docs/claude-credentials/) — choosing between subscription login, a setup token, and an Anthropic API key, plus replacing or revoking credentials
 - [Configuration](/AgEnD/docs/configuration/) — full `fleet.yaml`, credential profiles, and `classicBot.yaml` reference
 
-**Try it:** Open **Settings → AI accounts & keys** to see each account's status, then filter the agent list by profile on the dashboard to see which agents use it. Fleet admins can also send `/status` in a Discord fleet topic or in Telegram General.
+**Try it:** Open **Settings → AI accounts & keys** to see each account's status, then open **Usage** and select the account's ⓘ to see which agents use it. Fleet admins can also send `/status` in a Discord fleet topic or in Telegram General.
 
 ## Stage 4: Working as a team (preview)
 

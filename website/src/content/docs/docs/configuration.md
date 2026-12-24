@@ -52,6 +52,7 @@ The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/m
 | `web.verified_authority.quick_link` | `true` | Lets a browser you have verified act with your account over the temporary public link `/web` opens (each browser still confirmed in your DM). `false` turns it off |
 | `web.search.retention_days` | `90` in 2.3.0; unset (`0`) from 2.3.1 | From 2.3.1, unset and `0` = no age limit (300,000-row cap still applies); 1–3650 age-prunes. 2.3.0 default is 90 days |
 | `web.experimental.canvas_worker` | — | Ignored: Canvas Worker effects were removed (#2793). A saved value still loads. The built-in ambient effects are not affected |
+| `web.chat_copy` | `true` | `false` stops administrators' browsers keeping an encrypted copy of recent chats, for everyone |
 | `web.echo_to_channel` | `true` | `false` stops copying web chat messages into the instance's Telegram or Discord topic |
 
 See the [web dashboard guide](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.md) for signing in, sessions and the public link.
@@ -131,6 +132,13 @@ Every `instances.<name>` field can be set here. These are defaults-only:
 | `scheduler.retry_count` / `.retry_interval_ms` | number | `3` / `30000` | Retries of a failed scheduled delivery |
 | `webhooks` | WebhookConfig[] | — | Outbound notifications |
 
+These two can be set here or on one instance:
+
+| Field | Type | Default | What it does |
+|---|---|---|---|
+| `cpu_priority` | `low` \| `normal` | `low` | `low` lets AgEnD go first when all processor cores are busy; with free cores it makes no difference. `normal` gives agents the same priority as AgEnD. Takes effect when an agent starts |
+| `resume_interrupted_work` | boolean | `true` | After an update or a restart, tells each agent that was cut off while working to check what is done and continue. `false` turns it off |
+
 ### instances
 
 ```yaml
@@ -146,7 +154,7 @@ instances:
 |---|---|---|---|
 | `working_directory` | string | auto-created | Absolute path to the project |
 | `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
-| `cli_adapter` | `tmux` | `tmux` | How the agent runs its CLI. `tmux`, the way every agent already runs, is the only value accepted. Set it per agent or under `defaults`. An agent with any other value stays stopped, with an error naming the setting and the value; the rest of the fleet starts as usual, and `agend validate` reports it. A Windows runtime agent refuses this setting |
+| `cli_adapter` | `tmux` \| `acp` | `tmux` | How the agent runs its CLI. `tmux` runs it in a terminal and works with every backend. `acp` runs it over the CLI's Agent Client Protocol with no terminal, for `grok` 1.0.77 or later and `antigravity` 1.5.8 or later. Set it per agent or under `defaults`. An agent with any other value stays stopped, with an error naming the setting and the value; the rest of the fleet starts as usual, and `agend validate` reports it. A Windows runtime agent refuses this setting |
 | `model` | string | — | Model override; format follows the backend |
 | `model_failover` | string[] | — | Models to fall back to, in order, on a rate limit |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts (OpenCode 2: `low`/`medium`/`high`/`xhigh` for Gemini 4 Neon and Hydrogen on Google AI Plan, applies on restart). Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |
