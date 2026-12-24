@@ -104,7 +104,7 @@ import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-reg
 import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, readSessionCookies, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
 import { chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal, type ChatCopyKeys } from "./web-chat-copy.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
-import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
+import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost, type WebSteerState } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
@@ -315,6 +315,8 @@ const SendMessageSchema = z.object({
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page
    *  swaps its "sending" bubble for the real one even when the stream beats this answer. */
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  /** #3731: send as an interjection (Ctrl+Enter, `/steer`): into the running turn where the agent can take it; else as any message. */
+  steer: z.boolean().optional(),
   /**
    * #4567/#4657: sent from the person's own Test Room scene (its session, test-room.ts): the agent is told where it came
    * from ([App origin: …]), and the turn may act in that scene. `interaction`: an in-game gesture the host page recorded
@@ -815,6 +817,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   logSteps?(name: string, q: import("./log-service.js").LogQuery): Promise<unknown>;
   /** #3731: the same read for a local fleet admin: includes ACP permission answer buttons (and thinking when `web.log_thinking`). */
   logStepsAsAdmin?(name: string, q: import("./log-service.js").LogQuery): Promise<unknown>;
+  /** #3731: "Send now" and interjecting — taking a waiting message out of an ACP queue, checking how an interjection would go, handing one over. */
+  sendQueuedNow?(instanceName: string, messageId: string, admin?: boolean): "added" | "interrupted" | "idle" | "held" | "held_unverified" | null;
+  webSteerMode?(instanceName: string, meta?: Record<string, string>, admin?: boolean): "add" | "interrupt" | "native" | "idle" | "unsupported" | "held" | "held_unverified";
+  sendWebSteer?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, admin?: boolean): boolean;
+  /** Whether the instance is bound to a restricted Classic room (non-admin steer is ignored and queued normally). */
+  classicContactRestricted?(instanceName: string): boolean;
   /** #3731: a fleet admin's answer to an ACP instance's waiting permission request, named by its step id; an error text, or null when applied. */
   answerAcpPermission?(instance: string, stepId: string, decision: "allow" | "deny" | "cancel"): string | null;
   /** #1468: the prompt-cache expiry analysis for a window ("24h" | "7d" | "30d"); absent: not offered. */
@@ -824,7 +832,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #2122: the usage report (Fleet → Usage); absent: not offered. */
   usageReport?(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup }): Promise<unknown>;
   /** #1269: an instance's chat command from the web chat (web-commands.ts); absent: not offered. */
-  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<{ status: number; body: unknown }>;
+  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; gateway?: boolean; localAdmin?: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<{ status: number; body: unknown }>;
   /** #1939 S2b: "Authorize this browser" — the Confirm card in the account's DM; and what the app shows for this browser. */
   requestSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): Promise<{ ok: true; expiresInMs: number } | { ok: false; refusal: string; retryAfterMs?: number }>;
   webSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): { state: string; until?: number; expiresInMs?: number; reason?: string };
@@ -3933,6 +3941,40 @@ export function handleWebRequest(
     return true;
   }
 
+  // #3731: "Send now" on a message that waits for the running turn — interject it instead of leaving it in the queue.
+  // Never over the public link (Hub gateway request, matching /ui/permission), never for guests, and author-or-admin only (must-fix 3, including sub-topic chats).
+  // When the runner is absent or stopped, answers not_queued without buffering anything for later replay (§4).
+  if (method === "POST" && path === "/ui/send-now") {
+    (async () => {
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      const instance = body && typeof body.instance === "string" ? body.instance : "", messageId = body && typeof body.messageId === "string" ? body.messageId : "";
+      if (!instance || instance.length > 128 || !safeInstanceSegment(instance) || !/^web-[A-Za-z0-9_-]{4,80}$/.test(messageId)) { json(res, 400, { error: "instance and messageId (a web message's) are required" }); return; }
+      const guest = guestRequestOf(req);
+      if (guest) { json(res, 403, { error: "guest_no_commands" }); return; }
+      if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return; }
+      const person = webPersonOf(req, url, ctx);
+      if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+      const instCfg = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, instance) ? ctx.fleetConfig.instances[instance] : undefined;
+      if (isWindowsInstance(instCfg) || !ctx.sendQueuedNow) { json(res, 404, { error: "not available for this agent" }); return; }
+      const closed = subTopicClosedRefusal(ctx, instance);
+      if (closed) { json(res, 409, { error: closed.error, code: closed.code }); return; }
+      const row = ctx.webChatHistory?.findByMessageId(instance, messageId);
+      // Only a message of this chat that still waits: one that went meanwhile (the turn ended, it was delivered) is not sent again.
+      if (!row || row.role !== "user" || row.delivery !== "queued") { json(res, 200, { sent: false, reason: "not_queued" }); return; }
+      // #3731 review must-fix 3: Send now is the message's author's, or a fleet admin's — never another member's (applies to sub-topic child chats too).
+      const admin = adminAdmissionOf(req, url, ctx) !== null;
+      const author = row.from ? row.from === person.voterKey : !person.bound && row.sender === person.name;
+      if (!author && !admin) { json(res, 403, { error: "not_your_message" }); return; }
+      const steer = ctx.sendQueuedNow(instance, messageId, admin);
+      if (steer === null) { json(res, 200, { sent: false, reason: "not_queued" }); return; }
+      if (steer === "held" || steer === "held_unverified") { json(res, 200, { sent: false, reason: steer, steer }); return; }
+      json(res, 200, { sent: true, ...(steer === "idle" ? {} : { steer }) });
+    })().catch((err) => { ctx.logger.error({ err }, "send-now failed"); if (!res.headersSent) json(res, 500, { error: "send-now failed" }); });
+    return true;
+  }
+
   // M-4302 P2 (§4.2): the web chat's answer to an agent's ask — the person asked, web-verified; the id in the body.
   if (method === "POST" && path === "/ui/secret-request") {
     handleSecretRequestAnswer(req, res, url, ctx);
@@ -5028,10 +5070,12 @@ export function handleWebRequest(
       try {
         const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
         const identity = webIdentityOf(req, url, ctx);
+        const gw = !!gatewayRequestContext(req);
+        const localAdmin = !gw && !guest && adminAdmissionOf(req, url, ctx) !== null;
         const r = await run({ instance, command, args: str(body.args, MAX_COMMAND_ARGS), confirm: body.confirm as string | undefined, ...(body.action ? { action: body.action as WebModelAction } : {}) },
           // M-3278 (decision 7933bf90): `publicLink` is a request over the link by anyone but an admin session — the link's
           // admin runs /save and gets /model and /backend's Sign in, as on the local dashboard.
-          { publicLink: !!gatewayRequestContext(req) && !adminAdmissionOf(req, url, ctx), person, authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx), ...(guest ? { guest: true } : {}) });
+          { publicLink: gw && !adminAdmissionOf(req, url, ctx), gateway: gw, localAdmin, person, authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx), ...(guest ? { guest: true } : {}) });
         if (!stillAuthorized(req, res, url, ctx)) return;
         json(res, r.status, r.body);
       } finally { if (guest) guestCommandsRunning.delete(account); }
@@ -6385,7 +6429,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 400, { error: `${issue.path.join(".") || "body"}: ${issue.message}` });
         return;
       }
-      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene } = parsed.data;
+      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene, steer: steerAsked } = parsed.data;
       // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
       // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
       // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
@@ -6607,6 +6651,17 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           ? [{ adapter: reacting, adapterId: syncAdapter.id, chatId: String(groupId), threadId: String(topicId), messageId: copyId }] : []);
         return sent;
       }) : undefined;
+      // #3731: an interjection goes into the running turn where the agent can take one; an agent that cannot gets it queued (and the
+      // bubble says so); an idle one just receives it. Never for a Windows runtime or Test Room scene.
+      // Guests, Hub gateway (public link) requests, and non-admins in a restricted Classic room never interject: `steer` is ignored and
+      // the message queues normally (#3731 review §4). Cancelling is allowed only for the running turn's author or a fleet admin (must-fix 3).
+      const steerAdmin = !guest && !gatewayRequestContext(req) && adminAdmissionOf(req, requestUrl, ctx) !== null;
+      const steerRestricted = !steerAdmin && ctx.classicContactRestricted?.(instance) === true;
+      const steerMode = steerAsked && !fromScene && !native && !guest && !gatewayRequestContext(req) && !steerRestricted
+        ? ctx.webSteerMode?.(instance, { user_id: person.userId, source: "web" }, steerAdmin) ?? "idle" : "idle";
+      const asSteer = steerMode === "add" || steerMode === "interrupt" || steerMode === "native";
+      const steerMark: WebSteerState | undefined = steerMode === "add" ? "added" : steerMode === "interrupt" ? "interrupted" : steerMode === "native" ? "sent"
+        : steerMode === "unsupported" ? "unsupported" : steerMode === "held" || steerMode === "held_unverified" ? steerMode : undefined;
       let delivered: boolean | void;
       // #4336 (M-3516): the reactions waiting for the agent ride this message, as a platform message's do (one line,
       // "[Recent reactions: …]"); they are consumed below only once it was accepted. The room's or topic's echo of it is
@@ -6615,8 +6670,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       try {
         const options = linux ? { stillCurrent, authorityCurrent, linuxChatConfig: assigned }
           : { stillCurrent, ...(native ? { authorityCurrent } : {}) };
-        const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, options)
+        const origin = webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx));
+        const deliver = (name: string, payload: Record<string, unknown>) => asSteer && ctx.sendWebSteer
+          ? ctx.sendWebSteer(name, payload, origin, typed, steerAdmin)
+          : ctx.deliverHumanToInstance
+          ? ctx.deliverHumanToInstance(name, payload, origin, typed, options)
           : ctx.deliverToInstance(name, payload, options);
         delivered = await deliver(instance, {
           type: "fleet_inbound",
@@ -6678,8 +6736,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       ctx.eventLog?.logActivity("message", person.name, (message || `[${files.length} file(s)]`).slice(0, 200), instance);
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
-        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(room?.character ? { character: room.character } : {}) });
-      json(res, 200, { sent: true, messageId, ...(room?.gesture ? { gesture: room.gesture } : {}) });
+        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(steerMark ? { steer: steerMark } : {}), ...(room?.character ? { character: room.character } : {}) });
+      json(res, 200, { sent: true, messageId, ...(steerMark ? { steer: steerMark } : {}), ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).
       if (res.headersSent) { /* answered already: the failure was in or after the answer */ }

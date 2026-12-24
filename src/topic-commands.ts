@@ -53,12 +53,16 @@ export type { TokenContextRatio } from "./context-percent.js";
 const TELEGRAM_COMMANDS_TIMEOUT_MS = 10_000;
 
 type ExecutionFleetContext = FleetContext & {
-  sendHumanControl?(instanceName: string, payload: Record<string, unknown>, origin: import("./human-delivery-receipts.js").HumanOrigin | undefined, originalBody: string): boolean;
+  sendHumanControl?(instanceName: string, payload: Record<string, unknown>, origin: import("./human-delivery-receipts.js").HumanOrigin | undefined, originalBody: string, opts?: { admin?: boolean }): boolean;
   getInstanceExecutionState?(instanceName: string): "idle" | "working" | "stuck" | null;
   /** The running launch's own steer capability (CliBackend.supportsSteer, #1405); undefined when it has none to give. */
   instanceLaunchSupportsSteer?(instanceName: string): boolean | undefined;
   /** The instance runs over ACP: it has no terminal, so what is typed into a pane is answered, not sent. */
   instanceRunsAcp?(instanceName: string): boolean;
+  /** How an interruption from `meta`'s sender would go on an ACP instance (#3731 review must-fix 3). */
+  acpSteerMode?(instanceName: string, meta?: Record<string, string>, admin?: boolean): "add" | "interrupt" | "idle" | "held" | "held_unverified" | undefined;
+  humanOriginIsAdmin?(origin: import("./human-delivery-receipts.js").HumanOrigin | undefined): boolean;
+  classicContactRestricted?(instanceName: string): boolean;
 };
 
 /** Sanitize a directory name into a valid instance name. Keeps Unicode letters (incl. CJK). */
@@ -1253,10 +1257,9 @@ export class TopicCommands {
     instanceName: string,
     content: string,
     msg: Pick<InboundMessage, "chatId" | "messageId" | "username" | "userId" | "threadId" | "adapterId" | "source" | "humanOrigin" | "humanOriginalBody"> & { webGuest?: boolean },
+    opts: { admin?: boolean } = {},
   ): string {
     const backend = this.effectiveBackend(instanceName);
-    // ACP defines no mid-turn input, and an ACP agent's turn is never cut short for another message: `/steer` is handed over like any
-    // message, the runner queues it behind the running turn, and the reply says so.
     const acp = this.runsAcp(instanceName);
     const launchSupportsSteer = this.ctx.instanceLaunchSupportsSteer?.(instanceName);
     if (!acp && !instanceSupportsSteer(backend, launchSupportsSteer)) {
@@ -1265,8 +1268,11 @@ export class TopicCommands {
     }
     const ipc = this.ctx.instanceIpcClients.get(instanceName);
     if (!ipc?.connected) return t("steer.not_connected");
+    const isAdmin = opts.admin === true || this.ctx.humanOriginIsAdmin?.(msg.humanOrigin) === true;
+    // #3731 review §4: in a restricted Classic room, non-admin steer is queued like a normal message rather than interjecting.
+    const restrictedNonAdmin = !isAdmin && this.ctx.classicContactRestricted?.(instanceName) === true;
     const payload = {
-      type: "steer",
+      type: restrictedNonAdmin ? "fleet_inbound" : "steer",
       content,
       delivery_epoch: this.ctx.getDeliveryEpoch?.(instanceName) ?? undefined,
       meta: {
@@ -1280,12 +1286,22 @@ export class TopicCommands {
         ...(msg.webGuest ? { web_guest: "1" } : {}),     // #2855: "[user:… via web (guest), id:…]", as /ui/send
       },
     };
+    // Decided before the message is handed over (the runner's queue changes once it is): an ACP agent's running turn is cut short only for the
+    // sender who started it or a fleet admin; anyone else's /steer waits in the queue and the reply says it could not interject.
+    const mode = acp
+      ? (restrictedNonAdmin
+        ? (["working", "stuck"].includes(this.ctx.getInstanceExecutionState?.(instanceName) ?? "") ? "held" : "idle")
+        : this.ctx.acpSteerMode?.(instanceName, payload.meta as Record<string, string>, isAdmin)
+          ?? (["working", "stuck"].includes(this.ctx.getInstanceExecutionState?.(instanceName) ?? "") ? "held" : "idle"))
+      : undefined;
     const sent = this.ctx.sendHumanControl
-      ? this.ctx.sendHumanControl(instanceName, payload, msg.humanOrigin, msg.humanOriginalBody ?? content)
+      ? this.ctx.sendHumanControl(instanceName, payload, msg.humanOrigin, msg.humanOriginalBody ?? content, { admin: isAdmin })
       : ipc.send(payload) !== false;
     if (!sent) return t("steer.not_connected");
-    if (acp) return t(["working", "stuck"].includes(this.ctx.getInstanceExecutionState?.(instanceName) ?? "") ? "steer.queued_acp" : "steer.idle_acp", instanceName);
-    return t("steer.sent", instanceName);
+    if (restrictedNonAdmin && !acp) return t("steer.queued_restricted", instanceName);
+    if (!acp) return t("steer.sent", instanceName);
+    return t(mode === "add" ? "steer.added_acp" : mode === "interrupt" ? "steer.interrupted_acp" : mode === "held" ? "steer.held_acp"
+      : mode === "held_unverified" ? "steer.held_unverified_acp" : "steer.idle_acp", instanceName);
   }
 
   /** Ask a Claude Code side question without folding it into the active turn. */

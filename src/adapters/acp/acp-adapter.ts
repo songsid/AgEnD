@@ -156,6 +156,8 @@ export class AcpAdapter implements CliAdapter {
   get versionVerified(): boolean { return this._versionVerified; }
   /** How this release stands for one gated behaviour (`unverified` before the first start: no version is known yet). */
   gate(behaviour: GatedBehaviour): BehaviourGate { return behaviourGate(this.opts.profile, behaviour, this._agentVersion); }
+  /** How this release stands for interjecting (`verified`, `unverified` → safe path queues without cancelling, or `absent`). */
+  get interjectGate(): BehaviourGate { return this.gate("interject"); }
   /** The gated behaviours this release takes the safe path for (empty before the agent has started: nothing is known then). */
   unverifiedBehaviours(): GatedBehaviour[] { return this._agentVersion === null && !this.client ? [] : unverifiedBehaviours(this.opts.profile, this._agentVersion); }
   get pid(): number | undefined { return this.client?.pid; }
@@ -327,15 +329,24 @@ export class AcpAdapter implements CliAdapter {
     this.preambleSent = true;
     const sessionId = this.session;
     this.translator.reset();
+    this.extraPrompts.length = 0;
+    this.interjectionTexts.length = 0;
+    // The turn is over when its prompt and every prompt added to it (`interject`, for a CLI that folds a second prompt in) have answered: the last answer is the turn's.
     const turn = this.request(client, sessionId, text)
+      .then(async first => { let last = first; while (this.extraPrompts.length) { const prev = last; last = await this.extraPrompts.shift()!.catch(() => prev); } return last; })
       .catch(err => {
         if (err instanceof AcpRpcError && err.authRequired) this.emit({ kind: "auth_required" });
         throw err;
       })
-      .finally(() => { if (this.turn === turn) this.turn = null; });
+      .finally(() => { this.extraPrompts.length = 0; if (this.turn === turn) this.turn = null; });
     this.turn = turn;
     return turn;
   }
+
+  /** The prompts added to the running turn that have not answered yet (see `interject`). */
+  private readonly extraPrompts: Promise<TurnResult>[] = [];
+  /** Texts grok announced as interjected (`_x.ai/session/interjection`, sent the moment it takes one): tells a late `queued` from a refusal when the answer timed out. */
+  private readonly interjectionTexts: string[] = [];
 
   private request(client: AcpClient, sessionId: string, text: string): Promise<TurnResult> {
     return client.request<Record<string, unknown>>("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
@@ -347,7 +358,47 @@ export class AcpAdapter implements CliAdapter {
     return { accepted: true };
   }
 
-  /** ACP defines no mid-turn input, and this adapter adds nothing to a running turn: a message for a busy agent waits for the turn to end (capabilities.steer is false). */
+  /** This CLI can add a message to the turn that is running (its own extension) and a turn is running now. */
+  get canInterject(): boolean {
+    const profile = this.opts.profile;
+    return !!profile.interject && this.interjectGate === "verified" && !!this.client?.isRunning && !!this.session && this.turn !== null;
+  }
+
+  /**
+   * Add `text` to the running turn without cancelling it (`profile.interject`): with the CLI's own method (grok: true only when it says it took
+   * it), or as a second `session/prompt` that the CLI folds into the turn (agy: true unless it refuses at once). An error, a refusal or no
+   * running turn is false and the caller falls back to cancel and a new prompt (only when the sender may cancel). Never called without a running turn.
+   * The turn then ends when its prompt and the added one have both answered (`prompt`). `onLateRefusal`: after this returned `"taken"` for `prompt`,
+   * the CLI refused the second prompt after the initial 400 ms window; the caller re-admits the message.
+   */
+  async interject(text: string, onLateRefusal?: (error: Error) => void): Promise<false | "taken" | "announced"> {
+    const spec = this.opts.profile.interject, client = this.client, sessionId = this.session;
+    if (!spec || this.interjectGate !== "verified" || !client?.isRunning || !sessionId || this.turn === null) return false;
+    try {
+      if (spec.via === "method") {
+        try { return spec.accepted(await client.request(spec.method, spec.params(sessionId, text), { timeoutMs: 5000 })) ? "taken" : false; }
+        catch (err) {
+          // No answer in time: grok announces an interjection the moment it takes one, so an announcement of this very text means it was taken (and must not be sent again).
+          const announced = this.interjectionTexts.indexOf(text);
+          if (announced >= 0) {
+            this.interjectionTexts.splice(announced, 1);
+            this.opts.logger.warn({ error: (err as Error).message }, "acp: the interjection was announced although its answer did not come in time; counted as taken");
+            return "announced";
+          }
+          throw err;
+        }
+      }
+      const added = this.request(client, sessionId, text);
+      // Registered before anything is awaited: the CLI answers the first prompt the moment it takes the second, and the turn must not end then.
+      this.extraPrompts.push(added);
+      const refused = await Promise.race([added.then(() => false, () => true), new Promise<boolean>(r => { const t = setTimeout(() => r(false), 400); t.unref?.(); })]);
+      if (refused) throw new Error("the CLI refused a second prompt while one runs");
+      added.catch(err => { this.opts.logger.warn({ error: (err as Error).message }, "acp: the CLI refused the added prompt after taking it"); onLateRefusal?.(err as Error); });
+      return "taken";
+    } catch (err) { this.opts.logger.warn({ error: (err as Error).message }, "acp: the CLI did not take the interjection"); return false; }
+  }
+
+  /** ACP defines no mid-turn input: not offered (capabilities.steer is false). */
   steer = undefined;
 
   /** Interrupt the running turn. Waiting permission requests are answered "cancelled" first, as the protocol asks. */
@@ -428,6 +479,14 @@ export class AcpAdapter implements CliAdapter {
     // Any frame is proof of life for the hang timer, even those that carry nothing we show.
     this.lastEvent = Date.now();
     if (method === "_x.ai/models/update") { this.readContextWindow(params); return; }
+    if (method === "_x.ai/session/interjection" && this.opts.profile.id === "grok") {
+      if (this.replaying) return;
+      const p = params && typeof params === "object" ? params as Record<string, unknown> : null;
+      if (!p || (typeof p.sessionId === "string" && this.session && p.sessionId !== this.session)) return;
+      const text = p.text;
+      if (typeof text === "string") { this.interjectionTexts.push(text); if (this.interjectionTexts.length > 20) this.interjectionTexts.shift(); }
+      return;
+    }
     if (method === "_x.ai/session_notification" && this.opts.profile.id === "grok") {
       if (this.replaying) return;
       const p = params && typeof params === "object" ? params as Record<string, unknown> : null;
