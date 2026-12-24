@@ -29,11 +29,11 @@ try {
     const { ctx, page } = await fx.page(c, { path: "/ui/chat/helper" });
     page.on("pageerror", (e: any) => errors.push(String(e)));
     const card = page.locator(".setup-finish"), state = async (s: string) => page.locator(`.setup-finish[data-state="${s}"]`).waitFor({ timeout: 15_000 });
-    const box = () => page.evaluate(() => [".thread-host", ".composer-hit", ".setup-finish"].map(q => { const r = document.querySelector(q)!.getBoundingClientRect(); return [r.top, r.height].map(Math.round); }));
+    const box = () => page.evaluate(() => [".thread-host", ".composer-hit", ".setup-finish", ".setup-finish strong", ".setup-finish-icon"].map(q => { const r = document.querySelector(q)!.getBoundingClientRect(); return [r.top, r.height].map(Math.round); }));
     let first: unknown = null;
     const look = async (name: string) => {
       const now = await box(); first ??= now;
-      check(`${tag} ${name}: messages, message box and card stay where they are`, JSON.stringify(now) === JSON.stringify(first), now);
+      check(`${tag} ${name}: messages, message box, card, title and icon stay where they are`, JSON.stringify(now) === JSON.stringify(first), now);
       const words = await page.locator(".setup-finish-words").evaluate((e: Element) => [e.scrollHeight, e.clientHeight]);
       check(`${tag} ${name}: the sentence fits`, words[0]! <= words[1]! + 1, { words, text: (await card.locator("p").innerText()).trim() });
       check(`${tag} ${name}: nothing sticks out`, await card.evaluate((e: Element) => { const b = e.getBoundingClientRect(); return [...e.querySelectorAll(".btn, strong")].every(x => { const r = x.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom; }); }));

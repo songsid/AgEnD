@@ -29,7 +29,7 @@ export function setupReasonLine(locale: Locale, reason: SetupCheckReason, agent:
 export function setupLine(locale: Locale, view: SetupCheckView): string {
   if (view.state === "none") return "";
   if (view.state === "failed") return setupReasonLine(locale, view.reason, view.agent);
-  if (view.state === "answered") return `${view.agent ? tForLocale(locale, "setup.check.answered", view.agent) : tForLocale(locale, "setup.check.answered_before")} ${tForLocale(locale, "setup.check.complete")}`;
+  if (view.state === "answered") return `${view.agent ? tForLocale(locale, "setup.check.answered", view.agent) : tForLocale(locale, "setup.check.answered_before")}${locale === "zh-TW" ? "" : " "}${tForLocale(locale, "setup.check.complete")}`;
   return tForLocale(locale, view.state === "open" ? (view.agent ? "setup.check.offer" : "setup.check.reason.no_agent") : view.state === "asked" ? "setup.check.asked" : "setup.check.waiting", view.agent ?? "");
 }
 

@@ -64,7 +64,7 @@ describe("the check", () => {
     for (const locale of ["en", "zh-TW"] as const) {
       setLocale(locale);
       for (const reason of ["signin", "usage_limit", "attention", "stopped", "not_ready", "send_failed", "no_answer", "no_agent"] as const) expect(setupLine(locale, { state: "failed", agent: "a1", reason })).toBe(reasonLine(reason, "a1"));
-      expect(setupLine(locale, { state: "open", agent: "a1" })).toBe(t("setup.check.offer", "a1")); expect(setupLine(locale, { state: "answered", agent: "a1" })).toContain(t("setup.check.complete"));
+      expect(setupLine(locale, { state: "open", agent: "a1" })).toBe(t("setup.check.offer", "a1")); expect(setupLine(locale, { state: "answered", agent: "a1" })).toBe(t("setup.check.answered", "a1") + (locale === "zh-TW" ? "" : " ") + t("setup.check.complete"));
     }
   });
   it("asks once, and an answer makes setup complete", async () => {
