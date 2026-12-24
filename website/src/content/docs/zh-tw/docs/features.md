@@ -260,7 +260,7 @@ teams:
 
 ## 限制
 
-- AgEnD 在 macOS 和 Linux 上執行。Windows 請用 WSL — [Windows 安裝程式](/AgEnD/zh-tw/install-windows/)會幫你裝好。實驗性的 [Windows Runtime](/AgEnD/zh-tw/docs/windows-runtime/) 也能讓 Agent 使用 Windows 上的 CLI
+- AgEnD 在 macOS 和 Linux 上執行。Windows 請用 WSL：[Windows 安裝程式](/AgEnD/zh-tw/install-windows/)會幫你裝好。實驗性的 [Windows Runtime](/AgEnD/zh-tw/docs/windows-runtime/) 也能讓 Agent 使用 Windows 上的 CLI
 - 全域 `enabledPlugins` 裡有官方 Telegram 外掛會造成 409 polling 衝突
 - Agent 預設跳過權限確認在跑，除非你替 instance 設 `skipPermissions: false`。把它指向你在乎的東西之前，先讀安全性說明
 
