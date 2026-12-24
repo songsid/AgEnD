@@ -61,7 +61,7 @@ export function HubRunSettings({ hubOrigin = "" } = {}) {
     <p class="note">${copy("hint")}</p>
     ${!view && !messageKey ? html`<${Skeleton} variant="form" lines=${2} />` : null}
     ${view ? html`<label class="check"><input type="checkbox" class="s-ui-toggle" id="hubRunOn" checked=${view.enabled} disabled=${busy} onChange=${toggle} /> ${copy("on")}</label>` : null}
-    ${view?.enabled && signIn ? html`<div class="s-row"><a class="btn btn-sm" href=${signIn} target="_blank" rel="noopener noreferrer">${copy("open")}</a></div>` : null}
+    ${view?.enabled && signIn ? html`<div class="field-row"><a class="btn btn-sm" href=${signIn} target="_blank" rel="noopener noreferrer">${copy("open")}</a></div>` : null}
     ${messageKey ? html`<p role="status" class=${messageKey === "busy" || messageKey === "failed" ? "err" : "note"}>${copy(messageKey)}</p>` : null}
   </section>`;
 }
