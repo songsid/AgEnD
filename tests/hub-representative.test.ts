@@ -47,7 +47,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { ownerDecision?: boolean; endPolicyWait?: (id: string) => void; policyWait?: (id: string, exposure: string, consent: string, admittedAt: number) => void; sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { ownerDecision?: boolean; cannotAnswer?: () => boolean; endPolicyWait?: (id: string) => void; policyWait?: (id: string, exposure: string, consent: string, admittedAt: number) => void; sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -112,7 +112,7 @@ function fixture(opts: { ownerDecision?: boolean; endPolicyWait?: (id: string) =
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
     localExposure: () => current,
-    sharingPolicyMissing: opts.sharingPolicyMissing, policyWait: opts.policyWait, endPolicyWait: opts.endPolicyWait,
+    cannotAnswer: opts.cannotAnswer, sharingPolicyMissing: opts.sharingPolicyMissing, policyWait: opts.policyWait, endPolicyWait: opts.endPolicyWait,
     agentToken: () => token,
     authorize,
     link: () => online,
@@ -151,6 +151,24 @@ function fixture(opts: { ownerDecision?: boolean; endPolicyWait?: (id: string) =
     setHandOff: (v: boolean) => { handOff = v; }, whileWaiting: (fn: () => void) => { onDeliver = fn; },
     failAuditOf: (action: string | null) => { failAudit = action; }, exchange: (mode: "ok" | "reject" | "bad-ack") => { exchangeMode = mode; } };
 }
+
+describe("M-5468: an agent that can take no Hub question", () => {
+  it.each(["the owner's decision", "the agent's idle moment"])("a question that waits for %s when the agent switches ends then, once, with nothing left for the owner", async what => {
+    let cannot = false; const owner = what.startsWith("the owner"), f = fixture({ ownerDecision: owner, cannotAnswer: () => cannot }); f.publish(); const q = f.question(), id = q.identity.messageId;
+    if (owner) { await f.admission.admit(q); await until(() => f.decisions.waiting().length === 1, "owner item"); cannot = true; f.rep.refuseUnanswerable(); }
+    else { f.setHandOff(false); (f.rep as any).options.deliver = async () => { cannot = true; return false; }; await f.admission.admit(q); }
+    await until(() => f.frames.some(x => x.type === "receipt" && x.payload.stage === "failed"), "the end");
+    expect(f.state(id)).toEqual({ state: "released", reason: "cannot-answer" }); expect(f.rep.attentionItems()).toEqual([]); expect(f.rep.ownerQuestionDetails(id)).toBeNull();
+    expect(f.rep.endReason(id)).toBe("cannot-answer"); expect(f.handed).toEqual([]); expect(f.audit.filter(x => x === "representative.refused:cannot-answer")).toHaveLength(1);
+    cannot = false; f.rep.pump(); await tick(); await tick(); expect(f.state(id)!.state).toBe("released"); expect(f.deliveries).toEqual([]);
+  });
+  it("one in the agent's hands goes on, and an update barrier holds everything still", async () => {
+    let cannot = false, held = false; const f = fixture({ cannotAnswer: () => cannot, updateHeld: () => held }); f.publish(); const q = f.question(); await f.admission.admit(q);
+    await until(() => f.handed.length === 1, "handed over"); cannot = true; f.rep.refuseUnanswerable(); expect(f.state(q.identity.messageId)!.state).toBe("delivered");
+    held = true; const later = f.question("Another?"); await f.admission.admit(later); await tick(); f.rep.refuseUnanswerable(); expect(f.state(later.identity.messageId)!.state).toBe("queued");
+    held = false; f.rep.refuseUnanswerable(); expect(f.state(later.identity.messageId)!.state).toBe("released");
+  });
+});
 
 describe("owner approval before a direct Hub turn", () => {
   it.each(["allow", "decline"] as const)("waits for the owner's %s decision before delivery", async action => {
@@ -1186,7 +1204,7 @@ it.each([true,false])("M3949 a stuck terminal receipt reconnects with the same s
   const reply=parsed.type==="reconcile"?{...parsed,payload:{receipts:[],nextReceiptSequence:0,more:false}}:parsed;
   return parseServerFrame(encodeServerFrame(reply as any));
  }};
- await createHubMemberHandshake({journal:f.journal,publishSnapshot:async()=>{},finishedWithoutAnswer:id=>f.rep.finishedWithoutAnswer(id)})(link as any);
+ await createHubMemberHandshake({journal:f.journal,publishSnapshot:async()=>{},endReason:id=>f.rep.endReason(id)})(link as any);
  const receipt=sent.find(frame=>frame.type==="receipt")?.payload;
  expect(receipt).toMatchObject({messageId:q.identity.messageId,stage:"failed"});
  expect(receipt.reasonCode).toBe(supported?"finished-without-answer":undefined);

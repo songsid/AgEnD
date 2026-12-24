@@ -20,7 +20,7 @@ import { canonicalArguments, messageContentDigest, personKeyString, sha256 } fro
 import { HubFileRefusal, type HubMemberFiles } from "./member/attachments.js";
 import { questionContextDigest, type HubMemberJournal, type HubRestrictedOutbox } from "./member-journal.js";
 import { answerSchema, questionSchema } from "./protocol.js";
-import { receiptForPeer } from "./receipt-reason.js";
+import { CANNOT_ANSWER, FINISHED_WITHOUT_ANSWER, receiptForPeer, type HubEndReason } from "./receipt-reason.js";
 import { buttonsDigest, prepareHubAnswerButtons } from "./buttons-model.js";
 import { HubProtocolError, plain, validated } from "./validation.js";
 import { SHARING_POLICY_WAIT_MS } from "./member/sharing-policy.js";
@@ -127,6 +127,8 @@ export interface HubRepresentativeOptions {
   /** S-244: while an update barrier is up, a queued question stays queued. No begin lease and no input intent. */
   updateHeld?: () => boolean;
   sharingPolicyMissing?(exposureId: string): boolean;
+  /** M-5468: as it is set up, this agent can take no Hub question (`deliver` always refuses it). */
+  cannotAnswer?(agent: string): boolean;
   policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt: number): void;
   endPolicyWait?(messageId: string): void;
   policyReleased?(messageId: string, exposureId: string): void;
@@ -247,7 +249,7 @@ export class HubRepresentativeExecution {
           throw new HubProtocolError("backpressure");
         }
         const id = randomUUID();
-        const waiting = this.options.sharingPolicyMissing?.(local.exposure.id);
+        const waiting = !this.cannotAnswer(local.agent) && this.options.sharingPolicyMissing?.(local.exposure.id);
         const admittedAt = this.now();
         if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
         db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -293,7 +295,8 @@ export class HubRepresentativeExecution {
   pump(): void {
     if (this.closed || !this.recovered || !this.options.link() || this.options.updateHeld?.()) return;
     let rows: Row[];
-    try { if (this.options.sharingPolicyMissing) this.refreshPolicyWaits();
+    try { this.refuseUnanswerable();
+      if (this.options.sharingPolicyMissing) this.refreshPolicyWaits();
       rows = this.options.db.prepare(this.options.ownerGate
       ? "SELECT * FROM hub_representative_questions q WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM hub_owner_questions w WHERE w.scope='direct' AND w.message_id=q.message_id AND w.outcome='waiting' AND w.expires_at>?) ORDER BY at LIMIT 64"
       : "SELECT * FROM hub_representative_questions WHERE state='queued' ORDER BY at LIMIT 64").all(...(this.options.ownerGate ? [this.now()] : [])) as Row[]; }
@@ -311,6 +314,32 @@ export class HubRepresentativeExecution {
     }
   }
 
+  private cannotAnswer(agent: string): boolean { try { return this.options.cannotAnswer?.(agent) === true; } catch { return false; } }
+  /**
+   * M-5468 (S-678 for rooms): a question for an agent that can take none ends now, with that as its reason. No answer can
+   * follow, so it waits for no sharing policy and no owner, and leaves the owner nothing to decide: the agent itself is in
+   * Needs you. False: the agent can take it, or the question is past waiting.
+   */
+  private refuse(row: Row): boolean {
+    const waiting: readonly State[] = ["policy-wait", "queued", "dispatching"];
+    if (!waiting.includes(row.state) || !this.cannotAnswer(row.agent)) return false;
+    // As a sharing-policy expiry: the journal floor first (it commits on its own), then the row.
+    this.options.journal.failBeforeInput(row.message_id);
+    this.options.db.transaction(() => {
+      if (!this.setState(row, "released", waiting, { reason: CANNOT_ANSWER })) return;
+      this.options.endPolicyWait?.(row.message_id);
+      this.options.audit({ action: "representative.refused", result: "denied", messageId: row.message_id, exposureId: row.exposure_id, reasonCode: CANNOT_ANSWER }, this.options.db);
+    }).immediate();
+    this.forgetRetry(row.id);
+    this.options.attentionChanged(); this.pushReceipts();
+    return true;
+  }
+  /** Those that wait for something else (a policy, the owner, the Hub) when the agent stops being able to answer. */
+  refuseUnanswerable(): void {
+    if (this.closed || !this.recovered || !this.options.cannotAnswer || this.options.updateHeld?.()) return;
+    for (const row of this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state IN ('policy-wait','queued') ORDER BY at,rowid").all() as Row[])
+      if (!this.running.has(row.id) && this.currentFor(row)) this.refuse(row);
+  }
   private refreshPolicyWaits(): void {
     for (const row of this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='policy-wait' ORDER BY at,rowid").all() as Row[]) {
       if (!this.currentFor(row)) { this.hold(row, "stale"); continue; }
@@ -352,6 +381,7 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
+    if (this.refuse(row)) return;
     // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
     if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
       const admittedAt = row.admitted_at;
@@ -444,6 +474,7 @@ export class HubRepresentativeExecution {
     if (handed) return; // already answering (the report overtook the hand-off result)
     if (state === "input") this.uncertain(row, new Error("the hand-off after the input intent did not complete"));
     else if (state === "dispatching") {
+      if (this.refuse(row)) return;   // it switched while the hand-off waited
       this.options.journal.failBeforeInput(row.message_id);
       this.hold(row, "unavailable"); this.pushReceipts();
     }
@@ -612,7 +643,7 @@ export class HubRepresentativeExecution {
         const page = this.options.journal.unackedReceipts({});
         if (!page.receipts.length) return;
         for (const savedReceipt of page.receipts) {
-          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.finishedWithoutAnswer(savedReceipt.messageId));
+          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.endReason(savedReceipt.messageId));
           const reply = await link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: receipt }, "receipt");
           if (reply.type !== "receipt" || canonicalArguments(reply.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
           this.options.journal.acknowledge(receipt as HubReceipt);
@@ -622,9 +653,9 @@ export class HubRepresentativeExecution {
   }
 
   /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
-  finishedWithoutAnswer(messageId:string):boolean {
-    const row=this.row("message_id",messageId);
-    return row?.reason==="finished-without-answer";
+  endReason(messageId:string):HubEndReason|undefined {
+    const why=this.row("message_id",messageId)?.reason;
+    return why===FINISHED_WITHOUT_ANSWER||why===CANNOT_ANSWER?why:undefined;
   }
 
   private question(row: Row): HubQuestion {

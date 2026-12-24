@@ -24,6 +24,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       receiptStage: entry.receipt.reasonCode === "finished-without-answer" ? "consumed" : entry.receipt.stage,
       ...(entry.receipt.reasonCode === "sharing-policy-wait" || entry.receipt.reasonCode === "sharing-policy-expired" || entry.receipt.reasonCode === "sharing-owner-decision" || entry.receipt.reasonCode === "sharing-owner-expired" ? { reasonCode: entry.receipt.reasonCode } : {}),
       ...(entry.receipt.reasonCode === "access-ended" ? { reasonCode: "access-ended" as const } : {}),
+      ...(entry.receipt.reasonCode === "cannot-answer" ? { reasonCode: "cannot-answer" as const } : {}),
       ...(entry.receipt.reasonCode === "owner-declined" ? { reasonCode: "owner-declined" as const } : {}),
       // M-4399: the asker withdrew it (the question stays; the thread says so where the answer would be).
       ...(entry.receipt.reasonCode === "author-withdrawn" ? { reasonCode: "asker-withdrawn" as const } : {}),

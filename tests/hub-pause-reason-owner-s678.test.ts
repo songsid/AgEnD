@@ -146,6 +146,11 @@ describe("a question for an agent that can take no Hub question", () => {
     const { id } = await f.ask(); await vi.waitFor(async () => expect(await f.shown(id)).toMatchObject(settledRow));
     expect(f.inputs).toEqual([]);
   });
+  it("one that waits for its owner's policy ends without being sent again (M-5468)", async () => {
+    const f = await fleet(caps, false); f.set.policy = true; const { id } = await f.ask(); f.adapter.refuseUnanswerable(); expect(f.sent).toEqual([]);
+    f.set.cannot = true; f.adapter.refuseUnanswerable(); await vi.waitFor(async () => expect(await f.shown(id)).toMatchObject(settledRow));
+    f.adapter.refuseUnanswerable(); await f.adapter.flush(); expect(f.sent).toHaveLength(1); expect(f.inputs).toEqual([]); expect(f.ended).toHaveLength(1);
+  });
   it("one already waiting when the agent is set up that way ends too", async () => {
     const f = await fleet(caps, false); f.set.policy = true;
     const { id, payload } = await f.ask(); expect(f.sent).toEqual([]);
