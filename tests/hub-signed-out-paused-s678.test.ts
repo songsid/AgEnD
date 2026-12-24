@@ -16,7 +16,6 @@ import { GrokBackend } from "../src/backend/grok.js";
 import { KiroBackend } from "../src/backend/kiro.js";
 import { MuseBackend } from "../src/backend/muse.js";
 import { AntigravityBackend } from "../src/backend/antigravity.js";
-import { signInScreenActive } from "../src/signin-screen.js";
 import { agentPresence } from "../src/hub/member/room-ask.js";
 
 const pane = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", name), "utf-8");
@@ -73,7 +72,8 @@ describe("an agent at its CLI's sign-in screen is paused in the Hub", () => {
     a.d.tmux.capturePane = async () => { throw Error("gone"); }; await vi.advanceTimersByTimeAsync(16_000); expect(a.d.signInNeeded()).toBeNull();
   });
   it.each(screens.filter(([name]) => name === "codex" || name === "grok"))("%s: %s with anything new below it is not the screen any more", (name, file) => {
-    expect(signInScreenActive(name, pane(file))).toBe(true); expect(signInScreenActive(name, pane(file).trimEnd() + "\n• I read the sign-in page you pasted.\n")).toBe(false);
+    const cli = make[name]!("/nowhere") as any;
+    expect(cli.signInScreenActive(pane(file))).toBe(true); expect(cli.signInScreenActive(pane(file).trimEnd() + "\n• I read the sign-in page you pasted.\n")).toBe(false);
   });
   it("one look is not enough", async () => {
     const a = agent("codex", pane("codex-0160-login.pane.txt")); a.monitor();

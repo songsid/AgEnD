@@ -1114,6 +1114,10 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     try { writeLaunchTokenFile(this.launchTokenPath, undefined); } catch { /* best effort */ }
   }
 
+  signInScreenActive(pane: string): boolean {
+    return agyLoginScreenActive(pane);
+  }
+
   getReadyPattern(): RegExp {
     // Earlier prompts observed in the TUI are either a pie context reading
     // ("◑ 42%") on its own footer line, or a standalone ">" between separators.

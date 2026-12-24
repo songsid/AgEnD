@@ -1313,6 +1313,10 @@ export class CodexPaneDetectors {
         || frame.rows.slice(prompt + 1).some(row => row.replace(/⋆/gu, "").trim() !== ""));
   }
 
+  signInScreenActive(pane: string): boolean {
+    return codexSignInScreenActive(pane);
+  }
+
   getReadyPattern(): RegExp {
     // Header and context text persist in inline scrollback and even while the
     // CLI is loading or a modal owns stdin. Require the live prompt followed

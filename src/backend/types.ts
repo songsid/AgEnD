@@ -1039,6 +1039,13 @@ export interface CliBackend {
    */
   refreshSessionId?(): Promise<string | null>;
 
+  /**
+   * S-678: is this CLI's own sign-in screen what the pane shows now? Others are told that the agent is signed out from it, so it
+   * is structural and bound to the live bottom of the pane: the same words in a conversation don't count. Without it (OpenCode
+   * shows no such screen) the agent is never read as signed out from its pane.
+   */
+  signInScreenActive?(pane: string): boolean;
+
   /** Regex to detect when the CLI is ready to accept input. */
   getReadyPattern(): RegExp;
 

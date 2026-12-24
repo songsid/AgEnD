@@ -82,7 +82,6 @@ import { readAgentFile } from "./agent-file-read.js";
 import { sendTaskWrite } from "./task-attach-client.js";
 import { ASSET_UPLOAD_MAX_BYTES, receivePreview, sendAssetInParts, writePreview } from "./web-asset-parts.js";
 import { LOGIN_FLOWS } from "./login-flows.js";
-import { signInScreenActive } from "./signin-screen.js";
 import { ProgressAccumulator, isSearchProgram, summarizeProgress } from "./tool-progress.js";
 import { assembleSystemPrompt, resolveWorkflowText, type PromptFileContext } from "./prompt-file-ref.js";
 import { isCrossInstanceVisibility } from "./cross-instance-notice.js";
@@ -2058,7 +2057,7 @@ export class Daemon extends EventEmitter {
 
   private noteSignInScreen(pane: string, monotonicAt: number): void {
     const owner = this.interactionOwner(), had = this.signInSeen;
-    this.signInSeen = !signInScreenActive(this.config.backend ?? "claude-code", pane) ? null
+    this.signInSeen = this.backend?.signInScreenActive?.(pane) !== true ? null
       : { owner, since: had && sameInteractionOwner(had.owner, owner) ? had.since : monotonicAt, at: monotonicAt };
   }
 

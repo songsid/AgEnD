@@ -717,6 +717,10 @@ export class GrokBackend implements CliBackend {
       && (!selectionCard(pane, "Grok") || /^\s*│\s*❯\s*\d{1,2}[.)]\s+\S/.test(input[0]!));
   }
 
+  signInScreenActive(pane: string): boolean {
+    return grokSignInScreenActive(pane);
+  }
+
   getReadyPattern(): RegExp {
     // Verified: `❯` is the idle input prompt inside the TUI box; the Grok Build
     // header ("Grok Build" / "Grok <n>") also identifies the ready screen.
