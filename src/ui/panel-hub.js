@@ -2127,7 +2127,7 @@ function AdminTabs({ tabs, current }) {
     if (!link || link.sheet || typeof link.addEventListener !== "function") return undefined;
     link.addEventListener("load", show, { once: true });
     return () => link.removeEventListener("load", show);
-  }, [current, tabs.join()]);   // M-5075: tabs that come later push the current one off a phone's edge again
+  }, [current]);
   const label = { overview: hat("overview"), people: hat("people"), teams: hat("teams"), permissions: hat("permissions"), features: hat("features"), "this-hub": hat("thisHub") };
   return html`<div class="hub-admin-tabs-wrap"><nav class="hub-admin-tabs" aria-label=${hat("label")} ref=${row}>
     ${tabs.map((k) => html`<a key=${k} href=${`/ui/hub/admin?view=${k}`} class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined}
