@@ -215,7 +215,7 @@ import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
-import { migrateAgentSecrets } from "./agent-secret-migration.js";
+import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25 } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
@@ -8606,6 +8606,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
 
+  /** M-5524: secrets entered on an older version after `agend rollback` come in once; files AgEnD doesn't use are named to the owner. */
+  private takeSecretsAfterTrip(fleet: FleetConfig): void {
+    const { taken, retained, unread } = takeSecretsAfterTrip(this.dataDir, fleet.instances, tripBefore25(this.dataDir));
+    const list = (names: string[]) => names.join(t("older.secrets.sep"));
+    if (taken.size) {
+      const lines = [...taken].map(([agent, { added, replaced }]) => `${agent}${t("secrets.trip.colon")}${[replaced.length ? t("secrets.trip.replaced", list(replaced)) : "", added.length ? t("secrets.trip.added", list(added)) : ""].filter(Boolean).join(t("secrets.trip.semi"))}`);
+      this.deliverOwnerNotice([`🔒 ${t("secrets.trip.title")}`, ...lines, ...([...taken.values()].some(x => x.replaced.length) ? [t("secrets.trip.replaced_note")] : [])].join("\n"));
+      for (const [instance, { added, replaced }] of taken) this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
+        `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
+    }
+    for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
+    for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
+  }
+
   private startAgentSecrets(fleet: FleetConfig): void {
     if (this.agentSecretWritesHeld()) return;
     const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
@@ -8617,6 +8631,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
       : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+    this.takeSecretsAfterTrip(fleet);
 
     if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
     this.secretNoticeTimer = setInterval(() => {
