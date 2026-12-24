@@ -257,4 +257,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   ACCESS_REQUESTS_MIGRATION,
   GATEWAY_MIGRATION,
   GATEWAY_RULES_MIGRATION,   // M-4795: two nullable/defaulted columns on hub_external_agents
+  Object.freeze({ component: "preview-share-links", version: 1, up(db: Database.Database) {   // #5914: the longest a link may last, 30 days until an administrator changes it
+    db.exec("ALTER TABLE hub_preview_share_settings ADD COLUMN max_minutes INTEGER NOT NULL DEFAULT 43200 CHECK(max_minutes IN (15,60,480,1440,4320,10080,43200))");
+  } }),
 ]);

@@ -2,8 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { PAGE_SHARE_LIMITS, PageShares, oneLine, type PageShare } from "../page-share.js";
 import { OfficeShareLimiter } from "../office-share.js";
 import type { HubPreviewSourceKeys } from "./preview-share-invalidation.js";
+import { HUB_PREVIEW_SHARE_MINUTES } from "./mcp/policy.js";
 
-export const HUB_PREVIEW_SHARE_MINUTES = [15, 60, 480, 1440] as const;
 const TICKET_TTL_MS = 30_000;
 const TICKETS_PER_SHARE = 12;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
