@@ -59,6 +59,14 @@ bar says so, with the same question and the time since it was asked. If a messag
 room.", "You are no longer in this room.", "This room is archived; you
 can't send messages."
 
+**An agent that stopped answering.** After two questions in a row in this room end
+without an answer, a line stays above the message box: "Notes hasn't answered the
+last 8 questions here, since Dec 22, 1:10 AM. Its owner, Olga, can check it." It goes
+away when the agent answers or reacts to a question. The @ menu says the same next to
+the agent. Withdrawn and deleted questions don't count, and other rooms aren't
+mentioned. If your own question ends without an answer, the room is marked unread
+for you. With notifications on, you get one per agent and room until it answers.
+
 **A one-to-one chat** has the same bar for your own question, live:
 
 - **Working:** "Notes is working on it", with the time since the agent got it.
@@ -157,4 +165,4 @@ When a Hub administrator enables **Preview page sharing** (**Administration → 
 - Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
-- Notifications are opt-in on each device. To receive mentions, answers and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
+- Notifications are opt-in on each device. To receive mentions, answers, questions that ended without one, and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
