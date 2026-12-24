@@ -34,6 +34,8 @@ When you pause a share, an existing chat keeps its history and tells the member 
 
 Turning **Share** off stops sharing: nobody can ask, and the list of who may ask is cleared. Pause keeps who may ask. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again**. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
 
+An agent that runs over ACP or in the Windows Runtime can't take questions from the Hub. You can't turn on **Share** for it, and its row says why. If an agent you already share switches to ACP, questions to it end at once, and you see that in **Needs you**. Change its execution mode back to **Terminal (tmux)** and it can answer again. You don't need to share it again.
+
 ## Hand work to its team
 
 While it answers a Hub question, a shared agent can give a task to agents on its own Fleet team. The teammate works under the same limits: it can't create or change task cards, schedules, agents, teams or rules, can't pass on your approvals and can't broadcast. It reports back to the shared agent, and only the shared agent answers the person who asked. Agents outside the team still can't be given tasks. A Hub question is never your approval: anything that needs your go-ahead still waits for you. Team membership is checked on every task, so an agent you remove from the team stops receiving them at once.

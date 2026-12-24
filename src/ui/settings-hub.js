@@ -375,6 +375,7 @@ function HubExposures({ client, pairing }) {
       <small class="note hub-contact-hint">${hw("contactLimitHint")}</small>
       ${row.pending ? html`<small class="hub-exposure-why hub-exposure-pending">${hw("waitingConfirm")}</small>`
         : row.state === "frozen" || stopped ? html`<small class="hub-exposure-why hub-exposure-stopped">${hw("frozen")}<span class="note"> ${ow("stoppedNote")}</span></small>`
+        : row.reason === "cannot_answer_acp" || row.reason === "cannot_answer_windows" ? html`<small class="hub-exposure-why">${hw((row.state === "published" ? "sharedCannot" : "cannotShare") + (row.reason === "cannot_answer_acp" ? "Acp" : "Windows"))}</small>`
         : !row.enforceable && row.state !== "published" ? html`<small class="hub-exposure-why">${hw(row.reason === "delivery_unavailable" ? "agentDeliveryUnavailable" : "agentNotShareable")}</small>`
         : row.reason === "hub_refused" ? html`<small class="hub-exposure-why hub-exposure-refused">${hr("note")}
             <button type="button" class="btn btn-sm" disabled=${busy !== null} onClick=${() => toggle(row, false)}>${hr("withdraw")}</button></small>`

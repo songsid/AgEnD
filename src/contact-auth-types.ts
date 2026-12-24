@@ -125,6 +125,8 @@ export interface ContactPermissions {
   /** True when approvers are inherited from Fleet admins on the target's platform. */
   inheritedApprovers: boolean;
   nativeGuard: ContactGuardStatus;
+  /** M-5516, a restricted room only: its running sub-topics whose CLI hasn't loaded the room's limits yet, by the name people see. */
+  subTopicsToRestart?: string[];
   roomTools: ContactRoomTools;
   canManage: boolean;
   canSetMode: boolean;

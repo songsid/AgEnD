@@ -27,12 +27,22 @@ import { AuthorizeChip } from "/assets/web-authorize.js";
 import { sameCardState } from "./request-contact-client.js";
 
 register("rcperm", {
-  en: { originWaiting: "Not cleared: a message from someone who needs approval is still waiting for this agent. Try again after the agent has received it.",
+  en: { acpRoom: "Not switched: this room's agent runs over ACP, which can't apply restricted mode yet. Remove cli_adapter from the defaults in fleet.yaml, restart AgEnD, then try again.",
+    acpSubTopic: "Not switched: {0} runs over ACP, which can't apply restricted mode yet. Set its execution mode to Terminal (tmux), then try again.",
+    subTopicsToRestart: "Sub-topics still running without this room's limits: {0}. Restart them to apply the limits.",
+    originConclusionWaiting: "Not cleared: a closed sub-topic's conclusion is still waiting for this agent, and it needs approval. It goes out with the next message to the agent. Send one, then try again.",
+    originWaiting: "Not cleared: a message from someone who needs approval is still waiting for this agent. Try again after the agent has received it.",
     originHistory: "Retained origin (history)", originHistoryNote: "Contact requests are now judged one request at a time, on their own card. What this agent retained, and any earlier clearing, stays here as history." },
-  "zh-TW": { originWaiting: "沒有清除：還有一則需要核准的訊息在等這個 Agent 接收。請等它收到後再試一次。",
+  "zh-TW": { acpRoom: "沒有切換：這個房間的 Agent 以 ACP 執行，目前無法套用受限模式。請先移除 fleet.yaml 的 defaults 裡的 cli_adapter，重新啟動 AgEnD，再試一次。",
+    acpSubTopic: "沒有切換：{0} 以 ACP 執行，目前無法套用受限模式。請先把它的執行模式改成「終端機（tmux）」，再試一次。",
+    subTopicsToRestart: "這些子主題目前還沒有套用房間的限制：{0}。請重新啟動它們來套用。",
+    originConclusionWaiting: "沒有清除：有一則已關閉子主題的結論還在等這個 Agent 接收，而且需要核准。它會跟著下一則傳給 Agent 的訊息送出。請先傳一則訊息，再試一次。",
+    originWaiting: "沒有清除：還有一則需要核准的訊息在等這個 Agent 接收。請等它收到後再試一次。",
     originHistory: "保留的來源（歷史）", originHistoryNote: "聯絡申請現在逐筆在各自的卡片上判斷。這個 Agent 先前保留的來源，以及之前的清除紀錄，會留在這裡作為歷史。" },
 });
-const tq = (k) => t(`rcperm.${k}`);
+const tq = (k, ...a) => t(`rcperm.${k}`, ...a);
+/** M-5516: why a switch to restricted was refused before anything was saved, or null. */
+export const acpRefusal = (r) => (r.code === "restricted-acp-room" ? tq("acpRoom") : r.code === "restricted-acp-sub-topic" ? tq("acpSubTopic", r.agent || "") : null);
 
 const when = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? dateTimeText(d, { dateStyle: "medium", timeStyle: "short" }, []) : ""; };
 /** A3's guard reason codes (ContactGuardStatus.reason), each said in words (contact-auth-strings.js guardReason_<code>). */
@@ -147,6 +157,8 @@ export function ContactPermissionsPanel({ name }) {
     setBusy(false);
     if (r.ok) { perm.setData(r.data); toast(ca("saved"), true); return true; }
     if (r.code === "conflict") { await perm.read(); toast(ca("stale"), false); return false; }
+    const acp = acpRefusal(r);
+    if (acp) { toast(acp, false); return false; }
     toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : r.code === "invalid-approver" ? "invalidApprover" : "saveFailed"), false);
     return false;
   };
@@ -168,6 +180,7 @@ export function ContactPermissionsPanel({ name }) {
     setBusy(false);
     if (r.ok) { perm.setData(r.data); toast(ca("originCleared"), true); return; }
     if (r.code === "origin-waiting") { toast(tq("originWaiting"), false); return; }
+    if (r.code === "origin-conclusion-waiting") { toast(tq("originConclusionWaiting"), false); return; }
     if (r.code === "conflict") { await perm.read(); toast(ca("stale"), false); return; }
     toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : "saveFailed"), false);
   };
@@ -203,6 +216,7 @@ export function ContactPermissionsPanel({ name }) {
       ${/* A3's reason is a code (Cairn): said in words; one this page doesn't know, generically — never the code itself. */ ""}
       ${notCovered(p.nativeGuard) ? html`<p class="feedback warning contact-not-covered">${ca("notCoveredWarning")}</p>` : null}
       ${p.nativeGuard?.reason ? html`<p class="note contact-guard-reason">${GUARD_REASONS.has(p.nativeGuard.reason) ? ca(`guardReason_${p.nativeGuard.reason}`) : ca("guardReasonOther")}</p>` : null}
+      ${p.subTopicsToRestart?.length ? html`<p class="feedback warning contact-sub-topics-restart" role="status">${tq("subTopicsToRestart", p.subTopicsToRestart.join(", "))}</p>` : null}
       <p class="note">${ca("guardNote")}</p>
     </section>
     <section class="card contact-tools">

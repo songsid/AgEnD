@@ -3068,7 +3068,8 @@ export class Daemon extends EventEmitter {
   private classicRestrictionFailed = false;
   private classicRestrictionNeedsRestart = false;
   setClassicRestriction(input: ClassicRestrictionInput): void {
-    if (this.runtimeIdentity?.kind !== "classic") {
+    // M-5516: a room's sub-topic starts as a fleet agent, and takes its room's limits too.
+    if (this.runtimeIdentity?.kind !== "classic" && subTopicOf(this.config)?.room === undefined) {
       if (input?.mode === "legacy") return; // The optional adapter also sees existing/default-kind starts.
       throw Error("Classic restriction requires a Classic room");
     }

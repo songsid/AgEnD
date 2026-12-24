@@ -14,7 +14,7 @@ const visibility = {
   connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, missed_offline: true, task_review: false,
   task_blocked: false, task_stalled: false, backend_signin: false, config_invalid: false, config_fallback: false,
   hub_proposal: false, hub_execution_hold: false, hub_unavailable: false, hub_member_unavailable: false,
-  hub_share_lapsed: false, hub_access: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
+  hub_share_lapsed: false, hub_share_blocked: false, hub_access: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
   web_prompt: false, hub_owner_question: false, contact_verify_needed: false,
 } satisfies Record<NeedsYouReason | "web_prompt" | "hub_owner_question" | "contact_verify_needed", boolean>;
 function mark(item: unknown) {

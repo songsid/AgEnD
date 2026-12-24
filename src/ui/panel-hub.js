@@ -1,3 +1,4 @@
+import { endedText } from "./hub-room-waiting.js";
 import { personText } from "./hub-person.js";
 import { emailOffered, he } from "./hub-email-strings.js";
 import { closedChatText } from "./hub-closed-chat-strings.js";
@@ -1508,6 +1509,7 @@ export function reasonText(code, stage, agent) {
   if (code === "direct-reopened") return regrantText("reopened");
   if (code === "access-ended") return regrantText("ended");
   if (code === "finished-without-answer") return hc("finishedNoReply", agent || "");
+  if (code === "cannot-answer") { const said = endedText({ stage: "not-answered", reasonCode: code, author: { kind: "agent", name: agent } }); if (said) return said; }   // M-5468
   return stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown"));
 }
 export async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
