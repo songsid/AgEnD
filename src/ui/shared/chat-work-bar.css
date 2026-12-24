@@ -17,7 +17,9 @@
 .work-line { position: relative; order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .work-line > :is(.work-bar, .chat-meta) { flex: 1 1 auto; min-width: 0; }
 .composer-shortcuts:has(> .qr) { position: relative; display: grid; grid-template-columns: minmax(9rem, 1fr) fit-content(19rem); align-items: center; column-gap: var(--s-2); }
-.composer-shortcuts:has(> .qr):has(.subagent-progress) { grid-template-columns: minmax(9rem, 1fr) fit-content(30rem); }
+.composer-shortcuts:has(> .qr):has(.subagent-progress) { grid-template-columns: minmax(8rem, 1fr) fit-content(30rem); }
+/* A reply's width doesn't follow the row's: as a share of it, each one shrank as the state came, and moved the next. */
+.composer-shortcuts:has(> .work-line) .qr-chip { max-width: 22rem; }
 .composer-shortcuts:has(> .qr) > .qr { grid-column: 1; min-width: 0; max-width: 100%; }
 .composer-shortcuts:has(> .qr) > .work-line { grid-column: 2; position: static; order: 0; }
 .composer-shortcuts:has(> .qr) > .work-line > .work-bar.idle { display: none; }

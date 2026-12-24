@@ -22,4 +22,5 @@ it("beside quick replies the state is its own word, not cut behind the agent's n
 it("the subagents' list opens over the messages: out of the flow, upward", () => {
   expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toMatch(/height: 28px;.*flex-wrap: wrap;.*overflow: hidden;/);
 });
+it("a quick reply is as wide whatever the row has room for, so the state's coming moves none of them sideways", () => { expect(rule(".composer-shortcuts:has(> .work-line) .qr-chip")).toMatch(/max-width: \d+rem;/); });
 it("a phone's line about a full context keeps its place while the agent works", () => { expect(css).toContain(".p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }"); });
