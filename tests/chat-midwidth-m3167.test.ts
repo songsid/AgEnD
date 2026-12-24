@@ -69,6 +69,13 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     for (const selector of selectors) expect(selector).toContain(".panel-head:not(.ws-pane-head)");
   });
 
+  // M-5467: in `ch` they were two numbers, as the name's letters are larger than the row's — a few pixels too much, under the tabs.
+  it("the least the name keeps is what the rest of the row leaves free for it, in a unit no element's own font changes", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), at = (sel: string) => css.slice(css.indexOf(sel)).split("}")[0]!;
+    expect(at(".panel-title:has(.chat-cli) h1 {")).toContain("min-width: var(--hd-name-min);"); expect(at(".panel-title .panel-sub:has(.chat-cli) {")).toContain("max-width: calc(100% - var(--hd-name-min) - var(--s-3));");
+    const set = /--hd-name-min: ([^;]+);/.exec(css)![1]!; expect(set).toContain("var(--fs-lg)"); expect(set).not.toMatch(/\d(ch|em|ex)\b/); expect(css.match(/--hd-name-min:/g)).toHaveLength(1);
+  });
+
   it("at 920 px: the ring and the short model chip (the full name its title); ", async () => {
     const { pg } = await app(920);
     expect([$(pg, ".composer-tools .ctx-ring") !== null, $(pg, ".composer-pick b")?.textContent, $(pg, ".composer-pick")?.getAttribute("title")])
