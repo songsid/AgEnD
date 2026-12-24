@@ -62,7 +62,6 @@ import { RuntimesPanel } from "./panel-runtimes.js";
 import { NativeInstanceSettings } from "./native-instance-settings.js";
 import { ModeBadge, askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
 import { FirstRunCard, takeWizardRequest } from "./first-run.js";
-import { SetupFinishCard } from "./setup-finish-card.js";
 import { takeAgentRequest } from "./settings-request.js";
 // #1604: This device — the preview opt-in (one path: the app's confirm, then preview.js) and the tour, from the chat.
 import { setPreviewOptIn } from "./panel-chat.js";
@@ -472,7 +471,6 @@ export function SettingsPanel({ route, navKey }) {
   // AGEND-288: AI accounts and provider API keys are host credentials, not an agent's own settings: their own section. A tab whose shell is from before
   // that section (its app-route.js has no "accounts") keeps them under Agents, as before.
   const accountsCard = () => html`<section class="card s-ai-accounts"><div class="s-disclosure-body s-auth-body">
-        <${SetupFinishCard} />
         <div class="s-auth-scope"><${Icon} name="view" size=${18} /><div><strong>${layoutText("aiHostScope")}</strong><p>${layoutText("aiAccountsHint")}</p><a href=${settingsPath("runtimes")}>${layoutText("aiWindowsLink")}<span aria-hidden="true">→</span></a></div></div>
         <${AccountsView} instances=${ctx.fleet.instances || {}} stageAgent=${ctx.stageAgent}
           rooms=${(ctx.classic && ctx.classic.channels) || {}} stageClassic=${ctx.stageClassic}

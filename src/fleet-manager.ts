@@ -41289,8 +41289,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #1519 P7: how many chat connections are configured — 0 is a web-only fleet, which gets the first-run card.
       connections: (this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : [])).length,
       windows_cli: localWindowsCliEnabled(),
-      // M-5487: a setup that no agent has answered yet: whose chat shows "Finish setup", and whether it was put away. Absent otherwise.
-      ...this.setupCheck().frame(),
       // #1665: the host preferences' revision — a page that has another re-reads /ui/prefs (no values in this frame).
       prefs_rev: this.webPrefs.rev(),
       // #1629: the themes' revision — the page re-reads GET /ui/themes when it moves.

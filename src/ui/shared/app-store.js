@@ -79,8 +79,6 @@ export function applyStatus(d) {
     startup: kept(s.startup, d.startup?.phase === "starting" ? d.startup : null),
     connections: typeof d.connections === "number" ? d.connections : null,
     windowsCli: d.windows_cli === true,
-    // M-5487: a setup no agent has answered yet ({ agent, later }), else null.
-    setup: kept(s.setup, d.setup && typeof d.setup === "object" ? { agent: typeof d.setup.agent === "string" ? d.setup.agent : null, later: d.setup.later === true } : null),
     // S-120: the public link's state as the status frame carries it ({ state, expiresAt?, noExpiry? }), for 存取與安全 → 總覽.
     publicLink: kept(s.publicLink, d.publicLink && typeof d.publicLink.state === "string" ? d.publicLink : null),
     // #1665: the host preferences' revision (app-prefs.js re-reads them when it moves).
