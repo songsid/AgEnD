@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootFixture, matrix, seedChat } from "../smoke-fixture/index.mts";
+process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";          // a picture doesn't wait for the page's fonts, so not for its style sheets either
 const OUT = process.env.OUT!, JUDGE = process.env.JUDGE === "1"; mkdirSync(OUT, { recursive: true });
 const NAME = "report-writer-t100000000000000001", SHOWN = "Report Writer";
 const fx = await bootFixture({ port: 0, roster: [{ name: NAME, displayName: SHOWN, backend: "claude-code" }, { name: "helper", displayName: "Helper", backend: "codex" }] as any });
@@ -46,6 +47,12 @@ for (const c of matrix(process.env.CASES ?? "phone-dark-zh-TW,phone-light-en,des
     return { body: l.filter((x) => !document.head.contains(x)).length, order: ["tokens", "app", "loading", "chat-work-bar"].map((n) => l.findIndex((x) => x.getAttribute("href").includes("/" + n + ".css"))) }; })()`) as { body: number; order: number[] };
   const go = page.goto(`${fx.base}/ui`, { waitUntil: "commit" }).catch(() => {}), t0 = Date.now(), shots: Array<[number, Buffer]> = [];
   await go; for (let k = 0; k < 14; k++) { try { shots.push([Date.now() - t0, await page.screenshot({ timeout: 3_000 })]); } catch { /* the page is moving on */ } await wait(120); }
+  // The very first frame, held: no style sheet and no script arrives while the picture is taken.
+  await ctx.route((u: URL) => u.pathname.startsWith("/assets/") || u.pathname.startsWith("/ui/js/"), async (r: any) => { await wait(2_500); await r.continue().catch(() => {}); });
+  await page.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await wait(700);
+  const first = await page.screenshot({ timeout: 1_500 }).catch(() => null); if (first) writeFileSync(join(OUT, `${tag}-first.png`), first);
+  const bare = await page.evaluate("performance.getEntriesByType('resource').filter((e) => /[.]css/.test(e.name) && e.responseEnd > 0).length") as number;
+  console.log(`     picture of the first frame: ${first ? "taken" : "not possible"}, style sheets there by then: ${bare}`);
   for (const [ms, png] of shots) writeFileSync(join(OUT, `${tag}-${String(ms).padStart(5, "0")}.png`), png); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
   for (const f of frames) console.log("    ", JSON.stringify(f));
   const chat = frames.filter((f) => f.title !== null), titles = [...new Set(chat.map((f) => f.title))], shown = frames.filter((f) => f.messages > 0), drawn = frames.filter((f) => f.head);
