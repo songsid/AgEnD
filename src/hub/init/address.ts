@@ -28,6 +28,12 @@ export function hubListenAddresses(interfaces: Interfaces = networkInterfaces())
   return [...new Set(found)].sort((a, b) => isIP(a) - isIP(b)).slice(0, MAX_ADDRESSES);
 }
 
+/**
+ * The system's lookup can't be cancelled and holds one of the process's four shared worker threads until it really returns, long after our
+ * deadline when a resolver doesn't answer. So at most this many are out at once; with that many out, another name is `unresolved` at once.
+ */
+const MAX_LOOKUPS = 2;
+let lookups = 0;
 const systemLookup = async (host: string) => (await lookup(host, { all: true })).map(a => a.address);
 
 export async function hubAddressPlace(host: string, deps: HubAddressDeps = {}): Promise<HubAddressPlace> {
@@ -35,10 +41,15 @@ export async function hubAddressPlace(host: string, deps: HubAddressDeps = {}): 
   const own = new Set(Object.values((deps.interfaces ?? networkInterfaces)()).flatMap(list => (list ?? []).map(a => a.address)));
   if (host === "localhost" || isIP(host) && loopback(host)) return { place: "this-computer", listen: isIP(host) ? host : "127.0.0.1" };
   if (isIP(host)) return own.has(host) ? { place: "here", listen: host } : { place: "elsewhere" };
+  if (lookups >= MAX_LOOKUPS) return { place: "unresolved" };
+  lookups++;
+  // Counted until it settles, not until the deadline.
+  const asked = (async () => (deps.resolve ?? systemLookup)(host))().finally(() => { lookups--; });
+  asked.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   let answers: string[];
   try {
-    answers = await Promise.race([(deps.resolve ?? systemLookup)(host), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error("lookup deadline")), deps.deadlineMs ?? 2000); })]);
+    answers = await Promise.race([asked, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error("lookup deadline")), deps.deadlineMs ?? 2000); })]);
   } catch { return { place: "unresolved" }; }
   finally { if (timer) clearTimeout(timer); }
   const listen = answers.filter(a => !loopback(a) && own.has(a)).sort((a, b) => isIP(a) - isIP(b))[0];

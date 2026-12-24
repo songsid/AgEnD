@@ -276,6 +276,8 @@ export function createHubWebInitializer(deps: HubWebInitDeps) {
       const j = newJob(owner);
       return run(j, async () => {
         try {
+          // Only while there is a Hub to set up, like the address list.
+          if ((j.image as { hub?: { hubId?: unknown } } | null)?.hub?.hubId) fail("initialized");
           const place = await hubAddressPlace(host, { interfaces: deps.interfaces, resolve: deps.resolveName });
           check(j);
           return place;

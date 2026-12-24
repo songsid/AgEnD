@@ -30,8 +30,16 @@ describe("where an entered name leads", () => {
   ] as const)("%s", async (_name, answers, place) => { expect(await at([...answers])).toEqual({ place, asked: 1 }); });
   it("a name that doesn't resolve, or not in time, says so after one lookup", async () => {
     expect(await at(Error("ENOTFOUND"))).toEqual({ place: { place: "unresolved" }, asked: 1 });
-    const never = vi.fn(() => new Promise<string[]>(() => {}));
-    expect(await hubAddressPlace("slow.example.test", { interfaces: () => NETS, resolve: never, deadlineMs: 5 })).toEqual({ place: "unresolved" }); expect(never).toHaveBeenCalledTimes(1);
+    let end!: (a: string[]) => void; const slow = vi.fn(() => new Promise<string[]>(yes => { end = yes; }));
+    expect(await hubAddressPlace("slow.example.test", { interfaces: () => NETS, resolve: slow, deadlineMs: 5 })).toEqual({ place: "unresolved" }); expect(slow).toHaveBeenCalledTimes(1); end([]);
+  });
+  it("a lookup counts until it has really returned, not until the deadline: with two out, no third is started", async () => {
+    const ends: Array<{ yes: (a: string[]) => void; no: (e: Error) => void }> = [], slow = vi.fn(() => new Promise<string[]>((yes, no) => { ends.push({ yes, no }); }));
+    const ask = () => hubAddressPlace("slow.example.test", { interfaces: () => NETS, resolve: slow, deadlineMs: 5 });
+    expect([await ask(), await ask(), await ask()]).toEqual(Array(3).fill({ place: "unresolved" })); expect(slow).toHaveBeenCalledTimes(2);
+    expect((await at(["192.0.2.10"])).asked).toBe(0); expect((await at([], "192.0.2.10")).place).toEqual({ place: "here", listen: "192.0.2.10" });   // an address needs no lookup
+    ends[0]!.yes(["192.0.2.10"]); ends[1]!.no(Error("late")); await new Promise(r => setTimeout(r, 0));                                          // both returned, one with an error
+    expect(await at(["192.0.2.10"])).toEqual({ place: { place: "here", listen: "192.0.2.10" }, asked: 1 });
   });
   it.each([["192.0.2.10", { place: "here", listen: "192.0.2.10" }], ["172.17.0.1", { place: "here", listen: "172.17.0.1" }], ["203.0.113.9", { place: "elsewhere" }], ["localhost", { place: "this-computer", listen: "127.0.0.1" }], ["127.0.0.1", { place: "this-computer", listen: "127.0.0.1" }], ["::1", { place: "this-computer", listen: "::1" }]] as const)("%s needs no lookup", async (host, place) => { expect(await at(["203.0.113.1"], host)).toEqual({ place, asked: 0 }); });
 });
@@ -65,6 +73,8 @@ describe("who may ask", () => {
     expect([setup.addresses(owner).length, setup.addresses(link)]).toEqual([3, []]);
     await expect(setup.place("hub.example.test", link)).rejects.toMatchObject({ code: "denied" });
     for (const host of ["https://hub.example.test", "hub.example.test:443", "a b", "../x"]) await expect(setup.place(host, owner)).rejects.toMatchObject({ code: "invalid" });
+    const done = createHubWebInitializer({ home: homes[0]!, readConfig: () => ({ hub: { hubId: "h1" } }), writeFleet: () => {}, interfaces: () => NETS, resolveName });
+    await expect(done.place("hub.example.test", owner)).rejects.toMatchObject({ code: "initialized" });
     expect(resolveName).not.toHaveBeenCalled();
     await expect(setup.place("hub.example.test", owner)).rejects.toMatchObject({ code: "denied" });
   });
