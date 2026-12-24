@@ -27,7 +27,7 @@ const BoardStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 const BoardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
-import { BranchIcon, cardSubTopicContext, subTopicOf } from "./fleet-task-sub-topic.js";
+import { BranchIcon, cardSubTopicContext, filterVisibleBoardInstances, subTopicOf } from "./fleet-task-sub-topic.js";
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
@@ -339,8 +339,8 @@ export function TaskBoardTab({ lease }) {
   // M-3668: how many days after it finished a main task leaves the board (0: never; an older server says nothing).
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
-    ? html`<${Home} cards=${cards} projects=${projects} boardOff=${boardOff} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
-    : html`<${ProjectBoard} project=${project} projects=${projects} cards=${cards} boardOff=${boardOff} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
+    ? html`<${Home} cards=${cards} projects=${projects} leads=${leads} boardOff=${boardOff} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
+    : html`<${ProjectBoard} project=${project} projects=${projects} cards=${cards} leads=${leads} boardOff=${boardOff} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
         savedViews=${savedViews} onApplyView=${applyView} onOpenSaveView=${() => setDialog({ kind: "saveView" })} onOpenManageViews=${() => setDialog({ kind: "manageViews" })}
         onOpenShortcuts=${() => setDialog({ kind: "shortcuts" })} searchFocusRef=${searchFocusRef} kbdCardId=${kbdCardId}
@@ -477,18 +477,21 @@ function InstancesButton({ onClick }) {
 }
 
 /** Compact 4-card KPI strip on Tasks Home computed purely from existing board cards and visible fleet instances. */
-function HomeKpiStrip({ cards, projects }) {
+function HomeKpiStrip({ cards, projects, leads = [], restricted = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   const asks = useMemo(() => askCardsOf(cards), [cards]);
   const qCount = asks.filter((c) => c.status === "blocked").length;
   const cCount = asks.length - qCount;
-  const visInsts = Array.isArray(instances) ? instances : [];
+  const visInsts = useMemo(
+    () => filterVisibleBoardInstances(instances, { restricted, leads, cards, projects }),
+    [instances, restricted, leads, cards, projects],
+  );
   const workingNames = visInsts
     .filter((it) => it && !subTopicOf(it) && dotState(it, (exec || {})[it.name], (awaiting || {})[it.name]) === "working")
     .map((it) => it.name);
   const subInsts = visInsts.filter((it) => !!subTopicOf(it));
-  const liveSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state !== "archived"; }).length;
-  const archivedSubs = subInsts.length - liveSubs;
+  const liveSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state !== "archived" && s.state !== "gone"; }).length;
+  const archivedSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state === "archived"; }).length;
   const now = Date.now();
   const doneWeek = (Array.isArray(cards) ? cards : []).filter((c) => c && c.status === "done" && recentlyDone(c, now)).length;
   const activeProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.archived).length;
@@ -531,7 +534,7 @@ function agentInitials(name) {
   return String(name || "?").trim().slice(0, 2).toUpperCase() || "?";
 }
 
-function Home({ cards, projects, boardOff = [], stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
+function Home({ cards, projects, leads = [], boardOff = [], stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
@@ -559,7 +562,7 @@ function Home({ cards, projects, boardOff = [], stats, tick = 0, writable, kbdCa
         <${InstancesButton} onClick=${onInstances} />
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
-    <${HomeKpiStrip} cards=${cards} projects=${projects} />
+    <${HomeKpiStrip} cards=${cards} projects=${projects} leads=${leads} restricted=${!writable} />
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${Waiting} cards=${cards} projects=${projects} boardOff=${boardOff} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
@@ -728,7 +731,7 @@ export function SearchBox({ onOpen, archiveDays = 0 }) {
 
 // ── A project's board ─────────────────────────────────────
 
-function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, savedViews = [], onApplyView, onOpenSaveView, onOpenManageViews, onOpenShortcuts, searchFocusRef = null, kbdCardId = null, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
+function ProjectBoard({ project, projects = [], cards, leads = [], boardOff = [], stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, savedViews = [], onApplyView, onOpenSaveView, onOpenManageViews, onOpenShortcuts, searchFocusRef = null, kbdCardId = null, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
   const [expanded, setExpanded] = useState({});
   // M-3668: the Done column (and the list's done rows) shows its newest DONE_PAGE, DONE_PAGE more at a time.
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE);
@@ -740,6 +743,10 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
   const [drag, setDrag] = useState(null);
   const [spot, setSpot] = useState(null);
   const { instances } = useStore(appStore);
+  const visInstances = useMemo(
+    () => filterVisibleBoardInstances(instances, { restricted: !writable, leads, cards, projects }),
+    [instances, writable, leads, cards, projects],
+  );
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const batchPending = useRef(false);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -870,11 +877,11 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
     const rows = visibleListRows;
     return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs} unread=${unread}
       expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)}
-      selection=${listSelection} kbdCardId=${kbdCardId} />${moreDone}
-      <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${instances || []} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
+      selection=${listSelection} kbdCardId=${kbdCardId} instances=${visInstances} />${moreDone}
+      <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${visInstances} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
         onAction=${(a) => void runBatch(a)} onClear=${() => { setSelectedIds(new Set()); setBatchReport(null); }} onDismissReport=${() => setBatchReport(null)} />`;
   };
-  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} boardOff=${boardOff} leadInstance=${lead} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} leads=${leads} boardOff=${boardOff} leadInstance=${lead} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
     onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
   const activeViewId = activeSavedViewId({ views: savedViews, display, filters, query });
 
@@ -1036,7 +1043,7 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
           ${status === "done" && archiveDays > 0 ? html`<p class="muted tb-done-week tb-done-week-line" title=${t("tasksArchive.weekTip")}>${weekLabel(stats)}</p>` : null}
           ${cellItems(list, drag ? drag.id : null, line, (card, dragging) => {
             const lit = Math.max(flashed.get(card.id) || 0, ...(subsOf.get(card.id) || []).map((s) => flashed.get(s.id) || 0));
-            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} kbdSelected=${kbdCardId === card.id} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead}
+            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} kbdSelected=${kbdCardId === card.id} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead} instances=${visInstances}
               expanded=${!!expanded[card.id]} onToggleSubs=${() => toggleSubs(card.id)}
               onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} onKeyMove=${(e) => keyMove(card, e)}
               onDragStart=${(e) => { e.dataTransfer.setData("text/plain", card.id); e.dataTransfer.effectAllowed = "move"; setDrag(card); }} onDragEnd=${end} />`;
@@ -1089,8 +1096,7 @@ function NowLine({ now, label = true }) {
  * the counts. The tile is as tall as its content; a main task can open up its sub tasks. No coloured bar at its left edge.
  * A card whose agent is running says so with the "Running" mark in its status line (and keeps its accent edge and tint).
  */
-function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
-  const { instances } = useStore(appStore);
+function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unread = null, expanded, writable, cards, lead, instances = null, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
   const accepted = card.acceptance.filter((a) => a.done).length;
   const progress = card.progress;
   const hasSubs = !!progress && progress.total > 0;

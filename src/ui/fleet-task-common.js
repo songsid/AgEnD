@@ -548,7 +548,7 @@ export async function moveCard(card, to, extra = {}) {
       requireText: false,
       confirmLabel: gap ? t("tasks.confirmAnyway") : t("tasks.confirm"),
       note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
-      safeNote: t("tasksub.archiveSafeNote"),
+      safeNote: shared ? null : t("tasksub.archiveSafeNote"),
       checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
       defaultChecked: true,
     });
@@ -571,7 +571,7 @@ export async function moveCard(card, to, extra = {}) {
         confirmLabel: t("tasks.cancelConfirm"),
         danger: true,
         note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
-        safeNote: t("tasksub.archiveSafeNote"),
+        safeNote: shared ? null : t("tasksub.archiveSafeNote"),
         checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
         defaultChecked: true,
       });

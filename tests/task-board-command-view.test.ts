@@ -544,6 +544,11 @@ describe("Fleet › Tasks Command view", () => {
     expect(css).toMatch(/\.cmd-lane-subs\s*\{[^}]*padding:\s*0 var\(--s-4\) var\(--s-3\) 46px;/);
     expect(css).toMatch(/\.cmd-sublane:not\(:last-child\)::before\s*\{[^}]*left:\s*-19px;[^}]*width:\s*1px;/);
     expect(css).toMatch(/\.cmd-sublane::after\s*\{[^}]*left:\s*-19px;[^}]*border-bottom-left-radius:\s*8px;/);
+    // Mobile touch targets (>= 44px --tap for .cmd-show-archived), Swiss-rail mobile radius, and zero stale .lbar comments
+    expect(css).not.toMatch(/\.lbar\b/);
+    expect(css).toMatch(/\.tb-view-toggle \.tb-seg-btn\s*\{[^}]*border-radius:\s*6px \/ calc\(6px \+ var\(--grow\)\);/);
+    const mobileBlock = css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px)"));
+    expect(mobileBlock).toMatch(/\.cmd-show-archived[^}]*min-height:\s*var\(--tap\);/);
   });
 
   it("Zone 1 fetches attachments on demand for cards with files, renders thumbnails (+N overflow & non-image chip), omits empty blocks, and preserves draft on tick refresh", async () => {

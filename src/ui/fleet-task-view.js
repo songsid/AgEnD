@@ -476,7 +476,9 @@ function ListHead({ display, onDisplay, who, selection = null }) {
  * main task's sub-task progress opens up its sub tasks under it (unless they are rows already); its ⋯ opens the card's menu.
  * When `writable` and `selection` is given, adds leftmost multi-select checkboxes and select-all control.
  */
-export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unread = null, expanded, onToggleSubs, onOpen, onMore, onOwner, cards = [], lead = null, writable = false, onDisplay, scope = "", selection = null, kbdCardId = null }) {
+export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unread = null, expanded, onToggleSubs, onOpen, onMore, onOwner, cards = [], lead = null, writable = false, onDisplay, scope = "", selection = null, kbdCardId = null, instances = null }) {
+  const store = useStore(appStore);
+  const visInstances = instances ?? store.instances;
   const [folded, setFolded] = useState(readCollapsed);
   const toggle = (id) => setFolded((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); writeCollapsed(next); return next; });
   const groups = groupRows(orderRows(rows, display.order, byId, display.dir), display.group);
@@ -501,7 +503,7 @@ export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unre
           const lit = Math.max(flashed.get(c.id) || 0, ...(display.subs ? [] : subs.map((s) => flashed.get(s.id) || 0)));
           return html`<${Row} key=${c.id} card=${c} subs=${subs} main=${c.kind === "sub" ? byId.get(c.parentId) : null} flash=${now - lit < 4000} now=${now} runs=${runs} unread=${markFor(c, subs, unread)}
             subsAsRows=${display.subs} who=${who} expanded=${!!expanded[c.id]} onToggleSubs=${() => onToggleSubs(c.id)} onOpen=${onOpen} onMore=${onMore}
-            onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable}
+            onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} instances=${visInstances}
             selectable=${canSelect} selected=${canSelect && selection.ids.has(c.id)} selectLabel=${canSelect ? selection.selectCardLabel(c.id) : ""}
             onToggleSelect=${canSelect ? () => selection.onToggle(c.id) : null} kbdSelected=${kbdCardId === c.id} />`;
         })}</ul>`}
@@ -510,8 +512,7 @@ export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unre
 }
 
 /** One card's row; its assignee is left out under an assignee's own heading. */
-function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, who, expanded, onToggleSubs, onOpen, onMore, onOwner, cards, lead, writable, selectable = false, selected = false, selectLabel = "", onToggleSelect = null, kbdSelected = false }) {
-  const { instances } = useStore(appStore);
+function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, who, expanded, onToggleSubs, onOpen, onMore, onOwner, cards, lead, writable, instances = null, selectable = false, selected = false, selectLabel = "", onToggleSelect = null, kbdSelected = false }) {
   const progress = card.progress;
   const hasSubs = card.kind === "main" && !!progress && progress.total > 0;
   const accepted = card.acceptance.filter((a) => a.done).length;

@@ -605,7 +605,8 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   }
   .tb-head-back { --drawn: 30px; }
   .tb-stats > .tb-insights { --drawn: 26px; }
-  .tb-view-toggle .tb-seg-btn { --drawn: 30px; --bx: 0px; }
+  /* Swiss-rail view toggle keeps 6px painted corners inside the 44px touch box (6px across, 6px + --grow down). */
+  .tb-view-toggle .tb-seg-btn { --drawn: 28px; --bx: 0px; border-radius: 6px / calc(6px + var(--grow)); }
   .tb-scroll-btn { --drawn: 30px; --bx: 2px; }
   .tb-view-actions .btn { --drawn: 30px; }
   /* a button that had an outline keeps it as a ring on the painted edge (the border that carried it is transparent now),
@@ -746,8 +747,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .tr-title { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); text-transform: none; letter-spacing: 0; color: var(--text); }
 .tr-note { margin: 0; font-size: var(--fs-sm); }
 .tr-run .act-block { margin: 0; }
-/* The timeline marks what an agent did: the shared straight bar (`.lbar`, app.css; the 3px it takes are added to the
-   padding) and an "Agent" tag after its name. */
+/* The timeline marks what an agent did with a subtle "Agent" tag after its name. */
 .tr-by { background: var(--surface-2); color: var(--text-2); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tr-open { min-height: var(--tap); }
@@ -1050,7 +1050,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 
 /* Mobile 390px and touch targets: single column, >=44px (--tap) interactive boxes, zero horizontal overflow */
 @media (pointer: coarse) {
-  .cmd-ask-other, .cmd-ask-watch, .cmd-ask-peek, .tb-waiting-toggle { min-height: var(--tap); }
+  .cmd-ask-other, .cmd-ask-watch, .cmd-ask-peek, .tb-waiting-toggle, .cmd-show-archived { min-height: var(--tap); }
 }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .cmd-sec-hint { margin-left: 0; flex-basis: 100%; }
@@ -1061,7 +1061,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
   .cmd-ask-foot { flex-wrap: wrap; }
   .cmd-ask-reply { flex-direction: column; align-items: stretch; padding: var(--s-2); }
   .cmd-ask-reply input { min-height: var(--tap); height: auto; }
-  .cmd-ask-reply .btn, .cmd-ask-actions .btn, .cmd-ask-watch, .cmd-ask-peek, .tb-waiting-toggle { min-height: var(--tap); }
+  .cmd-ask-reply .btn, .cmd-ask-actions .btn, .cmd-ask-watch, .cmd-ask-peek, .tb-waiting-toggle, .cmd-show-archived { min-height: var(--tap); }
   .cmd-ask-actions > .btn { flex: 1 1 auto; }
   .cmd-ask-title { min-height: var(--tap); display: flex; align-items: center; }
   .cmd-lane-head { padding: var(--s-3); }

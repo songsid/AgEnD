@@ -31,7 +31,7 @@ const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.vali
 const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
-import { BranchIcon, CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
+import { BranchIcon, CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, filterVisibleBoardInstances, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
 
 /** 14px semantic speech-exclamation SVG icon for blocking "Needs your reply" micro-badge. */
 function AskQIcon() {
@@ -266,8 +266,13 @@ function workCardsOf(w) {
  * filtered out in both "project" and "all" scope unless they still hold unfinished cards (in which case
  * they are explicitly flagged as archived with a Reopen action so work never stalls invisibly).
  */
-export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false, showArchived = false }) {
-  const byInst = new Map((instances || []).map((i) => [i.name, i]));
+/**
+ * Compute Fleet Command swimlanes together with the exact count of toggleable empty archived sub-topics
+ * for the current scope, filters, and visibility permissions (single source of truth for both lanes and button).
+ */
+export function computeCommandLanes({ work = null, cards = [], allCards = null, instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false, showArchived = false, restricted = false, leads = null }) {
+  const visInsts = filterVisibleBoardInstances(instances, { restricted, leads, work, cards: allCards || cards });
+  const byInst = new Map(visInsts.map((i) => [i.name, i]));
   const workByName = new Map((Array.isArray(work) ? work : []).map((w) => [w.name, w]));
   const projectByAgent = new Map();
   const unassigned = [];
@@ -283,6 +288,7 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
   const names = new Set([...workByName.keys(), ...projectByAgent.keys(), ...byInst.keys()]);
   const parentLanes = new Map();
   const childEntries = [];
+  let hiddenArchivedCount = 0;
 
   const makeLane = (name, it, w, laneCards, sub = null) => {
     const state = it ? dotState(it, exec[name], awaiting[name]) : null;
@@ -313,9 +319,16 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
 
     if (sub) {
       const lane = makeLane(name, it, w, laneCards, sub);
-      // Archived sub-topics are filtered out unless they still carry unfinished cards or the user explicitly toggles showArchived.
+      // Archived sub-topics stay visible when they still carry unfinished cards.
+      // Empty/finished archived sub-topics are only toggleable when no filter is active, and in project scope only
+      // when they actually hold project cards (never pulling unrelated Fleet empty archived sub-topics into a project).
       if (sub.state === "archived") {
-        if (lane.unfinishedCount === 0 && (!showArchived || activeFilter)) continue;
+        if (lane.unfinishedCount === 0) {
+          const toggleable = !activeFilter && (scope === "all" || lane.cards.length > 0);
+          if (!toggleable) continue;
+          hiddenArchivedCount++;
+          if (!showArchived) continue;
+        }
       } else {
         if (activeFilter && lane.cards.length === 0) continue;
         // In project scope without active filters, show open/closing sub-topics that have cards, are busy, or are open in all-projects.
@@ -385,7 +398,11 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
       subLanes: [],
     });
   }
-  return lanes;
+  return { lanes, hiddenArchivedCount };
+}
+
+export function agentLanesOf(opts) {
+  return computeCommandLanes(opts).lanes;
 }
 
 /**
@@ -1177,7 +1194,7 @@ export function useAgentControls() {
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, boardOff = [], leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, leads = [], boardOff = [], leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
@@ -1202,15 +1219,10 @@ export function CommandView({ cards, allCards, boardOff = [], leadInstance = nul
   const { busyCards, handleReply, handleConfirm, handleSendBack } = useAskActions(reload);
   const { stopping, handleSteer, handleStop } = useAgentControls();
 
-  const hiddenArchivedCount = useMemo(() => {
-    const busyNames = new Set((cards || []).filter((c) => c && c.status !== "done" && c.status !== "cancelled" && c.assignee).map((c) => c.assignee));
-    return (instances || []).filter((i) => {
-      const sub = subTopicOf(i);
-      return sub && sub.state === "archived" && !busyNames.has(i.name);
-    }).length;
-  }, [instances, cards]);
-
-  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived]);
+  const { lanes, hiddenArchivedCount } = useMemo(
+    () => computeCommandLanes({ work, cards, allCards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived, restricted: !writable, leads }),
+    [work, cards, allCards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived, writable, leads],
+  );
   const peekSummary = useMemo(() => {
     if (!peekId) return null;
     const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);

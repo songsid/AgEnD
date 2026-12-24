@@ -185,6 +185,31 @@ export function subTopicOf(inst) {
     : null;
 }
 
+/**
+ * Over a restricted read-only session (public read-only link or guest), constrain appStore.instances to the
+ * whitelist authorized by the task board APIs (`/ui/tasks/board` leads/cards/projects and `/ui/tasks/work`).
+ * Prevents `cross_instance_visibility: hidden` agents and their sub-topics from leaking through `/ui/poll`.
+ */
+export function filterVisibleBoardInstances(instances, { restricted = false, leads = null, work = null, cards = null, projects = null } = {}) {
+  const list = Array.isArray(instances) ? instances : [];
+  if (!restricted) return list;
+  const allowed = new Set();
+  for (const n of Array.isArray(leads) ? leads : []) if (n) allowed.add(n);
+  for (const w of Array.isArray(work) ? work : []) if (w && w.name) allowed.add(w.name);
+  for (const p of Array.isArray(projects) ? projects : []) if (p && p.leadInstance) allowed.add(p.leadInstance);
+  for (const c of Array.isArray(cards) ? cards : []) {
+    if (!c) continue;
+    if (c.assignee) allowed.add(c.assignee);
+    if (c.subTopic && c.subTopic.name) allowed.add(c.subTopic.name);
+    if (c.subTopic && c.subTopic.parent) allowed.add(c.subTopic.parent);
+  }
+  return list.filter((it) => {
+    if (!it || !it.name || !allowed.has(it.name)) return false;
+    if (subTopicOf(it) && it.parent && !allowed.has(it.parent)) return false;
+    return true;
+  });
+}
+
 /** Agents eligible to act as parent of a new sub-topic (non-sub-topic, non-Windows, task board enabled). */
 export function eligibleSubTopicParents(instances, boardOff = []) {
   const offSet = new Set(Array.isArray(boardOff) ? boardOff : []);

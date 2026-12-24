@@ -448,9 +448,14 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     expect(m3Card.querySelector(".cmd-ask-foot .cmd-ask-reply")).toBeTruthy();
     expect(q(".lbar")).toBeNull();
 
-    // 2. Fleet Command: empty archived sub-topic dev-a-sub2 is hidden by default, revealed via Show archived toggle.
+    // 2. Fleet Command: empty archived sub-topic dev-a-sub2 (no cards in this project) is absent in project scope,
+    // and revealed in All-projects scope via Show archived toggle.
     await mountProject({ view: "command" });
     expect(q('[data-lane="dev-a-sub2"]')).toBeNull();
+    expect(q(".cmd-show-archived")).toBeNull();
+    const allScopeBtn = qa(".cmd-scope-seg .tb-seg-btn")[1];
+    fire(allScopeBtn, "click");
+    await settle(6);
     const showArchBtn = q(".cmd-show-archived");
     expect(showArchBtn).toBeTruthy();
     fire(showArchBtn, "click");
@@ -488,5 +493,140 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     await settle(6);
     expect(q("dialog.tb-sub-start-dlg .tb-notice-strip.is-accent")).toBeTruthy();
     expect(qa("[style]")).toEqual([]);
+  });
+
+  it("prevents hidden-instance leaks in HomeKpiStrip and CommandView over public read-only links and excludes gone sub-topics", async () => {
+    (globalThis as any).document.body.dataset.publicLink = "1";
+    const pollInstances = [
+      ...INSTANCES,
+      { name: "dev-a-sub-gone", status: "paused", state: "idle", execution_state: "idle", parent: "dev-a", sub_topic: { title: "Removed topic", state: "gone", started_at: "2026-12-18T01:00:00.000Z" } },
+      { name: "secret-agent", status: "running", state: "working", execution_state: "working" },
+      { name: "secret-agent-sub-open", status: "running", state: "working", execution_state: "working", parent: "secret-agent", sub_topic: { title: "Secret active", state: "open", started_at: "2026-12-24T02:00:00.000Z" } },
+      { name: "secret-agent-sub-arch", status: "paused", state: "idle", execution_state: "idle", parent: "secret-agent", sub_topic: { title: "Secret archived", state: "archived", started_at: "2026-12-19T01:00:00.000Z" } },
+    ];
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) {
+        return { rev: 11, projects: [PROJECT], cards: [M1, M2, M3], leads: ["dev-a", "dev-a-sub1", "dev-a-sub2", "dev-a-sub3", "dev-a-sub-gone"], boardOff: [] };
+      }
+      if (path.startsWith("/ui/tasks/work")) {
+        return {
+          instances: [
+            { name: "dev-a", doing: [], blocked: [], review: [], ready: [M1], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub1", doing: [], blocked: [], review: [M2], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub2", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub3", doing: [], blocked: [M3], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          ],
+        };
+      }
+      return {};
+    };
+    app.applyStatus({ uptime: 2, instances: pollInstances });
+
+    // 1. Tasks Home KPI strip: must NOT leak secret-agent working count/name or hidden/gone sub-topic counts.
+    await p.unmount();
+    (globalThis as any).localStorage.removeItem("agend_tasks_project");
+    await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|pub-kpi-${++mounts}|en` }));
+    await settle(10);
+    const kpis = qa(".tb-kpi-strip .tb-kpi-item").map((el) => text(el));
+    expect(kpis.join(" ")).not.toContain("secret-agent");
+    // Active Agents KPI = 0 (secret-agent is hidden, dev-a is idle)
+    expect(kpis[1]).toContain("0");
+    // Live sub-topics KPI = 1 (dev-a-sub1 only; excludes secret-agent-sub-open and dev-a-sub-gone)
+    expect(kpis[2]).toContain("1");
+    expect(kpis[2]).toContain("2 archived"); // dev-a-sub2 + dev-a-sub3 only (excludes secret-agent-sub-arch & gone)
+
+    // 2. Fleet Command in All-projects scope + toggling Show archived must NEVER promote secret-agent or secret-agent-sub-arch.
+    await mountProject({ view: "command" });
+    fire(qa(".cmd-scope-seg .tb-seg-btn")[1], "click");
+    await settle(6);
+    const showBtn = q(".cmd-show-archived");
+    expect(showBtn).toBeTruthy();
+    expect(text(showBtn)).toContain("(1)"); // only visible dev-a-sub2, NOT secret-agent-sub-arch
+    fire(showBtn, "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a-sub2"]')).toBeTruthy();
+    expect(q('[data-lane="secret-agent"]')).toBeNull();
+    expect(q('[data-lane="secret-agent-sub-open"]')).toBeNull();
+    expect(q('[data-lane="secret-agent-sub-arch"]')).toBeNull();
+  });
+
+  it("aligns Show archived toggle with scope and activeFilter, and omits safeNote when a sub-topic is shared with other open cards", async () => {
+    const M2_SHARED = { ...M2, subTopic: { ...M2.subTopic, otherOpenCards: 1 } };
+    const M_DONE = card({
+      id: "M-4", title: "Finished sub-topic work", status: "done", assignee: "dev-a-sub-done", doneAt: ago(1), sort: 4,
+      subTopic: { name: "dev-a-sub-done", parent: "dev-a", title: "Done in project", state: "archived", branch: "sub/dev-a/done" },
+    });
+    const M_SHARED_OTHER = card({
+      id: "M-5", title: "Second card sharing sub1", status: "claimed", assignee: "dev-a-sub1", sort: 5,
+      subTopic: { name: "dev-a-sub1", parent: "dev-a", title: "Refactor auth", state: "open", branch: "sub/dev-a/refactor-auth", otherOpenCards: 1 },
+    });
+    const extInstances = [
+      ...INSTANCES,
+      { name: "dev-a-sub-done", status: "paused", state: "idle", execution_state: "idle", parent: "dev-a", sub_topic: { title: "Done in project", state: "archived", branch: "sub/dev-a/done", started_at: "2026-12-22T01:00:00.000Z" } },
+      { name: "other-agent", status: "running", state: "idle", execution_state: "idle" },
+      { name: "other-agent-sub-old", status: "paused", state: "idle", execution_state: "idle", parent: "other-agent", sub_topic: { title: "Unrelated fleet archive", state: "archived", branch: "sub/other/old", started_at: "2026-12-17T01:00:00.000Z" } },
+    ];
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 12, projects: [PROJECT], cards: [M1, M2_SHARED, M3, M_DONE, M_SHARED_OTHER], boardOff: [] };
+      if (path.startsWith("/ui/tasks/work")) {
+        return {
+          instances: [
+            { name: "dev-a", doing: [], blocked: [], review: [], ready: [M1], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub1", doing: [M_SHARED_OTHER], blocked: [], review: [M2_SHARED], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub2", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub3", doing: [], blocked: [M3], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "dev-a-sub-done", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "other-agent", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "other-agent-sub-old", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          ],
+        };
+      }
+      return {};
+    };
+    app.applyStatus({ uptime: 3, instances: extInstances });
+
+    // Project scope: only dev-a-sub-done (which has M-4 in this project) is toggleable; unrelated other-agent & other-agent-sub-old never mix in.
+    await mountProject({ view: "command" });
+    const projBtn = q(".cmd-show-archived");
+    expect(projBtn).toBeTruthy();
+    expect(text(projBtn)).toContain("(1)");
+    fire(projBtn, "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a-sub-done"]')).toBeTruthy();
+    expect(q('[data-lane="other-agent"]')).toBeNull();
+    expect(q('[data-lane="other-agent-sub-old"]')).toBeNull();
+
+    // Active search filter hides the Show archived toggle (no dead toggle).
+    const searchInput = q('.tb-find input[type="search"], .tb-find input');
+    expect(searchInput).toBeTruthy();
+    searchInput.value = "Bound";
+    fire(searchInput, "input");
+    await settle(6);
+    expect(q(".cmd-show-archived")).toBeNull();
+    searchInput.value = "";
+    fire(searchInput, "input");
+    await settle(6);
+
+    // Confirm done modal on M-2 (now shared with M-5 on dev-a-sub1): shows shared warning and omits contradictory safeNote (.tb-notice-strip.is-ok).
+    fire(q('[data-ask-card="M-2"] .cmd-btn-ok'), "click");
+    await settle(6);
+    const sharedDlg = q("dialog.tb-sub-move-dlg");
+    expect(sharedDlg).toBeTruthy();
+    expect(sharedDlg.querySelector(".tb-sub-move-note.is-warn")).toBeTruthy();
+    expect(text(sharedDlg)).toContain("still has 1 other unfinished");
+    expect(sharedDlg.querySelector(".tb-notice-strip.is-ok")).toBeNull();
+    fire(sharedDlg.querySelector("button.btn:not(.btn-primary)"), "click");
+    await settle(6);
+
+    // Switching to All projects scope while showArchived is on reveals all 3 archived sub-topics; hiding shows count (3).
+    fire(qa(".cmd-scope-seg .tb-seg-btn")[1], "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a-sub-done"]')).toBeTruthy();
+    expect(q('[data-lane="dev-a-sub2"]')).toBeTruthy();
+    expect(q('[data-lane="other-agent-sub-old"]')).toBeTruthy();
+    fire(q(".cmd-show-archived"), "click");
+    await settle(6);
+    expect(text(q(".cmd-show-archived"))).toContain("(3)");
+    expect(q('[data-lane="other-agent-sub-old"]')).toBeNull();
   });
 });
