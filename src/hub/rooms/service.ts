@@ -1633,8 +1633,24 @@ export class HubGroupRooms {
       const content = [ask.content_ref, answer.content_ref];
       if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
       const result = previewSharePage(db, this.core.deps, roomId, answer.id, answer.content_ref, "question", page);
-      return { ...result, title: result.title || exposure.display_name, exposure: exposure.id, grant: undefined,
+      return { ...result, place: this.room(db, roomId).name, title: result.title || exposure.display_name, exposure: exposure.id, grant: undefined,
         posts: [ask.id, answer.id], content, expiresAt: Infinity };
+    };
+  }
+
+  /** #5914: throws unless the asker is still in the room and can still open this answer there, and its agent is still shared. */
+  async previewShareOpen(ctx: HubRequestContext, roomId: string, answerId: string) {
+    const me = await this.who(ctx);
+    validated(uuid, answerId);
+    return (db: DB) => {
+      this.fence(ctx).assertCurrent();
+      if (this.room(db, roomId).archived) throw new HubProtocolError("not-found");
+      const member = this.member(db, roomId, me), answer = this.visiblePost(db, roomId, member, answerId);
+      if (answer.author_kind !== "agent" || !answer.answer_to || answer.stage !== "answered" || answer.deleted_at != null)
+        throw new HubProtocolError("not-found");
+      const ask = this.visiblePost(db, roomId, member, answer.answer_to), exposure = readExposure(db, answer.author_id);
+      if (ask.author_kind !== "person" || ask.author_subject !== me || ask.deleted_at != null || !exposure || exposureOf(exposure).state === "withdrawn")
+        throw new HubProtocolError("not-found");
     };
   }
 

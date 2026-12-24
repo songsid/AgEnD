@@ -131,8 +131,15 @@ describe("Hub preview page share", () => {
       const managed = await rig.call(admin, "GET", ADMIN);
       expect(own.json.shares[0]).toMatchObject({ id, title: "Private sample title" });
       expect(own.text).not.toContain(path);
-      expect(managed.json.shares[0]).toMatchObject({ id, sharer: "asker" });
-      expect(managed.text).not.toMatch(/Private sample title|Shared sample page/);
+      // #5914: the administrator's list names the page and where it is from, never its address or its content.
+      expect(managed.json.shares[0]).toMatchObject({ id, sharer: "asker", title: "Private sample title", kind: "direct", place: "Atlas" });
+      expect(managed.text).not.toContain(path);
+      expect(managed.text).not.toContain("Shared sample page");
+      expect([own.json.maxMinutes, managed.json.maxMinutes]).toEqual([43_200, 43_200]);
+      await rig.call(admin, "PUT", ADMIN + "/settings", { ...(await rig.call(admin, "GET", ADMIN + "/settings")).json, maxMinutes: 15 });
+      const over = await mint();
+      expect([over.status, over.json.code]).toEqual([400, "duration"]);
+      expect((await rig.call(asker, "GET", ROOT)).json.maxMinutes).toBe(15);
       expect((await rig.call(other, "DELETE", `${ROOT}/${id}`)).status).toBe(404);
       expect((await rig.call(admin, "DELETE", `${ADMIN}/${id}`)).status).toBe(200);
       const ended = await read(path), missing = await read("/p/" + "a".repeat(43));
@@ -232,7 +239,7 @@ describe("preview share lifetimes", () => {
       clock = start;
       const store = new HubPreviewShares(() => clock);
       const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
-      const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
+      const made = store.create({ owner: "person", ownerLabel: "Asker", kind: "direct", place: "Atlas", html: HTML, title: "Page",
         minutes, maxLifetimeMs: Infinity, keys, current: () => true });
       if (!made.ok) throw Error(made.error);
       expect(made.share.expiresAt - made.share.createdAt).toBe(minutes * 60_000);
@@ -245,7 +252,7 @@ describe("preview share lifetimes", () => {
     }
     const store = new HubPreviewShares(() => clock);
     const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
-    const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
+    const made = store.create({ owner: "person", ownerLabel: "Asker", kind: "direct", place: "Atlas", html: HTML, title: "Page",
       minutes: 15, maxLifetimeMs: 50, keys, current: () => true });
     if (!made.ok) throw Error(made.error);
     clock += 50;

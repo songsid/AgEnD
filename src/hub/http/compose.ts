@@ -5,6 +5,7 @@ import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
 import { previewPageSchema } from "../preview-share-source.js";
+import { createPreviewShareAccess, type PreviewShareAccess, type PreviewShareSource } from "../preview-share-access.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubEmail } from "../email/service.js";
@@ -168,6 +169,8 @@ export interface HubHttp {
   refreshEligibility?(): Promise<number>;
   /** M-4143: read one person's eligibility from the directory now (as the refresh would); true when eligible. Internal. */
   checkPerson?(person: PersonKey): Promise<boolean>;
+  /** #5914: whether a shared preview link may open now, asked about its sharer on every open. */
+  previewShareAccess?(source: PreviewShareSource): Promise<PreviewShareAccess>;
   /** M-4143: a definitive "not eligible" another Hub path got from the directory (marks the person; ends their sessions). Never throws. */
   recordIneligible?(person: PersonKey): void;
   /** M-4150: the person's kept directory answer (HubCore.keptEligibility), for checks outside this mount. */
@@ -596,7 +599,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             catch (error) { if (!(error instanceof HubProtocolError)) throw error; }
           }
           if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-          return send(res, 200, { shares: shares.list(owner, admin), canShare, ...(admin ? { origin: previewShares.origin } : {}) });
+          return send(res, 200, { shares: shares.list(owner, admin), canShare, maxMinutes: previewPolicy.read().maxMinutes, ...(admin ? { origin: previewShares.origin } : {}) });
         }
         const id = exactId![1]!;
         if (!shares.list(owner, admin).some(share => share.id === id)) throw new HubProtocolError("not-found");
@@ -625,12 +628,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           const output = core.atomic((db, tx) => {
             if (!previewShares.current() || ctx.isIdentityCurrent?.(who, session.sessionId) !== true)
               throw new HubProtocolError("revoked");
+            if (input.minutes > (previewPolicy.read().maxMinutes ?? 0)) return { ok: false, error: "duration", code: "duration" } as const;
             const source = prepare(db);
             const deadline = Math.min(source.expiresAt, permit.factsUntil);
             const now = core.now();
             const current = () => live() && previewShares.current() && core.now() >= now && core.now() < deadline;
             const result = previewShares.store.create({
-              owner, ownerLabel: session.displayName,
+              owner, ownerLabel: session.displayName, kind: input.kind, place: source.place,
               html: source.html, title: source.title, minutes: input.minutes, maxLifetimeMs: Math.min(source.expiresAt, deadline) - now,
               keys: { person: owner, session: session.sessionId, room: input.room, exposure: source.exposure,
                 grant: source.grant, posts: source.posts, content: source.content, attachment: source.attachment },
@@ -2493,6 +2497,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
     retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
     refreshEligibility: () => closed ? Promise.resolve(0) : withHubOperation("hub.eligibility", () => eligibilityRefresh.tick()),
+    ...(previewPolicy ? { previewShareAccess: createPreviewShareAccess(core, previewPolicy, {
+      direct: (ctx, room, answer) => rooms.previewShareOpen(ctx, room, answer),
+      group: (ctx, room, answer) => groupRooms.previewShareOpen(ctx, room, answer),
+    }) } : {}),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
     keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },

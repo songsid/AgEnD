@@ -61,9 +61,11 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
       },
       checkEligibility: async key => {
         const p = [...people.values()].find(p => p.person.key.objectId === key.objectId && p.person.key.realm === key.realm);
+        if (directoryDown) return { eligible: false, reason: "unavailable" };
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
     };
+    let directoryDown = false;
     let httpDeps!: Parameters<typeof createHubHttp>[0];
     let http!: ReturnType<typeof createHubHttp>, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
     const webRequests: string[] = [];
@@ -135,8 +137,11 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
           return contentRef;
         })),
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },
+      directoryDown: (down: boolean) => { directoryDown = down; },
       /** M-4143/M-4150: the Hub's background re-check (or an admin's check) reaches `login` now. */
       refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.person.key); },
+      /** #5914: what the Hub says about a shared link's sharer now. */
+      previewShareAccess: (source: Parameters<NonNullable<typeof http.previewShareAccess>>[0]) => http.previewShareAccess!(source),
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }

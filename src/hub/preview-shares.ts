@@ -9,7 +9,7 @@ const TICKETS_PER_SHARE = 12;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
 type Snapshot = NonNullable<ReturnType<PageShares["find"]>>;
-type Source = { ownerLabel: string; keys: HubPreviewSourceKeys; current(): boolean };
+type Source = { ownerLabel: string; kind: "direct" | "group"; place: string; keys: HubPreviewSourceKeys; current(): boolean };
 type Ticket = { id: string; until: number };
 
 export type HubPreviewShareView = {
@@ -17,7 +17,10 @@ export type HubPreviewShareView = {
   sharer: string;
   createdAt: number;
   expiresAt: number;
-  title?: string;
+  title: string;
+  /** Where the page came from: the chat with that agent, or the room of that name. */
+  kind: "direct" | "group";
+  place: string;
 };
 
 /** One mounted Hub's snapshots and single-use frame tickets. The anonymous reader supplies no identity. */
@@ -40,20 +43,20 @@ export class HubPreviewShares {
     } });
   }
 
-  create(input: { owner: string; ownerLabel: string; html: string; title: string; minutes: number; maxLifetimeMs: number; keys: HubPreviewSourceKeys; current(): boolean }) {
+  create(input: { owner: string; ownerLabel: string; kind: "direct" | "group"; place: string; html: string; title: string; minutes: number; maxLifetimeMs: number; keys: HubPreviewSourceKeys; current(): boolean }) {
     this.sweep();
     if (!HUB_PREVIEW_SHARE_MINUTES.some(minutes => minutes === input.minutes)) return { ok: false, error: "duration" } as const;
     if (!input.current()) return { ok: false, error: "unavailable" } as const;
     const made = this.shares.create({ owner: input.owner, instance: input.keys.room, html: input.html, title: input.title, minutes: input.minutes, maxLifetimeMs: input.maxLifetimeMs });
     if (!made.ok) return made;
-    this.sources.set(made.share.id, { ownerLabel: oneLine(input.ownerLabel), keys: input.keys, current: input.current });
-    return { ok: true, token: made.token, share: this.project(made.share, input.owner) } as const;
+    this.sources.set(made.share.id, { ownerLabel: oneLine(input.ownerLabel), kind: input.kind, place: oneLine(input.place), keys: input.keys, current: input.current });
+    return { ok: true, token: made.token, share: this.project(made.share) } as const;
   }
 
   list(owner: string | null, admin: boolean): HubPreviewShareView[] {
     this.sweep();
     return this.shares.list().filter(share => admin || share.owner === owner)
-      .map(share => this.project(share, owner));
+      .map(share => this.project(share));
   }
 
   revoke(id: string, owner: string | null, admin: boolean): boolean {
@@ -108,11 +111,12 @@ export class HubPreviewShares {
     return null;
   }
 
-  private project(share: PageShare, owner: string | null): HubPreviewShareView {
+  /** The administrator sees the title and the place too (#5914), never the address or the page. */
+  private project(share: PageShare): HubPreviewShareView {
+    const source = this.sources.get(share.id);
     return {
-      id: share.id, sharer: this.sources.get(share.id)?.ownerLabel ?? "",
-      createdAt: share.createdAt, expiresAt: share.expiresAt,
-      ...(share.owner === owner ? { title: share.title } : {}),
+      id: share.id, sharer: source?.ownerLabel ?? "", kind: source?.kind ?? "direct", place: source?.place ?? "",
+      title: share.title, createdAt: share.createdAt, expiresAt: share.expiresAt,
     };
   }
 }
