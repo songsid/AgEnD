@@ -318,7 +318,7 @@ class Scanner {
             // `\\` before a new line goes on too where the text may be in quotes of a `$(…)`: `"$(ssh db "mysql \\…`.
             const unsure = (escaped === "\\" || escaped === "`") && this.unsure();
             last = unsure && escaped === "\\" ? escaped : "";
-            if (unsure) this.substitution(escaped, "", "");
+            if (unsure) { this.substitution(escaped, "", ""); this.followed = true; }
             before = escaped; j += own + this.len; continue;
           }
         }

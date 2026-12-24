@@ -113,6 +113,9 @@ describe("M-5341: the MySQL password mask", () => {
   });
   it("a text whose quotes don't add up: what was masked before M-5481 stays masked", () => {
     for (const line of [`mysql '$(a; b) -p'ls -p'; "-psEcReT1 `, "mysql  '$(\n-p'-p'-psEcReT1 x-psEcReT1 '", `x $(mysql; b) -p'mysql mysql '-psEcReT1 x-p"sEcReT1 x" ls )`]) expect(mask(line)).not.toContain("sEcReT1");
+    // The same where a doubled backslash before a new line goes on (#5907 review).
+    for (const line of ["\"$(ssh db \"mysql ' \\\"\\\\\n-pab'-p'sEcReT1 sEcReT1'`", "mysql -h \"$(grep \"x\" '\\\\\n-pab'-p'sEcReT1 sEcReT1' \\\" "])
+      expect(mask(line)).not.toContain("sEcReT1");
   });
   it.each([
     "mysql -h $(a; b); mkdir -pv x", "mysql -h $(a; b) x\nmkdir -pv x", "echo $(date; mysql -u r) ; ls -pR", "(cd x; mysql -u r; ls -pR)", "mysql -u r (see\nmkdir -pv x", "mysql -h $(case $x in a) ls;; esac); mkdir -pv x",
