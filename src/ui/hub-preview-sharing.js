@@ -34,7 +34,7 @@ register("hubPreviewShare", {
   "zh-TW": {
     adminTitle: "預覽頁面分享",
     adminSwitch: "允許成員分享預覽頁面",
-    narrowWarning: "關閉這個功能會結束所有目前的分享連結。縮小可以分享的人時，不能再分享的人的連結會結束。",
+    narrowWarning: "關閉這個功能會結束所有目前的分享連結。縮小可以分享的人時，失去分享權限的人，他們的連結會結束。",
     longest: "連結最長可以維持多久",
     longestHint: "選擇較短的時間時，目前會超過這個時間的連結也會一起縮短。",
     counts: "每個人最多可以有 {0} 個有效連結。這個 Hub 最多 {1} 個，頁面總共最多 {2} MB。",

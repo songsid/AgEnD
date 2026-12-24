@@ -11,16 +11,16 @@ register("hubSharedLinks", {
     title: "Shared links",
     lead: "Pages you shared with a link. Anyone who can reach the Hub's preview address can open them without signing in.",
     adminLead: "Every live link to a shared page on this Hub. Anyone who can reach {0} can open them without signing in.",
-    none: "You have no live links.", noneHint: "To share a page, open the preview of an agent's reply and press Share page.", noneAdmin: "Nobody has a live link.",
-    untitled: "Untitled page", room: "Room: {0}", chat: "Chat with {0}", by: "Shared by {0}", created: "Created {0}", ends: "Expires {0}",
+    none: "You have no live links.", noneHint: "To share a page, open the preview of an agent's reply and press Share page.", noneAdmin: "There are no live links.",
+    untitled: "Untitled page", room: "Room: {0}", chat: "Chat with {0}", by: "Shared by {0}", times: "Created {0} · Expires {1}",
     stop: "Stop sharing", stopOf: "Stop sharing {0}", stopped: "“{0}” is no longer shared.", stopFailed: "The link couldn't be stopped. Try again.", failed: "Couldn't load the shared links.",
   },
   "zh-TW": {
     title: "分享連結",
     lead: "你用連結分享的頁面。只要能連到 Hub 的預覽位址，不用登入就能開啟。",
     adminLead: "這個 Hub 上所有還有效的頁面分享連結。只要能連到 {0}，不用登入就能開啟。",
-    none: "你目前沒有有效的分享連結。", noneHint: "想分享頁面時，開啟 Agent 回覆的預覽，再按「分享頁面」。", noneAdmin: "目前沒有人有有效的分享連結。",
-    untitled: "未命名的頁面", room: "房間：{0}", chat: "和 {0} 的對話", by: "由 {0} 分享", created: "建立於 {0}", ends: "{0} 到期",
+    none: "你目前沒有有效的分享連結。", noneHint: "想分享頁面時，開啟 Agent 回覆的預覽，再按「分享頁面」。", noneAdmin: "目前沒有有效的分享連結。",
+    untitled: "未命名的頁面", room: "房間：{0}", chat: "和 {0} 的對話", by: "由 {0} 分享", times: "建立於 {0} · {1} 到期",
     stop: "停止分享", stopOf: "停止分享「{0}」", stopped: "「{0}」已停止分享。", stopFailed: "無法停止這個分享連結，請再試一次。", failed: "無法載入分享連結。",
   },
 });
@@ -70,7 +70,7 @@ export function SharedLinks({ client, admin = false }) {
     ${read.shares.length ? html`<ul class="os-rows">${read.shares.map((share) => { const title = share.title || sl("untitled"); return html`<li class="os-row" key=${share.id}>
       <div class="os-what"><strong>${title}</strong>
         <div class="note">${[admin ? sl("by", share.sharer) : null, share.place ? sl(share.kind === "direct" ? "chat" : "room", share.place) : null].filter(Boolean).join(" · ")}</div>
-        <div class="note">${sl("created", linkTime(share.createdAt))} · ${sl("ends", linkTime(share.expiresAt))}</div></div>
+        <div class="note">${sl("times", linkTime(share.createdAt), linkTime(share.expiresAt))}</div></div>
       <button type="button" class="btn danger" disabled=${!!busy} aria-label=${sl("stopOf", title)} onClick=${() => stop(share)}>${sl("stop")}</button>
     </li>`; })}</ul>` : html`<${Empty} icon="link" title=${sl(admin ? "noneAdmin" : "none")} hint=${admin ? undefined : sl("noneHint")} />`}
     <p role="status">${said}</p></section>`;
