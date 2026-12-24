@@ -12,6 +12,7 @@ import * as taskCommon from "./fleet-task-common.js";
 const BatchStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+import { groupedAssigneeChoices } from "./fleet-task-sub-topic.js";
 
 register("taskbatch", {
   en: {
@@ -206,19 +207,16 @@ export function BatchBar({ selectedCards = [], projects = [], instances = [], bo
     onSelect: () => onAction({ kind: "status", to }),
   }));
 
-  const names = [...new Set((instances || []).map((i) => i.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const assigneeChoices = groupedAssigneeChoices(instances, null, boardOff);
   const assigneeItems = [
     { key: "as-none", label: t("tasks.nobody"), onSelect: () => onAction({ kind: "assignee", value: null }) },
-    ...names.map((n) => {
-      const off = boardOff.includes(n);
-      return {
-        key: `as-${n}`,
-        label: off ? t("tasks.boardOff", n) : n,
-        disabled: off,
-        title: off ? t("tasks.boardOffHint") : undefined,
-        onSelect: () => onAction({ kind: "assignee", value: n }),
-      };
-    }),
+    ...assigneeChoices.map((c) => ({
+      key: `as-${c.name}`,
+      label: c.off ? t("tasks.boardOff", c.label) : c.label,
+      disabled: c.off,
+      title: c.off ? t("tasks.boardOffHint") : (c.isSubTopic && c.branch ? `${c.name} (${c.branch})` : undefined),
+      onSelect: () => onAction({ kind: "assignee", value: c.name }),
+    })),
   ];
 
   const priorityItems = PRIORITIES.map((p) => ({

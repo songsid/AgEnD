@@ -39,6 +39,11 @@ export interface TaskBoardWakerDeps {
    * on tells it to start with `task mine`. Absent: no one has it off.
    */
   boardOff?(name: string): boolean;
+  /**
+   * Whether this instance is a sub-topic that is archived or closing (and therefore cannot receive messages).
+   * Asked before flushing notices so the waker never attempts futile wakes or error spam against closed sub-topics.
+   */
+  subTopicClosed?(name: string): "archived" | "closing" | null;
   /** What of a wake still stands now (TaskBoard.wakeHolds), and the card, to say what it lacks. */
   holds(wake: Wake): Wake | null;
   card(uuid: string): Card | undefined;
@@ -424,6 +429,12 @@ export class TaskBoardWaker {
     if (this.deps.boardOff?.(instance)) {
       this.deps.log("info", "Task board news not sent: the instance has the task board switched off", { instance });
       for (const w of batch.wakes.values()) this.settle(instance, w, { skip: "board_off" });
+      return;
+    }
+    const closedSubTopic = this.deps.subTopicClosed?.(instance);
+    if (closedSubTopic) {
+      this.deps.log("info", "Task board news not sent: the sub-topic is not open", { instance, state: closedSubTopic });
+      for (const w of batch.wakes.values()) this.settle(instance, w, { skip: "sub_topic_closed" });
       return;
     }
     // Only what still holds as it goes out: not finished meanwhile, still theirs, still waiting on them.

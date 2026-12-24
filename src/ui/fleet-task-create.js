@@ -9,6 +9,7 @@ import { appStore, useStore } from "/assets/app-store.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { AssigneeOption, boardApi, errorText } from "./fleet-task-common.js";
+import { groupedAssigneeChoices } from "./fleet-task-sub-topic.js";
 
 /** What a new main task is created with: the chosen values, empty ones left out or null as the board takes them. */
 export function createSpec(f) {
@@ -41,6 +42,7 @@ export function CreateMainDialog({ projects, project, boardOff = [], onClose, on
   const field = (label, input) => html`<label class="field"><span>${label}</span>${input}</label>`;
   const chip = (label, input) => html`<label class="tb-qc-chip"><span>${label}</span>${input}</label>`;
   const onKey = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); } };
+  const assigneeChoices = groupedAssigneeChoices(instances, f.assignee || null, boardOff);
   return html`<${Dialog} title=${t("tasks.createMain")} onClose=${onClose} busy=${busy} wide
     actions=${html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${t("tasks.cancel")}</button>
       <button type="button" class="btn btn-primary" onClick=${submit} disabled=${busy || !f.title.trim()}>${t("tasks.create")}</button>`}>
@@ -49,7 +51,9 @@ export function CreateMainDialog({ projects, project, boardOff = [], onClose, on
       <p class="note tb-qc-hint">${t("tasks.quickHint")}</p>
       <div class="tb-qc-chips" role="group" aria-label=${t("tasks.createMore")}>
         ${chip(t("tasks.project"), html`<select value=${f.project} onChange=${set("project")}><option value="">${t("tasks.noProject")}</option>${active.map((p) => html`<option key=${p.id} value=${String(p.id)}>${p.name}</option>`)}</select>`)}
-        ${chip(t("tasks.assignee"), html`<select value=${f.assignee} onChange=${set("assignee")}><option value="">${t("tasks.nobody")}</option>${instances.map((i) => html`<${AssigneeOption} key=${i.name} name=${i.name} boardOff=${boardOff} />`)}</select>`)}
+        ${chip(t("tasks.assignee"), html`<select value=${f.assignee} onChange=${set("assignee")}><option value="">${t("tasks.nobody")}</option>${assigneeChoices.map((c) => c.isSubTopic
+          ? html`<option key=${c.name} value=${c.name} disabled=${c.off} title=${c.off ? t("tasks.boardOffHint") : undefined}>${c.off ? t("tasks.boardOff", c.label) : c.label}</option>`
+          : html`<${AssigneeOption} key=${c.name} name=${c.name} boardOff=${boardOff} />`)}</select>`)}
         ${chip(t("tasks.priority"), html`<select value=${f.priority} onChange=${set("priority")}>${["urgent", "high", "normal", "low"].map((p) => html`<option key=${p} value=${p}>${t(`tasks.${p}`)}</option>`)}</select>`)}
       </div>
       <details class="tb-qc-more">

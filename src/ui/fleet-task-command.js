@@ -7,10 +7,12 @@ import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js"
 import { register, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { chatPath, detailsPath } from "/assets/app-route.js";
+import { navigate } from "/assets/app-nav.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
 import { InstanceAvatar, dotLabel, dotState, namesOf, namesStore } from "/assets/instance-nav.js";
 import { ActivityBlock, activityDrawCtx, activityOffered, activityPrefs, activitySnapshot } from "./chat-activity.js";
 import { stepLine } from "./log-row.js";
@@ -29,6 +31,7 @@ const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.vali
 const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
+import { CardSubTopicBadge, CardSubTopicBar, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
 
 register("taskcmd", {
   en: {
@@ -238,8 +241,9 @@ function workCardsOf(w) {
 /**
  * Build visible Agent swimlanes from GET /ui/tasks/work + visible project cards + dashboard store.
  * Strictly uses only visible agents and cards (never reveals hidden agents over public links).
- * In `scope === "all"`, applies the same done / filter / search rules as project scope, and hides
- * empty lanes while a search or filter is active so the empty filtered state can render cleanly.
+ * Sub-topics are nested under their parent Agent swimlane (`lane.subLanes`); archived sub-topics are
+ * filtered out in both "project" and "all" scope unless they still hold unfinished cards (in which case
+ * they are explicitly flagged as archived with a Reopen action so work never stalls invisibly).
  */
 export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false }) {
   const byInst = new Map((instances || []).map((i) => [i.name, i]));
@@ -255,32 +259,93 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
     else unassigned.push(c);
   }
 
-  const names = new Set([...workByName.keys(), ...projectByAgent.keys()]);
-  const lanes = [];
-  for (const name of names) {
-    const it = byInst.get(name) || null;
-    const w = workByName.get(name) || null;
+  const names = new Set([...workByName.keys(), ...projectByAgent.keys(), ...byInst.keys()]);
+  const parentLanes = new Map();
+  const childEntries = [];
+
+  const makeLane = (name, it, w, laneCards, sub = null) => {
     const state = it ? dotState(it, exec[name], awaiting[name]) : null;
-    const laneCards = scope === "all" && w
-      ? workCardsOf(w).filter(passesAll)
-      : orderLaneCards(projectByAgent.get(name) || []);
-    // While searching/filtering, drop empty lanes in both scopes so empty search state can show.
-    if (activeFilter && laneCards.length === 0) continue;
-    // In project scope (when not searching), keep agents with project cards or actively busy right now.
-    if (scope === "project" && laneCards.length === 0 && !BUSY_STATES.has(state)) continue;
-    lanes.push({
+    const unfinished = laneCards.filter((c) => c.status !== "done" && c.status !== "cancelled");
+    return {
       name,
       it,
       state,
       busy: BUSY_STATES.has(state),
       cards: laneCards,
+      unfinishedCount: unfinished.length,
       sentBack: new Set(w && Array.isArray(w.sentBack) ? w.sentBack : []),
       newComments: new Set(w && Array.isArray(w.newComments) ? w.newComments : []),
       unassigned: false,
-    });
+      subTopic: sub,
+      parentName: sub && it ? it.parent : null,
+      subLanes: [],
+    };
+  };
+
+  for (const name of names) {
+    const it = byInst.get(name) || null;
+    const w = workByName.get(name) || null;
+    const sub = subTopicOf(it);
+    const laneCards = scope === "all" && w
+      ? workCardsOf(w).filter(passesAll)
+      : orderLaneCards(projectByAgent.get(name) || []);
+
+    if (sub) {
+      const lane = makeLane(name, it, w, laneCards, sub);
+      // Archived sub-topics are filtered out unless they still carry unfinished cards.
+      if (sub.state === "archived") {
+        if (lane.unfinishedCount === 0) continue;
+      } else {
+        if (activeFilter && lane.cards.length === 0) continue;
+        // In project scope without active filters, show open/closing sub-topics that have cards, are busy, or are open in all-projects.
+        if (scope === "project" && lane.cards.length === 0 && !lane.busy) continue;
+      }
+      childEntries.push(lane);
+      continue;
+    }
+
+    // Regular Agent lane (only included if in work/project cards, or later promoted because it owns visible sub-topics).
+    if (!workByName.has(name) && !projectByAgent.has(name)) continue;
+    const lane = makeLane(name, it, w, laneCards, null);
+    if (activeFilter && lane.cards.length === 0) continue;
+    if (scope === "project" && lane.cards.length === 0 && !lane.busy) continue;
+    parentLanes.set(name, lane);
   }
 
-  const rank = (l) => (l.busy ? 0 : l.cards.length ? 1 : l.it && l.it.status === "running" ? 2 : 3);
+  // Nest sub-topic lanes directly under their parent Agent swimlane (promoting the parent container if needed).
+  const orphanSubs = [];
+  for (const child of childEntries) {
+    const pName = child.parentName;
+    if (pName && (parentLanes.has(pName) || byInst.has(pName) || workByName.has(pName))) {
+      let parentLane = parentLanes.get(pName);
+      if (!parentLane) {
+        const pInst = byInst.get(pName) || null;
+        const pWork = workByName.get(pName) || null;
+        const pCards = scope === "all" && pWork
+          ? workCardsOf(pWork).filter(passesAll)
+          : orderLaneCards(projectByAgent.get(pName) || []);
+        parentLane = makeLane(pName, pInst, pWork, pCards, null);
+        parentLanes.set(pName, parentLane);
+      }
+      parentLane.subLanes.push(child);
+    } else {
+      orphanSubs.push(child);
+    }
+  }
+
+  const subRank = (s) => (s.subTopic?.state === "archived" ? 2 : s.busy ? 0 : 1);
+  for (const lane of parentLanes.values()) {
+    if (lane.subLanes.length) {
+      lane.subLanes.sort((a, b) => subRank(a) - subRank(b)
+        || String(a.subTopic?.started_at || "").localeCompare(String(b.subTopic?.started_at || ""))
+        || a.name.localeCompare(b.name));
+    }
+  }
+
+  const lanes = [...parentLanes.values(), ...orphanSubs];
+  const hasBusy = (l) => l.busy || (l.subLanes || []).some((s) => s.busy);
+  const hasCards = (l) => l.cards.length > 0 || (l.subLanes || []).some((s) => s.cards.length > 0);
+  const rank = (l) => (hasBusy(l) ? 0 : hasCards(l) ? 1 : l.it && l.it.status === "running" ? 2 : 3);
   lanes.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 
   if (scope === "project" && unassigned.length > 0) {
@@ -290,9 +355,13 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
       state: null,
       busy: false,
       cards: orderLaneCards(unassigned),
+      unfinishedCount: unassigned.filter((c) => c.status !== "done" && c.status !== "cancelled").length,
       sentBack: new Set(),
       newComments: new Set(),
       unassigned: true,
+      subTopic: null,
+      parentName: null,
+      subLanes: [],
     });
   }
   return lanes;
@@ -437,9 +506,13 @@ function AskFiles({ cardId, files, onPeek }) {
 }
 
 export function AskCard({ card, files, projectName = null, waitAttr = false, kbdSelected = false, writable, busy, onReply, onConfirm, onSendBack, onPeek, onDetails = null }) {
+  const { instances } = useStore(appStore);
   const isQuestion = card.status === "blocked";
   const [draft, setDraft] = useState("");
+  const [reopenSub, setReopenSub] = useState(true);
   const gap = !isQuestion ? checklistText(card) : "";
+  const boundSub = resolveCardSubTopic(card, instances);
+  const archivedBound = isQuestion && boundSub && boundSub.state === "archived" ? boundSub : null;
   const quote = isQuestion
     ? (card.blockedReason || t("taskcmd.noQuestion"))
     : (card.result || card.state || t("taskcmd.noSummary"));
@@ -447,7 +520,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
   async function submitReply() {
     const text = draft.trim();
     if (!text || busy) return;
-    const ok = await onReply(card, text);
+    const ok = await onReply(card, text, archivedBound ? { reopenSubTopic: reopenSub } : undefined);
     if (ok) setDraft("");
   }
 
@@ -457,7 +530,10 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
       <${CmdPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-code">${card.id}</span>
       ${projectName ? html`<span class="cmd-ask-project" title=${projectName}>${projectName}</span>` : null}
-      ${card.assignee ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>` : null}
+      <${CardSubTopicBadge} card=${card} instances=${instances} />
+      ${card.assignee && !boundSub && !(instances || []).some((i) => i && i.name === card.assignee && subTopicOf(i))
+        ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>`
+        : null}
       <span class="cmd-ask-top-actions">
         ${onDetails ? html`<button type="button" class="btn btn-ghost btn-sm cmd-ask-watch" title=${t("taskcmd.quickPeekTip")} onClick=${() => onPeek(card.id)}><${Icon} name="eye" size=${14} />${t("taskcmd.quickPeek")}</button>` : null}
         <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => (onDetails || onPeek)(card.id)}>${t("taskcmd.details")}</button>
@@ -468,11 +544,17 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
     ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
     <${AskFiles} cardId=${card.id} files=${files} onPeek=${onPeek} />
     ${!writable ? null : isQuestion
-      ? html`<div class="cmd-ask-reply">
-          <input type="text" value=${draft} disabled=${busy} placeholder=${t("taskcmd.replyPlaceholder")} aria-label=${t("taskcmd.replyLabel", card.id)}
-            onInput=${(e) => setDraft(e.target.value)}
-            onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitReply(); } }} />
-          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}>${t("taskcmd.replySend")}</button>
+      ? html`<div class="cmd-ask-reply-wrap">
+          <div class="cmd-ask-reply">
+            <input type="text" value=${draft} disabled=${busy} placeholder=${t("taskcmd.replyPlaceholder")} aria-label=${t("taskcmd.replyLabel", card.id)}
+              onInput=${(e) => setDraft(e.target.value)}
+              onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitReply(); } }} />
+            <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}>${t("taskcmd.replySend")}</button>
+          </div>
+          ${archivedBound ? html`<label class="tb-check cmd-ask-reopen">
+            <input type="checkbox" checked=${reopenSub} disabled=${busy} onChange=${(e) => setReopenSub(e.target.checked)} />
+            <span>${t("tasksub.reopenInline", archivedBound.title)}</span>
+          </label>` : null}
         </div>`
       : html`<div class="cmd-ask-actions">
           <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
@@ -510,12 +592,151 @@ function laneFallbackStep(lane) {
   return "";
 }
 
-function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onToggleSteer, onSteer, onStop, onPeek }) {
+function LaneCards({ lane, kbdCardId, onPeek }) {
+  if (!lane.cards.length) return null;
+  return html`<div class="cmd-lane-cards">
+    ${lane.cards.map((c) => {
+      const hint = internalHintOf(c, lane.sentBack);
+      const running = c.status === "claimed" && lane.state === "working";
+      return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}${kbdCardId === c.id ? " is-kbd-selected" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
+        <div class="cmd-tcard-top">
+          <${CmdStatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
+          <span class="tb-code">${c.id}</span>
+          <span class="cmd-tcard-st">${t(`tasks.${c.status}`)}</span>
+          <${CmdPriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
+          ${isAskCard(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
+        </div>
+        <button type="button" class="cmd-tcard-title" onClick=${(e) => { e.stopPropagation(); onPeek(c.id); }}>${c.title}</button>
+        ${hint ? html`<span class=${`cmd-tinternal k-${hint.kind}`} title=${hint.text}>
+          <${Icon} name=${hint.kind === "dep" ? "clock" : "chat"} size=${12} /><span>${hint.text}</span></span>` : null}
+      </div>`;
+    })}
+  </div>`;
+}
+
+function SubTopicLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onToggleSteer, onSteer, onStop, onPeek, reload }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [subBusy, setSubBusy] = useState(false);
   const steerRef = useRef(null);
   const steerBtnRef = useRef(null);
   const restoreSteerFocus = useRef(false);
+
+  useEffect(() => {
+    if (steerOpen && steerRef.current) steerRef.current.focus();
+    else if (!steerOpen && restoreSteerFocus.current) {
+      restoreSteerFocus.current = false;
+      steerBtnRef.current?.focus?.();
+    }
+  }, [steerOpen]);
+
+  const sub = lane.subTopic;
+  const subState = sub ? sub.state : "open";
+  const isOpen = subState === "open";
+  const isClosing = subState === "closing";
+  const isArchived = subState === "archived";
+  const displayName = (sub && sub.title) || (lane.it ? namesOf(lane.it).primary : lane.name);
+  const branch = sub && sub.branch ? sub.branch : "";
+  const pillState = isArchived ? "archived" : isClosing ? "closing" : (lane.state || "idle");
+  const pillText = stopping
+    ? t("taskcmd.stopping")
+    : isArchived
+      ? t("tasksub.archivedTag")
+      : isClosing
+        ? t("tasksub.stateClosing")
+        : lane.state ? dotLabel(lane.state) : "";
+
+  async function submitSteer() {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    try {
+      const ok = await onSteer(lane.name, text);
+      if (ok) { setDraft(""); onToggleSteer(null); }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleArchive() {
+    if (subBusy) return;
+    const parentLabel = lane.parentName || "";
+    const msg = lane.unfinishedCount > 0
+      ? t("tasksub.archiveAskShared", displayName, lane.unfinishedCount, parentLabel)
+      : t("tasksub.archiveAsk", displayName, parentLabel);
+    if (!await confirmDialog({ title: t("tasksub.archiveAskTitle"), message: msg, confirmLabel: t("tasksub.archiveConfirm") })) return;
+    setSubBusy(true);
+    try {
+      const r = await closeSubTopicDirect(lane.name);
+      if (!r.ok) { toast(subTopicRefusalText(r), false); return; }
+      toast(t("tasksub.archivedToast", displayName, parentLabel));
+      reload?.();
+    } finally {
+      setSubBusy(false);
+    }
+  }
+
+  async function handleReopen() {
+    if (subBusy) return;
+    setSubBusy(true);
+    try {
+      const r = await reopenSubTopicDirect(lane.name);
+      if (!r.ok) { toast(subTopicRefusalText(r), false); return; }
+      toast(t("tasksub.reopenedToast", displayName));
+      reload?.();
+    } finally {
+      setSubBusy(false);
+    }
+  }
+
+  return html`<div class=${`cmd-sublane${lane.busy ? " is-busy" : ""}${isArchived ? " is-archived" : ""}${isClosing ? " is-closing" : ""}`} data-lane=${lane.name} data-sublane-of=${lane.parentName || ""}>
+    <div class="cmd-sublane-head">
+      <div class="cmd-sublane-who">
+        <span class="cmd-sublane-glyph" aria-hidden="true">↳</span>
+        ${lane.it ? html`<${InstanceAvatar} it=${lane.it} state=${lane.state} />` : html`<${Who} name=${lane.name} />`}
+        <span class="cmd-sublane-name" title=${lane.name}>${displayName}</span>
+        ${branch ? html`<code class="cmd-sublane-branch" title=${branch}>${branch}</code>` : null}
+      </div>
+      ${pillText ? html`<span class=${`cmd-lane-pill s-${pillState}`}>${pillState === "working" ? html`<span class="tr-dot" aria-hidden="true"></span>` : null}${pillText}</span>` : null}
+      ${isArchived ? html`<span class="cmd-sublane-warn">${t("tasksub.archivedUnfinishedNote")}</span>`
+        : html`<${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />`}
+      ${writable ? html`<div class="cmd-lane-ctrl">
+        <a class="btn btn-ghost btn-sm" href=${chatPath(lane.name)} onClick=${(e) => { e.preventDefault(); navigate(chatPath(lane.name)); }}>
+          <${Icon} name="external" size=${14} />${t("tasksub.openChat")}</a>
+        ${isOpen ? html`<button type="button" ref=${steerBtnRef} class="btn btn-ghost btn-sm" aria-expanded=${steerOpen ? "true" : "false"} onClick=${() => onToggleSteer(steerOpen ? null : lane.name)}>
+          <${Icon} name="chat" size=${14} />${t("taskcmd.steer")}</button>` : null}
+        ${isOpen && lane.busy ? html`<button type="button" class="btn btn-danger btn-sm" disabled=${stopping} onClick=${() => void onStop(lane.name)}>
+          <${Icon} name="stop" size=${14} />${stopping ? t("taskcmd.stopping") : t("taskcmd.stop")}</button>` : null}
+        ${isOpen ? html`<button type="button" class="btn btn-ghost btn-sm cmd-sublane-archive" disabled=${subBusy} onClick=${() => void handleArchive()}>
+          <${Icon} name="clock" size=${14} />${t("tasksub.archiveShort")}</button>` : null}
+        ${isArchived ? html`<button type="button" class="btn btn-primary btn-sm cmd-sublane-reopen" disabled=${subBusy} onClick=${() => void handleReopen()}>
+          <${Icon} name="restart" size=${14} />${t("tasksub.reopenBtn")}</button>` : null}
+      </div>` : null}
+    </div>
+    ${writable && isOpen && steerOpen ? html`<div class="cmd-lane-steer">
+      <input type="text" ref=${steerRef} value=${draft} disabled=${sending} placeholder=${t("taskcmd.steerPlaceholder", displayName)} aria-label=${t("taskcmd.steerLabel", displayName)}
+        onInput=${(e) => setDraft(e.target.value)}
+        onKeyDown=${(e) => {
+          if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitSteer(); }
+          else if (e.key === "Escape") { e.preventDefault(); restoreSteerFocus.current = true; onToggleSteer(null); }
+        }} />
+      <button type="button" class="btn btn-primary btn-sm" disabled=${sending || !draft.trim()} onClick=${() => void submitSteer()}>${t("taskcmd.steerSend")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" disabled=${sending} onClick=${() => onToggleSteer(null)}>${t("tasks.cancel")}</button>
+    </div>` : null}
+    <${LaneCards} lane=${lane} kbdCardId=${kbdCardId} onPeek=${onPeek} />
+  </div>`;
+}
+
+function AgentLane({ lane, writable, steerFor, stoppingSet, kbdCardId = null, onToggleSteer, onSteer, onStop, onPeek, reload }) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [subsExpanded, setSubsExpanded] = useState(true);
+  const steerRef = useRef(null);
+  const steerBtnRef = useRef(null);
+  const restoreSteerFocus = useRef(false);
+
+  const steerOpen = steerFor === lane.name;
+  const stopping = stoppingSet.has(lane.name);
 
   useEffect(() => {
     if (steerOpen && steerRef.current) steerRef.current.focus();
@@ -530,6 +751,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onTo
   const altName = lane.it ? namesOf(lane.it).secondary : "";
   const pillState = lane.state || "idle";
   const pillText = stopping ? t("taskcmd.stopping") : lane.state ? dotLabel(lane.state) : "";
+  const subLanes = Array.isArray(lane.subLanes) ? lane.subLanes : [];
 
   async function submitSteer() {
     const text = draft.trim();
@@ -543,7 +765,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onTo
     }
   }
 
-  return html`<section class=${`cmd-lane${lane.busy ? " is-busy" : ""}${lane.unassigned ? " is-unassigned" : ""}`} data-lane=${lane.unassigned ? "unassigned" : lane.name}>
+  return html`<section class=${`cmd-lane${lane.busy ? " is-busy" : ""}${lane.unassigned ? " is-unassigned" : ""}${subLanes.length ? " has-subs" : ""}`} data-lane=${lane.unassigned ? "unassigned" : lane.name}>
     <div class="cmd-lane-head">
       <div class="cmd-lane-who">
         ${lane.unassigned
@@ -555,6 +777,11 @@ function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onTo
         ${altName ? html`<span class="muted cmd-lane-alt">${altName}</span>` : null}
       </div>
       ${pillText ? html`<span class=${`cmd-lane-pill s-${pillState}`}>${pillState === "working" ? html`<span class="tr-dot" aria-hidden="true"></span>` : null}${pillText}</span>` : null}
+      ${subLanes.length ? html`<button type="button" class="btn btn-ghost btn-sm cmd-lane-subtoggle" aria-expanded=${subsExpanded ? "true" : "false"}
+        title=${t(subsExpanded ? "tasksub.collapseSubs" : "tasksub.expandSubs")} onClick=${() => setSubsExpanded((v) => !v)}>
+        <${Icon} name="chevron" size=${14} cls=${subsExpanded ? "tb-chev open" : "tb-chev"} />
+        <span>${t("tasksub.subTopicsCount", subLanes.length)}</span>
+      </button>` : null}
       <${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />
       ${canControl ? html`<div class="cmd-lane-ctrl">
         <button type="button" ref=${steerBtnRef} class="btn btn-ghost btn-sm" aria-expanded=${steerOpen ? "true" : "false"} onClick=${() => onToggleSteer(steerOpen ? null : lane.name)}>
@@ -573,30 +800,17 @@ function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onTo
       <button type="button" class="btn btn-primary btn-sm" disabled=${sending || !draft.trim()} onClick=${() => void submitSteer()}>${t("taskcmd.steerSend")}</button>
       <button type="button" class="btn btn-ghost btn-sm" disabled=${sending} onClick=${() => onToggleSteer(null)}>${t("tasks.cancel")}</button>
     </div>` : null}
-    ${lane.cards.length ? html`<div class="cmd-lane-cards">
-      ${lane.cards.map((c) => {
-        const hint = internalHintOf(c, lane.sentBack);
-        const running = c.status === "claimed" && lane.state === "working";
-        return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}${kbdCardId === c.id ? " is-kbd-selected" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
-          <div class="cmd-tcard-top">
-            <${CmdStatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
-            <span class="tb-code">${c.id}</span>
-            <span class="cmd-tcard-st">${t(`tasks.${c.status}`)}</span>
-            <${CmdPriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
-            ${isAskCard(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
-          </div>
-          <button type="button" class="cmd-tcard-title" onClick=${(e) => { e.stopPropagation(); onPeek(c.id); }}>${c.title}</button>
-          ${hint ? html`<span class=${`cmd-tinternal k-${hint.kind}`} title=${hint.text}>
-            <${Icon} name=${hint.kind === "dep" ? "clock" : "chat"} size=${12} /><span>${hint.text}</span></span>` : null}
-        </div>`;
-      })}
+    <${LaneCards} lane=${lane} kbdCardId=${kbdCardId} onPeek=${onPeek} />
+    ${subLanes.length && subsExpanded ? html`<div class="cmd-lane-subs">
+      ${subLanes.map((sub) => html`<${SubTopicLane} key=${sub.name} lane=${sub} writable=${writable} steerOpen=${steerFor === sub.name} stopping=${stoppingSet.has(sub.name)}
+        kbdCardId=${kbdCardId} onToggleSteer=${onToggleSteer} onSteer=${onSteer} onStop=${onStop} onPeek=${onPeek} reload=${reload} />`)}
     </div>` : null}
   </section>`;
 }
 
 // ── Zone 3: Quick Peek Drawer ─────────────────────────────────
 
-export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
+export function QuickPeekDrawer({ cardId, cardSummary, allCards, leadInstance = null, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
   const store = useStore(appStore);
   useStore(activityPrefs);
   const [detail, setDetail] = useState(null);
@@ -636,6 +850,8 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable,
   const assignee = card && card.assignee ? card.assignee : null;
   const instances = store.instances || [];
   const it = assignee ? instances.find((i) => i.name === assignee) || null : null;
+  const assigneeSub = subTopicOf(it);
+  const canSteerIt = !!it && (!assigneeSub || assigneeSub.state === "open");
   const state = it ? dotState(it, (store.exec || {})[assignee], (store.awaiting || {})[assignee]) : null;
   const busy = BUSY_STATES.has(state);
   const isStopping = !!assignee && stopping.has(assignee);
@@ -724,17 +940,17 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable,
 
   const actions = writable && card ? html`<div class="cmd-peek-foot">
     <input type="text" value=${input} disabled=${sending}
-      placeholder=${it ? t("taskcmd.peekInputPlaceholder", assignee) : t("taskcmd.peekCommentPlaceholder")}
+      placeholder=${canSteerIt ? t("taskcmd.peekInputPlaceholder", assignee) : t("taskcmd.peekCommentPlaceholder")}
       aria-label=${t("taskcmd.peekInputLabel", card.id)}
       onInput=${(e) => setInput(e.target.value)}
       onKeyDown=${(e) => {
         if (e.key === "Enter" && !e.isComposing) {
           e.preventDefault();
-          void (it ? sendSteer() : sendComment());
+          void (canSteerIt ? sendSteer() : sendComment());
         }
       }} />
-    ${it ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${sending || !input.trim()} onClick=${() => void sendSteer()}>${t("taskcmd.steer")}</button>` : null}
-    <button type="button" class=${`btn btn-sm${it ? "" : " btn-primary"}`} disabled=${sending || !input.trim()} onClick=${() => void sendComment()}>${t("taskcmd.peekCommentBtn")}</button>
+    ${canSteerIt ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${sending || !input.trim()} onClick=${() => void sendSteer()}>${t("taskcmd.steer")}</button>` : null}
+    <button type="button" class=${`btn btn-sm${canSteerIt ? "" : " btn-primary"}`} disabled=${sending || !input.trim()} onClick=${() => void sendComment()}>${t("taskcmd.peekCommentBtn")}</button>
   </div>` : null;
 
   return html`<${Dialog} title=${headTitle} onClose=${onClose} wide drawer tools=${tools} actions=${actions} cls="cmd-peek-dlg">
@@ -749,6 +965,9 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable,
         ${card.status === "blocked" && card.blockedReason ? html`<p class="cmd-peek-callout is-q">${card.blockedReason}</p>` : null}
         ${card.status === "review" && (card.result || card.state) ? html`<p class="cmd-peek-callout is-c">${card.result || card.state}</p>` : null}
       </div>` : null}
+
+      ${card ? html`<${CardSubTopicBar} card=${card} instances=${instances} leadInstance=${(detail && detail.leader && detail.leader.name) || leadInstance} writable=${writable} compact
+        onChanged=${() => { void loadDetail(); reload(); }} />` : null}
 
       ${it ? html`<section class="cmd-peek-live" aria-label=${t("taskcmd.peekLiveTitle", assignee)}>
         <div class="cmd-peek-live-head">
@@ -896,7 +1115,7 @@ export function useAskActions(reload) {
 
   return {
     busyCards,
-    handleReply: (card, text) => runCardAction(card, () => moveCard(card, "claimed", { comment: text }), "tasks.answered"),
+    handleReply: (card, text, extra = undefined) => runCardAction(card, () => moveCard(card, "claimed", { comment: text, ...(extra || {}) }), "tasks.answered"),
     handleConfirm: (card) => runCardAction(card, () => moveCard(card, "done"), "tasks.confirmed"),
     handleSendBack: (card) => runCardAction(card, () => moveCard(card, "claimed"), "tasks.sentBack"),
   };
@@ -932,7 +1151,7 @@ export function useAgentControls() {
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
@@ -964,6 +1183,10 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, kbdCa
     for (const l of lanes) {
       const hit = l.cards.find((c) => c.id === peekId);
       if (hit) return hit;
+      for (const s of l.subLanes || []) {
+        const subHit = s.cards.find((c) => c.id === peekId);
+        if (subHit) return subHit;
+      }
     }
     return null;
   }, [peekId, allCards, cards, lanes]);
@@ -1000,11 +1223,11 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, kbdCa
         : !work && !lanes.length ? html`<${Skeleton} lines=${4} />`
         : !lanes.length ? html`<${Empty} icon="team" title=${t("taskcmd.lanesEmpty")} />`
         : html`<div class="cmd-lanes">${lanes.map((lane) => html`<${AgentLane} key=${lane.unassigned ? "__unassigned" : lane.name}
-            lane=${lane} writable=${writable} steerOpen=${steerFor === lane.name} stopping=${stopping.has(lane.name)} kbdCardId=${kbdCardId}
-            onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} />`)}</div>`}
+            lane=${lane} writable=${writable} steerFor=${steerFor} stoppingSet=${stopping} kbdCardId=${kbdCardId}
+            onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} reload=${reload} />`)}</div>`}
     </section>
 
-    ${peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} tick=${tick} writable=${writable}
+    ${peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} leadInstance=${leadInstance} tick=${tick} writable=${writable}
       stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
       onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null}
   </div>`;

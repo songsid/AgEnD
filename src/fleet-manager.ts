@@ -33598,11 +33598,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     db.board.setContactGate((source, target) => this.taskBoardMayReach(source, target));
     // A card's `handedAt` counts a hand-over only while its notice reached the instance (or the outbox has no word of it).
     db.board.setNoticeProgress((keys) => this.taskWakeProgress(keys));
+    db.board.setSubTopicResolver((name) => {
+      const cfg = this.fleetConfig?.instances?.[name];
+      const rec = subTopicOf(cfg);
+      if (!rec || !cfg?.parent) return null;
+      return {
+        parent: cfg.parent,
+        title: rec.title,
+        state: rec.state,
+        ...(rec.branch ? { branch: rec.branch } : {}),
+        folder: rec.folder,
+      };
+    });
     const waker = this.taskBoardWaker = new TaskBoardWaker({
       deliver: (instance, message, key, origins) => this.admitTaskBoardNotice(instance, message, key, origins),
       mayReach: (source, target) => this.taskBoardMayReach(source, target),
       isInstance: (name) => this.fleetConfig?.instances?.[name] != null,
       boardOff: (name) => taskBoardOffIn(this.fleetConfig, name),
+      subTopicClosed: (name) => {
+        const st = subTopicOf(this.fleetConfig?.instances?.[name])?.state;
+        return st === "archived" || st === "closing" ? st : null;
+      },
       // #2801: a notice still waiting whose cards have all changed again is not delivered.
       withdraw: (prefix, stale, reason) => {
         const outbox = this.deliveryOutbox;

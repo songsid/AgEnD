@@ -406,7 +406,7 @@ export function TaskBoardTab({ lease }) {
     ${menuCard ? html`<${CardMenu} at=${{ x: menu.x, y: menu.y }} label=${t("taskmenu.label", menuCard.id)} onClose=${closeMenu}
       items=${cardMenuItems(menuCard, { writable, names, act: (a) => menuAct(menuCard, a) })} />` : null}
     ${ownerCard ? html`<${CardMenu} at=${{ x: ownerMenu.x, y: ownerMenu.y }} label=${t("taskowner.changeOf", ownerCard.assignee || t("tasks.nobody"))} onClose=${closeOwnerMenu}
-      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v))} />` : null}
+      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v), appStore.get().instances || [])} />` : null}
     ${dialog && dialog.kind === "main" ? html`<${CreateMainDialog} projects=${projects} project=${dialog.project} boardOff=${boardOff} onClose=${() => setDialog(null)}
       onCreated=${(id) => { if (!lease.current()) return; setDialog(null); reload(); openCard(id); }} />` : null}
     ${dialog && dialog.kind === "instances" ? html`<${InstancesDrawer} tick=${tick} onClose=${() => setDialog(null)} onOpen=${(id) => { setDialog(null); openCard(id); }} />` : null}
@@ -534,7 +534,15 @@ function Waiting({ cards, projects = [], tick = 0, writable, kbdCardId = null, o
     if (showAll && asks.length <= HOME_WAIT_LIMIT) setShowAll(false);
   }, [showAll, asks.length]);
 
-  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} tick=${tick} writable=${writable}
+  const peekLead = useMemo(() => {
+    if (!peekSummary) return null;
+    const pid = peekSummary.projectId !== null && peekSummary.projectId !== undefined
+      ? peekSummary.projectId
+      : (peekSummary.kind === "sub" && peekSummary.parentId ? byId.get(peekSummary.parentId)?.projectId : null);
+    return pid !== null && pid !== undefined ? ((projects || []).find((p) => p.id === pid)?.leadInstance || null) : null;
+  }, [peekSummary, byId, projects]);
+
+  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} leadInstance=${peekLead} tick=${tick} writable=${writable}
     stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
     onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null;
 
@@ -753,7 +761,7 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
       <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${instances || []} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
         onAction=${(a) => void runBatch(a)} onClear=${() => { setSelectedIds(new Set()); setBatchReport(null); }} onDismissReport=${() => setBatchReport(null)} />`;
   };
-  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} leadInstance=${lead} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
     onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
   const activeViewId = activeSavedViewId({ views: savedViews, display, filters, query });
 

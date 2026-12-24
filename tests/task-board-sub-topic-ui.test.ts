@@ -1,0 +1,281 @@
+/**
+ * Native task board <-> sub-topic frontend integration:
+ *  - Pure helpers: eligible parent filtering (no Windows, no depth-1 sub-topics), parent-grouped assignee choices
+ *    (open sub-topics indented under parent; archived filtered unless currently assigned)
+ *  - Card Detail page & Quick Peek drawer: Start sub-topic form, bound status bar (parent › title, state, branch,
+ *    chat link, Archive / Reopen), linked completion prompt (default archive toggle + shared-card warning)
+ *  - Fleet Command view: nested parent -> child sub-topic swimlanes (↳, branch, expand/collapse, steer/stop/archive),
+ *    archived sub-topic filtering in both "project" and "all" scopes (retained with Archived tag + Reopen only when
+ *    unfinished cards remain)
+ *  - Zone 1 & Home Waiting: `parent › sub-topic` badge + inline archived reopen toggle on blocked replies
+ *  - Read-only public link and guest strict hiding + zero inline style attributes (CSP)
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+let p: AppPage;
+let app: any, nav: any, fleet: any, cmd: any, subUi: any, cardUi: any, i18n: any;
+const requests: Array<{ path: string; method: string; body: any }> = [];
+let handler: (path: string, method: string, body: any) => unknown = () => ({});
+
+const fetchFake = async (path: string, o: any = {}) => {
+  const method = o.method ?? "GET";
+  const body = o.body ? JSON.parse(o.body) : null;
+  requests.push({ path, method, body });
+  const out: any = await handler(path, method, body);
+  const status = out && typeof out === "object" && "__status" in out ? out.__status : 200;
+  return { ok: status < 400, status, json: async () => out };
+};
+
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const card = (over: Record<string, unknown>) => ({
+  id: "M-1", uuid: String(over.id ?? "M-1"), kind: "main", projectId: 1, parentId: null, title: "A card", status: "open",
+  assignee: "dev-a", dispatcher: { kind: "person", name: "operator" }, waitsForPerson: false, confirmer: null, priority: "normal",
+  size: "M", needsReview: true, dependsOn: [], goal: "Ship feature", scope: "", acceptance: [], context: "", state: "",
+  blockedReason: "", result: "", sort: 1, createdBy: "operator", version: 2, createdAt: ago(5), updatedAt: ago(1),
+  startedAt: null, submittedAt: null, doneAt: null, progress: { total: 0, open: 0, claimed: 0, blocked: 0, review: 0, done: 0 },
+  unmetDeps: [], commentCount: 0, attachmentCount: 0, newCommentCount: 0, lastComment: null, ...over,
+});
+
+const PROJECT = { id: 1, name: "Sub-topic Demo", description: "Native sub-topics", archived: false, leadInstance: "dev-a", sort: 1, createdAt: ago(20) };
+
+const INSTANCES = [
+  { name: "dev-a", status: "running", state: "idle", execution_state: "idle", discord_sub_topics: true },
+  { name: "dev-b", status: "running", state: "idle", execution_state: "idle" },
+  { name: "win-agent", status: "running", runtime: "windows", state: "idle", execution_state: "idle" },
+  {
+    name: "dev-a-sub1", status: "running", state: "working", execution_state: "working", parent: "dev-a",
+    sub_topic: { title: "Refactor auth", state: "open", branch: "sub/dev-a/refactor-auth", folder: "worktree", started_at: "2026-12-24T01:00:00.000Z" },
+  },
+  {
+    name: "dev-a-sub2", status: "paused", state: "idle", execution_state: "idle", parent: "dev-a",
+    sub_topic: { title: "Empty archived thread", state: "archived", branch: "sub/dev-a/old", folder: "worktree", started_at: "2026-12-20T01:00:00.000Z" },
+  },
+  {
+    name: "dev-a-sub3", status: "paused", state: "idle", execution_state: "idle", parent: "dev-a",
+    sub_topic: { title: "Archived with open work", state: "archived", branch: "sub/dev-a/stuck", folder: "worktree", started_at: "2026-12-21T01:00:00.000Z" },
+  },
+];
+
+const M1 = card({ id: "M-1", title: "Unbound main task", status: "open", assignee: "dev-a", sort: 1 });
+const M2 = card({
+  id: "M-2", title: "Bound active task", status: "review", assignee: "dev-a-sub1", waitsForPerson: true, result: "Auth refactor ready", sort: 2,
+  subTopic: { name: "dev-a-sub1", parent: "dev-a", title: "Refactor auth", state: "open", branch: "sub/dev-a/refactor-auth", folder: "worktree" },
+});
+const M3 = card({
+  id: "M-3", title: "Blocked on archived sub-topic", status: "blocked", assignee: "dev-a-sub3", waitsForPerson: true, blockedReason: "Confirm migration flag?", sort: 3,
+  subTopic: { name: "dev-a-sub3", parent: "dev-a", title: "Archived with open work", state: "archived", branch: "sub/dev-a/stuck", folder: "worktree" },
+});
+
+beforeAll(async () => {
+  p = page({ url: "http://127.0.0.1:19280/ui/fleet", storage: { agend_tour_done: "1" } });
+  (globalThis as any).fetch = fetchFake;
+  app = await import("/assets/app-store.js");
+  nav = await import("/assets/app-nav.js");
+  i18n = await import("/assets/app-i18n.js");
+  fleet = await import("/ui/js/panel-fleet.js");
+  cmd = await import("/ui/js/fleet-task-command.js");
+  subUi = await import("/ui/js/fleet-task-sub-topic.js");
+  cardUi = await import("/ui/js/fleet-task-card.js");
+  nav.startRouter(p.window);
+});
+afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
+
+let mounts = 0;
+beforeEach(async () => {
+  await p.unmount();
+  requests.length = 0;
+  i18n.setLang("en");
+  const ls = (globalThis as any).localStorage;
+  for (const k of ["agend_tasks_project", "agend_tasks_display", "agend_tasks_filters", "agend_tasks_query"]) ls.removeItem(k);
+  for (const k of ["publicLink", "linkMedia", "tier", "chatActivity"]) delete (globalThis as any).document.body.dataset[k];
+  (globalThis as any).history.replaceState(null, "", "/ui/fleet");
+  handler = (path) => {
+    if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, M2, M3], boardOff: [] };
+    if (path.startsWith("/ui/tasks/work")) {
+      return {
+        instances: [
+          { name: "dev-a", doing: [], blocked: [], review: [], ready: [M1], waiting: [], mains: [], sentBack: [], newComments: [] },
+          { name: "dev-a-sub1", doing: [], blocked: [], review: [M2], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          { name: "dev-a-sub2", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          { name: "dev-a-sub3", doing: [], blocked: [M3], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+        ],
+      };
+    }
+    if (path === "/ui/tasks/cards/M-1") return { card: M1, parent: null, children: [], comments: [], logs: [], history: [], watchers: [], inheritedWatchers: [], leader: { name: "dev-a", via: "project" }, followsProgress: true, attachments: [] };
+    if (path === "/ui/tasks/cards/M-2") return { card: M2, parent: null, children: [], comments: [], logs: [], history: [], watchers: [], inheritedWatchers: [], leader: { name: "dev-a", via: "project" }, followsProgress: true, attachments: [] };
+    if (path === "/ui/tasks/cards/M-1/sub-topic") return { ok: true, child: "dev-a-sub4", card: { ...M1, assignee: "dev-a-sub4", subTopic: { name: "dev-a-sub4", parent: "dev-a", title: "M-1 Unbound main task", state: "open", branch: "sub/dev-a/m-1" } }, notes: [] };
+    if (path === "/ui/tasks/cards/M-2/move") return { card: { ...M2, status: "done" }, notes: [] };
+    if (path === "/ui/tasks/cards/M-3/move") return { card: { ...M3, status: "claimed" }, notes: [] };
+    if (path === "/ui/sub-topics/reopen") return { ok: true };
+    if (path.startsWith("/ui/workspace")) return { repo: true };
+    return {};
+  };
+  app.applyStatus({ uptime: 1, instances: INSTANCES });
+});
+
+const q = (sel: string) => p.root.querySelector(sel);
+const qa = (sel: string) => [...p.root.querySelectorAll(sel)] as any[];
+const text = (el: any): string => (el ? el.childNodes.map((n: any) => (n.nodeType === 3 ? n.textContent : text(n)) ?? "").map((s: string) => s.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ") : "");
+
+async function mountProject(display: Record<string, unknown> = { view: "command" }) {
+  await p.unmount();
+  (globalThis as any).localStorage.setItem("agend_tasks_project", "1");
+  (globalThis as any).localStorage.setItem("agend_tasks_display", JSON.stringify(display));
+  await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|sub-${++mounts}|en` }));
+  await settle(10);
+}
+
+describe("Task sub-topic pure helpers", () => {
+  it("excludes Windows Agents and sub-topics from eligible parent list", () => {
+    const parents = subUi.eligibleSubTopicParents(INSTANCES).map((i: any) => i.name);
+    expect(parents).toEqual(["dev-a", "dev-b"]);
+    expect(subUi.defaultSubTopicParent(M2, INSTANCES, "dev-b")).toBe("dev-a");
+    expect(subUi.defaultSubTopicParent({ assignee: null }, INSTANCES, "dev-b")).toBe("dev-b");
+  });
+
+  it("groups open sub-topics under their parent Agent and filters archived sub-topics unless currently assigned", () => {
+    const normal = subUi.groupedAssigneeChoices(INSTANCES, null, []);
+    expect(normal.map((c: any) => [c.name, c.label])).toEqual([
+      ["dev-a", "dev-a"],
+      ["dev-a-sub1", "↳ Refactor auth"],
+      ["dev-b", "dev-b"],
+      ["win-agent", "win-agent"],
+    ]);
+
+    // When a card is already assigned to an archived sub-topic, preserve it clearly marked as archived.
+    const withArchived = subUi.groupedAssigneeChoices(INSTANCES, "dev-a-sub3", []);
+    const archivedItem = withArchived.find((c: any) => c.name === "dev-a-sub3");
+    expect(archivedItem).toBeTruthy();
+    expect(archivedItem.archived).toBe(true);
+    expect(archivedItem.label).toContain("archived");
+    // Unassigned archived sub-topic (dev-a-sub2) stays filtered out.
+    expect(withArchived.some((c: any) => c.name === "dev-a-sub2")).toBe(false);
+
+    // assigneeItems reuses the grouped order.
+    const items = cardUi.assigneeItems(M3, INSTANCES.map((i) => i.name), [], () => {}, INSTANCES);
+    expect(items.some((x: any) => x.key === "n:dev-a-sub1" && x.label === "↳ Refactor auth")).toBe(true);
+    expect(items.some((x: any) => x.key === "n:dev-a-sub2")).toBe(false);
+    expect(items.some((x: any) => x.key === "n:dev-a-sub3" && x.checked === true)).toBe(true);
+  });
+
+  it("agentLanesOf nests sub-topics under parent and filters empty archived sub-topics in both scopes", () => {
+    const work = [
+      { name: "dev-a", doing: [], blocked: [], review: [], ready: [M1], waiting: [], mains: [], sentBack: [], newComments: [] },
+      { name: "dev-a-sub1", doing: [], blocked: [], review: [M2], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+      { name: "dev-a-sub2", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+      { name: "dev-a-sub3", doing: [], blocked: [M3], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+    ];
+    for (const scope of ["project", "all"]) {
+      const lanes = cmd.agentLanesOf({ work, cards: [M1, M2, M3], instances: INSTANCES, exec: { "dev-a-sub1": "working" }, awaiting: {}, scope });
+      // No top-level sub-topic lanes at all!
+      expect(lanes.map((l: any) => l.name)).toEqual(["dev-a"]);
+      const subNames = lanes[0].subLanes.map((s: any) => s.name);
+      // dev-a-sub1 (open) and dev-a-sub3 (archived WITH unfinished M-3) are nested; empty archived dev-a-sub2 is filtered out!
+      expect(subNames).toEqual(["dev-a-sub1", "dev-a-sub3"]);
+    }
+  });
+});
+
+describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () => {
+  it("renders nested sub-topic swimlanes, Zone 1 parent › sub-topic badges, inline archived reopen, and linked confirm prompt", async () => {
+    await mountProject({ view: "command" });
+
+    // Zone 1 AskCard shows `dev-a › Refactor auth` + branch badge on M-2, and inline reopen checkbox on archived M-3.
+    const m2Badge = q('[data-ask-card="M-2"] [data-ask-sub="dev-a-sub1"]');
+    expect(m2Badge).toBeTruthy();
+    expect(text(m2Badge)).toContain("dev-a › Refactor auth");
+    expect(text(m2Badge)).toContain("sub/dev-a/refactor-auth");
+
+    const m3Reopen = q('[data-ask-card="M-3"] .cmd-ask-reopen input');
+    expect(m3Reopen).toBeTruthy();
+    expect(m3Reopen.checked).toBe(true);
+
+    // Inline reply on M-3 sends reopenSubTopic: true.
+    const m3Input = q('[data-ask-card="M-3"] .cmd-ask-reply input');
+    m3Input.value = "Yes, enable flag";
+    fire(m3Input, "input");
+    await settle(4);
+    fire(q('[data-ask-card="M-3"] .cmd-ask-reply button'), "click");
+    await settle(8);
+    const m3Move = requests.find((r) => r.path === "/ui/tasks/cards/M-3/move");
+    expect(m3Move?.body).toMatchObject({ to: "claimed", comment: "Yes, enable flag", reopenSubTopic: true });
+
+    // Confirming M-2 (bound open sub-topic) opens linked archive confirmation dialog; unchecking sends closeSubTopic: false.
+    fire(q('[data-ask-card="M-2"] .cmd-btn-ok'), "click");
+    await settle(6);
+    const moveDlg = q("dialog.tb-sub-move-dlg");
+    expect(moveDlg).toBeTruthy();
+    const closeChk = moveDlg.querySelector('input[type="checkbox"]');
+    expect(closeChk.checked).toBe(true);
+    closeChk.checked = false;
+    fire(closeChk, "change");
+    await settle(4);
+    fire(moveDlg.querySelector(".btn-primary"), "click");
+    await settle(8);
+    const m2Move = requests.find((r) => r.path === "/ui/tasks/cards/M-2/move");
+    expect(m2Move?.body).toMatchObject({ to: "done", closeSubTopic: false });
+
+    // Nested sub-topic swimlanes under dev-a: open dev-a-sub1 and archived-with-work dev-a-sub3; dev-a-sub2 is absent.
+    const parentLane = q('.cmd-lane[data-lane="dev-a"]');
+    expect(parentLane).toBeTruthy();
+    expect(parentLane.querySelector('[data-sublane-of="dev-a"][data-lane="dev-a-sub1"]')).toBeTruthy();
+    expect(parentLane.querySelector('[data-sublane-of="dev-a"][data-lane="dev-a-sub3"] .cmd-sublane-reopen')).toBeTruthy();
+    expect(q('[data-lane="dev-a-sub2"]')).toBeNull();
+
+    // Collapse / expand toggle works.
+    const toggle = parentLane.querySelector(".cmd-lane-subtoggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fire(toggle, "click");
+    await settle(4);
+    expect(parentLane.querySelector(".cmd-lane-subs")).toBeNull();
+    fire(toggle, "click");
+    await settle(4);
+    expect(parentLane.querySelector(".cmd-lane-subs")).toBeTruthy();
+
+    // Zero inline style attributes (CSP check).
+    expect(qa("[style]")).toEqual([]);
+  });
+
+  it("opens Start sub-topic form from Card Detail page and submits POST /ui/tasks/cards/:id/sub-topic", async () => {
+    (globalThis as any).history.replaceState(null, "", "/ui/fleet?card=M-1");
+    await mountProject({ view: "board" });
+    const startBtn = q(".tb-sub-start-btn");
+    expect(startBtn).toBeTruthy();
+    fire(startBtn, "click");
+    await settle(6);
+
+    const dlg = q("dialog.tb-sub-start-dlg");
+    expect(dlg).toBeTruthy();
+    // Parent select excludes win-agent and sub-topics!
+    const parentOpts = [...dlg.querySelectorAll("select option")].map((o: any) => o.value);
+    expect(parentOpts).toEqual(["dev-a", "dev-b"]);
+
+    fire(dlg.querySelector(".btn-primary"), "click");
+    await settle(8);
+    const startReq = requests.find((r) => r.path === "/ui/tasks/cards/M-1/sub-topic");
+    expect(startReq).toBeTruthy();
+    expect(startReq?.body.parent).toBe("dev-a");
+    expect(startReq?.body.title).toContain("M-1");
+  });
+
+  it("strictly hides Start, Archive, Reopen, and Steer controls over public read-only link and guest sessions", async () => {
+    (globalThis as any).document.body.dataset.publicLink = "1";
+    await mountProject({ view: "command" });
+
+    expect(q(".tb-sub-start-btn")).toBeNull();
+    expect(q(".cmd-sublane-archive")).toBeNull();
+    expect(q(".cmd-sublane-reopen")).toBeNull();
+    expect(q(".cmd-ask-reopen")).toBeNull();
+    expect(q(".cmd-lane-ctrl")).toBeNull();
+
+    // Open Quick Peek on M-2 -> bound bar is visible read-only, with ZERO write buttons.
+    fire(q('[data-ask-card="M-2"] .cmd-ask-title'), "click");
+    await settle(8);
+    expect(q('[data-sub-topic-bar="dev-a-sub1"]')).toBeTruthy();
+    expect(q(".tb-sub-archive")).toBeNull();
+    expect(q(".tb-sub-reopen")).toBeNull();
+    expect(q(".tb-sub-start-btn")).toBeNull();
+  });
+});

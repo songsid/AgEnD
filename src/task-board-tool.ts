@@ -395,7 +395,7 @@ function onBoardAction(db: SchedulerDb, instance: string, args: Record<string, u
       if (args.detail !== true && args.verbose !== true) {
         const { cards } = board.listCards({ ...filter, limit: paging.limit + 1, after: paging.cursor });
         const rows = cards.slice(0, paging.limit);
-        return JSON.stringify({ tasks: rows.map(cardTitle), ...(cards.length > paging.limit ? { next_cursor: rows.at(-1)!.uuid } : {}) });
+        return JSON.stringify({ tasks: rows.map((c) => cardTitle(c, board)), ...(cards.length > paging.limit ? { next_cursor: rows.at(-1)!.uuid } : {}) });
       }
       const { cards, total } = board.listCards(filter);
       if (!cards.length) return "No cards match.";
@@ -406,7 +406,7 @@ function onBoardAction(db: SchedulerDb, instance: string, args: Record<string, u
       listOptions(args);
       if (!card || !board.isOnBoard(card)) return undefined;
       return args.detail === true ? cardText(board, card) : JSON.stringify({
-        task: cardTitle(card), hint: "Use detail:true for goal, acceptance, state and comments before working.",
+        task: cardTitle(card, board), hint: "Use detail:true for goal, acceptance, state and comments before working.",
       });
     }
     default:
@@ -499,6 +499,16 @@ export function boardLeader(fleet: { defaults?: { task_board?: { leader?: unknow
   return typeof leader === "string" && leader.trim() ? leader.trim() : null;
 }
 
-function cardTitle(card: Card) {
-  return { id: card.uuid, code: card.code, title: card.title, status: card.status, assignee: card.assignee, priority: card.priority, version: card.version };
+function cardTitle(card: Card, board?: TaskBoard) {
+  const sub = card.subTopic && board ? board.subTopicInfo(card.subTopic) : null;
+  return {
+    id: card.uuid,
+    code: card.code,
+    title: card.title,
+    status: card.status,
+    assignee: card.assignee,
+    priority: card.priority,
+    version: card.version,
+    ...(card.subTopic ? { sub_topic: card.subTopic, ...(sub?.branch ? { branch: sub.branch } : {}) } : {}),
+  };
 }
