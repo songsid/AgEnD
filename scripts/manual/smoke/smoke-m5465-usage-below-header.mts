@@ -3,7 +3,7 @@
 //   on Chat, View, Log, Details and Fleet, at three widths: the header is as wide, and cuts off as little, as with the panel closed; the panel begins where
 //   the header ends, reaches the right edge and the bottom, and covers nothing of the page below the header; it follows a header that moves or wraps;
 //   the header's menus open over it; two chats side by side, and a window too narrow for the panel, are as before.
-//   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [BEFORE=1: only pictures] npx tsx scripts/manual/smoke/smoke-m5465-usage-below-header.mts
+//   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [BEFORE=1: only pictures] [ONLY=split: two chats side by side] npx tsx scripts/manual/smoke/smoke-m5465-usage-below-header.mts
 import { bootFixture, matrix, caseName, shotPath } from "../smoke-fixture/index.mts";
 import { publicRoster } from "../smoke-fixture/public-roster.mts";
 const SMOKE = "smoke-m5465-usage-below-header", before = process.env.BEFORE === "1", fail: string[] = []; let passed = 0;
@@ -21,12 +21,13 @@ const LOOK = `(() => { const box = (e) => { if (!e) return null; const r = e.get
   return { head: box(head), rail: box(rail), side: side ? side.getBoundingClientRect().right : 0, cut, below, w: innerWidth, h: innerHeight, sideways: document.documentElement.scrollWidth > innerWidth }; })()`;
 const near = (a: number, b: number) => Math.abs(a - b) <= 1, pages: Record<string, string> = { chat: `/ui/chat/${name}`, view: `/view/${name}`, log: `/ui/log/${name}`, details: `/ui/fleet/agent/${name}`, fleet: "/ui/fleet/org" };
 for (const c of matrix("desk-light-zh-TW,desk-dark-en")) for (const width of [1200, 1366, 1920]) {
+  if (process.env.ONLY === "split" && (c.theme !== "light" || width !== 1920)) continue;
   const { ctx, page, csp } = await fx.page(c, { path: pages.chat, storage: { agend_usage_rail: "0" } }), errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
   await page.route("**/api/ai-usage*", (r: any) => r.fulfill({ json: usage })); await page.setViewportSize({ width, height: 800 });
   try {
-    for (const [what, path] of Object.entries(pages)) {
+    for (const [what, path] of Object.entries(process.env.ONLY === "split" ? {} : pages)) {
       if (what !== "chat" && (c.theme === "dark" || width === 1920)) continue;
-      await page.evaluate(`localStorage.setItem("agend_usage_rail", "0")`); await page.goto(fx.base + path); await page.locator(".panel-head .hd-usage").waitFor(); await page.waitForTimeout(400);
+      await page.goto(fx.base + path); await page.locator(".panel-head .hd-usage").waitFor(); await page.waitForTimeout(400);
       const key = `${caseName(c)}-${width}-${what}`, shut: any = await page.evaluate(LOOK); await page.screenshot({ path: shotPath(SMOKE, c, `${width}-${what}-0-closed`) });
       await page.locator(".panel-head .hd-usage").click(); await page.locator(".shell > .u-rail .u-provider").first().waitFor(); await page.waitForTimeout(300);
       const open: any = await page.evaluate(LOOK); await page.screenshot({ path: shotPath(SMOKE, c, `${width}-${what}-1-open`) }); if (before) { console.log(key, JSON.stringify({ shut: shut.head.w, open: open.head.w, cut: open.cut, rail: open.rail })); continue; }
@@ -51,7 +52,7 @@ for (const c of matrix("desk-light-zh-TW,desk-dark-en")) for (const width of [12
       check(small.rail === null && near(small.head.r, 1100) && small.below.every((r: number) => near(r, 1100)) && again.rail && near(again.rail.t, again.head.b), `${key}: under 1200 px there is no panel and no gap for it; wide again it is back`, { small: small.below, again: again.rail?.t });
     }
     if (c.theme === "light" && width === 1920) {      // two chats side by side: each has a header; the panel stays beside them, from the top
-      await page.evaluate(`localStorage.setItem("agend_usage_rail", "1")`); await page.goto(fx.base + pages.chat); await page.locator(".shell > .u-rail .u-provider").first().waitFor();
+      await page.goto(fx.base + pages.chat); await page.locator(".panel-head .hd-usage").click(); await page.locator(".shell > .u-rail .u-provider").first().waitFor();   // every load starts with it closed
       const row = page.locator(".v-li").filter({ has: page.locator(`a[href="/ui/chat/${encodeURIComponent(roster[2]!.name)}"]`) }).first(); await row.hover(); await row.locator(".inst-workspace > button").click();
       await row.getByRole("menuitem", { name: "在旁邊開啟", exact: true }).click(); await page.locator(".ws-pane-head").nth(1).waitFor(); await page.waitForTimeout(400); await page.screenshot({ path: shotPath(SMOKE, c, `${width}-split-1-open`) });
       const split: any = await page.evaluate(`(() => { const r = document.querySelector(".u-rail").getBoundingClientRect(), m = document.querySelector(".main").getBoundingClientRect(); return { top: r.top, left: r.left, main: m.right, heads: [...document.querySelectorAll(".ws-pane-head")].map((h) => Math.round(h.getBoundingClientRect().right)) }; })()`);
