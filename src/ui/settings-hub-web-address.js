@@ -8,6 +8,7 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
+import { addressWithPort, portHint, typedAddress } from "./settings-hub-address-port.js";
 import { clockFormat } from "/assets/clock-text.js";
 
 register("hubWebAddress", {
@@ -15,7 +16,7 @@ register("hubWebAddress", {
     title: "Hub address",
     lead: "The address members enter in AgEnD Settings → Hub and open in their browser.",
     address: "Address", listens: "Listens on", certificate: "Certificate", expires: "expires {0}", selfSigned: "Self-signed",
-    change: "Change address", newAddress: "New address", newHint: "https:// is added for you. If the port isn't 443, add a colon and the port number, for example :8443.",
+    change: "Change address", newAddress: "New address", newHint: "https:// is added for you. Without a port, the Hub stays on port {0}. For another port, add a colon and its number, for example {1}.",
     advanced: "Advanced", listenHost: "Listen on (interface)", listenPort: "Port",
     listenHint: "Where the Hub listens on this computer. Usually the address's own port; change it only if a router or reverse proxy forwards another port.",
     cert_keep: "Keep the current certificate", cert_generate: "Create a self-signed certificate for the new address",
@@ -48,7 +49,7 @@ register("hubWebAddress", {
     title: "Hub 位址",
     lead: "成員在 AgEnD 設定 → Hub 輸入、並用瀏覽器開啟的位址。",
     address: "位址", listens: "監聽於", certificate: "憑證", expires: "到期日 {0}", selfSigned: "自簽",
-    change: "變更位址", newAddress: "新位址", newHint: "會自動加上 https://。如果連接埠不是 443，請加上冒號和連接埠號碼，例如 :8443。",
+    change: "變更位址", newAddress: "新位址", newHint: "會自動加上 https://。沒有加上連接埠時，Hub 會繼續使用連接埠 {0}。要改用其他連接埠，請加上冒號和號碼，例如 {1}。",
     advanced: "進階", listenHost: "監聽介面", listenPort: "連接埠",
     listenHint: "Hub 在這台電腦上監聽的位置。通常就是位址本身的連接埠；只有路由器或反向代理轉送其他連接埠時才需要變更。",
     cert_keep: "沿用目前的憑證", cert_generate: "為新位址建立自簽憑證",
@@ -159,7 +160,7 @@ export function HubWebAddressSettings({ client: given = null } = {}) {
   if (view === undefined) return html`<section class="card hub-web-address" data-section="hub-address">${head}<${Skeleton} variant="rows" lines=${3} /></section>`;
   if (view.failed) return html`<section class="card hub-web-address" data-section="hub-address">${head}<p class="err" role="alert">${copy("err_unavailable")}</p></section>`;
 
-  const origin = typedOrigin(typed);
+  const origin = typedAddress(typed, view.origin);
   const listen = touched ? { host: host.trim(), port: Number(port) } : defaultListen(view, origin || view.origin);
   const sameHost = !!origin && hostOf(origin) === hostOf(view.origin);
   // Today's certificate unless the address names another host (it only fits today's host name): then a new self-signed one,
@@ -202,8 +203,8 @@ export function HubWebAddressSettings({ client: given = null } = {}) {
     return html`<section class="card hub-web-address" data-section="hub-address">${head}
       <div class="hub-addr-confirm" role="group" aria-label=${copy("confirmTitle")}><h4>${copy("confirmTitle")}</h4>
         <dl class="s-web-ro">
-          <dt>${copy("from")}</dt><dd>${shownAddress(s.from)}</dd>
-          <dt>${copy("to")}</dt><dd><strong>${shownAddress(s.to)}</strong></dd>
+          <dt>${copy("from")}</dt><dd>${addressWithPort(s.from)}</dd>
+          <dt>${copy("to")}</dt><dd><strong>${addressWithPort(s.to)}</strong></dd>
           ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code>${s.listen.host}:${s.listen.port}</code></dd>` : null}
           ${proposal.certificate ? html`<dt>${copy("certificate")}</dt><dd><${Fingerprint} info=${proposal.certificate} /></dd>` : null}
         </dl>
@@ -219,7 +220,7 @@ export function HubWebAddressSettings({ client: given = null } = {}) {
     return html`<section class="card hub-web-address" data-section="hub-address">${head}${current}
       <form class="form hub-addr-form" onSubmit=${check}>
         <label class="field"><span>${copy("newAddress")}</span><input id="hubAddrNew" autocomplete="off" inputmode="url" placeholder="hub.example.com" value=${typed} disabled=${busy}
-          onInput=${(e) => { setTyped(e.target.value); setError(""); }} /><small class="note">${copy("newHint")}</small></label>
+          onInput=${(e) => { setTyped(e.target.value); setError(""); }} /><small class="note">${copy("newHint", ...portHint(view.origin))}</small></label>
         <details class="s-ui-disclosure hub-addr-advanced"><summary>${copy("advanced")}</summary><div class="s-ui-disclosure-body">
           <div class="grid2">
             <label class="field"><span>${copy("listenHost")}</span><input id="hubAddrHost" autocomplete="off" value=${listen.host} disabled=${busy} onInput=${(e) => { touch(); setHost(e.target.value); setError(""); }} /></label>

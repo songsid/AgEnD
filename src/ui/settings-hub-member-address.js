@@ -8,7 +8,8 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
-import { typedOrigin, shownAddress, defaultListen } from "./settings-hub-web-address.js";
+import { shownAddress, defaultListen } from "./settings-hub-web-address.js";
+import { addressWithPort, portHint, typedAddress } from "./settings-hub-address-port.js";
 import { clockFormat } from "/assets/clock-text.js";
 
 register("hubMemberAddress", {
@@ -16,7 +17,7 @@ register("hubMemberAddress", {
     title: "Fleet connection address",
     lead: "Where connected Fleets reach this Hub. Most Hubs never change it; the Hub address members use stays the same.",
     address: "Address", listens: "Listens on", fleets: "Connected Fleets", none: "None yet",
-    change: "Change connection address", newAddress: "New connection address", newHint: "https:// is added for you. If the port isn't 443, add a colon and the port number, for example :9443.",
+    change: "Change connection address", newAddress: "New connection address", newHint: "https:// is added for you. Without a port, Fleets keep using port {0}. For another port, add a colon and its number, for example {1}.",
     advanced: "Advanced", listenHost: "Listen on (interface)", listenPort: "Port",
     listenHint: "Where the Hub listens for Fleets on this computer. Usually the address's own port; change it only if a router or reverse proxy forwards another port.",
     check: "Check", checking: "Checking…", cancel: "Cancel", back: "Back",
@@ -52,7 +53,7 @@ register("hubMemberAddress", {
     title: "Fleet 連接位址",
     lead: "已連接的 Fleet 連到這個 Hub 的位址。大多數 Hub 不需要變更；成員使用的 Hub 位址不會改變。",
     address: "位址", listens: "監聽於", fleets: "已連接的 Fleet", none: "目前沒有",
-    change: "變更連接位址", newAddress: "新連接位址", newHint: "會自動加上 https://。如果連接埠不是 443，請加上冒號和連接埠號碼，例如 :9443。",
+    change: "變更連接位址", newAddress: "新連接位址", newHint: "會自動加上 https://。沒有加上連接埠時，Fleet 會繼續使用連接埠 {0}。要改用其他連接埠，請加上冒號和號碼，例如 {1}。",
     advanced: "進階", listenHost: "監聽介面", listenPort: "連接埠",
     listenHint: "Hub 在這台電腦上監聽 Fleet 連接的位置。通常就是位址本身的連接埠；只有路由器或反向代理轉送其他連接埠時才需要變更。",
     check: "檢查", checking: "檢查中…", cancel: "取消", back: "返回",
@@ -143,7 +144,7 @@ export function HubMemberAddressSettings({ client: given = null } = {}) {
   if (view === undefined) return wrap(html`${head}<${Skeleton} variant="rows" lines=${3} />`);
   if (view.failed) return wrap(html`${head}<${ErrorState} message=${copy("err_unavailable")} onRetry=${() => { setView(undefined); setAttempt((n) => n + 1); }} />`);
 
-  const origin = typedOrigin(typed);
+  const origin = typedAddress(typed, view.origin);
   const listen = touched ? { host: host.trim(), port: Number(port) } : defaultListen(view, origin || view.origin);
   const touch = () => { if (!touched) { setTouched(true); setHost(listen.host); setPort(String(listen.port)); } };
   const edit = () => { setStep("edit"); setTyped(""); setTouched(false); setError(""); setOutcome(null); };
@@ -183,8 +184,8 @@ export function HubMemberAddressSettings({ client: given = null } = {}) {
     const s = proposal.summary || {}, moving = Array.isArray(s.fleets) ? s.fleets : [], same = s.fleetsRejoin === false;
     return wrap(html`${head}<div class="hub-addr-confirm" role="group" aria-label=${copy("confirmTitle")}><h4>${copy("confirmTitle")}</h4>
         <dl class="s-web-ro">
-          <dt>${copy("from")}</dt><dd>${shownAddress(s.from)}</dd>
-          <dt>${copy("to")}</dt><dd><strong>${shownAddress(s.to)}</strong></dd>
+          <dt>${copy("from")}</dt><dd>${addressWithPort(s.from)}</dd>
+          <dt>${copy("to")}</dt><dd><strong>${addressWithPort(s.to)}</strong></dd>
           ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code>${s.listen.host}:${s.listen.port}</code></dd>` : null}
         </dl>
         ${moving.length ? html`<p class="note hub-member-moving"><strong>${copy(same ? "connected" : "moving", String(moving.length))}</strong> ${moving.map((f, i) => html`<span key=${f.id} class="hub-member-fleet">${i ? copy("sep") : ""}${f.label || copy("unnamed")}</span>`)}</p>`
@@ -200,7 +201,7 @@ export function HubMemberAddressSettings({ client: given = null } = {}) {
     return wrap(html`${head}${current}
       <form class="form hub-addr-form" onSubmit=${check}>
         <label class="field"><span>${copy("newAddress")}</span><input id="hubMemberNew" autocomplete="off" inputmode="url" value=${typed} disabled=${busy}
-          onInput=${(e) => { setTyped(e.target.value); setError(""); }} /><small class="note">${copy("newHint")}</small></label>
+          onInput=${(e) => { setTyped(e.target.value); setError(""); }} /><small class="note">${copy("newHint", ...portHint(view.origin))}</small></label>
         <details class="s-ui-disclosure hub-addr-advanced"><summary>${copy("advanced")}</summary><div class="s-ui-disclosure-body">
           <div class="grid2">
             <label class="field"><span>${copy("listenHost")}</span><input id="hubMemberHost" autocomplete="off" value=${listen.host} disabled=${busy} onInput=${(e) => { touch(); setHost(e.target.value); setError(""); }} /></label>
