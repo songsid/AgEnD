@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -9940,7 +9940,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     service.host.store.clearOrigin(name, parsed.data, actor, () => {
       if (!service.canManage(name, actor)) throw Error("forbidden");
       return this.contactGeneration(name);
-    }, origin => service.originNeedsApproval(name, origin), () => [...this.heldUpdateOrigins(name), ...this.waitingConclusionOrigins(name)]);
+    }, origin => service.originNeedsApproval(name, origin), () => this.heldUpdateOrigins(name), () => this.waitingConclusionOrigins(name));
     this.emitSseEvent("contact-auth", { instance: name, revision: parsed.data.revision,
       originRevision: service.host.store.originRevision(name) });
     return this.contactPermissions(name, actor);
@@ -10243,7 +10243,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (action === "confirm" && stillCurrent) {
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
-      } catch (err) { text = t((err as Error)?.message === ORIGIN_WAITING ? "contactProposal.originWaiting" : "contactProposal.failed"); }
+      } catch (err) { const code = (err as Error)?.message;
+        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting" : "contactProposal.failed"); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;

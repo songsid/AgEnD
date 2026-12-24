@@ -93,6 +93,8 @@ export function contactRetirementImage(db: Database.Database): string {
 export interface OriginVia { kind: "human" | "delivery"; ref: string }
 /** The refusal of a Clear while such a message waits. */
 export const ORIGIN_WAITING = "origin-waiting";
+/** M-5518: the same for a closed sub-topic's conclusion: it goes out only with the agent's next message, so waiting alone doesn't help. */
+export const ORIGIN_CONCLUSION_WAITING = "origin-conclusion-waiting";
 /** Not in the agent's conversation yet. A receipt or delivery that is gone, delivered, given up or uncertain isn't waiting. */
 const STILL_WAITING = `((kind='human' AND EXISTS (SELECT 1 FROM human_delivery_receipts r WHERE r.receipt_id=ref AND r.state='queued'))
   OR (kind='delivery' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.source_key=ref AND d.state IN ('queued','retry_wait','delivering','submission_started'))))`;
@@ -183,10 +185,11 @@ export class ContactAuthStore {
   /**
    * The administrator accepts the agent's current conversation as their own work. A message still on its way isn't in it
    * yet, and nothing counts its sender again when it arrives (M-5515): while one that `needsApproval` waits, refused.
-   * `waitingElsewhere`: the origins of text that waits outside this database (in an update's journal, or a sub-topic's conclusion).
+   * `waitingElsewhere`: the origins of text that waits outside this database (in an update's journal); `conclusions`: of closed sub-topics' conclusions.
    */
   clearOrigin(instance: string, input: ContactOriginClear, actor: ContactPerson, currentGeneration: () => string,
-    needsApproval: (origin: ContactOrigin) => boolean = () => true, waitingElsewhere: () => ContactOrigin[] = () => []): void {
+    needsApproval: (origin: ContactOrigin) => boolean = () => true, waitingElsewhere: () => ContactOrigin[] = () => [],
+    conclusions: () => ContactOrigin[] = () => []): void {
     this.db.transaction(() => {
       const generation = currentGeneration();
       if (generation !== input.generation || this.policy(instance, generation).revision !== input.revision
@@ -194,6 +197,7 @@ export class ContactAuthStore {
       const before = this.origin(instance);
       if (!before) throw Error("conflict");
       if ([...this.waitingOrigins(instance), ...waitingElsewhere()].some(needsApproval)) throw Error(ORIGIN_WAITING);
+      if (conclusions().some(needsApproval)) throw Error(ORIGIN_CONCLUSION_WAITING);
       const after: ContactOrigin = { kind: "human", people: [actor], receiptIds: [], chain: [instance] };
       this.db.prepare("UPDATE contact_auth_origins SET origin_json=? WHERE instance=?").run(JSON.stringify(after), instance);
       this.db.prepare("DELETE FROM contact_auth_origin_waiting WHERE instance=?").run(instance);

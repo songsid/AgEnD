@@ -1,16 +1,20 @@
 /**
  * M-5518: a room's sub-topic is closed. Its origin is folded into the room's agent at once, but its conclusion waits for that
  * agent's next message. After a Clear in between, an administrator's own message carried a member's words with no approval.
- * The Clear is refused until the conclusion is delivered, with M-5515's refusal.
+ * The Clear is refused until the conclusion is delivered, with a refusal of its own: it goes out only with the agent's
+ * next message, so the line says to send one.
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { ServerResponse, type IncomingMessage } from "node:http";
 import { FleetManager } from "../src/fleet-manager.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { SubTopicController } from "../src/sub-topic-controller.js";
-import { ORIGIN_WAITING } from "../src/contact-auth-store.js";
+import { ORIGIN_CONCLUSION_WAITING } from "../src/contact-auth-store.js";
+import { handleContactAuthorizationApi } from "../src/contact-auth-api.js";
 import type { ContactPerson } from "../src/contact-auth-types.js";
 
 const admin: ContactPerson = { platform: "discord", adapterId: "fake-bot", userId: "fake-admin", label: "Fleet admin" };
@@ -65,12 +69,12 @@ it("a member's conclusion still waiting: the Clear is refused, and the message t
   await r.close();
   const before = r.store.origin("worker");
   expect(before?.people).toEqual([member]);
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
   expect(r.store.origin("worker")).toEqual(before);
   const next = r.nextMessage();
   expect(next.text).toContain(WORDS);
   expect(r.needsApproval()).toBe(true);
-  expect(() => r.clear(), "on its way, not delivered").toThrow(ORIGIN_WAITING);
+  expect(() => r.clear(), "on its way, not delivered").toThrow(ORIGIN_CONCLUSION_WAITING);
   next.arrive();
   expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
   expect(r.needsApproval()).toBe(false);
@@ -80,9 +84,24 @@ it("the conclusion still counts after a restart, and when its sub-topic is delet
   const r = rig();
   await r.close();
   r.restart();
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
   delete r.instances.child;
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
+});
+
+it("the page's request answers 409 with its own reason", async () => {
+  const r = rig();
+  await r.close();
+  const p = r.fm.contactPermissions("worker", admin);
+  const req = Readable.from([JSON.stringify({ revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation })]) as unknown as IncomingMessage;
+  req.method = "POST";
+  const answered = new Promise<{ status: number; body: unknown }>(resolve => {
+    const res = new ServerResponse(req); let status = 0;
+    res.writeHead = ((code: number) => { status = code; return res; }) as typeof res.writeHead;
+    res.end = ((value?: unknown) => { resolve({ status, body: JSON.parse(String(value)) }); return res; }) as typeof res.end;
+    handleContactAuthorizationApi(req, res, new URL("http://localhost/ui/api/instances/worker/contact-permissions/origin-clear"), r.fm);
+  });
+  expect(await answered).toMatchObject({ status: 409, body: { error: ORIGIN_CONCLUSION_WAITING } });
 });
 
 it("an administrator's own conclusion doesn't hold the Clear, nor a close with no conclusion", async () => {
