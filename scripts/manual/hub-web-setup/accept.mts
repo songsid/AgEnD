@@ -38,7 +38,7 @@ try{for(const c of matrix()){
   const cookie=login.headers["set-cookie"][0].split(";")[0].split("=");ctx=await browser.newContext({viewport:VIEWPORTS[c.device],colorScheme:c.theme,locale:c.lang==="zh-TW"?"zh-TW":"en-US",isMobile:c.device==="phone",hasTouch:c.device==="phone"});
   await ctx.addCookies([{name:cookie[0],value:cookie[1],url:origin}]);
   fm.webPrefs.write("operator",new Map([["theme",c.theme],["lang",c.lang]]));
-  await ctx.addInitScript({content:`localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");localStorage.setItem("agend_usage_rail","0");window.__csp=[];document.addEventListener("securitypolicyviolation",e=>window.__csp.push(e.violatedDirective));`});
+  await ctx.addInitScript("globalThis.__name = (f) => f;");await ctx.addInitScript({content:`localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");localStorage.setItem("agend_usage_rail","0");window.__csp=[];document.addEventListener("securitypolicyviolation",e=>window.__csp.push(e.violatedDirective));`});
   const page=await ctx.newPage(),errors:string[]=[],wire:any[]=[];page.on("pageerror",(e:any)=>errors.push(e.message));page.on("response",(q:any)=>{if(q.url().includes("/api/settings/hub/setup"))wire.push({path:new URL(q.url()).pathname,status:q.status()});});
   if(skew==="old-module"){
     const old=execFileSync("git",["show","6cc87d2674330977be286a375ead611974086f0e:src/ui/settings-hub-section.js"],{cwd:REPO,encoding:"utf8"});
@@ -47,6 +47,8 @@ try{for(const c of matrix()){
   if(skew==="old-shell")await page.route(origin+"/settings/hub",async(route:any)=>{
     const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace(' data-hub-setup="1"',"")});
   });
+  // The inert FleetManager never starts its lifecycle: the owned Hub listeners are mounted once the commit has answered, so the page finds the Hub ready.
+  await page.route(origin+"/api/settings/hub/setup/commit",async(route:any)=>{const response=await route.fetch();runtime=new HubRuntime({home,log:sink});await runtime.apply({hub:fm.getRawFleetConfig().hub});fm.hubRuntime=runtime;await route.fulfill({response});});
   // This computer's own addresses never reach a picture: the page gets two example addresses in their place.
   await page.route(origin+"/api/settings/hub/setup",async(route:any)=>{const response=await route.fetch(),body=await response.json();if(Array.isArray(body.addresses)){r.listed=body.addresses.length>0;body.addresses=["192.0.2.10","198.51.100.7"];}await route.fulfill({response,json:body});});
   await page.goto(origin+"/settings/hub");
@@ -85,6 +87,7 @@ try{for(const c of matrix()){
   const fill=(key:string,v:string)=>page.locator("#hubSetup-"+key).fill(v);
   const webPort=await freeHubPort();let memberPort=await freeHubPort();while(memberPort===webPort)memberPort=await freeHubPort();
   // M-5075: one question. This page is at 127.0.0.1, so the Hub takes another name for this computer; only the free member port is set by hand.
+  await fill("address","hub.example.com");const plan=await page.locator(".hub-setup-plan").innerText();check(r,"one-answer",plan.includes("https://hub.example.com:19443")&&plan.includes("https://hub.example.com:19444"),plan);await shot("question");
   await fill("address",`localhost:${webPort}`);await page.locator("#hub-setup details summary").click();await fill("memberOrigin",`https://localhost:${memberPort}`);await fill("memberPort",String(memberPort));
   await shot("addresses");await page.locator('#hub-setup button[type="submit"]').click();
   // The real lookup: only this computer can open "localhost". Said first; the next Continue goes on.
@@ -102,17 +105,15 @@ try{for(const c of matrix()){
   check(r,"review-overflow",measure.page<=1&&measure.over.length===0,measure);
   await page.locator('#hub-setup button[type="button"].btn-primary').click();await page.locator('#hub-setup a[target="_blank"]').waitFor({timeout:30000});await shot("created");
   const raw=fm.getRawFleetConfig();check(r,"sealed-enabled",raw.hub?.enabled===true&&raw.hub?.name===undefined);
-  // The inert FleetManager never starts its lifecycle. Explicitly mount only the owned Hub listeners, as the API fixture does.
-  runtime=new HubRuntime({home,log:sink});await runtime.apply({hub:raw.hub});
   check(r,"no-holds",runtime.currentHolds().length===0,runtime.currentHolds());
   const hub=await https(webPort,readFileSync(join(home,"hub/web-tls/cert.pem")),"/ui/hub");check(r,"verified-hub-https",hub.status===200&&hub.body.includes('data-hub="hub"'));
   const dbMod=createRequire(REPO+"/")("better-sqlite3"),db=new dbMod(join(home,"hub/hub.sqlite"),{readonly:true});try{check(r,"group-off",JSON.parse(db.prepare("SELECT body FROM hub_group_policy WHERE singleton=1").get().body).state==="never-enabled");check(r,"no-admin-session-minted",db.prepare("SELECT count(*) AS n FROM hub_sessions").get().n===0);check(r,"setup-audit-imported",db.prepare("SELECT count(*) AS n FROM hub_web_initialization_audit").get().n>=4);}finally{db.close();}
   check(r,"real-api-only",wire.some((w:any)=>w.path.endsWith("/commit")&&w.status===200)&&wire.every((w:any)=>w.status===200),wire);r.requests=wire;
-  check(r,"no-page-errors",errors.length===0,errors);check(r,"no-csp",(await page.evaluate(()=>window.__csp)).length===0);
+  check(r,"lists-addresses",r.listed!==undefined);check(r,"no-page-errors",errors.length===0,errors);check(r,"no-csp",(await page.evaluate(()=>window.__csp)).length===0);
  }catch(e){r.error=String(e);result.failures.push(name+": "+String(e));}
  finally{await ctx?.close();await fm?.hubSetupController?.close();await fm?.hubRuntime?.close();await runtime?.close();const server=fm?.healthServer;if(server){server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));fm.healthServer=null;}fm?.webSessions?.flush?.();await peer?.close();rmSync(home,{recursive:true,force:true});r.cleaned=true;}
  writeFileSync(join(OUT,"receipt.json"),JSON.stringify(result,null,2));
  if(result.failures.length)break;
 }}
 finally{await browser.close();certs.cleanup();rmSync(envHome,{recursive:true,force:true});result.cleaned=true;writeFileSync(join(OUT,"receipt.json"),JSON.stringify(result,null,2));}
-console.log(JSON.stringify({cases:result.cases.length,failures:result.failures,output:OUT}));process.exit(result.failures.length?1:0);
+for(const r of result.cases)console.log(result.failures.some((f:string)=>f.startsWith(r.case+":"))?"FAIL":"ok  ",r.case,r.error??"");console.log(result.failures.length?`FAILED ${result.failures.length}`:"all ok");console.log(JSON.stringify({cases:result.cases.length,failures:result.failures,output:OUT}));process.exit(result.failures.length?1:0);
