@@ -203,6 +203,20 @@ describe("the count for the agent's owner, over all rooms (S-699)", () => {
     const kept = w.hub.db.prepare("SELECT * FROM hub_room_responses").all(), own = HUB_HTTP_MIGRATIONS.find(m => m.component === "s3-room-response")!; expect(kept).toHaveLength(1);
     w.hub.db.exec("DROP TABLE hub_room_responses"); own.up(w.hub.db); expect(w.hub.db.prepare("SELECT * FROM hub_room_responses").all()).toEqual(kept); expect(total(w)).toBeUndefined();
   });
+  it("an upgrade takes an answer after a reaction at the answer's time, and a reaction alone at its own", async () => {
+    const w = await world(), other = await w.open("Release"), { settleDelivery } = await import("../src/hub/rooms/delivery-state.js"), all = () => w.hub.db.prepare("SELECT * FROM hub_room_responses ORDER BY 1,2").all() as { room_id: string; at: number }[];
+    const react = async (question: string) => { const d = w.hub.db.prepare("SELECT id FROM hub_room_deliveries WHERE parent_id=?").get(question) as { id: string }; settleDelivery(w.hub.db, d.id, { kind: "reaction", at: w.now() }); };
+    const upgrade = () => { w.hub.db.exec("DROP TABLE hub_room_responses; DROP TABLE hub_room_unanswered; DROP TABLE hub_room_missed; DROP INDEX hub_room_deliveries_last_answer");
+      for (const c of ["s3-room-unanswered", "s3-room-response"]) HUB_HTTP_MIGRATIONS.find(m => m.component === c)!.up(w.hub.db); };
+    const open = await w.ask("sam", [w.notes], other); await react(open); const reacted = w.now(); await miss(w, 2);
+    upgrade(); expect(all().map(x => x.at), "a reaction alone").toEqual([reacted]); expect(total(w)?.count).toBe(2);
+    await w.later(1000); await w.answer(open); const live = all(); expect(live.map(x => x.at)).toEqual([w.now()]);
+    upgrade(); expect(all()).toEqual(live); expect(total(w), "the owner stays clear").toBeUndefined(); expect((await w.of())?.count, "the first room keeps its own line").toBe(2);
+    // In one room, S-679's step read the reaction's time too: two misses before the answer are not a row after it.
+    await w.later(HOUR); const again = await w.ask("sam", [w.notes], other); await react(again); await miss(w, 2, other); expect((await w.of("sam", w.notes, other))?.count).toBe(2);
+    await w.later(1000); await w.answer(again); upgrade(); expect(await w.of("sam", w.notes, other)).toBeUndefined(); expect(total(w)).toBeUndefined(); expect((await w.of())?.count).toBe(2);
+    await miss(w, 2, other); expect(total(w)?.count, "and a new silence counts").toBe(2);
+  });
 });
 
 describe("the owner's Fleet is told (S-699)", () => {

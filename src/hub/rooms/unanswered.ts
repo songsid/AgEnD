@@ -33,13 +33,18 @@ INSERT INTO hub_room_unanswered SELECT d.agent_member,d.created_at,d.id,${AUDIEN
 
 /**
  * S-699: when an agent last responded in a room: a reaction, or an answer, also one that follows its reaction to the same
- * question (`answered_at` keeps the first). It outlives the agent's membership and the room's questions, so leaving a room
- * brings back nothing that an answer there had ended.
+ * question (`answered_at` keeps the first; an answer's own time is its reply's). It outlives the agent's membership and the
+ * room's questions, so leaving a room brings back nothing that an answer there had ended. An upgrade also takes out of a
+ * room's row what S-679's own upgrade step counted by the reaction's time.
  */
 export const HUB_ROOM_RESPONSE_MIGRATION = Object.freeze({ component: "s3-room-response", version: 1, up(db: DB) {
   db.exec(`CREATE TABLE hub_room_responses(exposure_id TEXT NOT NULL,room_id TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(exposure_id,room_id)) WITHOUT ROWID;
-INSERT INTO hub_room_responses SELECT exposure_id,room_id,MAX(COALESCE(answered_at,created_at)) FROM hub_room_deliveries
-  WHERE state='answered' OR answered_at IS NOT NULL GROUP BY exposure_id,room_id`);
+INSERT INTO hub_room_responses SELECT d.exposure_id,d.room_id,MAX(MAX(COALESCE(d.answered_at,d.created_at),
+    CASE WHEN d.state='answered' AND d.answer_id IS NOT NULL THEN COALESCE(p.created_at,0) ELSE 0 END))
+  FROM hub_room_deliveries d LEFT JOIN hub_room_posts p ON p.id=d.reply_id
+  WHERE d.state='answered' OR d.answered_at IS NOT NULL GROUP BY d.exposure_id,d.room_id;
+UPDATE hub_room_unanswered SET counted=0 WHERE counted=1 AND EXISTS(SELECT 1 FROM hub_room_members m
+  JOIN hub_room_responses a ON a.exposure_id=m.subject AND a.room_id=m.room_id WHERE m.id=agent_member AND a.at>=asked_at)`);
 } });
 
 /** A question ended with no answer: its time ran out, its agent finished without one, or its agent takes no Hub question. */
