@@ -2244,6 +2244,15 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 /* #1673: the usage rail beside the page on a wide screen (header-tools.js UsageRail; shown only at min-width 1200px). */
 .u-rail { width: 320px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg); }
+/* M-5465 (the user): the page's header keeps the whole width; the usage rail starts under it, and only what is below the
+   header makes room for it. --rail-top: where the header ends (header-tools.js), one row until that is known. Two chats
+   side by side have a header each: there the rail stays beside the page, from the top. */
+@media (min-width: 1200px) {
+  .shell:has(> .main > .panel > .panel-head) > .u-rail[data-trust="usage"] { position: absolute; top: var(--rail-top, var(--header-h)); right: 0; bottom: 0; border-top: 1px solid var(--border); }
+  .shell:has(> .u-rail[data-trust="usage"]) > .main > .panel:has(> .panel-head) { padding-right: 320px; }
+  .shell:has(> .u-rail[data-trust="usage"]) > .main > .panel > .panel-head { margin-right: -320px; }
+  .shell:has(> .u-rail[data-trust="usage"]) > .main > .p-chat.dragging .drop-overlay { right: calc(320px + var(--s-2)); }
+}
 .u-rail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
 .u-rail-head h2 { margin: 0; flex: 1; min-width: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
 /* The usage view's compact mode (usage-dialog.js CompactGroup / CompactRow), the user's pick (2026-10-22): the logins
