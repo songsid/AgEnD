@@ -271,7 +271,11 @@ interface PlatformResult {
 }
 
 /** M-5487: a token kept from a setup that was stopped (checked again before it is used), and where a checked one is kept. */
-interface TokenMemory { token?: string | null; keep?(tokenEnvName: string, token: string): void }
+interface TokenMemory {
+  token?: string | null; keep?(tokenEnvName: string, token: string): void;
+  /** M-5507: the Discord IDs answered before the stop, and where each new one is kept. Used only with the kept token: another bot has other servers. */
+  ids?: { groupId?: string; userId?: string }; keepIds?(ids: { groupId?: string; userId?: string }): void;
+}
 
 /** `step`: "Step 3/4" when it is a step of the whole setup (#1519 P7); none when it adds a platform later. */
 async function runTelegramFlow(rl: import("node:readline/promises").Interface, step?: string, memory: TokenMemory = {}): Promise<PlatformResult> {
@@ -328,6 +332,32 @@ async function runTelegramFlow(rl: import("node:readline/promises").Interface, s
   return { type: "telegram", token, tokenEnvName, botUsername, groupId, userId };
 }
 
+/** The person's own account: seen in the server and confirmed, or typed. */
+async function askDiscordAdmin(rl: import("node:readline/promises").Interface, token: string, groupId: string, botUsername: string): Promise<string> {
+  console.log(`\n  ${t("setup.discord_admin.connecting")}`);
+  const stop = new AbortController(), onClose = () => stop.abort();
+  rl.once("close", onClose);
+  let candidate;
+  try {
+    candidate = await awaitDiscordUserMessage(token, groupId, {
+      deadlineMs: 30_000, signal: stop.signal,
+      onReady: () => console.log(`  ${t("setup.discord_admin.wait", groupId, botUsername)}`),
+    });
+  } finally { rl.off("close", onClose); }
+  if (stop.signal.aborted) throw new Error(t("setup.admin.cancelled"));
+  let userId = "";
+  if (candidate) {
+    console.log(`  ${t("setup.discord_admin.found", candidate.username, candidate.userId)}`);
+    if (/^(y|yes)$/i.test((await rl.question(`  ${t("setup.discord_admin.confirm")} `)).trim())) userId = candidate.userId;
+  } else console.log(`  ${t("setup.discord_admin.not_found")}`);
+  if (!userId) console.log(`  ${t("setup.discord_admin.manual_help")}`);
+  while (!isAdminUserId("discord", userId)) {
+    userId = (await rl.question(`  ${t("setup.discord_admin.manual")} `)).trim();
+    if (!isAdminUserId("discord", userId)) console.log(`  ${yellow(t("setup.admin.discord_invalid"))}`);
+  }
+  return userId;
+}
+
 export async function runDiscordFlow(rl: import("node:readline/promises").Interface, step?: string, memory: TokenMemory = {}): Promise<PlatformResult> {
   console.log(bold(step ? `${step}: Discord Bot` : "Discord Bot"));
   console.log(`  1. Go to Discord Developer Portal: ${dim("https://discord.com/developers/applications")}`);
@@ -354,12 +384,19 @@ export async function runDiscordFlow(rl: import("node:readline/promises").Interf
     token = typed;
     botUsername = result.username ?? "";
     memory.keep?.(tokenEnvName, token);
+    memory.keepIds?.({});   // another bot: the IDs from before are not its own
     console.log(`  ${green("✓")} Bot verified: ${botUsername}\n`);
   }
 
+  const ids = kept?.valid ? memory.ids ?? {} : {};
   let groupId = "";
   const guilds = await listDiscordGuilds(token);
-  if (guilds.length === 0) {
+  // The server answered last time, if the bot is still in it (or still in none: then the ID was typed).
+  const same = guilds.find(g => g.id === ids.groupId);
+  if (ids.groupId && (same || guilds.length === 0)) {
+    groupId = ids.groupId;
+    keptLine("Guild", same ? `${same.name} (${groupId})` : groupId);
+  } else if (guilds.length === 0) {
     console.log(`  Bot is not in any server. Invite it first:`);
     console.log(`  ${dim("https://discord.com/developers/applications → OAuth2 → URL Generator")}`);
     console.log(`  Scopes: bot | Permissions: Send Messages, Read Message History, Manage Channels\n`);
@@ -377,29 +414,17 @@ export async function runDiscordFlow(rl: import("node:readline/promises").Interf
     groupId = guilds[gIdx].id;
     console.log(`  ${green("✓")} Guild: ${guilds[gIdx].name}`);
   }
+  memory.keepIds?.({ groupId });
 
-  console.log(`\n  ${t("setup.discord_admin.connecting")}`);
-  const stop = new AbortController(), onClose = () => stop.abort();
-  rl.once("close", onClose);
-  let candidate;
-  try {
-    candidate = await awaitDiscordUserMessage(token, groupId, {
-      deadlineMs: 30_000, signal: stop.signal,
-      onReady: () => console.log(`  ${t("setup.discord_admin.wait", groupId, botUsername)}`),
-    });
-  } finally { rl.off("close", onClose); }
-  if (stop.signal.aborted) throw new Error(t("setup.admin.cancelled"));
   let userId = "";
-  if (candidate) {
-    console.log(`  ${t("setup.discord_admin.found", candidate.username, candidate.userId)}`);
-    if (/^(y|yes)$/i.test((await rl.question(`  ${t("setup.discord_admin.confirm")} `)).trim())) userId = candidate.userId;
-  } else console.log(`  ${t("setup.discord_admin.not_found")}`);
-  if (!userId) console.log(`  ${t("setup.discord_admin.manual_help")}`);
-  while (!isAdminUserId("discord", userId)) {
-    userId = (await rl.question(`  ${t("setup.discord_admin.manual")} `)).trim();
-    if (!isAdminUserId("discord", userId)) console.log(`  ${yellow(t("setup.admin.discord_invalid"))}`);
+  if (ids.userId && isAdminUserId("discord", ids.userId)) {
+    userId = ids.userId;
+    keptLine("User", userId);
+  } else {
+    userId = await askDiscordAdmin(rl, token, groupId, botUsername);
+    console.log(`  ${green("✓")} User: ${userId}\n`);
   }
-  console.log(`  ${green("✓")} User: ${userId}\n`);
+  memory.keepIds?.({ groupId, userId });
 
   console.log(`\n  To get a Channel ID for the General channel:`);
   console.log(`  Right-click the text channel → ${bold("Copy Channel ID")}\n`);
@@ -1102,11 +1127,11 @@ export async function runQuickstart(): Promise<void> {
         if (complete) keptLine(type === "telegram" ? "Telegram" : "Discord", complete.botUsername);
         else {
           // A checked token goes to .env at once, where it ends up anyway — nowhere else — so making the group may take a day.
-          const memory: TokenMemory = { token, ...(fresh ? { keep: keepToken } : {}) };
+          const memory: TokenMemory = { token, ...(fresh ? { keep: keepToken, ids: saved.discord, keepIds: (discord: SetupAnswers["discord"]) => keep({ discord }) } : {}) };
           platforms.push(type === "telegram" ? await runTelegramFlow(rl, "Step 3/4", memory) : await runDiscordFlow(rl, "Step 3/4", memory));
         }
         if (complete) platforms.push(complete);
-        keep({ platforms: platforms.map(savedPlatform) });
+        keep({ platforms: platforms.map(savedPlatform), ...(type === "discord" ? { discord: undefined } : {}) });   // its IDs are in the platform now
       }
     }
 

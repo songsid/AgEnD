@@ -21,6 +21,8 @@ export interface SetupAnswers {
   agentName?: string;
   channels?: Array<"telegram" | "discord">;
   platforms?: SavedPlatform[];
+  /** The Discord step's IDs answered so far, while it isn't finished (M-5507). They belong to the bot whose token was kept. */
+  discord?: { groupId?: string; userId?: string };
   /** Asked and answered, also with none ([]). */
   projectRoots?: string[];
 }
@@ -55,6 +57,11 @@ function answersOf(raw: unknown): SetupAnswers {
   }
   else if (str(a.agentName, 128)) out.agentName = a.agentName;
   if (Array.isArray(a.channels) && a.channels.length > 0 && a.channels.every(kind)) out.channels = [...new Set(a.channels)];
+  const ids = a.discord as Record<string, unknown> | null | undefined;
+  if (ids && typeof ids === "object" && !Array.isArray(ids)) {
+    const discord = { ...(str(ids.groupId, 64) ? { groupId: ids.groupId } : {}), ...(str(ids.userId, 64) ? { userId: ids.userId } : {}) };
+    if (Object.keys(discord).length) out.discord = discord;
+  }
   if (Array.isArray(a.platforms)) {
     out.platforms = (a.platforms as Array<Record<string, unknown>>).filter(p => !!p && typeof p === "object" && kind(p.type) && str(p.tokenEnvName, 128)
       && /^[A-Z][A-Z0-9_]*$/.test(p.tokenEnvName) && typeof p.botUsername === "string" && str(p.groupId, 64) && str(p.userId, 64)

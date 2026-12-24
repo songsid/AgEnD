@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const x = vi.hoisted(() => ({ answers: [] as string[], asked: [] as string[], finish: vi.fn(async (_d: unknown, _o: { fleetStarting: boolean }) => "answered" as string), service: vi.fn(() => "/svc"), activate: vi.fn(),
-  bot: vi.fn(async (token: string) => ({ valid: !token.includes("dead"), username: "demo_bot" })), group: vi.fn(async () => ({ offset: 0, found: { groupId: -100, userId: 7 } as { groupId: number; userId: number } | null })) }));
+  bot: vi.fn(async (token: string) => ({ valid: !token.includes("dead"), username: "demo_bot" })), group: vi.fn(async () => ({ offset: 0, found: { groupId: -100, userId: 7 } as { groupId: number; userId: number } | null })),
+  dcBot: vi.fn(async (token: string) => ({ valid: !token.includes("dead"), username: "demo-dc" })), guilds: vi.fn(async () => [] as Array<{ id: string; name: string }>), seen: vi.fn(async () => null) }));
 class Stopped extends Error {}
 vi.mock("node:readline/promises", () => ({ createInterface: () => ({ question: async (q: string) => { x.asked.push(q.replace(/\x1b\[[0-9;]*m/g, "").trim());
   if (!x.answers.length) throw new Error(`unscripted question: ${q}`); const a = x.answers.shift()!; if (a === "^C") throw new Stopped("^C"); return a; }, close: () => {}, once: () => {}, off: () => {} }) }));
@@ -20,11 +21,12 @@ vi.mock("../src/service-installer.js", async load => ({ ...await load<typeof imp
 vi.mock("../src/completion-install.js", async load => ({ ...await load<typeof import("../src/completion-install.js")>(), detectShells: () => [] }));
 vi.mock("../src/setup-finish.js", async load => ({ ...await load<typeof import("../src/setup-finish.js")>(), finishSetup: x.finish }));
 vi.mock("../src/setup-wizard.js", async load => ({ ...await load<typeof import("../src/setup-wizard.js")>(), verifyBotToken: x.bot }));
-vi.mock("../src/provider-probe.js", async load => ({ ...await load<typeof import("../src/provider-probe.js")>(), awaitTelegramGroupStart: x.group }));
+vi.mock("../src/provider-probe.js", async load => ({ ...await load<typeof import("../src/provider-probe.js")>(), awaitTelegramGroupStart: x.group,
+  verifyDiscordToken: x.dcBot, listDiscordGuilds: x.guilds, awaitDiscordUserMessage: x.seen }));
 
 const dirs: string[] = [], TOKEN = `123456789:${"A".repeat(35)}`;
 const home = () => { const d = mkdtempSync(join(tmpdir(), "m5487-qs-")); dirs.push(d); return d; };
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules(); for (const f of [x.finish, x.service, x.activate, x.bot, x.group]) f.mockClear(); x.answers = []; x.asked = []; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules(); for (const f of [x.finish, x.service, x.activate, x.bot, x.group, x.dcBot, x.guilds, x.seen]) f.mockClear(); x.answers = []; x.asked = []; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** One run of quickstart with these answers; "^C" stops it at that question. */
 async function run(dir: string, answers: string[]): Promise<{ text: string; asked: string[]; stopped: boolean }> {
@@ -106,6 +108,44 @@ describe("stopped after the files were written", () => {
     const dir = await written(); const p = progress(dir); writeFileSync(join(dir, "setup-progress.json"), JSON.stringify({ ...p, answeredAt: "2026-12-24T00:00:00Z" }));
     expect((await run(dir, ["5"])).asked).toHaveLength(1);
     const old = home(); writeFileSync(join(old, "fleet.yaml"), "instances: {}\n"); expect((await run(old, ["5"])).asked).toHaveLength(1); expect(existsSync(join(old, "setup-progress.json"))).toBe(false);
+  });
+});
+
+describe("the Discord step, stopped between its IDs (M-5507)", () => {
+  const G = "900000000000000001", G2 = "900000000000000002", U = "900000000000000007", C = "900000000000000009", DC = "discord.token.one";
+  // After the IDs: project folders (none), ClassicBot (no), the service.
+  const START = ["2", "1", "2", DC], asks = (r: { asked: string[] }) => r.asked.filter(q => /Paste|Choose|Is this/.test(q)).map(q => q.replace(/ .*?(Guild ID|user ID|Channel ID|bot token).*/, " $1"));
+  const done = (dir: string) => { expect(yaml(dir)).toContain(G); expect(yaml(dir)).toContain(U); expect(yaml(dir)).toContain(C); expect(progress(dir).answers).toBeUndefined(); expect(readFileSync(join(dir, ".env"), "utf8")).toContain(`AGEND_DISCORD_TOKEN=${DC}\n`); };
+  it("after the token: asks for all three IDs, not the token", async () => {
+    const dir = home(); expect((await run(dir, [...START, "^C"])).stopped).toBe(true); const r = await run(dir, ["", G, U, C, "", "n", ""]);
+    expect(asks(r)).toEqual(["Paste Guild ID", "Paste user ID", "Paste Channel ID"]); done(dir);
+  });
+  it("after the server: asks for the user and the channel only", async () => {
+    const dir = home(); await run(dir, [...START, G, "^C"]); expect(progress(dir).answers).toMatchObject({ discord: { groupId: G } });
+    const r = await run(dir, ["", U, C, "", "n", ""]); expect(asks(r)).toEqual(["Paste user ID", "Paste Channel ID"]); expect(r.text).toContain(`Guild: ${G} (from last time)`); done(dir);
+  });
+  it("after the user: asks for the channel only, and doesn't watch the server for the account again", async () => {
+    const dir = home(); await run(dir, [...START, G, U, "^C"]); expect(progress(dir).answers).toMatchObject({ discord: { groupId: G, userId: U } }); x.seen.mockClear();
+    const r = await run(dir, ["", C, "", "n", ""]); expect(asks(r)).toEqual(["Paste Channel ID"]); expect(r.text).toContain(`User: ${U} (from last time)`); expect(x.seen).not.toHaveBeenCalled(); done(dir);
+  });
+  it("after the channel: asks nothing of the Discord step, and its IDs are kept once", async () => {
+    const dir = home(); await run(dir, [...START, G, U, C, "^C"]); expect(progress(dir).answers).not.toHaveProperty("discord"); expect(progress(dir).answers).toHaveProperty("platforms");
+    expect(asks(await run(dir, ["", "", "n", ""]))).toEqual([]); done(dir);
+  });
+  it("a server chosen from several is kept by name; one the bot has left is asked for again", async () => {
+    const dir = home(); x.guilds.mockResolvedValue([{ id: G2, name: "Other" }, { id: G, name: "Mine" }]); await run(dir, [...START, "2", "^C"]);
+    const r = await run(dir, ["", "^C"]); expect(asks(r)).toEqual(["Paste user ID"]); expect(r.text).toContain(`Guild: Mine (${G}) (from last time)`);
+    x.guilds.mockResolvedValue([{ id: G2, name: "Other" }]); const left = await run(dir, ["", "^C"]); expect(left.text).toContain(`Guild: Other (${G2})`); expect(left.text).not.toContain("Mine"); x.guilds.mockResolvedValue([]);
+  });
+  it("another bot gets none of the IDs, also when it is stopped right after its token", async () => {
+    const dir = home(); await run(dir, [...START, G, U, "^C"]); writeFileSync(join(dir, ".env"), "AGEND_DISCORD_TOKEN=dead.one\n");
+    expect(asks(await run(dir, ["", "discord.token.two", "^C"]))).toEqual(["Paste bot token", "Paste Guild ID"]); expect(progress(dir).answers).not.toHaveProperty("discord");
+    expect(asks(await run(dir, ["", "^C"]))).toEqual(["Paste Guild ID"]);
+  });
+  it("IDs of the wrong shape are asked for again; the file never holds the token", async () => {
+    const dir = home(); await run(dir, [...START, G, U, "^C"]); expect(readFileSync(join(dir, "setup-progress.json"), "utf8")).not.toContain(DC);
+    const p = progress(dir); writeFileSync(join(dir, "setup-progress.json"), JSON.stringify({ ...p, answers: { ...p.answers, discord: { groupId: 5, userId: "everyone" } } }));
+    expect(asks(await run(dir, ["", G, U, "^C"]))).toEqual(["Paste Guild ID", "Paste user ID", "Paste Channel ID"]);
   });
 });
 
