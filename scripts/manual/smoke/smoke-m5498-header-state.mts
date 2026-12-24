@@ -1,9 +1,9 @@
 // M-5498: the chat header has no status dot and no "working" or "idle"; the sub-topics stand right after the name. In a real headless Chrome on the shared
 // fixture (scratch home, loopback only, made-up agents), from 1024 to 1600 px and on a phone, zh-TW and English, for an agent with sub-topics (a short and
-// a long name), a sub-topic, and an agent on another computer. Idle, working, stuck and waiting: no state in the header, the row at the message box says it,
+// a long name), a sub-topic, and an agent on another computer, online and offline. Idle, working, stuck and waiting: no state in the header, the row at the message box says it,
 // and nothing in the header moves. Queued, starting, paused, stopped and crashed: the header says so, whole and after the CLI, on a phone with the dot alone,
-// and to a screen reader with the word; the name and the sub-topics stay in place unless the name itself had to give room. Beside a computer's name at
-// 1024 px the dot alone is allowed; it is counted.
+// and to a screen reader with the word; the name and the sub-topics stay in place unless the name itself had to give room. Only beside
+// "Computer offline" at 1024 px is the dot alone allowed; it is counted.
 //   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir> [KINDS=short,child] npx tsx scripts/manual/smoke/smoke-m5498-header-state.mts
 import { bootFixture, matrix, caseName, shotPath } from "../smoke-fixture/index.mts";
 import { publicRoster } from "../smoke-fixture/public-roster.mts";
@@ -15,6 +15,7 @@ const KINDS: Record<string, (all: any[]) => void> = {
   short: (all) => { mine(all).display_name = "Docs"; kids(all); }, long: (all) => { mine(all).display_name = "Documentation and release notes"; kids(all); },
   child: (all) => { Object.assign(mine(all), { display_name: "Docs", parent: roster[2]!.name }, topic()); },
   computer: (all) => { Object.assign(mine(all), { display_name: "Docs", machine_id: "example-machine", machine_name: "Meeting room PC", machine_status: "online" }); kids(all); },
+  offline: (all) => { KINDS.computer!(all); mine(all).machine_status = "offline"; },
 };
 type State = { exec?: string; awaiting?: string; inst?: Record<string, unknown> };
 const QUIET: Array<[string, State]> = [["idle", {}], ["working", { exec: "working" }], ["stuck", { exec: "stuck" }], ["waiting", { exec: "working", awaiting: "Allow Bash: npm test?" }]];
@@ -23,7 +24,7 @@ const LOUD: Array<[string, State, RegExp]> = [["queued", { inst: { status: "stop
 let kind = "short", state: State = {}; const real = fx.fm.getUiStatus.bind(fx.fm);
 fx.fm.getUiStatus = () => { const s = structuredClone(real()); Object.assign(s.instances.find((i: any) => i.name === me), { model: "Opus 5.6 (claude-opus-5-6[1m])", model_source: "live", effort: "high", effort_source: "instance", effort_supported: true, context_pct: 41, execution_state: state.exec ?? "idle" }); KINDS[kind]!(s.instances); Object.assign(mine(s.instances), state.inst); return s; };
 const LOOK = `(() => { const head = document.querySelector(".p-chat > .panel-head"), row = head.querySelector(".panel-sub"), h1 = head.querySelector("h1"), R = (e) => { const r = e?.getBoundingClientRect(); return r && r.width > 0.5 ? [r.left, r.right].map((x) => Math.round(x * 10) / 10) : null; };
-  const status = head.querySelector(".status"), dot = status?.querySelector(".dot"), parts = [...row.children].filter((e) => R(e)).sort((a, b) => R(a)[0] - R(b)[0]), work = [...document.querySelectorAll(".work-bar:not(.idle), .chat-meta")].filter((e) => R(e)).map((e) => e.textContent.trim()).join(" ");
+  const status = head.querySelector(".status"), dot = status?.querySelector(".dot"), parts = [...row.children].filter((e) => R(e) && e.getBoundingClientRect().width > 1.5).sort((a, b) => R(a)[0] - R(b)[0]), work = [...document.querySelectorAll(".work-bar:not(.idle), .chat-meta")].filter((e) => R(e)).map((e) => e.textContent.trim()).join(" ");
   const clip = [Math.max(row.getBoundingClientRect().left, 0), Math.min(row.getBoundingClientRect().right, (head.querySelector(".inst-switch, .panel-actions")?.getBoundingClientRect() || { left: innerWidth }).left || innerWidth)];
   return { name: R(h1), whole: h1.scrollWidth <= h1.clientWidth, topic: R(row.querySelector(".sub-topic-of > a, .sub-topic-chip, .sub-topic-new")), first: parts[0]?.className ?? "", cli: R(row.querySelector(".chat-cli, .cli-badge")), status: R(status), word: status ? status.textContent.trim() : "", drawn: !!status && parseFloat(getComputedStyle(status).fontSize) > 4, dot: R(dot), state: row.dataset.state || "", inside: !status || (R(status)[0] >= clip[0] - 0.6 && R(status)[1] <= clip[1] + 0.6),
     over: parts.some((e, i) => i && R(e)[0] < R(parts[i - 1])[1] - 0.6), work }; })()`;
@@ -40,7 +41,7 @@ for (const c of matrix("desk-light-zh-TW,desk-dark-en,phone-dark-zh-TW,phone-lig
         if (!phone && (!m.topic || !/sub-topic/.test(m.first) || m.topic[0] - m.name[1] > 20 || m.topic[0] < m.name[1])) say(name, `the sub-topics aren't right after the name (${m.first}, ${JSON.stringify([m.name, m.topic])})`);
         if (s.exec && !m.work) say(name, "the row at the message box says nothing"); if (name === "working" || name === "idle") await page.screenshot({ path: shotPath(SMOKE, c, `${k}-${w || "phone"}-${name}`), ...(phone ? {} : { clip: { x: 0, y: 0, width: w, height: 60 } }) }); }
       for (const [name, s, word] of LOUD) { await set(s); const m: any = await page.evaluate(LOOK); looks++; const heard = await page.locator(".p-chat > .panel-head .panel-sub").ariaSnapshot();
-        if (!m.status || !m.dot || !word.test(m.word)) { say(name, `no such state in the header ("${m.word}")`); continue; } if (!heard.includes(m.word)) say(name, "a screen reader doesn't get the word"); if (!phone && !m.drawn && k === "computer" && w === 1024 && m.state === "dot") dots.push(`${key} ${name}`); else if (m.drawn === phone) say(name, phone ? "the word shows on a phone" : "the word isn't drawn");
+        if (!m.status || !m.dot || !word.test(m.word)) { say(name, `no such state in the header ("${m.word}")`); continue; } if (!heard.includes(m.word)) say(name, "a screen reader doesn't get the word"); if (!phone && !m.drawn && k === "offline" && w === 1024 && m.state === "dot") dots.push(`${key} ${name}`); else if (m.drawn === phone) say(name, phone ? "the word shows on a phone" : "the word isn't drawn");
         if (m.cli && m.status[0] < m.cli[1] - 0.6) say(name, "it stands before the CLI"); if (!m.inside) say(name, "cut or under the tabs"); if (m.over) say(name, "parts overlap"); if (m.name[0] !== idle.name[0]) say(name, "the name moved");
         const shift = Math.abs((m.topic?.[0] ?? 0) - (idle.topic?.[0] ?? 0)); if (shift && m.whole) say(name, `the sub-topics moved ${shift} px though the name is whole`); moved = Math.max(moved, shift);
         if (name === "crashed") await page.screenshot({ path: shotPath(SMOKE, c, `${k}-${w || "phone"}-${name}`), ...(phone ? {} : { clip: { x: 0, y: 0, width: w, height: 60 } }) }); }

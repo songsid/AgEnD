@@ -109,6 +109,8 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="least"]:has(.chat-cli) > .runtime-machine-offline { flex: 0 1 auto; min-width: 5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .chat-cli-name { display: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .cli-product-mark { margin-right: 0; }
+/* Out of sight, not of a screen reader's reach. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:is([data-state="alone"], [data-state="dot"]):has(.chat-cli) > .runtime-machine-tag { position: absolute; flex: none; width: 1px; min-width: 0; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-state="dot"]:has(.chat-cli) > .chat-exception { font-size: 0; gap: 0; }
 /* M-5469: as much of the model as fits: all of it, its short name, an ID's end, or nothing. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .chat-cli-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -110,11 +110,11 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     // No model known, or no logo for this CLI: its name stays.
     expect([says(240, { cli: 90, rest: 150 }), says(239, { cli: 90, rest: 150 }), says(239, { ...named, names: [40, 100, 150] }, false)]).toEqual(["full", "logo", "none  short"]);
   });
-  it("M-5498: an exception without room gets some of a long name's, and only then is it its dot", () => {
+  it("M-5498: an exception without room gets some of a long name's, then the computer's, and only then is it its dot", () => {
     const at: Record<string, string> = {}, el = (o: object) => Object.assign(o, { setAttribute: (k: string, v: string) => { at[k] = v; }, removeAttribute: (k: string) => { delete at[k]; } });
-    const says = (missing: number, exception = true) => { const row = el({ clientWidth: 500, get scrollWidth() { return 500 + Math.max(0, missing - (at["data-state"] === "dot" ? 74 : at["data-state"] ? 18 : 0)); }, querySelector: (q: string) => (exception && q === ".chat-exception" ? {} : null) });
+    const says = (missing: number, exception = true) => { const row = el({ clientWidth: 500, get scrollWidth() { return 500 + Math.max(0, missing - ({ tight: 18, alone: 106, dot: 162 }[at["data-state"]!] ?? 0)); }, querySelector: (q: string) => (exception && q === ".chat-exception" ? {} : null) });
       chat.fitHeaderRow(row, el({ clientWidth: 20, scrollWidth: 20, querySelector: (q: string) => (q === ".cli-product-mark" ? {} : null) })); return at["data-state"]; };
-    expect([says(0), says(8), says(18), says(19), says(200), says(8, false)]).toEqual([undefined, "tight", "tight", "dot", "dot", undefined]);
+    expect([says(0), says(8), says(18), says(19), says(106), says(107), says(8, false)]).toEqual([undefined, "tight", "tight", "alone", "alone", "dot", undefined]);
   });
   it("an ID is cut at its start, so its telling end stays, on the button and on the text without one (Prism, #5900)", async () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), rtl = css.split("\n").filter((l) => l.includes("direction: rtl"));
