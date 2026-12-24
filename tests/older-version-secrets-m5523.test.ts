@@ -40,5 +40,5 @@ describe("before going back", () => {
 it("both ways back ask before anything is stopped, installed or recorded", () => {
   const src = readFileSync("src/cli.ts", "utf8"), back = src.slice(src.indexOf('.command("rollback")')), up = src.slice(src.indexOf("if (isUnrequestedDowngrade(pkgVersion, targetVersion, opts))"));
   expect(back.indexOf("await olderSecretsOk(version, opts.yes)")).toBeGreaterThan(back.indexOf("gateFleetControl(")); expect(back.indexOf("await olderSecretsOk(version, opts.yes)")).toBeLessThan(back.indexOf("await rollback({"));
-  expect(up.indexOf("await olderSecretsOk(targetVersion, opts.yes)")).toBeGreaterThan(0); expect(up.indexOf("await olderSecretsOk(targetVersion, opts.yes)")).toBeLessThan(up.indexOf("linuxInstallRefusal"));
+  expect(up.indexOf("await olderSecretsOk(goingTo, opts.yes)")).toBeGreaterThan(0); expect(up.indexOf("await olderSecretsOk(goingTo, opts.yes)")).toBeLessThan(up.indexOf("linuxInstallRefusal"));
 });

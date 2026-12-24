@@ -2140,7 +2140,9 @@ program
     }
 
     // M-5523: an older version asked for by name can't read the agents' secrets: said before anything is touched.
-    if (targetVersion && !await olderSecretsOk(targetVersion, opts.yes)) { failUpdateRecord(t("older.secrets.stayed")); return; }
+    // When the lookup gave no version, npm is still handed the one asked for (`pkg` above), so that one is judged.
+    const goingTo = targetVersion ?? (opts.version && isExactVersion(opts.version) ? opts.version : null);
+    if (goingTo && !await olderSecretsOk(goingTo, opts.yes)) { failUpdateRecord(t("older.secrets.stayed")); return; }
 
     // Check before any wait and again under the home lock on each install path.
     const { linuxInstallRefusal } = await import("./linux-runtime-downgrade.js");
