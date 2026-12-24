@@ -151,6 +151,7 @@ describe("host-only browser Hub setup",()=>{
     const p = await mount({ component: Wrap });
     await toAdmin(p); await submit(p); await click(p, "Create Hub");
     expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    const joining = p.root.querySelector(".s-hub-connect-fold") as any; expect([joining.className.includes("s-ui-disclosure"), !!joining.open]).toEqual([true, false]);   // M-5075: "Hub created" leads, not "Not connected"
     setHost(true); await settle(25);                                   // the fleet now has its Hub: Run this Hub is drawn
     await settleWhile(() => !p.root.querySelector("#hubRunOn"));       // M-5107: by time (up to 2 s), not 25 turns
     const run = p.root.querySelector("#hubRunOn") as any;
