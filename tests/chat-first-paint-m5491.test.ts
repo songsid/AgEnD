@@ -27,7 +27,7 @@ describe("the page's first frame", () => {
     for (const broken of [html.replace("<!--app-boot-->", ""), html.replace('src="/assets/theme.js"', 'src="/assets/other.js"'), "<title>x</title>"]) expect(withFirstPaint(broken)).toBe(broken);
   });
   it("without a remembered look it has AgEnD's own colours, dark and light", () => {
-    const tokens = ui("shared/tokens.css"), css = ui("shared/first-paint.css");
+    const tokens = ui("shared/tokens.css"), css = /<style>([\s\S]*?)<\/style>/.exec(out)![1]!;
     const first = (block: string, name: string) => new RegExp(`${name}: (#[0-9a-f]{6})`).exec(block)![1];
     const dark = tokens.slice(tokens.indexOf(":root")), light = tokens.slice(tokens.indexOf(':root[data-theme="light"] {'));
     for (const [block, from] of [[dark, css], [light, css.slice(css.indexOf(':root[data-theme="light"] {'))]] as const)

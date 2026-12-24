@@ -7141,11 +7141,22 @@ export function withEarlyReads(page: string): string {
 const FRAME = '<div class="fp" role="status" aria-busy="true" aria-label="Loading…"><div class="fp-head" aria-hidden="true"></div><div class="fp-fill"></div>'
   + '<div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div></div>';
 let firstPaint: { theme: string; script: string; css: string } | null = null;
+/** The frame's own colours, dark and light, as tokens.css has them: that file isn't there yet when the frame is drawn. Throws where it doesn't have them. */
+function frameColours(tokens: string): string {
+  const vars = (start: string) => {
+    const at = tokens.indexOf(start); if (at < 0) throw new Error("tokens.css");
+    const block = tokens.slice(at, tokens.indexOf("\n}", at));
+    const of = (name: string) => { const m = new RegExp(`${name}: (#[0-9a-f]{6});`).exec(block); if (!m) throw new Error(name); return m[1]; };
+    return `--fp-head: ${of("--bg")}; --fp-main: ${of("--bg")}; --fp-box: ${of("--surface")}; --fp-text: ${of("--text")};`;
+  };
+  const light = vars('\n:root[data-theme="light"] {');
+  return `:root { ${vars("\n:root {")} }\n@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ${light} } }\n:root[data-theme="light"] { ${light} }\n`;
+}
 export function withFirstPaint(page: string): string {
   try {
     const file = (name: string) => readFileSync(join(__dirname, "ui", "shared", name), "utf-8");
     const bare = (js: string) => js.replace(/^\s*\/\/.*\n/gm, "").trim();
-    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), css: file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
+    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), css: frameColours(file("tokens.css")) + file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
   } catch { return page; }
   const { theme, script, css } = firstPaint;
   const themeTag = /<script src="[^"]*\/theme\.js"><\/script>/, boot = /<!--app-boot-->[\s\S]*?<!--\/app-boot--><\/div>/;

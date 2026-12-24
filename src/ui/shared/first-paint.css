@@ -1,9 +1,6 @@
 /* M-5491: the chat page's first frame, in the page itself (web-api.ts withFirstPaint), so that it is drawn before the style sheets are there.
-   The shape of the chat to come: its header, its empty middle, its box. Colours and sizes: AgEnD's own (tokens.css; a test compares them),
-   or what the chat had when it was last open here (first-paint.js). It ends with the frame: the app draws over #app. */
-:root { --fp-head: #212121; --fp-main: #212121; --fp-box: #2f2f2f; --fp-text: #ececec; }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --fp-head: #ffffff; --fp-main: #ffffff; --fp-box: #f4f4f4; --fp-text: #0d0d0d; } }
-:root[data-theme="light"] { --fp-head: #ffffff; --fp-main: #ffffff; --fp-box: #f4f4f4; --fp-text: #0d0d0d; }
+   The shape of the chat to come: its header, its empty middle, its box. Colours and sizes: AgEnD's own (--fp-*, which the server takes from tokens.css),
+   or what the chat had when it was last open here (--look-*: first-paint.js). It ends with the frame: the app draws over #app. */
 html:has(.fp) { background: var(--look-main, var(--fp-main)); }
 html:has(.fp) body { margin: 0; }
 .fp { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--look-main, var(--fp-main)); color: var(--look-text, var(--fp-text)); }
