@@ -19,13 +19,15 @@ import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
-import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, boardReadOnly, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
+import { dotState } from "/assets/instance-nav.js";
+import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, boardReadOnly, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, recentlyDone, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
 // M-4548: StatusIcon and PriorityIcon are new exports on fleet-task-common.js; read via namespace so a stale tab still links.
 import * as taskCommon from "./fleet-task-common.js";
 const BoardStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 const BoardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+import { BranchIcon, cardSubTopicContext, subTopicOf } from "./fleet-task-sub-topic.js";
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
@@ -45,6 +47,37 @@ import { BatchBar, batchNeedsReason, batchSummaryText, pruneSelection, runBatchA
 const PROJECT_KEY = "agend_tasks_project";
 const QUERY_KEY = "agend_tasks_query";
 const DONE_OPEN_KEY = "agend_tasks_done_open";
+
+register("taskhome", {
+  en: {
+    kpiLabel: "Tasks overview metrics",
+    kpiWaiting: "Waiting on you",
+    kpiWaitingSub: "{0} awaiting reply · {1} to confirm",
+    kpiWaitingClear: "All clear",
+    kpiRunning: "Active Agents",
+    kpiRunningNone: "All idle",
+    kpiSubtopics: "Live sub-topics",
+    kpiSubArchived: "{0} archived",
+    kpiSubNone: "None active",
+    kpiDoneWeek: "Done this week",
+    kpiProjectsOne: "1 active project",
+    kpiProjectsCount: "{0} active projects",
+  },
+  "zh-TW": {
+    kpiLabel: "任務總覽指標",
+    kpiWaiting: "待你處理",
+    kpiWaitingSub: "{0} 待回覆 · {1} 待確認",
+    kpiWaitingClear: "目前皆已處理",
+    kpiRunning: "執行中 Agent",
+    kpiRunningNone: "目前皆待命",
+    kpiSubtopics: "活躍子主題",
+    kpiSubArchived: "{0} 已封存",
+    kpiSubNone: "目前無活躍子主題",
+    kpiDoneWeek: "本週完成",
+    kpiProjectsOne: "1 個進行中專案",
+    kpiProjectsCount: "{0} 個進行中專案",
+  },
+});
 
 /** The card the address names (`?card=`), or null. */
 const cardInAddress = () => { try { return new URLSearchParams(globalThis.location?.search || "").get("card") || null; } catch { return null; } };
@@ -443,14 +476,82 @@ function InstancesButton({ onClick }) {
   return html`<button type="button" class="btn" title=${t("tasks.instancesTip")} onClick=${onClick}><${Icon} name="team" size=${16} /><span class="tb-btn-label">${t("tasks.instances")}</span></button>`;
 }
 
+/** Compact 4-card KPI strip on Tasks Home computed purely from existing board cards and visible fleet instances. */
+function HomeKpiStrip({ cards, projects }) {
+  const { instances, exec, awaiting } = useStore(appStore);
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const qCount = asks.filter((c) => c.status === "blocked").length;
+  const cCount = asks.length - qCount;
+  const visInsts = Array.isArray(instances) ? instances : [];
+  const workingNames = visInsts
+    .filter((it) => it && !subTopicOf(it) && dotState(it, (exec || {})[it.name], (awaiting || {})[it.name]) === "working")
+    .map((it) => it.name);
+  const subInsts = visInsts.filter((it) => !!subTopicOf(it));
+  const liveSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state !== "archived"; }).length;
+  const archivedSubs = subInsts.length - liveSubs;
+  const now = Date.now();
+  const doneWeek = (Array.isArray(cards) ? cards : []).filter((c) => c && c.status === "done" && recentlyDone(c, now)).length;
+  const activeProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.archived).length;
+
+  return html`<section class="tb-kpi-strip" aria-label=${t("taskhome.kpiLabel")}>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${asks.length ? " is-warn" : " is-ok"}`} aria-hidden="true"></span>${t("taskhome.kpiWaiting")}</span>
+      <span class="tb-kpi-val">${asks.length}</span>
+      <span class="tb-kpi-sub">${asks.length ? t("taskhome.kpiWaitingSub", qCount, cCount) : t("taskhome.kpiWaitingClear")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${workingNames.length ? " is-accent is-pulse" : ""}`} aria-hidden="true"></span>${t("taskhome.kpiRunning")}</span>
+      <span class="tb-kpi-val">${workingNames.length}</span>
+      <span class="tb-kpi-sub" title=${workingNames.join(" · ")}>${workingNames.length ? workingNames.slice(0, 3).join(" · ") : t("taskhome.kpiRunningNone")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${liveSubs ? " is-accent" : ""}`} aria-hidden="true"></span>${t("taskhome.kpiSubtopics")}</span>
+      <span class="tb-kpi-val">${liveSubs}</span>
+      <span class="tb-kpi-sub">${archivedSubs ? t("taskhome.kpiSubArchived", archivedSubs) : liveSubs ? t("tasksub.stateOpen") : t("taskhome.kpiSubNone")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class="tb-st-dot is-ok" aria-hidden="true"></span>${t("taskhome.kpiDoneWeek")}</span>
+      <span class="tb-kpi-val">${doneWeek}</span>
+      <span class="tb-kpi-sub">${activeProjects === 1 ? t("taskhome.kpiProjectsOne") : t("taskhome.kpiProjectsCount", activeProjects)}</span>
+    </div>
+  </section>`;
+}
+
+/** 2-character monogram for a project card badge. */
+function projectMonogram(name) {
+  const words = String(name || "").trim().split(/[\s/_-]+/).filter(Boolean);
+  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  return String(name || "?").trim().slice(0, 2).toUpperCase() || "?";
+}
+
+/** 2-character initials for a non-overlapping Agent avatar stack. */
+function agentInitials(name) {
+  const parts = String(name || "").trim().split(/[-_\s]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return String(name || "?").trim().slice(0, 2).toUpperCase() || "?";
+}
+
 function Home({ cards, projects, boardOff = [], stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
   const loose = stats(NO_PROJECT).mains > 0;
+  // Distinct active assignees per project for non-overlapping avatar stacks on project tiles.
+  const membersByProject = useMemo(() => {
+    const map = new Map();
+    for (const c of cards || []) {
+      if (!c || c.status === "cancelled" || !c.assignee) continue;
+      const k = projectKey(c);
+      const set = map.get(k) || new Set();
+      set.add(c.assignee);
+      map.set(k, set);
+    }
+    return map;
+  }, [cards]);
+  const membersOf = (k) => [...(membersByProject.get(k) || [])].sort((a, b) => a.localeCompare(b));
   // Cards with no project, while the board has projects to put them in: the list below, and the tile first with its badge.
   const toSort = sortCount(cards, projects);
-  const looseTile = loose ? html`<${ProjectTile} project=${null} stats=${stats(NO_PROJECT)} sorting=${toSort} onOpen=${() => onOpenProject(NO_PROJECT)} />` : null;
+  const looseTile = loose ? html`<${ProjectTile} project=${null} stats=${stats(NO_PROJECT)} members=${membersOf(NO_PROJECT)} sorting=${toSort} onOpen=${() => onOpenProject(NO_PROJECT)} />` : null;
   return html`<div class="tb-home">
     <div class="list-head tb-head s-page-head"><div class="s-page-title"><h2>${t("tasks.projects")}</h2></div>
       <div class="tb-head-actions">
@@ -458,41 +559,53 @@ function Home({ cards, projects, boardOff = [], stats, tick = 0, writable, kbdCa
         <${InstancesButton} onClick=${onInstances} />
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
+    <${HomeKpiStrip} cards=${cards} projects=${projects} />
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${Waiting} cards=${cards} projects=${projects} boardOff=${boardOff} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
       ${toSort ? looseTile : null}
-      ${active.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}
+      ${active.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} members=${membersOf(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}
       ${toSort ? null : looseTile}
     </div>` : html`<${Empty} icon="tasks" title=${t("tasks.noProjects")} hint=${t("tasks.noProjectsHint")} />`}
     ${archived.length ? html`<div class="tb-archived">
       <button type="button" class="btn btn-ghost btn-sm" aria-expanded=${showArchived ? "true" : "false"} onClick=${() => setShowArchived(!showArchived)}>
         <${Icon} name="chevron" size=${14} cls=${showArchived ? "tb-chev open" : "tb-chev"} />${t("tasks.archived")} (${archived.length})</button>
-      ${showArchived ? html`<div class="tb-projects">${archived.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}</div>` : null}
+      ${showArchived ? html`<div class="tb-projects">${archived.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} members=${membersOf(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}</div>` : null}
     </div>` : null}
   </div>`;
 }
 
-function ProjectTile({ project, stats, sorting = 0, onOpen, onDialog, reload }) {
+function ProjectTile({ project, stats, members = [], sorting = 0, onOpen, onDialog, reload }) {
   async function setArchived(archived) {
     try { await boardApi.updateProject(project.id, { archived }); toast(t("tasks.projectSaved")); reload(); } catch (err) { toast(errorText(err), false); }
   }
   const name = project ? project.name : t("tasks.noProject");
   const desc = project ? project.description : t("tasks.noProjectDesc");
+  const shownMembers = members.slice(0, 4);
+  const extraMembers = members.length - shownMembers.length;
   return html`<div class=${`tb-project${project && project.archived ? " is-archived" : ""}${sorting ? " needs-sort" : ""}`}>
     <button type="button" class="tb-project-open" onClick=${onOpen}>
-      <span class="tb-project-name">${name}</span>
+      <span class="tb-proj-top">
+        <span class="tb-proj-mono" aria-hidden="true">${projectMonogram(name)}</span>
+        <span class="tb-project-name">${name}</span>
+      </span>
       ${desc ? html`<span class="tb-project-desc">${desc}</span>` : null}
       <span class="tb-project-pct" title=${t("tasks.percentTitle")}><span class="tb-pct">${stats.percent}%</span><${ProgressBar} progress=${stats.units} wide /></span>
-      <span class="tb-project-meta">
-        <span>${stats.mains === 1 ? t("tasks.mainOne") : t("tasks.mainCount", stats.mains)}</span>
-        ${sorting ? html`<span class="tb-flag st-review tb-sort-flag">${t("tasksort.tileBadge", sorting)}</span>` : null}
-        ${stats.waiting ? html`<span class="tb-flag st-review">${t("tasks.waiting", stats.waiting)}</span>` : null}
-        ${stats.blocked ? html`<span class="tb-flag st-blocked">${t("tasks.blockedN", stats.blocked)}</span>` : null}
-        ${stats.archived ? html`<span class="muted tb-project-archived">${t("tasksArchive.tile", stats.archived)}</span>` : null}
-        ${stats.lastActivity ? html`<span class="muted">${t("tasks.lastActivity", relTime(stats.lastActivity))}</span>` : null}
-        ${project && project.leadInstance ? html`<span class="muted tb-project-lead-chip">${t("tasks.projectLeadChip", project.leadInstance)}</span>` : null}
+      <span class="tb-proj-foot">
+        ${shownMembers.length ? html`<span class="tb-av-stack" aria-label=${shownMembers.join(", ")}>
+          ${shownMembers.map((m) => html`<span key=${m} class="tb-proj-av" title=${m}>${agentInitials(m)}</span>`)}
+          ${extraMembers > 0 ? html`<span class="tb-proj-av is-more">${`+${extraMembers}`}</span>` : null}
+        </span>` : null}
+        <span class="tb-project-meta">
+          <span>${stats.mains === 1 ? t("tasks.mainOne") : t("tasks.mainCount", stats.mains)}</span>
+          ${sorting ? html`<span class="tb-flag st-review tb-sort-flag">${t("tasksort.tileBadge", sorting)}</span>` : null}
+          ${stats.waiting ? html`<span class="tb-flag st-review">${t("tasks.waiting", stats.waiting)}</span>` : null}
+          ${stats.blocked ? html`<span class="tb-flag st-blocked">${t("tasks.blockedN", stats.blocked)}</span>` : null}
+          ${stats.archived ? html`<span class="muted tb-project-archived">${t("tasksArchive.tile", stats.archived)}</span>` : null}
+          ${stats.lastActivity ? html`<span class="muted">${t("tasks.lastActivity", relTime(stats.lastActivity))}</span>` : null}
+          ${project && project.leadInstance ? html`<span class="muted tb-project-lead-chip">${t("tasks.projectLeadChip", project.leadInstance)}</span>` : null}
+        </span>
       </span>
     </button>
     ${project && onDialog ? html`<${Menu} cls="tb-project-menu" items=${[
@@ -977,6 +1090,7 @@ function NowLine({ now, label = true }) {
  * A card whose agent is running says so with the "Running" mark in its status line (and keeps its accent edge and tint).
  */
 function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
+  const { instances } = useStore(appStore);
   const accepted = card.acceptance.filter((a) => a.done).length;
   const progress = card.progress;
   const hasSubs = !!progress && progress.total > 0;
@@ -991,6 +1105,9 @@ function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unr
   const run = runOf(card, runs, subs);
   const running = !!run && run.state === "working" && !run.shared;
   const status = tileStatus(card, { now, run, hasSubs });
+  const subCtx = cardSubTopicContext(card, instances);
+  const topRun = status && status.kind === "running" && status.run ? status.run : null;
+  const showStatusRow = !!status && !(status.kind === "running" && topRun && !status.now);
   const toggle = (e) => { e.stopPropagation(); onToggleSubs(); };
   const toggleTitle = expanded ? t("tasks.hideSubs") : t("tasks.showSubs");
   // The tile is a group, not a button: its title is the control (keyboard, screen readers); a click anywhere opens it.
@@ -1001,9 +1118,8 @@ function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unr
       <span class="tb-code">${card.id}</span>
       <${UnreadMark} unread=${unread} />
       <${BoardPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
-      <span class="tb-tile-tags">
-        ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span>` : null}
-      </span>
+      ${topRun ? html`<span class="tb-tile-run"><${RunMark} run=${topRun} /></span>` : null}
+      ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tile-tags"><span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span></span>` : null}
       <span class="tb-grow"></span>
       ${card.size ? html`<span class="tb-size" title=${t("tasks.size")}>${t(`tasks.size${card.size}`)}</span>` : null}
       ${onMore ? html`<button type="button" class="icon-btn tb-more tb-tile-more" aria-label=${t("taskview.more")} title=${t("taskview.more")}
@@ -1011,7 +1127,12 @@ function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unr
     </div>
     <button type="button" class="tb-tile-title" title=${writable ? `${card.title}\n${t("tasks.tileHint")}` : card.title}
       onClick=${(e) => { e.stopPropagation(); onOpen(card.id); }} onKeyDown=${onKeyMove}><span>${card.title}</span></button>
-    ${status ? html`<div class=${`tb-tile-status k-${status.kind}`}>
+    ${subCtx ? html`<div class="tb-tile-sub" title=${subCtx.branch || subCtx.title}>
+      <${BranchIcon} size=${12} />
+      <span>${subCtx.branch || subCtx.title}</span>
+      ${subCtx.state === "archived" ? html`<span class="tb-tile-sub-arch">· ${t("tasksub.archivedTag")}</span>` : null}
+    </div>` : null}
+    ${showStatusRow ? html`<div class=${`tb-tile-status k-${status.kind}`}>
       ${status.kind === "blocked" ? (status.reason
           ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${14} /><span>${status.reason}</span></div>`
           : html`<${NowLine} now=${status.now} />`)
@@ -1019,9 +1140,7 @@ function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unr
             <div class=${`tb-tile-waits${status.you ? " you" : ""}`} title=${status.label}>${status.label}</div>
             ${gap ? html`<div class="tb-tile-note wrapup" title=${gap}><span>${gap}</span></div>` : null}
           </div>`
-        : status.kind === "running" ? (status.run
-          ? html`<div class="tb-tile-run"><${RunMark} run=${status.run} />${status.now ? html`<${NowLine} now=${status.now} label=${false} />` : null}</div>`
-          : html`<${NowLine} now=${status.now} />`)
+        : status.kind === "running" ? html`<${NowLine} now=${status.now} label=${!topRun} />`
         : status.kind === "next" ? html`<${NowLine} now=${status.now} />`
         : html`<button type="button" class="tb-tile-progress" aria-expanded=${expanded ? "true" : "false"} title=${toggleTitle} onClick=${toggle}>
             <${ProgressBar} progress=${progress} wide />

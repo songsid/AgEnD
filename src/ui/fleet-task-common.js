@@ -543,10 +543,12 @@ export async function moveCard(card, to, extra = {}) {
     const shared = openBoundSub.otherOpenCards > 0;
     const r = await askSubTopicMovePrompt({
       title: gap ? t("tasks.confirmGapTitle", card.id) : t("tasksub.donePromptTitle", card.id),
+      subTopic: openBoundSub,
       textLabel: gap ? t("tasks.confirmGapLabel", gap) : null,
       requireText: false,
       confirmLabel: gap ? t("tasks.confirmAnyway") : t("tasks.confirm"),
       note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
+      safeNote: t("tasksub.archiveSafeNote"),
       checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
       defaultChecked: true,
     });
@@ -563,11 +565,13 @@ export async function moveCard(card, to, extra = {}) {
       const shared = openBoundSub.otherOpenCards > 0;
       const r = await askSubTopicMovePrompt({
         title: t("tasks.cancelTitle", card.id),
+        subTopic: openBoundSub,
         textLabel: t("tasks.cancelLabel"),
         requireText: false,
         confirmLabel: t("tasks.cancelConfirm"),
         danger: true,
         note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
+        safeNote: t("tasksub.archiveSafeNote"),
         checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
         defaultChecked: true,
       });

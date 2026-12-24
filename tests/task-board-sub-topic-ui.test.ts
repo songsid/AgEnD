@@ -430,4 +430,63 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     expect(i18n.t("tasksub.reopenInline", "修登入")).toBe("重新開啟已封存的子主題「修登入」");
     expect(i18n.t("tasksub.noteCloseFailed", "dev-a-sub1", "busy")).toBe("卡片已儲存，但子主題 dev-a-sub1 無法封存：busy");
   });
+
+  it("renders v3 layout across Home KPI strip, Zone 1 4-layer cards, Fleet Command showArchived toggle, Board/List branches, Card Detail left strip, and modal notices with zero .lbar", async () => {
+    // 1. Tasks Home: KPI strip (4 metrics) + project monogram & non-overlapping avatar stack + Zone 1 flat sub-topic context row.
+    await p.unmount();
+    (globalThis as any).localStorage.removeItem("agend_tasks_project");
+    await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|home-v3-${++mounts}|en` }));
+    await settle(10);
+    expect(qa(".tb-kpi-strip .tb-kpi-item")).toHaveLength(4);
+    expect(q(".tb-project .tb-proj-mono")).toBeTruthy();
+    expect(qa(".tb-project .tb-proj-av").length).toBeGreaterThanOrEqual(1);
+    // Zone 1 M-3 has semantic SVG icon micro-badge, flush-left title, flat sub-topic row inside .cmd-ask-body, reopen checkbox ABOVE .cmd-ask-foot, and zero .lbar.
+    const m3Card = q('[data-wait="M-3"]');
+    expect(m3Card.querySelector(".cmd-ask-badge.is-q svg")).toBeTruthy();
+    expect(m3Card.querySelector(".cmd-ask-body [data-ask-sub='dev-a-sub3']")).toBeTruthy();
+    expect(m3Card.querySelector(".cmd-ask-body .cmd-ask-reopen")).toBeTruthy();
+    expect(m3Card.querySelector(".cmd-ask-foot .cmd-ask-reply")).toBeTruthy();
+    expect(q(".lbar")).toBeNull();
+
+    // 2. Fleet Command: empty archived sub-topic dev-a-sub2 is hidden by default, revealed via Show archived toggle.
+    await mountProject({ view: "command" });
+    expect(q('[data-lane="dev-a-sub2"]')).toBeNull();
+    const showArchBtn = q(".cmd-show-archived");
+    expect(showArchBtn).toBeTruthy();
+    fire(showArchBtn, "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a-sub2"]')).toBeTruthy();
+    expect(q('[data-ask-card="M-2"] .cmd-ask-badge.is-c svg')).toBeTruthy();
+    expect(q('[data-ask-card="M-2"] .cmd-ask-watch')).toBeTruthy();
+    expect(q('[data-ask-card="M-2"] .cmd-ask-peek')).toBeTruthy();
+
+    // Confirm done modal on M-2 displays sub-topic preview bar + safe-archive notice strip.
+    fire(q('[data-ask-card="M-2"] .cmd-btn-ok'), "click");
+    await settle(6);
+    expect(q("dialog.tb-sub-move-dlg .tb-sub-bar .tb-sub-ico")).toBeTruthy();
+    expect(q("dialog.tb-sub-move-dlg .tb-notice-strip.is-ok")).toBeTruthy();
+    fire(q("dialog.tb-sub-move-dlg button.btn:not(.btn-primary)"), "click");
+    await settle(6);
+
+    // 3. Board & List views display linked sub-topic branch cleanly.
+    await mountProject({ view: "board" });
+    expect(text(q('[data-tile="M-2"] .tb-tile-sub'))).toContain("sub/dev-a/refactor-auth");
+    await mountProject({ view: "list" });
+    expect(q(".tb-list-head .tb-lh-sub")).toBeTruthy();
+    expect(text(q('[data-row="M-2"] .tb-row-sub'))).toContain("sub/dev-a/refactor-auth");
+
+    // 4. Card Detail: .tb-sub-bar sits in left editorial column (.tp-head) with .tb-sub-ico branch anchor; Start modal shows .tb-notice-strip.is-accent; zero .lbar.
+    (globalThis as any).history.replaceState(null, "", "/ui/fleet?card=M-2");
+    await mountProject({ view: "board" });
+    expect(q(".tp-head .tb-sub-bar .tb-sub-ico")).toBeTruthy();
+    expect(q(".tp-side .tb-sub-bar")).toBeNull();
+    expect(q(".lbar")).toBeNull();
+
+    (globalThis as any).history.replaceState(null, "", "/ui/fleet?card=M-1");
+    await mountProject({ view: "board" });
+    fire(q(".tp-head .tb-sub-start-btn"), "click");
+    await settle(6);
+    expect(q("dialog.tb-sub-start-dlg .tb-notice-strip.is-accent")).toBeTruthy();
+    expect(qa("[style]")).toEqual([]);
+  });
 });
