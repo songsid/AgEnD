@@ -1,12 +1,15 @@
 /** Host-owned first setup. No browser-supplied paths, PersonKey, secret reference or terminal confirmation. */
 import { randomBytes, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
+import type { networkInterfaces } from "node:os";
 import { z } from "zod";
 import type { RawConfigPatch } from "../../settings-api.js";
 import { canonicalArguments, personKeyString } from "../identity.js";
 import { person, validated } from "../validation.js";
 import { createHubDirectory, type HubDirectory, type HubDirectoryConfig, resolveDirectoryConfig } from "../directory/index.js";
-import { createHubInitializer, originProblems } from "./initializer.js";
+import { createHubInitializer, HOSTNAME, originProblems } from "./initializer.js";
+import { hubAddressPlace, hubListenAddresses, type HubAddressPlace } from "./address.js";
 import { hubIdentityProvider } from "./identity.js";
 import { realFleetProbe } from "./existing-fleet.js";
 import { createBrowserCertificate, recoverBrowserCertificate, importBrowserCertificate, type HubBrowserMaterial } from "./browser-certificate.js";
@@ -56,6 +59,9 @@ export interface HubWebInitDeps {
   browserCertificate?(origin: string): Promise<HubBrowserMaterial>;
   checkNetwork?: typeof checkHubInitNetworkForHome;
   inspectCertificate?: typeof inspectDirectoryCertificate;
+  /** M-5075 seams: tests never read this computer's network or resolve an outside name. */
+  interfaces?: () => ReturnType<typeof networkInterfaces>;
+  resolveName?: (host: string) => Promise<string[]>;
   fetchCa?: typeof fetchDirectoryCa;
   audit?(event: Omit<HubWebInitEvent, "v" | "id">): void;
   /** Physical reload after the initializer's enabling decision; never mints a Hub administrator session. */
@@ -253,6 +259,26 @@ export function createHubWebInitializer(deps: HubWebInitDeps) {
           } : undefined;
           check(j);
           return { v: 1, initialized: view.existingHub, incomplete: !!view.incomplete, existingFleet: view.existingFleet, ...(runtime ? { runtime } : {}) };
+        }
+        finally {
+          j.cancelled = true;
+        }
+      });
+    },
+    /** M-5075: this computer's addresses, for its own sign-in only: never over the fixed link. */
+    addresses(owner: Owner): string[] {
+      return owner.overLink ? [] : hubListenAddresses(deps.interfaces?.());
+    },
+    /** M-5075: where one entered host name leads, seen from this computer. One lookup, in the same bounded work as every other step. */
+    async place(host: string, owner: Owner): Promise<HubAddressPlace> {
+      if (owner.overLink) fail("denied");
+      if (!isIP(host) && !HOSTNAME.test(host)) fail("invalid");
+      const j = newJob(owner);
+      return run(j, async () => {
+        try {
+          const place = await hubAddressPlace(host, { interfaces: deps.interfaces, resolve: deps.resolveName });
+          check(j);
+          return place;
         }
         finally {
           j.cancelled = true;

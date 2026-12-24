@@ -11,7 +11,16 @@ register("hubSetup", {
     webOrigin: "Hub browser address", memberOrigin: "Member transport address", addressHint: "Use an HTTPS address that your users or fleets can reach, including its port.",
     webHost: "Browser interface address", webPort: "Browser port", memberHost: "Member interface address", memberPort: "Member port",
     listenHint: "Use an IP assigned to this computer. Loopback is for testing on this computer only. The two ports must be free and different.",
-    coexistence: "How this computer is used", dedicated: "Dedicated Hub", shared: "Hub alongside this user's existing Fleet", choose: "Choose…",
+    address: "Where will people open the Hub?", addressExample: "For example hub.example.com. The Hub uses port 19443 unless you add another.", addressHere: "Use this computer's address:",
+    plan: "People open {0}. Fleets connect to {1}.", planListen: "This computer listens on {0}, ports {1} and {2}.", planProxy: "Port {0} needs a reverse proxy that passes it on to port {1} on this computer.",
+    placeElsewhere: "{0} leads to another address, not to this computer. That's right if a reverse proxy or a router passes connections on. If not, check the name. To go on, press Continue again.",
+    placeUnresolved: "{0} can't be found yet. Ask whoever manages your network's names (DNS) to point it to this computer. You can go on now: press Continue again.",
+    placeSelf: "On this computer, {0} leads only to itself. Choose the address that others reach it on, then press Continue again.",
+    placeOnly: "Only this computer can open this Hub. That's fine for trying it out. For other people, enter a name or address they can reach. To go on, press Continue again.",
+    listenOn: "Address of this computer", addressInvalid: "Enter a name or address such as hub.example.com, without a path.", needListen: "Enter which address of this computer the Hub uses, under “Addresses and ports in detail”.",
+    sameHost: "You opened this AgEnD page at {0} too. The Hub needs a different name, so that the two sign-ins stay separate. Another port is not enough.",
+    checkingAddress: "Checking the address…", besideFleet: "AgEnD already runs on this computer. The Hub runs beside it, and your Fleet's settings stay as they are.", addressDetail: "Addresses and ports in detail",
+    coexistence: "How this computer is used", dedicated: "Dedicated Hub", shared: "Hub alongside this user's existing Fleet",
     coexistenceHint: "Setup does not install or change the operating system service. Existing Fleet settings stay in place.",
     certificate: "Browser certificate", generate: "Generate a certificate", import: "Paste certificate and private key", certPem: "Certificate chain (PEM)", keyPem: "Private key (write-only)",
     certificateHint: "A generated certificate causes a browser warning until your users trust it. Its fingerprint is shown before creation.",
@@ -44,7 +53,16 @@ register("hubSetup", {
     webOrigin: "Hub 瀏覽器位址", memberOrigin: "成員傳輸位址", addressHint: "請輸入使用者或 Fleet 連得到的 HTTPS 位址，包含連接埠。",
     webHost: "瀏覽器介面位址", webPort: "瀏覽器連接埠", memberHost: "成員介面位址", memberPort: "成員連接埠",
     listenHint: "請使用這台電腦上的 IP。回送位址只供這台電腦測試。兩個連接埠必須可用且不同。",
-    coexistence: "這台電腦的用途", dedicated: "專用 Hub", shared: "Hub 與這個使用者現有的 Fleet 共用", choose: "請選擇…",
+    address: "大家要用哪個位址開啟 Hub？", addressExample: "例如 hub.example.com。沒有加上連接埠時，Hub 使用 19443。", addressHere: "使用這台電腦的位址：",
+    plan: "大家開啟 {0}。Fleet 連接到 {1}。", planListen: "這台電腦在 {0} 的連接埠 {1} 和 {2} 接受連線。", planProxy: "連接埠 {0} 需要反向代理，把連線轉到這台電腦的連接埠 {1}。",
+    placeElsewhere: "{0} 指向其他位址，不是這台電腦。如果有反向代理或路由器會轉送連線，這樣就對了。如果沒有，請檢查名稱。要繼續，請再按一次「繼續」。",
+    placeUnresolved: "目前還找不到 {0}。請管理網路名稱（DNS）的人把它指向這台電腦。你可以先繼續設定：再按一次「繼續」。",
+    placeSelf: "在這台電腦上，{0} 只會指向電腦自己。請選擇其他人連得到的位址，再按一次「繼續」。",
+    placeOnly: "只有這台電腦能開啟這個 Hub，適合先試用。要讓其他人使用，請輸入他們連得到的名稱或位址。要繼續，請再按一次「繼續」。",
+    listenOn: "這台電腦的位址", addressInvalid: "請輸入名稱或位址，例如 hub.example.com，不要包含路徑。", needListen: "請在「位址與連接埠細節」輸入 Hub 要使用這台電腦的哪個位址。",
+    sameHost: "你也是用 {0} 開啟這個 AgEnD 頁面。Hub 必須使用不同的名稱，兩邊的登入才能分開。只更換連接埠還不夠。",
+    checkingAddress: "正在檢查位址…", besideFleet: "這台電腦已經在執行 AgEnD。Hub 會和它一起執行，Fleet 的設定維持不變。", addressDetail: "位址與連接埠細節",
+    coexistence: "這台電腦的用途", dedicated: "專用 Hub", shared: "Hub 與這個使用者現有的 Fleet 共用",
     coexistenceHint: "設定流程不會安裝或修改作業系統服務，現有 Fleet 設定會保留。",
     certificate: "瀏覽器憑證", generate: "產生憑證", import: "貼上憑證與私鑰", certPem: "憑證鏈（PEM）", keyPem: "私鑰（只寫入）",
     certificateHint: "產生的憑證在使用者信任之前，會觸發瀏覽器警告。建立前會顯示指紋。",
@@ -68,6 +86,6 @@ register("hubSetup", {
     uncertain: "無法確認結果。請先重新整理設定頁，確認 Hub 是否已建立，再嘗試一次。", caInvalid: "請使用一到四張 PEM CA 憑證，不要包含其他文字。",
   },
 });
-export const hs = key => t(`hubSetup.${key}`);
+export const hs = (key, ...args) => t(`hubSetup.${key}`, ...args);
 /** `name`: the administrator sign-in name the person typed (M-5073: "administrator" names it). */
-export const setupError = (code, name = "") => code === "administrator" ? t("hubSetup.administratorNotFound", name) : hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");
+export const setupError = (code, name = "") => ["addressInvalid", "needListen"].includes(code) ? hs(code) : code === "sameHost" ? hs(code, typeof location !== "undefined" ? location.hostname : "") : code === "administrator" ? t("hubSetup.administratorNotFound", name) : hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");
