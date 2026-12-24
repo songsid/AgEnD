@@ -404,7 +404,7 @@ function HubSharedAgentList({ client }) {
       : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
       <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
         <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
-        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<small class="note hub-fleet-version" data-hub-silent>${silentNote(e)}</small>` : null}</a>`)}</div>`}
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<span class="hub-fleet-version"><small class="note" data-hub-silent>${silentNote(e)}</small></span>` : null}</a>`)}</div>`}
   </div>`;
 }
 
