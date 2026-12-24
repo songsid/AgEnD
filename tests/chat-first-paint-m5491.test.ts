@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 import { withEarlyReads, withFirstPaint } from "../src/web-api.js";
 
 const ui = (f: string) => readFileSync(join(__dirname, "..", "src", "ui", f), "utf8"), html = ui("app.html");
@@ -129,12 +130,12 @@ describe("the chat drawn from the copy", () => {
     const was = (globalThis as any).matchMedia, win = windowOf(widths[0]), name = `ctl-t8${widths.length}${widths[0]}`, posts = () => waiting.filter((w) => w.path.startsWith("/ui/command")).length; (globalThis as any).matchMedia = win.mm;
     try {
       copies[name] = { saved: Date.parse(NOW), head: head(name, { context_pct: 82, effort: "high" }), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel(name)); await settle(10); for (const w of widths.slice(1)) { win.to(w); await settle(10); }
-      const wide = widths.at(-1) === 1200, controls = () => [...p.root.querySelectorAll('.p-chat .panel-head :is(button, a), .p-chat .dock :is(button, a, [role="button"], select)')] as any[];
+      const wide = widths.at(-1) === 1200, controls = () => ["button", "a", "select"].flatMap((tag) => [".panel-head", ".dock"].flatMap((part) => [...p.root.querySelectorAll(`.p-chat ${part} ${tag}`)])) as any[];
       const works = (e: any) => { if (e.disabled) return false; for (let x = e; x && x !== p.root; x = x.parentElement) if (inert(x)) return false; return true; };
       if (wide) for (const s of [".composer-tools .ctx-ring", ".composer-tools .composer-pick", "#attachBtn"]) expect(q(s), s).not.toBeNull();
-      expect(controls().length).toBeGreaterThan(3); expect(controls().filter((e) => works(e) && !/sb-open/.test(e.className)).map((e) => e.className || e.id)).toEqual([]);         // but the way back to the list
-      for (const b of p.root.querySelectorAll(".p-chat .dock button") as any) b.click(); store.setDraft(name, "/ctx"); await settle(5); q(".p-chat textarea").dispatchEvent(new (p.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle(5);
-      expect([posts(), store.state.drafts[name], q(".p-chat textarea").readOnly]).toEqual([0, "/ctx", false]);
+      expect(controls().length).toBeGreaterThan(3); if (wide) for (const c of ["ctx-ring", "composer-pick"]) expect(controls().some((e) => String(e.className).includes(c)), `${c} is looked at`).toBe(true); expect(controls().filter((e) => works(e) && !/sb-open/.test(e.className)).map((e) => e.className || e.id)).toEqual([]);         // but the way back to the list
+      for (const b of p.root.querySelectorAll(".p-chat .dock button") as any) b.click(); store.setDraft(name, "/ctx"); await settle(5); fire(q(".p-chat textarea"), "keydown", { key: "Enter" }); await settle(5);
+      expect([posts(), store.state.drafts[name], !!q(".p-chat textarea").readOnly || inert(q(".p-chat textarea"))]).toEqual([0, "/ctx", false]);
       status(name, { context_pct: 82, effort: "high" }); await settle(10);
       expect(controls().some((e) => works(e) && !/sb-open/.test(e.className))).toBe(true); expect(works(q("#attachBtn"))).toBe(true);
       if (wide) { expect([".composer-tools .ctx-ring", ".composer-tools .composer-pick"].map((s) => works(q(s)))).toEqual([true, true]); q(".composer-tools .ctx-ring").click(); await settle(5); expect(posts()).toBe(1); }
