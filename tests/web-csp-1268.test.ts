@@ -101,7 +101,7 @@ async function startFleet() {
 
 const lines = (code: string) => code.split("\n").filter(l => l.trim() && !/^\s*\/\//.test(l)).join("\n");          // without its comment and empty lines
 const ownScript = (file: string) => lines(readFileSync(`src/ui/shared/${file}`, "utf8"));
-const FIRST_READ = ownScript("early-reads.js"), THEME = ownScript("theme.js"), FIRST_PAINT = ownScript("first-paint.js");
+const FIRST_READ = ownScript("early-reads.js"), THEME = ownScript("theme.js"), FIRST_PAINT = ownScript("first-paint.js"), PLACES = ownScript("first-paint-sheets.js");
 describe("every panel as served", () => {
   it("each inline <script> carries this response's nonce, the CSP names that nonce and nothing inline, and the nonce is fresh each time", async () => {
     const h = await startFleet();
@@ -121,13 +121,13 @@ describe("every panel as served", () => {
           // M-3314: the app shell's only inline scripts are its import map, with this response's nonce, and its module
           // graph as data (application/json, which no policy runs); everything else that executes is external.
           // M-5149: a member's chat page has one more, its first read: our own file, whole and nothing else.
-          // M-5491: and two for its first frame: the theme (a file of its own on every other page) and the frame's colours.
+          // M-5491: and three for its first frame: the theme (a file of its own on every other page), the frame's colours, and the style sheets' place.
           if (path !== "/signin") {
             const code = inline.filter(a => !/^ type="application\/json" id="agend-modules"$/.test(a));
             const first = path === "/ui" ? [` nonce="${m![1]}"`] : [];
             expect(code, `${path}: the app shell's only inline scripts are its first read (a chat page) and its import map, with this response's nonce`)
-              .toEqual([...first, ` type="importmap" nonce="${m![1]}"`, ...first, ...first]);
-            expect([...res.body.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map(x => lines(x[1]!)), path).toEqual(first.length ? [FIRST_READ, THEME, FIRST_PAINT] : []);
+              .toEqual([...first, ` type="importmap" nonce="${m![1]}"`, ...first, ...first, ...first]);
+            expect([...res.body.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map(x => lines(x[1]!)), path).toEqual(first.length ? [FIRST_READ, THEME, FIRST_PAINT, PLACES] : []);
           }
           // Every response gets its own nonce, inline script or not.
           expect(m, `${path}: script-src names this response's nonce`).not.toBeNull();

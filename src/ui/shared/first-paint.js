@@ -16,9 +16,9 @@
   var COLOR = /^rgba?\([0-9., ]{5,40}\)$/, colours = { head: "--look-head", main: "--look-main", box: "--look-box", text: "--look-text" }, k;
   for (k in colours) if (COLOR.test(p[k])) root.style.setProperty(colours[k], p[k]);
   // The sizes only at the width they were measured at: a turned phone or a resized window has others.
-  var sizes = { headH: "--look-head-h", footH: "--look-foot-h", boxH: "--look-box-h" };
-  if (look.size && look.size.width === window.innerWidth) for (k in sizes) {
-    var v = look.size[k];
-    if (typeof v === "number" && v > 0 && v < window.innerHeight / 2) root.style.setProperty(sizes[k], Math.round(v) + "px");
-  }
+  var sizes = { headH: "--look-head-h", footH: "--look-foot-h", boxH: "--look-box-h", boxGap: "--look-box-gap" }, across = { mainL: "--look-main-l", boxL: "--look-box-l", boxW: "--look-box-w" };
+  if (!look.size || look.size.width !== window.innerWidth) return;
+  var set = function (to, v, below) { if (typeof v === "number" && v >= 0 && v < below) root.style.setProperty(to, Math.round(v) + "px"); };
+  for (k in sizes) set(sizes[k], look.size[k], window.innerHeight / 2);
+  for (k in across) set(across[k], look.size[k], window.innerWidth);
 })();

@@ -18,6 +18,11 @@ function painted(el) {
   }
   return null;
 }
+/** Where the frame's parts are, in px, at this window's width. */
+function sizes(main, head, foot, box) {
+  const [m, d, f, b] = [main, head, foot, box].map((el) => el.getBoundingClientRect()), r = Math.round;
+  return { width: globalThis.innerWidth, mainL: r(m.left), headH: r(d.height), footH: r(f.height), boxH: r(b.height), boxGap: r(f.bottom - b.bottom), boxL: r(b.left - m.left), boxW: r(b.width) };
+}
 /** Keeps the look of the chat `view` (.p-chat) of agent `name`: `theme` as the host sent it (null: none), in `mode`. */
 export function keepLook(name, view, theme, mode) {
   try {
@@ -27,7 +32,7 @@ export function keepLook(name, view, theme, mode) {
     // The label an agent chose for "working" is words, not a look.
     const { workingLabel: _words, ...look } = theme && typeof theme === "object" ? theme : {};
     const paint = { ...(old?.name === name ? old.paint : {}), [mode]: { palette: document.documentElement.getAttribute("data-palette") || "", head: painted(head), main: painted(main), box: painted(box), text: getComputedStyle(main).color } };
-    const size = h(head) > 0 && !document.querySelector(".shell.kb-open") ? { width: globalThis.innerWidth, headH: h(head), footH: h(foot), boxH: h(box) } : old?.name === name ? old.size : undefined;
+    const size = h(head) > 0 && !document.querySelector(".shell.kb-open") ? sizes(main, head, foot, box) : old?.name === name ? old.size : undefined;
     localStorage.setItem(KEY, JSON.stringify({ v: 1, name, theme: theme ? look : null, paint, ...(size ? { size } : {}) }));
   } catch { /* no storage: the next page starts with AgEnD's own look */ }
 }

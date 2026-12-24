@@ -7151,9 +7151,13 @@ export function withEarlyReads(page: string): string {
  * iPhone's home-screen app the screen is black until the first paint. The frame has the chat's shape and, from its last visit, its colours. A file that
  * can't be read, or a page that isn't as expected: the page as it was.
  */
+// The canvas: WebKit shows a page only once it has some text or a picture on it, or all its style sheets (LocalFrameView's "visually non-empty"), and
+// coloured boxes are neither. An empty canvas counts as a picture. It is out of sight.
 const FRAME = '<div class="fp" role="status" aria-busy="true" aria-label="Loading…"><div class="fp-head" aria-hidden="true"></div><div class="fp-fill"></div>'
-  + '<div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div></div>';
-let firstPaint: { theme: string; script: string; css: string } | null = null;
+  + '<div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div><canvas class="fp-seen" aria-hidden="true"></canvas></div>';
+/** The chat's own sheets, which its modules link (each with its mark, so that they find it done): the chat is drawn before a sheet asked for that late is there. */
+const CHAT_SHEETS = [["chat-work-bar.css", ' data-chat-work-bar-css="1"'], ["chat-motion.css", ' data-chat-motion-css="1"'], ["model-picker.css", ""]] as const;
+let firstPaint: { theme: string; script: string; css: string; places: string } | null = null;
 /** The frame's own colours, dark and light, as tokens.css has them: that file isn't there yet when the frame is drawn. Throws where it doesn't have them. */
 function frameColours(tokens: string): string {
   const vars = (start: string) => {
@@ -7169,18 +7173,20 @@ export function withFirstPaint(page: string): string {
   try {
     const file = (name: string) => readFileSync(join(__dirname, "ui", "shared", name), "utf-8");
     const bare = (js: string) => js.replace(/^\s*\/\/.*\n/gm, "").trim();
-    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), css: frameColours(file("tokens.css")) + file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
+    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), places: bare(file("first-paint-sheets.js")), css: frameColours(file("tokens.css")) + file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
   } catch { return page; }
-  const { theme, script, css } = firstPaint;
+  const { theme, script, css, places } = firstPaint;
   const themeTag = /<script src="[^"]*\/theme\.js"><\/script>/, boot = /<!--app-boot-->[\s\S]*?<!--\/app-boot--><\/div>/;
   const sheets = page.match(/<link rel="stylesheet" href="[^"]+">\n?/g) ?? [], auth = /<script src="[^"]*\/agend-auth\.js"><\/script>\n?/.exec(page)?.[0];
-  if (!themeTag.test(page) || !boot.test(page) || !sheets.length || !auth || /<\/(?:script|style)/i.test(theme + script + css)) return page;
+  if (!themeTag.test(page) || !boot.test(page) || !sheets.length || !auth || /<\/(?:script|style)/i.test(theme + script + css + places)) return page;
+  const app = sheets.find(s => s.includes("/app.css\"")); if (!app) return page;
+  const all = [...sheets, ...CHAT_SHEETS.map(([name, mark]) => app.replace("/app.css\"", `/${name}"${mark}`))];
   // Asked for at once all the same, ahead of the modules.
-  const preload = sheets.map(s => s.trim().replace('rel="stylesheet"', 'rel="preload" as="style"')).join("\n");
+  const preload = all.map(s => s.trim().replace('rel="stylesheet"', 'rel="preload" as="style"').replace(/ data-[^>]*/, "")).join("\n");
   let out = page; for (const s of [...sheets, auth]) out = out.replace(s, "");
   return out.replace(themeTag, () => `<script>${theme}</script>\n<style>${css}</style>\n<script>${script}</script>`)
     .replace("<title>", () => `${preload}\n<title>`)
-    .replace(boot, () => `${FRAME}</div>\n${sheets.join("")}${auth}`);
+    .replace(boot, () => `${FRAME}</div>\n${all.join("")}<script>${places}</script>\n${auth}`);
 }
 
 /**

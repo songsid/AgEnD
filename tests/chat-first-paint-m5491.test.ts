@@ -13,15 +13,30 @@ const ui = (f: string) => readFileSync(join(__dirname, "..", "src", "ui", f), "u
 describe("the page's first frame", () => {
   const out = withEarlyReads(withFirstPaint(html)), body = out.slice(out.indexOf("<body>")), head = out.slice(0, out.indexOf("<body>"));
   it("is drawn with nothing but the page: every style sheet and script that would hold it back comes after it", () => {
-    expect(head).not.toMatch(/<link rel="stylesheet"|<script src=/); expect(head.match(/<link rel="preload" as="style"/g)).toHaveLength(3);
+    expect(head).not.toMatch(/<link rel="stylesheet"|<script src=/); expect(head.match(/<link rel="preload" as="style"/g)).toHaveLength(6);
     const frame = body.indexOf('class="fp"'); expect(frame).toBeGreaterThan(0);
-    for (const f of ["tokens.css", "app.css", "loading.css", "agend-auth.js"]) expect(body.indexOf(`/assets/${f}"`), f).toBeGreaterThan(frame);
+    for (const f of ["tokens.css", "app.css", "loading.css", "chat-work-bar.css", "chat-motion.css", "model-picker.css", "agend-auth.js"]) expect(body.indexOf(`/assets/${f}"`), f).toBeGreaterThan(frame);
     expect(out.match(/<script type="module" src="\/assets\/app\.js">/g)).toHaveLength(1); expect(out.match(/theme\.js|sk-boot|app-boot/g)).toBeNull();
     expect(body).toMatch(/<div id="app" class="app-root"><div class="fp"[\s\S]*<\/div><\/div>\n<link rel="stylesheet"/);
   });
   it("its script and styles are bare tags, which sendPanelHtml gives the page's nonce; the theme is chosen before the frame's script reads it", () => {
     expect(head.match(/<script>/g)).toHaveLength(3); expect(head.match(/<style>/g)).toHaveLength(1); expect(head.indexOf("window.AgendTheme")).toBeLessThan(head.indexOf("agend_first_look"));
     expect(head.indexOf("agend_first_look")).toBeGreaterThan(0); expect(out).not.toMatch(/ style="/);
+  });
+  it("has something WebKit counts as a picture: it holds back a page of coloured boxes until the style sheets are there", () => {
+    expect(body).toMatch(/class="fp"[\s\S]*<canvas class="fp-seen" aria-hidden="true"><\/canvas><\/div><\/div>/); expect(ui("shared/first-paint.css")).not.toMatch(/\.fp-seen[^}]*(display: none|visibility)/);
+  });
+  it("brings the chat's own sheets with the marks its modules look for, under the page's own version", () => {
+    const at = (v: string) => withFirstPaint(html.replaceAll('"/assets/', `"/assets/${v}`)), sheets = (s: string) => s.slice(s.indexOf("<body>")).match(/<link rel="stylesheet"[^>]*>/g)!;
+    expect(sheets(at("v-0123456789ab/")).slice(3)).toEqual(['<link rel="stylesheet" href="/assets/v-0123456789ab/chat-work-bar.css" data-chat-work-bar-css="1">', '<link rel="stylesheet" href="/assets/v-0123456789ab/chat-motion.css" data-chat-motion-css="1">', '<link rel="stylesheet" href="/assets/v-0123456789ab/model-picker.css">']);
+    for (const mark of ["chat-work-bar", "chat-motion"]) expect(ui("panel-chat.js")).toContain(`link[data-${mark}-css="1"]`); expect(ui("model-picker.js")).toContain('link[href="${assetUrl("/assets/model-picker.css")}"]');
+  });
+  it("moves its sheets to the head, in order, before any module links one of its own; one goes from the body only when its own is there", () => {
+    const made: any[] = [], link = (href: string): any => ({ href, on: {} as Record<string, () => void>, removed: false, addEventListener(k: string, f: () => void) { this.on[k] = f; }, remove() { this.removed = true; }, cloneNode() { const c = link(href); made.push(c); return c; } });
+    const inBody = ["tokens", "app", "work-bar"].map(link), inHead: any[] = [];
+    new Function("document", ui("shared/first-paint-sheets.js"))({ querySelectorAll: (s: string) => (s === 'body > link[rel="stylesheet"]' ? inBody : []), head: { appendChild: (e: any) => inHead.push(e) } });
+    expect(inHead.map((l) => l.href)).toEqual(["tokens", "app", "work-bar"]); expect(inBody.some((l) => l.removed)).toBe(false);
+    made[1].on.load(); made[2].on.error(); expect([inBody.map((l) => l.removed), made.map((l) => l.removed)]).toEqual([[false, true, false], [false, false, true]]);
   });
   it("a page that isn't as expected is left as it is", () => {
     for (const broken of [html.replace("<!--app-boot-->", ""), html.replace('src="/assets/theme.js"', 'src="/assets/other.js"'), "<title>x</title>"]) expect(withFirstPaint(broken)).toBe(broken);
@@ -48,6 +63,11 @@ describe("the look remembered from the last visit", () => {
   it("colours and sizes for the chat that opens, also from the app's start address", () => {
     const want = { "--look-head": paint.head, "--look-main": paint.main, "--look-box": paint.box, "--look-text": paint.text, "--look-head-h": "91px", "--look-foot-h": "141px", "--look-box-h": "60px" };
     expect(run(look)).toEqual(want); expect(run(look, { path: "/ui" })).toEqual(want); expect(run(look, { path: "/" })).toEqual(want);
+  });
+  it("the box stands where it stood: beside the sidebar, over the line below it", () => {
+    const got = run({ ...look, size: { width: 1280, mainL: 248, headH: 52, footH: 102, boxH: 56, boxGap: 47, boxL: 136, boxW: 760 } }, { width: 1280 });
+    expect([got["--look-main-l"], got["--look-box-gap"], got["--look-box-l"], got["--look-box-w"]]).toEqual(["248px", "47px", "136px", "760px"]);
+    const odd = run({ ...look, size: { ...size, mainL: 0, boxL: -5, boxW: 5000, boxGap: "9px" } }); expect([odd["--look-main-l"], odd["--look-box-l"], odd["--look-box-w"], odd["--look-box-gap"]]).toEqual(["0px", undefined, undefined, undefined]);
   });
   it("nothing for another chat, mode, palette or page, or a damaged record; no sizes at another width", () => {
     for (const none of [run(look, { path: "/ui/chat/bob" }), run(look, { theme: "light" }), run(look, { palette: "mint" }), run(look, { path: "/settings" }), run("{oops"), run({ ...look, v: 2 }), run(null)]) expect(none).toEqual({});

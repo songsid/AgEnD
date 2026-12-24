@@ -9,7 +9,7 @@ const OUT = process.env.OUT!, JUDGE = process.env.JUDGE === "1"; mkdirSync(OUT, 
 const NAME = "report-writer-t100000000000000001", SHOWN = "Report Writer";
 const fx = await bootFixture({ port: 0, roster: [{ name: NAME, displayName: SHOWN, backend: "claude-code" }, { name: "helper", displayName: "Helper", backend: "codex" }] as any });
 fx.seedTheme(NAME, { accent: "#d9a13b", colors: { dark: { bg: "#18140c", surface: "#2a2318", text: "#f2e9d8", text2: "#cdbf9f", accent: "#d9a13b", agentBubble: "#221c12" }, light: { bg: "#fffaf0", surface: "#f5ecd9", text: "#1d1608", text2: "#5c4a26", accent: "#8a5a00", agentBubble: "#fbf3e2" } } });
-await seedChat(fx, [NAME] as any, 30);
+await seedChat(fx, [NAME] as any, 29);          // the last one is a message; its "status" rows lack the server's mark for one between agents, so the copy leaves them out
 let bad = 0; const ok = (what: string, pass: boolean, seen?: unknown) => { if (!pass) bad++; console.log(`${pass ? "ok  " : "FAIL"} ${what}${seen === undefined ? "" : ` — ${JSON.stringify(seen)}`}`); };
 
 /** In the page: one line per frame that differs from the one before. */
@@ -19,7 +19,7 @@ const RECORD = `(() => { const t0 = performance.now(), log = (window.__frames = 
   const at = (e, side) => (e ? Math.round(e.getBoundingClientRect()[side]) : null);
   const frame = () => { if (document.body) { const msgs = [...document.querySelectorAll(".p-chat .msg[data-key]")], newest = msgs.at(-1), head = seen(".panel-head") || seen(".fp-head") || seen(".sk-boot-head"), box = seen(".composer-box") || seen(".fp-box");
       const now = { first: !!seen(".fp") || !!seen(".sk-boot"), head: head ? colour(head) : null, headH: head ? Math.round(head.getBoundingClientRect().height) : null, title: seen(".panel-head h1")?.textContent.trim() ?? null, search: !!seen(".panel-head .sb-search"),
-        middle: colour(document.elementFromPoint(innerWidth / 2, innerHeight / 2) || document.body), messages: msgs.length, newest: newest?.dataset.key ?? null, bottom: at(newest, "bottom"), box: at(box, "top"), boxColour: box ? colour(box) : null,
+        middle: colour(seen(".chat-main") || seen(".chat-to-come") || seen(".fp") || document.body), messages: msgs.length, newest: newest?.dataset.key ?? null, bottom: at(newest, "bottom"), box: at(box, "top"), boxColour: box ? colour(box) : null,
         composer: !!seen(".p-chat textarea"), tools: document.querySelectorAll(".p-chat .msg.agent .msg-tools").length, kept: !!seen(".kept-line"), accent: getComputedStyle(document.querySelector(".p-chat") || document.documentElement).getPropertyValue("--accent").trim() };
       const s = JSON.stringify(now); if (s !== last) { last = s; log.push({ ms: Math.round(performance.now() - t0), ...now }); } } requestAnimationFrame(frame); };
   requestAnimationFrame(frame); })();`;
@@ -28,14 +28,17 @@ const LATE = Number(process.env.LATE_MS ?? 120), ANSWER = Number(process.env.ANS
 for (const c of matrix(process.env.CASES ?? "phone-dark-zh-TW,phone-light-en,desk-dark-en")) {
   const tag = `${c.device}-${c.theme}-${c.lang}`, { ctx, page, csp } = await fx.page(c, { path: `/ui/chat/${encodeURIComponent(NAME)}` }); console.log(`\n== ${tag}`);
   await page.waitForSelector(".p-chat textarea", { timeout: 20_000 }); await page.waitForSelector(".p-chat .msg[data-key]"); await wait(5_500);          // seen, kept and remembered
-  // The next visit, as a phone on a slow line: from the app's start address, like the home-screen app.
+  // The next visit, as a phone on a slow line: from the app's start address, like the home-screen app. Measured first without a picture: taking one slows the
+  // page down, and in WebKit it adds a style of its own, which the page's policy reports. Then once more for the pictures.
   await ctx.addInitScript({ content: RECORD });
   await ctx.route((u: URL) => u.pathname.startsWith("/assets/") || u.pathname.startsWith("/ui/js/"), async (r: any) => { await wait(LATE); await r.continue().catch(() => {}); });
   await ctx.route((u: URL) => ["/ui/history", "/ui/themes", "/ui/events", "/ui/stream"].includes(u.pathname), async (r: any) => { await wait(ANSWER); await r.continue().catch(() => {}); });
+  const settled = async () => { await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]") && !!document.querySelector(".p-chat textarea"), null, { timeout: 20_000 }); await wait(1_200); };
+  await page.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await settled();
+  const frames = await page.evaluate("window.__frames") as any[], v = await csp(), paint = await page.evaluate(() => Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1)), end = frames.at(-1);
+  const links = await page.evaluate(() => { const l = [...document.querySelectorAll('link[rel="stylesheet"]')], at = (n: string) => l.findIndex((x) => x.getAttribute("href")!.includes(`/${n}.css`)); return { body: l.filter((x) => !document.head.contains(x)).length, order: ["tokens", "app", "loading", "chat-work-bar"].map(at) }; });
   const go = page.goto(`${fx.base}/ui`, { waitUntil: "commit" }).catch(() => {}), t0 = Date.now(), shots: Array<[number, Buffer]> = [];
-  await go; for (let i = 0; i < 14; i++) { try { shots.push([Date.now() - t0, await page.screenshot({ timeout: 3_000 })]); } catch { /* the page is moving on */ } await wait(120); }
-  await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]") && !!document.querySelector(".p-chat textarea"), null, { timeout: 20_000 }); await wait(1_200);
-  const frames = await page.evaluate("window.__frames") as any[], paint = await page.evaluate(() => Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1)), end = frames.at(-1);
+  await go; for (let k = 0; k < 14; k++) { try { shots.push([Date.now() - t0, await page.screenshot({ timeout: 3_000 })]); } catch { /* the page is moving on */ } await wait(120); }
   for (const [ms, png] of shots) writeFileSync(join(OUT, `${tag}-${String(ms).padStart(5, "0")}.png`), png); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
   for (const f of frames) console.log("    ", JSON.stringify(f));
   const chat = frames.filter((f) => f.title !== null), titles = [...new Set(chat.map((f) => f.title))], shown = frames.filter((f) => f.messages > 0), drawn = frames.filter((f) => f.head);
@@ -45,6 +48,8 @@ for (const c of matrix(process.env.CASES ?? "phone-dark-zh-TW,phone-light-en,des
   ok("the header's and the middle's colours are the final ones from the first frame", same(drawn, "head").length === 1 && same(drawn, "middle").length === 1, { head: same(drawn, "head"), middle: same(drawn, "middle") });
   ok("the accent is the agent's as soon as there are messages", same(shown, "accent").length === 1, same(shown, "accent")); ok("the box is there with the messages", shown.every((f) => f.composer));
   const kept = shown.filter((f) => f.newest === end.newest); ok("the newest message does not move", same(kept, "bottom").length === 1, same(kept, "bottom")); ok("nor the box", same(drawn.filter((f) => f.box !== null), "box").every((y) => Math.abs(y - end.box) <= 1), same(drawn, "box"));
-  ok("nor the header's height", same(drawn, "headH").length === 1, same(drawn, "headH")); const v = await csp(); ok("no blocked script or style", v.length === 0, v); await ctx.close();
+  ok("nor the header's height", same(drawn, "headH").length === 1, same(drawn, "headH")); ok("no blocked script or style", v.length === 0, v);
+  ok("the first frame doesn't wait for the style sheets", frames[0]?.first && frames[0].ms < LATE, frames[0]?.ms);
+  ok("the style sheets end in the head, in their order, so that what is linked later wins", links.body === 0 && links.order.every((x: number, k: number) => x >= 0 && (!k || x > links.order[k - 1])), links); await ctx.close();
 }
 console.log(bad ? `\n${bad} differ` : "\nall ok"); await fx.close(); process.exit(JUDGE && bad ? 1 : 0);
