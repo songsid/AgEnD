@@ -40,14 +40,16 @@ function child(root: string, name: string, create = false): string {
   if (!within || within.startsWith(".." + sep) || within === "..") throw Error("General asset escaped its workspace");
   return target;
 }
+/** What a General on Windows reads of AgEnD's own installed skills: per file, and in all. The size test asks for action at 90%. */
+export const GENERAL_FILE_LIMIT = 128 * 1024, GENERAL_PACK_LIMIT = 1024 * 1024;
 export interface GeneralKnowledgePack { hash: string; files: Readonly<Record<string, string>> }
 export function loadGeneralKnowledge(cli: GeneralWorkspaceRequest["cli"], moduleDirectory = dirname(fileURLToPath(import.meta.url))): GeneralKnowledgePack {
   const root = join(moduleDirectory, "general-knowledge"); directory(root);
   const files: Record<string, string> = {}, skills = cli === "codex" ? ".agents" : ".claude";
   let total = 0;
   for (const name of GENERAL_KNOWLEDGE_FILES) {
-    const value = text(child(root, name), 128 * 1024); total += Buffer.byteLength(value);
-    if (total > 512 * 1024) throw Error("General knowledge pack is too large");
+    const value = text(child(root, name), GENERAL_FILE_LIMIT); total += Buffer.byteLength(value);
+    if (total > GENERAL_PACK_LIMIT) throw Error("General knowledge pack is too large");
     if (name.startsWith("skills/")) files[`${skills}/${name}`] = value;
     else files[cli === "codex" ? "AGENTS.md" : "CLAUDE.md"] = `${GENERAL_ROLE_INSTRUCTIONS}\n\n${value}`;
   }
@@ -84,7 +86,7 @@ export class RuntimeGeneralWorkspace {
     return raw;
   }
   private existing(cwd: string, name: string): string | null {
-    try { return hash(text(child(cwd, name), 128 * 1024)); } catch (error) {
+    try { return hash(text(child(cwd, name), GENERAL_FILE_LIMIT)); } catch (error) {
       if (missing(error)) return null;
       throw new GeneralManagedFileError(name, "General managed file cannot be verified");
     }
