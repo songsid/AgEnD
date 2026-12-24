@@ -87,6 +87,8 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     for (const [more, says, dot] of [[{ status: "crashed" }, "crashed", "bad"], [{ status: "stopped" }, "stopped", "off"], [{ status: "paused" }, "paused", "off"], [{ startup_phase: "starting" }, "starting", "busy"], [{ status: "stopped", startup_phase: "queued" }, "queued", "off"]] as const) {
       expect(await now(more)).toEqual(["sub-topic-chip", "chat-cli", "status", says]); expect($(pg, ".panel-sub .status .dot").className).toBe(`dot ${dot}`);
     }
+    // Its tooltip has what gives way to it where the row is too narrow.
+    await now({ status: "crashed", cli_adapter: "acp" }); expect($(pg, ".chat-exception").getAttribute("title")).toBe("crashed · ACP");
     expect(await now({})).toEqual(quiet);
   });
   it("the header's row gives up its parts in a fixed order until the rest is whole", () => {
@@ -110,7 +112,7 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     // No model known, or no logo for this CLI: its name stays.
     expect([says(240, { cli: 90, rest: 150 }), says(239, { cli: 90, rest: 150 }), says(239, { ...named, names: [40, 100, 150] }, false)]).toEqual(["full", "logo", "none  short"]);
   });
-  it("M-5498: an exception without room gets some of a long name's, then the computer's, and only then is it its dot", () => {
+  it("M-5498: an exception without room gets some of a long name's, then what only describes the agent goes, and only then is it its dot", () => {
     const at: Record<string, string> = {}, el = (o: object) => Object.assign(o, { setAttribute: (k: string, v: string) => { at[k] = v; }, removeAttribute: (k: string) => { delete at[k]; } });
     const says = (missing: number, exception = true) => { const row = el({ clientWidth: 500, get scrollWidth() { return 500 + Math.max(0, missing - ({ tight: 18, alone: 106, dot: 162 }[at["data-state"]!] ?? 0)); }, querySelector: (q: string) => (exception && q === ".chat-exception" ? {} : null) });
       chat.fitHeaderRow(row, el({ clientWidth: 20, scrollWidth: 20, querySelector: (q: string) => (q === ".cli-product-mark" ? {} : null) })); return at["data-state"]; };

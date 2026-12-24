@@ -82,9 +82,9 @@ export function exceptionLabel(inst) {
   if (!starting && (!inst?.status || inst.status === "running")) return "";
   return !starting && inst.status === "paused" ? t("app.statusPaused") : statusLabel(inst, "", null);
 }
-function ExceptionTag({ inst, computer = "" }) {
+function ExceptionTag({ inst, beside = [] }) {
   const label = exceptionLabel(inst);
-  return label ? html`<span class="status chat-exception" title=${[label, computer].filter(Boolean).join(" · ")}><span class=${`dot ${statusClass(inst, "", null)}`} aria-hidden="true"></span>${label}</span>` : null;
+  return label ? html`<span class="status chat-exception" title=${[label, ...beside].filter(Boolean).join(" · ")}><span class=${`dot ${statusClass(inst, "", null)}`} aria-hidden="true"></span>${label}</span>` : null;
 }
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
@@ -281,6 +281,7 @@ import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { ModeBadge } from "./adapter-mode.js";
+import * as adapterMode from "./adapter-mode.js";   // what a tab open since before may have an older copy of
 import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
@@ -944,7 +945,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
-    <${ExceptionTag} inst=${inst} computer=${machineTitle} />
+    <${ExceptionTag} inst=${inst} beside=${[machineTitle || (inst.runtime === "windows" ? "Windows" : ""), inst.native_cli_verification === "unverified" ? t("nativecli.unverified") : "", adapterMode.modeBadgeText?.(inst)]} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
@@ -1035,8 +1036,8 @@ const MODEL_TAIL_MIN = 64;
  * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
  * computer end in "…"; "Archive sub-topic" and "Discord sync paused" are icons, and an offline computer's name is in its
  * tooltip; and last, so are the way to the parent and "Windows". If an exception (M-5498) still lacks room then, a long name gives
- * it a little more; then the computer's name goes (the exception's tooltip has it); and only if that isn't enough, as beside
- * "Computer offline", is it its dot, as on a phone. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * it a little more; then what only describes the agent goes (its computer, ACP, an unverified CLI; the exception's tooltip has
+ * them); and only if that isn't enough is it its dot, as on a phone. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
  * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
 export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
