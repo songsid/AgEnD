@@ -20,7 +20,7 @@ const { beginSetup } = await import(REPO + "/src/setup-progress.ts");
 const play = { ready: false, needs: [] as string[], answered: false, sent: 0, ms: 0 };
 const fresh = () => {
   Object.assign(play, { ready: false, needs: [], answered: false, ms: 0 }); beginSetup(fx.fm.dataDir, "setup");
-  fx.fm.setupCheckInstance = new SetupCheck({ dataDir: fx.fm.dataDir, current: () => true, firstAgent: () => "helper", status: () => "running", ready: () => play.ready, needsYou: () => play.needs,
+  fx.fm.setupCheckInstance = new SetupCheck({ dataDir: fx.fm.dataDir, current: () => true, firstAgent: () => "helper", status: () => "running", startFailed: () => false, prepare: async () => {}, signIn: async () => "unknown", ready: () => play.ready, needsYou: () => play.needs,
     answeredSince: () => play.answered, send: async () => { play.sent++; return true; }, now: () => performance.now() + play.ms, sleep: (ms: number) => new Promise(r => setTimeout(r, Math.min(ms, 100))), log: () => {} });
 };
 try {
