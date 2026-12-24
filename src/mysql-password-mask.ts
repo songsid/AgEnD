@@ -33,42 +33,46 @@ const BEFORE_OPEN = /^[=([{:"'`$]/;
 /* `-p…` that is another command's own option, although a client's name is a word before it. Each needs both the command and the shape. */
 const FIND_TEST = /^(?:rint|rint0|rintf|rune|ath|erm)$/;
 const PORTS = /^(?:[\d.]+:|\[[\da-f:]+\]:)?\d{1,5}(?:-\d{1,5})?:\d{1,5}(?:-\d{1,5})?(?:\/(?:tcp|udp|sctp))?$/i;
+const CONTAINER = /^(?:docker|podman|nerdctl)$/;
 const FIND_RUNS = /^-(?:exec|execdir|ok|okdir)$/;
 /** Options of `docker run` with a value of their own, which can have a client's name; any other word with one is the image. */
 const CONTAINER_VALUE = /^(?:-[evhlwu]|--(?:name|hostname|network|net|network-alias|volume|volumes-from|env|env-file|label|link|mount|workdir|user|restart))$/;
 const FILE_TOOL = /^(?:cp|ls|mkdir|tar|rsync|install)$/, COMPILER = /^(?:gcc|g\+\+|cc|c\+\+|clang|clang\+\+)$/;
 
-/** The words of the command being read that decide whether a `-p…` is its own. */
-interface Command { client: boolean; first: string; find: boolean; compiler: boolean; container: 0 | 1 | 2; before: string }
-const newCommand = (): Command => ({ client: false, first: "", find: false, compiler: false, container: 0, before: "" });
+/**
+ * The words of the command being read that decide whether a `-p…` is its own: its first word, and whether it runs another
+ * command from here on (`run`), whose options are not its own. `client`: a client's name came before, here or in a command
+ * this one is in; `seen`: here.
+ */
+interface Command { client: boolean; seen: boolean; first: string; container: boolean; run: boolean; before: string }
+const newCommand = (client = false): Command => ({ client, seen: false, first: "", container: false, run: false, before: "" });
 function read(cmd: Command, word: string): void {
   if (!word) return;
   const client = CLIENT.test(word.slice(-WORD_TAIL)), { before } = cmd;
-  if (client) cmd.client = true;
-  // A client that is run takes the options after it: `find … -exec mysql …`, or the image of a container.
-  if (client && cmd.container === 2 && !word.startsWith("-") && !CONTAINER_VALUE.test(before)) cmd.container = 0;
-  cmd.before = word.length > 200 ? "" : word;
-  if (word.length > 200) return;
-  if (cmd.find && FIND_RUNS.test(word)) cmd.find = false;
+  if (/[`(]/.test(word)) Object.assign(cmd, newCommand(cmd.client));   // $(…), `…`: a command of its own
+  if (client) cmd.client = cmd.seen = true;
+  cmd.before = "";
+  if (word.length > 200) { cmd.first ||= "?"; return; }
   const name = word.replace(/^.*[/\\"'`(]/, "");
   if (!cmd.first && !/^\w+=/.test(word) && name !== "sudo" && name !== "env") cmd.first = name;
-  if (name === "find") cmd.find = true;
-  else if (COMPILER.test(name)) cmd.compiler = true;
-  else if (/^(?:docker|podman|nerdctl)$/.test(name)) cmd.container = 1;
-  else if (cmd.container === 1 && (name === "run" || name === "create")) cmd.container = 2;
+  else if (CONTAINER.test(cmd.first) && (name === "run" || name === "create")) cmd.container = true;
+  // The image of a container comes before the command run in it; so does find's -exec.
+  else if (cmd.container ? client && !word.startsWith("-") && !CONTAINER_VALUE.test(before) : cmd.first === "find" && FIND_RUNS.test(word)) cmd.run = true;
+  cmd.before = word;
 }
 function ownOption(cmd: Command, value: string): boolean {
-  if (value.length > 60) return false;
-  return (cmd.find && FIND_TEST.test(value)) || (cmd.compiler && value === "thread") || (cmd.container === 2 && PORTS.test(value))
+  if (cmd.run || value.length > 60) return false;
+  return (cmd.first === "find" && FIND_TEST.test(value)) || (COMPILER.test(cmd.first) && value === "thread") || (cmd.container && PORTS.test(value))
     || (FILE_TOOL.test(cmd.first) && /^[A-Za-z]{1,3}$/.test(value));
 }
 
 /**
  * Quoted text a command can be in. `end`: where its closing quote is (or, for text that is escaped but whose opening
- * quote is not in it, where that ends). `cmd`: the command it is an argument of, which goes on after it. `data`: opened where data has a quote (BEFORE_DATA). `none`: up to
+ * quote is not in it, where that ends). `cmd`: the command it is an argument of, which goes on after it; the text in it is
+ * read as a command of its own. `data`: opened where data has a quote (BEFORE_DATA). `none`: up to
  * where a quote that doesn't close was looked for, so it is looked for once.
  */
-interface Layer { quote: string; start: number; end: number; data: boolean; cmd: Command | null; none: Record<string, number> }
+interface Layer { quote: string; start: number; end: number; data: boolean; cmd: Command; none: Record<string, number> }
 
 type Range = [from: number, to: number];
 
@@ -88,7 +92,7 @@ class Scanner {
 
   constructor(private readonly text: string) {
     this.n = text.length;
-    this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: null, none: {} }];
+    this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: this.cmd, none: {} }];
   }
   private get depth(): number { return this.layers.length - 1; }
   private get top(): Layer { return this.layers[this.layers.length - 1]!; }
@@ -150,7 +154,10 @@ class Scanner {
     this.push(quote, j + length, end, k >= 0 && BEFORE_DATA.test(this.text[k]!));
     return true;
   }
-  private push(quote: string, start: number, end: number, data: boolean): void { this.layers.push({ quote, start, end, data, cmd: this.cmd.client ? { ...this.cmd } : null, none: {} }); }
+  private push(quote: string, start: number, end: number, data: boolean): void {
+    this.layers.push({ quote, start, end, data, cmd: this.cmd, none: {} });
+    this.cmd = newCommand(this.cmd.client);
+  }
   /** At `\"` outside any layer: the text is a piece of a JSON string. It is read as one up to its closing quote, or its line's end. */
   private openPiece(j: number): boolean {
     if (this.depth || !this.onThisLine('\\"', j + 2)) return false;
@@ -158,20 +165,28 @@ class Scanner {
     this.push('"', j, quote < 0 ? line : Math.min(quote, line), false);
     return true;
   }
-  private close(): void { const { cmd } = this.layers.pop()!; if (cmd) this.cmd = cmd; }
-  /** The place after the innermost layer's closing quote. */
-  private after(): number { const { end } = this.top; if (NEWLINE.test(this.text[end] ?? "\n")) return end; this.unit(end, this.depth - 1); return end + this.len; }
-  /** Does the innermost layer's closing quote also end the word? */
-  private endsWord(): boolean {
-    const depth = this.depth - 1, { end } = this.layers[depth]!;
-    let k = this.after(), closed = false;
+  /**
+   * Back to the command the innermost layer is an argument of. It keeps no option of its own if the layer ran a client
+   * (`"mysql"` alone is only its name), or closed inside a `$(…)`: then the quotes pair up differently (`"$(ssh db "mysql …")"`).
+   */
+  private close(): void {
+    const { cmd, start, end } = this.layers.pop()!, { client, seen, first } = this.cmd, body = this.text.slice(start, end);
+    const run = cmd.run || (seen && /\s/.test(body)) || body.lastIndexOf("$(") > body.lastIndexOf(")") || body.split("`").length % 2 === 0;
+    this.cmd = { ...cmd, client: cmd.client || client, seen: cmd.seen || seen, first: cmd.first || first, run };
+  }
+  /** The place after a layer's closing quote. */
+  private after(layer = this.depth): number { const { end } = this.layers[layer]!; if (NEWLINE.test(this.text[end] ?? "\n")) return end; this.unit(end, layer - 1); return end + this.len; }
+  /** Does a layer's closing quote also end the word? */
+  private endsWord(layer = this.depth): boolean {
+    const depth = layer - 1, { end } = this.layers[depth]!;
+    let k = this.after(layer), closed = false;
     for (; k < end; k += this.len) {
       const c = this.unit(k, depth);
       if (SPACE.test(c) || SEPARATOR.test(c) || c === ESCAPED_NEWLINE) return true;
       if (CLOSER.test(c)) closed = true;
-      else if (!closed || !AFTER_CLOSER.test(c)) return closed && this.top.data && /^["'`]/.test(c);
+      else if (!closed || !AFTER_CLOSER.test(c)) return closed && this.layers[layer]!.data && /^["'`]/.test(c);
     }
-    return true;
+    return !depth || this.endsWord(depth);   // both close here: does the outer one end it?
   }
 
   /**
@@ -236,7 +251,7 @@ class Scanner {
       if (SEPARATOR.test(c)) { this.cmd = newCommand(); last = c; i += length; continue; }
       if (this.cmd.client) {
         const start = this.valueStart(i), layer = this.top;
-        if (start >= 0 && this.depth && i === layer.start && layer.cmd && layer.quote !== "`") {   // "-p…": the whole argument is quoted
+        if (start >= 0 && this.depth && i === layer.start && layer.cmd.client && layer.quote !== "`") {   // "-p…": the whole argument is quoted
           const ends = this.endsWord();
           if (start < layer.end || !ends) { let end = layer.end; if (!ends) { end = this.after(); this.close(); end = this.valueEnd(end); } cut(i, end); i = end; continue; }
         } else if (start >= 0 && start <= layer.end && !SPACE.test(this.unit(start, this.depth)) && !SEPARATOR.test(this.ch)) {
@@ -255,10 +270,10 @@ class Scanner {
         const w = this.unit(j, this.depth), own = this.len;
         if (SPACE.test(w) || SEPARATOR.test(w) || w === "," || w === ESCAPED_NEWLINE || w === ESCAPED_SPACE) break;
         if (w === '"' || w === "'" || w === "`") {
-          if (j === i || BEFORE_OPEN.test(before)) { const word = text.slice(i, j); if (this.open(w, j, own)) { read(this.cmd, word); i = j + own; opened = true; break; } }
+          if (j === i || BEFORE_OPEN.test(before)) { const word = text.slice(i, j); if (this.open(w, j, own)) { read(this.top.cmd, word); i = j + own; opened = true; break; } }
         } else if (w === "\\") {
           const escaped = this.unit(j + own, this.depth);
-          if (escaped === '"' && !this.depth && (j === i || BEFORE_OPEN.test(before)) && this.openPiece(j)) { read(this.cmd, text.slice(i, j)); i = j; opened = true; break; }
+          if (escaped === '"' && !this.depth && (j === i || BEFORE_OPEN.test(before)) && this.openPiece(j)) { read(this.top.cmd, text.slice(i, j)); i = j; opened = true; break; }
           if (escaped === '"' || escaped === "'" || escaped === "`" || escaped === "\\") { before = escaped; last = ""; j += own + this.len; continue; }
         }
         before = last = w; j += own;

@@ -77,6 +77,8 @@ describe("M-5341: the MySQL password mask", () => {
     // A word goes on after the closing quote, also with one of , ) ] }. The rest of the line is hidden with it, as in #5731.
     [`sh -c "mysql -u root -pab"}sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -pab",sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`],
     [`sh -c 'mysql -u root -pab')sEcReT1 x`, `sh -c 'mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -p",sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -pab","sEcReT1" x`, `sh -c "mysql -u root -p[REDACTED]`],
+    // Two quotes that close together: the outer one doesn't end the word either.
+    [`ssh db "sh -c 'mysql -u root -pab'"sEcReT1 x`, `ssh db "sh -c 'mysql -u root -p[REDACTED]`], [`ssh db 'sh -c "mysql -u root -pab"'sEcReT1 x`, `ssh db 'sh -c "mysql -u root -p[REDACTED]`], [`ssh db "sh -c 'mysql -u root -p'"sEcReT1`, `ssh db "sh -c 'mysql -u root -p[REDACTED]`],
     // Only punctuation: hidden, as before.
     ["mysql -u root -p... shop", "mysql -u root -p[REDACTED] shop"], ["mysql -u root -p), shop", "mysql -u root -p[REDACTED] shop"],
     // A client that is run takes the options after it.
@@ -84,13 +86,23 @@ describe("M-5341: the MySQL password mask", () => {
     ["docker run --name db mysql:8 -p8080:80", "docker run --name db mysql:8 -p[REDACTED]"],
   ])("a value goes on to where a shell ends it: %j", (line, masked) => { expect(mask(line)).toBe(masked); expect(shown(maskAsBefore(line))).toBe(0); });
   it.each([
-    `{"command":"mysql -p","description":"x"}`, `["mysql -p", "x"]`, `run("mysql -p", x)`, `(see "mysql -p"). Then`, `{"a":["mysql -p"],"b":1}`, "docker run --name mysql -p3306:3306 mysql:8", "docker run -v /srv/mysql:/d -p 1:1 -p3306:3306 mysql:8", "find /etc/mysql -name x -print",
+    "ls $(mysql -u root -pabc -Ne 'select dir from t')", `mkdir "$(mysql -u root -pab -Ne 'select name from t')"`, "cp dump.sql `mysql -u root -pabc -Ne 'select dir from t'`", "tar xf dump.tar --to-command='mysql -u root -pabc shop'",
+    `rsync -a -e "mysql -u root -pab" x y`, "tar xf dump.tar --to-command='sudo mysql -u root -pabc shop'", "mysql -u root -D find -prune", "mysql -u root -D gcc -pthread", `find "$(mysql -u root -prune -Ne 'select dir from t')" -name x`,
+    "find . -name x -exec mysql -prune {} +", "docker run --rm mysql mysql -p80:80", "mysql -u root -D docker run -p80:80", `docker run -e "X=$(mysql -p80:80)" x`, `"mysql" -u root -D find -prune`,
+    "find . -name x -exec env 'A=b c' mysql -prune {} +", `"mysql" find -prune`, `/opt/${"x".repeat(220)}/mysql ls -pabc`,
+    `mkdir "$(ssh db "mysql -path ")"`, `mkdir "$(tar xf d.tar --to-command='mysql -e '\\''x y'\\'' -pabc ')"`, 'mkdir "`ssh db "mysql -path "`"',
+  ])("no other command's option is taken for one where a client runs: %s", line => {
+    const value = /-p([a-z\d:]+)/.exec(line)![1]!; expect(maskAsBefore(line)).toContain("-p[REDACTED]"); expect(mask(line)).toContain("-p[REDACTED]"); expect(mask(line)).not.toContain(`-p${value}`);
+  });
+  it.each([
+    "sudo find /etc/mysql -print", `bash -c "find /etc/mysql -print; ls mysql -pR"`, `find "/etc/mysql" -print`, `docker run --name "mysql" -p3306:3306 mysql:8`, "sudo gcc mysql.c -pthread", `find "$(dirname x)" /etc/mysql -print`,
+    `{"command":"sh -c 'mysql -p'","description":"x"}`, `{"command":"mysql -p","description":"x"}`, `["mysql -p", "x"]`, `run("mysql -p", x)`, `(see "mysql -p"). Then`, `{"a":["mysql -p"],"b":1}`, "docker run --name mysql -p3306:3306 mysql:8", "docker run -v /srv/mysql:/d -p 1:1 -p3306:3306 mysql:8", "find /etc/mysql -name x -print",
     `{"command":"sh -c 'mysql -p'\\nls"}`, `["mysql -p","next"]`,
   ])("and what follows a closed string stays: %s", line => { expect(mask(line)).toBe(line); });
 
   it("is never weaker than #5731, on 30,000 lines put together at random", () => {
     const parts = ["mysql", "mysqldump", "/usr/bin/mysql", "mysql.exe", "-u root", "-psEcReT1", "-p'sEcReT1 sEcReT1'", '-p"sEcReT1 sEcReT1"', '-p\\"sEcReT1 sEcReT1\\"', "-psEcReT1\\ sEcReT1", "-p$(echo sEcReT1)", '-p"$(echo "sEcReT1")"', "-p`echo sEcReT1`",
-      '"-psEcReT1 sEcReT1"', "-p", "-e 'a;b'", '-e "a|b"', "shop", "don't", ";", "&&", "|", "\n", "\\\n", '"', "'", "`", "(", ")", "$(", "\\", '\\"', "bash -c", "=", ",", "docker run", "find", "ls", "-print", "-pthread", "-pab\u00a0sEcReT1", "-pab\fsEcReT1", "-pab\u3000sEcReT1", '-pab"}sEcReT1', '-pab",sEcReT1', "-pab')sEcReT1", " ", " ", " ", " ", " ", " ", " "];
+      '"-psEcReT1 sEcReT1"', "-p", "-e 'a;b'", '-e "a|b"', "shop", "don't", ";", "&&", "|", "\n", "\\\n", '"', "'", "`", "(", ")", "$(", "\\", '\\"', "bash -c", "=", ",", "docker run", "find", "ls", "-print", "-pthread", "-pab\u00a0sEcReT1", "-pab\fsEcReT1", "-pab\u3000sEcReT1", '-pab"}sEcReT1', '-pab",sEcReT1', "-pab')sEcReT1", `-pab'"sEcReT1`, `-pab"'sEcReT1`, " ", " ", " ", " ", " ", " ", " "];
     let seed = 5341, hidden = 0;
     const random = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
     const weaker: string[] = [];
