@@ -105,16 +105,17 @@ export class ParkedNotices {
    * what the live notice already says touches nothing (an edit would only cost the Telegram link entities the post
    * carried). An edit that fails (the message was deleted by hand, or is too old to edit) posts a fresh one and
    * retires the old.
+   * `again` (#5906, a reminder): a new message, so people are notified, and the one it replaces goes once it is posted.
    */
-  show(instanceName: string, place: ParkedNoticePlace, text: string): Promise<void> {
+  show(instanceName: string, place: ParkedNoticePlace, text: string, again = false): Promise<void> {
     return this.serial(keyOf(instanceName, place), async () => {
       const key = keyOf(instanceName, place);
       const current = this.live.get(key);
-      if (current && this.shown.get(current) === text) {
+      if (current && !again && this.shown.get(current) === text) {
         if (this.durableRevision < this.requestedRevision) await this.persist();
         return;
       }
-      if (current) {
+      if (current && !again) {
         const adapter = this.deps.adapterFor(current.adapterId);
         try {
           if (!adapter) throw new Error("adapter gone");
@@ -142,6 +143,8 @@ export class ParkedNotices {
       const row: ParkedNoticeRow = { instanceName, place, ...posted };
       this.live.set(key, row);
       this.shown.set(row, text);
+      this.deps.logger.info({ instanceName, place, messageId: row.messageId, ...(again ? { reminder: true } : {}) }, "Parked-dialog notice posted");
+      if (current && again) void this.retire(current).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retirement failed"));
       await this.persist();
     });
   }
@@ -235,6 +238,7 @@ export class ParkedNotices {
     }
     if (done) {
       this.retiring.delete(row);
+      this.deps.logger.info({ instanceName: row.instanceName, place: row.place, messageId: row.messageId }, "Parked-dialog notice taken back");
       await this.persist();
       return;
     }

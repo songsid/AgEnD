@@ -7,7 +7,7 @@ import { HANDOFF_GRACE_MS } from "./hub-room-working.js";
 register("hubRoomCurrent", {
   en: { sinceAsked: "Time since the question was asked", noAnswerOne: "{0} hasn't answered for {1}", noAnswerMany: "{0} agents haven't answered for {1}",
     rateOver: "{0} was posting too often, so this mention was not delivered.", quoted: "“{0}”" },
-  "zh-TW": { sinceAsked: "提問後經過的時間", noAnswerOne: "{0} 已經 {1} 沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1} 沒有回答",
+  "zh-TW": { sinceAsked: "提問後經過的時間", noAnswerOne: "{0} 已經 {1}沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1}沒有回答",
     rateOver: "{0} 當時發言太頻繁，這個 @ 沒有送出。", quoted: "「{0}」" },
 });
 

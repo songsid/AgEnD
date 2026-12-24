@@ -37,6 +37,7 @@ function reference(source: RoomEvent): RoomEvent {
       if (typeof parent !== "string") throw Error("Missing parent reference");
       data.parentId = parent;
     }
+    if (source.data.missNotice === true) data.missNotice = true;   // S-679
   }
   if (type === "presence.changed") {
     if (typeof source.data.memberId !== "string") throw Error("Missing member reference");

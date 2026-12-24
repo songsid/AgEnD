@@ -9,6 +9,7 @@ import { chatPath } from "/assets/app-route.js";
 import { navigate } from "/assets/app-nav.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Menu } from "/assets/ui-menu.js";
+import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { namesOf } from "/assets/instance-nav.js";
@@ -296,11 +297,13 @@ export function SubTopicChildLine({ name, inst }) {
   const sub = subTopicOf(inst);
   const busy = useArchiving(name);
   if (!sub) return null;
-  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", shownAs(inst.parent))}</a>
-    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span role="status">${ts("discordPaused")}</span>` : null}
+  // M-5472: its tooltip has what the row may have no room for: the parent's whole name, and that it is kept open.
+  const of = ts("of", shownAs(inst.parent)), whole = !guestPage() && sub.state === "open" && sub.keep_open ? `${of} · ${ts("keptOpenNote")}` : of;
+  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)} title=${whole} aria-label=${whole}><${Icon} name="back" size=${14} /><span class="sub-topic-word">${of}</span></a>
+    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span class="sub-topic-paused" role="status" title=${ts("discordPaused")} aria-label=${ts("discordPaused")}><${Icon} name="alert" size=${14} /><span class="sub-topic-word">${ts("discordPaused")}</span></span>` : null}
     ${!guestPage() && sub.state === "open" && sub.keep_open ? html`<span class="sub-topic-kept">${ts("keptOpenNote")}</span>` : null}
-    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>`
-      : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
+    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" title=${ts("close")} aria-label=${ts("close")} disabled=${busy} onClick=${() => closeSubTopic(name)}><${Icon} name="clock" size=${14} /><span class="sub-topic-word">${ts("close")}</span></button>`
+      : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status" title=${ts("writing")}>${ts("writing")}</span>` : null}</span>`;
 }
 /** Settings, on a child's own page (D9): it takes its settings from its parent; Archive sub-topic while open. */
 export function SubTopicSettingsNote({ name }) {
