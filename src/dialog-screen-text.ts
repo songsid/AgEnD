@@ -33,11 +33,11 @@ function maskKeyBody(line: string): string {
  * pattern, and nothing from around it (a command, a path); null when the matched row is not a question.
  */
 export function dialogQuestion(pattern: RegExp, pane: string): string | null {
-  const text = pane.replace(ANSI, "").replace(/\r/g, "").replace(CONTROLS, "");
+  const text = maskSecrets(pane.replace(ANSI, "").replace(/\r/g, "").replace(CONTROLS, ""));
   const hit = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).exec(text);
   if (!hit) return null;
   const row = hit[0].trim();
-  return row.length <= 160 && !row.includes("\n") && /[?？]$/.test(row) ? maskSecrets(row) : null;
+  return row.length <= 160 && !row.includes("\n") && /[?？]$/.test(row) ? row : null;
 }
 
 export function dialogScreenText(pane: string | null | undefined, limits: { lines: number; bytes: number } = { lines: SCREEN_MAX_LINES, bytes: SCREEN_MAX_BYTES }): string {
