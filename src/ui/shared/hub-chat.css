@@ -307,6 +307,14 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    Stop folds to an icon on a phone; a Hub question's Withdraw says what it does). Still a full tap target on touch. */
 .hub-dock .work-bar .btn-stop { flex: none; margin-left: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
 @media (max-width: 899px), (pointer: coarse) { .hub-dock .work-bar .btn-stop { min-height: var(--tap, 44px); min-width: var(--tap, 44px); } }
+/* S-679 (Lumen): on a wide page Withdraw follows its sentence instead of sitting at the far end of the row. */
+@media (min-width: 900px) {
+  .hub-dock .work-bar .lbl { flex: 0 1 auto; }
+  .hub-dock .work-bar .btn-stop { margin-left: 0; }
+}
+/* S-679: an agent that left the last questions unanswered, right over the box: read before the next one is asked. */
+.hub-dock .hub-room-silent { margin: 0; padding: 0 var(--s-2); color: var(--text); line-break: strict; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-dock .hub-room-silent:is(:lang(zh), :lang(ja), :lang(ko)) { word-break: auto-phrase; }
 .hub-dock .work-bar .btn-stop .icon { display: none; }
 .hub-dock .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }
 

@@ -47,6 +47,7 @@ import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
 import { activeWorkers, rateStopEnds, rateStopOver, reportedWorking, unansweredQuestion } from "./hub-room-current.js";
 import { endedText, lateText, waitingLine } from "./hub-room-waiting.js";
+import { silentChange } from "./hub-room-silent.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -421,7 +422,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     const author = m.author || {}, kind = author.kind;
     const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-released" && !m.text ? t("hubPolicyReleased.line", m.author?.name || "") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
     if (policyLine && m.answerTo && !m.text) {
-      out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
+      out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", ts: iso(m.at), text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
       continue;
     }
     // An answer still to come (queued, or being worked on: the working bar says who) is never an empty bubble.
@@ -1035,6 +1036,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!st.live) return;
     if (r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
   }
+  // S-679: how many questions each agent left unanswered comes with the room's own read. An answer clears it here at once; a
+  // question that ended is one read, also when several end together.
+  let silentTimer = null;
+  const noteSilent = (m, prev) => {
+    if (st.detail?.room?.kind !== "group") return;
+    const change = silentChange(m, prev, st.detail.members);
+    if (change === "answered") st.detail = { ...st.detail, members: st.detail.members.map((x) => { if (x.id !== m.author.id) return x; const { unanswered, ...rest } = x; return rest; }) };
+    if (change !== "read") return;
+    if (st.parked) { dirtyWhileParked = true; return; }
+    if (silentTimer) return;
+    silentTimer = setTimeout(() => { silentTimer = null; if (!st.live) return; if (st.parked) dirtyWhileParked = true; else void readDetail().then(changed); }, 300);
+    silentTimer?.unref?.();
+  };
   // An event can fill an existing waiting row. Edits, reactions, history and reconnect pages stay silent.
   const entered = new Set();
   const onMessage = (added) => (d) => {
@@ -1046,6 +1060,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       && (prev ? fillsAnswer(prev, m) : added && hasContent(m));
     const incoming = fresh && !isMine(m.author, st.detail?.me?.id || meId);
     const sender = incoming && authorLine(m.author, false, st.detail?.room?.kind === "direct");
+    noteSilent(m, prev);
     live(m);
     if (!added && d.parent) liveParent(d.parent);
     // Only a live first delivery starts motion. Own sends enter through the outbox.
@@ -1399,7 +1414,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; st.parked = false; if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; } revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
+    stop() { st.live = false; st.parked = false; if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; } if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; } revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
   };
 }
 
@@ -2001,7 +2016,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // answered in place and moved to the room's newest sequence (a message.updated, the same count), so with the count alone
   // the room stayed unread (its list badge 1) while the answer was on screen. A hidden tab marks nothing: it stays unread.
   const last = store.raw().at(-1);
-  const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
+  // S-679: a question of mine that ended with no answer is unread too, and stays where it was asked: seen here, it is read.
+  const meHere = detail?.me?.id, missed = meHere ? store.raw().filter((m) => m.stage === "not-answered" && m.askedBy === meHere).length : 0;
+  const newest = `${last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : ""}|${missed}`;
   // A floating conversation may cover the newest message behind it. Catch-up
   // completions must consult the current placement too.
   const behindFloat = useRef(false);
