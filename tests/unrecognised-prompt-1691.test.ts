@@ -647,11 +647,11 @@ describe("#1691: the episode", () => {
     } finally { r.stop(); }
   });
 
-  it("held for an hour: one report, one Needs-you item, no keys", async () => {
+  it("held for an hour: one report and one reminder (#5906), one Needs-you item, no keys", async () => {
     const r = rig();
     try {
       await r.poll(60 * 60_000);
-      expect(unrecognised(r.parked)).toHaveLength(1);
+      expect(unrecognised(r.parked).map((e: any) => e.waitedMs !== undefined)).toEqual([false, true]);
       expect(r.needsYou()).toHaveLength(1);
       expect(await r.held()).toBe("dialog");
       expect([r.keys, r.pasted]).toEqual([[], []]);
