@@ -21,9 +21,9 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); resetSyncWorkAttributionForTests(); });
 
 const close = vi.fn();
-function watch(cpuWait: CpuWaitClock | undefined = { read: () => waitMs, close }) {
+function watch(cpuWait: CpuWaitClock | undefined = { read: () => waitMs, close }, cpuSource: "main-thread" | "process" = "main-thread") {
   const warn = vi.fn();
-  const w = startEventLoopWatch({ logger: { warn }, intervalMs: 3_600_000, cpuWait, cpuSource: "main-thread", cpuUsage: () => ({ user: cpuMs * 1_000, system: 0 }),
+  const w = startEventLoopWatch({ logger: { warn }, intervalMs: 3_600_000, cpuWait, cpuSource, cpuUsage: () => ({ user: cpuMs * 1_000, system: 0 }),
     histogram: { max: 2_000e6, mean: 20e6, percentile: () => 100e6, enable: () => true, disable: () => true, reset() {} },
     gcObserver: () => ({ observe() {}, disconnect() {}, takeRecords: () => [] }), loadAverage: () => [5, 4, 3], cores: 6 });
   return { w, warn, last: () => ({ gap: warn.mock.calls.at(-1)![0].longestProbeGap, text: warn.mock.calls.at(-1)![1] as string }) };
@@ -45,6 +45,11 @@ describe("what the longest gap waited for", () => {
   it("the kernel doesn't tell, or stops telling: the line reads as before", () => {
     const { w, last } = watch(); waitMs = null; gap(2_000, 100, 0); w.check(); w.stop();
     expect(last().gap).not.toHaveProperty("cpuWaitMs"); expect(last().gap).not.toHaveProperty("blockedMs"); expect(last().text).toContain("the main thread got 100ms of CPU: the thread was not running");
+  });
+  it("only the whole process's CPU is known: no split, though the main thread waited while a worker was busy (Prism, #5896)", () => {
+    const read = vi.fn(() => waitMs), { w, last } = watch({ read, close }, "process"); gap(1_000, 1_000, 1_000); w.check(); w.stop();
+    expect(last().gap).toMatchObject({ lateMs: 1_000, cpuMs: 1_000, cpuOf: "process", verdict: "unclear" }); expect(last().gap).not.toHaveProperty("cpuWaitMs"); expect(last().gap).not.toHaveProperty("blockedMs");
+    expect(last().text).toContain("in which the whole process (all threads) got 1000ms of CPU: not enough to tell"); expect(last().text).not.toMatch(/waited|for at least/); expect(read).not.toHaveBeenCalled();
   });
   it("stopping closes the kernel's file", () => { close.mockClear(); watch().w.stop(); expect(close).toHaveBeenCalledOnce(); });
 });

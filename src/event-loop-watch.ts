@@ -31,7 +31,7 @@ import { availableParallelism, loadavg } from "node:os";
  *    review) — so the WARN never says the gap held that stall. Gaps late by less than half the stall threshold are not
  *    reported at all.
  * Running and waiting need opposite fixes: the fleet's own synchronous work, or the host's load and slow system calls.
- * Which of those two it waited for (M-5458) is said where Linux tells how long the thread stood in line for a free CPU:
+ * Which of those two it waited for (M-5458) is said where the CPU is the main thread's own and Linux tells how long it stood in line for a free one:
  * what neither that nor the CPU explains of the late part it was blocked, "at least", because the on-time interval's own
  * CPU and waiting are in both numbers.
  */
@@ -128,7 +128,9 @@ export function startEventLoopWatch(opts: {
   const cpuUsage = opts.cpuUsage ?? (cpuSource === "main-thread" ? () => threadCpuUsage!.call(process) : () => process.cpuUsage());
   const wallClock = opts.wallClock ?? Date.now;
   const probeMs = opts.probeMs ?? STALL_PROBE_MS;
-  const cpuWait = opts.cpuWait ?? (opts.cpuUsage ? null : cpuWaitClock());
+  // Only beside the main thread's own CPU: the kernel's count is that thread's, so next to the whole process's it would say
+  // that all of it waited, and a worker's CPU would hide how long the main thread was blocked (Prism, #5896).
+  const cpuWait = cpuSource !== "main-thread" ? null : opts.cpuWait ?? (opts.cpuUsage ? null : cpuWaitClock());
   let probeAt = performance.now();
   let probeCpu = cpuUsage();
   let probeWait = cpuWait?.read() ?? null;
