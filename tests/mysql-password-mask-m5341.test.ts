@@ -3,6 +3,7 @@
  * another command's own option is not, and the work grows with the length of the text only. The passwords are made up.
  */
 import { describe, expect, it } from "vitest";
+import { maskAsBefore } from "./helpers/mysql-password-mask-5731.js";
 import { inputOf, maskSecrets, type LogStep } from "../src/log-steps.js";
 import { maskMysqlPasswords as mask } from "../src/mysql-password-mask.js";
 
@@ -48,6 +49,41 @@ describe("M-5341: the MySQL password mask", () => {
         expect(mask(wrap(`${before}-p${value}${after}`)), `${before}-p${value}${after}`).toBe(wrap(`${before}${R}${after}`));
     for (const [open, close] of [["'", "'"], ['"', '"']]) expect(mask(wrap(`mysql -u root ${open}-pmade up${close} shop`))).toBe(wrap(`mysql -u root ${open}${R}${close} shop`));
     for (const plain of ["mysql -u root -p shop", "mysql -u root -p", "mysql shop; mkdir -pv x", "find /etc/mysql -print"]) expect(mask(wrap(plain)), plain).toBe(wrap(plain));
+  });
+
+  /** How often the made-up secret can be read. */
+  const shown = (s: string) => s.split("sEcReT1").length - 1;
+  it.each([
+    `"; 'mysql.exe -psEcReT1find' &&-p\`echo sEcReT1\`   = \` |`, `find mysql \\" -psEcReT1 -print"  ' \\"-p$(echo sEcReT1) `,
+    `$(mysql " = )  -u root -pthread\\" -p"sEcReT1 sEcReT1"-psEcReT1`, `/usr/bin/mysql \\"-print -pthread -p"sEcReT1 sEcReT1" -p\\"sEcReT1 sEcReT1\\"" `,
+    `-print 'mysql -print' ) -u root/usr/bin/mysql-p$(echo sEcReT1) ls -p"sEcReT1 sEcReT1" `, `/usr/bin/mysql  bash -c $( -psEcReT1\\"-p"sEcReT1 sEcReT1";  | -p'sEcReT1 sEcReT1' \\" -pthread   \\" `,
+    ` mysqldump -psEcReT1 \\ -p\\"' = ; -p\\"sEcReT1 sEcReT1\\" , `, `mysql \\"-pthread     , -p"sEcReT1 sEcReT1" find -p\\"sEcReT1 sEcReT1\\" mysql.exe`,
+    ";\n &&  ls -p \"  mysql -p\" -print find-psEcReT1\\ sEcReT1 -e 'a;b' ",
+    " /usr/bin/mysql \\\" -print\\\"\"-psEcReT1 sEcReT1\"shop   -p\"sEcReT1 sEcReT1\"",
+    "mysql.exe \" docker run -psEcReT1\" \\ -p\\\"sEcReT1 sEcReT1\\\"`-p`echo sEcReT1`\\ mysql ",
+    "` -p`echo sEcReT1`  -psEcReT1 -p`echo sEcReT1`   /usr/bin/mysql  \\\" mysql -psEcReT1\\ sEcReT1\\\"\"-psEcReT1 sEcReT1\"   ",
+    " mysql \"ls -psEcReT1\\ sEcReT1(shop\\\"') -p\"sEcReT1 sEcReT1\"   ",
+    "  && \\\" /usr/bin/mysql -p\\\"don't ls-p\"sEcReT1 sEcReT1\" -pthread \n \\\n ",
+    "-p`echo sEcReT1` -u root-e 'a;b' \" -pthread ' mysql.exebash -c -pthread' \"-psEcReT1 sEcReT1\" \\\n-u root ",
+    "\\\" -pthread mysql.exe -psEcReT1\\ sEcReT1-p'sEcReT1 sEcReT1'\\\"-p\"sEcReT1 sEcReT1\" -print  don't ",
+    "  ;  ) ) , \"mysql.exe   -p'sEcReT1 sEcReT1'\" -p`echo sEcReT1`don't-p`echo sEcReT1` -p'sEcReT1 sEcReT1'shop ",
+    "mysql \\\" -p\\\"don't -p\\\"sEcReT1 sEcReT1\\\"; ls'   -p\\\"sEcReT1 sEcReT1\\\" ",
+    "  \" mysql -p'sEcReT1 sEcReT1' -p'sEcReT1 sEcReT1'\\\"-p\"sEcReT1 sEcReT1\" \\\" \\\"  \"",
+  ])("hides all that #5731 hid when the quotes don't add up: %s", line => { expect(shown(mask(line))).toBeLessThanOrEqual(shown(maskAsBefore(line))); });
+  it("is never weaker than #5731, on 30,000 lines put together at random", () => {
+    const parts = ["mysql", "mysqldump", "/usr/bin/mysql", "mysql.exe", "-u root", "-psEcReT1", "-p'sEcReT1 sEcReT1'", '-p"sEcReT1 sEcReT1"', '-p\\"sEcReT1 sEcReT1\\"', "-psEcReT1\\ sEcReT1", "-p$(echo sEcReT1)", '-p"$(echo "sEcReT1")"', "-p`echo sEcReT1`",
+      '"-psEcReT1 sEcReT1"', "-p", "-e 'a;b'", '-e "a|b"', "shop", "don't", ";", "&&", "|", "\n", "\\\n", '"', "'", "`", "(", ")", "$(", "\\", '\\"', "bash -c", "=", ",", "docker run", "find", "ls", "-print", "-pthread", " ", " ", " ", " ", " ", " ", " "];
+    let seed = 5341, hidden = 0;
+    const random = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const weaker: string[] = [];
+    for (let n = 0; n < 30_000; n++) {
+      let line = "";
+      for (let k = 3 + Math.floor(random() * 14); k--;) line += parts[Math.floor(random() * parts.length)]! + (random() < 0.7 ? " " : "");
+      const before = shown(maskAsBefore(line)), now = shown(mask(line));
+      if (now > before) weaker.push(line);
+      if (before < shown(line)) hidden++;
+    }
+    expect(weaker).toEqual([]); expect(hidden).toBeGreaterThan(4_000);
   });
 
   it("knows the clients in any case, and the ones the first list left out", () => {
@@ -98,7 +134,7 @@ describe("M-5341: the MySQL password mask", () => {
     const shapes: Record<string, (n: number) => string> = {
       "words": n => `mysql ${"ab ".repeat(n)}-pMadeUp1`, "one long word": n => `mysql ${"a".repeat(3 * n)}`, "names": n => "mysql ".repeat(n), "values": n => `mysql ${"-pa ".repeat(n)}`,
       "open quotes": n => `mysql ${"-p'a ".repeat(n)}`, "escaped quotes": n => `mysql ${'-p\\"a '.repeat(n)}`, "one escaped quote each line": n => `mysql \\\n${'-p\\"a \\\n'.repeat(n)}`, "backticks": n => `mysql -p${"`a".repeat(n)}`,
-      "substitutions": n => `mysql -p${"$(".repeat(n)}`, "backslashes": n => `mysql -p"${"\\".repeat(3 * n)}`, "quotes in words": n => `mysql ${`a="b' `.repeat(n)}`, "escaped quotes before a quote": n => `mysql "${'\\" '.repeat(n)}`, "JSON": n => JSON.stringify({ a: JSON.stringify({ c: "mysql -p'a b' \"x\" ".repeat(n / 8) }) }), "layers side by side": n => `mysql ${`-e "x 'y' z" `.repeat(n / 4)}`, "layers that never close": n => `mysql ${`("'\`$( `.repeat(n)}`, "lines of escaped quotes": n => 'mysql \\"a -p\\"b\n'.repeat(n / 4), "values in backticks": n => `mysql ${"-p`a` ".repeat(n)}`, "commas": n => `["mysql"${',"-p"'.repeat(n)}]`,
+      "substitutions": n => `mysql -p${"$(".repeat(n)}`, "backslashes": n => `mysql -p"${"\\".repeat(3 * n)}`, "quotes in words": n => `mysql ${`a="b' `.repeat(n)}`, "escaped quotes before a quote": n => `mysql "${'\\" '.repeat(n)}`, "JSON": n => JSON.stringify({ a: JSON.stringify({ c: "mysql -p'a b' \"x\" ".repeat(n / 8) }) }), "layers side by side": n => `mysql ${`-e "x 'y' z" `.repeat(n / 4)}`, "layers that never close": n => `mysql ${`("'\`$( `.repeat(n)}`, "lines of escaped quotes": n => 'mysql \\"a -p\\"b\n'.repeat(n / 4), "values in backticks": n => `mysql ${"-p`a` ".repeat(n)}`, "stray quotes and pieces of JSON": n => `mysql ${`"x' \\"y `.repeat(n)}`, "commas": n => `["mysql"${',"-p"'.repeat(n)}]`,
     };
     for (const [name, make] of Object.entries(shapes)) {
       const n = name === "values in backticks" ? 17_000 : 4_000, small = time(make(n)), large = time(make(16 * n));   // that one is quick: it shows only on more text

@@ -6,6 +6,8 @@
  * M-5341: a command is often inside something else that escapes it (a JSON string, `ssh db "…"`, `sh -c '…'`). Such a
  * layer is a Layer below, and `unit` reads the text through all the open ones, so a value ends where the shell that runs
  * it would end it. One pass over the text: a character is read a bounded number of times, so there is no length limit.
+ *
+ * It is never weaker than the plain reading of #5731 (`plainRanges`): see `plainToo`.
  */
 const CLIENTS = "mysql(?:dump|admin|import|show|check|pump|slap|binlog|sh|repair|analyze|optimize|hotcopy|access|_upgrade|_secure_installation)?|mariadb(?:-[a-z][a-z-]*)?";
 /** A client's name in a word, in any case, after a path, a quote or `\n` as JSON writes a new line, with or without .exe. */
@@ -57,10 +59,16 @@ function ownOption(cmd: Command, value: string): boolean {
  */
 interface Layer { quote: string; start: number; end: number; cmd: Command | null; none: Record<string, number> }
 
+type Range = [from: number, to: number];
+
 class Scanner {
   private readonly n: number;
   private readonly layers: Layer[];
   private cmd = newCommand();
+  /** What to mask, in order. */
+  readonly ranges: Range[] = [];
+  /** Where a client's `-p` has no value, or `-p…` is another command's own option. */
+  readonly own = new Set<number>();
   /** The next place of a mark, found once. */
   private readonly found = new Map<string, number>();
   /** What `unit` read: one character as the innermost layer means it ("" for one with no meaning), and its length in the text. */
@@ -194,10 +202,10 @@ class Scanner {
     return p + this.len;
   }
 
-  mask(): string {
+  scan(): this {
     const { text, n } = this;
-    let out = "", shown = 0, i = 0, last = "";   // last: the character before, for a line that goes on in the next
-    const cut = (from: number, to: number) => { out += text.slice(shown, from) + "-p[REDACTED]"; shown = to; };
+    let i = 0, last = "";   // last: the character before, for a line that goes on in the next
+    const cut = (from: number, to: number) => { this.ranges.push([from, to]); };
     while (i < n) {
       if (this.depth && i >= this.top.end) { i = Math.max(i, this.after()); this.close(); last = ""; continue; }
       const c = this.unit(i, this.depth), length = this.len;
@@ -215,7 +223,7 @@ class Scanner {
           if (start < layer.end || !ends) { let end = layer.end; if (!ends) { end = this.after(); this.close(); end = this.valueEnd(end); } cut(i, end); i = end; continue; }
         } else if (start >= 0 && start <= layer.end && !SPACE.test(this.unit(start, this.depth)) && !SEPARATOR.test(this.ch)) {
           const cmd = this.cmd, end = this.valueEnd(start), value = text.slice(start, end);
-          if (value && !/^[).,]+$/.test(value) && !ownOption(cmd, value)) cut(i, end);
+          if (value && !/^[).,]+$/.test(value) && !ownOption(cmd, value)) cut(i, end); else this.own.add(i);
           i = Math.max(end, start); last = ""; continue;
         }
         if ((c === '"' || c === "'") && this.closing(c, i + length) < 0) {   // the same, and the quote never closes
@@ -241,12 +249,77 @@ class Scanner {
       read(this.cmd, text.slice(i, j));
       i = Math.max(j, i + 1);
     }
-    return shown ? out + text.slice(shown) : text;
+    return this;
   }
 }
 
 export function maskMysqlPasswords(text: string): string {
-  return CLIENT.test(text) ? new Scanner(text).mask() : text;
+  if (!CLIENT.test(text)) return text;
+  const scanner = new Scanner(text).scan(), more = plainToo(text, scanner);
+  const all = more.length ? [...scanner.ranges, ...more].sort((a, b) => a[0] - b[0]) : scanner.ranges;
+  let out = "", shown = 0;
+  for (const [from, to] of all) {
+    if (from >= shown) out += text.slice(shown, from) + "-p[REDACTED]";
+    shown = Math.max(shown, to);
+  }
+  return shown ? out + text.slice(shown) : text;
+}
+
+/**
+ * What only the plain reading masks, and stays masked. It takes too much where a value ends at the quote around the command
+ * (`"mysql -pS3cret", "description": "…"`). That rest is shown only when both read the same `-p`, and all that the plain
+ * reading masks has no other `-p` value.
+ */
+function plainToo(text: string, { ranges, own }: Scanner): Range[] {
+  const out: Range[] = [];
+  let r = 0;
+  for (const m of text.matchAll(/[^\r\n]+/g)) {
+    for (const range of plainRanges(m[0], m.index)) {
+      const [from, to] = range;
+      while (r < ranges.length && ranges[r]![1] <= from) r++;
+      const value = ranges[r];
+      if (value && value[0] <= from && value[1] >= to) continue;
+      const same = own.has(from) || value?.[0] === from;   // the same `-p`, without a value or with one
+      if (!same || hasValue(text, from + 2, to)) out.push(range);
+    }
+  }
+  return out;
+}
+/** Does another `-p…` start in this part of the text? */
+function hasValue(text: string, from: number, to: number): boolean {
+  const at = text.slice(from, to + 1).search(/-p[^\s;|&]/);
+  return at >= 0 && from + at < to;
+}
+const PLAIN_CLIENT = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b/;
+/**
+ * One line read as #5731 did, its first 2,000 characters: words and separators as they are written, whatever quotes they
+ * are in, and a value up to the next space or separator outside its own quotes.
+ */
+function plainRanges(line: string, offset: number): Range[] {
+  const s = line.slice(0, 2_000), out: Range[] = [];
+  if (!PLAIN_CLIENT.test(s)) return out;
+  const ends = (c: string) => c === " " || c === "\t" || c === ";" || c === "|" || c === "&";
+  let i = 0, client = false;
+  while (i < s.length) {
+    const c = s[i]!;
+    if (ends(c)) { if (c !== " " && c !== "\t") client = false; i++; continue; }
+    let j = i;
+    if (client && s.startsWith("-p", i) && i + 2 < s.length && !/[\s;|&]/.test(s[i + 2]!)) {
+      let quote = "";
+      for (j = i + 2; j < s.length; j++) {
+        const v = s[j]!;
+        if (quote ? v === quote[quote.length - 1] : ends(v)) { if (!quote) break; quote = ""; }
+        else if (v === "\\" && quote !== "'") j++;
+        else if (!quote) { if (v === "$" && s[j + 1] === "'") { quote = "$'"; j++; } else if (v === "'" || v === '"') quote = v; }
+      }
+      out.push([offset + i, offset + Math.min(j, s.length)]);
+    } else {
+      while (j < s.length && !ends(s[j]!)) j++;
+      if (!client && PLAIN_CLIENT.test(s.slice(i, j))) client = true;
+    }
+    i = j;
+  }
+  return out;
 }
 
 /** The same for a command given as a list of its words (`["mysql", "-pS3cret"]`), whose words are masked one by one. */
