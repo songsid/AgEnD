@@ -137,7 +137,7 @@ These two can be set here or on one instance:
 | Field | Type | Default | What it does |
 |---|---|---|---|
 | `cpu_priority` | `low` \| `normal` | `low` | `low` lets AgEnD go first when all processor cores are busy; with free cores it makes no difference. `normal` gives agents the same priority as AgEnD. Takes effect when an agent starts |
-| `resume_interrupted_work` | boolean | `true` | After an update or a restart, tells each agent that was cut off while working to check what is done and continue. `false` turns it off |
+| `resume_interrupted_work` | boolean | `true` | After an update or a restart, asks agents that were cut off while working to check what is done and continue. Agents that run over ACP aren't asked. `false` turns it off |
 
 ### instances
 

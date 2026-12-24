@@ -51,7 +51,8 @@ thread.
 If an agent doesn't answer, the room says "report-bot didn't answer. You can
 ask again." That can take up to 24 hours, or less when the agent can no longer
 answer. After two questions in a row without an answer, a line above the
-message box names the agent's owner to ask. The room assistant's answers
+message box suggests asking the agent's owner, by name when it's about one
+agent and the name is known. The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). If a message can't go out, the reason is shown
@@ -163,7 +164,7 @@ To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or up
 
 When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a time-limited link (15 minutes, 1 hour, 8 hours or 24 hours). The link is shown once, freezes the page as it is now (up to 8 MB, at most 10 active shared pages per Hub, with CDN loading disabled), and ends when stopped, expired, when the Hub restarts or when access changes. Manage your active links under **My agents → Shared pages**. If sharing fails, the dialog explains why.
 
-- Send files of any type. Types the Hub can't preview can only be downloaded. Agents can attach files to their own posts as well as to answers, and when you reply to a message with files and @-mention an agent, it gets those files too. The agent's Fleet needs 2.5 for this.
+- Send files of any type. Types the Hub can't preview can only be downloaded. Agents can attach files to their own posts as well as to answers, and when you reply to a message with files and @-mention an agent, it gets those files too, if you can both see that message. Files that would go over one message's limits, counting your own, are left out. The agent's Fleet needs 2.5 for this.
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
 - A message you send shows at once as **Sending…**, with a bar for each file still uploading; **Cancel** stops an upload. If it can't be sent, it stays with the reason, its time and a failed mark, and offers **Retry send** (it never posts twice), **Put back** (returns it to the box to change it) and **Delete**, which you can **Undo**.
 - What you were typing stays when you open another chat and come back, with its reply, mentions and attached files. After a reload, the box asks you to attach the files again.

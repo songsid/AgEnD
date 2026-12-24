@@ -104,7 +104,7 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 
 **Instance replacement.** When a session is stuck in a loop or its context is polluted, `replace_instance` swaps it atomically: collect handover context, stop the old one, create a new one with the same config and the same topic, deliver the handover.
 
-**Interrupted work.** About two minutes after an update or a restart, AgEnD tells each agent that was cut off while working to check what is already done and continue. Agents that were answering a Hub question, a guest or a restricted room aren't told, and neither are agents you stopped. Set `resume_interrupted_work: false` to turn it off.
+**Interrupted work.** About two minutes after an update or a restart, AgEnD asks agents that were cut off while working to check what is already done and continue. It asks only an agent that it knows is still in the same conversation, and never one that runs over ACP. Agents that were answering a Hub question, a guest or a restricted room aren't asked, and neither are agents you stopped. Set `resume_interrupted_work: false` to turn it off.
 
 **After an upgrade**, each existing instance gets one short what's-new notice before its next message, listing the agent-facing changes, so a resumed session knows about tools that changed under it.
 

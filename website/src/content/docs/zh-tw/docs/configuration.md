@@ -137,7 +137,7 @@ Telegram 吃：
 | 欄位 | 型別 | 預設 | 作用 |
 |---|---|---|---|
 | `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效 |
-| `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請每個工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。`false` 會關閉 |
+| `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。`false` 會關閉 |
 
 ### instances
 
