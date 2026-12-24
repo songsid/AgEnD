@@ -98,7 +98,7 @@ describe("a working agent is never paused by this", () => {
     expect((await a.seen(pane(login[name]!).trimEnd() + "\n" + pane(busy[name]!))).reason).not.toBe("auth");
     expect(a.d.signInNeeded()).toBeNull();
   });
-  it("reads that overlap: a sign-in read that ends after a newer read of a working pane says nothing (#5909 review)", async () => {
+  it.each([true, false])("reads that overlap: a sign-in read that ends after a newer read of a working pane says nothing (output seen meanwhile: %s; #5909 review)", async outputSeen => {
     const a = agent("codex", ""), menu = pane(login.codex!), work = pane(busy.codex!), reads: ((p: string) => void)[] = [];
     a.d.tmux.capturePane = () => new Promise<string>(done => { reads.push(done); });
     a.monitor(); await vi.advanceTimersByTimeAsync(5_000); expect(reads).toHaveLength(1);
@@ -106,6 +106,7 @@ describe("a working agent is never paused by this", () => {
     await vi.advanceTimersByTimeAsync(5_000); const late = reads.splice(0); expect(late).toHaveLength(1);      // the poll at 10 s hangs
     await vi.advanceTimersByTimeAsync(1_000); const query = a.d.captureAndEvaluateInstanceState("state_query"); await vi.advanceTimersByTimeAsync(0);
     reads.splice(0).forEach(done => done(work)); await query; expect(a.d.signInNeeded()).toBeNull();
+    if (!outputSeen) a.d.instanceStateLastOutputAt = 0;
     late.forEach(done => done(menu)); await vi.advanceTimersByTimeAsync(0);
     expect(a.d.signInNeeded()).toBeNull(); expect(a.d.signInSeen).toBeNull();
   });
