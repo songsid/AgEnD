@@ -77,7 +77,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   asks the person to sign in again.
 - **Who may use the Hub** is checked with the directory at sign-in. The Hub keeps that answer and re-checks everyone
   every 12 hours in the background; it does not ask the directory on each page load. Someone the directory has disabled
-  or removed is signed out at the next re-check, or at once with **Check with directory now** (below). If the directory
+  or removed is signed out at the next re-check, or at once with **Check with directory now** (see **Administration** in the `hub-admin` skill, “Check a person with the directory”). If the directory
   can't be reached, nobody is signed out. Saving new directory settings re-checks everyone. **AD group membership**
   (group permissions, group roles, sharing with an AD group, AI-app group rules) is kept the same way: someone removed
   from a group keeps that group's access for up to 12 hours (13 at most), unless an administrator uses **Check with
@@ -380,7 +380,7 @@ does not. The owner does not become a person in that room and cannot read its me
   Replaying the old acceptance does not join it again; a new invitation is needed.
 - A manager can add their own shared agent directly. This remains separate from private **Who may ask** grants.
 
-These controls need the matching invitation service and room UI. Do not invent them on an older Hub. Team controls also require the matching Teams service. The Hub room assistant is described in the next section.
+These controls need the matching invitation service and room UI. Do not invent them on an older Hub. Team controls also require the matching Teams service. The Hub room assistant is described in [Rooms and the Hub assistant](#rooms-and-the-hub-assistant).
 
 ### Earlier room messages sent to a Fleet agent
 
