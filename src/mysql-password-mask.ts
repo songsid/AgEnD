@@ -69,9 +69,15 @@ function ownOption(cmd: Command, value: string): boolean {
  * Quoted text a command can be in. `end`: where its closing quote is (or, for text that is escaped but whose opening
  * quote is not in it, where that ends). `cmd`: the command it is an argument of, which goes on after it; the text in it is
  * read as a command of its own. `data`: opened where data has a quote (BEFORE_DATA). `none`: up to
- * where a quote that doesn't close was looked for, so it is looked for once.
+ * where a quote that doesn't close was looked for, so it is looked for once. `subs`: the `$(…)` that are open in it.
  */
-interface Layer { quote: string; start: number; end: number; data: boolean; cmd: Command; none: Record<string, number> }
+interface Layer { quote: string; start: number; end: number; data: boolean; cmd: Command; none: Record<string, number>; subs: Sub[] }
+/**
+ * An open `$(…)`, `<(…)`, or backtick inside a word. `before`: a client's name came before it, so what follows a separator in it,
+ * and what follows it, may still be the client's: `mysql -h $(date; ls x) -p…`. `within`: one came in it: `$(which mysql | head -1) -p…`.
+ * `moved`: the quote it began in closed first (`"$(grep "a|b" f)"`). `cases`: it is in a `case … esac`, whose patterns end with `)` too.
+ */
+interface Sub { mark: "(" | "`"; before: boolean; within: boolean; moved: boolean; cases: boolean }
 
 type Range = [from: number, to: number];
 
@@ -94,10 +100,13 @@ class Scanner {
   private ch = "";
   private len = 0;
 
-  constructor(private readonly text: string) {
+  /** Did a client's command go on after a separator in an open `$(…)`, or after its end? Without `follow` it never does. */
+  followed = false;
+
+  constructor(private readonly text: string, private readonly follow = true) {
     this.n = text.length;
     const nested = text.search(/[(`]/); this.nested = nested < 0 ? this.n : nested;
-    this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: this.cmd, none: {} }];
+    this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: this.cmd, none: {}, subs: [] }];
   }
   private get depth(): number { return this.layers.length - 1; }
   private get top(): Layer { return this.layers[this.layers.length - 1]!; }
@@ -160,7 +169,7 @@ class Scanner {
     return true;
   }
   private push(quote: string, start: number, end: number, data: boolean): void {
-    this.layers.push({ quote, start, end, data, cmd: this.cmd, none: {} });
+    this.layers.push({ quote, start, end, data, cmd: this.cmd, none: {}, subs: [] });
     this.cmd = newCommand(this.cmd.client);
   }
   /** At `\"` outside any layer: the text is a piece of a JSON string. It is read as one up to its closing quote, or its line's end. */
@@ -175,8 +184,33 @@ class Scanner {
    * (`"mysql"` alone is only its name).
    */
   private close(): void {
-    const { cmd, start, end } = this.layers.pop()!, { client, seen, first } = this.cmd, body = this.text.slice(start, end);
+    const { cmd, start, end, subs } = this.layers.pop()!, { client, seen, first } = this.cmd, body = this.text.slice(start, end);
     this.cmd = { ...cmd, client: cmd.client || client, seen: cmd.seen || seen, first: cmd.first || first, run: cmd.run || (seen && /\s/.test(body)) };
+    for (const s of subs) this.top.subs.push({ ...s, moved: true });
+  }
+  /** The next command, after a separator or at a new line. In an open `$(…)` it may still be in a client's argument. */
+  private nextCommand(): void {
+    const sub = this.top.subs[this.top.subs.length - 1];
+    if (sub) sub.within ||= this.cmd.client;
+    if (sub?.before) this.followed = true;
+    this.cmd = newCommand(sub?.before);
+  }
+  /** In a `$(…)` whose own quotes closed first: is it uncertain which quotes the text is in? */
+  private unsure(): boolean { return this.layers.some(({ subs }) => subs[subs.length - 1]?.moved); }
+  /** An unquoted character of a word, the one before it, and the word up to it: does it open or close a `$(…)`? */
+  private substitution(c: string, before: string, word: string): void {
+    if (!this.follow || (c !== "(" && c !== ")" && c !== "`")) return;
+    const { subs } = this.top, open = subs[subs.length - 1];
+    if (c === "(" ? open || /^[$<>]$/.test(before) : c === "`" && open?.mark !== "`") { subs.push({ mark: c as Sub["mark"], before: this.cmd.client, within: false, moved: false, cases: false }); return; }
+    if (c === "(") return;
+    // A `)` in the quotes after a `$(` whose own quotes closed first ends that one.
+    const outer = this.layers[this.depth - 1]?.subs, from = open ? subs : outer?.[outer.length - 1]?.moved ? outer : null;
+    if (!from || (c === ")" && from[from.length - 1]!.mark === "`")) return;
+    const sub = from[from.length - 1]!, { first } = this.cmd;
+    if (c === ")" && first === "case") sub.cases = true;
+    if (sub.cases && word !== "esac" && first !== "esac") return;
+    const { before: had, within } = from.pop()!;
+    if (had || within) { this.followed ||= !this.cmd.client; this.cmd.client = true; }
   }
   /** The place after a layer's closing quote. */
   private after(layer = this.depth): number { const { end } = this.layers[layer]!; if (NEWLINE.test(this.text[end] ?? "\n")) return end; this.unit(end, layer - 1); return end + this.len; }
@@ -248,11 +282,11 @@ class Scanner {
       const c = this.unit(i, this.depth), length = this.len;
       if (NEWLINE.test(c) || c === ESCAPED_NEWLINE) {
         if (c === "\r" && text[i + 1] === "\n") { i += length; continue; }
-        if (!/^[\\`^]$/.test(last)) this.cmd = newCommand();
+        if (!/^[\\`^]$/.test(last)) this.nextCommand();
         last = ""; i += length; continue;
       }
       if (SPACE.test(c) || c === "," || c === ESCAPED_SPACE) { last = c; i += length; continue; }
-      if (SEPARATOR.test(c)) { this.cmd = newCommand(); last = c; i += length; continue; }
+      if (SEPARATOR.test(c)) { this.nextCommand(); last = c; i += length; continue; }
       if (this.cmd.client) {
         const start = this.valueStart(i), layer = this.top;
         if (start >= 0 && this.depth && i === layer.start && layer.cmd.client && layer.quote !== "`") {   // "-p…": the whole argument is quoted
@@ -261,6 +295,8 @@ class Scanner {
         } else if (start >= 0 && start <= layer.end && !SPACE.test(this.unit(start, this.depth)) && !SEPARATOR.test(this.ch)) {
           const cmd = this.cmd, end = this.valueEnd(start), value = text.slice(start, end);
           if (!value || (i < this.nested && ownOption(cmd, value))) this.own.add(i); else if (!/^[).,]+$/.test(value)) cut(i, end);
+          // The end of a `$(…)` right after the value: `$(mysql -p…)`.
+          for (let k = Math.min(/\)*$/.exec(value)![0].length, value.split(")").length - value.split("(").length); k > 0; k--) this.substitution(")", "", "");
           i = Math.max(end, start); last = ""; continue;
         }
         if ((c === '"' || c === "'") && this.closing(c, i + length) < 0) {   // the same, and the quote never closes
@@ -278,12 +314,21 @@ class Scanner {
         } else if (w === "\\") {
           const escaped = this.unit(j + own, this.depth);
           if (escaped === '"' && !this.depth && (j === i || BEFORE_OPEN.test(before)) && this.openPiece(j)) { read(this.top.cmd, text.slice(i, j)); i = j; opened = true; break; }
-          if (escaped === '"' || escaped === "'" || escaped === "`" || escaped === "\\") { before = escaped; last = ""; j += own + this.len; continue; }
+          if (escaped === '"' || escaped === "'" || escaped === "`" || escaped === "\\") {
+            // `\\` before a new line goes on too where the text may be in quotes of a `$(…)`: `"$(ssh db "mysql \\…`.
+            const unsure = (escaped === "\\" || escaped === "`") && this.unsure();
+            last = unsure && escaped === "\\" ? escaped : "";
+            if (unsure) this.substitution(escaped, "", "");
+            before = escaped; j += own + this.len; continue;
+          }
         }
+        this.substitution(w, before, text.slice(i, j));
         before = last = w; j += own;
       }
       if (opened) { last = ""; continue; }
-      read(this.cmd, text.slice(i, j));
+      const word = text.slice(i, j), { subs } = this.top;
+      if (subs.length && /[(`]case$/.test(word.slice(-5))) subs[subs.length - 1]!.cases = true;
+      read(this.cmd, word);
       i = Math.max(j, i + 1);
     }
     return this;
@@ -293,6 +338,9 @@ class Scanner {
 export function maskMysqlPasswords(text: string): string {
   if (!CLIENT.test(text)) return text;
   const scanner = new Scanner(text).scan(), more = plainToo(text, scanner);
+  // Where a client's command went on after a separator in `$(…)`, what is masked without that stays masked too: in a text
+  // whose quotes don't add up, one more value found can move where the next ones are.
+  if (scanner.followed) more.push(...new Scanner(text, false).scan().ranges);
   const all = more.length ? [...scanner.ranges, ...more].sort((a, b) => a[0] - b[0]) : scanner.ranges;
   let out = "", shown = 0;
   for (const [from, to] of all) {

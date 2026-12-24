@@ -101,6 +101,26 @@ describe("M-5341: the MySQL password mask", () => {
     const value = /-p([a-z\d:]+)/i.exec(line)![1]!; expect(maskAsBefore(line)).toContain("-p[REDACTED]"); expect(mask(line)).toContain("-p[REDACTED]"); expect(mask(line)).not.toContain(`-p${value}`);
   });
   it.each([
+    // A separator or a new line in an open `$(…)` doesn't end the client's command (M-5481).
+    "mysql -h $(date; ls b) -pab", "mysql -h $(ls | head -1) -u root -pab shop", "mysql -h $(a && b || c) -pab", "mysql -h $(date\nls b\nls c) -pab", "mysql <(a | b) -pab", "mysql -h $(a $(b; c); d) -pab", "mysql -h $((1+2)) $(a; b) -pab",
+    "$(which mysql | head -1) -u root -pab", "$(command -v mysql || echo x) -pab", "$(which mysql\ntrue) -pab", "$(a $(which mysql; b); c) -pab", "mysql -h a`date; ls` -pab", "a`which mysql; ls` -pab", `mysql -h "$(date; ls b)" -pab`,
+    `mysql -h "$(grep "x|y" f)" -pab`, `mysql -h "$(grep "x|y" f )" -pab`, `mysql -h "$(grep "x|y" " )" -pab`, `x "$(which "mysql|y" f)" -pab`, `ssh db "mysql -h $(ls | head -1) -pab"`, `ssh db "mysql -h \\$(ls | head -1) -pab"`, `sh -c 'mysql -h $(ls | head -1) -pab'`,
+    `{"command":"mysql -h $(date\\nls b) -pab","n":1}`, "mysql -h $(case $x in a) ls;; b) ls;; esac) -pab", "mysql -h $(case $x in a) ls;; esac ) -pab",
+    "mysql -h $( (a; b); c) -pab", "a`which mysql; b) ; c` -pab", "mysql -h $(date; case $x in a) ls;; esac) -pab", `mysql -h "$(grep "x\ny" f)" -pab`,
+    `mkdir "$(ssh db "mysql \\\\\n -pab ")"`, 'mkdir "$(ssh db "mysql -h a\\`date; ls\\` -pab ")"',
+  ])("the client's command goes on after a separator in $(…): %s", line => {
+    const value = /-p([a-z]+)/.exec(line)![1]!; expect(mask(line)).toBe(line.replace(`-p${value}`, R));
+  });
+  it("a text whose quotes don't add up: what was masked before M-5481 stays masked", () => {
+    for (const line of [`mysql '$(a; b) -p'ls -p'; "-psEcReT1 `, "mysql  '$(\n-p'-p'-psEcReT1 x-psEcReT1 '", `x $(mysql; b) -p'mysql mysql '-psEcReT1 x-p"sEcReT1 x" ls )`]) expect(mask(line)).not.toContain("sEcReT1");
+  });
+  it.each([
+    "mysql -h $(a; b); mkdir -pv x", "mysql -h $(a; b) x\nmkdir -pv x", "echo $(date; mysql -u r) ; ls -pR", "(cd x; mysql -u r; ls -pR)", "mysql -u r (see\nmkdir -pv x", "mysql -h $(case $x in a) ls;; esac); mkdir -pv x",
+    `mysql -h "$(grep "x|y" f)"; mkdir -pv x`, `mysql -h "$(grep "x|y" " )"; mkdir -pv x`, "mysql -h a`date; ls`; mkdir -pv x",
+    "mysql -h $(case $x in a) ls;; esac ); mkdir -pv x",
+  ])("a command after it is not the client's: %s", line => { expect(mask(line)).toBe(line); });
+  it("nor after a value at the end of $(…)", () => { expect(mask("mysql -h $(mysql -pcd); mkdir -pv x")).toBe("mysql -h $(mysql -p[REDACTED]; mkdir -pv x"); });
+  it.each([
     "sudo find /etc/mysql -print", "ls mysql -pab $(date)", "find /etc/mysql -print; echo `date`", `bash -c "find /etc/mysql -print; ls mysql -pR"`, `find "/etc/mysql" -print`, `docker run --name "mysql" -p3306:3306 mysql:8`, "sudo gcc mysql.c -pthread",
     `{"command":"sh -c 'mysql -p'","description":"x"}`, `{"command":"mysql -p","description":"x"}`, `["mysql -p", "x"]`, `run("mysql -p", x)`, `(see "mysql -p"). Then`, `{"a":["mysql -p"],"b":1}`, "docker run --name mysql -p3306:3306 mysql:8", "docker run -v /srv/mysql:/d -p 1:1 -p3306:3306 mysql:8", "find /etc/mysql -name x -print",
     `{"command":"sh -c 'mysql -p'\\nls"}`, `["mysql -p","next"]`,
