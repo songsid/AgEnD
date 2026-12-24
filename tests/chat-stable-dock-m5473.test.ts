@@ -24,8 +24,10 @@ it("the subagents' list opens over the messages: out of the flow, upward", () =>
   expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toMatch(/height: 28px;.*flex-wrap: wrap;.*overflow: hidden;/);
 });
 it("the replies' list is as high with a scrollbar as without: its room is there from the start, and most of it is the gap below (Prism, #5902)", () => {
-  const list = rule(".composer-shortcuts .qr-list"); for (const part of ["block-size: calc(var(--qr-btn) + 16px);", "margin-block-end: calc(-1 * var(--s-2));", "padding: 4px 4px 0;", "scrollbar-width: thin;", "box-sizing: border-box;"]) expect(list).toContain(part);
-  // The same outer height as the row reserves when folded (.qr-line): button + 16 - 8 = button + 8.
+  const list = rule(".composer-shortcuts .qr-list"); for (const part of ["block-size: calc(var(--qr-btn) + 14px);", "margin-block-end: -6px;", "padding: 4px 4px 0;", "box-sizing: border-box;"]) expect(list).toContain(part);
+  // M-5489: 10 px under the chips hold 2 px and an 8 px scrollbar; it ends 2 px above the box (the row's 8 px gap, less these 6).
+  expect(rule(".composer-shortcuts .qr-list::-webkit-scrollbar")).toContain("height: 8px;"); expect(list).not.toContain("scrollbar-width");   // Chromium would ignore the drawn one
+  // The same outer height as the row reserves when folded (.qr-line): button + 14 - 6 = button + 8.
   expect(read("src/ui/shared/app.css")).toContain(".qr-line { min-height: calc(var(--qr-btn) + 8px); }"); expect(read("src/ui/shared/tokens.css")).toMatch(/--s-2: 8px;/);
 });
 it("the chip's counts that don't fit take no room; asked anew each time", async () => {
