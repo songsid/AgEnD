@@ -5,7 +5,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { FleetManager } from "../src/fleet-manager.js";
-import { ContactAuthStore } from "../src/contact-auth-store.js";
+import { ContactAuthStore, ORIGIN_WAITING } from "../src/contact-auth-store.js";
 import { ContactAuthService } from "../src/contact-auth-service.js";
 import { contactProposalRefusal, prepareContactChange, ProposeContactChangeArgs } from "../src/contact-change-proposals.js";
 import { contactStateView } from "../src/contact-state-view.js";
@@ -81,6 +81,17 @@ it("a stale card never clears: the origin changed after the proposal (a new rest
     await r.click(e);
     expect(r.clear, cause).not.toHaveBeenCalled();
   }
+});
+
+it("M-5515: a Clear refused for a message still waiting says so on the card, not \"could not confirm\"", async () => {
+  const r = rig();
+  r.held();
+  const e = await r.post();
+  vi.spyOn(r.store, "clearOrigin").mockImplementation(() => { throw Error(ORIGIN_WAITING); });
+  await r.click(e);
+  expect(JSON.stringify(r.fm.retireNonceButtons.mock.calls.map((c: unknown[]) => c[2])))
+    .toContain("Not cleared: a message from someone who needs approval is still waiting for this agent.");
+  expect(r.store.origin("worker")?.kind).toBe("mixed");
 });
 
 it("#4555 F1: one non-admin person's origin holds the agent too — listed and clearable, by the gate's own rule", async () => {

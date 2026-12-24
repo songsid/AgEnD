@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -9937,7 +9937,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     service.host.store.clearOrigin(name, parsed.data, actor, () => {
       if (!service.canManage(name, actor)) throw Error("forbidden");
       return this.contactGeneration(name);
-    });
+    }, origin => service.originNeedsApproval(name, origin));
     this.emitSseEvent("contact-auth", { instance: name, revision: parsed.data.revision,
       originRevision: service.host.store.originRevision(name) });
     return this.contactPermissions(name, actor);
@@ -10227,7 +10227,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (action === "confirm" && stillCurrent) {
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
-      } catch { text = t("contactProposal.failed"); }
+      } catch (err) { text = t((err as Error)?.message === ORIGIN_WAITING ? "contactProposal.originWaiting" : "contactProposal.failed"); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
@@ -10624,7 +10624,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // admitted, so a delivery never goes out without its origin.
     const admitted = outbox.admitWith({ ...input, sourceDaemonBootId, sourceKey }, (a) => {
       if (a.inserted && inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
-        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
+        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] }, { kind: "delivery", ref: sourceKey });
     });
     if (admitted.inserted) this.quiescence?.noteAdmission(admitted.delivery.deliveryId, admitted.delivery.createdSeq);
     if (admitted.inserted) this.publishTraffic(admitted.delivery);
@@ -14084,7 +14084,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
           adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
       contactStore.inheritOrigin(instanceName, { kind: person ? "human" : "unknown", people: person ? [person] : [],
-        receiptIds: [row.message_id], chain: [instanceName] });
+        receiptIds: [row.message_id], chain: [instanceName] }, { kind: "human", ref: row.receipt_id });
       if ((!person || !this.contactAdminOf(instanceName, person))
         && typeof payload.content === "string" && (payload.type === "fleet_inbound" || payload.type === "steer")) {
         payload = { ...payload, content: `${t(person ? "contact.originNonAdmin" : "contact.originUnknown")}\n\n${payload.content}` };
@@ -33490,7 +33490,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const inherited = Object.values(origins).flat().filter((o): o is ContactOrigin => !!o && typeof o === "object" && Array.isArray((o as ContactOrigin).chain));
     if (inherited.length) {
       const store = this.contactService().host.store;
-      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] });
+      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] }, { kind: "delivery", ref: key });
     }
     outbox.admitSystemNotice(instance, key, message, new Date());
     return true;

@@ -1,0 +1,152 @@
+/**
+ * M-5515 (Fable's probe on M-5513): an administrator's Clear accepts the agent's current conversation as their own work.
+ * A message taken in but still waiting isn't in that conversation, and nothing counts its sender again when it arrives,
+ * so after a Clear it acted without contact approval. While such a message waits, the Clear is refused and says why.
+ */
+import { afterEach, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { ServerResponse, type IncomingMessage } from "node:http";
+import { FleetManager } from "../src/fleet-manager.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { ORIGIN_WAITING } from "../src/contact-auth-store.js";
+import { handleContactAuthorizationApi } from "../src/contact-auth-api.js";
+import type { ContactOrigin, ContactPerson } from "../src/contact-auth-types.js";
+
+const admin: ContactPerson = { platform: "discord", adapterId: "fake-bot", userId: "fake-admin", label: "Fleet admin" };
+const member: ContactPerson = { ...admin, userId: "fake-member", label: "Room member" };
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const close of cleanup.splice(0)) close(); });
+
+function rig(restrictedMode = true) {
+  const dir = mkdtempSync(join(tmpdir(), "origin-waiting-"));
+  const outbox = new DeliveryOutbox(join(dir, "outbox.db"));
+  cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
+  const room = { instanceName: "worker", adapterId: "fake-bot", restrictedMode };
+  const fm: any = Object.assign(Object.create(FleetManager.prototype), {
+    deliveryOutbox: outbox, managerBootId: "fake-boot", fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
+    adapters: new Map([["fake-bot", { id: "fake-bot", type: "discord" }]]), worlds: new Map(), lifecycle: { daemons: new Map() },
+    getInstanceAdapterId: () => "fake-bot", adminListOf: () => [admin.userId], isFleetAdmin: (id: string) => id === admin.userId,
+    webChatOwner: () => ({ kind: "fleet" }), hubAgentToken: () => "fake-generation", hubContactRestricted: () => false, emitSseEvent: vi.fn(),
+    contactActor: () => admin, logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }, scheduleDeliveryOutboxPump: vi.fn(), ensureDeliveryOutbox: vi.fn(),
+    classicChannels: { getAll: () => [room], getBackendByInstance: () => "claude-code", isAdmin: (id: string) => id === admin.userId },
+  });
+  const store = outbox.contactAuthorizations;
+  /** Taken in as the room's message is: the receipt is written and the sender counted, before the agent has it. */
+  const takeIn = (who: ContactPerson): string => fm.humanReceiptPayload("worker", { type: "fleet_inbound", content: `${who.label} asks`, meta: {} },
+    { platform: "discord", adapter_id: "fake-bot", user_id: who.userId, username: who.label, platform_message_id: `m-${who.userId}`, ingress: "message" },
+    `${who.label} asks`).meta.human_receipt_id;
+  /** Delivered for real: bound to its pane and settled on a positive proof. */
+  const deliver = (id: string): void => {
+    const row = outbox.bindHumanReceipt(id, "worker", "owned-pane", "the text as written", "fake-boot");
+    expect(outbox.settleHumanReceipt(id, "worker", "owned-pane", { receipt_id: id, verification_id: row.message_id, owner_key: "owned-pane",
+      wire_sha256: row.wire_sha256, mode: "idle_submit", tag: "unique-id-pane" }, "owned-pane")).toBe(true);
+  };
+  const page = () => { const p = fm.contactPermissions("worker", admin); return { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation }; };
+  const clear = () => fm.clearContactOrigin("worker", page(), admin);
+  const needsApproval = (): boolean => fm.contactService().needsApplication("worker");
+  return { fm, outbox, store, room, takeIn, deliver, page, clear, needsApproval };
+}
+
+it("a member's message still waiting: the Clear is refused, nothing changes, and the message arrives under approval", () => {
+  const r = rig();
+  r.deliver(r.takeIn(admin));
+  const waiting = r.takeIn(member);
+  expect(r.outbox.getHumanReceipt(waiting)?.state).toBe("queued");
+  const before = r.store.origin("worker"), revision = r.store.originRevision("worker");
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(r.store.origin("worker")).toEqual(before);
+  expect(r.store.originRevision("worker")).toBe(revision);
+  expect(r.store.histories("worker")).toEqual([]);
+  r.deliver(waiting);
+  expect(r.needsApproval()).toBe(true);
+});
+
+it("once the agent has the message it is part of the conversation the administrator accepts: the Clear works", () => {
+  const r = rig();
+  r.deliver(r.takeIn(member));
+  expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
+  expect(r.needsApproval()).toBe(false);
+});
+
+it("only a message that needs approval holds the Clear: an administrator's own doesn't", () => {
+  const r = rig();
+  r.deliver(r.takeIn(member));
+  r.takeIn(admin);
+  expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
+});
+
+it("one of several still waiting is enough, whatever was delivered after it", () => {
+  const r = rig();
+  const first = r.takeIn(member), second = r.takeIn({ ...member, userId: "fake-second" });
+  r.deliver(second);
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  r.deliver(first);
+  expect(r.clear().originState.kind).toBe("human");
+});
+
+it("a message that was given up on (its receipt uncertain) doesn't hold the Clear for ever", () => {
+  const r = rig();
+  const lost = r.takeIn(member);
+  r.outbox.markHumanReceiptUncertain(lost, "worker");
+  expect(r.clear().originState.kind).toBe("human");
+});
+
+it("a legacy room asks for no approval, so nothing is held there", () => {
+  const r = rig();
+  r.takeIn(member);
+  r.room.restrictedMode = false;
+  expect(r.clear().originState.kind).toBe("human");
+});
+
+const memberOrigin: ContactOrigin = { kind: "human", people: [member], receiptIds: [], chain: ["peer"] };
+const row = (outbox: DeliveryOutbox) => (outbox as any).db.prepare("SELECT delivery_id,state FROM deliveries WHERE target_instance='worker'").get() as { delivery_id: string; state: string };
+const arrived = (outbox: DeliveryOutbox) => (outbox as any).db.prepare("UPDATE deliveries SET state='delivered' WHERE target_instance='worker'").run();
+
+it("a task board notice carrying a member's words waits the same way, until it is delivered", () => {
+  const r = rig();
+  r.fm.admitTaskBoardNotice("worker", "A comment on your card", "fake-notice", { peer: [memberOrigin, { ...memberOrigin, people: [admin] }] });
+  expect(row(r.outbox).state).toBe("queued");
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  arrived(r.outbox);
+  expect(r.clear().originState.kind).toBe("human");
+});
+
+it("another agent's message that brings a member's origin waits the same way, until it is delivered", () => {
+  const r = rig();
+  // This person manages the sending agent, so its send needs no approval there; on "worker" they aren't an administrator.
+  r.fm.contactAdminOf = (name: string, person: ContactPerson) => person.userId === admin.userId || (name === "peer" && person.userId === member.userId);
+  r.store.inheritOrigin("peer", memberOrigin);
+  r.fm.getDaemonBootId = () => "fake-peer-boot"; r.fm.publishTraffic = vi.fn();
+  r.fm.admitDurableDelivery({ operationId: "fake-op", sourceInstance: "peer", sourceDaemonBootId: "fake-peer-boot", targetInstance: "worker", kind: "fleet_inbound",
+    correlationId: "fake-correlation", payload: { type: "fleet_inbound", content: "A peer's request", meta: {} } });
+  expect(row(r.outbox).state).toBe("queued");
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  arrived(r.outbox);
+  expect(r.clear().originState.kind).toBe("human");
+});
+
+it("the notes about waiting messages don't pile up: delivered ones go when the next message comes, all go with a Clear", () => {
+  const r = rig();
+  const count = () => ((r.outbox as any).db.prepare("SELECT COUNT(*) n FROM contact_auth_origin_waiting").get() as { n: number }).n;
+  for (let i = 0; i < 5; i++) r.deliver(r.takeIn(member));
+  expect(count()).toBe(1);
+  r.clear();
+  expect(count()).toBe(0);
+});
+
+it("the page's request answers 409 with its own reason", async () => {
+  const r = rig();
+  r.takeIn(member);
+  const req = Readable.from([JSON.stringify(r.page())]) as unknown as IncomingMessage;
+  req.method = "POST";
+  const answered = new Promise<{ status: number; body: unknown }>(resolve => {
+    const res = new ServerResponse(req); let status = 0;
+    res.writeHead = ((code: number) => { status = code; return res; }) as typeof res.writeHead;
+    res.end = ((value?: unknown) => { resolve({ status, body: JSON.parse(String(value)) }); return res; }) as typeof res.end;
+    handleContactAuthorizationApi(req, res, new URL("http://localhost/ui/api/instances/worker/contact-permissions/origin-clear"), r.fm);
+  });
+  expect(await answered).toEqual({ status: 409, body: { error: "origin-waiting" } });
+});
