@@ -5,7 +5,7 @@ import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { appStore, applyStatus } from "/assets/app-store.js";
 import { setLang } from "/assets/app-i18n.js";
-import { SetupFinishCard } from "../src/ui/setup-finish-card.js";
+import { SetupFinishCard } from "/ui/js/setup-finish-card.js";
 
 let p: AppPage, calls: string[], host: { status: number; body: Record<string, unknown> };
 const realFetch = globalThis.fetch;
