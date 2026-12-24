@@ -86,6 +86,8 @@ describe("the chat drawn from the copy", () => {
     chat.boot({ stream: { on: () => () => {} }, boot: null, deps: { fetch: fetchFake, chatCopy: { read: async (n: string) => copies[n] ?? null } } }); store = chat.store;
   });
   beforeEach(() => { waiting = []; copies = {}; app.appStore.set({ ready: false, instances: [] }); }); afterEach(async () => { await p.unmount(); }); afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
+  /** Set as a property in a browser, as an attribute in this page model. */
+  const inert = (e: any) => e?.inert === true || (e?.getAttribute?.("inert") ?? null) !== null;
   const q = (s: string) => p.root.querySelector(s) as any, title = () => q(".p-chat .panel-head h1")?.textContent ?? "";
   const row = (id: number, text: string) => ({ boot: "b0", id, role: id % 2 ? "user" : "agent", sender: id % 2 ? "Han" : "x", text, ts: NOW });
   const head = (name: string, more = {}) => ({ name, display_name: "Report Writer", backend: "claude-code", model: "claude-opus-5-6", ...more });
@@ -95,14 +97,14 @@ describe("the chat drawn from the copy", () => {
   it("opens with the agent's name, its box and its controls in place; what can't work yet can't be pressed, and nothing says what the agent is doing", async () => {
     copies["writer-t123456"] = { saved: Date.parse(NOW), head: head("writer-t123456"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("writer-t123456")); await settle(10);
     expect(title()).toBe("Report Writer"); expect(p.root.textContent).toContain("answer"); expect(q(".p-chat textarea")).not.toBeNull(); expect(q(".kept-line")).not.toBeNull();
-    for (const s of [".panel-head .panel-actions", ".panel-head .panel-sub", ".work-line"]) expect(q(s)?.inert, s).toBe(true);
+    for (const s of [".panel-head .panel-actions", ".panel-head .panel-sub", ".work-line"]) expect(inert(q(s)), s).toBe(true);
     expect([q(".btn-send").disabled, q(".panel-sub .status"), waiting.some((w) => w.path.startsWith("/ui/history"))]).toEqual([true, null, false]);
   });
   it("goes on as the same chat when the agent is known: the header, the box and what was typed in it stay", async () => {
     copies["w-t2"] = { saved: Date.parse(NOW), head: head("w-t2"), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel("w-t2")); await settle(10);
     const was = [q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")]; store.setDraft("w-t2", "typed early"); status("w-t2"); await settle(10);
     expect([q(".p-chat"), q(".p-chat .panel-head"), q(".p-chat textarea"), q(".p-chat .thread")].map((e, i) => e === was[i])).toEqual([true, true, true, true]);
-    expect([title(), store.state.drafts["w-t2"], q(".panel-head .panel-actions").inert, q(".btn-send").disabled]).toEqual(["Report Writer", "typed early", false, false]); expect(waiting.filter((w) => w.path.startsWith("/ui/history"))).toHaveLength(1);
+    expect([title(), store.state.drafts["w-t2"], inert(q(".panel-head .panel-actions")), q(".btn-send").disabled]).toEqual(["Report Writer", "typed early", false, false]); expect(waiting.filter((w) => w.path.startsWith("/ui/history"))).toHaveLength(1);
   });
   it("a sub-topic's parent has its name, open sub-topics are counted, and a computer is not called offline before that is known", async () => {
     const keep = await import("/ui/js/chat-copy-keep.js" as string), parent = head("boss-t70"), sub = { title: "Invoices", state: "open" }, child = { ...head("kid-t71"), parent: "boss-t70", sub_topic: sub }, all = [parent, child];
@@ -128,7 +130,7 @@ describe("the chat drawn from the copy", () => {
     try {
       copies[name] = { saved: Date.parse(NOW), head: head(name, { context_pct: 82, effort: "high" }), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel(name)); await settle(10); for (const w of widths.slice(1)) { win.to(w); await settle(10); }
       const wide = widths.at(-1) === 1200, controls = () => [...p.root.querySelectorAll('.p-chat .panel-head :is(button, a), .p-chat .dock :is(button, a, [role="button"], select)')] as any[];
-      const works = (e: any) => { if (e.disabled) return false; for (let x = e; x && x !== p.root; x = x.parentElement) if (x.inert) return false; return true; };
+      const works = (e: any) => { if (e.disabled) return false; for (let x = e; x && x !== p.root; x = x.parentElement) if (inert(x)) return false; return true; };
       if (wide) for (const s of [".composer-tools .ctx-ring", ".composer-tools .composer-pick", "#attachBtn"]) expect(q(s), s).not.toBeNull();
       expect(controls().length).toBeGreaterThan(3); expect(controls().filter(works).map((e) => e.className || e.id)).toEqual([expect.stringMatching(/sb-open/)]);         // the way back to the list
       for (const b of p.root.querySelectorAll(".p-chat .dock button") as any) b.click(); store.setDraft(name, "/ctx"); await settle(5); q(".p-chat textarea").dispatchEvent(new (p.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle(5);
@@ -163,8 +165,22 @@ describe("the theme of the last chat", () => {
     const p = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_first_look: JSON.stringify(kept) } });
     try {
       vi.resetModules(); const { themeFor } = await import("/assets/app-themes.js" as string), look = await import("/assets/first-look.js" as string);
-      expect(look.lastThemes()).toEqual({ ann: kept.theme }); expect(themeFor("ann")).toEqual({ accent: "#d9a13b", colors: { light: {}, dark: { bg: "#18140c" } } }); expect(themeFor("bob")).toBeNull(); look.forgetLook(); expect(look.lastThemes()).toEqual({});
-      expect(ui("shared/first-look.js")).toContain("workingLabel: _words");
+      expect(look.lastThemes()).toEqual({ ann: { accent: "#d9a13b", colors: { dark: { bg: "#18140c" } } } }); expect(themeFor("ann")).toEqual({ accent: "#d9a13b", colors: { light: {}, dark: { bg: "#18140c" } } }); expect(themeFor("bob")).toBeNull(); look.forgetLook(); expect(look.lastThemes()).toEqual({});
     } finally { p.restore(); }
+  });
+  it("keeps a theme's look and none of its words in the browser: no motto, no bio, no working label, nothing a theme may gain later (Fable, #5917)", async () => {
+    const p = page({ url: "http://127.0.0.1:19280/ui" }), asset = "0123456789abcdef".repeat(2), was = (globalThis as any).getComputedStyle;
+    const LOOK = { colors: { light: { bg: "#fffaf0" }, dark: { bg: "#18140c", agentBubble: "#221c12" } }, accent: "#d9a13b", font: "mono", bubble: { radius: 12, border: "thin" }, background: { image: asset, fit: "cover", opacity: 0.4 }, page: { on: true, sidebar: { dark: "#101010" } } };
+    const WORDS = { v: 1, workingLabel: "SECRET label", avatar: asset, card: { portrait: asset, tagline: "SECRET motto", bio: "SECRET bio" }, identity: { color: "preset:SECRET", show: ["SECRET"] }, later: "SECRET field" };
+    try {
+      vi.resetModules(); const first = await import("/assets/first-look.js" as string), el = (): any => ({ parentElement: null, getBoundingClientRect: () => ({ left: 0, bottom: 10, width: 10, height: 10 }), querySelector: () => el() }), stored = () => String((globalThis as any).localStorage.getItem("agend_first_look"));
+      (globalThis as any).getComputedStyle = () => ({ backgroundColor: "rgb(1, 2, 3)", color: "rgb(4, 5, 6)" });
+      first.keepLook("ann", el(), { ...WORDS, ...LOOK }, "dark"); expect(JSON.parse(stored()).theme).toEqual(LOOK); expect(stored()).not.toContain("SECRET"); expect(first.lastThemes()).toEqual({ ann: LOOK });
+      // Words in the place of a look are no look.
+      first.keepLook("ann", el(), { accent: "SECRET", font: "SECRET", colors: { dark: { bg: "SECRET" }, SECRET: {} }, bubble: { radius: "SECRET", border: "SECRET" }, background: { image: "SECRET", fit: "SECRET", opacity: "SECRET" }, page: { on: "SECRET", sidebar: "SECRET" } }, "dark");
+      expect(JSON.parse(stored()).theme).toBeNull(); expect(stored()).not.toContain("SECRET");
+      // And a record that has them all the same is not given back to the page.
+      (globalThis as any).localStorage.setItem("agend_first_look", JSON.stringify({ v: 1, name: "ann", theme: { ...WORDS, accent: "#d9a13b" }, paint: {} })); expect(first.lastThemes()).toEqual({ ann: { accent: "#d9a13b" } });
+    } finally { (globalThis as any).getComputedStyle = was; p.restore(); }
   });
 });

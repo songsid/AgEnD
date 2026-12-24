@@ -99,6 +99,10 @@ describe("the page's side", () => {
   it("the pages that load none of this delete the same database by its name", () => {
     for (const f of ["app.js", "signin.js"]) expect(readFileSync(`src/ui/shared/${f}`, "utf8")).toContain(`deleteDatabase("${DB_NAME}")`);
   });
+  it("and how the last chat looked goes in the same places, for a session that ended without a sign-out (M-5491)", () => {
+    const key = /const KEY = "([^"]+)"/.exec(readFileSync("src/ui/shared/first-look.js", "utf8"))![1]!, at = (f: string) => readFileSync(`src/ui/shared/${f}`, "utf8").split("\n").filter((l) => l.includes(`localStorage.removeItem("${key}")`));
+    expect(at("signin.js")).toEqual([expect.stringContaining("if (r.status === 401)")]); expect(at("app.js")).toEqual([expect.stringContaining('if (mode !== "full")')]);
+  });
   it("deleted is deleted: what was still to be written before it is not written after", async () => {
     vi.useFakeTimers(); try {
       const subs: Array<(n: string, k: string) => void> = [], rows = [row("a", 1, "x")], reads = vi.fn(() => rows), fresh = await import("/assets/app-store.js" as string); fresh.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "a", status: "running", state: "idle", execution_state: "idle" }] });

@@ -1,13 +1,37 @@
 // M-5491: how the chat that was open last looks, kept in this browser so that the next page starts with it: its agent's theme and the colours
-// and sizes of its frame. Colours and numbers only, and the agent's name, which this browser keeps already (agend_last_instance). What has words
-// in it (the display name, the model) is in the encrypted chat copy instead (chat-copy-keep.js). It goes when the session ends.
+// and sizes of its frame, and the agent's name, which this browser keeps already (agend_last_instance). No words an agent or a person wrote: of the
+// theme only the fields named in LOOK are kept, each with a value of its own kind (a colour, a number, one of a few words, a picture's id). What has
+// words in it (the display name, the model) is in the encrypted chat copy instead (chat-copy-keep.js). It goes when the session ends.
 const KEY = "agend_first_look";
 const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || "null"); return v && v.v === 1 && typeof v.name === "string" ? v : null; } catch { return null; } };
+
+const COLOR = /^#[0-9a-f]{6}$/, ASSET = /^[0-9a-f]{32}$/;
+const COLORS = ["bg", "surface", "text", "text2", "accent", "userBubble", "agentBubble"], MODES = ["light", "dark"];
+const isColor = (v) => typeof v === "string" && COLOR.test(v), within = (v, from, to) => typeof v === "number" && v >= from && v <= to;
+/** The fields of `o` that `rules` names and whose value passes its rule; undefined when none does. */
+function only(o, rules) {
+  const out = {};
+  if (o && typeof o === "object") for (const [k, ok] of Object.entries(rules)) {
+    const v = Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined, kept = typeof ok === "function" ? (ok(v) ? v : undefined) : only(v, ok);
+    if (kept !== undefined) out[k] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+const each = (keys, rule) => Object.fromEntries(keys.map((k) => [k, rule]));
+/** A theme's look, and nothing else of it: not its working label, nor its identity card's motto and bio, nor a field that doesn't exist yet (Fable, #5917). */
+const LOOK = {
+  colors: each(MODES, each(COLORS, isColor)), accent: isColor, font: (v) => ["inter", "system", "mono"].includes(v),
+  bubble: { radius: (v) => Number.isInteger(v) && within(v, 0, 24), border: (v) => ["none", "thin", "accent"].includes(v) },
+  background: { image: (v) => typeof v === "string" && ASSET.test(v), fit: (v) => ["cover", "contain"].includes(v), opacity: (v) => within(v, 0.05, 1) },
+  page: { on: (v) => typeof v === "boolean", sidebar: each(MODES, isColor) },
+};
+const look = (theme) => only(theme, LOOK) ?? null;
 
 /** `{ <name>: theme }` as GET /ui/themes said it last for the chat that was open, or {}: app-themes.js draws with it until the host's answer is there. */
 export function lastThemes() {
   const v = read();
-  return v && v.theme && typeof v.theme === "object" ? { [v.name]: v.theme } : {};
+  const theme = v && look(v.theme);
+  return theme ? { [v.name]: theme } : {};
 }
 
 /** The colour painted behind `el`: its own, or of the nearest surface under it. */
@@ -29,11 +53,9 @@ export function keepLook(name, view, theme, mode) {
     const head = view?.querySelector(".panel-head"), main = view?.querySelector(".chat-main"), foot = main?.querySelector(".dock"), box = foot?.querySelector(".composer-box");
     if (!head || !box) return;
     const old = read(), h = (el) => Math.round(el.getBoundingClientRect().height);
-    // The label an agent chose for "working" is words, not a look.
-    const { workingLabel: _words, ...look } = theme && typeof theme === "object" ? theme : {};
     const paint = { ...(old?.name === name ? old.paint : {}), [mode]: { palette: document.documentElement.getAttribute("data-palette") || "", head: painted(head), main: painted(main), box: painted(box), text: getComputedStyle(main).color } };
     const size = h(head) > 0 && !document.querySelector(".shell.kb-open") ? sizes(main, head, foot, box) : old?.name === name ? old.size : undefined;
-    localStorage.setItem(KEY, JSON.stringify({ v: 1, name, theme: theme ? look : null, paint, ...(size ? { size } : {}) }));
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, name, theme: look(theme), paint, ...(size ? { size } : {}) }));
   } catch { /* no storage: the next page starts with AgEnD's own look */ }
 }
 export function forgetLook() { try { localStorage.removeItem(KEY); } catch { /* nothing kept */ } }
