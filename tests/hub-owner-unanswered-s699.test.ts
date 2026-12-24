@@ -48,7 +48,8 @@ it("the Fleet turns the Hub's ids into its own agents, drops one it doesn't shar
 
 it.each([["", "the list"], [`?agent=${AGENT}`, "the agent's page"]])("My shared agents says it too (%s: %s), and nothing when the agent answers", async (query) => {
   for (const unanswered of [{ count: 8, since: SINCE }, undefined]) {
-    const routes: Record<string, unknown> = { "/hub/v1/session": { signedIn: true, displayName: "Alex", login: "alex", csrf: "c".repeat(64), hub: { name: "Hub" }, features: ["owner-who-may-ask-v1"] }, "/hub/v1/rooms": { rooms: [] }, "/hub/v1/pairings": { pairings: [] }, "/hub/v1/me/fleets": { fleets: [] },
+    const routes: Record<string, unknown> = { "/hub/v1/session": { signedIn: true, displayName: "Alex", login: "alex", csrf: "c".repeat(64), hub: { name: "Hub" }, features: ["owner-who-may-ask-v1", "rooms-v1"] }, "/hub/v1/rooms": { rooms: [] }, "/hub/v1/pairings": { pairings: [] }, "/hub/v1/me/fleets": { fleets: [] },
+      [`/hub/v1/exposures/${AGENT}/activity`]: { activity: [] }, [`/hub/v1/exposures/${AGENT}/rooms`]: { rooms: unanswered ? [{ id: "r1", name: "Weekly plan" }] : [] },
       "/hub/v1/exposures": { mine: [{ id: AGENT, displayName: "Notes", state: "published", grants: [], revision: 1, ...(unanswered ? { unanswered } : {}) }], askable: [] } };
     client.setHubClient(client.createHubWebClient({ fetchImpl: async (url: string) => { const json = routes[url.split("?")[0]!]; return { ok: !!json, status: json ? 200 : 404, json: async () => json ?? { code: "not-found" }, headers: { get: () => null } }; } })); panel.resetHubSession();
     p = page({ url: `https://hub.test/ui/hub/exposures${query}`, storage: { agend_tour_done: "1" } }); p.document.body.setAttribute("data-hub", "hub"); router.startRouter(p.window);
@@ -57,6 +58,9 @@ it.each([["", "the list"], [`?agent=${AGENT}`, "the agent's page"]])("My shared 
     for (let i = 0; i < 400 && !there(); i++) await settle(3); expect(there(), p.root.textContent.slice(0, 600)).toBeTruthy();
     const lines = [...p.root.querySelectorAll("[data-hub-silent]")].map((x: any) => x.textContent);
     if (unanswered) { expect(lines).toHaveLength(1); expect(lines[0]).toMatch(new RegExp(`^${EN} Dec 22, 9:10.AM$`)); } else expect(lines).toEqual([]);
+    // The page's own list of questions is the one-to-one ones: for an agent in rooms it says so, and doesn't say that nobody asked.
+    if (query) { const words = unanswered ? "No one has asked it one-to-one yet. Questions from rooms aren't listed here." : "No one has asked yet.", card = () => p!.root.querySelector("[data-hub-recent-questions]").textContent;
+      for (let i = 0; i < 400 && !card().includes(words); i++) await settle(3); expect(card()).toContain(words); }
     // In the list it is the row's own second line, not in the narrow column beside the status; a row without it stays as it was.
     if (!query) { const row = p.root.querySelector("[data-hub-shared-agents] .hub-row"); expect(row.classList.contains("hub-row-two")).toBe(!!unanswered); if (unanswered) expect(row.querySelector("[data-hub-silent]").parentElement).toBe(row); }
     await p.unmount(); p.restore(); p = undefined;
