@@ -1118,10 +1118,13 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 /* Fleet Command nested parent -> child sub-topic swimlanes */
 .cmd-lane-subtoggle { flex: none; gap: var(--s-1); }
 .cmd-lane-subs { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-4) var(--s-3) var(--s-6); border-top: 1px solid var(--border); background: var(--bg); min-width: 0; }
-.cmd-sublane { display: flex; flex-direction: column; border: 1px solid var(--border); border-left: 3px solid color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; min-width: 0; }
-.cmd-sublane.is-busy { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); border-left-color: var(--accent); }
-.cmd-sublane.is-archived { border-left-color: var(--warn); background: var(--surface-2); }
-.cmd-sublane-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); background: var(--surface); min-width: 0; }
+.cmd-sublane { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; min-width: 0; }
+.cmd-sublane::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 3px; background: color-mix(in srgb, var(--accent) 55%, var(--border)); pointer-events: none; }
+.cmd-sublane.is-busy { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.cmd-sublane.is-busy::before { background: var(--accent); }
+.cmd-sublane.is-archived { background: var(--surface-2); }
+.cmd-sublane.is-archived::before { background: var(--warn); }
+.cmd-sublane-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) calc(var(--s-3) + 3px); border-bottom: 1px solid var(--border); background: var(--surface); min-width: 0; }
 .cmd-sublane:not(:has(.cmd-lane-cards)):not(:has(.cmd-lane-steer)) .cmd-sublane-head { border-bottom: 0; }
 .cmd-sublane-who { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-medium); color: var(--text); min-width: 0; }
 .cmd-sublane-glyph { color: var(--accent); font-family: var(--font-mono); font-weight: var(--fw-semibold); flex: none; }
@@ -1139,7 +1142,6 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
   .tb-sub-bar-actions { width: 100%; }
   .tb-sub-bar-actions .btn, .tb-sub-bar-actions a.btn { flex: 1 1 auto; justify-content: center; }
   .cmd-lane-subs { padding: var(--s-2) var(--s-3) var(--s-3) var(--s-4); }
-  .cmd-sublane-head { padding: var(--s-2) var(--s-3); }
   .cmd-sublane-name { max-width: 12em; }
   .cmd-sublane-branch { max-width: 12em; }
   .cmd-ask-sub-name, .cmd-ask-sub-branch { max-width: 100%; }
