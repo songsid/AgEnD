@@ -8,11 +8,13 @@ register("settingsHubSection", {
     relatedTitle: "Hub", relatedHint: "Connect this fleet to a team Hub and choose which agents to share.",
     groupsTitle: "Group permissions", groupsHint: "Let members of chosen AD groups chat with agents, share agents or connect their fleet. Set on the Hub, signed in as its administrator.",
     groupsOpen: "Open on the Hub", experimental: "Preview", setupLink: "Set up a Hub",
+    connectOther: "Connect this Fleet to a Hub",
   },
   "zh-TW": {
     relatedTitle: "Hub", relatedHint: "將這個 Fleet 連接到團隊 Hub，並選擇要分享的 Agent。",
     groupsTitle: "群組權限", groupsHint: "讓指定 AD 群組的成員和 Agent 聊天、分享 Agent 或連接自己的 Fleet。在 Hub 上以管理員身分登入後設定。",
     groupsOpen: "在 Hub 上開啟", experimental: "預覽版", setupLink: "設定 Hub",
+    connectOther: "把這個 Fleet 連接到 Hub",
   },
 });
 export const hubSectionText = (key) => t(`settingsHubSection.${key}`);
@@ -52,15 +54,23 @@ export function HubSection({ hubHost, hubOrigin }) {
   // the Run this Hub card it names; held from the moment Create commits, since the fleet can learn of the Hub before the commit answers.
   // It stays in the same place in the tree, so it is the same card, not a new one.
   const [held, setHeld] = useState(false);
-  return html`<div class="s-hub-section">
-    <${Lazy} load=${() => import("./settings-hub-connection.js").catch(() => import("./settings-hub-membership.js"))} pick=${m => m.HubConnectionSettings || m.HubMembershipSettings}
-      props=${{ onMode: mode => { if (mode !== "unknown") setJoined(mode === "connected" || mode === "connecting" || mode === "paused"); } }} />
+  // M-5075 (A1, A8): one thing leads. While a Hub is being set up here, the card for joining a Hub folds to one line; on a Hub's own
+  // computer this Hub comes first, and that card last. It is folded only while this Fleet has no connection, and it is always the same
+  // card in the same <details>, moved by its key: folding or moving it never starts it over.
+  // Somebody who comes for that card (a link to it, a sign-in under way) finds it open.
+  const [settingUp, setSettingUp] = useState(false), [asked] = useState(() => { try { return !!location.hash || new URLSearchParams(location.search).has("joinWait"); } catch { return false; } });
+  const fold = !joined && !asked && (hubHost || settingUp);
+  const connection = html`<details key="connection" class=${`s-hub-connect-fold${fold ? " s-ui-disclosure" : ""}`} open=${!fold || undefined}><summary hidden=${!fold}>${hubSectionText("connectOther")}</summary>
+      <${Lazy} load=${() => import("./settings-hub-connection.js").catch(() => import("./settings-hub-membership.js"))} pick=${m => m.HubConnectionSettings || m.HubMembershipSettings}
+      props=${{ onMode: mode => { if (mode !== "unknown") setJoined(mode === "connected" || mode === "connecting" || mode === "paused"); } }} /></details>`;
+  const own = html`<div key="own" class="s-hub-own">
     ${(!hubHost || held) && typeof document !== "undefined" && document.body?.dataset.hubSetup === "1"
-      ? joined ? html`<details class="s-ui-disclosure hub-setup-folded"><summary>${hubSectionText("setupLink")}</summary><${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld }} /></details>`
-        : html`<${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld }} />` : null}
+      ? joined ? html`<details class="s-ui-disclosure hub-setup-folded"><summary>${hubSectionText("setupLink")}</summary><${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld, onOpen: setSettingUp }} /></details>`
+        : html`<${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld, onOpen: setSettingUp }} />` : null}
+    ${hubHost ? html`<${Lazy} load=${() => import("./settings-hub-run.js")} pick=${(m) => m.HubRunSettings} props=${{ hubOrigin }} />` : null}
     ${hubHost && typeof document !== "undefined" && document.body?.dataset.hubDirectorySettings === "1"
       ? html`<${Lazy} load=${() => import("./settings-hub-directory.js")} pick=${m => m.HubDirectorySettings} />` : null}
-    ${hubHost ? html`<${Lazy} load=${() => import("./settings-hub-run.js")} pick=${(m) => m.HubRunSettings} />
+    ${hubHost ? html`
       ${typeof document !== "undefined" && document.body?.dataset.hubWebAddress === "1"
         ? html`<${Lazy} load=${() => import("./settings-hub-web-address.js")} pick=${(m) => m.HubWebAddressSettings} />
           <${Lazy} load=${() => import("./settings-hub-web-aliases.js")} pick=${(m) => m.HubWebAliasesSettings} />` : null}
@@ -71,4 +81,5 @@ export function HubSection({ hubHost, hubOrigin }) {
       <${Lazy} load=${() => import("./settings-hub-preview.js")} pick=${(m) => m.HubPreviewSettings} />` : null}
     ${groupsHref ? html`<${GroupPermissionsRow} href=${groupsHref} />` : null}
   </div>`;
+  return html`<div class="s-hub-section">${hubHost ? [own, connection] : [connection, own]}</div>`;
 }

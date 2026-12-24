@@ -5685,6 +5685,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 .s-hub-section { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 .s-hub-section > .card { flex: none; }
+/* M-5075: this computer's own Hub, and the card for joining one, are the section's two parts; either can lead. */
+.s-hub-section > .s-hub-own { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
+.s-hub-section > .s-hub-own:empty { display: none; }
+.s-hub-own > .card { flex: none; }
 
 /* Shared AD editor: both the host Settings card and Hub Administration, including the native trust dialog. */
 .hub-directory-editor { min-width: 0; }
