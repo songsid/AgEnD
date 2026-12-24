@@ -741,7 +741,8 @@ export function ChatPanel({ route, navKey }) {
   }, [name, app.ready]);
 
   // M-5491: with the copy comes what the chat's header and box are drawn with. The chat is drawn with it as it will be, and goes on when the agent is known.
-  const early = !app.ready && !inst && kept === name ? store.keptHead?.(name) ?? null : null, seen = inst ?? early;
+  // A split pane's or a pop-out's header is built elsewhere: they wait as before.
+  const early = !pane && new URLSearchParams(location.search).get("presentation") !== "popout" && !app.ready && !inst && kept === name ? store.keptHead?.(name) ?? null : null, seen = inst ?? early;
 
   useEffect(() => {
     if (store.show) {
@@ -775,9 +776,6 @@ export function ChatPanel({ route, navKey }) {
 
 /** M-5491: room for the agent's name until it is known. By feature: a tab open across an update may hold the app-shell.js from before. */
 const nameToCome = (name) => (typeof shellModule.NameToCome === "function" ? html`<${shellModule.NameToCome} />` : name);
-/** What can be pressed in a chat drawn before its agent is known: nothing of it works yet. The box itself does: what is typed is a draft. */
-const NOT_YET = ".panel-head .panel-sub, .panel-head .inst-switch, .panel-head .panel-actions, .work-line, .composer-shortcuts, .composer-row";
-
 /** M-5444: what stands under a shown chat's messages (the composer with this person's quick replies, a notice), in px; null when the chat isn't shown. */
 function roomBelow(name) {
   try {
@@ -888,7 +886,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const openPins = () => setPinsOpen(true);
   const jumpPin = (p) => { setPinsOpen(false); void thread.current?.jumpTo(p.key, { onGone: () => setPinCopy(p) }); };
   useLayoutEffect(() => { applyTheme(view.current, theme, mode); }, [themeKey, mode]);
-  useLayoutEffect(() => { for (const el of view.current?.querySelectorAll(NOT_YET) ?? []) el.inert = early; }, [early]);
+  // Until the agent is known its controls stand in their place, inert where each is drawn, and no command goes out. The box takes text: a draft.
+  useLayoutEffect(() => { store.hold?.(name, early); return () => store.hold?.(name, false); }, [name, early]);
   // M-5491: how it looks now is what the next page starts with (first-look.js), once the host's themes are known. A split pane or a pop-out isn't that page.
   const themesRev = themesStore.get().rev;
   useEffect(() => {
@@ -976,10 +975,10 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
     ${guestCtx != null ? html`<span class="tag chat-ctx-readonly" title=${t("chat.chipContext", guestCtx)}>${guestCtx}%</span>` : null}`;
 
   return html`<div class=${`panel p-chat${wrap ? " wrap-code" : ""}`} data-width=${wide ? "full" : undefined} ref=${view}>
-    <${PanelHeader} title=${inst.runtime === "windows" ? inst.display_name || name : headerName(namesOf(inst || { name }, names.primary))} sub=${sub}
+    <${PanelHeader} held=${early} title=${inst.runtime === "windows" ? inst.display_name || name : headerName(namesOf(inst || { name }, names.primary))} sub=${sub}
       pageControls=${{ CardMenu, card, navKey, usage: supportsInstanceFeature(inst,"usage"), ...(guest ? {} : { Pins: PinsButton, pins: { name, onOpen: openPins } }) }} pageActions=${[
         ...items]}
-      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} /><${HeaderTools} navKey=${navKey} usage=${supportsInstanceFeature(inst,"usage")} />${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
+      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} held=${early} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" held=${early} />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} /><${HeaderTools} navKey=${navKey} usage=${supportsInstanceFeature(inst,"usage")} />${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
     <${ChatCard} key=${name} name=${name} card=${card} />
     ${pinsOpen ? html`<${PinsDialog} name=${name} onClose=${() => setPinsOpen(false)} onJump=${jumpPin} />` : null}
     ${pinCopy ? html`<${PinCopyDialog} pin=${pinCopy} onClose=${() => setPinCopy(null)} />` : null}
@@ -1639,7 +1638,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
   // `brief`: beside quick replies there is room for the state's own word only (the header has the agent's name).
-  const workLine = (brief) => html`<div class="work-line" data-composer-focus><${SubagentProgress} name=${name} />${metaLine
+  const workLine = (brief) => html`<div class="work-line" data-composer-focus inert=${early}><${SubagentProgress} name=${name} />${metaLine
     ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
     : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} brief=${brief} />`}</div>`;
   return html`<div data-trust="composer" class="dock"><div class="dock-col">
@@ -1649,7 +1648,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
   </div></div></div>`;
 }
@@ -2055,7 +2054,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const [secretOpen, setSecretOpen] = useState(false);
   const webAuth = useWebAuthorization({ live: true });   // verified from the line under the composer: 📎 offers Send a secret at once
   const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
-  const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
+  const machineUnavailable = !early && !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = early || machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
   // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
@@ -2201,6 +2200,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // #2342: a completion is a step Ctrl+Z goes back from (to what was typed); a command that runs consumes the line.
   const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
   const submit = () => {
+    if (early) return;
     // M-2738 (D3): AgEnD's own Update, whatever the agent's runtime can take (it never reaches the agent).
     if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
     if (sendingBlocked) return;
@@ -2275,7 +2275,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     });
   };
   return html`<${Fragment}>
-    <div class="composer-shortcuts" data-composer-focus>
+    <div class="composer-shortcuts" data-composer-focus inert=${early}>
       <${QuickActions} name=${name} inst=${inst} lease=${lease} />
       <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
         store=${store} target=${name} />
@@ -2318,8 +2318,8 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}
       secret=${secretsHere ? { title: sx("send"), onClick: () => setSecretOpen(true) } : null}
-      stop=${HIDDEN_STOP}
-      tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} />` : null}
+      stop=${HIDDEN_STOP} notYet=${early}
+      tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} early=${early} />` : null}
       send=${stopNow ? { hidden: false, stop: true, disabled: !!s.cancelling[name], label: t("chat.stopReply"), title: t("chat.stopReplyTitle"), onClick: () => store.cancelReply(name) }
         : { hidden: false, disabled: !content || sendingBlocked, label: t("chat.send"), onClick: submit }} />
     ${secretOpen ? html`<${SecretDialog} instance=${name} label=${label} onClose=${() => setSecretOpen(false)} />` : null}
@@ -2332,14 +2332,14 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
  * name says the effort too; the row leaves the box its room). The backend stays in
  * Details. The ring's fill is painted through the CSSOM (no inline style attribute under the page's CSP).
  */
-function ComposerTools({ name, inst, lease, short = false }) {
+function ComposerTools({ name, inst, lease, short = false, early = false }) {
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortChip(inst, effortWord) : null;
   const full = modelLabel(inst?.model || modelText(inst || {}));
   const model = short ? shortModelName(full) : full;
   const pickLabel = effort ? `${full} · ${effort}` : full;   // the whole name is its title and accessible name
-  return html`<span class="composer-tools">
+  return html`<span class="composer-tools" inert=${early}>
     ${pct != null && pct >= 50 ? html`<button type="button" class=${`ctx-ring${pct >= 70 ? " warn" : ""}`} ref=${(el) => el?.style?.setProperty("--pct", String(pct))}
       title=${[t("chat.chipContext", pct), ...contextWindowLines(inst, backendLabel(inst.backend))].join("\n")} aria-label=${t("chat.chipContext", pct)} onClick=${() => run("ctx")}><span class="ctx-dial" aria-hidden="true"><span class="ctx-pct">${pct}</span></span></button>` : null}
     ${supportsInstanceFeature(inst, "commands") ? html`<button type="button" class="composer-pick" title=${t("chat.chipModel", pickLabel)} aria-label=${t("chat.chipModel", pickLabel)}

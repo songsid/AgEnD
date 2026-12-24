@@ -111,8 +111,32 @@ describe("the chat drawn from the copy", () => {
     await open("kid-t71", child); const of = q(".sub-topic-of a").textContent; expect(of).toContain("Report Writer"); expect(of).not.toContain("boss-t70"); await p.unmount();
     await open("boss-t70", parent); const chip = q(".sub-topic-chip").textContent; expect(q(".sub-topic-new")).toBeNull();
     app.applyStatus({ uptime: 1, connections: 0, instances: all.map((i) => ({ ...i, status: "running", state: "idle" })) }); await settle(10); expect(q(".sub-topic-chip").textContent).toBe(chip); await p.unmount();
-    const far = { ...head("far-t72"), machine_id: "m-1", machine_name: "Studio" }; await open("far-t72", far); expect([q(".runtime-machine-tag").textContent, q(".runtime-machine-offline")]).toEqual(["Studio", null]);
-    app.applyStatus({ uptime: 1, connections: 0, instances: [{ ...far, machine_status: "offline", status: "running", state: "idle" }] }); await settle(10); expect(q(".runtime-machine-offline")).not.toBeNull();
+    const notice = () => q(".runtime-machine-unavailable");
+    const far = { ...head("far-t72"), machine_id: "m-1", machine_name: "Studio" }; await open("far-t72", far); expect([q(".runtime-machine-tag").textContent, q(".runtime-machine-offline"), notice()]).toEqual(["Studio", null, null]);
+    const known = async (machine_status: string) => { app.applyStatus({ uptime: 1, connections: 0, instances: [{ ...far, machine_status, status: "running", state: "idle" }] }); await settle(10); };
+    await known("online"); expect([q(".runtime-machine-offline"), notice()]).toEqual([null, null]);          // Prism: the note over the box came and went, and moved the messages
+    await known("offline"); expect(q(".runtime-machine-offline")).not.toBeNull(); expect(notice()).not.toBeNull();
+  });
+  /** A window `width` px wide whose queries tell their listeners when it changes. */
+  const windowOf = (width: number) => {
+    const all = new Map<string, { matches: boolean; tell: Set<() => void> }>(), now = (s: string) => { const max = /max-width:\s*(\d+)px/.exec(s), min = /min-width:\s*(\d+)px/.exec(s); return !!(max || min) && (!max || width <= +max[1]!) && (!min || width >= +min[1]!); };
+    const mm = (s: string) => { const e = all.get(s) ?? { matches: now(s), tell: new Set<() => void>() }; all.set(s, e); return { get matches() { return e.matches; }, addEventListener: (_: string, f: () => void) => e.tell.add(f), removeEventListener: (_: string, f: () => void) => e.tell.delete(f) }; };
+    return { mm, to(w: number) { width = w; for (const [s, e] of all) if (e.matches !== now(s)) { e.matches = now(s); for (const f of [...e.tell]) f(); } } };
+  };
+  it.each([["wide from the start", [1200]], ["narrow, then wide", [390, 1200]], ["wide, then narrow", [1200, 390]]] as const)("until the agent is known no control works, whenever it appeared: %s", async (_name, widths) => {
+    const was = (globalThis as any).matchMedia, win = windowOf(widths[0]), name = `ctl-t8${widths.length}${widths[0]}`, posts = () => waiting.filter((w) => w.path.startsWith("/ui/command")).length; (globalThis as any).matchMedia = win.mm;
+    try {
+      copies[name] = { saved: Date.parse(NOW), head: head(name, { context_pct: 82, effort: "high" }), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel(name)); await settle(10); for (const w of widths.slice(1)) { win.to(w); await settle(10); }
+      const wide = widths.at(-1) === 1200, controls = () => [...p.root.querySelectorAll('.p-chat .panel-head :is(button, a), .p-chat .dock :is(button, a, [role="button"], select)')] as any[];
+      const works = (e: any) => { if (e.disabled) return false; for (let x = e; x && x !== p.root; x = x.parentElement) if (x.inert) return false; return true; };
+      if (wide) for (const s of [".composer-tools .ctx-ring", ".composer-tools .composer-pick", "#attachBtn"]) expect(q(s), s).not.toBeNull();
+      expect(controls().length).toBeGreaterThan(3); expect(controls().filter(works).map((e) => e.className || e.id)).toEqual([expect.stringMatching(/sb-open/)]);         // the way back to the list
+      for (const b of p.root.querySelectorAll(".p-chat .dock button") as any) b.click(); store.setDraft(name, "/ctx"); await settle(5); q(".p-chat textarea").dispatchEvent(new (p.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle(5);
+      expect([posts(), store.state.drafts[name], q(".p-chat textarea").readOnly]).toEqual([0, "/ctx", false]);
+      status(name, { context_pct: 82, effort: "high" }); await settle(10);
+      expect(controls().some((e) => works(e) && !/sb-open/.test(e.className))).toBe(true); expect(works(q("#attachBtn"))).toBe(true);
+      if (wide) { expect([".composer-tools .ctx-ring", ".composer-tools .composer-pick"].map((s) => works(q(s)))).toEqual([true, true]); q(".composer-tools .ctx-ring").click(); await settle(5); expect(posts()).toBe(1); }
+    } finally { (globalThis as any).matchMedia = was; }
   });
   it("without a copy, or with one from before this: never the raw id, and no search icon that the real header doesn't have", async () => {
     for (const [name, copy] of [["raw-t99", null], ["old-t98", { saved: Date.parse(NOW), messages: [row(2, "answer")] }]] as const) {

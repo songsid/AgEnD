@@ -420,8 +420,9 @@ export function ChatToCome({ lines = 4 }) {
   return html`<div class="chat-to-come"><div class="panel-body"><${Skeleton} lines=${lines} say=${true} /></div><div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div></div>`;
 }
 
-/** `waiting`: the page isn't known yet, so nothing is offered that its real header may not have (a phone's search icon flashed there: M-5491). */
-export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null, waiting = false }) {
+/** `waiting`: the page isn't known yet, so nothing is offered that its real header may not have (a phone's search icon flashed there: M-5491).
+ * `held`: its page's own controls are drawn but can't be pressed yet. */
+export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null, waiting = false, held = false }) {
   const shell = useStore(shellStore);
   const { route } = useStore(navStore);
   // M-3166 (the user, round 2): no counts or badges on the Fleet side — ← goes back to the agents without a number.
@@ -442,9 +443,9 @@ export function PanelHeader({ title, sub, children, headingRef, nav, notice, pag
         ? html`<${Icon} name="back" cls="ic-back" />` : null}</button>`}
     ${canCreate && shell.collapsed && !waiting ? html`<button type="button" class="icon-btn sb-new" onClick=${requestNewInstance} aria-label=${t("app.newAgent")} title=${t("app.newAgent")}><${Icon} name="plus" /></button>` : null}
     ${searchOffered(admin) && !waiting ? html`<button type="button" class="icon-btn sb-search" onClick=${() => openSearch()} aria-label=${t("app.search")} title=${t("app.searchTitle", searchShortcut())}><${Icon} name="search" /></button>` : null}
-    <div class="panel-title"><h1 ref=${headingRef} tabindex="-1">${title}</h1>${sub ? html`<div class="panel-sub">${sub}</div>` : null}</div>
+    <div class="panel-title"><h1 ref=${headingRef} tabindex="-1">${title}</h1>${sub ? html`<div class="panel-sub" inert=${held}>${sub}</div>` : null}</div>
     ${nav || null}
-    <div class="panel-actions">${children}</div>
+    <div class="panel-actions" inert=${held}>${children}</div>
     ${notice || null}
   </header>`;
 }
