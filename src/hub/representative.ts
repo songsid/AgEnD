@@ -381,7 +381,6 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
-    if (this.refuse(row)) return;
     // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
     if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
       const admittedAt = row.admitted_at;

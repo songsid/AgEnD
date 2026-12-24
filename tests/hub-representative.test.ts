@@ -162,6 +162,10 @@ describe("M-5468: an agent that can take no Hub question", () => {
     expect(f.rep.endReason(id)).toBe("cannot-answer"); expect(f.handed).toEqual([]); expect(f.audit.filter(x => x === "representative.refused:cannot-answer")).toHaveLength(1);
     cannot = false; f.rep.pump(); await tick(); await tick(); expect(f.state(id)!.state).toBe("released"); expect(f.deliveries).toEqual([]);
   });
+  it("a new question never asks the owner for a sharing policy first", async () => {
+    const wait = vi.fn(), f = fixture({ cannotAnswer: () => true, sharingPolicyMissing: () => true, policyWait: wait }); f.publish(); const q = f.question(); await f.admission.admit(q);
+    await until(() => f.state(q.identity.messageId)!.state === "released", "ended"); expect(wait).not.toHaveBeenCalled(); expect(f.deliveries).toEqual([]);
+  });
   it("one in the agent's hands goes on, and an update barrier holds everything still", async () => {
     let cannot = false, held = false; const f = fixture({ cannotAnswer: () => cannot, updateHeld: () => held }); f.publish(); const q = f.question(); await f.admission.admit(q);
     await until(() => f.handed.length === 1, "handed over"); cannot = true; f.rep.refuseUnanswerable(); expect(f.state(q.identity.messageId)!.state).toBe("delivered");
