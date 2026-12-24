@@ -55,7 +55,7 @@ describe("its buttons", () => {
   it("a missing sign-in: the host's own sentence, the way there, and Try again", async () => {
     host.body = { state: "failed", agent: "helper", reason: "signin", line: "helper isn't signed in." }; await show();
     expect(card().textContent).toContain("helper isn't signed in."); expect(buttons().map(b => b.textContent)).toEqual(["Later", "Try again"]);
-    expect(p.root.querySelector(".setup-finish a").getAttribute("href")).toBe("/ui/settings/accounts");
+    expect(p.root.querySelector(".setup-finish a").getAttribute("href")).toBe("/settings/accounts");
   });
   it("no way to the accounts for a reason that has nothing to do with them", async () => {
     host.body = { state: "failed", agent: "helper", reason: "no_answer", line: "helper didn't answer." }; await show(); expect(p.root.querySelector(".setup-finish a")).toBeNull();

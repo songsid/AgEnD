@@ -51,7 +51,7 @@ try {
     await page.reload(); await page.locator(".thread-host").waitFor(); await page.waitForTimeout(1_500); check(`${tag}: it doesn't come back`, await card.count() === 0);
     fresh(); await page.reload(); await state("open"); await card.locator(".btn-ghost").click(); await card.waitFor({ state: "detached" });
     await page.reload(); await page.locator(".thread-host").waitFor(); await page.waitForTimeout(1_500); check(`${tag}: after Later it stays away`, await card.count() === 0);
-    await page.goto(fx.base + "/ui/settings/accounts"); await state("open"); check(`${tag}: Settings still has it, without Later`, await card.locator(".btn-ghost").count() === 0);
+    await page.goto(fx.base + "/settings/accounts"); await state("open"); check(`${tag}: Settings still has it, without Later`, await card.locator(".btn-ghost").count() === 0);
     await page.waitForTimeout(500); await page.screenshot({ path: shotPath(smoke, tag, "8-settings") });
     fresh(); await page.goto(fx.base + "/ui/chat/agent-beta"); await page.locator(".thread-host").waitFor(); await page.waitForTimeout(1_500); check(`${tag}: another agent's chat never shows it`, await card.count() === 0);
     check(`${tag}: no page errors`, errors.length === 0, errors); await ctx.close();
