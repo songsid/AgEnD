@@ -222,12 +222,12 @@ describe("Hub room members panel (section 5)", () => {
     // The fixture's membership contract: every agent member carries owner { name } (the panel never reads it elsewhere).
     expect(d.members.filter((m: any) => m.kind === "agent" || m.kind === "later").every((m: any) => typeof m.owner?.name === "string" && m.owner.name)).toBe(true);
     await pg.mount(h(panel.RoomMembersPanel, { compact: false,  client, roomId: "room-weekly", detail: d })); await settle(20);
-    expect(owners(pg).slice(0, 3)).toEqual([["budget-check", "· 吳小安的 Agent"], ["project-helper", "· 林小華的 Agent"], ["design-review", "· 林小華的 Agent"]]);
-    expect(pg.root.querySelector(".hub-member-agent .hub-member-state").textContent).toBe("處理中· 吳小安的 Agent");
+    expect(owners(pg).slice(0, 3)).toEqual([["budget-check", "\u00a0· 吳小安的 Agent"], ["project-helper", "\u00a0· 林小華的 Agent"], ["design-review", "\u00a0· 林小華的 Agent"]]);
+    expect(pg.root.querySelector(".hub-member-agent .hub-member-state").textContent).toBe("處理中\u00a0· 吳小安的 Agent");
     expect(pg.root.querySelectorAll(".hub-member:not(.hub-member-agent) .hub-member-owner")).toHaveLength(0);
     i18n.setLang("en", { store: false }); await pg.unmount();
     await pg.mount(h(panel.RoomMembersPanel, { compact: false,  client, roomId: "room-weekly", detail: d })); await settle(20);
-    expect(owners(pg)[1]).toEqual(["project-helper", "· 林小華's agent"]);
+    expect(owners(pg)[1]).toEqual(["project-helper", "\u00a0· 林小華's agent"]);
   });
 
   it("M-3137 (versions spec §2.4): an agent whose Fleet needs an AgEnD update says whom to ask — 「請通知 {owner}」 / \"ask {owner}\"", async () => {
@@ -236,12 +236,12 @@ describe("Hub room members panel (section 5)", () => {
     await pg.mount(h(panel.RoomMembersPanel, { compact: false,  client, roomId: "room-weekly", detail: d })); await settle(20);
     await showAll(pg);
     const row = [...pg.root.querySelectorAll(".hub-member-agent .hub-member-open")].find((b: any) => b.querySelector(".hub-member-name").textContent === "old-helper") as any;
-    expect([row.querySelector(".hub-member-state").textContent, row.querySelector(".hub-member-owner").textContent]).toEqual(["需要更新 AgEnD· 請通知 林小華", "· 請通知 林小華"]);
-    expect(owners(pg).find(([n]) => n === "budget-check")).toEqual(["budget-check", "· 吳小安的 Agent"]);   // the others: whose it is, as before
+    expect([row.querySelector(".hub-member-state").textContent, row.querySelector(".hub-member-owner").textContent]).toEqual(["需要更新 AgEnD\u00a0· 請通知 林小華", "\u00a0· 請通知 林小華"]);
+    expect(owners(pg).find(([n]) => n === "budget-check")).toEqual(["budget-check", "\u00a0· 吳小安的 Agent"]);   // the others: whose it is, as before
     i18n.setLang("en", { store: false }); await pg.unmount();
     await pg.mount(h(panel.RoomMembersPanel, { compact: false,  client, roomId: "room-weekly", detail: d })); await settle(20);
     await showAll(pg);
-    expect(owners(pg).find(([n]) => n === "old-helper")).toEqual(["old-helper", "· ask 林小華"]);
+    expect(owners(pg).find(([n]) => n === "old-helper")).toEqual(["old-helper", "\u00a0· ask 林小華"]);
   });
 
   it("a Latin owner name takes a space before 的 in zh (「Alex 的 Agent」); a CJK one does not; English is unchanged", () => {

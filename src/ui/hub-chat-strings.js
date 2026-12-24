@@ -54,7 +54,7 @@ register("hubChat", {
     pickUntil: "代表 {0} · 你可以問到 {1}", pickAsk: "提問", pickOpen: "開啟", pickNone: "沒有符合的 Agent。", pickEmpty: "還沒有可以提問的 Agent",
     choose: "選一個聊天", chooseHint: "或用「新聊天」開始一個。",
     emptyRoom: "問 {0} 第一個問題", emptyRoomHint: "它代表 {0} 回答；回答可能要幾分鐘。",
-    composer: "問 {0}", composerHint: "你以自己的 Hub 身分提問；{0} 會看到是你問的。", send: "送出", stop: "停止",
+    composer: "問 {0}", composerHint: "你以自己的 Hub 身分提問，{0} 會看到是你問的。", send: "送出", stop: "停止",
     working: "{0} 正在處理", elapsed: "開始處理後經過的時間",
     tick_queued: "已送出", tick_processing: "已送達擁有者的 Fleet", tick_delivered: "已回答",
     tick_failed: "未回答", tick_cancelled: "結果未知",
