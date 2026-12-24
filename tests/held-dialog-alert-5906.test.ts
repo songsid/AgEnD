@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend, claudeClippedDangerNotice, claudeClippedDangerWarning, claudeDangerWarning, claudeDangerousCancelCard } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
-import { dialogQuestion } from "../src/dialog-screen-text.js";
+import { dialogQuestion, dialogScreenText } from "../src/dialog-screen-text.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
 import { setLocale, t } from "../src/locale.js";
 import { ParkedNotices } from "../src/parked-notices.js";
@@ -177,6 +177,23 @@ describe("#5906: dialogQuestion", () => {
     expect(dialogQuestion(/echo step-20/, card)).toBeNull();
     expect(dialogQuestion(/not there\?/, card)).toBeNull();
     expect(dialogQuestion(/rm[\s\S]*proceed\?/, card)).toBeNull();                  // more than one row
+  });
+  // The whole screen is masked before the row is taken: on its own, neither row below says it is part of a secret.
+  it("a row inside a private-key block is not the question; one after the block still is", () => {
+    const edge = (word: string) => `-----${word} RSA PRIVATE KEY-----`, body = `Fake${"x".repeat(40)}?`;
+    const screen = [edge("BEGIN"), "y".repeat(60), body, edge("END"), "", "Continue?"].join("\n");
+    expect(dialogQuestion(/Fakex+\?/, screen)).toBeNull();
+    expect(dialogScreenText(screen)).not.toContain(body);
+    expect(dialogQuestion(/^Continue\?$/m, screen)).toBe("Continue?");
+  });
+  it.each([
+    ["Cookie, name and value", (v: string) => `Cookie: theme=dark;\n  sid=${v}; Do you want to proceed?`],
+    ["Cookie, value alone", (v: string) => `Cookie: theme=dark;\n  ${v} Do you want to proceed?`],
+    ["Set-Cookie", (v: string) => `Set-Cookie: a=1;\n\tsid=${v} Do you want to proceed?`],
+  ])("a header folded onto the question's row (%s): the alert hides the value as the Log does", (_name, header) => {
+    const value = `fake${"cookie".repeat(3)}91`, screen = `${header(value)}\n❯ 1. Yes\n  2. No`;
+    expect(dialogScreenText(screen)).not.toContain(value);
+    expect(dialogQuestion(/^.*proceed\?[ \t]*$/im, screen) ?? "").not.toContain(value);
   });
 });
 
