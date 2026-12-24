@@ -37,18 +37,18 @@ function rig(restrictedMode = true) {
   });
   const store = outbox.contactAuthorizations;
   /** Taken in as the room's message is: the receipt is written and the sender counted, before the agent has it. */
-  const takeIn = (who: ContactPerson): string => fm.humanReceiptPayload("worker", { type: "fleet_inbound", content: `${who.label} asks`, meta: {} },
+  const takeIn = (who: ContactPerson, target = "worker"): string => fm.humanReceiptPayload(target, { type: "fleet_inbound", content: `${who.label} asks`, meta: {} },
     { platform: "discord", adapter_id: "fake-bot", user_id: who.userId, username: who.label, platform_message_id: `m-${who.userId}`, ingress: "message" },
     `${who.label} asks`).meta.human_receipt_id;
   /** Delivered for real: bound to its pane and settled on a positive proof. */
-  const deliver = (id: string, boot = "fake-boot"): void => {
-    const row = outbox.bindHumanReceipt(id, "worker", "owned-pane", "the text as written", boot);
-    expect(outbox.settleHumanReceipt(id, "worker", "owned-pane", { receipt_id: id, verification_id: row.message_id, owner_key: "owned-pane",
+  const deliver = (id: string, boot = "fake-boot", target = "worker"): void => {
+    const row = outbox.bindHumanReceipt(id, target, "owned-pane", "the text as written", boot);
+    expect(outbox.settleHumanReceipt(id, target, "owned-pane", { receipt_id: id, verification_id: row.message_id, owner_key: "owned-pane",
       wire_sha256: row.wire_sha256, mode: "idle_submit", tag: "unique-id-pane" }, "owned-pane")).toBe(true);
   };
-  const page = () => { const p = fm.contactPermissions("worker", admin); return { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation }; };
-  const clear = () => fm.clearContactOrigin("worker", page(), admin);
-  const needsApproval = (): boolean => fm.contactService().needsApplication("worker");
+  const page = (target = "worker") => { const p = fm.contactPermissions(target, admin); return { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation }; };
+  const clear = (target = "worker") => fm.clearContactOrigin(target, page(target), admin);
+  const needsApproval = (target = "worker"): boolean => fm.contactService().needsApplication(target);
   return { dir, fm, outbox, store, room, takeIn, deliver, page, clear, needsApproval };
 }
 
@@ -104,8 +104,8 @@ it("a legacy room asks for no approval, so nothing is held there", () => {
 });
 
 const memberOrigin: ContactOrigin = { kind: "human", people: [member], receiptIds: [], chain: ["peer"] };
-const row = (outbox: DeliveryOutbox) => (outbox as any).db.prepare("SELECT delivery_id,state FROM deliveries WHERE target_instance='worker'").get() as { delivery_id: string; state: string };
-const arrived = (outbox: DeliveryOutbox) => (outbox as any).db.prepare("UPDATE deliveries SET state='delivered' WHERE target_instance='worker'").run();
+const row = (outbox: DeliveryOutbox, target = "worker") => (outbox as any).db.prepare("SELECT delivery_id,state FROM deliveries WHERE target_instance=?").get(target) as { delivery_id: string; state: string };
+const arrived = (outbox: DeliveryOutbox, target = "worker") => (outbox as any).db.prepare("UPDATE deliveries SET state='delivered' WHERE target_instance=?").run(target);
 
 it("a task board notice carrying a member's words waits the same way, until it is delivered", () => {
   const r = rig();
@@ -130,8 +130,17 @@ it("another agent's message that brings a member's origin waits the same way, un
   expect(r.clear().originState.kind).toBe("human");
 });
 
-it("a member's message an update holds keeps holding the Clear: after the restart, and as the copy handed back, until that is delivered", () => {
+it("a member's message to a restricted room's sub-topic, held by an update, keeps holding the Clear: after the restart, and as the copy handed back, until that is delivered", () => {
   const r = rig();
+  // As in a real fleet: the room's own agent isn't in fleet.yaml, its sub-topic is, and it follows the room's restricted mode.
+  Object.assign(r.room, { channelId: "2", createdAt: "2026-12-24T00:00:00.000Z" });
+  Object.assign(r.fm.classicChannels, { getInstanceByChannel: () => "worker", getModel: () => undefined });
+  r.fm.fleetConfig = { defaults: {}, channels: [{ id: "fake-bot", type: "discord", group_id: "1" }], instances: {} };
+  const parent = r.fm.classicSubTopicParent("worker");
+  r.fm.fleetConfig.instances.child = { backend: "claude-code", working_directory: r.dir, parent: "worker", agent_nonce: "b".repeat(32),
+    sub_topic: { title: "Side question", started_by: "Ann", started_at: new Date().toISOString(), state: "open", folder: "folder", room: parent.agent_nonce } };
+  expect(r.fm.policyRoom("child")).toBe(r.room);
+  expect(r.fm.classicContactRestricted("child")).toBe(true);
   const id = newAttemptId(new Date(), "0badcafe"), version = (v: string) => ({ name: "@songsid/agend", version: v, integrity: null });
   // A pid no process can have: never this one's, which takes over as the old fleet.
   const opened = openAttempt(r.dir, { id, kind: "update", updater: { pid: 4_200_021, start: { processStart: "x" } }, from: version("2.4.0"), to: version("2.4.1") });
@@ -141,28 +150,28 @@ it("a member's message an update holds keeps holding the Clear: after the restar
   expect(barrier.secondCheck({ pin: false, inPause: false, startupComplete: true, shuttingDown: false, reconcileInFlight: false, anotherClaim: false,
     scheduleInRun: false, outboxInFlight: false, agents: [], pending: [] }, true)).toBe("held");
   r.fm.quiescence = barrier;
-  const taken = r.fm.humanReceiptPayload("worker", { type: "fleet_inbound", content: "tell the other agent", meta: {} },
+  const taken = r.fm.humanReceiptPayload("child", { type: "fleet_inbound", content: "tell the other agent", meta: {} },
     { platform: "discord", adapter_id: "fake-bot", user_id: member.userId, username: member.label, platform_message_id: "m-held", ingress: "message" }, "tell the other agent");
-  expect(r.fm.holdPaneSend("worker", taken)).toBe(true);
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(r.fm.holdPaneSend("child", taken)).toBe(true);
+  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
   // The old version is started again, and takes back what the update held.
   r.fm.quiescence = null; r.fm.managerBootId = "fake-boot-2";
   r.outbox.recoverForBoot("fake-boot-2");
   expect(r.outbox.getHumanReceipt(taken.meta.human_receipt_id)?.state).toBe("uncertain");
-  expect(() => r.clear(), "only in the update's journal").toThrow(ORIGIN_WAITING);
-  r.deliver(r.takeIn(admin), "fake-boot-2");   // a newer message drops the notes of receipts that no longer wait
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(() => r.clear("child"), "only in the update's journal").toThrow(ORIGIN_WAITING);
+  r.deliver(r.takeIn(admin, "child"), "fake-boot-2", "child");   // a newer message drops the notes of receipts that no longer wait
+  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
   const nonce = "d".repeat(32);
   let attempt = advance(r.dir, opened.attempt, "abandoning", { note: "test" });
   attempt = planGeneration(r.dir, attempt, "old", nonce);
   attempt = ackGeneration(r.dir, attempt, nonce, process.pid);
   attempt = substep(r.dir, attempt, "restart-old");
   r.fm.walkUpdateHandback(attempt, { nonce, pid: process.pid });
-  expect(row(r.outbox).state).toBe("queued");
-  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
-  expect(r.needsApproval()).toBe(true);
-  arrived(r.outbox);
-  expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
+  expect(row(r.outbox, "child").state).toBe("queued");
+  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
+  expect(r.needsApproval("child")).toBe(true);
+  arrived(r.outbox, "child");
+  expect(r.clear("child").originState).toMatchObject({ kind: "human", people: [admin] });
 });
 
 it("a held copy whose receipt is gone counts as unknown, and an administrator's own holds nothing", () => {
