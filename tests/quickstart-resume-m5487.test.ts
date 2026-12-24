@@ -61,6 +61,7 @@ describe("stopped before the files are written", () => {
     const dir = home(); expect((await run(dir, ["", "2", "helper", "", "^C"])).stopped).toBe(true); expect(existsSync(join(dir, "fleet.yaml"))).toBe(false);
     const r = await run(dir, ["", "", ""]);
     expect(r.asked.map(q => q.slice(0, 24))).toEqual(["A setup that was stopped", "Enter path (or leave bla", "Install as system servic"]);
+    expect(r.text).not.toContain("How will you use AgEnD?");   // a kept answer is one line, not the question again
     expect(r.text).toContain("Codex"); expect(r.text).toContain("helper → "); expect(yaml(dir)).toMatch(/helper:[\s\S]*backend: codex/);
   });
   it("a bot: the checked token is in .env only, and is not asked for again while the group is still missing", async () => {

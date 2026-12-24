@@ -42,6 +42,15 @@ export interface SetupCheckHost {
   status(agent: string): "running" | "paused" | "stopped" | "crashed";
   /** It takes a message now: its CLI has started and rests. */
   ready(agent: string): boolean;
+  /** Its start failed, and the next try is still to come. */
+  startFailed(agent: string): boolean;
+  /**
+   * The person continues, and may just have signed in: a start that failed is tried now (its next try can be 15 minutes
+   * away), and a pause for a missing sign-in ends if the CLI has one again.
+   */
+  prepare(agent: string): Promise<void>;
+  /** What the CLI itself says of its sign-in (no model call). Asked only when an agent isn't up: some run without one. */
+  signIn(agent: string): Promise<"valid" | "invalid" | "unknown">;
   /** Every reason for which "Needs you" lists this agent or its CLI. */
   needsYou(agent: string): string[];
   /** An answer by this agent, in its chat, at or after this time. */
@@ -114,7 +123,11 @@ export class SetupCheck {
       noteAnswered(host.dataDir); this.live = { state: "answered", agent }; host.log("Setup check: the first agent answered", { agent });
       return true;
     };
+    /** Why an agent isn't up. A CLI without a sign-in may simply end, before any screen that "Needs you" could name. */
+    const down = async (name: string): Promise<SetupCheckReason> => await signIn(name) === "invalid" ? "signin" : "stopped";
+    const signIn = (name: string) => host.signIn(name).catch(() => "unknown" as const);
     let agent = host.firstAgent();
+    if (agent) await host.prepare(agent);
     let problem = null as { reason: SetupCheckReason; since: number } | null;
     /** The reason that has stood long enough, or null. */
     const standing = (name: string): SetupCheckReason | null => {
@@ -130,12 +143,14 @@ export class SetupCheck {
       if (agent) {
         this.live = { state: "waiting", agent };
         if (answered(agent)) return;
+        if (host.startFailed(agent) && await down(agent) === "signin") return fail(agent, "signin");
         const reason = standing(agent);
-        if (reason) return fail(agent, reason);
+        // Signed in meanwhile: what "Needs you" still says of it clears by itself within a minute.
+        if (reason && !(reason === "signin" && await signIn(agent) === "valid")) return fail(agent, reason === "stopped" ? await down(agent) : reason);
         if (!problem && host.ready(agent)) break;
       }
       const seen = problem as { reason: SetupCheckReason } | null;
-      if (host.now() >= until) return fail(agent, !agent ? "no_agent" : seen?.reason ?? (host.status(agent) === "running" ? "not_ready" : "stopped"));
+      if (host.now() >= until) return fail(agent, !agent ? "no_agent" : seen?.reason ?? (host.status(agent) === "running" ? "not_ready" : await down(agent)));
     }
 
     const name = agent!;

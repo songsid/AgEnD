@@ -48,7 +48,7 @@ describe("the check", () => {
   function fleet(over: Partial<SetupCheckHost> = {}, script: (ms: number, f: { answered: boolean; needs: string[]; status: string; ready: boolean }) => void = () => {}) {
     const dir = scratch(); beginSetup(dir, "quickstart", new Date(1_000));
     const now = { ms: 0 }, f = { answered: false, needs: [] as string[], status: "running", ready: true };
-    const host: SetupCheckHost = { dataDir: dir, current: () => true, firstAgent: () => "general", status: () => f.status as "running", ready: () => f.ready, needsYou: () => f.needs,
+    const host: SetupCheckHost = { dataDir: dir, current: () => true, firstAgent: () => "general", status: () => f.status as "running", startFailed: () => false, prepare: vi.fn(async () => {}), signIn: vi.fn(async () => "unknown" as const), ready: () => f.ready, needsYou: () => f.needs,
       answeredSince: vi.fn(() => f.answered), send: vi.fn(async () => true), now: () => now.ms, sleep: async ms => { now.ms += ms; script(now.ms, f); }, log: vi.fn(), ...over };
     return { dir, now, f, host, check: new SetupCheck(host) };
   }
@@ -87,6 +87,29 @@ describe("the check", () => {
     const x = fleet(); Object.assign(x.f, { needs, status }); x.check.start(); await x.check.settled();
     expect(x.check.view()).toEqual({ state: "failed", agent: "general", reason }); expect(x.host.send).not.toHaveBeenCalled(); expect(x.now.ms).toBeLessThan(SETUP_PROBLEM_HOLD_MS + 3_000);
     expect(setupUnfinished(readSetupProgress(x.dir))).toBe(true);
+  });
+  it("a CLI that ends at its start because it has no sign-in: said at once, not after 3 minutes, and not as 'isn't running'", async () => {
+    const x = fleet({ startFailed: () => true, signIn: vi.fn(async () => "invalid" as const) }); Object.assign(x.f, { status: "stopped", ready: false }); x.check.start(); await x.check.settled();
+    expect(x.check.view()).toEqual({ state: "failed", agent: "general", reason: "signin" }); expect(x.now.ms).toBeLessThan(5_000);
+    expect(x.host.prepare).toHaveBeenCalledExactlyOnceWith("general"); expect(x.host.send).not.toHaveBeenCalled();
+  });
+  it("after the sign-in, continuing starts the agent now rather than at its next automatic try", async () => {
+    let failedStart = true; const x = fleet({ startFailed: () => failedStart, prepare: vi.fn(async () => { failedStart = false; }) }, (ms, f) => { f.ready = ms >= 4_000; f.answered = ms >= 9_000; });
+    Object.assign(x.f, { status: "stopped", ready: false }); x.check.start(); await x.check.settled(); expect(x.check.view().state).toBe("answered"); expect(x.host.prepare).toHaveBeenCalledOnce();
+  });
+  it("a failed start with a sign-in is waited for, then 'isn't running'; a sign-in check that throws changes nothing", async () => {
+    const x = fleet({ startFailed: () => true, signIn: vi.fn(async () => { throw Error("x"); }) }); Object.assign(x.f, { status: "stopped", ready: false }); x.check.start(); await x.check.settled();
+    expect(x.check.view()).toMatchObject({ reason: "stopped" }); expect(x.now.ms).toBeGreaterThanOrEqual(SETUP_READY_MS);
+  });
+  it("a crashed agent without a sign-in: the sign-in is named", async () => {
+    const x = fleet({ signIn: vi.fn(async () => "invalid" as const) }); Object.assign(x.f, { status: "crashed", ready: false }); x.check.start(); await x.check.settled(); expect(x.check.view()).toMatchObject({ reason: "signin" });
+  });
+  it("an agent that is up is never asked for its sign-in: some CLIs run without one", async () => {
+    const x = fleet({ signIn: vi.fn(async () => "invalid" as const) }, (ms, f) => { f.answered = ms >= 9_000; }); x.check.start(); await x.check.settled(); expect(x.check.view().state).toBe("answered"); expect(x.host.signIn).not.toHaveBeenCalled();
+  });
+  it("signed in while 'Needs you' still says otherwise: it waits for that to clear, and asks", async () => {
+    const x = fleet({ signIn: vi.fn(async () => "valid" as const) }, (ms, f) => { f.needs = ms < 50_000 ? ["backend_signin"] : []; f.answered = ms >= 60_000; }); x.f.needs = ["backend_signin"];
+    x.check.start(); await x.check.settled(); expect(x.check.view().state).toBe("answered"); expect(x.host.send).toHaveBeenCalledOnce();
   });
   it("a screen that only looks like a problem while the CLI starts does not end the wait", async () => {
     const x = fleet({}, (ms, f) => { f.needs = ms < 3_000 ? ["dialog"] : []; f.answered = ms >= 9_000; }); x.f.needs = ["dialog"];

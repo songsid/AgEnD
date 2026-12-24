@@ -1018,9 +1018,12 @@ export async function runQuickstart(): Promise<void> {
     // #2910 (the user, hmsg-41f549f7): web first — a fleet with no Discord or Telegram is the first choice (and the
     // default). The bot path below it is as it was.
 
-    console.log(bold(t("qs.mode_title")));
-    console.log(`    1. ${t("qs.mode_web")}`);
-    console.log(`    2. ${t("qs.mode_chat")}`);
+    // A kept answer is one line: the question and its choices would read as if they were asked again (M-5487).
+    if (!saved.mode) {
+      console.log(bold(t("qs.mode_title")));
+      console.log(`    1. ${t("qs.mode_web")}`);
+      console.log(`    2. ${t("qs.mode_chat")}`);
+    }
     // M-5487: from here on the answers are kept as they are given, so a setup that is stopped goes on where it was. Not
     // while an existing fleet is being replaced: it stays as it is, its tokens included, until the new files are written.
     const fresh = !existsSync(FLEET_CONFIG_PATH);
@@ -1074,9 +1077,11 @@ export async function runQuickstart(): Promise<void> {
       keep({ agent });
     } else {
       console.log(`\n${bold("Step 2/4: Channel")}`);
-      console.log("    1. Telegram");
-      console.log("    2. Discord");
-      console.log("    3. Both (Telegram + Discord)");
+      if (!saved.channels) {
+        console.log("    1. Telegram");
+        console.log("    2. Discord");
+        console.log("    3. Both (Telegram + Discord)");
+      }
       const chChoice = saved.channels ? "" : await rl.question(`  Choose [1]: `);
       const channelChoice = saved.channels ? (saved.channels.length > 1 ? "both" : saved.channels[0]!)
         : chChoice.trim() === "3" ? "both" : chChoice.trim() === "2" ? "discord" : "telegram";
