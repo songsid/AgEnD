@@ -40,7 +40,7 @@ describe("the app's dictionary: English and zh-TW", () => {
   });
 
   it("no zh-TW string is empty, and each keeps the {n} placeholders its English string has", () => {
-    const placeholders = (s: string) => (s.match(/\{\d\}/g) ?? []).join(",");
+    const placeholders = (s: string) => (s.match(/\{\d\}/g) ?? []).sort().join(",");   // the same ones as often, in the order the language needs
     for (const k of keys("en")) {
       const zh = tables["zh-TW"][k];
       expect(zh, k).toBeTruthy();
