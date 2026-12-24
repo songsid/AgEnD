@@ -531,7 +531,215 @@ describe("Fleet › Tasks Command view", () => {
     expect(css).toMatch(/\.cmd-ask-title\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border-inline:\s*1px solid transparent;/);
     expect(css).toMatch(/\.cmd-ask-quote\s*\{[^}]*padding:\s*var\(--s-2\) var\(--s-3\);[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
     expect(css).toMatch(/\.cmd-ask-gap\s*\{[^}]*padding:\s*2px var\(--s-3\);[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-thumb\s*\{[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
+    expect(css).toMatch(/\.cmd-ask-other\s*\{[^}]*padding:\s*var\(--s-1\) var\(--s-3\);[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
     expect(css).toMatch(/\.cmd-ask-reply input\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border:\s*1px solid var\(--border-strong\);[^}]*border-radius:\s*var\(--r-sm\);/);
     expect(css).toMatch(/\.cmd-ask-reply \.btn,\s*\.cmd-ask-actions \.btn\s*\{[^}]*border-radius:\s*var\(--r-sm\);/);
+  });
+
+  it("Zone 1 fetches attachments on demand for cards with files, renders thumbnails (+N overflow & non-image chip), omits empty blocks, and preserves draft on tick refresh", async () => {
+    const ID = {
+      p1: "a".repeat(32), p2: "b".repeat(32), p3: "c".repeat(32), p4: "d".repeat(32), p5: "e".repeat(32),
+      md: "1".repeat(32), zip: "2".repeat(32),
+    };
+    const mkFile = (id: string, name: string, kind: string, entryId: number | null = 1) => ({
+      id, cardId: "M-4", entryId, name, mime: kind === "photo" ? "image/png" : "text/markdown", kind, size: 1024, author: "dev-b", authorKind: "instance", at: ago(1),
+    });
+    const m4Files = [
+      mkFile(ID.p1, "shot-1.png", "photo"),
+      mkFile(ID.p2, "shot-2.png", "photo"),
+      mkFile(ID.p3, "shot-3.png", "photo"),
+      mkFile(ID.p4, "shot-4.png", "photo"),
+      mkFile(ID.p5, "shot-5.png", "photo"),
+      mkFile(ID.md, "notes.md", "document"),
+      mkFile(ID.zip, "bundle.zip", "document"),
+      mkFile("not-valid-32-hex", "evil.png", "photo"),
+    ];
+    expect(cmd.splitAskFiles(m4Files)).toMatchObject({ total: 7 });
+    expect(cmd.splitAskFiles(m4Files).images).toHaveLength(5);
+    expect(cmd.splitAskFiles(m4Files).others).toHaveLength(2);
+
+    let streamTasks: ((ev: any) => void) | null = null;
+    app.appStore.set({
+      streamOn: (ev: string, fn: any) => {
+        if (ev === "tasks") streamTasks = fn;
+        return () => { if (ev === "tasks") streamTasks = null; };
+      },
+    });
+    const m4WithFiles = { ...M4, attachmentCount: 7 };
+    const m3NoFiles = { ...M3, attachmentCount: 0 };
+    let m4Calls = 0;
+    let resolveTickFetch: ((v: any) => void) | null = null;
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, S1, m3NoFiles, m4WithFiles, UNASSIGNED], boardOff: [] };
+      if (method === "GET" && path === "/ui/tasks/cards/M-4") {
+        m4Calls++;
+        if (m4Calls === 2) return new Promise((r) => { resolveTickFetch = r; });
+        return { card: m4WithFiles, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files };
+      }
+      return baseHandler(path, method, body);
+    };
+    await mount();
+
+    // M-3 has no attachments -> no empty .cmd-ask-files block and no unnecessary detail fetch.
+    expect(q('[data-ask-card="M-3"] .cmd-ask-files')).toBeNull();
+    expect(requests.some((r) => r.method === "GET" && r.path === "/ui/tasks/cards/M-3")).toBe(false);
+
+    // M-4 has 5 valid photos + 2 docs + 1 invalid id -> 3 thumbs + "+2" overflow button + non-image file chip; invalid id ignored.
+    const thumbs = qa('[data-ask-card="M-4"] .cmd-ask-thumb');
+    expect(thumbs).toHaveLength(3);
+    expect(thumbs[0].getAttribute("href")).toBe(`/ui/tasks/files/${ID.p1}`);
+    expect(thumbs[0].getAttribute("target")).toBe("_blank");
+    expect(thumbs[0].getAttribute("rel")).toContain("noopener");
+    expect(thumbs[0].querySelector("img").getAttribute("src")).toBe(`/ui/tasks/files/${ID.p1}`);
+    expect(thumbs[0].querySelector("img").getAttribute("alt")).toBe("shot-1.png");
+    const moreBtn = q('[data-ask-card="M-4"] .cmd-ask-thumb-more');
+    expect(text(moreBtn)).toBe("+2");
+    const otherBtn = q('[data-ask-card="M-4"] .cmd-ask-other');
+    expect(text(otherBtn)).toContain("notes.md");
+    expect(text(otherBtn)).toContain("+1");
+    expect(q('[data-ask-card="M-4"]').textContent).not.toContain("evil.png");
+
+    // Type draft in M-4 reply box, trigger SSE tick refresh -> thumbnails stay visible (no flicker) and draft is preserved.
+    const replyInput = q('[data-ask-card="M-4"] .cmd-ask-reply input');
+    replyInput.value = "Draft must survive tick";
+    fire(replyInput, "input");
+    await settle(2);
+    expect(streamTasks).toBeTruthy();
+    streamTasks!({ rev: 2, ids: ["M-4"] });
+    await new Promise((r) => setTimeout(r, 300));
+    await settle(6);
+    expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
+    expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
+    resolveTickFetch?.({ card: m4WithFiles, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files });
+    await settle(6);
+    expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
+    expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
+
+    // Clicking "+2" opens Quick Peek drawer on M-4.
+    fire(moreBtn, "click");
+    await settle(8);
+    expect(q("dialog.cmd-peek-dlg")).toBeTruthy();
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-title"))).toBe("Fix Safari reply box");
+  });
+
+  it("Quick Peek drawer renders comment FileList attachments and card-level FilesField (with HTML preview on admin session)", async () => {
+    const ID = {
+      cImg: "1".repeat(32),
+      cMd: "2".repeat(32),
+      cHtml: "3".repeat(32),
+      cardImg: "4".repeat(32),
+    };
+    const mk = (id: string, name: string, kind: string, entryId: number | null) => ({
+      id, cardId: "M-1", entryId, name, mime: kind === "photo" ? "image/png" : "text/plain", kind, size: 2048, author: "dev-a", authorKind: "instance", at: ago(1),
+    });
+    (globalThis as any).AgendPreview = { availability: () => ({ ok: true }), start: vi.fn(), stop: vi.fn(), bannerAcked: () => true, banner: () => "b", bannerAckLabel: () => "ok", bannerAckTitle: () => "t", ackBanner() {} };
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (method === "GET" && path === "/ui/tasks/cards/M-1") {
+        return {
+          card: { ...M1, attachmentCount: 4 }, parent: null, children: [S1], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true,
+          comments: [
+            { id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "Attached screenshot and design", at: ago(1) },
+            { id: 2, author: "reviewer", authorKind: "instance", kind: "comment", text: "Interactive preview ready", at: ago(1) },
+          ],
+          logs: [], history: [],
+          attachments: [
+            mk(ID.cImg, "ui-shot.png", "photo", 1),
+            mk(ID.cMd, "spec.md", "document", 1),
+            mk(ID.cHtml, "demo.html", "document", 2),
+            mk(ID.cardImg, "card-diagram.png", "photo", null),
+            mk("bad-id", "blocked.png", "photo", 1),
+          ],
+        };
+      }
+      return baseHandler(path, method, body);
+    };
+    try {
+      await mount();
+      fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+      await settle(10);
+      const dlg = q("dialog.cmd-peek-dlg");
+      expect(dlg).toBeTruthy();
+
+      // Card-level FilesField renders all 4 valid attachments (including unattributed card-diagram.png), excluding bad-id.
+      const filesField = dlg.querySelector(".tp-files");
+      expect(filesField).toBeTruthy();
+      expect(text(filesField.querySelector("h3"))).toBe("Files 4");
+      expect([...filesField.querySelectorAll(".tf-name")].map((el: any) => el.textContent)).toEqual(["ui-shot.png", "spec.md", "demo.html", "card-diagram.png"]);
+
+      // Per-comment FileList renders only attachments matching each comment's entryId.
+      const msgs = [...dlg.querySelectorAll(".cmd-peek-msg")];
+      expect(msgs).toHaveLength(2);
+      expect([...msgs[0].querySelectorAll(".cmd-peek-msg-files .tf-name")].map((el: any) => el.textContent)).toEqual(["ui-shot.png", "spec.md"]);
+      const commentImg = msgs[0].querySelector(".cmd-peek-msg-files .tf-img img");
+      expect(commentImg.getAttribute("src")).toBe(`/ui/tasks/files/${ID.cImg}`);
+      expect([...msgs[1].querySelectorAll(".cmd-peek-msg-files .tf-name")].map((el: any) => el.textContent)).toEqual(["demo.html"]);
+      expect(msgs[1].querySelector(".cmd-peek-msg-files .tf-html .btn-primary"), "admin session offers HTML Preview").toBeTruthy();
+      expect(dlg.textContent).not.toContain("blocked.png");
+    } finally {
+      delete (globalThis as any).AgendPreview;
+    }
+  });
+
+  it("public read-only link and guest mode show visible attachments safely without write controls or HTML preview", async () => {
+    const ID = { img: "f".repeat(32), html: "9".repeat(32) };
+    const visFiles = [
+      { id: ID.img, cardId: "M-3", entryId: 10, name: "result.png", mime: "image/png", kind: "photo", size: 1500, author: "reviewer", authorKind: "instance", at: ago(1) },
+      { id: ID.html, cardId: "M-3", entryId: 10, name: "mock.html", mime: "text/html", kind: "document", size: 2200, author: "reviewer", authorKind: "instance", at: ago(1) },
+    ];
+    (globalThis as any).AgendPreview = { availability: () => ({ ok: true }), start: vi.fn(), stop: vi.fn(), bannerAcked: () => true, banner: () => "b", bannerAckLabel: () => "ok", bannerAckTitle: () => "t", ackBanner() {} };
+    const m3WithFiles = { ...M3, attachmentCount: 2 };
+    const setupHandler = () => {
+      handler = (path) => {
+        if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, m3WithFiles], boardOff: [] };
+        if (path.startsWith("/ui/tasks/work")) return { instances: [{ name: "reviewer", doing: [], blocked: [], review: [m3WithFiles], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] }] };
+        if (path === "/ui/tasks/cards/M-3") {
+          return {
+            card: m3WithFiles, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true,
+            comments: [{ id: 10, author: "reviewer", authorKind: "instance", kind: "comment", text: "Uploaded preview", at: ago(1) }],
+            logs: [], history: [], attachments: visFiles,
+          };
+        }
+        return {};
+      };
+    };
+
+    try {
+      // 1. Public read-only link (non-admin): thumbnails + FilesField shown, write controls & HTML Preview strictly hidden.
+      (globalThis as any).document.body.dataset.publicLink = "1";
+      app.applyStatus({ uptime: 1, instances: [] });
+      setupHandler();
+      await mount();
+      expect(q('[data-ask-card="M-3"] .cmd-ask-actions')).toBeNull();
+      expect(qa('[data-ask-card="M-3"] .cmd-ask-thumb')).toHaveLength(1);
+      expect(q('[data-ask-card="M-3"] .cmd-ask-thumb').getAttribute("href")).toBe(`/ui/tasks/files/${ID.img}`);
+      fire(q('[data-ask-card="M-3"] .cmd-ask-peek'), "click");
+      await settle(10);
+      const pubDlg = q("dialog.cmd-peek-dlg");
+      expect(pubDlg.querySelector(".cmd-peek-foot")).toBeNull();
+      expect(pubDlg.querySelector(".tp-files")).toBeTruthy();
+      expect(pubDlg.querySelector(".cmd-peek-msg-files .tf-img img").getAttribute("src")).toBe(`/ui/tasks/files/${ID.img}`);
+      expect(pubDlg.querySelector(".tf-html"), "public non-admin link must never offer HTML preview").toBeNull();
+      expect(pubDlg.querySelectorAll("a.tf-dl").length).toBeGreaterThanOrEqual(2);
+
+      // 2. Guest session (data-tier=guest): attachments visible, write controls strictly hidden.
+      delete (globalThis as any).document.body.dataset.publicLink;
+      (globalThis as any).document.body.dataset.tier = "guest";
+      app.applyStatus({ uptime: 1, instances: [{ name: "reviewer", status: "running", state: "working", execution_state: "working" }] });
+      setupHandler();
+      await mount();
+      expect(q('[data-ask-card="M-3"] .cmd-ask-actions')).toBeNull();
+      expect(qa('[data-ask-card="M-3"] .cmd-ask-thumb')).toHaveLength(1);
+      fire(q('[data-ask-card="M-3"] .cmd-ask-peek'), "click");
+      await settle(10);
+      const guestDlg = q("dialog.cmd-peek-dlg");
+      expect(guestDlg.querySelector(".cmd-peek-foot")).toBeNull();
+      expect(guestDlg.querySelector(".cmd-peek-live .btn-danger")).toBeNull();
+      expect(guestDlg.querySelector(".tp-files")).toBeTruthy();
+    } finally {
+      delete (globalThis as any).AgendPreview;
+    }
   });
 });

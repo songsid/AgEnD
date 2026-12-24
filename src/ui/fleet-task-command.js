@@ -15,6 +15,7 @@ import { InstanceAvatar, dotLabel, dotState, namesOf, namesStore } from "/assets
 import { ActivityBlock, activityDrawCtx, activityOffered, activityPrefs, activitySnapshot } from "./chat-activity.js";
 import { stepLine } from "./log-row.js";
 import { PriorityIcon, StatusIcon, StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
+import { FileList, FilesField, fileUrl, previewKind } from "./fleet-task-files.js";
 import { AgentTag, claimedSince, liveGroupOf, useFeed } from "./fleet-task-run.js";
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
@@ -73,6 +74,9 @@ register("taskcmd", {
     peekCommentSent: "Comment posted on {0}",
     peekLoadFailed: "Could not read card {0}",
     workFailed: "Could not refresh Fleet work list.",
+    askFilesLabel: "Card attachments",
+    askMoreImages: "+{0} more images",
+    askOpenFiles: "View attachments in Quick Peek",
   },
   "zh-TW": {
     askTitle: "需要你回應與拍板",
@@ -127,12 +131,17 @@ register("taskcmd", {
     peekCommentSent: "已在 {0} 留下留言",
     peekLoadFailed: "無法讀取卡片 {0}",
     workFailed: "目前無法更新 Fleet 工作清單。",
+    askFilesLabel: "卡片附件",
+    askMoreImages: "還有 {0} 張圖片",
+    askOpenFiles: "在快速預覽檢視附件",
   },
 });
 
 const PRIO_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 const STATUS_RANK = { claimed: 0, blocked: 1, review: 2, open: 3, done: 4, cancelled: 5 };
 const BUSY_STATES = new Set(["working", "needs", "stuck"]);
+const VALID_FILE_ID = /^[0-9a-f]{32}$/;
+const MAX_ASK_THUMBS = 4;
 
 const rid = () => {
   try { if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID(); } catch { /* fallback */ }
@@ -143,6 +152,18 @@ const rid = () => {
 
 /** Whether a card belongs in Zone 1 (directly waiting on the person's reply or confirmation). */
 export const isAskCard = (card) => !!card && card.status !== "cancelled" && waitsForYou(card) && (card.status === "blocked" || card.status === "review");
+
+/** Split valid card attachments into image thumbnails and other files (reusing fleet-task-files.js previewKind). */
+export function splitAskFiles(files) {
+  const valid = (Array.isArray(files) ? files : []).filter((f) => !!f && typeof f.id === "string" && VALID_FILE_ID.test(f.id));
+  const images = [];
+  const others = [];
+  for (const f of valid) {
+    if (previewKind(f) === "image") images.push(f);
+    else others.push(f);
+  }
+  return { images, others, total: valid.length };
+}
 
 /**
  * Cards that directly need the person's reply or confirmation (`waitsForPerson === true`).
@@ -322,7 +343,31 @@ export async function stopAgent(name, { chatOwner = appStore.get().chatOwner, fe
 
 // ── Zone 1: Direct Action Cards Asking YOU ────────────────────
 
-function AskCard({ card, writable, busy, onReply, onConfirm, onSendBack, onPeek }) {
+function AskFiles({ cardId, files, onPeek }) {
+  const { images, others, total } = splitAskFiles(files);
+  if (!total) return null;
+  const shown = images.length > MAX_ASK_THUMBS ? images.slice(0, MAX_ASK_THUMBS - 1) : images;
+  const extra = images.length - shown.length;
+  return html`<div class="cmd-ask-files" aria-label=${t("taskcmd.askFilesLabel")}>
+    ${shown.length ? html`<div class="cmd-ask-thumbs">
+      ${shown.map((f) => {
+        const url = fileUrl(f);
+        const label = `${t("taskfiles.openImage")}: ${f.name}`;
+        return html`<a key=${f.id} class="cmd-ask-thumb" href=${url} target="_blank" rel="noopener noreferrer" title=${label} aria-label=${label}>
+          <img src=${url} alt=${f.name} loading="lazy" />
+        </a>`;
+      })}
+      ${extra > 0 ? html`<button type="button" class="cmd-ask-thumb-more" title=${t("taskcmd.askMoreImages", extra)} aria-label=${t("taskcmd.askMoreImages", extra)} onClick=${() => onPeek(cardId)}>${`+${extra}`}</button>` : null}
+    </div>` : null}
+    ${others.length ? html`<button type="button" class="cmd-ask-other" title=${t("taskcmd.askOpenFiles")} onClick=${() => onPeek(cardId)}>
+      <${Icon} name="attach" size=${14} />
+      <span class="cmd-ask-other-name">${others[0].name}</span>
+      ${others.length > 1 ? html`<span class="cmd-ask-other-cnt">${`+${others.length - 1}`}</span>` : null}
+    </button>` : null}
+  </div>`;
+}
+
+function AskCard({ card, files, writable, busy, onReply, onConfirm, onSendBack, onPeek }) {
   const isQuestion = card.status === "blocked";
   const [draft, setDraft] = useState("");
   const gap = !isQuestion ? checklistText(card) : "";
@@ -348,6 +393,7 @@ function AskCard({ card, writable, busy, onReply, onConfirm, onSendBack, onPeek 
     <h4 class="cmd-ask-head"><button type="button" class="cmd-ask-title" onClick=${() => onPeek(card.id)}>${card.title}</button></h4>
     <p class="cmd-ask-quote">${quote}</p>
     ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
+    <${AskFiles} cardId=${card.id} files=${files} onPeek=${onPeek} />
     ${!writable ? null : isQuestion
       ? html`<div class="cmd-ask-reply">
           <input type="text" value=${draft} disabled=${busy} placeholder=${t("taskcmd.replyPlaceholder")} aria-label=${t("taskcmd.replyLabel", card.id)}
@@ -538,12 +584,25 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
     };
   }, [allCards, instances]);
 
+  const attachments = useMemo(() => (detail && Array.isArray(detail.attachments) ? detail.attachments : []), [detail]);
+
   const entries = useMemo(() => {
     if (!detail) return [];
+    const files = Array.isArray(detail.attachments) ? detail.attachments : [];
     const list = [];
     for (const c of detail.comments || []) {
       if (c.deleted) continue;
-      list.push({ key: `c-${c.id}`, type: "comment", at: c.at, who: c.author, by: c.authorKind || "", text: c.text, kind: c.kind });
+      list.push({
+        key: `c-${c.id}`,
+        type: "comment",
+        id: c.id,
+        at: c.at,
+        who: c.author,
+        by: c.authorKind || "",
+        text: c.text,
+        kind: c.kind,
+        files: files.filter((f) => f.entryId === c.id),
+      });
     }
     for (const l of detail.logs || []) {
       list.push({ key: `l-${l.id}`, type: "log", at: l.at, who: l.author, by: l.authorKind || "", text: l.text });
@@ -639,6 +698,8 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
           : !group && !busy ? html`<p class="muted cmd-peek-subnote">${t("taskrun.idleNote", assignee)}</p>` : null}
       </section>` : null}
 
+      <${FilesField} files=${attachments} />
+
       <section class="cmd-peek-thread" aria-label=${t("taskcmd.peekThreadTitle")}>
         <h4 class="cmd-peek-sec-title">${t("taskcmd.peekThreadTitle")}</h4>
         <p class="cmd-peek-note">${t("taskcmd.peekThreadNote")}</p>
@@ -658,7 +719,8 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
                 ${e.kind === "approve" ? html`<span class="tb-tag st-done">${t("taskcard.approveTag")}</span>` : null}
                 <span class="muted cmd-peek-msg-time">${relTime(e.at)}</span>
               </div>
-              ${body ? html`<${MdBody} body=${body} onOpenCard=${(refId) => onSelectCard(refId)} />` : html`<div class="cmd-peek-msg-body">${e.text}</div>`}
+              ${body ? html`<${MdBody} body=${body} onOpenCard=${(refId) => onSelectCard(refId)} />` : e.text ? html`<div class="cmd-peek-msg-body">${e.text}</div>` : null}
+              ${e.files && e.files.length ? html`<${FileList} files=${e.files} cls="cmd-peek-msg-files" />` : null}
             </li>`;
           })}</ol>`}
       </section>
@@ -682,6 +744,18 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
   const [busyCards, setBusyCards] = useState(() => new Set());
   const pendingStops = useRef(new Set());
   const [stopping, setStopping] = useState(() => new Set());
+  const [askFiles, setAskFiles] = useState(() => ({}));
+  const askFilesSeq = useRef(new Map());
+  const askFilesKey = useRef(new Map());
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const [id, n] of askFilesSeq.current) askFilesSeq.current.set(id, n + 1);
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -693,6 +767,57 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
   }, [tick, workRetry]);
 
   const asks = useMemo(() => askCardsOf(cards), [cards]);
+
+  // On-demand attachment fetch for Zone 1 cards that carry files (GET /ui/tasks/board returns attachmentCount only).
+  // Deduplicates by (id, attachmentCount, version, updatedAt, tick), guards unmount/race via per-card seq,
+  // and keeps existing thumbnails visible during background tick refreshes (no flicker, never clears Zone 1 drafts).
+  useEffect(() => {
+    const activeIds = new Set();
+    for (const c of asks) {
+      if (Array.isArray(c.attachments)) continue;
+      if ((c.attachmentCount ?? 0) <= 0) continue;
+      activeIds.add(c.id);
+      const reqKey = `${c.attachmentCount}|${c.version ?? ""}|${c.updatedAt ?? ""}|${tick}`;
+      if (askFilesKey.current.get(c.id) === reqKey) continue;
+      askFilesKey.current.set(c.id, reqKey);
+      const mine = (askFilesSeq.current.get(c.id) || 0) + 1;
+      askFilesSeq.current.set(c.id, mine);
+      const cardId = c.id;
+      boardApi.card(cardId).then(
+        (d) => {
+          if (!mounted.current || askFilesSeq.current.get(cardId) !== mine) return;
+          const next = Array.isArray(d && d.attachments) ? d.attachments : [];
+          setAskFiles((cur) => {
+            const prev = cur[cardId];
+            if (prev && prev.length === next.length && prev.every((f, i) => f && next[i] && f.id === next[i].id && f.name === next[i].name && f.kind === next[i].kind)) {
+              return cur;
+            }
+            return { ...cur, [cardId]: next };
+          });
+        },
+        () => {
+          if (askFilesSeq.current.get(cardId) === mine) askFilesKey.current.delete(cardId);
+        },
+      );
+    }
+    for (const id of [...askFilesKey.current.keys()]) {
+      if (!activeIds.has(id)) {
+        askFilesKey.current.delete(id);
+        askFilesSeq.current.set(id, (askFilesSeq.current.get(id) || 0) + 1);
+      }
+    }
+    setAskFiles((cur) => {
+      let dirty = false;
+      for (const id of Object.keys(cur)) {
+        if (!activeIds.has(id)) { dirty = true; break; }
+      }
+      if (!dirty) return cur;
+      const next = {};
+      for (const id of Object.keys(cur)) if (activeIds.has(id)) next[id] = cur[id];
+      return next;
+    });
+  }, [asks, tick]);
+
   const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching]);
   const peekSummary = useMemo(() => {
     if (!peekId) return null;
@@ -755,7 +880,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
       </div>
       ${asks.length === 0
         ? html`<div class="cmd-ask-empty"><${StatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
-        : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} writable=${writable} busy=${busyCards.has(c.id)}
+        : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])} writable=${writable} busy=${busyCards.has(c.id)}
             onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} />`)}</div>`}
     </section>
 
