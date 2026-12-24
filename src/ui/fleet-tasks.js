@@ -29,7 +29,7 @@ const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ?
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
-import { CommandView } from "./fleet-task-command.js";
+import { AskCard, CommandView, QuickPeekDrawer, askCardsOf, useAgentControls, useAskActions, useAskFiles } from "./fleet-task-command.js";
 import { CreateMainDialog } from "./fleet-task-create.js";
 import { InstancesDrawer } from "./fleet-task-work.js";
 import { RunMark, inProgressBy, readyOpenBy, runOf, useRunContext } from "./fleet-task-run.js";
@@ -197,7 +197,7 @@ export function TaskBoardTab({ lease }) {
     }
     const id = lastOpen.current;
     if (!id) return;
-    const at = document.querySelector(`[data-tile="${id}"] .tb-tile-title, [data-row="${id}"] .tb-row-title`);
+    const at = document.querySelector(`[data-tile="${id}"] .tb-tile-title, [data-row="${id}"] .tb-row-title, [data-wait="${id}"] .cmd-ask-title`);
     if (at) { lastOpen.current = null; at.focus({ preventScroll: true }); }
   }, [openId, state]);
 
@@ -218,7 +218,7 @@ export function TaskBoardTab({ lease }) {
   // M-3668: how many days after it finished a main task leaves the board (0: never; an older server says nothing).
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
-    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} writable=${writable} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
+    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} tick=${tick} writable=${writable} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
     : html`<${ProjectBoard} project=${project} cards=${cards} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
         onDisplay=${setDisplay} onFilters=${setFilters} onQuery=${setQuery} onBack=${() => setAt(null)} onMore=${openMenuFor} onOwner=${openOwnerMenu}
@@ -270,7 +270,7 @@ export function TaskBoardTab({ lease }) {
   function closeMenu(refocus) {
     const el = menu && menu.el;
     setMenu(null);
-    if (refocus && el && document.contains?.(el)) (el.querySelector(".tb-tile-title, .tb-row-title, .tb-wait-title") || el.querySelector("button") || el).focus?.();
+    if (refocus && el && document.contains?.(el)) (el.querySelector(".tb-tile-title, .tb-row-title, .cmd-ask-title, .tb-wait-title") || el.querySelector("button") || el).focus?.();
   }
   /** A menu choice, through the calls and questions the card's dialog uses. */
   async function menuAct(card, a) {
@@ -338,7 +338,7 @@ function InstancesButton({ onClick }) {
   return html`<button type="button" class="btn" title=${t("tasks.instancesTip")} onClick=${onClick}><${Icon} name="team" size=${16} /><span class="tb-btn-label">${t("tasks.instances")}</span></button>`;
 }
 
-function Home({ cards, projects, stats, writable, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
+function Home({ cards, projects, stats, tick = 0, writable, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
@@ -354,7 +354,7 @@ function Home({ cards, projects, stats, writable, onOpenProject, onOpen, onDialo
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
-    <${Waiting} cards=${cards} writable=${writable} onOpen=${onOpen} reload=${reload} />
+    <${Waiting} cards=${cards} projects=${projects} tick=${tick} writable=${writable} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
       ${toSort ? looseTile : null}
@@ -399,42 +399,60 @@ function ProjectTile({ project, stats, sorting = 0, onOpen, onDialog, reload }) 
   </div>`;
 }
 
+const HOME_WAIT_LIMIT = 4;
+
 /**
- * Cards waiting for the person: to confirm or send back, and blocked ones to answer — #2080: only those the person
- * handed out (waitsForYou, Needs you's rule); an agent's card in review is its confirmer's, and a blocked one asks its
- * dispatcher, not the person. A card's buttons take one answer at a time: claimed before the first await, so a double
- * click sends one move.
+ * Cards waiting for the person across all projects: reuses Command view's Zone 1 AskCard (inline reply, Confirm/Send back
+ * with 409 conflict & checklist guards, on-demand attachment thumbnails, and right-side Quick Peek drawer), showing the
+ * project name per card and folding past HOME_WAIT_LIMIT (4) cards so the project grid stays within reach.
  */
-function Waiting({ cards, writable, onOpen, reload }) {
-  const pending = useRef(new Set());
-  const [busy, setBusy] = useState(() => new Set());
-  const review = cards.filter((c) => c.status === "review" && waitsForYou(c));
-  const blocked = cards.filter((c) => c.status === "blocked" && waitsForYou(c));
-  if (!review.length && !blocked.length) return null;
-  const act = async (fn, done, card) => {
-    if (pending.current.has(card.id)) return;
-    pending.current.add(card.id);
-    setBusy(new Set(pending.current));
-    try { const r = await fn(); if (r) { toast(t(done, card.id)); reload(); } }
-    finally { pending.current.delete(card.id); setBusy(new Set(pending.current)); }
+function Waiting({ cards, projects = [], tick = 0, writable, onOpen, reload }) {
+  const [showAll, setShowAll] = useState(false);
+  const [peekId, setPeekId] = useState(null);
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const visibleAsks = useMemo(() => (showAll ? asks : asks.slice(0, HOME_WAIT_LIMIT)), [asks, showAll]);
+  const askFiles = useAskFiles(visibleAsks);
+  const { busyCards, handleReply, handleConfirm, handleSendBack } = useAskActions(reload);
+  const { stopping, handleSteer, handleStop } = useAgentControls();
+
+  const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
+  const projectNames = useMemo(() => new Map((projects || []).map((p) => [p.id, p.name])), [projects]);
+  const projectNameOf = (c) => {
+    const pid = c.projectId !== null && c.projectId !== undefined
+      ? c.projectId
+      : (c.kind === "sub" && c.parentId ? byId.get(c.parentId)?.projectId : null);
+    return pid !== null && pid !== undefined ? (projectNames.get(pid) || null) : null;
   };
-  return html`<section class="tb-waiting" aria-label=${t("tasks.waitingTitle")}>
-    <h3 class="tb-section-title"><${Icon} name="inbox" size=${16} />${t("tasks.waitingTitle")}</h3>
-    <ul class="rows">${[...review, ...blocked].map((c) => html`<li key=${c.id} class="row-item tb-wait-row" data-wait=${c.id}>
-      <div class="tb-wait-main">
-        <${StatusPill} status=${c.status} />
-        <button type="button" class="tb-wait-title" onClick=${() => onOpen(c.id)}><span class="tb-code">${c.id}</span> ${c.title}
-          ${c.status === "blocked" && c.blockedReason ? html`<span class="tb-wait-reason">${c.blockedReason}</span>` : null}
-          ${c.status === "review" && checklistText(c) ? html`<span class="tb-wait-reason wrapup">${checklistText(c)}</span>` : null}</button>
-      </div>
-      <div class="tb-wait-actions">
-        ${c.assignee ? html`<span class="muted">${c.assignee}</span>` : null}
-        ${!writable ? null : c.status === "review" ? html`
-          <button type="button" class="btn btn-primary btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => moveCard(c, "done"), "tasks.confirmed", c)}><${Icon} name="check" size=${14} />${t("tasks.confirm")}</button>
-          <button type="button" class="btn btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => moveCard(c, "claimed"), "tasks.sentBack", c)}>${t("tasks.sendBack")}</button>`
-        : html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => answerBlocked(c), "tasks.answered", c)}>${t("tasks.answer")}</button>`}
-      </div>
-    </li>`)}</ul>
+  const peekSummary = useMemo(() => (peekId ? byId.get(peekId) || null : null), [peekId, byId]);
+
+  useEffect(() => {
+    if (showAll && asks.length <= HOME_WAIT_LIMIT) setShowAll(false);
+  }, [showAll, asks.length]);
+
+  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} tick=${tick} writable=${writable}
+    stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
+    onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null;
+
+  if (!asks.length) return drawer;
+  const hiddenCount = Math.max(0, asks.length - HOME_WAIT_LIMIT);
+
+  return html`<section class="tb-waiting tb-waiting-ask" aria-label=${t("tasks.waitingTitle")}>
+    <div class="cmd-sec-head">
+      <h3 class="cmd-sec-title"><${Icon} name="inbox" size=${16} />${t("tasks.waitingTitle")} <span class="cmd-cnt has-items">${asks.length}</span></h3>
+      <span class="cmd-sec-hint">${t("taskcmd.askHint")}</span>
+    </div>
+    <div class="cmd-ask-grid">${visibleAsks.map((c) => html`<${AskCard} key=${c.id} card=${c}
+      files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])}
+      projectName=${projectNameOf(c)} waitAttr writable=${writable} busy=${busyCards.has(c.id)}
+      onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack}
+      onPeek=${setPeekId} onDetails=${onOpen} />`)}</div>
+    ${hiddenCount > 0 ? html`<div class="tb-waiting-more">
+      <button type="button" class="btn btn-ghost btn-sm tb-waiting-toggle" aria-expanded=${showAll ? "true" : "false"} onClick=${() => setShowAll((v) => !v)}>
+        <${Icon} name="chevron" size=${14} cls=${showAll ? "tb-chev open" : "tb-chev"} />
+        ${showAll ? t("taskcmd.waitShowLess") : t("taskcmd.waitShowMore", hiddenCount)}
+      </button>
+    </div>` : null}
+    ${drawer}
   </section>`;
 }
 

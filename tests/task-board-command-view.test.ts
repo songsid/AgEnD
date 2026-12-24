@@ -566,17 +566,18 @@ describe("Fleet › Tasks Command view", () => {
         return () => { if (ev === "tasks") streamTasks = null; };
       },
     });
-    const m4WithFiles = { ...M4, attachmentCount: 7 };
+    let currentM4 = { ...M4, attachmentCount: 7 };
     const m3NoFiles = { ...M3, attachmentCount: 0 };
+    let boardRev = 1;
     let m4Calls = 0;
     let resolveTickFetch: ((v: any) => void) | null = null;
     const baseHandler = handler;
     handler = (path, method, body) => {
-      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, S1, m3NoFiles, m4WithFiles, UNASSIGNED], boardOff: [] };
+      if (path.startsWith("/ui/tasks/board")) return { rev: boardRev, projects: [PROJECT], cards: [M1, S1, m3NoFiles, currentM4, UNASSIGNED], boardOff: [] };
       if (method === "GET" && path === "/ui/tasks/cards/M-4") {
         m4Calls++;
         if (m4Calls === 2) return new Promise((r) => { resolveTickFetch = r; });
-        return { card: m4WithFiles, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files };
+        return { card: currentM4, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files };
       }
       return baseHandler(path, method, body);
     };
@@ -585,6 +586,7 @@ describe("Fleet › Tasks Command view", () => {
     // M-3 has no attachments -> no empty .cmd-ask-files block and no unnecessary detail fetch.
     expect(q('[data-ask-card="M-3"] .cmd-ask-files')).toBeNull();
     expect(requests.some((r) => r.method === "GET" && r.path === "/ui/tasks/cards/M-3")).toBe(false);
+    expect(m4Calls).toBe(1);
 
     // M-4 has 5 valid photos + 2 docs + 1 invalid id -> 3 thumbs + "+2" overflow button + non-image file chip; invalid id ignored.
     const thumbs = qa('[data-ask-card="M-4"] .cmd-ask-thumb');
@@ -601,18 +603,30 @@ describe("Fleet › Tasks Command view", () => {
     expect(text(otherBtn)).toContain("+1");
     expect(q('[data-ask-card="M-4"]').textContent).not.toContain("evil.png");
 
-    // Type draft in M-4 reply box, trigger SSE tick refresh -> thumbnails stay visible (no flicker) and draft is preserved.
+    // Type draft in M-4 reply box; an unrelated board tick (M-4 unchanged) must NOT refetch /ui/tasks/cards/M-4.
     const replyInput = q('[data-ask-card="M-4"] .cmd-ask-reply input');
     replyInput.value = "Draft must survive tick";
     fire(replyInput, "input");
     await settle(2);
     expect(streamTasks).toBeTruthy();
-    streamTasks!({ rev: 2, ids: ["M-4"] });
+    boardRev = 2;
+    streamTasks!({ rev: 2, ids: ["M-1"] });
     await new Promise((r) => setTimeout(r, 300));
     await settle(6);
+    expect(m4Calls, "unrelated board tick must not refetch unchanged Zone 1 card").toBe(1);
     expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
     expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
-    resolveTickFetch?.({ card: m4WithFiles, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files });
+
+    // Real update to M-4 (bumped version) refetches once while keeping thumbnails visible (no flicker) and draft intact.
+    boardRev = 3;
+    currentM4 = { ...currentM4, version: 6 };
+    streamTasks!({ rev: 3, ids: ["M-4"] });
+    await new Promise((r) => setTimeout(r, 300));
+    await settle(6);
+    expect(m4Calls, "version bump on M-4 triggers on-demand refetch").toBe(2);
+    expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
+    expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
+    resolveTickFetch?.({ card: currentM4, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [], attachments: m4Files });
     await settle(6);
     expect(qa('[data-ask-card="M-4"] .cmd-ask-thumb')).toHaveLength(3);
     expect(q('[data-ask-card="M-4"] .cmd-ask-reply input').value).toBe("Draft must survive tick");
@@ -622,6 +636,16 @@ describe("Fleet › Tasks Command view", () => {
     await settle(8);
     expect(q("dialog.cmd-peek-dlg")).toBeTruthy();
     expect(text(q("dialog.cmd-peek-dlg .cmd-peek-title"))).toBe("Fix Safari reply box");
+    fire(q("dialog.cmd-peek-dlg .dlg-x"), "click");
+    await settle(4);
+
+    // Dropping attachmentCount to 0 prunes cached thumbnails cleanly (no stale thumbnails remain).
+    boardRev = 4;
+    currentM4 = { ...currentM4, attachmentCount: 0, version: 7 };
+    streamTasks!({ rev: 4, ids: ["M-4"] });
+    await new Promise((r) => setTimeout(r, 300));
+    await settle(6);
+    expect(q('[data-ask-card="M-4"] .cmd-ask-files')).toBeNull();
   });
 
   it("Quick Peek drawer renders comment FileList attachments and card-level FilesField (with HTML preview on admin session)", async () => {
@@ -678,6 +702,12 @@ describe("Fleet › Tasks Command view", () => {
       expect([...msgs[1].querySelectorAll(".cmd-peek-msg-files .tf-name")].map((el: any) => el.textContent)).toEqual(["demo.html"]);
       expect(msgs[1].querySelector(".cmd-peek-msg-files .tf-html .btn-primary"), "admin session offers HTML Preview").toBeTruthy();
       expect(dlg.textContent).not.toContain("blocked.png");
+
+      // Closing Quick Peek unmounts HtmlPreview cleanly via AgendPreview.stop.
+      const stopSpy = (globalThis as any).AgendPreview.stop;
+      fire(dlg.querySelector(".dlg-x"), "click");
+      await settle(4);
+      expect(stopSpy).toHaveBeenCalledWith(`taskfile:${ID.cHtml}`, "stopped", "");
     } finally {
       delete (globalThis as any).AgendPreview;
     }

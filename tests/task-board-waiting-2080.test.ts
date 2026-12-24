@@ -14,11 +14,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SchedulerDb } from "../src/scheduler/db.js";
 import { TaskBoardError, type Actor, type TaskBoard } from "../src/scheduler/task-board.js";
 import { wakeMessage } from "../src/task-board-waker.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 
 const ANN: Actor = { kind: "person", name: "Ann" };
 const LEAD: Actor = { kind: "instance", name: "lead" };
@@ -174,8 +175,10 @@ describe("3. an agent's own card never sits in review unnoticed", () => {
 // ── 2. The page ──
 
 let p: AppPage, app: any, nav: any, fleet: any, I: any;
-let handler: (path: string) => unknown = () => ({});
+const requests: Array<{ path: string; method: string; body: any }> = [];
+let handler: (path: string, method: string, body: any) => unknown = () => ({});
 const PROJECT = { id: 1, name: "Leaderboard", description: "", archived: false, sort: 1, createdAt: "2026-10-20T00:00:00.000Z" };
+const PROJECT_2 = { id: 2, name: "Billing", description: "", archived: false, sort: 2, createdAt: "2026-10-20T00:00:00.000Z" };
 const view = (over: Record<string, unknown>) => ({ id: "M-1", uuid: "u1", kind: "main", projectId: 1, parentId: null, title: "A card", status: "review",
   assignee: "alpha", dispatcher: null, waitsForPerson: false, confirmer: "alpha", priority: "normal", size: null, needsReview: false, dependsOn: [], goal: "", scope: "",
   acceptance: [], context: "", state: "", blockedReason: "", result: "r", sort: 1, createdBy: "alpha", version: 3, createdAt: "2026-10-20T00:00:00.000Z",
@@ -192,7 +195,14 @@ const STATS = { 1: { mains: 5, waiting: 1, blocked: 2, percent: 0, units: { tota
 
 beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/fleet", storage: { agend_tour_done: "1" } });
-  (globalThis as any).fetch = async (path: string) => { const body: any = await handler(path); return { ok: true, status: 200, json: async () => body }; };
+  (globalThis as any).fetch = async (path: string, o: any = {}) => {
+    const method = o.method ?? "GET";
+    const body = o.body ? JSON.parse(o.body) : null;
+    requests.push({ path, method, body });
+    const out: any = await handler(path, method, body);
+    const status = out && typeof out === "object" && "__status" in out ? out.__status : 200;
+    return { ok: status < 400, status, json: async () => out };
+  };
   app = await import("/assets/app-store.js");
   nav = await import("/assets/app-nav.js");
   fleet = await import("/ui/js/panel-fleet.js");
@@ -202,23 +212,214 @@ beforeAll(async () => {
 afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
 beforeEach(async () => {
   await p.unmount();
+  requests.length = 0;
+  I.setLang("en", { store: false });
   (globalThis as any).localStorage.removeItem("agend_tasks_project");
+  for (const k of ["publicLink", "linkMedia", "tier"]) delete (globalThis as any).document.body.dataset[k];
+  (globalThis as any).history.replaceState(null, "", "/ui/fleet");
   handler = (path) => (path.startsWith("/ui/tasks/board") ? { rev: 1, projects: [PROJECT], cards: CARDS, stats: STATS } : {});
   app.applyStatus({ uptime: 1, instances: [{ name: "alpha", status: "running", state: "idle", execution_state: "idle" }, { name: "lead", status: "running", state: "idle", execution_state: "idle" }] });
 });
 const mount = async (key: string) => { await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|${key}|en` })); await settle(8); };
+const q = (sel: string) => p.root.querySelector(sel);
+const qa = (sel: string) => [...p.root.querySelectorAll(sel)] as any[];
+const text = (el: any): string => (el ? el.childNodes.map((n: any) => (n.nodeType === 3 ? n.textContent : text(n)) ?? "").map((s: string) => s.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ") : "");
 
 describe("2. the page", () => {
-  it("Waiting for you lists only the person's: their review and their question; an agent's review or block is not there", async () => {
+  it("Waiting for you lists only the person's: their question then their review as Zone 1 cards; an agent's review or block is not there", async () => {
     await mount("waiting");
-    const rows = p.root.querySelectorAll(".tb-wait-row .tb-code").map((e: any) => e.textContent);
-    expect(rows).toEqual(["M-3", "M-5"]);
-    expect(p.root.querySelector(".tb-project .tb-flag.st-review").textContent).toBe("1 waiting for you");    // the host's count
+    const rows = qa("section.tb-waiting [data-wait] .tb-code").map((e: any) => e.textContent);
+    expect(rows).toEqual(["M-5", "M-3"]);
+    expect(q(".tb-project .tb-flag.st-review").textContent).toBe("1 waiting for you");    // the host's count
   });
   it("nothing of the person's: no Waiting for you at all, however many agents' cards are in review", async () => {
     handler = (path) => (path.startsWith("/ui/tasks/board") ? { rev: 1, projects: [PROJECT], cards: CARDS.filter((c) => !c.waitsForPerson), stats: { 1: { ...STATS[1], waiting: 0 } } } : {});
     await mount("none");
     expect([p.root.querySelector(".tb-waiting"), p.root.querySelector(".tb-project .tb-flag.st-review")]).toEqual([null, null]);
+  });
+  it("Home Waiting shows cross-project names, folds past 4 cards with bilingual expand/collapse, and loads thumbnails on demand", async () => {
+    const ID = { p1: "a".repeat(32), p2: "b".repeat(32), doc: "c".repeat(32) };
+    const mkFile = (id: string, name: string, kind: string) => ({
+      id, cardId: "M-11", entryId: 1, name, mime: kind === "photo" ? "image/png" : "text/markdown", kind, size: 1024, author: "alpha", authorKind: "instance", at: "2026-10-20T00:00:00.000Z",
+    });
+    const many = [
+      view({ id: "M-11", uuid: "u11", projectId: 1, title: "Question A", status: "blocked", blockedReason: "Confirm layout?", waitsForPerson: true, priority: "urgent", sort: 1, attachmentCount: 3 }),
+      view({ id: "M-12", uuid: "u12", projectId: 2, title: "Question B", status: "blocked", blockedReason: "Enable invoices?", waitsForPerson: true, priority: "high", sort: 2 }),
+      view({ id: "M-13", uuid: "u13", projectId: null, title: "No-project review", status: "review", result: "Done", waitsForPerson: true, priority: "high", sort: 3 }),
+      view({ id: "M-14", uuid: "u14", projectId: 1, title: "Parent main", status: "claimed", waitsForPerson: false, sort: 4 }),
+      view({ id: "S-14", uuid: "us14", kind: "sub", parentId: "M-14", projectId: null, title: "Sub waiting", status: "review", result: "Sub done", waitsForPerson: true, priority: "normal", sort: 1 }),
+      view({ id: "M-15", uuid: "u15", projectId: 2, title: "Fifth waiting", status: "review", result: "Ready", waitsForPerson: true, priority: "low", sort: 5 }),
+      view({ id: "M-16", uuid: "u16", projectId: 2, title: "Sixth waiting", status: "review", result: "Also ready", waitsForPerson: true, priority: "low", sort: 6 }),
+    ];
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT, PROJECT_2], cards: many };
+      if (path === "/ui/tasks/cards/M-11") {
+        return {
+          card: many[0], parent: null, children: [],
+          comments: [{ id: 1, author: "alpha", authorKind: "instance", kind: "comment", text: "Attached screenshots", at: "2026-10-20T00:00:00.000Z" }],
+          logs: [], history: [],
+          attachments: [mkFile(ID.p1, "shot1.png", "photo"), mkFile(ID.p2, "shot2.png", "photo"), mkFile(ID.doc, "notes.md", "document")],
+        };
+      }
+      return {};
+    };
+    await mount("home-waiting-fold");
+    // Shows 4 by default out of 6 waiting cards (M-11, M-12, M-13, S-14); M-15 & M-16 folded.
+    expect(qa("section.tb-waiting [data-wait]").map((el) => el.getAttribute("data-wait"))).toEqual(["M-11", "M-12", "M-13", "S-14"]);
+    expect(text(q("section.tb-waiting .cmd-cnt"))).toBe("6");
+    // Cross-project names: M-11 -> Leaderboard, M-12 -> Billing, M-13 (no project) -> omitted, S-14 (sub) -> inherits Leaderboard.
+    expect(text(q('[data-wait="M-11"] .cmd-ask-project'))).toBe("Leaderboard");
+    expect(text(q('[data-wait="M-12"] .cmd-ask-project'))).toBe("Billing");
+    expect(q('[data-wait="M-13"] .cmd-ask-project')).toBeNull();
+    expect(text(q('[data-wait="S-14"] .cmd-ask-project'))).toBe("Leaderboard");
+    // Attachments loaded on demand for M-11 (2 thumbnails + 1 non-image chip).
+    expect(qa('[data-wait="M-11"] .cmd-ask-thumb')).toHaveLength(2);
+    expect(text(q('[data-wait="M-11"] .cmd-ask-other'))).toContain("notes.md");
+
+    // Expand to show remaining 2 cards, then collapse back.
+    const toggle = q(".tb-waiting-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(text(toggle)).toBe("Show 2 more");
+    fire(toggle, "click");
+    await settle(6);
+    expect(qa("section.tb-waiting [data-wait]").map((el) => el.getAttribute("data-wait"))).toEqual(["M-11", "M-12", "M-13", "S-14", "M-15", "M-16"]);
+    expect(q(".tb-waiting-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(text(q(".tb-waiting-toggle"))).toBe("Show less");
+    fire(q(".tb-waiting-toggle"), "click");
+    await settle(6);
+    expect(qa("section.tb-waiting [data-wait]")).toHaveLength(4);
+
+    // zh-TW toggle strings check.
+    I.setLang("zh-TW", { store: false });
+    try {
+      expect(I.t("taskcmd.waitShowMore", 2)).toBe("顯示其餘 2 張");
+      expect(I.t("taskcmd.waitShowLess")).toBe("收合");
+      expect(I.t("taskcmd.quickPeek")).toBe("旁觀");
+    } finally {
+      I.setLang("en", { store: false });
+    }
+  });
+  it("Home Waiting opens Quick Peek drawer on file chip/Peek click, jumps to full CardPage on Details, and recovers from 409 conflicts", async () => {
+    const ID = { img: "e".repeat(32), doc: "f".repeat(32) };
+    const m5WithFiles = view({ id: "M-5", uuid: "u5", title: "Your question", status: "blocked", blockedReason: "ranked only?", dispatcher: { kind: "person", name: "Ann" }, waitsForPerson: true, confirmer: null, version: 5, attachmentCount: 2 });
+    let moveAttempts = 0;
+    handler = (path, method) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [m5WithFiles, CARDS[2]], stats: STATS };
+      if (path === "/ui/tasks/cards/M-5" && method === "GET") {
+        return {
+          card: { ...m5WithFiles, version: 6 }, parent: null, children: [],
+          comments: [{ id: 7, author: "alpha", authorKind: "instance", kind: "comment", text: "See attached", at: "2026-10-20T00:00:00.000Z" }],
+          logs: [], history: [],
+          attachments: [
+            { id: ID.img, cardId: "M-5", entryId: 7, name: "preview.png", mime: "image/png", kind: "photo", size: 1200, author: "alpha", authorKind: "instance", at: "2026-10-20T00:00:00.000Z" },
+            { id: ID.doc, cardId: "M-5", entryId: 7, name: "report.md", mime: "text/markdown", kind: "document", size: 800, author: "alpha", authorKind: "instance", at: "2026-10-20T00:00:00.000Z" },
+          ],
+        };
+      }
+      if (path === "/ui/tasks/cards/M-3" && method === "GET") {
+        return { card: CARDS[2], parent: null, children: [], comments: [], logs: [], history: [], attachments: [] };
+      }
+      if (path === "/ui/tasks/cards/M-5/move" && method === "POST") {
+        moveAttempts++;
+        if (moveAttempts === 1) return { __status: 409, code: "conflict", key: "conflict", args: ["M-5", "alpha"] };
+        return { card: { ...m5WithFiles, status: "claimed", version: 7 }, notes: [] };
+      }
+      return {};
+    };
+    await mount("home-peek-409");
+    // Click non-image file chip -> opens Quick Peek drawer directly on Home with FilesField & comment FileList.
+    fire(q('[data-wait="M-5"] .cmd-ask-other'), "click");
+    await settle(10);
+    const dlg = q("dialog.cmd-peek-dlg");
+    expect(dlg).toBeTruthy();
+    expect(text(dlg.querySelector(".cmd-peek-title"))).toBe("Your question");
+    expect(text(dlg.querySelector(".tp-files h3"))).toBe("Files 2");
+    expect([...dlg.querySelectorAll(".cmd-peek-msg-files .tf-name")].map((el: any) => el.textContent)).toEqual(["preview.png", "report.md"]);
+    // Close Quick Peek.
+    fire(dlg.querySelector(".dlg-x"), "click");
+    await settle(6);
+    expect(q("dialog.cmd-peek-dlg")).toBeNull();
+
+    // Inline reply on M-5 with 409 version conflict keeps typed text and resends with fresh version.
+    const replyInput = q('[data-wait="M-5"] .cmd-ask-reply input');
+    replyInput.value = "Ranked games only";
+    fire(replyInput, "input");
+    await settle(2);
+    fire(q('[data-wait="M-5"] .cmd-ask-reply .btn-primary'), "click");
+    await settle(10);
+    const conflictTa = q("dialog textarea");
+    expect(conflictTa?.value).toBe("Ranked games only");
+    fire(q("dialog .dlg-actions .btn-primary"), "click");
+    await settle(10);
+    const moves = requests.filter((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-5/move");
+    expect(moves.map((m) => m.body)).toEqual([
+      { to: "claimed", comment: "Ranked games only", version: 5 },
+      { to: "claimed", comment: "Ranked games only", version: 6 },
+    ]);
+
+    // Click "Details" (.cmd-ask-peek) on M-3 -> opens full CardPage directly (not Quick Peek).
+    fire(q('[data-wait="M-3"] .cmd-ask-peek'), "click");
+    await settle(10);
+    expect(q("dialog.cmd-peek-dlg")).toBeNull();
+    expect(q(".tp")?.getAttribute("data-card")).toBe("M-3");
+  });
+  it("Home Waiting in public read-only link and guest mode strictly hides write/control actions and non-admin HTML preview", async () => {
+    const ID = { img: "1".repeat(32), html: "2".repeat(32) };
+    const m3Files = view({ id: "M-3", uuid: "u3", title: "Your review", dispatcher: { kind: "person", name: "Ann" }, waitsForPerson: true, confirmer: null, needsReview: true, attachmentCount: 2 });
+    const m5Ask = view({ id: "M-5", uuid: "u5", title: "Your question", status: "blocked", blockedReason: "which?", dispatcher: { kind: "person", name: "Ann" }, waitsForPerson: true, confirmer: null });
+    (globalThis as any).AgendPreview = { availability: () => ({ ok: true }), start: vi.fn(), stop: vi.fn(), bannerAcked: () => true, banner: () => "b", bannerAckLabel: () => "ok", bannerAckTitle: () => "t", ackBanner() {} };
+    const setBoard = () => {
+      handler = (path) => {
+        if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [m3Files, m5Ask], stats: STATS };
+        if (path === "/ui/tasks/cards/M-3") {
+          return {
+            card: m3Files, parent: null, children: [],
+            comments: [{ id: 1, author: "alpha", authorKind: "instance", kind: "comment", text: "Preview attached", at: "2026-10-20T00:00:00.000Z" }],
+            logs: [], history: [],
+            attachments: [
+              { id: ID.img, cardId: "M-3", entryId: 1, name: "shot.png", mime: "image/png", kind: "photo", size: 900, author: "alpha", authorKind: "instance", at: "2026-10-20T00:00:00.000Z" },
+              { id: ID.html, cardId: "M-3", entryId: 1, name: "demo.html", mime: "text/html", kind: "document", size: 900, author: "alpha", authorKind: "instance", at: "2026-10-20T00:00:00.000Z" },
+            ],
+          };
+        }
+        return {};
+      };
+    };
+    try {
+      // 1. Public read-only link (non-admin)
+      (globalThis as any).document.body.dataset.publicLink = "1";
+      app.applyStatus({ uptime: 1, instances: [] });
+      setBoard();
+      await mount("home-pub-ro");
+      expect(q("section.tb-waiting .cmd-ask-reply")).toBeNull();
+      expect(q("section.tb-waiting .cmd-ask-actions")).toBeNull();
+      expect(qa('[data-wait="M-3"] .cmd-ask-thumb')).toHaveLength(1);
+      fire(q('[data-wait="M-3"] .cmd-ask-watch'), "click");
+      await settle(10);
+      const pubDlg = q("dialog.cmd-peek-dlg");
+      expect(pubDlg).toBeTruthy();
+      expect(pubDlg.querySelector(".cmd-peek-foot")).toBeNull();
+      expect(pubDlg.querySelector(".cmd-peek-live")).toBeNull();
+      expect(pubDlg.querySelector(".tp-files")).toBeTruthy();
+      expect(pubDlg.querySelector(".tf-html")).toBeNull();
+
+      // 2. Guest session (data-tier=guest)
+      delete (globalThis as any).document.body.dataset.publicLink;
+      (globalThis as any).document.body.dataset.tier = "guest";
+      app.applyStatus({ uptime: 1, instances: [{ name: "alpha", status: "running", state: "working", execution_state: "working" }] });
+      setBoard();
+      await mount("home-guest-ro");
+      expect(q("section.tb-waiting .cmd-ask-reply")).toBeNull();
+      expect(q("section.tb-waiting .cmd-ask-actions")).toBeNull();
+      fire(q('[data-wait="M-3"] .cmd-ask-watch'), "click");
+      await settle(10);
+      const guestDlg = q("dialog.cmd-peek-dlg");
+      expect(guestDlg.querySelector(".cmd-peek-foot")).toBeNull();
+      expect(guestDlg.querySelector(".cmd-peek-live .btn-danger")).toBeNull();
+      expect(guestDlg.querySelector(".tp-files")).toBeTruthy();
+    } finally {
+      delete (globalThis as any).AgendPreview;
+    }
   });
   it("in the project, a review card says whom it waits for: the agent that confirms it, or you", async () => {
     await mount("tiles");

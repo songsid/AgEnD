@@ -64,14 +64,18 @@ describe("#2299 the task board's looks", () => {
     expect([...p.root.querySelectorAll(".tb-project .tb-bar rect")].map((r: any) => `${r.getAttribute("class")}:${r.getAttribute("width")}`)).toEqual(["tb-bar-track:100", "tb-seg st-done:50"]);
   });
 
-  it("2. the waiting row: pill, number and title in one line; the reason under the title; assignee and Answer after them", async () => {
+  it("2. the waiting card at Home: badge, number, project, assignee, title, quote and inline reply", async () => {
     await mount("wait");
-    const row = p.root.querySelector(".tb-wait-row");
-    const main = row.querySelector(".tb-wait-main"), actions = row.querySelector(".tb-wait-actions");
-    expect([...main.children].map((c: any) => c.className)).toEqual(["tb-pill st-blocked", "tb-wait-title"]);
-    expect(main.querySelector(".tb-wait-title .tb-code").textContent).toBe("M-1");
-    expect(main.querySelector(".tb-wait-title .tb-wait-reason").textContent).toBe(BLOCKED.blockedReason);
-    expect([...actions.children].map((c: any) => c.className)).toEqual(["muted", "btn btn-primary btn-sm"]);
+    const row = p.root.querySelector('[data-wait="M-1"]');
+    expect(row).toBeTruthy();
+    expect(row.querySelector(".cmd-ask-badge.is-q")).toBeTruthy();
+    expect(row.querySelector(".tb-code").textContent).toBe("M-1");
+    expect(row.querySelector(".cmd-ask-project").textContent).toBe("Leaderboard");
+    expect(row.querySelector(".cmd-ask-from").textContent).toContain("alpha");
+    expect(row.querySelector(".cmd-ask-title").textContent).toBe(BLOCKED.title);
+    expect(row.querySelector(".cmd-ask-quote").textContent).toBe(BLOCKED.blockedReason);
+    expect(row.querySelector(".cmd-ask-reply input")).toBeTruthy();
+    expect(row.querySelector(".cmd-ask-reply .btn-primary")).toBeTruthy();
   });
 
   // M-3278 (decision 7933bf90): the public link's admin edits the card as here.

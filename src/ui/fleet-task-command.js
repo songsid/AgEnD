@@ -15,7 +15,7 @@ import { InstanceAvatar, dotLabel, dotState, namesOf, namesStore } from "/assets
 import { ActivityBlock, activityDrawCtx, activityOffered, activityPrefs, activitySnapshot } from "./chat-activity.js";
 import { stepLine } from "./log-row.js";
 import { PriorityIcon, StatusIcon, StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
-import { FileList, FilesField, fileUrl, previewKind } from "./fleet-task-files.js";
+import { FileList, FilesField, fileUrl, previewKind, validId } from "./fleet-task-files.js";
 import { AgentTag, claimedSince, liveGroupOf, useFeed } from "./fleet-task-run.js";
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
@@ -77,6 +77,10 @@ register("taskcmd", {
     askFilesLabel: "Card attachments",
     askMoreImages: "+{0} more images",
     askOpenFiles: "View attachments in Quick Peek",
+    quickPeek: "Peek",
+    quickPeekTip: "Open Quick Peek drawer",
+    waitShowMore: "Show {0} more",
+    waitShowLess: "Show less",
   },
   "zh-TW": {
     askTitle: "需要你回應與拍板",
@@ -134,13 +138,16 @@ register("taskcmd", {
     askFilesLabel: "卡片附件",
     askMoreImages: "還有 {0} 張圖片",
     askOpenFiles: "在快速預覽檢視附件",
+    quickPeek: "旁觀",
+    quickPeekTip: "開啟快速旁觀抽屜",
+    waitShowMore: "顯示其餘 {0} 張",
+    waitShowLess: "收合",
   },
 });
 
 const PRIO_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 const STATUS_RANK = { claimed: 0, blocked: 1, review: 2, open: 3, done: 4, cancelled: 5 };
 const BUSY_STATES = new Set(["working", "needs", "stuck"]);
-const VALID_FILE_ID = /^[0-9a-f]{32}$/;
 const MAX_ASK_THUMBS = 4;
 
 const rid = () => {
@@ -153,9 +160,9 @@ const rid = () => {
 /** Whether a card belongs in Zone 1 (directly waiting on the person's reply or confirmation). */
 export const isAskCard = (card) => !!card && card.status !== "cancelled" && waitsForYou(card) && (card.status === "blocked" || card.status === "review");
 
-/** Split valid card attachments into image thumbnails and other files (reusing fleet-task-files.js previewKind). */
+/** Split valid card attachments into image thumbnails and other files (reusing fleet-task-files.js validId and previewKind). */
 export function splitAskFiles(files) {
-  const valid = (Array.isArray(files) ? files : []).filter((f) => !!f && typeof f.id === "string" && VALID_FILE_ID.test(f.id));
+  const valid = (Array.isArray(files) ? files : []).filter(validId);
   const images = [];
   const others = [];
   for (const f of valid) {
@@ -367,7 +374,7 @@ function AskFiles({ cardId, files, onPeek }) {
   </div>`;
 }
 
-function AskCard({ card, files, writable, busy, onReply, onConfirm, onSendBack, onPeek }) {
+export function AskCard({ card, files, projectName = null, waitAttr = false, writable, busy, onReply, onConfirm, onSendBack, onPeek, onDetails = null }) {
   const isQuestion = card.status === "blocked";
   const [draft, setDraft] = useState("");
   const gap = !isQuestion ? checklistText(card) : "";
@@ -382,13 +389,17 @@ function AskCard({ card, files, writable, busy, onReply, onConfirm, onSendBack, 
     if (ok) setDraft("");
   }
 
-  return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}`} data-ask-card=${card.id}>
+  return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}`} data-ask-card=${card.id} data-wait=${waitAttr ? card.id : undefined}>
     <div class="cmd-ask-top">
       <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
       <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-code">${card.id}</span>
+      ${projectName ? html`<span class="cmd-ask-project" title=${projectName}>${projectName}</span>` : null}
       ${card.assignee ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>` : null}
-      <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => onPeek(card.id)}>${t("taskcmd.details")}</button>
+      <span class="cmd-ask-top-actions">
+        ${onDetails ? html`<button type="button" class="btn btn-ghost btn-sm cmd-ask-watch" title=${t("taskcmd.quickPeekTip")} onClick=${() => onPeek(card.id)}><${Icon} name="eye" size=${14} />${t("taskcmd.quickPeek")}</button>` : null}
+        <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => (onDetails || onPeek)(card.id)}>${t("taskcmd.details")}</button>
+      </span>
     </div>
     <h4 class="cmd-ask-head"><button type="button" class="cmd-ask-title" onClick=${() => onPeek(card.id)}>${card.title}</button></h4>
     <p class="cmd-ask-quote">${quote}</p>
@@ -523,7 +534,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
 
 // ── Zone 3: Quick Peek Drawer ─────────────────────────────────
 
-function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
+export function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
   const store = useStore(appStore);
   useStore(activityPrefs);
   const [detail, setDetail] = useState(null);
@@ -728,22 +739,16 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
   </${Dialog}>`;
 }
 
-// ── Main Command View ─────────────────────────────────────────
+// ── Shared hooks for Zone 1 AskCard & Quick Peek (reused by Home Waiting and CommandView) ──
 
-export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
-  const { instances, exec, awaiting, chatOwner } = useStore(appStore);
-  useStore(namesStore);
-  const [work, setWork] = useState(null);
-  const [workErr, setWorkErr] = useState(false);
-  const [workRetry, setWorkRetry] = useState(0);
-  const [scope, setScope] = useState("project");
-  const [steerFor, setSteerFor] = useState(null);
-  const [peekId, setPeekId] = useState(null);
-
-  const pendingCards = useRef(new Set());
-  const [busyCards, setBusyCards] = useState(() => new Set());
-  const pendingStops = useRef(new Set());
-  const [stopping, setStopping] = useState(() => new Set());
+/**
+ * On-demand attachment loader for Zone 1 / Home waiting cards that carry files
+ * (GET /ui/tasks/board returns attachmentCount only). Deduplicates by
+ * (attachmentCount, version, updatedAt) so unrelated board ticks do not trigger
+ * redundant fetches; guards unmount/races via per-card seq; prunes cache when a
+ * card leaves the visible ask list or its attachmentCount drops to 0.
+ */
+export function useAskFiles(asks) {
   const [askFiles, setAskFiles] = useState(() => ({}));
   const askFilesSeq = useRef(new Map());
   const askFilesKey = useRef(new Map());
@@ -758,26 +763,13 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
   }, []);
 
   useEffect(() => {
-    let live = true;
-    boardApi.work().then(
-      (d) => { if (live) { setWork(Array.isArray(d && d.instances) ? d.instances : []); setWorkErr(false); } },
-      () => { if (live) setWorkErr(true); },
-    );
-    return () => { live = false; };
-  }, [tick, workRetry]);
-
-  const asks = useMemo(() => askCardsOf(cards), [cards]);
-
-  // On-demand attachment fetch for Zone 1 cards that carry files (GET /ui/tasks/board returns attachmentCount only).
-  // Deduplicates by (id, attachmentCount, version, updatedAt, tick), guards unmount/race via per-card seq,
-  // and keeps existing thumbnails visible during background tick refreshes (no flicker, never clears Zone 1 drafts).
-  useEffect(() => {
     const activeIds = new Set();
-    for (const c of asks) {
+    for (const c of Array.isArray(asks) ? asks : []) {
+      if (!c || !c.id) continue;
       if (Array.isArray(c.attachments)) continue;
       if ((c.attachmentCount ?? 0) <= 0) continue;
       activeIds.add(c.id);
-      const reqKey = `${c.attachmentCount}|${c.version ?? ""}|${c.updatedAt ?? ""}|${tick}`;
+      const reqKey = `${c.attachmentCount}|${c.version ?? ""}|${c.updatedAt ?? ""}`;
       if (askFilesKey.current.get(c.id) === reqKey) continue;
       askFilesKey.current.set(c.id, reqKey);
       const mine = (askFilesSeq.current.get(c.id) || 0) + 1;
@@ -816,19 +808,15 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
       for (const id of Object.keys(cur)) if (activeIds.has(id)) next[id] = cur[id];
       return next;
     });
-  }, [asks, tick]);
+  }, [asks]);
 
-  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching]);
-  const peekSummary = useMemo(() => {
-    if (!peekId) return null;
-    const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);
-    if (direct) return direct;
-    for (const l of lanes) {
-      const hit = l.cards.find((c) => c.id === peekId);
-      if (hit) return hit;
-    }
-    return null;
-  }, [peekId, allCards, cards, lanes]);
+  return askFiles;
+}
+
+/** Per-card in-flight lock for Zone 1 inline reply, Confirm, and Send back actions (with 409 recovery via moveCard). */
+export function useAskActions(reload) {
+  const pendingCards = useRef(new Set());
+  const [busyCards, setBusyCards] = useState(() => new Set());
 
   async function runCardAction(card, fn, okKey) {
     if (pendingCards.current.has(card.id)) return false;
@@ -844,9 +832,19 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
     }
   }
 
-  const handleReply = (card, text) => runCardAction(card, () => moveCard(card, "claimed", { comment: text }), "tasks.answered");
-  const handleConfirm = (card) => runCardAction(card, () => moveCard(card, "done"), "tasks.confirmed");
-  const handleSendBack = (card) => runCardAction(card, () => moveCard(card, "claimed"), "tasks.sentBack");
+  return {
+    busyCards,
+    handleReply: (card, text) => runCardAction(card, () => moveCard(card, "claimed", { comment: text }), "tasks.answered"),
+    handleConfirm: (card) => runCardAction(card, () => moveCard(card, "done"), "tasks.confirmed"),
+    handleSendBack: (card) => runCardAction(card, () => moveCard(card, "claimed"), "tasks.sentBack"),
+  };
+}
+
+/** Shared Steer and Stop handlers for Agent swimlanes and Quick Peek drawers. */
+export function useAgentControls() {
+  const { chatOwner } = useStore(appStore);
+  const pendingStops = useRef(new Set());
+  const [stopping, setStopping] = useState(() => new Set());
 
   async function handleSteer(name, text) {
     const r = await steerAgent(name, text);
@@ -866,6 +864,47 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
       setStopping(new Set(pendingStops.current));
     }
   }
+
+  return { stopping, handleSteer, handleStop };
+}
+
+// ── Main Command View ─────────────────────────────────────────
+
+export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+  const { instances, exec, awaiting } = useStore(appStore);
+  useStore(namesStore);
+  const [work, setWork] = useState(null);
+  const [workErr, setWorkErr] = useState(false);
+  const [workRetry, setWorkRetry] = useState(0);
+  const [scope, setScope] = useState("project");
+  const [steerFor, setSteerFor] = useState(null);
+  const [peekId, setPeekId] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    boardApi.work().then(
+      (d) => { if (live) { setWork(Array.isArray(d && d.instances) ? d.instances : []); setWorkErr(false); } },
+      () => { if (live) setWorkErr(true); },
+    );
+    return () => { live = false; };
+  }, [tick, workRetry]);
+
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const askFiles = useAskFiles(asks);
+  const { busyCards, handleReply, handleConfirm, handleSendBack } = useAskActions(reload);
+  const { stopping, handleSteer, handleStop } = useAgentControls();
+
+  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching]);
+  const peekSummary = useMemo(() => {
+    if (!peekId) return null;
+    const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);
+    if (direct) return direct;
+    for (const l of lanes) {
+      const hit = l.cards.find((c) => c.id === peekId);
+      if (hit) return hit;
+    }
+    return null;
+  }, [peekId, allCards, cards, lanes]);
 
   if (searching && !asks.length && !lanes.length) {
     return html`<${Empty} icon="tasks" title=${t("tasks.emptyFiltered")} hint=${archived ? undefined : t("tasks.emptyBoardHint")}
