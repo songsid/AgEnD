@@ -57,6 +57,8 @@ it.each([["", "the list"], [`?agent=${AGENT}`, "the agent's page"]])("My shared 
     for (let i = 0; i < 400 && !there(); i++) await settle(3); expect(there(), p.root.textContent.slice(0, 600)).toBeTruthy();
     const lines = [...p.root.querySelectorAll("[data-hub-silent]")].map((x: any) => x.textContent);
     if (unanswered) { expect(lines).toHaveLength(1); expect(lines[0]).toMatch(new RegExp(`^${EN} Dec 22, 9:10.AM$`)); } else expect(lines).toEqual([]);
+    // In the list it is the row's own second line, not in the narrow column beside the status; a row without it stays as it was.
+    if (!query) { const row = p.root.querySelector("[data-hub-shared-agents] .hub-row"); expect(row.classList.contains("hub-row-two")).toBe(!!unanswered); if (unanswered) expect(row.querySelector("[data-hub-silent]").parentElement).toBe(row); }
     await p.unmount(); p.restore(); p = undefined;
   }
 });

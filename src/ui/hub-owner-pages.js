@@ -401,9 +401,9 @@ function HubSharedAgentList({ client }) {
   return html`<div class="card" data-hub-shared-agents>
     ${!cat ? html`<${Skeleton} variant="rows" lines=${2} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />`
       : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
-      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
-        <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small>${silentNote(e) ? html`<small class="note" data-hub-silent>${silentNote(e)}</small>` : null}</span>
-        ${stateTag(e.state)}<${Icon} name="next" size=${16} /></a>`)}</div>`}
+      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class=${`s-row hub-row hub-row-link${silentNote(e) ? " hub-row-two" : ""}`} href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
+        <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<small class="note hub-row-below" data-hub-silent>${silentNote(e)}</small>` : null}</a>`)}</div>`}
   </div>`;
 }
 

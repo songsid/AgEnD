@@ -27,6 +27,9 @@
 .hub-pairing-details { flex: 1 1 12rem; min-width: 0; display: grid; gap: var(--s-1); }
 .hub-pairing-buttons { display: flex; align-items: center; gap: var(--s-2); }   /* one item, so a phone wraps Confirm and Stop together */
 .hub-row > :not(.hub-row-text) { flex: none; }
+/* S-699: a sentence about the row's agent is its second line, over the whole width: beside the status it got a phone's narrow rest. */
+.hub-rows .s-row.hub-row.hub-row-two { flex-wrap: wrap; row-gap: var(--s-1); }
+.hub-row > .hub-row-below.note { order: 1; flex: 1 1 100%; min-width: 0; }
 .hub-row-link { color: var(--text); text-decoration: none; }
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
