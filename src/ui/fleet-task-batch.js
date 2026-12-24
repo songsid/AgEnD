@@ -6,7 +6,12 @@ import { html } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
-import { COLUMNS, StatusIcon, boardApi, checklistText, errorText, notesForPeople } from "./fleet-task-common.js";
+import { COLUMNS, boardApi, checklistText, errorText, notesForPeople } from "./fleet-task-common.js";
+// M-4548: StatusIcon is a new export on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 
 register("taskbatch", {
   en: {
