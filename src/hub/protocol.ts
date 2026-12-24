@@ -15,7 +15,7 @@ import { agentCatalogSchema, agentCatalogRefreshSchema } from "./agent-catalog-m
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
 import {sharingWaitSchema} from "./sharing-wait-model.js";
-import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
+import {CANNOT_ANSWER,FINISHED_WITHOUT_ANSWER,HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY,HUB_NO_REPLY_RECEIPT_CAPABILITY,receiptReasonFeature} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -54,7 +54,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, "room-unanswered-v1"]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1"]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;
@@ -141,8 +141,8 @@ export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question),
   askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
-  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.enum([FINISHED_WITHOUT_ANSWER,CANNOT_ANSWER])]).optional() })
+  .refine(r=>receiptReasonFeature(r.reasonCode)===null||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),

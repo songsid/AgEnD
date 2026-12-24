@@ -2,11 +2,11 @@
 // classic-contact-authorizations.md). Same-origin fetch: the page's sign-in and write protection are added by the shell
 // (agend-auth.js). The server resolves who is asking; nothing here sends an identity as authority.
 // Every result is { ok: true, data } or { ok: false, status, code } — code: on 409 the server's own reason ("conflict":
-// someone changed it first, read it again; "expired"; "already-decided"), "forbidden" (403), "unavailable" (503), "missing"
+// someone changed it first, read it again; "expired"; "already-decided"; "origin-waiting": a Clear while a message that needs approval waits; "origin-conclusion-waiting": while a closed sub-topic's conclusion does), "forbidden" (403), "unavailable" (503), "missing"
 // (404), "updating" (503 while AgEnD checks a new version), "invalid-approver" (400: an approver who isn't eligible — a Fleet admin or the verified host operator, for now) or
 // "failed" (anything else, a network error included).
 
-const CONFLICTS = new Set(["conflict", "expired", "already-decided"]);
+const CONFLICTS = new Set(["conflict", "expired", "already-decided", "origin-waiting", "origin-conclusion-waiting"]);
 const codeOf = (status) => (status === 409 ? "conflict" : status === 403 ? "forbidden" : status === 503 ? "unavailable" : status === 404 ? "missing" : "failed");
 
 async function call(method, url, body) {

@@ -653,6 +653,11 @@ export class HubRoomAskAdapter {
     void this.flush().catch(()=>{});
     return true;
   }
+  /** M-5468: the same for those that wait here (a policy, the owner) when the agent stops being able to answer. */
+  refuseUnanswerable():void{
+    if(this.closed||!this.options.cannotAnswer||this.options.updateHeld?.())return;
+    for(const row of this.rows("queued"))if(!this.running.has(row.message_id)&&this.current(this.read(row)))this.refuse(row.message_id);
+  }
   replyWarning(agent:string):string|undefined{const first=this.obligations(agent)[0];return first?this.owedText(first.saved,true):undefined;}
   async turnEnded(agent:string,generation:string,turn:string):Promise<void>{
     if(!turn||turn.length>256||this.options.generation?.(agent)!==generation)return;

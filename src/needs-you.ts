@@ -83,6 +83,8 @@ export interface NeedsYouItem {
    * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
    */
   hubAccessUrl?: string;
+  /** M-5468: this shared agent can take no Hub question, and why (it runs over ACP, or in the Windows Runtime). */
+  hubShareBlocked?: "acp" | "windows";
   /** S-699: how many Hub room questions in a row this agent left unanswered; the item's `since` is the first one's time. */
   hubUnanswered?: { count: number };
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
@@ -145,7 +147,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -163,6 +165,8 @@ export interface TmuxHoldInput { instance: string | null; key: string; detail: s
  * agent's incarnation: one item per change; it goes once the person shares the agent again.
  */
 export interface HubShareLapseInput { agent: string; key: string; since: number }
+/** M-5468: a shared agent that can take no Hub question, as it is set up (`why`). */
+export interface HubShareBlockInput { agent: string; why: "acp" | "windows"; since: number }
 /** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
 /** S-699: what the Hub says about a shared agent: this many room questions in a row without an answer (100: that or more), the first at `since`. */
 export interface HubUnansweredInput { agent: string; count: number; since: number }
@@ -300,6 +304,7 @@ export interface NeedsYouInputs {
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
+  hubShareBlocks?: HubShareBlockInput[];
   hubAccess?: { id: string; since: number; url: string };
   hubUnanswered?: HubUnansweredInput[];
   hubPolicyHolds?: HubPolicyHoldInput[];
@@ -526,6 +531,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   for (const quiet of inputs.hubUnanswered ?? []) if (inputs.instances.some(i => i.name === quiet.agent)) items.push({
     id: `hub-unanswered:${quiet.agent}:${quiet.since}`, type: "hub", instance: quiet.agent, reason: "hub_unanswered", detail: "", since: quiet.since,
     hubUnanswered: { count: quiet.count },
+  });
+
+  // M-5468: a shared agent runs in a way that takes no Hub question; under that agent, until it can or is no longer shared.
+  for (const block of inputs.hubShareBlocks ?? []) items.push({
+    id: `hub-share-blocked:${block.agent}:${block.why}`, type: "hub", instance: block.agent, reason: "hub_share_blocked", detail: "", since: block.since, hubShareBlocked: block.why,
   });
 
   // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved

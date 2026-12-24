@@ -9,7 +9,7 @@ import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "./room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "./room-react-ack-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "./question-close-model.js";
-import { FINISHED_WITHOUT_ANSWER, HUB_NO_REPLY_RECEIPT_CAPABILITY } from "./receipt-reason.js";
+import { HUB_NO_REPLY_RECEIPT_CAPABILITY, receiptReasonFeature } from "./receipt-reason.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "./room-asker-identity-model.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "./direct-posts-model.js";
 import {HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_CANNOT_ANSWER_CAPABILITY} from "./room-answer-status-model.js";
@@ -291,7 +291,7 @@ export class HubServer {
     }
     if (frame.type === "hello" || frame.linkEpoch !== context.linkEpoch) throw new HubProtocolError("stale");
     if (frame.type === "sharing-policy.wait" && !context.features.has(HUB_SHARING_WAIT_CAPABILITY)) throw new HubProtocolError("incompatible");
-    if(frame.type==="receipt"&&frame.payload.reasonCode===FINISHED_WITHOUT_ANSWER&&!context.features.has(HUB_NO_REPLY_RECEIPT_CAPABILITY))throw new HubProtocolError("incompatible");
+    if(frame.type==="receipt"){const needs=receiptReasonFeature(frame.payload.reasonCode);if(needs!==null&&!context.features.has(needs))throw new HubProtocolError("incompatible");}
     if(frame.type === "agent.intro"){
       if(!connection.introOffered)throw new HubProtocolError("incompatible");
       (context.features as Set<string>).add(HUB_AGENT_INTRO_CAPABILITY);

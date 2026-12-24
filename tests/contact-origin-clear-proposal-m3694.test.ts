@@ -2,10 +2,12 @@
 // runs the Permissions tab's own path (FleetManager.clearContactOrigin → ContactAuthStore.clearOrigin): the admin's
 // identity replaces the origin, recorded in the history. Proposing writes nothing; only a managing admin's Confirm on
 // the live card applies it; an agent with no restricting origin is refused with a sentence. Nothing real is started.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { FleetManager } from "../src/fleet-manager.js";
-import { ContactAuthStore } from "../src/contact-auth-store.js";
+import { ContactAuthStore, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING } from "../src/contact-auth-store.js";
 import { ContactAuthService } from "../src/contact-auth-service.js";
 import { contactProposalRefusal, prepareContactChange, ProposeContactChangeArgs } from "../src/contact-change-proposals.js";
 import { contactStateView } from "../src/contact-state-view.js";
@@ -24,7 +26,7 @@ function rig() {
   const adapter: any = { id: "demo", type: "discord", getBotUserId: () => "fake-bot", notifyAlert: vi.fn(async () => ({ chatId: "channel", messageId: "prompt", threadId: "thread" })),
     editMessageRemoveButtons: vi.fn(async () => {}) };
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    fleetConfig: { defaults: { scheduler: { default_timezone: "Asia/Taipei" } }, instances: { general: { general_topic: true }, worker: { display_name: "Demo worker" } } },
+    dataDir: join(tmpdir(), "no-such-agend-home"), fleetConfig: { defaults: { scheduler: { default_timezone: "Asia/Taipei" } }, instances: { general: { general_topic: true }, worker: { display_name: "Demo worker" } } },
     pendingNonceButtons: new Map(), adapters: new Map([["demo", adapter]]), webPromptClicks: new WeakSet(), webPromptClaims: new WeakSet(),
     logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() }, renderPlaces: (_id: string, text: string) => ({ text, opts: {} }),
     webPromptGone: vi.fn(), collapseNoncePrompt: vi.fn(async () => {}), retireNonceButtons: vi.fn(async () => {}), hubContactRestricted: () => false, lifecyclePin: () => () => true,
@@ -81,6 +83,18 @@ it("a stale card never clears: the origin changed after the proposal (a new rest
     await r.click(e);
     expect(r.clear, cause).not.toHaveBeenCalled();
   }
+});
+
+it.each([[ORIGIN_WAITING, "Not cleared: a message from someone who needs approval is still waiting for this agent."],
+  [ORIGIN_CONCLUSION_WAITING, "It goes out with the next message to the agent. Send one, then try again."]])("M-5515, M-5518: a Clear refused as %s says so on the card, not \"could not confirm\"", async (code, line) => {
+  const r = rig();
+  r.held();
+  const e = await r.post();
+  vi.spyOn(r.store, "clearOrigin").mockImplementation(() => { throw Error(code); });
+  await r.click(e);
+  expect(JSON.stringify(r.fm.retireNonceButtons.mock.calls.map((c: unknown[]) => c[2])))
+    .toContain(line);
+  expect(r.store.origin("worker")?.kind).toBe("mixed");
 });
 
 it("#4555 F1: one non-admin person's origin holds the agent too — listed and clearable, by the gate's own rule", async () => {

@@ -22,7 +22,7 @@ function rig() {
   cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
   let generation = "fake-generation", hub = false;
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    deliveryOutbox: outbox, fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, other: { backend: "codex" } } },
+    deliveryOutbox: outbox, dataDir: dir, fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, other: { backend: "codex" } } },
     adapters: new Map([["fake-bot", { id: "fake-bot", type: "discord" }]]), worlds: new Map(),
     lifecycle: { daemons: new Map() }, getInstanceAdapterId: () => "fake-bot", adminListOf: () => [admin.userId],
     isFleetAdmin: (id: string) => id === admin.userId, webChatOwner: () => ({ kind: "fleet" }),
