@@ -11,7 +11,7 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { page } from "./helpers/app-harness.js";
 import { createHubMemberFactory, type HubShareLapsePort } from "../src/hub/compose/member.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
-import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
+import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY } from "../src/hub/protocol.js";
 import { HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
 import { operationDigest, personKeyString, sha256, signAsker } from "../src/hub/identity.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -73,6 +73,15 @@ describe("a one-to-one question for an agent that can take none", () => {
     const f = await fleet(false), id = await f.share(true); f.set.why = "acp";
     const q = await f.ask(id); await vi.waitFor(() => expect(f.told(q)).toContainEqual(["failed", undefined]));
   });
+  it.each([[true, 1], [false, 0]])("the Hub takes the reason only from a Fleet that agreed to it (%s)", async (agreed, taken) => {
+    const r = await hubRig({ clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY], ...(agreed ? {} : { clientHeaderFeatures: HUB_HEADER_FEATURES.filter(f => f !== HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY) }) }); ends.push(() => r.close()); await r.pair();
+    r.setReceive(async (frame, link) => frame.type === "reconcile" ? { v: 1, requestId: frame.requestId, linkEpoch: link.linkEpoch, type: "reconcile", payload: { receipts: [], nextReceiptSequence: 0, more: false } }
+      : frame.type === "receipt" ? { v: 1, requestId: frame.requestId, linkEpoch: link.linkEpoch, type: "receipt", payload: frame.payload } : undefined);
+    const c = r.client(); await c.value.start(); await vi.waitFor(() => expect(c.state.link).toBeTruthy());
+    const link = c.state.link!, tell = (reasonCode?: string) => link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { messageId: randomUUID(), contentDigest: sha256("q"), stage: "failed", sequence: 1, at: Date.now(), ...(reasonCode ? { reasonCode } : {}) } } as never, "receipt").then(() => true, () => false);
+    expect(await tell(), "a plain end is always taken").toBe(true); expect(await tell("cannot-answer")).toBe(agreed);
+    expect(r.received.filter(f => f.type === "receipt" && f.payload.reasonCode === "cannot-answer")).toHaveLength(taken);
+  });
 });
 
 describe("sharing it", () => {
@@ -105,23 +114,25 @@ describe("the owner's Needs you", () => {
 });
 
 describe("what the asker sees", () => {
-  it("the Hub keeps the reason, and the page keeps the question and says who can check the agent", async () => {
+  it.each([["someone else's agent", false], ["their own", true]])("%s: the Hub keeps the reason, and the page keeps the question and says who can check the agent", async (_name, own) => {
     const r = await s3bRig(); ends.push(() => r.close());
     const asker = r.addPerson("asker", "Asker"), fleetId = randomUUID(), exposureId = randomUUID();
     r.store.mutate({ requestId: randomUUID(), at: Date.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, s => { s.fleets.push({ id: fleetId, owner: r.admin, generation: 1, credentialHash: "a".repeat(64), status: "active" }); });
     const link = r.link(fleetId, r.admin, 1, ["welcome-caps-v1", HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY]); r.http.memberConnected!(link);
     await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-    const admin = await r.signIn("admin"), a = await r.signIn("asker"), grant = await r.fixtureGrant(admin, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
-    const roomId = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id })).json.room.id, text = "What is next?";
+    const admin = await r.signIn("admin"), a = own ? admin : await r.signIn("asker"), grant = own ? null : await r.fixtureGrant(admin, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+    const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, ...(grant ? { grantId: grant.json.grant.id } : {}) }); expect(opened.status, opened.text).toBe(200); const roomId = opened.json.room.id, text = "What is next?";
     const asked = await r.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status, asked.text).toBe(200);
     await r.http.receive(r.frame("receipt", { messageId: asked.json.id, contentDigest: createHash("sha256").update(text).digest("hex"), stage: "failed", sequence: 1, at: Date.now(), reasonCode: "cannot-answer" }, link) as never, link);
     const detail = (await r.call(a, "GET", `/hub/v1/rooms/${roomId}`)).json, messages = (await r.call(a, "GET", `/hub/v1/rooms/${roomId}/messages`)).json.messages;
     expect(messages.find((m: any) => m.id === asked.json.id)).toMatchObject({ text, stage: "not-answered", reasonCode: "cannot-answer" });
     const p = page({ url: "http://127.0.0.1:19280/ui/hub" }); ends.push(() => p.restore());
     const i18n = await import("/assets/app-i18n.js" as string), { createRoomStore } = await import("/ui/js/hub-room-thread.js" as string); ends.push(() => { i18n.setLang("en", { store: false }); });
-    for (const [lang, said] of [["en", `Notes can't take questions from the Hub. Its owner, ${detail.room.agent.owner.name}, can check it.`], ["zh-TW", `Notes 無法接收 Hub 的問題，可以請擁有者 ${detail.room.agent.owner.name} 檢查。`]]) {
+    expect(detail.room.agent.owner).toEqual({ name: "Hub Admin", ...(own ? { mine: true } : {}) });
+    for (const [lang, said] of own ? [["en", "Notes can't take questions from the Hub. You can check it."], ["zh-TW", "Notes 無法接收 Hub 的問題，你可以檢查一下。"]]
+      : [["en", "Notes can't take questions from the Hub. Its owner, Hub Admin, can check it."], ["zh-TW", "Notes 無法接收 Hub 的問題，可以請擁有者 Hub Admin 檢查。"]]) {
       i18n.setLang(lang, { store: false });
-      const st = createRoomStore(roomId, { client: { room: async () => ({ ok: true, ...detail }), roomMessages: async () => ({ ok: true, messages, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }) }, meId: personKeyString(asker) });
+      const st = createRoomStore(roomId, { client: { room: async () => ({ ok: true, ...detail }), roomMessages: async () => ({ ok: true, messages, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }) }, meId: personKeyString(own ? r.admin : asker) });
       await vi.waitFor(() => expect(st.loaded()).toBe(true));
       expect(st.messages().map((m: any) => m.text)).toEqual([text, said]); st.stop();
     }

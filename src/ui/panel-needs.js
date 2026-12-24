@@ -223,6 +223,8 @@ function detailOf(item) {
   if (item.reason === "claude_session_refused") return ""; // The title already carries the remedy.
   if (item.reason === "stale_auth") return t("app.needs_stale_auth_detail");
   if (item.modelSwitch) return modelSwitchText(item.modelSwitch);
+  // M-5468: said here too. A tab open since before the upgrade can have the older app-needs.js in memory, and that one doesn't know this item.
+  if (item.hubShareBlocked) return t(`app.needs_hub_share_blocked_${item.hubShareBlocked === "windows" ? "windows" : "acp"}`);
   const c = item.type === "task" ? item.card : null;
   if (!c || !c.title) return configDetail(item);
   // M-4164: one fact for the person deciding, while items are unticked; an older fleet's gap (no total) shows nothing.

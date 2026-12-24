@@ -518,7 +518,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       out.push({ boot: BOOT, id: num(`unavailable:${m.id}`), role: "status", sender: "", text: hroom("noAnswerReshare"), bare: true, wrap: true });
     // M-5468: my 1:1 question to an agent that can take none: the group room's own sentence, where the answer would be.
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "cannot-answer")
-      out.push({ boot: BOOT, id: num(`cannot-answer:${m.id}`), role: "status", sender: "", text: endedText({ stage: m.stage, reasonCode: m.reasonCode, author: { kind: "agent", ...directAgent } }) ?? hroom("noAnswer"), bare: true, wrap: true });
+      out.push({ boot: BOOT, id: num(`cannot-answer:${m.id}`), role: "status", sender: "", text: endedText({ stage: m.stage, reasonCode: m.reasonCode, author: { kind: "agent", ...directAgent } }, null, mine && directAgent?.owner?.mine === true) ?? hroom("noAnswer"), bare: true, wrap: true });
     if (foldAfter) out.push({ boot: BOOT, id: num(`expand:${foldAfter.arg}`), role: "status", sender: "", text: "", bare: true, fold: true, action: foldAfter });
     // Spec §10: once an @所有 Agent has answers, under the last one shown, 「請房間助理整理」 (it sends 「@房間助理 整理上面的回答」).
     if (summarise && lastShown && byId.get(m.answerTo)?.mentions?.includes("all"))
