@@ -1,12 +1,15 @@
 /** M-5474: a read of the Hub join record flushes each version of it once, not every time. Real files; fsync counted, and failed on demand. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-const disk = vi.hoisted(() => ({ flushes: 0, fail: false, failFrom: Infinity }));
+const disk = vi.hoisted(() => ({ flushes: 0, fail: false, failFrom: Infinity, alike: false }));
 vi.mock("node:fs", async original => {
   const fs = await original<typeof import("node:fs")>();
   return { ...fs, fsyncSync(fd: number) {
     disk.flushes++;
     if (disk.fail || disk.flushes >= disk.failFrom) throw Object.assign(Error("Owned fsync failure"), { code: "EIO" });
     fs.fsyncSync(fd);
+  }, lstatSync(path: string, options?: any) {
+    // alike: a reused inode number within one tick of the file clock, so the version of a new record equals the old one's.
+    return disk.alike && options?.bigint ? { dev: 1n, ino: 1n, size: 1n, mtimeNs: 1n, ctimeNs: 1n } : fs.lstatSync(path, options);
   } };
 });
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
@@ -15,11 +18,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CompanyJoinController } from "../src/hub/join/local.js";
 import { companyIdentityDigest } from "../src/hub/join/protocol.js";
-import { companyBindingSettled, companyJoinConnecting, currentLocalJoinId, localJoinPath, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
+import { companyBindingSettled, companyJoinConnecting, createLocalJoin, currentLocalJoinId, localJoinPath, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
 import { createJoinPrivate } from "../src/hub/join/private.js";
 
 const homes: string[] = [];
-afterEach(() => { disk.fail = false; disk.failFrom = Infinity; for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { disk.fail = false; disk.failFrom = Infinity; disk.alike = false; for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
 /** The record plus company-joins, hub-member and the home; the pointer lies one folder higher. */
 const RECORD = 4, POINTER = 3;
 const flushes = (run: () => unknown): number => { const before = disk.flushes; run(); return disk.flushes - before; };
@@ -81,6 +84,15 @@ describe("a read of the join record", () => {
     expect(() => saveLocalJoin(w.home, { ...record, reason: "visible" }, () => true)).toThrow("Owned fsync failure");
     expect(JSON.parse(readFileSync(w.file, "utf8")).reason).toBe("visible");
     expect(w.read).toThrow("Owned fsync failure");
+    disk.failFrom = Infinity; expect(flushes(w.read)).toBe(RECORD); expect(flushes(w.read)).toBe(0);
+  });
+  it("a record written here is new to the next read even if nothing in its file's data tells it from the old one", async () => {
+    const w = await joined(), record = w.read(); disk.alike = true; w.read(); expect(flushes(w.read)).toBe(0);
+    disk.failFrom = disk.flushes + 3;
+    expect(() => saveLocalJoin(w.home, { ...record, reason: "visible" }, () => true)).toThrow("Owned fsync failure");
+    disk.failFrom = Infinity; expect(flushes(w.read)).toBe(RECORD); expect(flushes(w.read)).toBe(0);
+    rmSync(w.file); disk.failFrom = disk.flushes + 2;                                          // created anew: the file itself, then the full flush
+    expect(() => createLocalJoin(w.home, record, () => true)).toThrow("Owned fsync failure");
     disk.failFrom = Infinity; expect(flushes(w.read)).toBe(RECORD); expect(flushes(w.read)).toBe(0);
   });
   it("a write is flushed in full every time, as before", async () => {
