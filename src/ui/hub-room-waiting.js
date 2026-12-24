@@ -27,6 +27,7 @@ const agentsById = (members) => new Map((Array.isArray(members) ? members : []).
  * The line for the answers still to come (`pending`) when no agent is at work: who is offline or paused; else who is busy
  * with other work; else who was sent the question a while ago (HANDOFF_GRACE_MS) and shows no sign of starting. null: nothing to say.
  * An agent offline or paused before it got the question (still queued) gets it later; one that stopped after may have it.
+ * "Sent" is said only of a question that was: one the Hub could not send is back in its queue.
  */
 export function waitingLine(pending, members, now = Date.now()) {
   const byId = agentsById(members), found = { resting: new Map(), busy: new Map(), unstarted: new Map() };
@@ -36,7 +37,7 @@ export function waitingLine(pending, members, now = Date.now()) {
     const agent = byId.get(m.author.id), state = resting(agent), queued = m.stage === "queued", name = String(m.author.name || "");
     if (state) { const had = found.resting.get(agent.id); found.resting.set(agent.id, { name, state, queued: queued && had?.queued !== false }); }
     else if (queued && agent.presence === "working") found.busy.set(agent.id, name);
-    else if (agent.presence === "idle" && typeof m.at === "number" && now - m.at > HANDOFF_GRACE_MS) found.unstarted.set(agent.id, name);
+    else if (m.stage === "working" && agent.presence === "idle" && typeof m.at === "number" && now - m.at > HANDOFF_GRACE_MS) found.unstarted.set(agent.id, name);
   }
   const rest = [...found.resting.values()];
   if (rest.length > 1) return t(`hubRoomWaiting.${rest.every((r) => r.queued) ? "restingMany" : "restingNowMany"}`, rest.length);

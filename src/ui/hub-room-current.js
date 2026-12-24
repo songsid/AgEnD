@@ -39,20 +39,22 @@ export function activeWorkers(workers, members, now = Date.now()) {
   });
 }
 
+/** The question waits for the agent's owner, not for the agent: the room says so at the question itself. */
+const HELD = ["sharing-owner-decision", "sharing-policy-wait"];
 /** How long a question waits before the room offers to withdraw it by its bar (its menu always does). */
 export const NO_ANSWER_MS = 30 * 60_000;
 /**
  * The oldest question of a group room that has waited NO_ANSWER_MS, of the questions `among` (their ids). `pending`: the answers still to come; `questionOf(id)`:
  * the message that asked; `active`: the agents really at work (activeWorkers). → { question, at, ids, text, quote, full } | null;
  * `quote` is how the question begins, for the bar to say which one it means (`full`: more of it, for its title).
- * Not one that only waits for an agent to come back (waitingLine says that, hub-room-waiting.js), and nothing
- * while an agent works on a newer question: the bar then says who.
+ * Not an agent whose owner still decides (HELD), nor a question that only waits for an agent to come back (waitingLine says
+ * that, hub-room-waiting.js), and nothing while an agent works on a newer question: the bar then says who.
  */
 export function unansweredQuestion(pending, among, questionOf, active = [], now = Date.now()) {
   if (active.some((w) => typeof w.at === "number" && now - w.at < NO_ANSWER_MS)) return null;
   const names = new Map();
   for (const m of Array.isArray(pending) ? pending : []) {
-    if (!m || m.stage !== "working" || m.author?.kind !== "agent" || !among.includes(m.answerTo)) continue;
+    if (!m || m.stage !== "working" || HELD.includes(m.reasonCode) || m.author?.kind !== "agent" || !among.includes(m.answerTo)) continue;
     names.set(m.answerTo, [...(names.get(m.answerTo) || []), { id: m.author.id, name: String(m.author.name || "") }]);
   }
   let oldest = null;

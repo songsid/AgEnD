@@ -10,18 +10,18 @@ import { page, h, type AppPage } from "./helpers/app-harness.js";
 import { personKeyString } from "../src/hub/identity.js";
 import type { HubExposure } from "../src/hub/types.js";
 
-const MIN = 60_000, HOUR = 60 * MIN, caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1"];
-let waiting: any, thread: any, members: any, i18n: any, r: Awaited<ReturnType<typeof s3bRig>> | undefined, pg: AppPage | undefined;
+const MIN = 60_000, HOUR = 60 * MIN, caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "sharing-policy-wait-v1"];
+let waiting: any, current: any, thread: any, members: any, i18n: any, r: Awaited<ReturnType<typeof s3bRig>> | undefined, pg: AppPage | undefined;
 const realNow = Date.now;
 beforeAll(async () => {
   const p = page({ url: "http://127.0.0.1:19280/ui/hub" });
-  waiting = await import("/ui/js/hub-room-waiting.js"); thread = await import("/ui/js/hub-room-thread.js"); members = await import("/ui/js/hub-room-members.js"); i18n = await import("/assets/app-i18n.js");
+  waiting = await import("/ui/js/hub-room-waiting.js"); current = await import("/ui/js/hub-room-current.js"); thread = await import("/ui/js/hub-room-thread.js"); members = await import("/ui/js/hub-room-members.js"); i18n = await import("/assets/app-i18n.js");
   p.restore();
 });
 afterEach(async () => { Date.now = realNow; await pg?.unmount(); pg?.restore(); pg = undefined; i18n.setLang("en", { store: false }); thread.forgetHubRoomStores(); await r?.close(); r = undefined; });
 
 /** A room with Notes in it; Alex asks it once `before` has happened to it. `see`: what a member's page says, `later` ms after. */
-async function world(before: "idle" | "offline" | "auth") {
+async function world(before: "idle" | "offline" | "auth" | "send fails") {
   let at = realNow();
   r = await s3bRig({ now: () => at, realAudit: true });
   const hub = r, people = [personKeyString(hub.addPerson("alex", "Alex")), personKeyString(hub.addPerson("sam", "Sam"))];
@@ -33,7 +33,7 @@ async function world(before: "idle" | "offline" | "auth") {
   const state = (s: string, reason?: string) => hub.http.receive(hub.frame("agent.state", { exposureId: notes.id, state: s, ...(reason ? { reason } : {}) }, link) as never, link);
   const offline = () => { link.alive = false; };
   await state("idle");
-  if (before === "offline") offline(); if (before === "auth") await state("paused", "auth");
+  if (before === "send fails") hub.setSendFails(true); if (before === "offline") offline(); if (before === "auth") await state("paused", "auth");
   expect((await hub.call(await hub.signIn("alex"), "POST", `${room}/messages`, { text: "@Notes status?", mentions: [notes.id], idempotencyKey: randomUUID() })).status).toBe(200);
   await new Promise(done => setTimeout(done, 60));
   const see = async (login: string, later = 0) => {
@@ -52,7 +52,10 @@ async function world(before: "idle" | "offline" | "auth") {
         rows: store.messages().map((m: any) => m.text) as string[], panel: members.memberStatus(agent).text as string };
     } finally { await pg?.unmount(); pg?.restore(); pg = undefined; Date.now = realNow; }
   };
-  return { see, state, offline };
+  /** Notes' Fleet holds the question for its owner. */
+  const hold = async () => { const ask = hub.sent.find(s => s.frame.type === "room.ask")!.frame;
+    await hub.http.receive(hub.frame("sharing-policy.wait", { scope: "room", exposureId: notes.id, messageId: ask.requestId, waiting: true, reason: "owner-decision" }, link) as never, link); };
+  return { see, state, offline, hold };
 }
 
 describe("a question in a group room that has no answer yet", () => {
@@ -83,12 +86,24 @@ describe("a question in a group room that has no answer yet", () => {
   });
 });
 
+describe("a question that never reached the agent, or that its owner holds", () => {
+  it("the Hub could not send it: nobody is told that it was sent", async () => {
+    const w = await world("send fails");
+    for (const who of ["alex", "sam"]) for (const later of [10_000, 2 * MIN, 35 * MIN]) expect((await w.see(who, later)).bar).toBeNull();
+  });
+  it("the owner decides first: also after half an hour, not said to be late or worked on, even when the agent works on something else", async () => {
+    const w = await world("idle"); await w.hold();
+    for (const state of ["idle", "working"]) { await w.state(state);
+      for (const who of ["alex", "sam"]) { const seen = await w.see(who, state === "idle" && who === "alex" ? 35 * MIN : 0); expect(seen.bar).toBeNull(); expect(seen.rows).toContain("Sent to the owner for a decision."); } }
+  });
+});
+
 describe("the words", () => {
   const now = 1_800_000_000_000, agent = (id: string, presence: string, more = {}) => ({ kind: "agent", id, name: id, presence, ...more });
   const row = (id: string, stage: string, more = {}) => ({ answerTo: "q", stage, at: now - 5 * MIN, author: { kind: "agent", id, name: id }, ...more });
   it.each([
-    ["en", { one: "A is offline", many: "2 agents can't answer right now", manyQueued: "2 agents can't answer right now. They get the question when they're back.", busy: "Waiting: A is busy with other work", busyMany: "Waiting: 2 agents are busy with other work", sent: "Sent to 2 agents. No sign yet that they have started.", late: "A hasn't answered for 2 h. It is offline.", latePaused: "A hasn't answered for 2 h. It is paused." }],
-    ["zh-TW", { one: "A 離線中", many: "2 個 Agent 暫時無法回答", manyQueued: "2 個 Agent 暫時無法回答，恢復後會收到問題。", busy: "等待中：A 正在處理其他工作", busyMany: "等待中：2 個 Agent 正在處理其他工作", sent: "已送給 2 個 Agent，還沒有開始處理的跡象。", late: "A 已經 2 小時沒有回答，目前離線中。", latePaused: "A 已經 2 小時沒有回答，目前暫停中。" }],
+    ["en", { one: "A is offline", many: "2 agents can't answer right now", manyQueued: "2 agents can't answer right now. They get the question when they're back.", busy: "Waiting: A is busy with other work", busyMany: "Waiting: 2 agents are busy with other work", sent: "Sent to 2 agents. No sign yet that they have started.", sentOne: "Sent to A. No sign yet that it has started.", late: "A hasn't answered for 2 h. It is offline.", latePaused: "A hasn't answered for 2 h. It is paused." }],
+    ["zh-TW", { one: "A 離線中", many: "2 個 Agent 暫時無法回答", manyQueued: "2 個 Agent 暫時無法回答，恢復後會收到問題。", busy: "等待中：A 正在處理其他工作", busyMany: "等待中：2 個 Agent 正在處理其他工作", sent: "已送給 2 個 Agent，還沒有開始處理的跡象。", sentOne: "已送給 A，還沒有開始處理的跡象。", late: "A 已經 2 小時沒有回答，目前離線中。", latePaused: "A 已經 2 小時沒有回答，目前暫停中。" }],
   ])("several agents, and who is named first (%s)", (lang, s) => {
     i18n.setLang(lang, { store: false });
     const say = (rows: any[], list: any[]) => waiting.waitingLine(rows, list, now);
@@ -100,7 +115,10 @@ describe("the words", () => {
     expect(say([row("A", "working"), row("A", "queued")], [agent("A", "offline")])).toBe(s.one);
     expect(say([row("A", "queued"), row("B", "working")], [agent("A", "working"), agent("B", "idle")])).toBe(s.busy);
     expect(say([row("A", "queued"), row("B", "queued")], [agent("A", "working"), agent("B", "working")])).toBe(s.busyMany);
-    expect(say([row("A", "working"), row("B", "queued")], [agent("A", "idle"), agent("B", "idle")])).toBe(s.sent);
+    expect(say([row("A", "working"), row("B", "working")], [agent("A", "idle"), agent("B", "idle")])).toBe(s.sent);
+    // Still queued on the Hub (or back there after a failed send): not sent, so not counted.
+    expect(say([row("A", "working"), row("B", "queued"), row("C", "queued")], [agent("A", "idle"), agent("B", "idle"), agent("C", "idle")])).toBe(s.sentOne);
+    expect(say([row("B", "queued")], [agent("B", "idle")])).toBeNull();
     const text = lang === "en" ? "A hasn't answered for 2 h" : "A 已經 2 小時沒有回答";
     expect(waiting.lateText({ ids: ["A"], text }, [agent("A", "offline")])).toBe(s.late); expect(waiting.lateText({ ids: ["A"], text }, [agent("A", "paused")])).toBe(s.latePaused);
     expect(waiting.lateText({ ids: ["A"], text }, [agent("A", "idle")])).toBe(text); expect(waiting.lateText({ ids: ["A", "B"], text }, [agent("A", "offline"), agent("B", "offline")])).toBe(text);
@@ -110,6 +128,16 @@ describe("the words", () => {
     expect(waiting.waitingLine([row("A", "working")], [agent("A", "working")], now)).toBeNull();   // at this very question: the working line says so
     expect(waiting.waitingLine([row("A", "queued")], [], now)).toBeNull(); expect(waiting.waitingLine([], [agent("A", "offline")], now)).toBeNull();
     expect(waiting.waitingLine([row("A", "queued", { reasonCode: "sharing-owner-decision" })], [agent("A", "idle")], now)).toBeNull();
+  });
+  it("a question to several agents, one held for its owner: only the others are late", () => {
+    const old = { at: now - 35 * MIN }, held = (id: string, reasonCode: string) => row(id, "working", { ...old, reasonCode });
+    const late = (rows: any[]) => current.unansweredQuestion(rows, ["q"], () => ({ at: now - 35 * MIN, text: "status?" }), [], now);
+    expect(late([row("A", "working", old), row("B", "working", old)])).toMatchObject({ ids: ["A", "B"], text: "2 agents haven't answered for 35 min" });
+    for (const reason of ["sharing-owner-decision", "sharing-policy-wait"]) {
+      expect(late([held("A", reason), row("B", "working", old)])).toMatchObject({ ids: ["B"], text: "B hasn't answered for 35 min" });
+      expect(late([held("A", reason)])).toBeNull();
+    }
+    expect(late([held("A", "sharing-policy-released")])).toMatchObject({ ids: ["A"] });   // its owner is done: the agent has it now
   });
   it("“You can ask again” only when that is true: not for an agent that left, nor for an end with a reason of its own", () => {
     const ended = (more = {}, ask: any = undefined) => waiting.endedText({ ...row("A", "not-answered"), ...more }, ask);
