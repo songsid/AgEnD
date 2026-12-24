@@ -238,7 +238,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // #1629 r4 §3: links the signed-in person's owner CSS (static code; the stylesheet itself is session-gated).
     "owner-css.js",
     // #1629: agents' themes on their own chat surfaces (static code; the themes are read behind the gate).
-    "app-themes.js",
+    "app-themes.js", "first-look.js",
     "theme-picker.js",
     // #1629 r4 §1: the identity card (Details, the chat header, and View — whose anonymous reader sees cards too).
     "identity-card.js", "card-strings.js",
