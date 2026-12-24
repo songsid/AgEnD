@@ -143,7 +143,6 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - Messages to a Grok agent wait while its memory panel is open.
 - Worktrees stay inside the configured project folders.
 - Accounts stay visible during a partial usage refresh, waiting accounts show usage sooner, and a usage reading never moves to a recreated account.
-- On phones, the drawer's agent filter sits right above the iPhone keyboard, and showing or hiding quick replies no longer makes the message box jump.
 - AgEnD uses less CPU when several parts read the same agent's screen, and stays responsive while loading large usage records.
 - When a Claude usage sign-in's access token can't be renewed, the account card, sign-in dialog and sidebar all prompt you to sign in again instead of showing "Connected" or "Renewal pending".
 - Accounts keep their place in the usage panel when a refresh fails.
