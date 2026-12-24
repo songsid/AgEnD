@@ -2139,6 +2139,9 @@ program
       return;
     }
 
+    // M-5523: an older version asked for by name can't read the agents' secrets: said before anything is touched.
+    if (targetVersion && !await olderSecretsOk(targetVersion, opts.yes)) { failUpdateRecord(t("older.secrets.stayed")); return; }
+
     // Check before any wait and again under the home lock on each install path.
     const { linuxInstallRefusal } = await import("./linux-runtime-downgrade.js");
     const checkLinux = () => linuxInstallRefusal(DATA_DIR, pkgVersion, targetVersion);
@@ -4472,6 +4475,18 @@ program
     process.exit(r.status ?? 1);
   });
 
+/** M-5523: going back below 2.5: the agents whose secrets the older version can't read, and the person's yes. */
+async function olderSecretsOk(to: string, yes?: boolean): Promise<boolean> {
+  const { olderVersionSecretsOk } = await import("./older-version-secrets.js");
+  let configured: string[] = [];
+  try { configured = Object.keys((loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as { instances?: object } | null)?.instances ?? {}); } catch { /* no fleet file: the store's own folders name them */ }
+  return olderVersionSecretsOk({ home: DATA_DIR, to, configured, say: line => console.log(line),
+    ask: process.stdin.isTTY && process.stdout.isTTY && !yes ? async question => {
+      const { createInterface } = await import("node:readline/promises"), rl = createInterface({ input: process.stdin, output: process.stdout });
+      try { return await rl.question(question); } finally { rl.close(); }
+    } : null });
+}
+
 program
   // M-2457 §7: the supported way back to 2.3.x — it closes AgEnD's own tmux server first, which 2.3.x can't see.
   .command("rollback")
@@ -4482,6 +4497,7 @@ program
   .addOption(new Option("--no-start", "install only; do not start the older version (CI)").hideHelp())
   .action(async (version: string, opts: { yes?: boolean; package?: string; start?: boolean }) => {
     if (!gateFleetControl(DATA_DIR, "rollback", { yes: opts.yes, target: version })) process.exit(1);
+    if (!await olderSecretsOk(version, opts.yes)) return;
     const { rollback } = await import("./tmux-rollback.js");
     const { readServerRecord } = await import("./tmux-server.js");
     const { tmuxSocket } = await import("./tmux-binary.js");
