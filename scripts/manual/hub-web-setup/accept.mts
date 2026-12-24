@@ -88,6 +88,8 @@ try{for(const c of matrix()){
   const webPort=await freeHubPort();let memberPort=await freeHubPort();while(memberPort===webPort)memberPort=await freeHubPort();
   // M-5075: one question. This page is at 127.0.0.1, so the Hub takes another name for this computer; only the free member port is set by hand.
   await fill("address","hub.example.com");const plan=await page.locator(".hub-setup-plan").innerText();check(r,"one-answer",plan.includes("https://hub.example.com:19443")&&plan.includes("https://hub.example.com:19444"),plan);await shot("question");
+  // The guide's picture (docs/hub-join): the whole card, with the window tall enough for it.
+  if(c.device==="desk"&&c.theme==="light"){const size=page.viewportSize();await page.setViewportSize({width:size.width,height:1700});await page.locator("#hub-setup").screenshot({path:join(OUT,`guide-setup.${c.lang}.png`)});await page.setViewportSize(size);}
   // The page's own host name is refused, and the reason comes into view above the form.
   await fill("address","127.0.0.1");await page.locator('#hub-setup button[type="submit"]').click();const no=page.locator("#hub-setup [role=alert]").first();await no.waitFor();await page.waitForTimeout(150);const at=await no.boundingBox();
   check(r,"error-in-view",!!at&&at.y>=0&&at.y+at.height<=VIEWPORTS[c.device].height,at);

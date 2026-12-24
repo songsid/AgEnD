@@ -5691,7 +5691,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .s-hub-own > .card { flex: none; }
 .hub-setup-here { flex-wrap: wrap; }
 @media (max-width: 600px) { .hub-setup-here > .note { flex-basis: 100%; } }
-.hub-setup-plan { overflow-wrap: anywhere; }
+/* Chinese breaks at its punctuation, not inside a word. */
+.hub-setup-plan, .hub-setup-place > p { word-break: keep-all; overflow-wrap: anywhere; }
 .hub-setup-place { padding: var(--s-3); border: 1px solid var(--warn-line); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--text); }
 .hub-setup-place > p { margin: 0; line-height: 1.5; }
 /* Unfolded, the card in it looks like every other (the three card rules above look through .s-hub-connect-fold); folded, the line is the frame. */
