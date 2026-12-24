@@ -70,9 +70,27 @@ describe("M-5341: the MySQL password mask", () => {
     "mysql \\\" -p\\\"don't -p\\\"sEcReT1 sEcReT1\\\"; ls'   -p\\\"sEcReT1 sEcReT1\\\" ",
     "  \" mysql -p'sEcReT1 sEcReT1' -p'sEcReT1 sEcReT1'\\\"-p\"sEcReT1 sEcReT1\" \\\" \\\"  \"",
   ])("hides all that #5731 hid when the quotes don't add up: %s", line => { expect(shown(mask(line))).toBeLessThanOrEqual(shown(maskAsBefore(line))); });
+  it.each([
+    // White space a shell doesn't split at is part of the value.
+    ["mysql -u root -pab\u00a0sEcReT1 shop", "mysql -u root -p[REDACTED] shop"], ["mysql -u root -pab\fsEcReT1 shop", "mysql -u root -p[REDACTED] shop"],
+    ["mysql -u root -pab\vsEcReT1 shop", "mysql -u root -p[REDACTED] shop"], ["mysql -u root -pab\u3000sEcReT1 shop", "mysql -u root -p[REDACTED] shop"], [`sh -c "mysql -pab"\u00a0sEcReT1 x`, "sh -c \"mysql -p[REDACTED]"],
+    // A word goes on after the closing quote, also with one of , ) ] }. The rest of the line is hidden with it, as in #5731.
+    [`sh -c "mysql -u root -pab"}sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -pab",sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`],
+    [`sh -c 'mysql -u root -pab')sEcReT1 x`, `sh -c 'mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -p",sEcReT1 x`, `sh -c "mysql -u root -p[REDACTED]`], [`sh -c "mysql -u root -pab","sEcReT1" x`, `sh -c "mysql -u root -p[REDACTED]`],
+    // Only punctuation: hidden, as before.
+    ["mysql -u root -p... shop", "mysql -u root -p[REDACTED] shop"], ["mysql -u root -p), shop", "mysql -u root -p[REDACTED] shop"],
+    // A client that is run takes the options after it.
+    ["find /b -name x -exec mysql -u root -prune {} +", "find /b -name x -exec mysql -u root -p[REDACTED] {} +"], ["docker run --rm mysql mysql -u root -p8080:80", "docker run --rm mysql mysql -u root -p[REDACTED]"],
+    ["docker run --name db mysql:8 -p8080:80", "docker run --name db mysql:8 -p[REDACTED]"],
+  ])("a value goes on to where a shell ends it: %j", (line, masked) => { expect(mask(line)).toBe(masked); expect(shown(maskAsBefore(line))).toBe(0); });
+  it.each([
+    `{"command":"mysql -p","description":"x"}`, `["mysql -p", "x"]`, `run("mysql -p", x)`, `(see "mysql -p"). Then`, `{"a":["mysql -p"],"b":1}`, "docker run --name mysql -p3306:3306 mysql:8", "docker run -v /srv/mysql:/d -p 1:1 -p3306:3306 mysql:8", "find /etc/mysql -name x -print",
+    `{"command":"sh -c 'mysql -p'\\nls"}`, `["mysql -p","next"]`,
+  ])("and what follows a closed string stays: %s", line => { expect(mask(line)).toBe(line); });
+
   it("is never weaker than #5731, on 30,000 lines put together at random", () => {
     const parts = ["mysql", "mysqldump", "/usr/bin/mysql", "mysql.exe", "-u root", "-psEcReT1", "-p'sEcReT1 sEcReT1'", '-p"sEcReT1 sEcReT1"', '-p\\"sEcReT1 sEcReT1\\"', "-psEcReT1\\ sEcReT1", "-p$(echo sEcReT1)", '-p"$(echo "sEcReT1")"', "-p`echo sEcReT1`",
-      '"-psEcReT1 sEcReT1"', "-p", "-e 'a;b'", '-e "a|b"', "shop", "don't", ";", "&&", "|", "\n", "\\\n", '"', "'", "`", "(", ")", "$(", "\\", '\\"', "bash -c", "=", ",", "docker run", "find", "ls", "-print", "-pthread", " ", " ", " ", " ", " ", " ", " "];
+      '"-psEcReT1 sEcReT1"', "-p", "-e 'a;b'", '-e "a|b"', "shop", "don't", ";", "&&", "|", "\n", "\\\n", '"', "'", "`", "(", ")", "$(", "\\", '\\"', "bash -c", "=", ",", "docker run", "find", "ls", "-print", "-pthread", "-pab\u00a0sEcReT1", "-pab\fsEcReT1", "-pab\u3000sEcReT1", '-pab"}sEcReT1', '-pab",sEcReT1', "-pab')sEcReT1", " ", " ", " ", " ", " ", " ", " "];
     let seed = 5341, hidden = 0;
     const random = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
     const weaker: string[] = [];
@@ -121,7 +139,7 @@ describe("M-5341: the MySQL password mask", () => {
       "find /etc/mysql -name '*.cnf' -print", "find /var/lib/mysql -prune -o -print0", "find /etc/mysql -perm 600 -path '*x'",
       "docker run -d --name mysql -p3306:3306 mysql:8", "docker run --name mysql -p127.0.0.1:3307:3306/tcp mysql", "podman create --name mysql -p3306:3306 mysql",
       "gcc -o mysql main.c -pthread", "g++ -I/usr/include/mysql db.cc -pthread", "mkdir /var/lib/mysql -pv", "sudo cp /etc/mysql /backup/mysql -pr",
-      "mysql -u root -p shop", "mysql -P3306 -u root", "(use mysql -p)", "my_mysql -pfoo", "mysql_config -pfoo", "apt install mysql-client; ssh -p8080 host",
+      "mysql -u root -p shop", "mysql -P3306 -u root", "my_mysql -pfoo", "mysql_config -pfoo", "apt install mysql-client; ssh -p8080 host",
     ]) expect(mask(plain), plain).toBe(plain);
     // The same shapes after the client itself are passwords.
     for (const value of ["rint", "thread", "3306:3306", "v"]) expect(mask(`mysql -u root -p${value} shop`), value).toBe(`mysql -u root ${R} shop`);
@@ -134,7 +152,7 @@ describe("M-5341: the MySQL password mask", () => {
     const shapes: Record<string, (n: number) => string> = {
       "words": n => `mysql ${"ab ".repeat(n)}-pMadeUp1`, "one long word": n => `mysql ${"a".repeat(3 * n)}`, "names": n => "mysql ".repeat(n), "values": n => `mysql ${"-pa ".repeat(n)}`,
       "open quotes": n => `mysql ${"-p'a ".repeat(n)}`, "escaped quotes": n => `mysql ${'-p\\"a '.repeat(n)}`, "one escaped quote each line": n => `mysql \\\n${'-p\\"a \\\n'.repeat(n)}`, "backticks": n => `mysql -p${"`a".repeat(n)}`,
-      "substitutions": n => `mysql -p${"$(".repeat(n)}`, "backslashes": n => `mysql -p"${"\\".repeat(3 * n)}`, "quotes in words": n => `mysql ${`a="b' `.repeat(n)}`, "escaped quotes before a quote": n => `mysql "${'\\" '.repeat(n)}`, "JSON": n => JSON.stringify({ a: JSON.stringify({ c: "mysql -p'a b' \"x\" ".repeat(n / 8) }) }), "layers side by side": n => `mysql ${`-e "x 'y' z" `.repeat(n / 4)}`, "layers that never close": n => `mysql ${`("'\`$( `.repeat(n)}`, "lines of escaped quotes": n => 'mysql \\"a -p\\"b\n'.repeat(n / 4), "values in backticks": n => `mysql ${"-p`a` ".repeat(n)}`, "stray quotes and pieces of JSON": n => `mysql ${`"x' \\"y `.repeat(n)}`, "commas": n => `["mysql"${',"-p"'.repeat(n)}]`,
+      "substitutions": n => `mysql -p${"$(".repeat(n)}`, "backslashes": n => `mysql -p"${"\\".repeat(3 * n)}`, "quotes in words": n => `mysql ${`a="b' `.repeat(n)}`, "escaped quotes before a quote": n => `mysql "${'\\" '.repeat(n)}`, "JSON": n => JSON.stringify({ a: JSON.stringify({ c: "mysql -p'a b' \"x\" ".repeat(n / 8) }) }), "layers side by side": n => `mysql ${`-e "x 'y' z" `.repeat(n / 4)}`, "layers that never close": n => `mysql ${`("'\`$( `.repeat(n)}`, "lines of escaped quotes": n => 'mysql \\"a -p\\"b\n'.repeat(n / 4), "values in backticks": n => `mysql ${"-p`a` ".repeat(n)}`, "closing marks": n => `mysql ${`'-pa'${")".repeat(40)} `.repeat(n / 8)}`, "white space before a quote": n => `mysql ${`${" ".repeat(40)}'x y'`.repeat(n / 8)}`, "stray quotes and pieces of JSON": n => `mysql ${`"x' \\"y `.repeat(n)}`, "commas": n => `["mysql"${',"-p"'.repeat(n)}]`,
     };
     for (const [name, make] of Object.entries(shapes)) {
       const n = name === "values in backticks" ? 17_000 : 4_000, small = time(make(n)), large = time(make(16 * n));   // that one is quick: it shows only on more text

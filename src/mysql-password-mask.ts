@@ -17,28 +17,39 @@ const WORD_TAIL = 400;
 /** Layers inside each other that are read; deeper ones are text. */
 const MAX_LAYERS = 5;
 
-const SPACE = /^\s/, SEPARATOR = /^[;|&]/, NEWLINE = /^[\r\n]/;
+/** As a shell splits words: any other white space is part of the word. */
+const SPACE = /^[ \t\r\n]/, SEPARATOR = /^[;|&]/, NEWLINE = /^[\r\n]/;
 /** A new line as JSON writes it (`\n`, `\r`), which `unit` returns as this. */
 const ESCAPED_NEWLINE = "\\n";
 /** A space or a line's end after a backslash in double-quoted text: between words it is a space, in a value it is part of it. */
 const ESCAPED_SPACE = "\\ ";
-/** What may follow a quote that closes a layer. Another quote may not: `'mysql -p'"$PW"` goes on. */
-const AFTER_CLOSE = /^[\s;|&,)\]}]/;
+/** What may follow a quote that closes a layer, up to the word's end: `"mysql -p"}, …`. Anything else goes on with the word: `'mysql -p'"$PW"`. */
+const CLOSER = /^[,)\]}]/, AFTER_CLOSER = /^[.:!?]/;
+/** Before a quote that opens a piece of data (JSON, a list of arguments), not a shell's word: after `",` the next one may follow at once. */
+const BEFORE_DATA = /^[:,[{(=]/;
 /** A quote opens a layer at the start of a word or after one of these; an apostrophe (don't) opens nothing. */
 const BEFORE_OPEN = /^[=([{:"'`$]/;
 
 /* `-p…` that is another command's own option, although a client's name is a word before it. Each needs both the command and the shape. */
 const FIND_TEST = /^(?:rint|rint0|rintf|rune|ath|erm)$/;
 const PORTS = /^(?:[\d.]+:|\[[\da-f:]+\]:)?\d{1,5}(?:-\d{1,5})?:\d{1,5}(?:-\d{1,5})?(?:\/(?:tcp|udp|sctp))?$/i;
+const FIND_RUNS = /^-(?:exec|execdir|ok|okdir)$/;
+/** Options of `docker run` with a value of their own, which can have a client's name; any other word with one is the image. */
+const CONTAINER_VALUE = /^(?:-[evhlwu]|--(?:name|hostname|network|net|network-alias|volume|volumes-from|env|env-file|label|link|mount|workdir|user|restart))$/;
 const FILE_TOOL = /^(?:cp|ls|mkdir|tar|rsync|install)$/, COMPILER = /^(?:gcc|g\+\+|cc|c\+\+|clang|clang\+\+)$/;
 
 /** The words of the command being read that decide whether a `-p…` is its own. */
-interface Command { client: boolean; first: string; find: boolean; compiler: boolean; container: 0 | 1 | 2 }
-const newCommand = (): Command => ({ client: false, first: "", find: false, compiler: false, container: 0 });
+interface Command { client: boolean; first: string; find: boolean; compiler: boolean; container: 0 | 1 | 2; before: string }
+const newCommand = (): Command => ({ client: false, first: "", find: false, compiler: false, container: 0, before: "" });
 function read(cmd: Command, word: string): void {
   if (!word) return;
-  if (!cmd.client && CLIENT.test(word.slice(-WORD_TAIL))) cmd.client = true;
+  const client = CLIENT.test(word.slice(-WORD_TAIL)), { before } = cmd;
+  if (client) cmd.client = true;
+  // A client that is run takes the options after it: `find … -exec mysql …`, or the image of a container.
+  if (client && cmd.container === 2 && !word.startsWith("-") && !CONTAINER_VALUE.test(before)) cmd.container = 0;
+  cmd.before = word.length > 200 ? "" : word;
   if (word.length > 200) return;
+  if (cmd.find && FIND_RUNS.test(word)) cmd.find = false;
   const name = word.replace(/^.*[/\\"'`(]/, "");
   if (!cmd.first && !/^\w+=/.test(word) && name !== "sudo" && name !== "env") cmd.first = name;
   if (name === "find") cmd.find = true;
@@ -54,10 +65,10 @@ function ownOption(cmd: Command, value: string): boolean {
 
 /**
  * Quoted text a command can be in. `end`: where its closing quote is (or, for text that is escaped but whose opening
- * quote is not in it, where that ends). `cmd`: the command it is an argument of, which goes on after it. `none`: up to
+ * quote is not in it, where that ends). `cmd`: the command it is an argument of, which goes on after it. `data`: opened where data has a quote (BEFORE_DATA). `none`: up to
  * where a quote that doesn't close was looked for, so it is looked for once.
  */
-interface Layer { quote: string; start: number; end: number; cmd: Command | null; none: Record<string, number> }
+interface Layer { quote: string; start: number; end: number; data: boolean; cmd: Command | null; none: Record<string, number> }
 
 type Range = [from: number, to: number];
 
@@ -77,7 +88,7 @@ class Scanner {
 
   constructor(private readonly text: string) {
     this.n = text.length;
-    this.layers = [{ quote: "", start: 0, end: this.n, cmd: null, none: {} }];
+    this.layers = [{ quote: "", start: 0, end: this.n, data: false, cmd: null, none: {} }];
   }
   private get depth(): number { return this.layers.length - 1; }
   private get top(): Layer { return this.layers[this.layers.length - 1]!; }
@@ -134,15 +145,17 @@ class Scanner {
     if (this.depth >= MAX_LAYERS) return false;
     const end = this.closing(quote, j + length);
     if (end < 0) return false;
-    this.push(quote, j + length, end);
+    let k = j - 1;
+    while (k >= 0 && SPACE.test(this.text[k]!)) k--;
+    this.push(quote, j + length, end, k >= 0 && BEFORE_DATA.test(this.text[k]!));
     return true;
   }
-  private push(quote: string, start: number, end: number): void { this.layers.push({ quote, start, end, cmd: this.cmd.client ? { ...this.cmd } : null, none: {} }); }
+  private push(quote: string, start: number, end: number, data: boolean): void { this.layers.push({ quote, start, end, data, cmd: this.cmd.client ? { ...this.cmd } : null, none: {} }); }
   /** At `\"` outside any layer: the text is a piece of a JSON string. It is read as one up to its closing quote, or its line's end. */
   private openPiece(j: number): boolean {
     if (this.depth || !this.onThisLine('\\"', j + 2)) return false;
     const line = Math.min(this.next("\n", j), this.n), quote = this.closing('"', j);
-    this.push('"', j, quote < 0 ? line : Math.min(quote, line));
+    this.push('"', j, quote < 0 ? line : Math.min(quote, line), false);
     return true;
   }
   private close(): void { const { cmd } = this.layers.pop()!; if (cmd) this.cmd = cmd; }
@@ -150,10 +163,15 @@ class Scanner {
   private after(): number { const { end } = this.top; if (NEWLINE.test(this.text[end] ?? "\n")) return end; this.unit(end, this.depth - 1); return end + this.len; }
   /** Does the innermost layer's closing quote also end the word? */
   private endsWord(): boolean {
-    const k = this.after(), depth = this.depth - 1;
-    if (k >= this.layers[depth]!.end) return true;
-    const c = this.unit(k, depth);
-    return c === ESCAPED_NEWLINE || AFTER_CLOSE.test(c);
+    const depth = this.depth - 1, { end } = this.layers[depth]!;
+    let k = this.after(), closed = false;
+    for (; k < end; k += this.len) {
+      const c = this.unit(k, depth);
+      if (SPACE.test(c) || SEPARATOR.test(c) || c === ESCAPED_NEWLINE) return true;
+      if (CLOSER.test(c)) closed = true;
+      else if (!closed || !AFTER_CLOSER.test(c)) return closed && this.top.data && /^["'`]/.test(c);
+    }
+    return true;
   }
 
   /**
@@ -223,7 +241,7 @@ class Scanner {
           if (start < layer.end || !ends) { let end = layer.end; if (!ends) { end = this.after(); this.close(); end = this.valueEnd(end); } cut(i, end); i = end; continue; }
         } else if (start >= 0 && start <= layer.end && !SPACE.test(this.unit(start, this.depth)) && !SEPARATOR.test(this.ch)) {
           const cmd = this.cmd, end = this.valueEnd(start), value = text.slice(start, end);
-          if (value && !/^[).,]+$/.test(value) && !ownOption(cmd, value)) cut(i, end); else this.own.add(i);
+          if (!value || ownOption(cmd, value)) this.own.add(i); else if (!/^[).,]+$/.test(value)) cut(i, end);
           i = Math.max(end, start); last = ""; continue;
         }
         if ((c === '"' || c === "'") && this.closing(c, i + length) < 0) {   // the same, and the quote never closes
@@ -269,6 +287,9 @@ export function maskMysqlPasswords(text: string): string {
  * What only the plain reading masks, and stays masked. It takes too much where a value ends at the quote around the command
  * (`"mysql -pS3cret", "description": "…"`). That rest is shown only when both read the same `-p`, and all that the plain
  * reading masks has no other `-p` value.
+ *
+ * Shown on purpose, though the plain reading masks it: another command's own option (`ownOption`), and in data the string
+ * after a closed one (`["mysql -pS3cret","next"]`), which a shell would read as one word.
  */
 function plainToo(text: string, { ranges, own }: Scanner): Range[] {
   const out: Range[] = [];
@@ -287,7 +308,7 @@ function plainToo(text: string, { ranges, own }: Scanner): Range[] {
 }
 /** Does another `-p…` start in this part of the text? */
 function hasValue(text: string, from: number, to: number): boolean {
-  const at = text.slice(from, to + 1).search(/-p[^\s;|&]/);
+  const at = text.slice(from, to + 1).search(/-p[^ \t;|&]/);
   return at >= 0 && from + at < to;
 }
 const PLAIN_CLIENT = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b/;
