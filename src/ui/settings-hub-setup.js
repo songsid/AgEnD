@@ -254,11 +254,14 @@ export function HubSetupSettings({ onHold, onOpen } = {}) {
   const blocked = view?.initialized ? "initialized" : view?.incomplete ? "incomplete" : "";
   const message = error === "unsupported" || error === "caInvalid" || error === "uncertain" ? hs(error) : setupError(error, form.administratorLogin);
   const answer = setupAddress(form.address);
+  // The form is longer than a phone: an error, above it, comes into view.
+  const errorAt = useRef(null);
+  useEffect(() => { if (error) errorAt.current?.scrollIntoView?.({ block: "center" }); }, [error]);
   const titles = ["title", "hub", "directory", "administrator", "review"];
   return html`<section class="card s-group hub-setup" id="hub-setup"><h3>${hs(created ? "created" : "title")}</h3>
     <p class="note">${created ? readyText("hint") : hs("hint")}</p>
     ${!view && !error ? html`<${Skeleton} variant="form" lines=${2} />` : null}
-    ${error ? html`<${ErrorState} message=${message} />` : null}
+    ${error ? html`<div ref=${errorAt}><${ErrorState} message=${message} /></div>` : null}
     ${blocked || uncertain || error === "unsupported" || (!view && error) ? html`<p class="note">${blocked ? hs(blocked) : ""}</p><div class="s-row"><a class="btn" href="/settings/hub">${hs("reload")}</a></div>` : null}
     ${created ? html`<p class="note" role="status">${readyText(readiness)}</p>
       <div class="s-row">${readiness === "ready" ? html`<a class="btn btn-primary" href=${created.webOrigin + "/ui/hub"} target="_blank" rel="noopener noreferrer">${hs("open")}</a>`
@@ -269,10 +272,7 @@ export function HubSetupSettings({ onHold, onOpen } = {}) {
       <fieldset class="form" disabled=${busy}>
       ${step === 1 ? html`${field("name", { required: false, max: HUB_NAME_MAX, hint: "nameHint" })}${field("address", { hint: "addressExample" })}
         ${addresses?.length ? html`<div class="field-row hub-setup-here"><span class="note">${hs("addressHere")}</span>${addresses.map(a => html`<button type="button" class="btn btn-sm mono" key=${a} onClick=${() => update("address", a.includes(":") ? `[${a}]` : a)}>${a}</button>`)}</div>` : null}
-        ${answer ? html`<p class="note hub-setup-plan" role="status">${hs("plan", form.webOrigin, form.memberOrigin)}${form.webHost && form.webHost === form.memberHost ? " " + hs("planListen", form.webHost, form.webPort, form.memberPort) : ""}${answer.port < 1024 ? " " + hs("planProxy", answer.port, form.webPort) : ""}</p>` : null}
-        ${answer && place?.host === answer.host && PLACE_TEXT[place.place] ? html`<div class="form hub-setup-place"><p class="note" role="alert">${hs(PLACE_TEXT[place.place], answer.host)}</p>
-          ${place.place !== "this-computer" && addresses?.length > 1 ? html`<label class="field" for="hubSetup-listenOn">${hs("listenOn")}<select id="hubSetup-listenOn" value=${form.webHost} onChange=${e => listenOn(e.target.value)} required>
-            ${form.webHost && addresses.includes(form.webHost) ? null : html`<option value=${form.webHost}>${form.webHost}</option>`}${addresses.map(a => html`<option value=${a}>${a}</option>`)}</select></label>` : null}</div>` : null}
+        ${answer ? html`<p class="note hub-setup-plan" role="status">${hs("plan", form.webOrigin, form.memberOrigin)}${form.webHost && form.webHost === form.memberHost ? html`<br />${hs("planListen", form.webHost, form.webPort, form.memberPort)}` : null}${answer.port < 1024 ? html`<br />${hs("planProxy", answer.port, form.webPort)}` : null}</p>` : null}
         ${view.existingFleet ? html`<p class="note">${hs("besideFleet")}</p>` : null}
         <details class="s-ui-disclosure" open=${detail} onToggle=${e => setDetail(e.target.open)} onInvalidCapture=${() => setDetail(true)}><summary>${hs("addressDetail")}</summary><div class="s-disclosure-body form">
         <div class="grid2">${field("webOrigin", { type: "url", required: false })}${field("memberOrigin", { type: "url", required: false })}</div><p class="note">${hs("addressHint")}</p>
@@ -304,6 +304,10 @@ export function HubSetupSettings({ onHold, onOpen } = {}) {
         <div class="kv"><span class="k">${hs("ca")}</span><span class="v">${form.ca === "system" ? hs("system") : html`<span>${fingerprints.map(fp => html`<${Fingerprint} value=${fp} />`)}</span>`}</span></div>
         </div></details>
         <p class="note">${hs("expires")}: ${dateTimeText(review.expiresAt)}</p><p class="note">${hs("reviewHint")}</p>` : null}
+      ${/* Right above the buttons: that is where Continue was pressed. */ ""}
+      ${step === 1 && answer && place?.host === answer.host && PLACE_TEXT[place.place] ? html`<div class="form hub-setup-place"><p role="alert">${hs(PLACE_TEXT[place.place], answer.host)}</p>
+        ${place.place !== "this-computer" && addresses?.length > 1 ? html`<label class="field" for="hubSetup-listenOn">${hs("listenOn")}<select id="hubSetup-listenOn" value=${form.webHost} onChange=${e => listenOn(e.target.value)} required>
+          ${form.webHost && addresses.includes(form.webHost) ? null : html`<option value=${form.webHost}>${form.webHost}</option>`}${addresses.map(a => html`<option value=${a}>${a}</option>`)}</select></label>` : null}</div>` : null}
       <div class="s-row">
         ${step > 1 ? html`<button class="btn" type="button" onClick=${() => { clearDraft(); setFailureCode(""); setStep(step === 4 ? (form.certificate === "import" ? 1 : 2) : step - 1); }}>${hs("back")}</button>` : null}
         ${step < 4 ? html`<button class="btn btn-primary" type="submit">${hs(step === 3 ? "test" : "next")}</button>` : html`<button class="btn btn-primary" type="button" disabled=${!review} onClick=${commit}>${hs("create")}</button>`}

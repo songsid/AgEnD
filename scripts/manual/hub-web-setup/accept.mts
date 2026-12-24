@@ -88,10 +88,14 @@ try{for(const c of matrix()){
   const webPort=await freeHubPort();let memberPort=await freeHubPort();while(memberPort===webPort)memberPort=await freeHubPort();
   // M-5075: one question. This page is at 127.0.0.1, so the Hub takes another name for this computer; only the free member port is set by hand.
   await fill("address","hub.example.com");const plan=await page.locator(".hub-setup-plan").innerText();check(r,"one-answer",plan.includes("https://hub.example.com:19443")&&plan.includes("https://hub.example.com:19444"),plan);await shot("question");
+  // The page's own host name is refused, and the reason comes into view above the form.
+  await fill("address","127.0.0.1");await page.locator('#hub-setup button[type="submit"]').click();const no=page.locator("#hub-setup [role=alert]").first();await no.waitFor();await page.waitForTimeout(150);const at=await no.boundingBox();
+  check(r,"error-in-view",!!at&&at.y>=0&&at.y+at.height<=VIEWPORTS[c.device].height,at);
   await fill("address",`localhost:${webPort}`);await page.locator("#hub-setup details summary").click();await fill("memberOrigin",`https://localhost:${memberPort}`);await fill("memberPort",String(memberPort));
   await shot("addresses");await page.locator('#hub-setup button[type="submit"]').click();
   // The real lookup: only this computer can open "localhost". Said first; the next Continue goes on.
-  await page.locator(".hub-setup-place").waitFor();await shot("only-here");await page.locator('#hub-setup button[type="submit"]').click();await page.locator("#hubSetup-realm").waitFor();
+  await page.locator(".hub-setup-place").waitFor();const said=await page.locator(".hub-setup-place").boundingBox();
+  check(r,"notice-in-view",!!said&&said.y>=0&&said.y+said.height<=VIEWPORTS[c.device].height,said);await page.screenshot({path:join(OUT,`${name}-notice.png`)});await shot("only-here");await page.locator('#hub-setup button[type="submit"]').click();await page.locator("#hubSetup-realm").waitFor();
   await fill("realm","fictional");await fill("url",`ldaps://127.0.0.1:${peer.port}`);await fill("baseDn","DC=example,DC=test");await fill("bindDn","CN=Reader,DC=example,DC=test");await fill("bindPassword","Dummy-service-only");
   await page.locator("#hubSetup-ca").selectOption("paste");await fill("caPem",certs.ca);await page.locator('#hub-setup input[type="checkbox"]').waitFor();
   const caText=await page.locator("#hub-setup").innerText();check(r,"ca-fingerprint",caText.includes(new X509Certificate(certs.ca).fingerprint256));
