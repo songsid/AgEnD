@@ -88,8 +88,8 @@ it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, expl
  const first=zh?"請先開啟「允許成員連接自己的 AI App」。":'Turn on "Let people connect their own AI apps" first.';
  expect([box().disabled,box().checked,box().getAttribute("aria-describedby")]).toEqual([true,false,"hub-external-about"]);expect(about()).toContain(first);
  expect(about()).toContain(zh?"它只會在房間管理員允許的房間裡回答 @ 提及。":"It only answers @-mentions, in rooms where a room manager allows it.");expect(p.root.querySelector(".hub-bridge-safety")).toBeTruthy();
- // The link to the steps: only once the Hub has it on (or My AI apps shows it while off).
- expect(!!p.root.querySelector(".hub-external-steps a")).toBe(ui.SHOW_EXTERNAL_WHEN_OFF);expect(p.root.querySelector("#hub-admin-ai-apps")).toBeTruthy();
+ // The link to the steps: only once the Hub has it on. While off, My AI apps has no steps to link to (M-5463).
+ expect(p.root.querySelector(".hub-external-steps a")).toBeNull();expect(p.root.querySelector("#hub-admin-ai-apps")).toBeTruthy();
  const enabled=p.root.querySelector('[role="switch"]') as any;enabled.checked=true;fire(enabled,"change");await settle(10);
  expect(box().disabled).toBe(false);expect(about()).not.toContain(first);box().checked=true;fire(box(),"change");await settle(5);
  // Turning AI apps off again shows both off, as the Hub saves them.

@@ -59,9 +59,19 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     for (const view of [{ externalAgents: false }, {}, { available: false, externalAgents: true }]) {
       const pg = await hub(view);
       expect([pg.root.querySelector(".hub-bridge-steps"), pg.root.querySelector(".hub-bridge-line")], JSON.stringify(view)).toEqual([null, null]);
-      // #5877: the switch in code decides whether an off Hub names the feature; a Hub that doesn't report it never does.
-      expect(titles(pg).includes("Connect an external agent (Orca / herdr)"), JSON.stringify(view)).toBe(apps.SHOW_EXTERNAL_WHEN_OFF && view.externalAgents === false);
+      // M-5463: while it's off the page still names the feature; a Hub that doesn't report it never does.
+      expect(titles(pg).includes("Connect an external agent (Orca / herdr)"), JSON.stringify(view)).toBe(view.externalAgents === false);
     }
+  });
+
+  it("M-5463: My AI apps shows the off card, after the setup steps, or after the refusal for a person who may not connect apps", async () => {
+    let pg = await hub({ externalAgents: false });
+    expect(titles(pg)).toEqual(["Connect your app", "Connect an external agent (Orca / herdr)", "Connected apps"]);
+    expect(card(pg).textContent).toContain("This is off for your account on this Hub.");
+    pg = await hub({ available: false, externalAgents: false });
+    expect(titles(pg)).toEqual(["Connect an external agent (Orca / herdr)", "Connected apps"]);
+    expect(card(pg).textContent).toContain("This is off for your account on this Hub.");
+    expect(pg.root.querySelectorAll(".hub-ai-apps code, .hub-ai-apps select")).toHaveLength(0);   // M-4052: no setup steps
   });
 
   it.each([["en", "This is off for your account on this Hub. A Hub administrator can turn it on in Administration → Features → AI apps.", "Open AI apps settings"],

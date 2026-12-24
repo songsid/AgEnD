@@ -230,9 +230,9 @@ The app opens the Hub's normal sign-in page. After organization sign-in, the per
 **Post in those rooms**, **Ask the agents you may ask**, **Open files in those rooms** (開啟這些房間裡的檔案) and **Upload
 files to those rooms** (上傳檔案到這些房間). These ticks start on. **Answer questions sent to it** is available only when connecting an external agent through a bridge.
 For an agent in **Orca or herdr**, **My AI apps** has the card **Connect an external agent (Orca / herdr)** (連接外部 Agent): choose
-Orca chat, Orca terminal or herdr, and copy the steps with this Hub's address. The card shows once a Hub administrator turns on both
+Orca chat, Orca terminal or herdr, and copy the steps with this Hub's address. The steps show once a Hub administrator turns on both
 **Let people connect their own AI apps** and **Allow members to connect external agents** (允許成員連接外部 Agent) in
-**Administration → Features → AI apps** (管理 → 功能 → AI App), and only for a person who is among those allowed to connect AI apps. After connecting, a room manager must allow each agent in the room's
+**Administration → Features → AI apps** (管理 → 功能 → AI App), and only for a person who is among those allowed to connect AI apps. Until then the card says it is off for the person's account and where an administrator can turn it on. After connecting, a room manager must allow each agent in the room's
 settings, under **External agents** (外部 Agent). Pick the agent in the room’s @ menu to send it the question, room name and sender’s name. @all does not reach external agents. Its owner can write **Answer rules** for it under the bridge app in **My AI apps** (回答規則, up to 2,000 characters): the bridge puts them before every question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 Explain that content read and files opened go to the person's AI app and its provider. An app connected before files were
 available gets the file ticks only after **Disconnect** and connecting again from the app.
