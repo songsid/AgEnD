@@ -22,7 +22,19 @@ afterEach(() => { i18n.setLang("en", { store: false }); });
 
 const byName = (fx: any, name: string) => fx.rooms[0].members.find((m: any) => m.name === name);
 
+/** The agent as its owner sees it: only they are told why it is paused (M-5466). */
+const own = (m: any) => ({ ...m, owner: { ...m.owner, mine: true } });
+
 describe("presenceView", () => {
+  it("why an agent is paused is for its owner only; everyone else sees 暫停 (M-5466)", () => {
+    const paused = { dot: "paused", word: "stPaused" }, agent = (more: object) => ({ kind: "agent", name: "x", presence: "paused", owner: { id: "them", name: "Alex" }, ...more });
+    for (const why of [{ presenceReason: "quota" }, { presenceReason: "auth" }, { presenceReason: "approval" }, { presenceReason: "stopped" }, { presenceReason: "crashed" }, { presenceNote: "額度用完" }, { presenceNote: "Quota exhausted" }]) {
+      expect(P.presenceView(agent(why)), JSON.stringify(why)).toEqual(paused);
+      expect(P.presenceView(own(agent(why))), JSON.stringify(why)).not.toEqual(paused);
+    }
+    // About the version, and whom to ask: for everyone.
+    expect(P.presenceView(agent({ presence: "offline", presenceReason: "update" }))).toEqual({ dot: "offline", word: "needsUpdate" });
+  });
   it("maps every presence to its dot and hubRoom word", () => {
     const fx = createHubRoomsFixture();
     expect(P.presenceView(byName(fx, "王經理"))).toEqual({ dot: "online", word: "stOnline" });
@@ -34,12 +46,12 @@ describe("presenceView", () => {
   });
   it("pauses carry their reason key; 需要更新 AgEnD is its own offline word", () => {
     const fx = createHubRoomsFixture();
-    expect(P.presenceView(byName(fx, "schedule-bot"))).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseQuota" });
-    expect(P.presenceView(byName(fx, "infra-watch"))).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseSignIn" });
+    expect(P.presenceView(own(byName(fx, "schedule-bot")))).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseQuota" });
+    expect(P.presenceView(own(byName(fx, "infra-watch")))).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseSignIn" });
     expect(P.presenceView(byName(fx, "old-helper"))).toEqual({ dot: "offline", word: "needsUpdate" });
   });
   it("R2 presenceReason codes win over legacy text; unknown codes are ignored", () => {
-    const r = (presence: string, presenceReason?: string, presenceNote?: string) => P.presenceView({ kind: "agent", name: "x", presence, presenceReason, presenceNote });
+    const r = (presence: string, presenceReason?: string, presenceNote?: string) => P.presenceView(own({ kind: "agent", name: "x", presence, presenceReason, presenceNote }));
     expect(r("paused", "quota", "額度用完")).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseQuota" });
     expect(r("paused", "approval")).toEqual({ dot: "paused", word: "stPaused", noteKey: "pauseApproval" });
     expect(r("offline", "update")).toEqual({ dot: "offline", word: "needsUpdate" });
@@ -66,12 +78,12 @@ describe("presenceView", () => {
   });
   it("an unrecognised note goes to noteText verbatim, never through hroom", () => {
     const odd = { kind: "agent", name: "x", presence: "paused", presenceNote: "Quota exhausted" };
-    expect(P.presenceView(odd)).toEqual({ dot: "paused", word: "stPaused", noteText: "Quota exhausted" });
+    expect(P.presenceView(own(odd))).toEqual({ dot: "paused", word: "stPaused", noteText: "Quota exhausted" });
     const fx = createHubRoomsFixture();
     for (const lang of ["en", "zh-TW"]) {
       i18n.setLang(lang, { store: false });
       expect(hroom(P.presenceView(odd).word), lang).not.toContain("hubRoom.");
-      expect(P.presenceView(odd).noteText, lang).toBe("Quota exhausted");
+      expect(P.presenceView(own(odd)).noteText, lang).toBe("Quota exhausted");
       expect("noteKey" in P.presenceView(odd), lang).toBe(false);
     }
   });
@@ -102,12 +114,12 @@ describe("presenceView", () => {
     const fx = createHubRoomsFixture();
     i18n.setLang("en", { store: false });
     expect(hroom(P.presenceView(byName(fx, "project-helper")).word)).toBe("Working");
-    expect(hroom(P.presenceView(byName(fx, "schedule-bot")).noteKey)).toBe("Out of quota");
+    expect(hroom(P.presenceView(own(byName(fx, "schedule-bot"))).noteKey)).toBe("Out of quota");
     expect(hroom(P.presenceView(byName(fx, "old-helper")).word)).toBe("Needs an AgEnD update");
     expect(hroom("stStopped")).toBe("Stopped");
     i18n.setLang("zh-TW", { store: false });
     expect(hroom(P.presenceView(byName(fx, "project-helper")).word)).toBe("處理中");
-    expect(hroom(P.presenceView(byName(fx, "schedule-bot")).noteKey)).toBe("額度用完");
+    expect(hroom(P.presenceView(own(byName(fx, "schedule-bot"))).noteKey)).toBe("額度用完");
     expect(hroom(P.presenceView(byName(fx, "old-helper")).word)).toBe("需要更新 AgEnD");
     expect(hroom(P.presenceView(byName(fx, "desk-notes")).word)).toBe("上線時回答");
     expect(hroom("stStopped")).toBe("已停止");

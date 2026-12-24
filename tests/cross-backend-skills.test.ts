@@ -263,6 +263,7 @@ describe("cross-backend skill publishing", () => {
       "model-discovery",
       "persona-emoji",
       "scheduling",
+      "secrets",          // M-5475: ask for a secret and use it without printing it
       "sub-topics",       // M-4732: sub-topic chats — propose, branch off, compare, archive
       "task-board",       // M-3526: the task tool's full guide
       "web-appearance",   // #1629: how it looks on the web dashboard

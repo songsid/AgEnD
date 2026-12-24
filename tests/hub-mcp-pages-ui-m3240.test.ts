@@ -87,7 +87,7 @@ it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, expl
  const box=()=>[...p.root.querySelectorAll('label.check input[type="checkbox"]')].find((x:any)=>x.getAttribute("role")!=="switch") as any,about=()=>p.root.querySelector("#hub-external-about")!.textContent!;
  const first=zh?"請先開啟「允許成員連接自己的 AI App」。":'Turn on "Let people connect their own AI apps" first.';
  expect([box().disabled,box().checked,box().getAttribute("aria-describedby")]).toEqual([true,false,"hub-external-about"]);expect(about()).toContain(first);
- expect(about()).toContain(zh?"它只會在房間管理員允許的房間裡回答 @ 提及。":"It only answers @-mentions, in rooms where a room manager allows it.");expect(p.root.querySelector(".hub-bridge-safety")).toBeTruthy();
+ expect(about()).toContain(zh?"它只會在房間管理員允許的房間裡回答 @ 提及。":"It only answers @mentions, in rooms where a room manager allows it.");expect(p.root.querySelector(".hub-bridge-safety")).toBeTruthy();
  // The link to the steps: only once the Hub has it on. While off, My AI apps has no steps to link to (M-5463).
  expect(p.root.querySelector(".hub-external-steps a")).toBeNull();expect(p.root.querySelector("#hub-admin-ai-apps")).toBeTruthy();
  const enabled=p.root.querySelector('[role="switch"]') as any;enabled.checked=true;fire(enabled,"change");await settle(10);

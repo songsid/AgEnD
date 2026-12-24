@@ -926,14 +926,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
-      : html`<span class="chat-cli">
-      ${!guest && supportsInstanceFeature(inst,"commands") ? html`
-        <button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${`${mw("backend")} · ${backendLabel(inst.backend)}`}
-          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}</button>
-        <span aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry" title=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")} aria-label=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")}
-          onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}><bdi>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${inst.model ? html` · <bdi>${guest ? modelLabel(modelText(inst)) : modelText(inst)}</bdi>` : ""}`}
-    </span>`) : null}
+      : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
@@ -1016,6 +1009,51 @@ export function threadsToLetGo(kept, current, { keep, maxNodes, favorites, prote
 }
 const PHONE_Q = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
 const narrowScreen = () => typeof matchMedia === "function" && matchMedia(PHONE_Q).matches;
+
+/** M-5469: the least of a model ID without a shorter name that is worth showing (its end, after "…"): about ten letters. */
+const MODEL_TAIL_MIN = 64;
+/**
+ * M-5469: how the header shows the model, as the room allows: all of it; its short name; the end of an ID that has none; or
+ * nothing, never a leftover like ")". Tried in that order on the drawn strip (model-picker.css reads data-fit), before anything is painted.
+ */
+export function fitHeaderModel(strip) {
+  const model = strip.querySelector(".chat-cli-model"), short = model?.getAttribute("data-short");
+  if (!model) return "full";
+  const cut = () => model.scrollWidth > model.clientWidth;
+  const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
+  show("full");
+  if (!cut()) return "full";
+  if (short) return show("short") && !cut() ? "short" : show("none");
+  return model.clientWidth >= MODEL_TAIL_MIN ? show("tail") : show("none");
+}
+/**
+ * The desktop header's "Claude Code · Opus 5.6": two ways to /backend and /model (#5552), or the same as text for a guest.
+ * The model's whole name is its button's name and tooltip; while there is no room for that button, they are the CLI's.
+ */
+function HeaderCli({ inst, guest, onPick }) {
+  const strip = useRef(null), [gone, setGone] = useState(false);
+  const cli = backendLabel(inst.backend), buttons = !guest && supportsInstanceFeature(inst, "commands");
+  const model = inst.model ? (buttons || guest ? modelLabel(modelText(inst)) : modelText(inst)) : buttons ? mw("model") : "";
+  const brief = shortModelName(String(model).replace(/\s*（[^）]*）\s*$/, "")), short = brief && brief !== model ? brief : undefined;
+  const modelTitle = inst.model ? t("chat.chipModel", modelText(inst)) : mw("model"), cliName = `${mw("backend")} · ${cli}${gone ? ` · ${model}` : ""}`;
+  useLayoutEffect(() => {
+    const el = strip.current, row = el?.closest?.(".panel-title");
+    if (!el || !row || typeof ResizeObserver !== "function") return undefined;
+    const fit = () => setGone(fitHeaderModel(el) === "none");
+    fit();
+    const watch = new ResizeObserver(fit);                     // the row's own width: the window, the sidebar, the tabs beside it
+    watch.observe(row);
+    return () => watch.disconnect();
+  });
+  return html`<span class="chat-cli" ref=${strip} title=${!buttons && gone ? model : undefined}>
+      ${buttons ? html`
+        <button type="button" class="hd-chip chat-model-entry" title=${gone ? cliName : mw("backend")} aria-label=${cliName}
+          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${cli}</button>
+        <span class="chat-cli-dot" aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry chat-cli-model" data-short=${short} title=${modelTitle} aria-label=${modelTitle}
+          onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); onPick("model"); }}><bdi>${model}</bdi></button>`
+        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
+    </span>`;
+}
 
 /**
  * M-4856: on phone widths the chat top bar shrinks the #5567 CLI marker to a small backend logo beside the name
