@@ -6140,6 +6140,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .contact-list > li > div, .contact-list > li > .feedback { flex-basis: 100%; }
 .contact-list .icon-btn { margin-left: auto; }
 .contact-would ul { margin: var(--s-1) 0 0; padding-left: var(--s-5); }
+.contact-sub-topics-not-covered ul { list-style: disc; margin: var(--s-1) 0 0; padding-left: var(--s-5); overflow-wrap: anywhere; }
 .contact-toggle { min-height: var(--tap); }
 .contact-approver-add select, .contact-mcp-add .input { flex: 1; min-width: 0; }
 .contact-owner-warning { display: flex; align-items: center; gap: var(--s-1); margin: 0; }
