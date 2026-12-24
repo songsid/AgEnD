@@ -44,10 +44,10 @@ export function SetupFinishCard({ name = null }) {
 function Card({ inChat, onClose }) {
   const lease = useLease("setup-finish"), [view, setView] = useState(null), [busy, setBusy] = useState(false);
   const flight = useRef(0), language = lang();
-  const call = async (path, method) => {
+  const call = async (path, method, agent) => {
     const mine = ++flight.current;
     try {
-      const response = await lease.fetch(`${path}?lang=${lang()}`, { method });
+      const response = await lease.fetch(`${path}?lang=${lang()}${agent ? `&agent=${encodeURIComponent(agent)}` : ""}`, { method });
       const next = response.ok ? await response.json() : null;
       // An older answer never replaces a newer one: a slow poll must not undo what the press has started.
       if (!lease.current() || mine !== flight.current) return null;
@@ -63,16 +63,17 @@ function Card({ inChat, onClose }) {
     const timer = lease.interval(() => { if (!busy && document.visibilityState !== "hidden") void call("/ui/setup-check", "GET"); }, running({ state }) ? 1500 : 5000);
     return () => lease.clear(timer);
   }, [state, busy]);
-  const press = async (path) => {
+  const press = async (path, agent) => {
     if (busy) return null;
     setBusy(true);
-    const next = await call(path, "POST");
+    const next = await call(path, "POST", agent);
     if (lease.current()) { setBusy(false); if (!next) toast(tr("unreachable"), false); }
     return next;
   };
   const later = async () => { if (await press("/ui/setup-check/later")) { toast(tr("putAway")); onClose(); } };
   // Not before the host has answered: over the public link, or for a session that may not ask, it refuses and nothing shows.
   if (!view) return null;
+  // The press asks only the agent named here; another first agent by now is offered in its own chat.
   const done = state === "answered", failed = state === "failed", going = running(view);
   const account = failed && (view.reason === "signin" || view.reason === "usage_limit");
   return html`<section class=${`setup-finish${inChat ? "" : " in-settings"}`} data-state=${state} aria-label=${tr("title")}><div class="setup-finish-row">
@@ -82,7 +83,7 @@ function Card({ inChat, onClose }) {
       ${inChat && account ? html`<a class="btn btn-sm" href=${sectionPath("accounts")}>${tr("accounts")}</a>` : null}
       ${inChat && !done ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${later}>${tr("later")}</button>` : null}
       <button type="button" class="btn btn-sm btn-primary" aria-disabled=${String(busy || going || (!done && !view.agent))}
-        onClick=${() => { if (done) onClose(); else if (!going && view.agent) void press("/ui/setup-check"); }}>${tr(done ? "close" : failed ? "again" : "ask")}</button>
+        onClick=${() => { if (done) onClose(); else if (!going && view.agent) void press("/ui/setup-check", view.agent); }}>${tr(done ? "close" : failed ? "again" : "ask")}</button>
     </div></div>
   </section>`;
 }

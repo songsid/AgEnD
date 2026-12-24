@@ -48,9 +48,13 @@ describe("its buttons", () => {
   it("asks once; while it waits the button stays where it is and does nothing", async () => {
     await show(); host.body = { state: "waiting", agent: "helper", line: "Waiting until helper is ready…" };
     fire(primary(), "click"); await settle();
-    expect(calls.filter(c => c.startsWith("POST"))).toEqual(["POST /ui/setup-check?lang=en"]);
+    expect(calls.filter(c => c.startsWith("POST"))).toEqual(["POST /ui/setup-check?lang=en&agent=helper"]);
     expect(card().textContent).toContain("Waiting until helper is ready…"); expect(primary().getAttribute("aria-disabled")).toBe("true");
     fire(primary(), "click"); await settle(); expect(calls.filter(c => c.startsWith("POST"))).toHaveLength(1);
+  });
+  it("another first agent by the time of the press: nothing is said to be under way, and the card leaves this chat", async () => {
+    await show(); host.body = { state: "open", agent: "other", line: "Ask other for a short answer now?" }; fire(primary(), "click"); await settle(); frame({ agent: "other", later: false }); await settle();
+    expect(card()).toBeNull(); await show("other"); expect(card().textContent).toContain("Ask other");
   });
   it("a missing sign-in: the host's own sentence, the way there, and Try again", async () => {
     host.body = { state: "failed", agent: "helper", reason: "signin", line: "helper isn't signed in." }; await show();
