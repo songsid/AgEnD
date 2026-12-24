@@ -64,9 +64,12 @@
    Keep them available at the widths where the separate effort chip gives way. */
 /* A very high shrink factor on the name still takes a fraction of a pixel
    from each button, enough for Chromium to replace its last characters. */
-.p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.chat-cli) h1 { flex: 0 1 auto; min-width: min(7ch, 28%); }
+/* M-5467: the least the name keeps, and what the rest of the row leaves free for it, are one number. In ch they were two:
+   the name's letters are larger than the row's, so together they were a few pixels too wide and slid under the tabs. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.chat-cli) { --hd-name-min: min(calc(4.2 * var(--fs-lg)), 28%); }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.chat-cli) h1 { flex: 0 1 auto; min-width: var(--hd-name-min); }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) {
-  flex: none; max-width: calc(100% - min(8ch, 30%) - var(--s-3));
+  flex: none; max-width: calc(100% - var(--hd-name-min) - var(--s-3));
   display: flex; align-items: center; min-width: 0; gap: var(--s-2); overflow: hidden;
 }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) > .chat-cli {
