@@ -3957,7 +3957,7 @@ export function handleWebRequest(
       const person = webPersonOf(req, url, ctx);
       if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
       const instCfg = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, instance) ? ctx.fleetConfig.instances[instance] : undefined;
-      if (isWindowsInstance(instCfg) || !ctx.sendQueuedNow) { json(res, 404, { error: "not available for this agent" }); return; }
+      if (isWindowsInstance(instCfg) || pairedLinux(instCfg) || !ctx.sendQueuedNow) { json(res, 404, { error: "not available for this agent" }); return; }
       const closed = subTopicClosedRefusal(ctx, instance);
       if (closed) { json(res, 409, { error: closed.error, code: closed.code }); return; }
       const row = ctx.webChatHistory?.findByMessageId(instance, messageId);
@@ -6659,7 +6659,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // the message queues normally (#3731 review §4). Cancelling is allowed only for the running turn's author or a fleet admin (must-fix 3).
       const steerAdmin = !guest && !gatewayRequestContext(req) && adminAdmissionOf(req, requestUrl, ctx) !== null;
       const steerRestricted = !steerAdmin && ctx.classicContactRestricted?.(instance) === true;
-      const steerMode = steerAsked && !fromScene && !native && !guest && !gatewayRequestContext(req) && !steerRestricted
+      const steerMode = steerAsked && !fromScene && !native && !linux && !guest && !gatewayRequestContext(req) && !steerRestricted
         ? ctx.webSteerMode?.(instance, { user_id: person.userId, source: "web" }, steerAdmin) ?? "idle" : "idle";
       const asSteer = steerMode === "add" || steerMode === "interrupt" || steerMode === "native";
       const steerMark: WebSteerState | undefined = steerMode === "add" ? "added" : steerMode === "interrupt" ? "interrupted" : steerMode === "native" ? "sent"

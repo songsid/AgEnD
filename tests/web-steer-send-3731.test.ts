@@ -367,4 +367,73 @@ describe("FleetManager.sendHumanControl actor_admin stamping (Must-Fix 3)", () =
     fm.sendHumanControl("a", { type: "steer", content: "hi", meta: { user_id: "admin" } }, undefined, "hi", { admin: true });
     expect(sent[1].meta.actor_admin).toBe("1");
   });
+
+  it("refuses detachedRoomChild on sendHumanControl (#5920 review #7)", () => {
+    const sent: any[] = [];
+    fm.instanceIpcClients.set("a", { connected: true, send: (p: any) => { sent.push(p); return true; } });
+    vi.spyOn(FleetManager as any, "detachedRoomChild").mockReturnValue(true);
+    const ok = fm.sendHumanControl("a", { type: "steer", content: "hi", meta: { user_id: "admin" } }, undefined, "hi", { admin: true });
+    expect(ok).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it("drops cached actor_admin when retaining a human_control steer in deliveryOutbox (#5920 review #8)", () => {
+    const admittedRows: any[] = [];
+    const origAdmission = fm.requestContextAdmission;
+    const origOutbox = fm.deliveryOutbox;
+    try {
+      fm.requestContextAdmission = { available: () => false };
+      fm.deliveryOutbox = { admit: (row: any) => { admittedRows.push(row); return { delivery: row, inserted: true }; } };
+      vi.spyOn(fm, "humanReceiptPayload").mockImplementation((_n: unknown, p: unknown) => p);
+      vi.spyOn(fm, "scheduleDeliveryOutboxPump").mockImplementation(() => {});
+      const ok = fm.sendHumanControl("a", { type: "steer", content: "held steer", meta: { user_id: "admin" } }, undefined, "held steer", { admin: true });
+      expect(ok).toBe(true);
+      expect(admittedRows).toHaveLength(1);
+      expect(admittedRows[0].kind).toBe("human_control");
+      expect(admittedRows[0].payload.meta.actor_admin).toBeUndefined();
+    } finally {
+      fm.requestContextAdmission = origAdmission;
+      fm.deliveryOutbox = origOutbox;
+    }
+  });
+
+  it("deletes earlySteer entry once emitSseEvent('message') consumes it (#5920 review #6)", () => {
+    const mid = "web-early-clean-1";
+    fm.reportSteer("a", mid, "added");
+    expect((fm as any).earlySteer.get(mid)).toBe("added");
+    fm.emitSseEvent("message", { instance: "a", sender: "me", role: "user", text: "hi", ts: new Date().toISOString(), messageId: mid });
+    expect((fm as any).earlySteer.has(mid)).toBe(false);
+    expect(fm.webChatHistory.findByMessageId("a", mid)?.steer).toBe("added");
+  });
+});
+
+describe("#5920 review #4 & #5: public-link /ui/command /steer block and Linux runtime guard", () => {
+  it("POST /ui/command /steer over the Hub gateway (public link) is refused with 403 and never steers (#5920 review #4)", async () => {
+    fm.instanceIpcClients.set("a", { connected: true, send: () => true });
+    const sendSteerSpy = vi.spyOn(fm.topicCommands, "sendSteer");
+    const controlSpy = vi.spyOn(fm, "sendHumanControl");
+    const r = await viaGateway("/ui/command", { instance: "a", command: "steer", args: "sneak in" }, gatewayAdminSession());
+    expect(r.status).toBe(403);
+    expect(String(r.body?.error ?? "")).toMatch(/public link/i);
+    expect(sendSteerSpy).not.toHaveBeenCalled();
+    expect(controlSpy).not.toHaveBeenCalled();
+  });
+
+  it("paired Linux runtime: /ui/send steer: true routes via deliverHumanToInstance (not sendWebSteer) and /ui/send-now returns 404 (#5920 review #5)", async () => {
+    fm.fleetConfig.instances.lx = { working_directory: dir, backend: "claude-code", runtime: "linux" };
+    try {
+      const normal = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+      const steer = vi.spyOn(fm, "sendWebSteer").mockReturnValue(true);
+      vi.spyOn(fm, "webSteerMode").mockReturnValue("native");
+      const sid = adminSession();
+      const r = await raw(port, "POST", "/ui/send", write(sid), JSON.stringify({ instance: "lx", message: "hello linux", steer: true }));
+      expect(r.status).toBe(200);
+      expect(steer).not.toHaveBeenCalled();
+      expect(normal).toHaveBeenCalledOnce();
+      const sn = await raw(port, "POST", "/ui/send-now", write(sid), JSON.stringify({ instance: "lx", messageId: "web-lx-0001" }));
+      expect(sn.status).toBe(404);
+    } finally {
+      delete fm.fleetConfig.instances.lx;
+    }
+  });
 });

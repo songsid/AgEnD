@@ -346,7 +346,8 @@ export function linkWorkBarCss(doc = typeof document !== "undefined" ? document 
 linkWorkBarCss();
 
 import { activityDrawCtx, activityInfo, activityInfoStore, activityOffered, activityPrefs, composeActivity, mountActivity, observeActivity, setActivityOn, setActivityThinking } from "./chat-activity.js";
-import { splitQueued } from "./chat-activity-groups.js";
+// #3731: namespace import with runtime feature check so a tab caching an older chat-activity-groups.js never fails to link (M-4548).
+import * as chatActivityGroups from "./chat-activity-groups.js";
 import { timeText } from "/assets/clock-text.js";
 import { PromptCard } from "./prompt-card.js";
 /** The composer's textarea (#2342: text put back into it is a step Ctrl+Z goes back from). */
@@ -535,7 +536,8 @@ const agentBusy = (name) => R().isBusy(store.state.exec[name]);
 const agentSince = (name) => { const t = store.state.workingSince[name]; return t == null ? null : Date.now() - (performance.now() - t); };
 // #3731: a message waiting for the running turn is at the bottom, below the work block; one that has been handed over is where that happened.
 const rowsOf = (name) => {
-  const { main, tail } = splitQueued(store.threadRows(name));
+  const rows = store.threadRows(name);
+  const { main, tail } = typeof chatActivityGroups.splitQueued === "function" ? chatActivityGroups.splitQueued(rows) : { main: rows, tail: [] };
   return (activityShown() ? composeActivity(name, main, Date.now(), { busy: agentBusy(name), since: agentSince(name) }) : main).concat(tail);
 };
 const publicLinkPage = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";

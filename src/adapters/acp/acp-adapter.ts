@@ -365,13 +365,14 @@ export class AcpAdapter implements CliAdapter {
   }
 
   /**
-   * Add `text` to the running turn without cancelling it (`profile.interject`): with the CLI's own method (grok: true only when it says it took
-   * it), or as a second `session/prompt` that the CLI folds into the turn (agy: true unless it refuses at once). An error, a refusal or no
-   * running turn is false and the caller falls back to cancel and a new prompt (only when the sender may cancel). Never called without a running turn.
-   * The turn then ends when its prompt and the added one have both answered (`prompt`). `onLateRefusal`: after this returned `"taken"` for `prompt`,
-   * the CLI refused the second prompt after the initial 400 ms window; the caller re-admits the message.
+   * Add `text` to the running turn without cancelling it (`profile.interject`): with the CLI's own method (grok: `"taken"` only when it says
+   * it took it, or `"announced"` if its answer timed out after `_x.ai/session/interjection`), or as a second `session/prompt` that the CLI folds
+   * into the turn (agy: `"folded"` unless it refuses within 400 ms). An error, a refusal or no running turn is false and the caller falls back
+   * to cancel and a new prompt (only when the sender may cancel). Never called without a running turn. The turn then ends when its prompt and
+   * the added one have both answered (`prompt`). `onLateRefusal`: after this returned `"folded"` for `prompt`, the CLI refused the second prompt
+   * after the initial 400 ms window; the handler is attached before pushing onto `extraPrompts` so it always runs before `prompt()` can resolve.
    */
-  async interject(text: string, onLateRefusal?: (error: Error) => void): Promise<false | "taken" | "announced"> {
+  async interject(text: string, onLateRefusal?: (error: Error) => void): Promise<false | "taken" | "announced" | "folded"> {
     const spec = this.opts.profile.interject, client = this.client, sessionId = this.session;
     if (!spec || this.interjectGate !== "verified" || !client?.isRunning || !sessionId || this.turn === null) return false;
     try {
@@ -388,13 +389,24 @@ export class AcpAdapter implements CliAdapter {
           throw err;
         }
       }
+      let late = false;
       const added = this.request(client, sessionId, text);
+      // Attach late-refusal handling BEFORE pushing onto extraPrompts: if the first prompt resolves first and `added` rejects after 400 ms,
+      // `onLateRefusal` must run before `prompt()`'s `.catch(() => prev)` can resolve the turn as `end_turn` and settle this message as delivered.
+      const tracked = added.catch(err => {
+        if (late) {
+          this.opts.logger.warn({ error: (err as Error).message }, "acp: the CLI refused the added prompt after taking it");
+          onLateRefusal?.(err as Error);
+        }
+        throw err;
+      });
+      tracked.catch(() => undefined);
       // Registered before anything is awaited: the CLI answers the first prompt the moment it takes the second, and the turn must not end then.
-      this.extraPrompts.push(added);
+      this.extraPrompts.push(tracked);
       const refused = await Promise.race([added.then(() => false, () => true), new Promise<boolean>(r => { const t = setTimeout(() => r(false), 400); t.unref?.(); })]);
       if (refused) throw new Error("the CLI refused a second prompt while one runs");
-      added.catch(err => { this.opts.logger.warn({ error: (err as Error).message }, "acp: the CLI refused the added prompt after taking it"); onLateRefusal?.(err as Error); });
-      return "taken";
+      late = true;
+      return "folded";
     } catch (err) { this.opts.logger.warn({ error: (err as Error).message }, "acp: the CLI did not take the interjection"); return false; }
   }
 

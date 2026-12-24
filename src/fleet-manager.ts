@@ -11193,7 +11193,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             ? rawMeta.from_instance : claimed.sourceInstance } : {}),
           correlation_id: claimed.correlationId ?? String(rawMeta.correlation_id ?? ""),
         };
-        if (humanControl) { payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed); }
+        if (humanControl) {
+          // #3731: never carry a cached admin mark across a retained outbox retry (sender privileges may have changed).
+          if (payload.meta && typeof payload.meta === "object" && "actor_admin" in (payload.meta as Record<string, unknown>)) {
+            const { actor_admin: _stale, ...restMeta } = payload.meta as Record<string, unknown>;
+            payload.meta = restMeta;
+          }
+          payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed);
+        }
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
         // M-4350 PR 2 (§9): an instance's message carries the sub-topic notes held for its target — never a Hub turn, nor
         // a message from one of the target's own sub-topics. Consumed once the daemon took it.
@@ -14250,7 +14257,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Synchronous steer/btw handoff, using the same evidence and owner binding. */
   sendHumanControl(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string, opts: { admin?: boolean } = {}): boolean {
-    if (this.shuttingDown || this.requestContextAdmission?.available() !== false && !this.instanceIpcClients.get(instanceName)?.connected) return false;
+    if (this.shuttingDown || FleetManager.detachedRoomChild(this, instanceName) || this.requestContextAdmission?.available() !== false && !this.instanceIpcClients.get(instanceName)?.connected) return false;
     // #3731 review must-fix 3: whether the sender is a fleet admin is the fleet's to say, never the payload's. A chat person is judged by the
     // platform identity; a web sender by the dashboard's own admission (`opts.admin`, from /ui/send or /ui/command). An ACP runner reads it to
     // allow cancelling a turn someone else started; a tmux runner ignores it.
@@ -14264,8 +14271,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       try {
         if (!this.deliveryOutbox) throw Error("Held human control storage unavailable");
         const key = `human-control:${id ?? randomUUID()}`;
+        // Drop cached actor_admin before storing in outbox so a later retry never acts under stale admin authority.
+        const { actor_admin: _cached, ...retainedMeta } = (admitted.meta ?? {}) as Record<string, unknown>;
         this.deliveryOutbox.admit({ operationId: key, sourceKey: key, sourceInstance: "agend-system",
-          sourceDaemonBootId: this.managerBootId, targetInstance: instanceName, kind: "human_control", payload: admitted });
+          sourceDaemonBootId: this.managerBootId, targetInstance: instanceName, kind: "human_control", payload: { ...admitted, meta: retainedMeta } });
         this.scheduleDeliveryOutboxPump();
         return true; // Acknowledged only after durable admission; publishing/aborting wakes the existing pump.
       } catch (error) {
@@ -28951,7 +28960,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return { status: 200, text: await this.applyBackendSwitch(instance, entry.args, entry.from, stillCurrent) };
       },
       cancel: (instance) => this.cancelInstance(instance),
-      steer: (instance, text, originalBody) => this.topicCommands.sendSteer(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }, { admin: opts.localAdmin === true && !opts.gateway && !opts.guest }),
+      steer: (instance, text, originalBody) => opts.gateway
+        ? t("web.command_public_refused", "/steer")
+        : this.topicCommands.sendSteer(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }, { admin: opts.localAdmin === true && !opts.guest }),
       btw: (instance, text, originalBody) => this.topicCommands.sendBtw(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }),
       pauseWake: (instance, action) => this.topicCommands.runPauseWake(instance, action),
       save: (instance, filename) => this.topicCommands.sendSave(instance, filename),
@@ -33261,12 +33272,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
       const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; steer?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown; before?: unknown };
+      const early = typeof m.messageId === "string" ? this.earlySteer.get(m.messageId) : undefined;
+      if (early !== undefined && typeof m.messageId === "string") this.earlySteer.delete(m.messageId);
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
         messageId: typeof m.messageId === "string" ? m.messageId : undefined,
         anchor: typeof m.anchor === "string" ? m.anchor : undefined,
-        steer: (typeof m.messageId === "string" ? this.earlySteer.get(m.messageId) : undefined) ?? m.steer,
+        steer: early ?? m.steer,
         character: m.character,
         role: typeof m.role === "string" ? m.role : undefined,
         retryOwner: m.retryOwner,

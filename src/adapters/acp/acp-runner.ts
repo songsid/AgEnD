@@ -990,10 +990,12 @@ export class AcpRunner extends EventEmitter {
   private async interjectInto(turn: NonNullable<AcpRunner["turn"]>, content: string, meta: Record<string, string>, deliveryEpoch: number, admin: boolean, kind: InboundItem["kind"]): Promise<void> {
     const status = statusOf(meta);
     const receipt = { content, meta, kind };
-    let taken: false | "taken" | "announced" = false;
+    let taken: false | "taken" | "announced" | "folded" = false;
+    let refusedLate = false;
     let record: { stepId: string; durable?: { deliveryId: string; attemptNo: number } } | null = null;
     try {
       taken = await this.adapter.interject(this.format(content, meta), error => {
+        refusedLate = true;
         // The CLI took the message and then refused it: it was not delivered, and what was reported about it is taken back.
         if (status) { const at = turn.interjected.findIndex(s => s.messageId === status.messageId); if (at >= 0) turn.interjected.splice(at, 1); }
         if (record) this.steps.refuseUserMessage(record.stepId);
@@ -1013,12 +1015,13 @@ export class AcpRunner extends EventEmitter {
         if (status) this.emit("message_steered", { ...status, steer: "refused" });
       });
     } catch { taken = false; }
+    if (refusedLate) return;
     if (!taken) {
       this.log.info({ name: this.name }, "acp: the CLI did not take the interjection; interrupting the turn instead (if the sender may), else it waits");
       this.admit(content, meta, deliveryEpoch, { kind, interrupt: { admin }, native: false });
       return;
     }
-    const endedNormally = taken === "announced" && turn.ended === "end_turn" && !turn.cancelled;
+    const endedNormally = (taken === "announced" || taken === "folded") && turn.ended === "end_turn" && !turn.cancelled;
     if (!endedNormally && (this.turn !== turn || turn.cancelled || turn.ended !== null)) {
       this.log.warn({ name: this.name, ended: turn.ended }, "acp: the turn ended or was cancelled while the interjection was in flight; sending the message again as its own");
       this.admit(content, meta, deliveryEpoch, { kind, interrupt: { admin }, native: false });
