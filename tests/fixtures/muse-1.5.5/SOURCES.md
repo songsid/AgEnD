@@ -15,4 +15,6 @@ when a session on another computer of a signed-in account writes through its mak
   That alone made the upstream check say MAJOR.
 * The workspace question names MCP servers, and says "load and run".
 * `/model` and `/effort` in a running session: the same answers, and the next request carries them.
-* Both versions ask an "Auto-review" judge before a person. The approval prompts here were taken with `--approval-judge off`.
+
+In both versions alike: an "Auto-review" judge answers an approval before a person does, so the two approval prompts here were taken with
+`--approval-judge off`; and a memory note is written without a question.

@@ -23,6 +23,10 @@ describe("Muse 1.5.5: what a person answers", () => {
   it.each(["question", "question-narrow", "question-multi", "question-review"])("%s is held", name => {
     const s = pane(name); expect(museQuestionActive(s)).toBe(true); expect(running(s)[0]).toMatchObject(held); expect(keys(s)).toEqual([]); expect(backend.isPeriodicRedrawIdlePane(s)).toBe(false);
   });
+  it.each(["approval-stage", "approval-outside-sandbox"])("%s: whether a command may run is held for a person", name => {
+    const s = pane(name); expect(s).toContain("Would you like to run the following command?"); expect(museApprovalPromptActive(s)).toBe(true);
+    expect(running(s)[0]).toMatchObject({ ...held, interactionKind: "permission" }); expect(keys(s)).toEqual([]); expect(backend.isPeriodicRedrawIdlePane(s)).toBe(false);
+  });
   it("sign-in is held, and so is the question about local work at the end", () => {
     expect(running(pane("logged-out"))[0]).toMatchObject({ holdOnly: true, keys: [] }); expect(keys(pane("logged-out"))).toEqual([]);
     expect(museLocalWorkQuitActive(pane("quit-local-work"))).toBe(true); expect(keys(pane("quit-local-work"))).toEqual([]);
@@ -31,7 +35,7 @@ describe("Muse 1.5.5: what a person answers", () => {
 
 describe("Muse 1.5.5: what AgEnD does itself", () => {
   it("trusts the workspace, whose question now names MCP servers too, and skips the first run's colours", () => {
-    expect(pane("workspace")).toContain("MCP servers, and plugin config to load and run"); expect(starting(pane("workspace")).map(d => d.keys)).toEqual([["1", "Enter"]]);
+    expect(pane("workspace")).toContain("MCP servers, and plugin config to load and run"); for (const w of ["workspace", "workspace-narrow"]) expect(starting(pane(w)).map(d => d.keys), w).toEqual([["1", "Enter"]]);
     expect(starting(pane("colors")).map(d => d.keys)).toEqual([["Escape"]]); expect(backend.isPeriodicRedrawIdlePane(pane("colors"))).toBe(false);
   });
   it("tells a turn from a free box, and reads the two limits", () => {
