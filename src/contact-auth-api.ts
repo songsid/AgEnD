@@ -73,7 +73,7 @@ export function handleContactAuthorizationApi(req: IncomingMessage, res: ServerR
       }
       const code = error instanceof Error ? error.message : "unavailable";
       const status = code === "forbidden" ? 403 : code === "not-found" ? 404
-        : ["conflict", "origin-waiting", "already-decided", "expired", "stale-generation", "operation-conflict"].includes(code) ? 409
+        : ["conflict", "origin-waiting", "origin-conclusion-waiting", "already-decided", "expired", "stale-generation", "operation-conflict"].includes(code) ? 409
         : ["invalid-request", "invalid-grant", "invalid-approver", "invalid-cursor", "invalid-decision", "invalid-grant-origin"].includes(code) ? 400 : 503;
       answer(res, status, { error: status === 503 ? "unavailable" : code });
     }
