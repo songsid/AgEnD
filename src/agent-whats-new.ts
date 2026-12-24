@@ -6,6 +6,7 @@
  * ToolSearch `select:`, the server's tools/list_changed and `--system-prompt-snapshot off` all leave it; only a
  * compaction drops it. Its client checks a call against the LIVE schema, so a parameter missing from the old copy still
  * reaches AgEnD: the notice says to pass it anyway. Codex, kiro and muse list the tools afresh on resume.
+ * Since about 2.1.345 a restart does refresh some changed definitions, but not all (M-5476: `reply` stayed two weeks old).
  *
  * - Curated entries, one line each with the exact parameter names (#1634's audit); not the changelog.
  * - `<instanceDir>/whats-new.json` records which entry ids the instance has been told. Only entries it has not been
@@ -168,6 +169,9 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // M-4302 P2 (docs/design/agent-secrets.md §4): leader copy PASS 12-10.
   { id: "2.4-reply-secret-request", since: "2.4.4-beta.8", tools: ["reply"],
     text: "reply can ask one person for a secret: `secret_request: { name, for }` through the masked dashboard form. Use agend secret list to see the saved name and level." },
+  // M-5476: said again for 2.5.0. An agent that went past 2.4.4 was never told, and its record can't tell that from "told".
+  { id: "2.5-secrets-skill", since: "2.5.0-beta.11", tools: ["reply"], audience: ["general", "worker"],
+    text: "Need a password, API key or token from someone? Never ask for it in a chat. `reply` takes `secret_request: { name, for }`, and the person enters it in a masked form. Use a saved one with `agend secret exec`. The `secrets` skill has the details." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */
