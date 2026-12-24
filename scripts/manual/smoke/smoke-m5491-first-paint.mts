@@ -14,56 +14,65 @@ await seedChat(fx, [NAME] as any, 29);          // the last one is a message; it
 let bad = 0; const ok = (what: string, pass: boolean, seen?: unknown) => { if (!pass) bad++; console.log(`${pass ? "ok  " : "FAIL"} ${what}${seen === undefined ? "" : ` — ${JSON.stringify(seen)}`}`); };
 
 /**
- * In the page: one line per painted frame that differs from the one before. Read right after the paint (a message sent from the frame's callback): in the
- * callback itself the chat isn't laid out yet, and its scroll to the end, which comes with the layout, looked like a jump. `late`: how long after the callback.
+ * In the page: one line per frame that differs from the one before, read as it is about to be painted. An observer made in the frame's own callback runs
+ * after the layout and after every observer the app has, so also after the chat's scroll to its end, and before the paint.
  */
-const RECORD = `(() => { const log = (window.__frames = []), after = new MessageChannel(); let last = "", asked = 0;
+const RECORD = `(() => { const log = (window.__frames = []); let last = "";
   const colour = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c && c !== "transparent" && !/, 0\\)$/.test(c)) return c; } return "none"; };
   const seen = (s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden" ? e : null; };
   const at = (e, side) => (e ? Math.round(e.getBoundingClientRect()[side]) : null);
-  after.port1.onmessage = () => { const late = Math.round(performance.now() - asked); if (document.body) { const msgs = [...document.querySelectorAll(".p-chat .msg[data-key]")], newest = msgs.at(-1), head = seen(".panel-head") || seen(".fp-head") || seen(".sk-boot-head"), box = seen(".composer-box") || seen(".fp-box");
+  const read = (ms) => { const msgs = [...document.querySelectorAll(".p-chat .msg[data-key]")], newest = msgs.at(-1), head = seen(".panel-head") || seen(".fp-head") || seen(".sk-boot-head"), box = seen(".composer-box") || seen(".fp-box");
       const now = { first: !!seen(".fp") || !!seen(".sk-boot"), head: head ? colour(head) : null, headH: head ? Math.round(head.getBoundingClientRect().height) : null, title: seen(".panel-head h1")?.textContent.trim() ?? null, search: !!seen(".panel-head .sb-search"),
         middle: colour(seen(".chat-main") || seen(".chat-to-come") || seen(".fp") || document.body), messages: msgs.length, newest: newest?.dataset.key ?? null, bottom: at(newest, "bottom"), box: at(box, "top"), boxColour: box ? colour(box) : null,
         composer: !!seen(".p-chat textarea"), tools: document.querySelectorAll(".p-chat .msg.agent .msg-tools").length, kept: !!seen(".kept-line"), accent: getComputedStyle(document.querySelector(".p-chat") || document.documentElement).getPropertyValue("--accent").trim() };
-      const s = JSON.stringify(now); if (s !== last) { last = s; log.push({ ms: Math.round(asked), late, ...now }); } } requestAnimationFrame(frame); };
-  const frame = () => { asked = performance.now(); after.port2.postMessage(0); };
+      const s = JSON.stringify(now); if (s !== last) { last = s; log.push({ ms, ...now }); } };
+  const frame = () => { requestAnimationFrame(frame); if (!document.body) return; const ms = Math.round(performance.now()), eye = new ResizeObserver(() => { eye.disconnect(); read(ms); }); eye.observe(document.body); };
   requestAnimationFrame(frame); })();`;
 const LATE = Number(process.env.LATE_MS ?? 120), ANSWER = Number(process.env.ANSWER_MS ?? 900), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 for (const c of matrix(process.env.CASES ?? "phone-dark-zh-TW,phone-light-en,desk-dark-en")) {
-  const tag = `${c.device}-${c.theme}-${c.lang}`, { ctx, page, csp } = await fx.page(c, { path: `/ui/chat/${encodeURIComponent(NAME)}` }); console.log(`\n== ${tag}`);
+  const tag = `${c.device}-${c.theme}-${c.lang}`, { ctx, page } = await fx.page(c, { path: `/ui/chat/${encodeURIComponent(NAME)}` }); console.log(`\n== ${tag}`);
   await page.waitForSelector(".p-chat textarea", { timeout: 20_000 }); await page.waitForSelector(".p-chat .msg[data-key]"); await wait(5_500);          // seen, kept and remembered
-  // The next visit, as a phone on a slow line: from the app's start address, like the home-screen app. Measured first without a picture: taking one slows the
-  // page down, and in WebKit it adds a style of its own, which the page's policy reports. Then once more for the pictures.
+  // The next visits, as a phone on a slow line: from the app's start address, like the home-screen app, each in a page of its own while the one before is
+  // still open, so that no style sheet comes from the memory of a page that had it.
   await ctx.addInitScript({ content: RECORD });
-  await ctx.route((u: URL) => u.pathname.startsWith("/assets/") || u.pathname.startsWith("/ui/js/"), async (r: any) => { await wait(LATE); await r.continue().catch(() => {}); });
+  let late = LATE, noStore = false;
+  await ctx.route((u: URL) => u.pathname.startsWith("/assets/") || u.pathname.startsWith("/ui/js/"), async (r: any) => {
+    try { const res = noStore ? await r.fetch() : null; await wait(late); await (res ? r.fulfill({ response: res, headers: { ...res.headers(), "cache-control": "no-store" } }) : r.continue()); } catch { /* the page is gone */ }
+  });
   await ctx.route((u: URL) => ["/ui/history", "/ui/themes", "/ui/events", "/ui/stream"].includes(u.pathname), async (r: any) => { await wait(ANSWER); await r.continue().catch(() => {}); });
-  const settled = async () => { await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]") && !!document.querySelector(".p-chat textarea"), null, { timeout: 20_000 }); await wait(1_200); };
-  await page.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await settled();
-  const frames = await page.evaluate("window.__frames") as any[], v = await csp(), paint = await page.evaluate(() => Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1)), end = frames.at(-1);
-  const sheet = await page.evaluate(() => Math.round(performance.getEntriesByType("resource").find((e) => e.name.includes("/app.css") && (e as any).responseEnd > 0)?.responseEnd ?? -1)) as number;
+  let at = page; const next = async () => { const p = await ctx.newPage(), old = at; at = p; return { p, done: () => old.close().catch(() => {}) }; };
+  /** When the page's first style sheet was there, in ms from its start; -1: none yet. */
+  const sheetAt = (p: any) => p.evaluate("(() => { const e = performance.getEntriesByType('resource').filter((x) => /[.]css/.test(x.name) && x.responseEnd > 0).map((x) => Math.round(x.responseEnd)); return e.length ? Math.min(...e) : -1; })()") as Promise<number>;
+  const settled = async (p: any) => { await p.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]") && !!document.querySelector(".p-chat textarea"), null, { timeout: 20_000 }); await wait(1_200); };
+  // Measured without a picture: taking one slows the page down, and in WebKit it adds a style of its own, which the page's policy reports.
+  let seen: any, sheet = -1;
+  for (const off of [false, true]) {
+    noStore = off; const { p, done } = await next(); await p.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await settled(p); await done();
+    seen = p; sheet = await sheetAt(p); console.log(`     first style sheet after ${sheet} ms (held ${LATE} ms${off ? ", caching off" : ""})`); if (sheet >= LATE) break;
+  }
+  ok("the measurement is valid: the style sheets were held back", sheet >= LATE, sheet);
+  const frames = await seen.evaluate("window.__frames") as any[], v = await seen.evaluate("window.__csp || []") as string[], paint = await seen.evaluate(() => Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1)), end = frames.at(-1);
   // As text: tsx gives a named function in here a helper that the page doesn't have.
-  const links = await page.evaluate(`(() => { const l = [...document.querySelectorAll('link[rel="stylesheet"]')];
+  const links = await seen.evaluate(`(() => { const l = [...document.querySelectorAll('link[rel="stylesheet"]')];
     return { body: l.filter((x) => !document.head.contains(x)).length, order: ["tokens", "app", "loading", "chat-work-bar"].map((n) => l.findIndex((x) => x.getAttribute("href").includes("/" + n + ".css"))) }; })()`) as { body: number; order: number[] };
-  const go = page.goto(`${fx.base}/ui`, { waitUntil: "commit" }).catch(() => {}), t0 = Date.now(), shots: Array<[number, Buffer]> = [];
-  await go; for (let k = 0; k < 14; k++) { try { shots.push([Date.now() - t0, await page.screenshot({ timeout: 3_000 })]); } catch { /* the page is moving on */ } await wait(120); }
   // The very first frame, held: no style sheet and no script arrives while the picture is taken.
-  await ctx.route((u: URL) => u.pathname.startsWith("/assets/") || u.pathname.startsWith("/ui/js/"), async (r: any) => { await wait(2_500); await r.continue().catch(() => {}); });
-  await page.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await wait(700);
-  const first = await page.screenshot({ timeout: 1_500 }).catch(() => null); if (first) writeFileSync(join(OUT, `${tag}-first.png`), first);
-  const bare = await page.evaluate("performance.getEntriesByType('resource').filter((e) => /[.]css/.test(e.name) && e.responseEnd > 0).length") as number;
-  console.log(`     picture of the first frame: ${first ? "taken" : "not possible"}, style sheets there by then: ${bare}`);
+  { const { p, done } = await next(); late = 3_000; await p.goto(`${fx.base}/ui`, { waitUntil: "commit" }); await wait(700);
+    const first = await p.screenshot({ timeout: 1_500 }).catch(() => null), there = await sheetAt(p); if (first) writeFileSync(join(OUT, `${tag}-first.png`), first);
+    console.log(`     picture of the first frame: ${first ? "taken" : "not possible"}, ${there < 0 ? "before any style sheet" : `NOT held: a style sheet was there after ${there} ms`}`); late = LATE; await done(); }
+  const { p: shown1, done } = await next(), go = shown1.goto(`${fx.base}/ui`, { waitUntil: "commit" }).catch(() => {}), t0 = Date.now(), shots: Array<[number, Buffer]> = [];
+  await go; for (let k = 0; k < 14; k++) { try { const png = await shown1.screenshot({ timeout: 3_000 }); shots.push([Date.now() - t0, png]); } catch { /* the page is moving on */ } await wait(120); } await done();
   for (const [ms, png] of shots) writeFileSync(join(OUT, `${tag}-${String(ms).padStart(5, "0")}.png`), png); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
   for (const f of frames) console.log("    ", JSON.stringify(f));
   const chat = frames.filter((f) => f.title !== null), titles = [...new Set(chat.map((f) => f.title))], shown = frames.filter((f) => f.messages > 0), drawn = frames.filter((f) => f.head);
   const same = (rows: any[], k: string) => [...new Set(rows.map((f) => f[k]))];
-  console.log(`     first frame ${frames[0]?.ms} ms, first contentful paint ${paint} ms, messages ${shown[0]?.ms} ms, final ${end?.ms} ms, read at most ${Math.max(...frames.map((f) => f.late))} ms after its frame`);
+  console.log(`     first frame ${frames[0]?.ms} ms, first contentful paint ${paint} ms, messages ${shown[0]?.ms} ms, final ${end?.ms} ms`);
   ok("the raw id is never the title", !titles.some((t) => t.includes(NAME)), titles); ok("no search icon that goes again", c.device !== "phone" || !chat.some((f) => f.search));
   ok("the header's and the middle's colours are the final ones from the first frame", same(drawn, "head").length === 1 && same(drawn, "middle").length === 1, { head: same(drawn, "head"), middle: same(drawn, "middle") });
   ok("the accent is the agent's as soon as there are messages", same(shown, "accent").length === 1, same(shown, "accent")); ok("the box is there with the messages", shown.every((f) => f.composer));
   const kept = shown.filter((f) => f.newest === end.newest); ok("the newest message does not move", same(kept, "bottom").length === 1, same(kept, "bottom")); ok("nor the box", same(drawn.filter((f) => f.box !== null), "box").every((y) => Math.abs(y - end.box) <= 1), same(drawn, "box"));
   ok("nor the header's height", same(drawn, "headH").length === 1, same(drawn, "headH")); ok("no blocked script or style", v.length === 0, v);
-  ok("the first frame doesn't wait for the style sheets", frames[0]?.first && sheet > 0 && frames[0].ms < sheet, { frame: frames[0]?.ms, sheet });
+  ok("the first frame doesn't wait for the style sheets", frames[0]?.first && frames[0].ms < sheet, { frame: frames[0]?.ms, sheet });
   ok("the style sheets end in the head, in their order, so that what is linked later wins", links.body === 0 && links.order.every((x: number, k: number) => x >= 0 && (!k || x > links.order[k - 1])), links); await ctx.close();
 }
 console.log(bad ? `\n${bad} differ` : "\nall ok"); await fx.close(); process.exit(JUDGE && bad ? 1 : 0);
