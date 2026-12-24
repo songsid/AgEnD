@@ -70,6 +70,26 @@ it("keeps the old hex preview contract while the role writer seals the current f
  expect(await control.apply({policy:next,previewDigest:checked.previewDigest},ctx)).toMatchObject({ok:true,policyRevision:2});expect(parseRolePolicy(readHubOperationalPolicy(w.pool)).assignments).toEqual(w.policy.assignments);expect(parseRolePolicy(readHubOperationalPolicy(w.pool)).people).toEqual(next.people);
  expect(await control.apply({policy:next,previewDigest:checked.previewDigest},ctx)).toMatchObject({ok:false});control.close();
 });
+it("the group search answers as it does without roles: unknown for a directory reply it can't use, unsupported with no group search (M-5093)",async()=>{
+ const w=await fixture(),{control,ctx}=shortcut(w),id=randomUUID(),hit={objectId:id,cn:"Scope",dn:"CN=Scope,DC=example,DC=test"};
+ // The rig's directory has no group search.
+ expect(await control.search!({q:"Scope"},ctx)).toEqual({ok:false,reason:"unsupported"});
+ let reply:unknown={ok:false,reason:"unknown"};const asked:string[]=[];
+ Object.assign(w.directory,{groupPolicy:"ad-direct-guid",searchPolicyGroups:async(q:string)=>{asked.push(q);return reply;}});
+ expect(await control.search!({q:"Scope"},ctx)).toEqual({ok:false,reason:"unknown"});
+ reply={ok:true,groups:[hit],truncated:false};
+ expect(await control.search!({q:"Scope"},ctx)).toEqual({ok:true,groups:[hit],truncated:false});
+ expect(asked).toEqual(["Scope","Scope"]);
+ Object.assign(w.directory,{groupPolicy:undefined});   // the group search is there, but not for this kind of directory
+ expect(await control.search!({q:"Scope"},ctx)).toEqual({ok:false,reason:"unsupported"});expect(asked).toHaveLength(2);
+ control.close();
+});
+it("a caller who stopped being current during a failed group search is refused, not told unknown (M-5093)",async()=>{
+ const w=await fixture(),{control,ctx}=shortcut(w);
+ Object.assign(w.directory,{groupPolicy:"ad-direct-guid",searchPolicyGroups:async()=>{w.stop();return{ok:false,reason:"unknown"};}});
+ await expect(control.search!({q:"Scope"},ctx)).rejects.toThrow();
+ control.close();
+});
 it("refuses a shortcut request without the private HTTP identity context",async()=>{
  const w=await fixture(),{control,ctx}=shortcut(w),{roleContext:_private,...unbound}=ctx;
  await expect(control.read(unbound)).rejects.toMatchObject({code:"unavailable"});control.close();

@@ -26541,10 +26541,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * A held CLI dialog's notices: the instance-topic one and the General one, each edited in place while the
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
-  showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
+  showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null, opts?: { again?: boolean }): void {
     if (this.shuttingDown) return;
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText, opts?.again).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText, opts?.again).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */

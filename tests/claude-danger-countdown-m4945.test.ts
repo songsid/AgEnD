@@ -8,8 +8,8 @@
  * Real panes from the isolated rig (scripts/manual/claude-version-audit/m4945-danger.sh: a loopback-only network
  * namespace, its own tmpfs /tmp, scratch homes, the mock API; the host's 2.1.353 binary; paths written as
  * /home/user/project). The commands are the shapes 2.1.353 can't parse the way the shell will: nested command
- * substitutions (short), and the same under 40 echo lines (tall). Decision e836a515: answer No, never Yes; a card that is
- * not proven a shell command's (a tall card whose title scrolled away) is held for a person.
+ * substitutions (short), and the same under 40 echo lines (tall). Decision e836a515: answer No, never Yes; a tall card
+ * whose title scrolled away is declined with Esc when Claude's own warning is in its place (#5906), else held for a person.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -23,12 +23,12 @@ const act = (p: string) => ([backend.getStartupDialogs(), backend.getRuntimeDial
   .map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? (d.holdOnly ? "hold" : d.keys) : null; })[1];
 
 describe("M-4945: a tall dangerous-command card (scroll row under the options)", () => {
-  it("is recognised, and with its title scrolled off screen it is held for a person, never answered", () => {
+  it("is recognised, and with its title scrolled off screen it is declined with Esc, never Yes (#5906)", () => {
     for (const n of ["tall-titleless-bypass-160", "tall-titleless-bypass-80", "tall-titleless-default-160-down"]) {
       const p = pane(n);
       expect(p).toMatch(/^[ \t]*↑ \d+ more lines$/m);
       expect(claudeDangerousCommandPromptState(p).active, n).toBe(true);
-      expect(act(p), n).toBe("hold");
+      expect(act(p), n).toEqual(["Escape"]);
     }
   });
 
