@@ -1538,13 +1538,14 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   // M-5473 (the user): what comes and goes while the agent works — its state and Stop, its subagents, "Waking…" — has one
   // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
-  const workLine = html`<div class="work-line" data-composer-focus><${SubagentProgress} name=${name} />${metaLine
+  // `brief`: beside quick replies there is room for the state's own word only (the header has the agent's name).
+  const workLine = (brief) => html`<div class="work-line" data-composer-focus><${SubagentProgress} name=${name} />${metaLine
     ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
-    : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} />`}</div>`;
+    : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} brief=${brief} />`}</div>`;
   return html`<div data-trust="composer" class="dock"><div class="dock-col">
     <${Prompts} name=${name} />
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
-    ${metaLine ? workLine : null}
+    ${metaLine ? workLine(false) : null}
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
@@ -1881,7 +1882,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
-function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true }) {
+function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false }) {
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
@@ -1910,6 +1911,7 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids,
   if (!kind) return html`<div class="work-bar idle" ref=${bar} data-composer-focus aria-hidden="true"></div>`;
   // #1629: the agent's own working label (its theme), shown as text — only for "working", never for the other states.
   const label = kind === "working" && workingLabel ? workingLabel
+    : brief ? t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking")
     : t(kind === "stuck" ? "chat.stuck" : kind === "stopping" ? "chat.stopping" : kind === "awaiting" ? "chat.awaiting" : "chat.working", shown);   // M-4327: the header's name
   const since = s.workingSince[name];
   // M-2904: Stop is the bar's, while the agent is busy — in the composer row it took the box's width away.
@@ -2177,7 +2179,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       <${QuickActions} name=${name} inst=${inst} lease=${lease} />
       <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
         store=${store} target=${name} />
-      ${status}
+      ${status?.(!!lists?.[scope]?.length)}
     </div>
     <div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}

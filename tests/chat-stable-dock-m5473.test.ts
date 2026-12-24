@@ -15,6 +15,10 @@ it("one place holds the state and the subagents; the dock has no line of its own
   for (const part of ["${SubagentProgress}", "${ChatMetaLine}", "${WorkBar}"]) expect(line, part).toContain(`<${part}`);
   const drawn = dock.slice(dock.indexOf(line) + line.length); expect(drawn).not.toMatch(/SubagentProgress|\$\{WorkBar\}|\$\{ChatMetaLine\}/); expect(drawn.match(/workLine/g)).toHaveLength(2);
 });
+it("beside quick replies the state is its own word, not cut behind the agent's name; a phone's chip says how many", () => {
+  expect(panel).toContain("${status?.(!!lists?.[scope]?.length)}"); expect(panel).toMatch(/: brief \? t\(kind === "stuck" \? "chat\.metaStuck"/);
+  expect(row).toContain('<span class="subagent-count">${runs.length}</span>'); expect(rule(".subagent-count")).toContain("display: none;"); expect(rule("  .work-line .subagent-count")).toContain("display: inline;");
+});
 it("the subagents' list opens over the messages: out of the flow, upward", () => {
   expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toContain("flex-wrap: nowrap;");
 });

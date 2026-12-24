@@ -37,6 +37,7 @@
 .work-line > .subagent-progress { flex: 0 1 auto; min-width: 5rem; margin: 0; border-radius: var(--r-full); max-width: 60%; }
 .work-line > .subagent-progress > summary { min-height: 28px; padding: 0 var(--s-3); flex-wrap: nowrap; white-space: nowrap; font-size: var(--fs-sm); overflow: hidden; }
 .work-line > .subagent-progress > summary .note { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.subagent-count { display: none; }
 .work-line .subagent-panel { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; right: 0; max-width: 40rem; margin-inline-start: auto; padding-top: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); }
 .dock:has(.subagent-progress[open]) { z-index: 6; }
 /* M-3167: the context ring and the model picker beside the box are drawn wherever the composer has them — a phone (M-3115)
@@ -114,9 +115,12 @@
   .chat-meta-stop { min-height: 32px; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font: inherit; font-weight: var(--fw-semibold); }
   .p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .chat-meta-stop { display: none; }   /* M-3198: files-only, Stop stays */
   .p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }   /* M-5473: unseen while the agent works, its place kept */
-  /* The chip: a full tap target, drawn as small as the line; what is cut of it is in its title. */
+  /* The chip: a full tap target, drawn as small as the line. How many there are is all it says; its title and its list say the rest. */
   .work-line > .subagent-progress > summary { position: relative; min-height: 24px; padding: 0 var(--s-2); font-size: var(--fs-xs); overflow: visible; }
   .work-line > .subagent-progress > summary::after { content: ""; position: absolute; inset: calc((24px - var(--tap)) / 2) 0; }
+  .work-line > .subagent-progress { flex: none; min-width: 0; }
+  .work-line .subagent-count { display: inline; font-weight: var(--fw-regular); }
+  .work-line > .subagent-progress > summary .note { display: none; }
   .work-line .subagent-panel { margin-inline: 0; }
   .p-chat .dock:has(.chat-meta) .composer-row { display: none; }
   /* Five lines, then it scrolls: the box's padding is in its height (border-box), and since M-3222 one line with its padding is
