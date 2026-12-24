@@ -27,6 +27,7 @@ it("the replies' list is as high with a scrollbar as without: its room is there 
   const list = rule(".composer-shortcuts .qr-list"); for (const part of ["block-size: calc(var(--qr-btn) + 14px);", "margin-block-end: -6px;", "padding: 4px 4px 0;", "box-sizing: border-box;"]) expect(list).toContain(part);
   // M-5489: 10 px under the chips hold 2 px and an 8 px scrollbar; it ends 2 px above the box (the row's 8 px gap, less these 6).
   expect(rule(".composer-shortcuts .qr-list::-webkit-scrollbar")).toContain("height: 8px;"); expect(list).not.toContain("scrollbar-width");   // Chromium would ignore the drawn one
+  expect(rule(".composer-shortcuts .qr-list::-webkit-scrollbar-thumb")).toContain("var(--text-3) 70%");   // 3.3 to 1 in light, 4.9 in dark; the sidebar's 35% is 1.7 and 2.2
   // The same outer height as the row reserves when folded (.qr-line): button + 14 - 6 = button + 8.
   expect(read("src/ui/shared/app.css")).toContain(".qr-line { min-height: calc(var(--qr-btn) + 8px); }"); expect(read("src/ui/shared/tokens.css")).toMatch(/--s-2: 8px;/);
 });

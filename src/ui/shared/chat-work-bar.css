@@ -26,15 +26,16 @@
 /* Where scrollbars take room (Windows, or a Mac set to show them), the replies get one when the state joins their row, and the
    row grew by it (Prism, #5902). So the list has one height with or without: the chips and, under them, 2 px and an
    8 px scrollbar; 6 of these 10 are in the 8 px gap to the box that is there anyway, so 2 stay free above it (M-5489). The
-   scrollbar is drawn as the sidebar's (.side-section, app.css): no arrows, no track. */
+   scrollbar is drawn as the sidebar's (.side-section, app.css), without arrows or a track, but in a stronger colour: this one
+   is all that says there is more, so it keeps a contrast of 3 to 1. */
 .composer-shortcuts .qr-list { box-sizing: border-box; block-size: calc(var(--qr-btn) + 14px); margin-block-end: -6px; padding: 4px 4px 0; align-items: flex-start; overflow-y: hidden; }
 .composer-shortcuts .qr-list::-webkit-scrollbar { height: 8px; }
 .composer-shortcuts .qr-list::-webkit-scrollbar-track { background: transparent; }
 .composer-shortcuts .qr-list::-webkit-scrollbar-button { display: none; }
-.composer-shortcuts .qr-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-3) 35%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: var(--r-full); }
-.composer-shortcuts .qr-list::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-3) 70%, transparent); background-clip: padding-box; }
+.composer-shortcuts .qr-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-3) 70%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: var(--r-full); }
+.composer-shortcuts .qr-list::-webkit-scrollbar-thumb:hover { background: var(--text-3); background-clip: padding-box; }
 @supports (-moz-appearance: none) {
-  .composer-shortcuts .qr-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-3) 35%, transparent) transparent; }
+  .composer-shortcuts .qr-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-3) 70%, transparent) transparent; }
 }
 /* With the context's controls: theirs is the first row, and the state's; the quick replies have the second. */
 .composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: 30px; }
