@@ -82,7 +82,16 @@
 }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:first-child,
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-new { flex: none; }
-/* M-5469: as much of the model as fits (panel-chat.js fitHeaderModel): all of it, its short name, an ID's end, or nothing. */
+/* M-5472: only the CLI and the model give way by themselves; everything else in the row is whole, or gone, as fitHeaderRow
+   (panel-chat.js) says. Last of all the names of the parent and the computer end in "…". */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) > :not(.chat-cli),
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-of > * { flex: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-note="off"] .sub-topic-kept { display: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="short"]:has(.chat-cli) > :is(.sub-topic-of, .runtime-machine-tag) { flex: 0 1 auto; min-width: 5rem; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub[data-names="short"]:has(.chat-cli) .sub-topic-of > a { flex: 0 1 auto; min-width: 5rem; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .chat-cli-name { display: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-cli="logo"] .cli-product-mark { margin-right: 0; }
+/* M-5469: as much of the model as fits: all of it, its short name, an ID's end, or nothing. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .chat-cli-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model > bdi { display: none; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli[data-fit="short"] > .chat-cli-model::after { content: attr(data-short); direction: ltr; unicode-bidi: isolate; }

@@ -1013,22 +1013,35 @@ const narrowScreen = () => typeof matchMedia === "function" && matchMedia(PHONE_
 /** M-5469: the least of a model ID without a shorter name that is worth showing (its end, after "…"): about ten letters. */
 const MODEL_TAIL_MIN = 64;
 /**
- * M-5469: how the header shows the model, as the room allows: all of it; its short name; the end of an ID that has none; or
- * nothing, never a leftover like ")". Tried in that order on the drawn strip (model-picker.css reads data-fit), before anything is painted.
+ * What the header's row beside the name gives up for the rest to be whole, in this order (M-5469, M-5472), so that no label is
+ * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
+ * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; and last, the names of the parent
+ * and the computer end in "…". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
-export function fitHeaderModel(strip) {
+export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const model = strip.querySelector(".chat-cli-model"), short = model?.getAttribute("data-short");
-  if (!model) return "full";
-  const cut = () => model.scrollWidth > model.clientWidth;
+  const over = () => row.scrollWidth > row.clientWidth || strip.scrollWidth > strip.clientWidth;
+  const whole = () => !over() && !(model && model.scrollWidth > model.clientWidth);
   const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
+  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [strip, "data-cli"]]) el.removeAttribute(name);
   show("full");
-  if (!cut()) return "full";
-  if (short) return show("short") && !cut() ? "short" : show("none");
-  return model.clientWidth >= MODEL_TAIL_MIN ? show("tail") : show("none");
+  if (whole()) return "full";
+  if (row.querySelector(".sub-topic-kept")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
+  if (model) {
+    if (short) { show("short"); if (whole()) return "short"; }
+    else { show("tail"); if (!over() && model.clientWidth >= MODEL_TAIL_MIN) return "tail"; }
+    show("none"); if (!over()) return "none";
+  }
+  if (!strip.querySelector(".cli-product-mark")) { row.setAttribute("data-names", "short"); return "none"; }
+  strip.setAttribute("data-cli", "logo");
+  if (over()) row.setAttribute("data-names", "short");
+  return "logo";
 }
 /**
  * The desktop header's "Claude Code · Opus 5.6": two ways to /backend and /model (#5552), or the same as text for a guest.
- * The model's whole name is its button's name and tooltip; while there is no room for that button, they are the CLI's.
+ * The model's whole name is its button's name and tooltip; while there is no room for that button, they are the CLI's, as is
+ * the CLI's own name while only its logo shows.
  */
 function HeaderCli({ inst, guest, onPick }) {
   const strip = useRef(null), [gone, setGone] = useState(false);
@@ -1037,21 +1050,21 @@ function HeaderCli({ inst, guest, onPick }) {
   const brief = shortModelName(String(model).replace(/\s*（[^）]*）\s*$/, "")), short = brief && brief !== model ? brief : undefined;
   const modelTitle = inst.model ? t("chat.chipModel", modelText(inst)) : mw("model"), cliName = `${mw("backend")} · ${cli}${gone ? ` · ${model}` : ""}`;
   useLayoutEffect(() => {
-    const el = strip.current, row = el?.closest?.(".panel-title");
-    if (!el || !row || typeof ResizeObserver !== "function") return undefined;
-    const fit = () => setGone(fitHeaderModel(el) === "none");
+    const el = strip.current, row = el?.closest?.(".panel-sub"), room = el?.closest?.(".panel-title");
+    if (!el || !row || !room || typeof ResizeObserver !== "function") return undefined;
+    const fit = () => setGone(["none", "logo"].includes(fitHeaderRow(row, el)));
     fit();
-    const watch = new ResizeObserver(fit);                     // the row's own width: the window, the sidebar, the tabs beside it
-    watch.observe(row);
+    const watch = new ResizeObserver(fit);                     // the room it has: the window, the sidebar, the tabs beside it
+    watch.observe(room);
     return () => watch.disconnect();
   });
-  return html`<span class="chat-cli" ref=${strip} title=${!buttons && gone ? model : undefined}>
+  return html`<span class="chat-cli" ref=${strip} title=${!buttons && gone ? `${cli}${model ? ` · ${model}` : ""}` : undefined}>
       ${buttons ? html`
         <button type="button" class="hd-chip chat-model-entry" title=${gone ? cliName : mw("backend")} aria-label=${cliName}
-          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${cli}</button>
+          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : onPick("backend")}><${CliProductMark} id=${inst.backend} size=${14} /><span class="chat-cli-name">${cli}</span></button>
         <span class="chat-cli-dot" aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry chat-cli-model" data-short=${short} title=${modelTitle} aria-label=${modelTitle}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); onPick("model"); }}><bdi>${model}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${cli}${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
+        : html`<${CliProductMark} id=${inst.backend} size=${14} /><span class="chat-cli-name">${cli}</span>${model ? html`<span class="chat-cli-dot"> · </span><span class="chat-cli-model" data-short=${short} title=${model}><bdi>${model}</bdi></span>` : ""}`}
     </span>`;
 }
 
