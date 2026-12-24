@@ -13,6 +13,8 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { ORIGIN_WAITING } from "../src/contact-auth-store.js";
 import { handleContactAuthorizationApi } from "../src/contact-auth-api.js";
+import { ackGeneration, advance, newAttemptId, openAttempt, planGeneration, substep } from "../src/update-journal.js";
+import { QuiescenceBarrier } from "../src/update-quiescence.js";
 import type { ContactOrigin, ContactPerson } from "../src/contact-auth-types.js";
 
 const admin: ContactPerson = { platform: "discord", adapterId: "fake-bot", userId: "fake-admin", label: "Fleet admin" };
@@ -26,7 +28,7 @@ function rig(restrictedMode = true) {
   cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
   const room = { instanceName: "worker", adapterId: "fake-bot", restrictedMode };
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    deliveryOutbox: outbox, managerBootId: "fake-boot", fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
+    deliveryOutbox: outbox, managerBootId: "fake-boot", dataDir: dir, fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
     adapters: new Map([["fake-bot", { id: "fake-bot", type: "discord" }]]), worlds: new Map(), lifecycle: { daemons: new Map() },
     getInstanceAdapterId: () => "fake-bot", adminListOf: () => [admin.userId], isFleetAdmin: (id: string) => id === admin.userId,
     webChatOwner: () => ({ kind: "fleet" }), hubAgentToken: () => "fake-generation", hubContactRestricted: () => false, emitSseEvent: vi.fn(),
@@ -47,7 +49,7 @@ function rig(restrictedMode = true) {
   const page = () => { const p = fm.contactPermissions("worker", admin); return { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation }; };
   const clear = () => fm.clearContactOrigin("worker", page(), admin);
   const needsApproval = (): boolean => fm.contactService().needsApplication("worker");
-  return { fm, outbox, store, room, takeIn, deliver, page, clear, needsApproval };
+  return { dir, fm, outbox, store, room, takeIn, deliver, page, clear, needsApproval };
 }
 
 it("a member's message still waiting: the Clear is refused, nothing changes, and the message arrives under approval", () => {
@@ -126,6 +128,38 @@ it("another agent's message that brings a member's origin waits the same way, un
   expect(() => r.clear()).toThrow(ORIGIN_WAITING);
   arrived(r.outbox);
   expect(r.clear().originState.kind).toBe("human");
+});
+
+it("a member's message an update held and handed back when it was abandoned still holds the Clear, until the copy is delivered", () => {
+  const r = rig();
+  const id = newAttemptId(new Date(), "0badcafe"), version = (v: string) => ({ name: "@songsid/agend", version: v, integrity: null });
+  // A pid no process can have: never this one's, which takes over as the old fleet.
+  const opened = openAttempt(r.dir, { id, kind: "update", updater: { pid: 4_200_021, start: { processStart: "x" } }, from: version("2.4.0"), to: version("2.4.1") });
+  if (!opened.ok) throw new Error(opened.reason);
+  const barrier = new QuiescenceBarrier(r.dir);
+  barrier.bind(opened.attempt);
+  expect(barrier.secondCheck({ pin: false, inPause: false, startupComplete: true, shuttingDown: false, reconcileInFlight: false, anotherClaim: false,
+    scheduleInRun: false, outboxInFlight: false, agents: [], pending: [] }, true)).toBe("held");
+  r.fm.quiescence = barrier;
+  const taken = r.fm.humanReceiptPayload("worker", { type: "fleet_inbound", content: "tell the other agent", meta: {} },
+    { platform: "discord", adapter_id: "fake-bot", user_id: member.userId, username: member.label, platform_message_id: "m-held", ingress: "message" }, "tell the other agent");
+  expect(r.fm.holdPaneSend("worker", taken)).toBe(true);
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  // The old version is started again, and takes back what the update held.
+  r.fm.quiescence = null; r.fm.managerBootId = "fake-boot-2";
+  r.outbox.recoverForBoot("fake-boot-2");
+  const nonce = "d".repeat(32);
+  let attempt = advance(r.dir, opened.attempt, "abandoning", { note: "test" });
+  attempt = planGeneration(r.dir, attempt, "old", nonce);
+  attempt = ackGeneration(r.dir, attempt, nonce, process.pid);
+  attempt = substep(r.dir, attempt, "restart-old");
+  r.fm.walkUpdateHandback(attempt, { nonce, pid: process.pid });
+  expect(r.outbox.getHumanReceipt(taken.meta.human_receipt_id)?.state).toBe("uncertain");
+  expect(row(r.outbox).state).toBe("queued");
+  expect(() => r.clear()).toThrow(ORIGIN_WAITING);
+  expect(r.needsApproval()).toBe(true);
+  arrived(r.outbox);
+  expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
 });
 
 it("the notes about waiting messages don't pile up: delivered ones go when the next message comes, all go with a Clear", () => {

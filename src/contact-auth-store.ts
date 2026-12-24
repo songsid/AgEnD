@@ -164,6 +164,10 @@ export class ContactAuthStore {
       return combined;
     })();
   }
+  /** An update hands a held message back as a copy: what waits is now that delivery, not the message's own receipt. */
+  moveWaitingToCopy(instance: string, receiptId: string, sourceKey: string): void {
+    this.db.prepare("UPDATE contact_auth_origin_waiting SET kind='delivery',ref=? WHERE instance=? AND kind='human' AND ref=?").run(sourceKey, instance, receiptId);
+  }
   private bumpOriginRevision(instance: string): void {
     this.db.prepare("INSERT INTO contact_auth_origin_revisions VALUES (?,1) ON CONFLICT(instance) DO UPDATE SET revision=revision+1").run(instance);
   }

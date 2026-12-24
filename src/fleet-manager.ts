@@ -2608,7 +2608,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (meta && !keepReceipt) {
           const stripped = stripHumanReceipt(meta);
           payload.meta = stripped.meta;
-          if (stripped.receiptId) outbox.markHumanReceiptUncertain(stripped.receiptId, target);
+          if (stripped.receiptId) {
+            outbox.markHumanReceiptUncertain(stripped.receiptId, target);
+            outbox.contactAuthorizations.moveWaitingToCopy(target, stripped.receiptId, sourceKey);
+          }
         }
         const admitted = outbox.admit({ operationId: sourceKey, sourceKey, sourceInstance: UPDATE_HANDBACK_SOURCE, sourceDaemonBootId: this.managerBootId,
           targetInstance: target, kind: UPDATE_HANDBACK_COPY_KIND, payload });
