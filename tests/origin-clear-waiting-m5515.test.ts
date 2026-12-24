@@ -26,7 +26,7 @@ function rig(restrictedMode = true) {
   cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
   const room = { instanceName: "worker", adapterId: "fake-bot", restrictedMode };
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    deliveryOutbox: outbox, managerBootId: "fake-boot", fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
+    deliveryOutbox: outbox, managerBootId: "fake-boot", dataDir: dir, fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
     adapters: new Map([["fake-bot", { id: "fake-bot", type: "discord" }]]), worlds: new Map(), lifecycle: { daemons: new Map() },
     getInstanceAdapterId: () => "fake-bot", adminListOf: () => [admin.userId], isFleetAdmin: (id: string) => id === admin.userId,
     webChatOwner: () => ({ kind: "fleet" }), hubAgentToken: () => "fake-generation", hubContactRestricted: () => false, emitSseEvent: vi.fn(),

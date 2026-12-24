@@ -9937,10 +9937,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     service.host.store.clearOrigin(name, parsed.data, actor, () => {
       if (!service.canManage(name, actor)) throw Error("forbidden");
       return this.contactGeneration(name);
-    }, origin => service.originNeedsApproval(name, origin));
+    }, origin => service.originNeedsApproval(name, origin), () => this.waitingConclusionOrigins(name));
     this.emitSseEvent("contact-auth", { instance: name, revision: parsed.data.revision,
       originRevision: service.host.store.originRevision(name) });
     return this.contactPermissions(name, actor);
+  }
+
+  /**
+   * M-5518: a closed room sub-topic's origin was folded into its parent, but its conclusion goes out only with the parent's
+   * next message. Until that is delivered, it isn't in the conversation a Clear accepts. The child keeps its own origin.
+   */
+  private waitingConclusionOrigins(parent: string): ContactOrigin[] {
+    if (!this.contactRoom(parent)) return [];
+    // As in subTopicNotesMeta: after a restart the controller is made on first use, and the notes are on disk.
+    if (!this.subTopicsCtl && !existsSync(join(this.dataDir, "sub-topic-notes.json"))) return [];
+    const store = this.contactService().host.store;
+    // A child deleted meanwhile still counts: its conclusion is on its way all the same, and its origin is kept by name.
+    return this.subTopics().waitingConclusions(parent).map(child => store.origin(child)).filter((origin): origin is ContactOrigin => !!origin);
   }
 
   /** General can propose only. The platform callback supplies the human actor. */

@@ -179,16 +179,17 @@ export class ContactAuthStore {
   /**
    * The administrator accepts the agent's current conversation as their own work. A message still on its way isn't in it
    * yet, and nothing counts its sender again when it arrives (M-5515): while one that `needsApproval` waits, refused.
+   * `waitingElsewhere`: the origins of text that waits outside the delivery database (a sub-topic's conclusion).
    */
   clearOrigin(instance: string, input: ContactOriginClear, actor: ContactPerson, currentGeneration: () => string,
-    needsApproval: (origin: ContactOrigin) => boolean = () => true): void {
+    needsApproval: (origin: ContactOrigin) => boolean = () => true, waitingElsewhere: () => ContactOrigin[] = () => []): void {
     this.db.transaction(() => {
       const generation = currentGeneration();
       if (generation !== input.generation || this.policy(instance, generation).revision !== input.revision
         || this.originRevision(instance) !== input.originRevision) throw Error("conflict");
       const before = this.origin(instance);
       if (!before) throw Error("conflict");
-      if (this.waitingOrigins(instance).some(needsApproval)) throw Error(ORIGIN_WAITING);
+      if ([...this.waitingOrigins(instance), ...waitingElsewhere()].some(needsApproval)) throw Error(ORIGIN_WAITING);
       const after: ContactOrigin = { kind: "human", people: [actor], receiptIds: [], chain: [instance] };
       this.db.prepare("UPDATE contact_auth_origins SET origin_json=? WHERE instance=?").run(JSON.stringify(after), instance);
       this.db.prepare("DELETE FROM contact_auth_origin_waiting WHERE instance=?").run(instance);
