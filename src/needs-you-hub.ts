@@ -102,6 +102,7 @@ export interface NeedsYouHubContext {
   hubExecution?(): import("./needs-you.js").HubExecutionAttentionInput[];
   /** M-3543: shared agents whose Hub share lapsed (their backend or folder changed since they were shared). */
   hubShareLapses?(): import("./needs-you.js").HubShareLapseInput[];
+  hubShareBlocks?(): import("./needs-you.js").HubShareBlockInput[];
   /** M-4097 P3: open first-policy holds (SharingPolicyAttention.items()). */
   hubAccess?(): { id: string; since: number; url: string } | undefined;
   hubPolicyHolds?(): import("./needs-you.js").HubPolicyHoldInput[];
@@ -427,7 +428,7 @@ export class NeedsYouHub {
     }
     let hubHolds: import("./needs-you.js").HubHoldInput[] = [];
     try { hubHolds = this.ctx.hubHolds?.() ?? []; } catch { /* the holds are also in the fleet log */ }
-    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubAccess: this.ctx.hubAccess?.(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
+    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubShareBlocks: (() => { try { return this.ctx.hubShareBlocks?.() ?? []; } catch { return []; } })(), hubAccess: this.ctx.hubAccess?.(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
     try { this.items.push(...(this.ctx.contactSuggestions?.() ?? [])); }
     catch (error) { this.ctx.log("warn", "Could not read Classic contact suggestions", { reason: error instanceof Error ? error.message : "unavailable" }); }
 
@@ -565,6 +566,7 @@ export class NeedsYouHub {
       return this.ctx.t("needs.connector_signin_line", this.ctx.t("needs.reason.connector_signin", c.connectors.join(this.ctx.t("needs.mcp_missing_sep"))),
         this.ctx.t("needs.connector_signin_step"));
     }
+    if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
     if (item.reason === "deliveries_held") return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.deliveries_held"), this.ctx.t("needs.deliveries_held_step"));
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
