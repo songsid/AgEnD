@@ -33,7 +33,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
   const change = (set: string, guard: string, ...args: (string | number | null)[]) =>
     db.prepare(`UPDATE hub_room_deliveries SET ${set} WHERE id=? AND ${guard} RETURNING reply_id`)
       .get(...args, id) as Reply | undefined;
-  let row: Reply | undefined;
+  let row: Reply | undefined, endedBefore = false;
   switch (event.kind) {
     case "dispatch":
       row = change("state='sent',sent_epoch=?,last_sent_at=?", pending + " AND COALESCE(reason_code,'')<>'finished-without-answer'", event.epoch, event.at);
@@ -74,12 +74,14 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
       break;
     case "expired":
     case "retired":
+      // S-679 (Prism): it ended before, when its agent finished without an answer. That end was counted and told; this one isn't another.
+      endedBefore = db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='finished-without-answer'").get(id) !== undefined;
       row = change("state=?,reason_code=?", pending, event.kind, event.reason);
       break;
   }
   if (row) finish(db, row);
   // S-679: ended by the agent's silence, not by a change to its sharing or its place in the room.
-  if (row && (event.kind === "missing" || event.kind === "expired" || event.kind === "retired" && event.reason === "cannot-answer")) questionMissed(db, id);
+  if (row && !endedBefore && (event.kind === "missing" || event.kind === "expired" || event.kind === "retired" && event.reason === "cannot-answer")) questionMissed(db, id);
   return !!row;
 }
 

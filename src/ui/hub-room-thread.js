@@ -842,6 +842,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   let detailEvent = 0, detailAsked = 0, detailApplied = 0, presenceTick = 0;
   const livePresence = new Map();
   const PRESENCE_KEYS = ["presence", "presenceNote", "presenceReason"];
+  // S-679 (Prism): the agents that answered live, each stamped: a read asked before that still counts what they left unanswered.
+  let answerTick = 0, detailReading = 0;
+  const liveAnswered = new Map();
+  const dropCount = (m) => { if (!m?.unanswered) return m; const { unanswered, ...rest } = m; return rest; };
+  const withLiveAnswers = (d, since) => (!Array.isArray(d.members) ? d : { ...d, members: d.members.map((m) => (liveAnswered.get(m?.id) > since ? dropCount(m) : m)) });
   /** The answer's members, each one whose presence the stream changed after `since` carrying that live state. */
   const withLivePresence = (d, since) => (!Array.isArray(d.members) ? d : { ...d, members: d.members.map((m) => {
     const p = m && livePresence.get(m.id);
@@ -851,11 +856,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   // M-4169 (Prism on #4841): a re-read's definitive refusal (removed, or no longer let in) is an answer too, through the same
   // order as a read: the newest one applied stands — a refusal clears nothing older than it, a later read clears it.
   const askDetail = () => {
-    const req = ++detailAsked, since = detailEvent, presenceSince = presenceTick;
+    const req = ++detailAsked, since = detailEvent, presenceSince = presenceTick, answeredSince = answerTick;
+    detailReading += 1;
     // Asked now, not a tick later (M-4170): the client reads one at a time, so the room's read goes ahead of the history
     // a refresh asks next, and its answer (a failure too) need not wait for that history.
     let asked; try { asked = Promise.resolve(client.room(roomId)); } catch { asked = Promise.resolve(null); }
-    return asked.catch(() => null).then((d) => ({ d,
+    return asked.catch(() => null).then((d) => { detailReading -= 1; return { d,
       /** Applies it if it is still the newest: true when applied. */
       take: () => {
         if (!st.live || st.removed || req <= detailApplied) return false;
@@ -863,11 +869,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
           if (REFUSALS.has(st.error)) return false;
           st.verified = true; st.coldFallback = false;
           if (since !== detailEvent && st.detail) return false;
-          detailApplied = req; st.detail = withLivePresence(d, presenceSince); st.error = null; return true;
+          detailApplied = req; st.detail = withLiveAnswers(withLivePresence(d, presenceSince), answeredSince); st.error = null; return true;
         }
         if (!REFUSALS.has(d?.code) && d?.status !== 401) return false;
         detailApplied = req; st.error = d?.code || "revoked"; wipe(); onEvict?.(); return true;
-      } }));
+      } }; });
   };
   const rowAt = new Map();
   const live = (m) => {
@@ -1040,9 +1046,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   // question that ended is one read, also when several end together.
   let silentTimer = null;
   const noteSilent = (m, prev) => {
-    if (st.detail?.room?.kind !== "group") return;
-    const change = silentChange(m, prev, st.detail.members);
-    if (change === "answered") st.detail = { ...st.detail, members: st.detail.members.map((x) => { if (x.id !== m.author.id) return x; const { unanswered, ...rest } = x; return rest; }) };
+    if ((st.detail?.room?.kind ?? "group") !== "group") return;                       // not read yet: it may be a group
+    const change = silentChange(m, prev, st.detail?.members, detailReading > 0);
+    if (change === "answered") {
+      liveAnswered.set(m.author.id, ++answerTick);
+      if (st.detail) st.detail = { ...st.detail, members: (st.detail.members ?? []).map((x) => (x.id === m.author.id ? dropCount(x) : x)) };
+    }
     if (change !== "read") return;
     if (st.parked) { dirtyWhileParked = true; return; }
     if (silentTimer) return;

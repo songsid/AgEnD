@@ -43,7 +43,6 @@ export function questionMissed(db: DB, delivery: string): void {
   const added = db.prepare(`INSERT OR IGNORE INTO hub_room_unanswered SELECT ?,?,?,?,?,?,
     NOT EXISTS(SELECT 1 FROM hub_room_unanswered WHERE agent_member=? AND asker_member=?)`)
     .run(d.agent_member, d.created_at, delivery, d.audience, d.asker_member, d.in_a_row, d.agent_member, d.asker_member).changes;
-  // A question that already ended (its agent finished without an answer) runs out later: the asker was told then.
   if (added) db.prepare("INSERT OR IGNORE INTO hub_room_missed SELECT id,? FROM hub_room_members WHERE id=? AND kind='person'").run(delivery, d.asker_member);
 }
 
@@ -79,8 +78,11 @@ export function unansweredInRoom(db: DB, room: string, floor: number): Map<strin
   return new Map(rows.map(r => [r.agent, { count: r.count, since: r.since }]));
 }
 
-/** The person has read the room: its ended questions are no longer unread. */
-export const missedRead = (db: DB, member: string): void => { db.prepare("DELETE FROM hub_room_missed WHERE member_id=?").run(member); };
+/** The person has read the room through `sequence`: the ended questions up to there are no longer unread. One asked later still is. */
+export function missedRead(db: DB, member: string, sequence: number): void {
+  db.prepare(`DELETE FROM hub_room_missed WHERE member_id=? AND NOT EXISTS(SELECT 1 FROM hub_room_deliveries d JOIN hub_room_posts p ON p.id=d.parent_id
+    WHERE d.id=hub_room_missed.delivery_id AND p.sequence>?)`).run(member, sequence);
+}
 /** Ended questions not read yet, per membership of a room. */
 export function missedInRoom(db: DB, room: string): Map<string, number> {
   const rows = db.prepare(`SELECT x.member_id id,COUNT(*) n FROM hub_room_members m JOIN hub_room_missed x ON x.member_id=m.id

@@ -44,13 +44,14 @@ export const missedPing = (name) => t("hubRoomSilent.ping", String(name || ""));
 
 /**
  * What a live message (`m`; `prev`: the row held before it) means for the agents' counts: "answered" (its author answered:
- * nothing unanswered any more), "read" (the room has to be read again for the new count), or null.
+ * nothing unanswered any more), "read" (the room has to be read again for the new count), or null. `reading`: the room is
+ * being read, and that answer may be from before this message, so a count that isn't shown yet can still arrive with it.
  */
-export function silentChange(m, prev, members) {
+export function silentChange(m, prev, members, reading = false) {
   const silent = silentOf(members);
-  if (m?.removed && silent.length) return "read";                                     // a deleted question doesn't count
+  if (m?.removed && (silent.length || reading)) return "read";                                     // a deleted question doesn't count
   if (m?.author?.kind !== "agent") return null;
   if (m.stage === "not-answered") return prev?.stage === "not-answered" ? null : "read";
-  if (m.stage !== "answered" || prev?.stage === "answered" || !silent.some((x) => x.id === m.author.id)) return null;
+  if (m.stage !== "answered" || prev?.stage === "answered" || !reading && !silent.some((x) => x.id === m.author.id)) return null;
   return prev ? "answered" : "read";                                                  // a row not held: an old answer may only have changed
 }

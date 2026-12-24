@@ -2043,7 +2043,7 @@ export class HubGroupRooms {
       if (!row) throw new HubRoomRefusal(404, "not-found");
       if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
       runHubSql(db, "UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?", row.sequence, member.id);
-      missedRead(db, member.id);
+      missedRead(db, member.id, row.sequence);
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }

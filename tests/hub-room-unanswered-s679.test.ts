@@ -166,6 +166,20 @@ describe("the asker is told", () => {
     const w = await world(), a = await w.ask(); await w.read("alex"); await w.answer(a, "finished-without-answer"); expect(await w.unread("alex")).toBe(1); await w.answer(a); expect(await w.unread("alex")).toBe(1); await w.read("alex");
     const b = await w.ask(); await w.later(DAY); expect(await w.unread("alex")).toBe(1); expect((await w.hub.call(await w.hub.signIn("alex"), "DELETE", `${w.room}/messages/${b}`)).status).toBe(200); expect(await w.unread("alex")).toBe(0);
   });
+  it("a question that ended before a newer one was answered is not told again when its time runs out (Prism)", async () => {
+    const w = await world(), me = (await w.detail("alex")).me, a = await w.ask(); await w.answer(a, "finished-without-answer"); expect(await w.unread("alex")).toBe(1); await w.read("alex");
+    await w.answer(await w.ask()); await w.read("alex"); const s = await w.stream(await w.hub.signIn("alex"));
+    try {
+      await w.runOut(); await settle(); expect(w.hub.db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=?").get(a)).toEqual({ state: "expired" });
+      expect(await w.unread("alex")).toBe(0); expect(s.take().map(e => notify.notifyKind(e, me)).filter(Boolean)).toEqual([]);
+      await w.ask(); await w.runOut(); expect(await w.unread("alex")).toBe(1); await settle(); expect(s.take().map(e => notify.notifyKind(e, me)).filter(Boolean)).toEqual(["unanswered"]);   // a new one is
+    } finally { s.close(); }
+  });
+  it("reading up to a message leaves a question asked after it unread (Prism)", async () => {
+    const w = await world(), first = await w.ask(); await w.ask("sam", []); const second = await w.ask(); await w.read("alex"); await w.runOut(); expect(await w.unread("alex")).toBe(2);
+    const upTo = async (post: string) => expect((await w.hub.call(await w.hub.signIn("alex"), "POST", `${w.room}/read`, { upTo: post })).status).toBe(200);
+    await upTo(first); expect(await w.unread("alex")).toBe(1); await upTo(first); expect(await w.unread("alex")).toBe(1); await upTo(second); expect(await w.unread("alex")).toBe(0);
+  });
   it.each([false, true])("one notice per agent, room and asker until the agent answers; each asker gets their own (running Hub: %s)", async (running) => {
     const w = await world("all", running), me = (await w.detail("alex")).me, sam = (await w.detail("sam")).me, session = await w.hub.signIn("alex"); let s = await w.stream(session);
     const pings = async () => { await settle(); const got = s.take(); return [me, sam].map(who => got.map(e => notify.notifyKind(e, who)).filter(Boolean)); };
@@ -190,12 +204,16 @@ async function show(w: Awaited<ReturnType<typeof world>>, who: string) {
   let detail = await w.detail(who), on: any = {}, reads = 0; const store: any = {};
   const messages = async () => (await w.hub.call(await w.hub.signIn(who), "GET", `${w.room}/messages`)).json.messages;
   pg = page({ url: "http://127.0.0.1:19280/ui/hub" }); thread.forgetHubRoomStores(); let rows = await messages(), marked = 0;
-  const client = { room: async () => { reads++; return { ok: true, ...detail }; }, roomMessages: async () => ({ ok: true, messages: rows, more: false }), subscribeRooms: (x: any) => { on = { ...on, ...x }; return () => {}; }, markRoomRead: async () => { marked++; return { ok: true }; } };
+  let held: Promise<void> | null = null;
+  const client = { room: async () => { reads++; const now = detail; if (held) await held; return { ok: true, ...now }; }, roomMessages: async () => ({ ok: true, messages: rows, more: false }), subscribeRooms: (x: any) => { on = { ...on, ...x }; return () => {}; }, markRoomRead: async () => { marked++; return { ok: true }; } };
   await pg.mount(h(thread.HubRoomPage, { roomId: detail.room.id, listed: detail.room, client, meId: detail.me.id, Thread: (p: any) => { store.s = p.store; return null; } }));
   const wait = async (ok: () => boolean) => { for (let i = 0; i < 160 && !ok(); i++) await new Promise(done => setTimeout(done, 5)); };
   await wait(() => store.s?.loaded() && !!pg!.root.querySelector("textarea")); await new Promise(done => setTimeout(done, 30));
   const line = () => { const el = pg!.root.querySelector(".hub-room-silent") as any; return el ? String(el.textContent) : null; };
   return { line, wait, store: () => store.s, reads: () => reads, marked: () => marked,
+    /** The room's next reads answer only once released, each with what the Hub knew when it was asked. */
+    hold() { let free!: () => void; held = new Promise<void>(done => { free = done; }); return () => { held = null; free(); }; },
+    send: (message: any) => on["message.updated"]({ roomId: detail.room.id, message }),
     /** What the Hub knows now, and the event for one message. */
     async live(question: string) { detail = await w.detail(who); rows = await messages(); const m = rows.find((x: any) => x.answerTo === question) ?? rows.find((x: any) => x.id === question); on["message.updated"]({ roomId: detail.room.id, message: m }); } };
 }
@@ -210,6 +228,20 @@ describe("the line in the room", () => {
     const third = await w.ask(); await sam.live(third); const before = sam.reads(); await w.later(DAY); await sam.live(third); await sam.wait(() => sam.line() === want(3)); expect(sam.line()).toBe(want(3)); expect(sam.reads()).toBe(before + 1);
     expect(pg!.root.querySelectorAll(".hub-room-silent")).toHaveLength(1);
     const fourth = await w.ask(); await sam.live(fourth); await w.answer(fourth); const reads = sam.reads(); await sam.live(fourth); await sam.wait(() => sam.line() === null); expect(sam.line()).toBeNull(); expect(sam.reads()).toBe(reads);
+  });
+  it("a read of the room from before a live answer doesn't bring the line back (Prism)", async () => {
+    const w = await world(); await w.ask(); await w.later(DAY); const second = await w.ask(), third = await w.ask(), sam = await show(w, "sam"); expect(sam.line()).toBeNull();
+    w.hub.db.prepare("UPDATE hub_room_deliveries SET expires_at=0 WHERE parent_id=?").run(second); await w.wake(); expect(await w.of()).toMatchObject({ count: 2 });
+    const release = sam.hold(), reads = sam.reads(); await sam.live(second); await sam.wait(() => sam.reads() > reads); expect(sam.reads()).toBe(reads + 1);
+    await w.answer(third); await sam.live(third); release(); await new Promise(done => setTimeout(done, 60)); expect(sam.line()).toBeNull(); expect(await w.of()).toBeUndefined();
+    // The next two that end are said again.
+    await w.later(HOUR); for (let i = 0; i < 2; i++) { const q = await w.ask(); await sam.live(q); await w.later(DAY); await sam.live(q); } await sam.wait(() => sam.line() !== null); expect(sam.line()).toContain("the last 2 questions");
+  });
+  it("nor does one from before a question was deleted: the room is read again", async () => {
+    const w = await world(); await w.ask(); await w.later(DAY); const second = await w.ask(), sam = await show(w, "sam"); await w.later(DAY);
+    const release = sam.hold(), reads = sam.reads(); await sam.live(second); await sam.wait(() => sam.reads() > reads);
+    expect((await w.hub.call(await w.hub.signIn("alex"), "DELETE", `${w.room}/messages/${second}`)).status).toBe(200); const rows = (await w.hub.call(await w.hub.signIn("sam"), "GET", `${w.room}/messages`)).json.messages;
+    await sam.live(second); sam.send(rows.find((x: any) => x.id === second)); release(); await sam.wait(() => sam.reads() > reads + 1); await new Promise(done => setTimeout(done, 30)); expect(sam.reads()).toBeGreaterThan(reads + 1); expect(sam.line()).toBeNull();
   });
   it("the asker's own open page reads the room when their question ends", async () => {
     const w = await world(), q = await w.ask(); await w.ask("sam", []);   // a newer message is the last one on the page
@@ -243,5 +275,8 @@ describe("the words", () => {
     expect(silent.silentChange(m("answered"), m("working"), members)).toBe("answered"); expect(silent.silentChange(m("answered"), m("answered"), members)).toBeNull(); expect(silent.silentChange(m("answered"), undefined, members)).toBe("read");
     expect(silent.silentChange(m("not-answered"), m("working"), [])).toBe("read"); expect(silent.silentChange(m("not-answered"), m("not-answered"), members)).toBeNull(); expect(silent.silentChange(m("working"), m("queued"), members)).toBeNull();
     expect(silent.silentChange({ removed: "author", author: { kind: "person", id: "x" } }, undefined, members)).toBe("read"); expect(silent.silentChange({ removed: "author", author: { kind: "person", id: "x" } }, undefined, [])).toBeNull();
+    // While the room is being read, a count that isn't shown yet can still arrive with that read.
+    expect(silent.silentChange(m("answered"), m("working"), [])).toBeNull(); expect(silent.silentChange(m("answered"), m("working"), [], true)).toBe("answered"); expect(silent.silentChange(m("answered"), undefined, [], true)).toBe("read");
+    expect(silent.silentChange({ removed: "author", author: { kind: "person", id: "x" } }, undefined, [], true)).toBe("read");
   });
 });
