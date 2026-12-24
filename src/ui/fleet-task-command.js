@@ -14,9 +14,19 @@ import { toast } from "/assets/ui-toast.js";
 import { InstanceAvatar, dotLabel, dotState, namesOf, namesStore } from "/assets/instance-nav.js";
 import { ActivityBlock, activityDrawCtx, activityOffered, activityPrefs, activitySnapshot } from "./chat-activity.js";
 import { stepLine } from "./log-row.js";
-import { PriorityIcon, StatusIcon, StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
-import { FileList, FilesField, fileUrl, previewKind, validId } from "./fleet-task-files.js";
-import { AgentTag, claimedSince, liveGroupOf, useFeed } from "./fleet-task-run.js";
+import { StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
+import { FileList, FilesField, fileUrl, previewKind } from "./fleet-task-files.js";
+import { AgentTag, claimedSince, liveGroupOf } from "./fleet-task-run.js";
+// M-4548: new exports on existing task modules are read via namespace so a stale tab still links cleanly.
+import * as taskCommon from "./fleet-task-common.js";
+import * as taskFiles from "./fleet-task-files.js";
+import * as taskRun from "./fleet-task-run.js";
+const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.validId(f) : !!f && typeof f.id === "string" && /^[0-9a-f]{32}$/.test(f.id));
+const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
 
