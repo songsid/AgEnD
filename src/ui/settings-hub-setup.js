@@ -97,8 +97,8 @@ export function HubSetupSettings({ onHold, onOpen } = {}) {
   const [view, setView] = useState(null), [step, setStep] = useState(0), [form, setForm] = useState(defaults), [busy, setBusy] = useState(false), [error, setFailureCode] = useState(""),
     [probe, setProbe] = useState(null), [fingerprints, setFingerprints] = useState([]), [caChecked, setCaChecked] = useState(false), [caError, setCaError] = useState(false),
     [review, setReview] = useState(null), [created, setCreated] = useState(null), [uncertain, setUncertain] = useState(false), [readiness, setReadiness] = useState("checking"), [readAttempt, setReadAttempt] = useState(0);
-  // M-5075: the section folds the card for joining another Hub while this form is open.
-  const filling = step > 0 && !created;
+  // M-5075: the section folds the card for joining another Hub while this form is open, and still when it says that the Hub was created.
+  const filling = step > 0 || !!created;
   useEffect(() => { try { onOpen?.(filling); } catch { /* the section keeps its own view */ } }, [filling]);
   // M-5075: where the entered name leads, asked once per name on Continue; and whether the details are open.
   const [place, setPlace] = useState(null), [detail, setDetail] = useState(false);
