@@ -78,6 +78,16 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
   });
 
   // M-5469, M-5472: a label cut to ")" or "Cla" read like a fault, and a long note cut the button after it.
+  it("M-5498: the header has the sub-topics right after the name, and an agent's state only when it is an exception", async () => {
+    const kid = { ...base, name: "kid", parent: "web-dev", sub_topic: { title: "T", state: "open", folder: "main" } }, { applyStatus, appStore } = await import("/assets/app-store.js") as any;
+    const { pg } = await app(1300), row = () => [...$(pg, ".panel-head .panel-sub").children].map((e: any) => e.className.split(" ").find((c: string) => /^(status|chat-cli|sub-topic-chip|sub-topic-new)$/.test(c))).filter(Boolean);
+    const now = async (more: object, exec = "idle", awaiting?: string) => { applyStatus({ instances: [{ ...base, ...more }, kid] }); appStore.set((s: any) => ({ ...s, exec: { ...s.exec, "web-dev": exec }, awaiting: awaiting ? { "web-dev": awaiting } : {} })); await settle(4); return [...row(), $(pg, ".panel-sub .status")?.textContent ?? "-"]; };
+    const quiet = ["sub-topic-chip", "chat-cli", "-"]; for (const [exec, awaiting] of [["idle"], ["working"], ["stuck"], ["working", "Allow Bash?"]]) expect(await now({}, exec, awaiting)).toEqual(quiet);
+    for (const [more, says, dot] of [[{ status: "crashed" }, "crashed", "bad"], [{ status: "stopped" }, "stopped", "off"], [{ status: "paused" }, "paused", "off"], [{ startup_phase: "starting" }, "starting", "busy"], [{ status: "stopped", startup_phase: "queued" }, "queued", "off"]] as const) {
+      expect(await now(more)).toEqual(["sub-topic-chip", "chat-cli", "status", says]); expect($(pg, ".panel-sub .status .dot").className).toBe(`dot ${dot}`);
+    }
+    expect(await now({})).toEqual(quiet);
+  });
   it("the header's row gives up its parts in a fixed order until the rest is whole", () => {
     /** The row as a browser lays it out: only the model (and in it nothing else) shrinks; what `at` hides takes no room. */
     const row = (room: number, w: { cli: number; model?: number; short?: number; note?: number; rest: number; names?: [number, number, number] }, mark = true) => {

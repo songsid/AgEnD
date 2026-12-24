@@ -72,6 +72,20 @@ function nativeCliTag(inst) {
   const cli = inst.backend === "codex" ? "Codex" : inst.backend === "claude-code" ? "Claude Code" : inst.backend;
   return html`<span class="tag native-cli-unverified" title=${t("nativecli.unverifiedHint", cli, inst.native_cli_version || "")}>${t("nativecli.unverified")}</span>`;
 }
+/**
+ * M-5498: the header names an agent's state only when it is an exception: queued, starting, paused, stopped or crashed, which
+ * nothing else in a chat shows. Working, stuck and waiting for the person are in the row at the message box, idle is nothing to
+ * say. It comes after the sub-topics and the CLI, so while the row has room for it, nothing before it moves.
+ */
+export function exceptionLabel(inst) {
+  const starting = ["queued", "starting"].includes(inst?.startup_phase);
+  if (!starting && (!inst?.status || inst.status === "running")) return "";
+  return !starting && inst.status === "paused" ? t("app.statusPaused") : statusLabel(inst, "", null);
+}
+function ExceptionTag({ inst }) {
+  const label = exceptionLabel(inst);
+  return label ? html`<span class="status chat-exception" title=${label}><span class=${`dot ${statusClass(inst, "", null)}`} aria-hidden="true"></span>${label}</span>` : null;
+}
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
 import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
@@ -913,7 +927,6 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     ...(hasSubTopics("subTopicMenuItems")
       ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
       : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
-  const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
   const guest = guestPage();
@@ -927,11 +940,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   // (Prism, #5910): the computer's, or its state while it is offline; the others are hidden from it, so nothing is read twice.
   const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
   const offlineTitle = inst.machine_id && inst.machine_status !== "online" ? `${t(offlineKey)} · ${machineTitle}` : "";
-  const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
+  const sub = html`<${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
-    <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
+    <${ExceptionTag} inst=${inst} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
