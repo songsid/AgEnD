@@ -168,7 +168,7 @@ export const roomAskSchema=roomAskBaseSchema.extend({
   // M-5375: the replied-to message's files, live-link data too (room-replied-files-v1 links only).
   repliedFiles: z.strictObject({ files: attachmentList.optional(), omitted: z.array(attachmentName).min(1).max(HUB_ATTACHMENTS_PER_MESSAGE).optional(), unavailable: z.literal(true).optional() }).optional(),
 });
-export const roomAnswerSchema = z.strictObject({ notAnswered:z.literal("finished-without-answer").optional(),messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer),
+export const roomAnswerSchema = z.strictObject({ notAnswered:z.enum(["finished-without-answer","cannot-answer"]).optional(),messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer),
   buttons: answerButtonsSchema.optional(), attachments: attachmentList.optional(),mentionFeedback:z.literal(true).optional() }).refine(v=>!v.notAnswered||v.text===""&&!v.buttons&&!v.attachments);
 export const roomAnswerAckSchema = z.strictObject({ messageId: uuid, answerId: uuid,mentionRefusals:roomMentionFeedbackSchema.optional() });
 /** M-3127 (room-answer-buttons-v1): `messageId` is the delivery (the question as the agent got it); "" takes the agent's reaction back. */

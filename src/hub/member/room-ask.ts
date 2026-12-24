@@ -8,7 +8,7 @@ import {tForLocale} from "../../locale.js";
 import {HubRoomAskerClockError} from "../room-asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,type RoomAskerDestination,type VerifiedHubAsker,type HubRoomAskerIdentity} from "../room-asker-identity-model.js";
 import type {HubRoomAskerStore,RoomAskerAccepted} from "./room-asker-store.js";
-import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
+import {HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_CANNOT_ANSWER_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief} from "../room-brief-model.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
@@ -39,7 +39,7 @@ export interface RoomAsk {
   contextState?: HubRoomContextState;
   brief?:RoomBrief;
 }
-export interface RoomAnswer { notAnswered?:"finished-without-answer";messageId: string; roomId: string; exposureId: string; answerId: string; text: string; buttons?: HubAnswerButtons; attachments?: HubAttachmentRef[] }
+export interface RoomAnswer { notAnswered?:import("../room-answer-status-model.js").RoomNotAnswered;messageId: string; roomId: string; exposureId: string; answerId: string; text: string; buttons?: HubAnswerButtons; attachments?: HubAttachmentRef[] }
 export type RoomAnswerAck=import("../types.js").HubRoomAnswerAck;
 /** Track R projects reason as presenceReason; the room viewer, not the Fleet, chooses its language. */
 export type RoomPresenceReason = "quota" | "auth" | "approval" | "update" | "operator" | "idle" | "capacity" | "error" | "stopped" | "crashed" | "stuck" | "unknown";
@@ -50,6 +50,8 @@ export interface AgentStateInput {
   pauseReason?: "quota" | "auth" | "operator" | "idle" | "warm_cap" | "error" | null;
   /** Only a positively observed approval wait from the Fleet runtime, not inferred from an idle reading. */
   waitingForApproval?: boolean;
+  /** S-678: its CLI runs but is signed out (Daemon.signInNeeded): its sign-in screen is up, or it said that its sign-in ended. */
+  signedOut?: "screen" | "ended" | null;
 }
 export const ROOM_ASK_CAPABILITY = "room-ask-v1";
 export interface RoomExposure { agent: string; consentId: string; revision: number; token: string; contactLimit?: boolean }
@@ -88,6 +90,8 @@ export interface RoomAskOptions {
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
   /** M-5370: false: its process is paused, stopped or crashed (asleep ones too, while they cannot be woken). */
   agentRunning?(agent: string): boolean;
+  /** S-678: true: this agent can take no Hub question at all, now or later, as it is set up. Not for a state that passes. */
+  cannotAnswer?(agent: string): boolean;
   /** S-244: while an update barrier is up, a queued ask stays queued. */
   updateHeld?: () => boolean;
   locale?: "en" | "zh-TW";
@@ -340,6 +344,7 @@ export class HubRoomAskAdapter {
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
+      if (old.state === "queued" && this.refuse(ask.messageId)) return "duplicate";
       if (old.state === "queued" && saved.admittedAt !== undefined && (this.options.now ?? Date.now)() >= saved.admittedAt + SHARING_POLICY_WAIT_MS) {
         this.expirePolicyWait(ask.messageId);
         return "duplicate";
@@ -364,7 +369,7 @@ export class HubRoomAskAdapter {
     if (pending.n >= 4096) throw new HubProtocolError("backpressure");
     const saved:Saved={ ask, admittedAt: (this.options.now ?? Date.now)(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
-    const waiting = this.options.sharingPolicyMissing?.(ask.exposureId);
+    const waiting = !this.cannotAnswer(local.agent) && this.options.sharingPolicyMissing?.(ask.exposureId);
     this.options.db.transaction(() => {
       this.save(ask.messageId, "queued", saved);
       if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId, saved.admittedAt);
@@ -428,6 +433,7 @@ export class HubRoomAskAdapter {
     if (!row || row.state !== "queued" || !admission || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
+    if (this.refuse(id)) return;
     const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, deadline: this.policyDeadline(id) });
     if (gate?.outcome === "waiting") return;
     if (gate && gate.outcome !== "allow") {
@@ -634,6 +640,19 @@ export class HubRoomAskAdapter {
     return (this.options.db.prepare("SELECT * FROM hub_room_asks WHERE state IN ('input','delivered','held') ORDER BY rowid").all() as Row[]).map(row=>({row,saved:this.read(row)}))
       .filter(({saved})=>saved.owed?.phase===2&&!!saved.owed.markerId&&!saved.owed.markerAcked&&!saved.answer&&this.open(saved)&&this.current(saved,false)&&!this.reactionSettled(saved));
   }
+  private cannotAnswer(agent:string):boolean{try{return this.options.cannotAnswer?.(agent)===true;}catch{return false;}}
+  /**
+   * S-678: a question for an agent that can take none ends now, with that as its reason, instead of after its day. No answer
+   * can follow, so it waits for no sharing policy and no owner. False: the agent can take it (or it is no longer queued).
+   */
+  private refuse(id:string):boolean{
+    const row=this.row(id);if(!row||row.state!=="queued")return false;
+    const saved=this.read(row);if(!this.cannotAnswer(saved.local.agent))return false;
+    this.options.db.transaction(()=>{this.save(id,"held",this.unanswered(saved,"cannot-answer"));this.options.endPolicyWait?.(id);}).immediate();
+    this.admitted.delete(id);this.policyHeld.delete(id);
+    void this.flush().catch(()=>{});
+    return true;
+  }
   replyWarning(agent:string):string|undefined{const first=this.obligations(agent)[0];return first?this.owedText(first.saved,true):undefined;}
   async turnEnded(agent:string,generation:string,turn:string):Promise<void>{
     if(!turn||turn.length>256||this.options.generation?.(agent)!==generation)return;
@@ -658,7 +677,9 @@ export class HubRoomAskAdapter {
     for(const {row,saved} of this.unansweredMarkers()){
       if(this.owedFlights.has(row.message_id)||!this.usable(link)||this.options.updateHeld?.()||!link.features?.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))continue;
       this.owedFlights.add(row.message_id);
-      try{await link.sendAnswer({messageId:saved.ask.messageId,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,answerId:saved.owed!.markerId!,text:"",notAnswered:"finished-without-answer"});}
+      try{await link.sendAnswer({messageId:saved.ask.messageId,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,answerId:saved.owed!.markerId!,text:"",
+        // An older Hub knows only the general end.
+        notAnswered:saved.owed!.lastTurn.startsWith("cannot-answer:")&&link.features.has(HUB_ROOM_CANNOT_ANSWER_CAPABILITY)?"cannot-answer":"finished-without-answer"});}
       catch{/* A retained marker keeps its exact identity; it never fabricates an answer. */}
       finally{this.owedFlights.delete(row.message_id);}
     }
@@ -851,6 +872,9 @@ export function agentPresence(input: AgentStateInput): AgentPresence {
   // A process crash is not a room-visible detail. The Hub projects stopped as grey Stopped, not link-down Offline.
   if (input.process === "stopped" || input.process === "crashed") return { state: "paused", reason: "stopped" };
   if (input.waitingForApproval) return { state: "paused", reason: "approval" };
+  // The screen is seen now, and a terminal held by one keeps reading as whatever it was before, "working" too. A sign-in that
+  // ended earlier says less than work going on now.
+  if (input.process === "running" && (input.signedOut === "screen" || input.signedOut === "ended" && input.execution !== "working")) return { state: "paused", reason: "auth" };
   if (input.process === "paused" && (input.pauseReason === "idle" || input.pauseReason === "warm_cap")) return { state: "idle" };
   if (input.process === "running" && (input.execution === "working" || input.execution === "idle")) return { state: input.execution };
   const reason = input.process === "paused" ? input.pauseReason ?? "operator" : input.execution === "stuck" ? "stuck" : "unknown";

@@ -2352,6 +2352,10 @@ export class ClaudePaneDetectors {
    * pattern was matching a line this file writes — permanently true, and true for
    * reasons that had nothing to do with the CLI's state.
    */
+  signInScreenActive(pane: string): boolean {
+    return claudeLoginScreenActive(pane);
+  }
+
   getReadyPattern(): RegExp {
     return /❯/;
   }
