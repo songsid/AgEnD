@@ -49,6 +49,7 @@
 .work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
 .work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
 .work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }
+.composer-shortcuts:has(> .qr) > .work-line:has(> .subagent-progress[data-counts="off"]) { grid-template-columns: max-content minmax(0, max-content); }   /* the chip is its name, in any language */
 .subagent-count { display: none; }
 .work-line .subagent-panel { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; right: 0; max-width: 40rem; margin-inline-start: auto; padding-top: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); }
 .dock:has(.subagent-progress[open]) { z-index: 6; }
