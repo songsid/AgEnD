@@ -159,6 +159,8 @@ export interface HubMemberFactoryOptions {
   linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null): void;
   /** M-3887 S3: the Hub said it restarts for an update (hub.restarting); the host shows it while the link is down. */
   accessPending?(item: { id: string; since: number } | null, origin?: string): void;
+  /** S-699: the Fleet's agents (as the Hub names them) that leave room questions unanswered; the whole list each time. */
+  roomUnanswered?(agents: { agent: string; count: number; since: number }[]): void;
   hubRestarting?(notice: { version: string; expectedBy: number }): void;
   report(code: HubHoldCode, detail: string): void;
   /**
@@ -369,7 +371,10 @@ export function createMemberReceive(deps: {
   askerNames?: Pick<HubAskerNames, "remember">;
   /** M-3887 S3: see HubMemberFactoryOptions.hubRestarting. */
   accessPending?(item: { id: string; since: number } | null, origin?: string): void;
+  /** S-699: the Fleet's agents (as the Hub names them) that leave room questions unanswered; the whole list each time. */
+  roomUnanswered?(agents: { agent: string; count: number; since: number }[]): void;
   hubRestarting?(notice: { version: string; expectedBy: number }): void;
+  agentOf?(exposureId: string): string | undefined;
 }) {
   return async (frame: Exclude<HubServerFrame, { type: "welcome" }>, l: HubMemberLink): Promise<void> => {
     if (!deps.live() || !l.current()) return;
@@ -414,6 +419,12 @@ export function createMemberReceive(deps: {
     // M-3887 S3: a notice only; nothing to answer. Without a host to show it, it is dropped (never a link error).
     if (frame.type === "access.pending") {
       if (deps.live() && l.current()) deps.accessPending?.(frame.payload.first);
+      return;
+    }
+    if (frame.type === "room.unanswered") {   // a notice only, as access.pending is
+      if (deps.live() && l.current()) deps.roomUnanswered?.(frame.payload.agents.flatMap(a => {
+        const agent = deps.agentOf?.(a.exposureId); return agent ? [{ agent, count: a.count, since: a.since }] : [];
+      }));
       return;
     }
     if (frame.type === "hub.restarting") { try { deps.hubRestarting?.(frame.payload); } catch { /* display only */ } return; }
@@ -943,6 +954,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
         accessPending: first => options.accessPending?.(first, webNow()),
+        agentOf: id => exposures.localExposure(id)?.agent, roomUnanswered: agents => options.roomUnanswered?.(agents),
         hubRestarting: notice => options.hubRestarting?.(notice),
         relocate: async (statement, requestId, l) => {
           if (!live() || !l.current() || !profileDigest) return;

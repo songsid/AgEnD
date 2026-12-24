@@ -83,6 +83,8 @@ export interface NeedsYouItem {
    * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
    */
   hubAccessUrl?: string;
+  /** S-699: how many Hub room questions in a row this agent left unanswered; the item's `since` is the first one's time. */
+  hubUnanswered?: { count: number };
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
   /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
   hubRetry?: true;
@@ -143,7 +145,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_access" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -162,6 +164,8 @@ export interface TmuxHoldInput { instance: string | null; key: string; detail: s
  */
 export interface HubShareLapseInput { agent: string; key: string; since: number }
 /** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
+/** S-699: what the Hub says about a shared agent: this many room questions in a row without an answer (100: that or more), the first at `since`. */
+export interface HubUnansweredInput { agent: string; count: number; since: number }
 export interface HubPolicyHoldInput {
   agent: string; holdId: string; since: number; expiresAt: number; count: number;
   fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
@@ -297,6 +301,7 @@ export interface NeedsYouInputs {
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
   hubAccess?: { id: string; since: number; url: string };
+  hubUnanswered?: HubUnansweredInput[];
   hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
@@ -515,6 +520,12 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // M-3543: a shared agent's Hub share lapsed with its backend/folder change; under that agent, until it is shared again.
   for (const lapse of inputs.hubShareLapses ?? []) items.push({
     id: `hub-share-lapsed:${lapse.agent}:${lapse.key}`, type: "hub", instance: lapse.agent, reason: "hub_share_lapsed", detail: "", since: lapse.since,
+  });
+
+  // S-699: a shared agent leaves Hub room questions unanswered; one item, updated in place, until it answers or reacts in a room.
+  for (const quiet of inputs.hubUnanswered ?? []) if (inputs.instances.some(i => i.name === quiet.agent)) items.push({
+    id: `hub-unanswered:${quiet.agent}:${quiet.since}`, type: "hub", instance: quiet.agent, reason: "hub_unanswered", detail: "", since: quiet.since,
+    hubUnanswered: { count: quiet.count },
   });
 
   // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved

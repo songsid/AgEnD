@@ -192,6 +192,8 @@ describe("the owner's Fleet is told (S-699)", () => {
     const since = Date.UTC(2026, 11, 22, 1, 10); expect(lists(w)).toEqual([[{ exposureId: w.notes.id, count: 2, since }]]);
     expect(JSON.stringify(told(w))).not.toMatch(/Weekly|Alex|Sam|status\?/);
     await gathered(); expect(told(w), "no change, no message").toHaveLength(1);
+    const mine = async (who: string) => (await w.hub.call(await w.hub.signIn(who), "GET", "/hub/v1/exposures")).json.mine.map((e: any) => [e.displayName, e.unanswered]);
+    expect(await mine("admin"), "and on the Hub, to the owner").toEqual([["Helper", undefined], ["Notes", { count: 2, since }]]); expect(await mine("sam")).toEqual([]);
     await connect(w); expect(lists(w), "again after a new connection").toHaveLength(2); expect(lists(w)[1]).toEqual(lists(w)[0]);
     await w.later(HOUR); const q = await w.ask(); await w.answer(q); await gathered(); expect(lists(w).at(-1)).toEqual([]);
   }, 30_000);
