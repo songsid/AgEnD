@@ -457,4 +457,134 @@ describe("Web API card sub-topic lifecycle, guardrails, and public-link hiding",
     expect(JSON.stringify(pubDetail)).not.toContain("dev-a-existing");
     expect(JSON.stringify(pubDetail)).not.toContain("sub/dev-a/existing");
   });
+
+  it("invalidates GET /ui/tasks/work cache when sub-topic state or folder changes without a board revision change", async () => {
+    const r = await rig();
+    const { cards } = r.db.board.createCards(PERSON, { cards: [{ title: "Work cache card", assignee: "dev-a" }] });
+    const m1 = cards[0]!;
+    const started = await (await r.admin(`/ui/tasks/cards/${m1.code}/sub-topic`, { parent: "dev-a" })).json();
+    const child = started.child as string;
+
+    const first = await (await r.admin(`/ui/tasks/work?instance=${encodeURIComponent(child)}`)).json();
+    expect(first.instances[0].ready[0].subTopic).toMatchObject({ name: child, state: "open", folder: "worktree" });
+
+    // Mutate sub-topic state and folder directly in fleetConfig (no board write -> board.revision() unchanged).
+    r.instances[child].sub_topic.state = "archived";
+    r.instances[child].sub_topic.folder = "folder";
+
+    const second = await (await r.admin(`/ui/tasks/work?instance=${encodeURIComponent(child)}`)).json();
+    expect(second.instances[0].ready[0].subTopic).toMatchObject({ name: child, state: "archived", folder: "folder" });
+  });
+
+  it("strips historical hidden sub-topic tokens after rebinding and redacts hidden card codes from kept_shared logs/history over public links", async () => {
+    const r = await rig({ hiddenParent: true });
+    // Add a visible second parent + visible sub-topic so we can rebind and share across visible & hidden cards.
+    r.instances["dev-vis"] = { backend: "claude-code", working_directory: "/tmp/dev-vis" };
+    r.instances["dev-vis-sub"] = {
+      backend: "claude-code",
+      working_directory: "/tmp/dev-vis-sub",
+      parent: "dev-vis",
+      sub_topic: {
+        title: "Visible sub",
+        started_by: "person",
+        started_at: "2026-01-01T00:00:00Z",
+        state: "open",
+        folder: "worktree",
+        branch: "sub/dev-vis/visible",
+      },
+    };
+
+    const { cards } = r.db.board.createCards(PERSON, {
+      cards: [
+        { title: "Visible primary card", assignee: "dev-vis" },
+        { title: "Hidden shared sibling", assignee: "dev-a" }, // dev-a is hidden
+        { title: "Visible shared sibling", assignee: "dev-vis" },
+      ],
+    });
+    const mVis = cards[0]!;
+    const mHid = cards[1]!;
+    const mVis2 = cards[2]!;
+
+    // 1. Bind mVis to hidden sub-topic first (leaves historical log & event mentioning dev-a-existing / sub/dev-a/existing),
+    // then rebind mVis to visible sub-topic dev-vis-sub!
+    r.db.board.bindSubTopic(PERSON, mVis.code, "dev-a-existing", { assign: false, parent: "dev-a", branch: "sub/dev-a/existing" });
+    r.db.board.bindSubTopic(PERSON, mVis.code, "dev-vis-sub", { assign: true, parent: "dev-vis", branch: "sub/dev-vis/visible" });
+
+    // 2. Also bind both mHid (hidden assignee/creator? mHid has assignee=dev-a which is hidden!) and mVis2 to dev-vis-sub
+    // (keep mHid assignee as dev-a so hidden(mHid) stays true, bind via sub_topic with assign: false!).
+    r.db.board.bindSubTopic(PERSON, mHid.code, "dev-vis-sub", { assign: false });
+    r.db.board.bindSubTopic(PERSON, mVis2.code, "dev-vis-sub", { assign: false });
+
+    // Complete mVis -> triggers kept_shared listing BOTH mHid and mVis2.
+    r.db.board.moveCard(PERSON, mVis.code, "claimed");
+    r.db.board.moveCard(PERSON, mVis.code, "review", { result: "Done" });
+    const doneRes = await r.admin(`/ui/tasks/cards/${mVis.code}/move`, { to: "done" });
+    expect(doneRes.status).toBe(200);
+    const doneBody = await doneRes.json();
+    expect(doneBody.subTopicAction).toEqual({
+      child: "dev-vis-sub",
+      outcome: "kept_shared",
+      otherCards: expect.arrayContaining([mHid.code, mVis2.code]),
+    });
+
+    // Admin detail sees structured otherCards including mHid.code.
+    const adminDetail = await (await r.admin(`/ui/tasks/cards/${mVis.code}`)).json();
+    const adminSharedEvent = adminDetail.history.find((e: any) => e.type === "logged" && Array.isArray(e.data?.otherCards));
+    expect(adminSharedEvent?.data.otherCards).toEqual(expect.arrayContaining([mHid.code, mVis2.code]));
+
+    // Public read-only link MUST NOT leak either the old hidden sub-topic OR the hidden card code mHid.code!
+    const pubDetail = await (await r.publicRead(`/ui/tasks/cards/${mVis.code}`)).json();
+    expect(pubDetail.card.subTopic).toMatchObject({ name: "dev-vis-sub", parent: "dev-vis" });
+    const pubSerialized = JSON.stringify(pubDetail);
+    expect(pubSerialized).not.toContain("dev-a-existing");
+    expect(pubSerialized).not.toContain("sub/dev-a/existing");
+    expect(pubSerialized).not.toContain(mHid.code);
+    // Visible sibling card code is still preserved in kept_shared log & structured event.
+    const pubSharedLog = pubDetail.logs.find((l: any) => l.text.includes("kept sub-topic dev-vis-sub open"));
+    expect(pubSharedLog?.text).toContain(mVis2.code);
+    const pubSharedEvent = pubDetail.history.find((e: any) => e.type === "logged" && Array.isArray(e.data?.otherCards));
+    expect(pubSharedEvent?.data.otherCards).toEqual([mVis2.code]);
+  });
+
+  it("validates move preconditions and active assignee before reopening an archived sub-topic, and logs parent name on manual close", async () => {
+    const r = await rig();
+    const { cards } = r.db.board.createCards(PERSON, { cards: [{ title: "Precondition guard card", assignee: "dev-a" }] });
+    const m1 = cards[0]!;
+    const started = await (await r.admin(`/ui/tasks/cards/${m1.code}/sub-topic`, { parent: "dev-a" })).json();
+    const child = started.child as string;
+
+    // Manual close logs the actual parent Agent name (consistent with /move).
+    const manualClose = await r.admin(`/ui/tasks/cards/${m1.code}/sub-topic/close`, {});
+    expect(manualClose.status).toBe(200);
+    const afterCloseDetail = await (await r.admin(`/ui/tasks/cards/${m1.code}`)).json();
+    expect(afterCloseDetail.logs.some((l: any) => l.text === `archiving sub-topic ${child} and reporting conclusion to dev-a`)).toBe(true);
+
+    // Move card to review and mark sub-topic archived.
+    r.db.board.moveCard(PERSON, m1.code, "claimed");
+    r.db.board.moveCard(PERSON, m1.code, "review", { result: "Ready" });
+    r.instances[child].sub_topic.state = "archived";
+
+    // 1. Missing required reason on review -> claimed MUST reject (400) BEFORE calling ctl.reopen!
+    const badSendBack = await r.admin(`/ui/tasks/cards/${m1.code}/move`, { to: "claimed", reopenSubTopic: true });
+    expect(badSendBack.status).toBe(400);
+    expect(r.calls.filter((c) => c[0] === "reopen")).toHaveLength(0);
+    expect(r.instances[child].sub_topic.state).toBe("archived");
+
+    // 2. Invalid same-status move on open -> open (or claimed -> claimed) MUST NOT reopen!
+    r.db.board.moveCard(PERSON, m1.code, "claimed", { reason: "Take back" });
+    const sameMove = await r.admin(`/ui/tasks/cards/${m1.code}/move`, { to: "claimed", reopenSubTopic: true });
+    expect(sameMove.status).toBe(400);
+    expect(r.calls.filter((c) => c[0] === "reopen")).toHaveLength(0);
+    expect(r.instances[child].sub_topic.state).toBe("archived");
+
+    // 3. Reassign card away from the archived sub-topic -> send-back MUST NOT reopen old sub-topic or emit archived_not_woken!
+    r.db.board.moveCard(PERSON, m1.code, "review", { result: "Ready again" });
+    r.db.board.updateCard(PERSON, m1.code, { assignee: "dev-a" });
+    const reassignedBack = await r.admin(`/ui/tasks/cards/${m1.code}/move`, { to: "claimed", reason: "Reassigned fix", reopenSubTopic: true });
+    expect(reassignedBack.status).toBe(200);
+    const reassignedBody = await reassignedBack.json();
+    expect(reassignedBody.subTopicAction).toBeUndefined();
+    expect(r.calls.filter((c) => c[0] === "reopen")).toHaveLength(0);
+    expect(r.instances[child].sub_topic.state).toBe("archived");
+  });
 });

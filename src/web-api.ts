@@ -454,14 +454,14 @@ function boardHiding(ctx: WebApiContext, gateway: boolean) {
   return { hiddenName, hidden, hiddenNames };
 }
 
-/** Digest of visible sub-topic states/branches in fleetConfig so cached board payloads never serve stale sub-topic info. */
+/** Digest of visible sub-topic states/branches/folders in fleetConfig so cached board & work payloads never serve stale sub-topic info. */
 function subTopicDigest(ctx: WebApiContext, hiddenName: (n: unknown) => boolean): string {
   const instances = ctx.fleetConfig?.instances ?? {};
   const parts: string[] = [];
   for (const [name, cfg] of Object.entries(instances)) {
     const rec = subTopicOf(cfg);
     if (!rec || hiddenName(name)) continue;
-    parts.push(`${name}=${rec.state}:${cfg.parent ?? ""}:${rec.branch ?? ""}:${rec.title}`);
+    parts.push(`${name}=${rec.state}:${cfg.parent ?? ""}:${rec.branch ?? ""}:${rec.folder}:${rec.title}`);
   }
   return parts.sort().join("|");
 }
@@ -5555,8 +5555,45 @@ export function handleWebRequest(
       return { ...enriched, parentId, dependsOn, unmetDeps, hiddenUnmet: enriched.unmetDeps.length - unmetDeps.length };
     };
     const numbered = (v: unknown): unknown => (Array.isArray(v) ? v.filter((c) => typeof c !== "string" || !hiddenCode(c)) : v);
+    const CARD_CODE_RE = /\b[MSR]-\d+\b/g;
+    const SHARED_LOG_RE = /^(kept sub-topic .+ open )\(shared with ([^)]+)\)$/;
+    const hiddenSubTokens = new Set<string>();
+    if (gateway) {
+      for (const [name, cfg] of Object.entries(ctx.fleetConfig?.instances ?? {})) {
+        const rec = subTopicOf(cfg);
+        if (!rec || !hiddenName(name)) continue;
+        hiddenSubTokens.add(name);
+        if (typeof cfg?.parent === "string" && cfg.parent) hiddenSubTokens.add(cfg.parent);
+        if (rec.branch) hiddenSubTokens.add(rec.branch);
+      }
+    }
+    const leaksHiddenSub = (text: string, extraTokens?: readonly string[]): boolean => {
+      if (extraTokens?.some((tok) => tok && text.includes(tok))) return true;
+      for (const tok of hiddenSubTokens) if (tok && text.includes(tok)) return true;
+      return false;
+    };
+    const mentionsHiddenCode = (text: string): boolean => {
+      for (const m of text.matchAll(CARD_CODE_RE)) if (hiddenCode(m[0])) return true;
+      return false;
+    };
+    /** Filters hidden card codes out of a shared-sub-topic log line; returns null if the line still leaks hidden info. */
+    const sanitizePublicLogText = (text: string, extraTokens?: readonly string[]): string | null => {
+      if (leaksHiddenSub(text, extraTokens)) return null;
+      const shared = SHARED_LOG_RE.exec(text);
+      if (shared) {
+        const rawCodes = shared[2]!.split(",").map((s) => s.trim()).filter(Boolean);
+        const visible = rawCodes.filter((c) => !hiddenCode(c));
+        if (visible.length !== rawCodes.length) {
+          return visible.length > 0
+            ? `${shared[1]}(shared with ${visible.join(", ")})`
+            : `${shared[1]}(shared with other open work)`;
+        }
+      }
+      if (mentionsHiddenCode(text)) return null;
+      return text;
+    };
     /** An event as the link may read it; null when nothing of it is left to show. */
-    const unnumberedEvent = <E extends { type: string; data: Record<string, unknown> }>(e: E): E | null => {
+    const unnumberedEvent = <E extends { type: string; data: Record<string, unknown> }>(e: E, extraSubTokens?: readonly string[]): E | null => {
       const data = e.data;
       if (!data || typeof data !== "object") return e;
       if (e.type === "created") return typeof data.parent === "string" && hiddenCode(data.parent) ? { ...e, data: { ...data, parent: null } } : e;
@@ -5566,6 +5603,25 @@ export function handleWebRequest(
         const rest = { ...data };
         for (const k of gone) delete rest[k];
         return { ...e, data: rest };
+      }
+      if (e.type === "logged") {
+        const rawText = typeof data.text === "string" ? data.text : "";
+        if (rawText && leaksHiddenSub(rawText, extraSubTokens)) return null;
+        if (Array.isArray(data.otherCards)) {
+          const allCodes = data.otherCards.filter((c): c is string => typeof c === "string");
+          const visible = allCodes.filter((c) => !hiddenCode(c));
+          if (visible.length !== allCodes.length) {
+            const cleanedText = rawText ? sanitizePublicLogText(rawText, extraSubTokens) : rawText;
+            if (rawText && cleanedText === null) return null;
+            return { ...e, data: { ...data, otherCards: visible, ...(rawText ? { text: cleanedText } : {}) } };
+          }
+        }
+        if (rawText) {
+          const cleanedText = sanitizePublicLogText(rawText, extraSubTokens);
+          if (cleanedText === null) return null;
+          if (cleanedText !== rawText) return { ...e, data: { ...data, text: cleanedText } };
+        }
+        return e;
       }
       if (e.type === "updated" && data.changes && typeof data.changes === "object") {
         const { dependsOn, ...others } = data.changes as Record<string, unknown>;
@@ -5583,13 +5639,12 @@ export function handleWebRequest(
       const childrenViews = (gateway ? d.children.filter((c) => !hidden(c)) : d.children).map(unnumbered);
       if (!gateway) return { ...d, card: cardView, children: childrenViews };
       const rawSub = d.card.subTopic;
-      const hiddenSubTokens: string[] = [];
+      const extraSubTokens: string[] = [];
       if (rawSub && (hiddenName(rawSub.name) || (rawSub.parent && hiddenName(rawSub.parent)))) {
-        hiddenSubTokens.push(rawSub.name);
-        if (rawSub.parent) hiddenSubTokens.push(rawSub.parent);
-        if (rawSub.branch) hiddenSubTokens.push(rawSub.branch);
+        extraSubTokens.push(rawSub.name);
+        if (rawSub.parent) extraSubTokens.push(rawSub.parent);
+        if (rawSub.branch) extraSubTokens.push(rawSub.branch);
       }
-      const leaksHiddenSub = (text: string): boolean => hiddenSubTokens.length > 0 && hiddenSubTokens.some((tok) => tok && text.includes(tok));
       return {
         ...d,
         card: cardView,
@@ -5600,8 +5655,12 @@ export function handleWebRequest(
         inheritedWatchers: d.card.parentId && hiddenRef(d.card.parentId) ? [] : d.inheritedWatchers.filter((n) => !hiddenName(n)),
         leader: d.leader && hiddenName(d.leader.name) ? null : d.leader,       // as a project's hidden lead: read as none
         comments: threadsShown(d.comments.filter((e) => !hiddenName(e.author)), hiddenName),
-        logs: d.logs.filter((e) => !hiddenName(e.author) && !leaksHiddenSub(e.text)),
-        history: d.history.filter((e) => !hiddenName(e.actor) && !mentionsHidden(e.data)).flatMap((e) => unnumberedEvent(e) ?? []),
+        logs: d.logs.flatMap((e) => {
+          if (hiddenName(e.author)) return [];
+          const text = sanitizePublicLogText(e.text, extraSubTokens);
+          return text === null ? [] : [{ ...e, text }];
+        }),
+        history: d.history.filter((e) => !hiddenName(e.actor) && !mentionsHidden(e.data)).flatMap((e) => unnumberedEvent(e, extraSubTokens) ?? []),
         // A sub task kept out of sight has no moves here, nor does one a hidden instance made.
         subEvents: d.subEvents.filter((e) => !hiddenCode(e.card) && !hiddenName(e.actor) && !mentionsHidden(e.data)),
       };
@@ -5672,7 +5731,8 @@ export function handleWebRequest(
         // by every open drawer (the public link's is filtered per request, as the board's).
         const only = url.searchParams.get("instance");
         const names = (only ? [only] : [...new Set([...Object.keys(ctx.fleetConfig?.instances ?? {}), ...board.liveAssignees()])]).filter((n) => !hiddenName(n));
-        const key = gateway ? null : `${board.revision()}:${only === null ? "*" : `=${only}`}:${names.join("\u0000")}:${board.goneDispatchers(ctx.dispatcherGone)}`;
+        const stDigest = subTopicDigest(ctx, hiddenName);
+        const key = gateway ? null : `${board.revision()}:${only === null ? "*" : `=${only}`}:${names.join("\u0000")}:${board.goneDispatchers(ctx.dispatcherGone)}:${stDigest}`;
         const kept = key ? workBodies.get(board) : undefined;
         if (kept && kept.key === key) { jsonText(res, 200, kept.body); return true; }
         const byName = board.workOf(names);
@@ -5874,7 +5934,8 @@ export function handleWebRequest(
             if (!found.subTopic) { json(res, 409, { error: `${found.code} has no bound sub-topic.`, code: "sub_topic_not_bound" }); return; }
             const r = ctl.close(found.subTopic);
             if ("error" in r) { sendSubTopicRefusal(r); return; }
-            board.recordSubTopicLifecycle(person, found.uuid, `archiving sub-topic ${found.subTopic} and writing conclusion to parent`, found.subTopic);
+            const subCfg = ctx.fleetConfig?.instances?.[found.subTopic];
+            board.recordSubTopicLifecycle(person, found.uuid, `archiving sub-topic ${found.subTopic} and reporting conclusion to ${subCfg?.parent ?? "parent"}`, found.subTopic);
             statusChanged(ctx);
             const cardView = enrichCardSubTopic(board.view(board.getCard(found.uuid), {}, ctx.dispatcherGone), ctx, false, hiddenName);
             return { ok: true, child: found.subTopic, card: cardView, subTopic: cardView.subTopic ?? null };
@@ -5906,13 +5967,12 @@ export function handleWebRequest(
           boardWrite(req, res, url, ctx, board, CardMoveSchema, async ({ to, closeSubTopic, reopenSubTopic, ...move }, person) => {
             let subTopicAction: { child: string; outcome: "closing" | "kept_shared" | "already_closed" | "reopened" | "archived_not_woken" | "unavailable" | "error"; otherCards?: string[]; error?: string } | undefined;
             const extraNotes: BoardNote[] = [];
-            // Returning or unblocking a card whose bound sub-topic is archived: reopen first when asked,
-            // otherwise warn that the archived sub-topic will not be woken until reopened.
+            // Returning or unblocking a card whose bound sub-topic is archived and still assigned:
+            // validate move preconditions first so an invalid move (missing reason, illegal transition, version conflict)
+            // never reopens the archived sub-topic prematurely.
             if (to === "claimed" || to === "open") {
-              const pre = board.getCard(ref);
-              if (move.version !== undefined && pre.version !== move.version) {
-                // Let board.moveCard produce its standard 409 conflict without reopening first.
-              } else if (pre.subTopic) {
+              const pre = board.canMoveCard(person, ref, to, move);
+              if (pre.subTopic && pre.assignee === pre.subTopic) {
                 const subRec = subTopicOf(ctx.fleetConfig?.instances?.[pre.subTopic]);
                 if (subRec?.state === "archived") {
                   if (reopenSubTopic === true) {
@@ -5955,7 +6015,7 @@ export function handleWebRequest(
                 const codes = others.map((c) => c.code);
                 subTopicAction = { child, outcome: "kept_shared", otherCards: codes };
                 extraNotes.push({ key: "sub_topic_kept_shared", args: [child, codes.join(", ")], text: `Kept sub-topic ${child} open because it still has unfinished card(s): ${codes.join(", ")}.` });
-                board.recordSubTopicLifecycle(person, moved.uuid, `kept sub-topic ${child} open (shared with ${codes.join(", ")})`, child);
+                board.recordSubTopicLifecycle(person, moved.uuid, `kept sub-topic ${child} open (shared with ${codes.join(", ")})`, child, { otherCards: codes });
               } else if (!subRec) {
                 subTopicAction = { child, outcome: "unavailable" };
               } else if (subRec.state !== "open") {

@@ -2251,6 +2251,61 @@ export class TaskBoard {
     });
   }
 
+  /**
+   * Read-only precondition check mirroring `moveCard` for a person/caller before performing external side effects
+   * (such as reopening an archived sub-topic). Throws the exact `TaskBoardError` `moveCard` would throw, with zero DB writes.
+   */
+  canMoveCard(actor: Actor, ref: string, to: CardStatus, options: MoveOptions = {}): Card {
+    const card = this.getCard(ref);
+    this.checkVersion(card, options.version);
+    const from = card.status;
+    if (from === to) throw new TaskBoardError("invalid", `${card.code} is already ${to}`, "already", [card.code, to]);
+    const reason = checkText("the reason", options.reason ?? "", CARD_LIMITS.reason);
+    if (options.result !== undefined) checkText("the result", options.result, CARD_LIMITS.result);
+    const comment = options.comment ?? (from === "blocked" && to === "claimed" && reason ? reason : undefined);
+    if (comment !== undefined) checkText("the comment", comment, CARD_LIMITS.comment);
+    const derived = card.kind === "main" && this.activeSubs(card.uuid).length > 0;
+    const ai = !isPerson(actor);
+    if (from === "blocked" && to === "claimed" && !derived && card.assignee && card.assignee !== actor.name && isDispatcher(card, actor) && this.isOnBoard(card)) {
+      this.checkAnswer(card, comment);
+    }
+    if (derived) {
+      if (to === "cancelled") {
+        if (ai && card.createdBy !== actor.name) throw new TaskBoardError("forbidden", "an instance can cancel only the main tasks it opened");
+        if (ai && !reason) throw new TaskBoardError("invalid", "cancelling needs a reason");
+      } else if (to === "blocked") {
+        if (ai ? from !== "claimed" : isFinished(card)) throw new TaskBoardError("invalid", `${card.code} is ${from}; it cannot be blocked`, "cannot_block", [card.code, from]);
+        if (!reason) throw new TaskBoardError("invalid", "blocking needs a reason: who has to answer what", "block_reason");
+      } else if (from === "blocked" && to === "claimed") {
+        // valid
+      } else if (!ai && from === "review" && to === "done") {
+        // valid
+      } else if (!ai && from === "review" && to === "claimed") {
+        if (!reason) throw new TaskBoardError("invalid", "sending work back needs a reason", "sendback_reason");
+      } else if (!ai && ((from === "done" && to === "claimed") || (from === "cancelled" && to === "open"))) {
+        // valid
+      } else {
+        throw new TaskBoardError("invalid", `${card.code} has sub tasks; its status follows them — you can confirm it, send it back, block it or cancel it`, "derived_move", [card.code]);
+      }
+      return card;
+    }
+    if (card.kind === "sub" && to !== "cancelled") {
+      const main = card.parent ? this.byUuid(card.parent) : undefined;
+      if (main?.status === "cancelled") throw new TaskBoardError("invalid", `main task ${main.code} is cancelled; restore it first to keep working on this`, "main_cancelled", [main.code]);
+    }
+    if (to === "blocked" && !reason) {
+      throw new TaskBoardError("invalid", "blocking needs a reason: who has to answer what", "block_reason");
+    }
+    if ((to === "claimed" || to === "open") && from === "review" && !reason) {
+      throw new TaskBoardError("invalid", "sending work back needs a reason", "sendback_reason");
+    }
+    return card;
+  }
+
+  /**
+   * Move a card to a new status. Every check and side effect happens in one transaction:
+   * version conflict, ownership, unmet dependencies, one-at-a-time, review gate, and cascading sub tasks.
+   */
   moveCard(actor: Actor, ref: string, to: CardStatus, options: MoveOptions = {}): MutationResult & { from: CardStatus } {
     return this.tx(() => {
       const card = this.getCard(ref);
@@ -3033,14 +3088,18 @@ export class TaskBoard {
   }
 
   /** Records a sub-topic lifecycle event (close/reopen/kept-shared) in the card's timeline without changing content version. */
-  recordSubTopicLifecycle(actor: Actor, ref: string, text: string, subTopic: string): void {
+  recordSubTopicLifecycle(actor: Actor, ref: string, text: string, subTopic: string, extra?: { otherCards?: string[] }): void {
     this.tx(() => {
       const card = this.byUuid(ref) ?? this.findCard(ref);
       if (!card) return;
       const line = checkText("the log line", text.replace(/\s*\n\s*/g, " "), CARD_LIMITS.log);
       if (!line) return;
       this.entry(card, "log", actor, line);
-      this.event(actor, card, "logged", { text: line, subTopic });
+      this.event(actor, card, "logged", {
+        text: line,
+        subTopic,
+        ...(extra?.otherCards?.length ? { otherCards: extra.otherCards } : {}),
+      });
     });
   }
 

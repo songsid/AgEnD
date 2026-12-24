@@ -546,7 +546,7 @@ export async function moveCard(card, to, extra = {}) {
       requireText: false,
       confirmLabel: gap ? t("tasks.confirmAnyway") : t("tasks.confirm"),
       note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
-      checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || ""),
+      checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
       defaultChecked: true,
     });
     if (r === null) return null;
@@ -567,7 +567,7 @@ export async function moveCard(card, to, extra = {}) {
         confirmLabel: t("tasks.cancelConfirm"),
         danger: true,
         note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
-        checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || ""),
+        checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
         defaultChecked: true,
       });
       if (r === null) return null;
@@ -592,7 +592,13 @@ export async function moveCard(card, to, extra = {}) {
         const typed = input.reason || input.comment;
         const again = await askText({ title: t("tasks.conflictAgain", card.id, t(`tasks.${fresh.status}`)), label: t("tasks.conflictLabel"), initial: typed, required: true, confirmLabel: t("tasks.sendAgain") });
         if (again === null) return null;
-        return moveCard(fresh, to, { ...extra, ...(input.reason ? { reason: again } : { comment: again }), again: true });
+        return moveCard(fresh, to, {
+          ...extra,
+          ...(input.closeSubTopic !== undefined ? { closeSubTopic: input.closeSubTopic } : {}),
+          ...(input.reopenSubTopic !== undefined ? { reopenSubTopic: input.reopenSubTopic } : {}),
+          ...(input.reason ? { reason: again } : { comment: again }),
+          again: true,
+        });
       } catch (e) { toast(errorText(e), false); return null; }
     }
     toast(errorText(err), false);

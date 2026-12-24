@@ -278,4 +278,76 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     expect(q(".tb-sub-reopen")).toBeNull();
     expect(q(".tb-sub-start-btn")).toBeNull();
   });
+
+  it("uses parentFallback when doneCloseCheck parent is empty and preserves reopenSubTopic across 409 conflict retry", async () => {
+    const M9 = card({
+      id: "M-9", title: "Orphan parent sub-topic", status: "review", assignee: "orphan-sub", waitsForPerson: true, version: 2, sort: 9,
+      subTopic: { name: "orphan-sub", parent: null, title: "Orphan topic", state: "open" },
+    });
+    const M10 = card({
+      id: "M-10", title: "Conflict send-back card", status: "review", assignee: "dev-a-sub3", waitsForPerson: true, version: 2, sort: 10,
+      subTopic: { name: "dev-a-sub3", parent: "dev-a", title: "Archived with open work", state: "archived", branch: "sub/dev-a/stuck", folder: "worktree" },
+    });
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 10, projects: [PROJECT], cards: [M9, M10], boardOff: [] };
+      if (path.startsWith("/ui/tasks/work")) return { instances: [{ name: "dev-a", doing: [], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] }] };
+      if (path === "/ui/tasks/cards/M-10") return { card: { ...M10, version: 3 }, parent: null, children: [], comments: [], logs: [], history: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: false, attachments: [] };
+      return {};
+    };
+    await mountProject({ view: "command" });
+
+    // 1. Click Confirm on M-9 -> checkbox label uses fallback "its parent Agent", not trailing "to ".
+    fire(q('[data-ask-card="M-9"] .cmd-btn-ok'), "click");
+    await settle(6);
+    const doneDlg = q("dialog.tb-sub-move-dlg");
+    expect(doneDlg).toBeTruthy();
+    expect(text(doneDlg)).toContain("its parent Agent");
+    fire(doneDlg.querySelector("button.btn:not(.btn-primary)"), "click");
+    await settle(6);
+
+    // 2. Send back M-10 (archived sub-topic), uncheck reopenSubTopic -> server returns 409 on first move, retry preserves reopenSubTopic: false!
+    let m10Moves = 0;
+    const prevFetch = (globalThis as any).fetch;
+    (globalThis as any).fetch = async (url: string, init?: any) => {
+      const u = new URL(url, "http://127.0.0.1:19280");
+      if (u.pathname === "/ui/tasks/cards/M-10/move") {
+        m10Moves++;
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        requests.push({ method: init?.method || "POST", path: u.pathname, body });
+        if (m10Moves === 1) {
+          return { ok: false, status: 409, text: async () => JSON.stringify({ error: "conflict", code: "conflict" }), json: async () => ({ error: "conflict", code: "conflict" }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ card: { ...M10, version: 3, status: "claimed" }, notes: [] }), json: async () => ({ card: { ...M10, version: 3, status: "claimed" }, notes: [] }) };
+      }
+      return prevFetch(url, init);
+    };
+    try {
+      fire(q('[data-ask-card="M-10"] .cmd-ask-actions button:not(.cmd-btn-ok)'), "click");
+      await settle(6);
+      const backDlg = q("dialog.tb-sub-move-dlg");
+      expect(backDlg).toBeTruthy();
+      const ta = backDlg.querySelector("textarea");
+      ta.value = "Fix edge case";
+      fire(ta, "input");
+      const chk = backDlg.querySelector('input[type="checkbox"]');
+      chk.checked = false;
+      fire(chk, "change");
+      await settle(4);
+      fire(backDlg.querySelector(".btn-primary"), "click");
+      await settle(10);
+
+      // Conflict retry dialog opens; confirm sending again.
+      const retryDlg = q("dialog");
+      expect(retryDlg).toBeTruthy();
+      fire(retryDlg.querySelector(".btn-primary"), "click");
+      await settle(10);
+
+      const m10Reqs = requests.filter((r) => r.path === "/ui/tasks/cards/M-10/move");
+      expect(m10Reqs).toHaveLength(2);
+      expect(m10Reqs[0]?.body).toMatchObject({ to: "claimed", reason: "Fix edge case", reopenSubTopic: false, version: 2 });
+      expect(m10Reqs[1]?.body).toMatchObject({ to: "claimed", reason: "Fix edge case", reopenSubTopic: false, version: 3 });
+    } finally {
+      (globalThis as any).fetch = prevFetch;
+    }
+  });
 });

@@ -54,6 +54,7 @@ register("tasksub", {
     donePromptTitle: "Complete {0}",
     cancelPromptTitle: "Cancel {0}",
     doneCloseCheck: "Also archive sub-topic “{0}” and write conclusion back to {1}",
+    parentFallback: "its parent Agent",
     doneKeepSharedNote: "Sub-topic “{0}” still has {1} other unfinished card(s), so it will stay open.",
     reopenCheck: "Reopen archived sub-topic “{0}” so it receives this update",
     reopenInline: "Reopen archived sub-topic “{0}”",
@@ -121,6 +122,7 @@ register("tasksub", {
     donePromptTitle: "完成 {0}",
     cancelPromptTitle: "取消 {0}",
     doneCloseCheck: "一併封存子主題「{0}」並寫結論回報給 {1}",
+    parentFallback: "母 Agent",
     doneKeepSharedNote: "子主題「{0}」仍有另外 {1} 張未完成卡片，完成後將維持開啟。",
     reopenCheck: "同時重新開啟已封存的子主題「{0}」以接收這次更新",
     reopenInline: "同時重新開啟已封存的子主題「{0}」",
@@ -628,7 +630,7 @@ export function CardSubTopicBar({ card, instances = [], leadInstance = null, wri
 
   async function handleArchive() {
     if (busy || !sub) return;
-    const parentLabel = sub.parent || "";
+    const parentLabel = sub.parent || t("tasksub.parentFallback");
     const msg = sub.otherOpenCards > 0
       ? t("tasksub.archiveAskShared", sub.title, sub.otherOpenCards, parentLabel)
       : t("tasksub.archiveAsk", sub.title, parentLabel);
