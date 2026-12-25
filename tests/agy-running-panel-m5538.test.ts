@@ -164,17 +164,37 @@ describe("messages the box can't take", () => {
     expect(d.heldDeliveries()).toBeNull();
   });
 
-  it("text somebody left in the box is not told as an unreadable screen, and ends one that was", async () => {
-    const { d, at, pasted, told, refused, send } = agent(screen("> half a thought", SUB));
-    while (Date.now() < T0 + 15 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
+  // M-5539
+  const LEFT = screen("> half a thought", SUB);
+  it("text left in the box is told in its own words after 10 minutes, never typed over, and no longer once the box is empty", async () => {
+    const { d, at, pasted, told, refused, send } = agent(LEFT);
+    const until = async (end: number) => { while (Date.now() < end) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); } };
+    await until(T0 + 9 * MIN);
+    expect([d.heldDeliveries(), told]).toEqual([null, []]);
+    await until(T0 + 12 * MIN);
     expect(new Set(refused)).toEqual(new Set(["input-residue:foreign-draft"]));
-    expect([d.heldDeliveries(), told, pasted]).toEqual([null, [], []]);
-    at.pane = MENU;
-    const from = Date.now();
-    while (Date.now() < from + 12 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
-    expect(told).toEqual([true]);
-    at.pane = screen("> half a thought", SUB); await send();
-    expect([d.heldDeliveries(), told, pasted]).toEqual([null, [true, false], []]);
+    expect(d.heldDeliveries()).toEqual({ since: expect.any(Number), unsentText: true });
+    expect([told, pasted]).toEqual([[true], []]);
+    at.pane = screen(">", SUB); await send();
+    expect([pasted.length, d.heldDeliveries(), told]).toEqual([1, null, [true, false]]);
+  });
+
+  it("text left in the box is taken back when no message waits any more", async () => {
+    const { d, told, send } = agent(LEFT);
+    while (Date.now() < T0 + 12 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
+  });
+
+  it("when the cause changes, what is told changes with it: a restart is never advised over text", async () => {
+    const { d, at, told, send } = agent(MENU);
+    while (Date.now() < T0 + 12 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
+    const { since } = d.heldDeliveries();
+    expect([d.heldDeliveries(), told]).toEqual([{ since }, [true]]);
+    at.pane = LEFT; await send(); await send();
+    expect([d.heldDeliveries(), told]).toEqual([{ since, unsentText: true }, [true, true]]);
+    at.pane = MENU; await send();
+    expect([d.heldDeliveries(), told]).toEqual([{ since }, [true, true, true]]);
   });
 
   it("a refusal nobody was told of leaves nothing behind once a message gets in", async () => {
