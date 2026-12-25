@@ -338,8 +338,8 @@ const AGY_AUTO_MODE_COMPOSER = /^─{20,}[ \t]*\r?\n> Auto mode: edits & safe co
  */
 const AGY_RULE_ROW = /^─{20,}$/;
 const AGY_RUNNING_ROW = /^  ● \[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \S.* running$/;
-/** M-5538: a subagent's row in the same panel, `  ● Name(task) · model  what it does · 1m7s`. */
-const AGY_SUBAGENT_ROW = /^  ● [^\s(][^(]*\(.*\) · \S.* · (?:\d+h)?(?:\d+m)?\d+s$/;
+/** M-5538: a subagent's row in the same panel, `  ● Agent(type: task) · model  what it does... · 1m7s` (325 real rows, all of this form). */
+const AGY_SUBAGENT_ROW = /^  ● Agent\([^:()]+: .*\) · \S.* · (?:\d+h)?(?:\d+m)?\d+s$/;
 /** M-5538: the panel's last row when more is running than it lists (it shows three): `  ↓ 2 more`. */
 const AGY_PANEL_MORE_ROW = /^  ↓ \d+ more$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label

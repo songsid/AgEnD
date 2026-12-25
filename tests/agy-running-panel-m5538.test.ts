@@ -15,9 +15,9 @@ const RULE = "─".repeat(120), FOOTER = "Context 18% used";
 const COMMAND = "  ● [14:47:33] sleep 900 && echo done running";
 const LONG = "  ● [14:47:33] cd /srv/project && nice npm run build -- --mode production --log-level error --out-dir dist/we... running";
 const TIMER = "  ● [15:18:59] 20m timer running";
-const SUB = "  ● Reader(check: the docs and the examples) · Gemini 3.8 Flash  Reading the first chapter of the guide ... · 4m37s";
-const SUB_NEW = "  ● Reader(check: the docs) · Gemini 3.8 Flash  Working · 2s";
-const SUB_LONG = "  ● Reader(check: the docs) · Gemini 3.8 Flash  Working · 1h2m3s";
+const SUB = "  ● Agent(research: the docs and the examples) · Gemini 3.8 Flash  Reading the first chapter of the guide ... · 4m37s";
+const SUB_NEW = "  ● Agent(research: the docs) · Gemini 3.8 Flash  Working · 2s";
+const SUB_LONG = "  ● Agent(research: the docs) · Gemini 3.8 Flash  Working · 1h2m3s";
 const MARKER = "[agend-delivery-id:00000000-0000-0000-0000-000000000000]";
 const screen = (box: string, ...panel: string[]) => [RULE, `> ${MARKER}`, "  hello", RULE, "● Working on it", "", RULE, box, RULE, ...(panel.length ? [...panel, RULE] : []), FOOTER].join("\n");
 
@@ -62,8 +62,10 @@ describe("agy's input box above its list of running work", () => {
     ["the count alone", ["  ↓ 1 more"]],
     ["rows after the count", [SUB, "  ↓ 1 more", SUB]],
     ["two counts", [SUB, "  ↓ 1 more", "  ↓ 1 more"]],
-    ["a bullet with no time", ["  ● Reader(check: the docs) · Gemini 3.8 Flash  Working"]],
+    ["a bullet with no time", ["  ● Agent(research: the docs) · Gemini 3.8 Flash  Working"]],
     ["a bullet with no task", ["  ● Allow this command · once · 5s"]],
+    ["a choice of models", ["  ● Sonnet (fast) · default · 30s"]],
+    ["another name before the task", ["  ● Reader(research: the docs) · Gemini 3.8 Flash  Working · 2s"]],
     ["a half-painted row", [SUB, "                 docs) · Gemini 3.8 Flash  Working · 2s"]],
   ])("%s is not the list: the screen stays unreadable", (_name, panel) => {
     const pane = screen(">", ...panel);
