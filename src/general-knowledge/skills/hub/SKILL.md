@@ -95,7 +95,8 @@ On the computer that runs the Hub, its own dashboard: **Settings → Hub**, card
 this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
 
 - It shows the address, where the Hub listens and its certificate's fingerprint. **Change address** (變更位址) → **New
-  address** (`hub.example.com` is enough, without `https://`; add `:port` if it isn't 443) → **Check** (檢查) → "Change the Hub's
+  address** (`hub.example.com` is enough, without `https://`; a name without a port keeps the port the Hub uses now, and
+  `:443` or another port moves it) → **Check** (檢查) → "Change the Hub's
   address?" → **Confirm change** (確認變更). **Back** changes nothing.
 - The Hub listens on the address's own port. The current certificate is kept when the host name stays the same;
   another host name gets a new self-signed one (browsers warn until it's trusted; compare the fingerprint shown).
