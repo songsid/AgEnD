@@ -76,11 +76,14 @@ function Field({ name, form, update, type = "text", hint, required = true, max =
  * `onHold(on)`: true from the moment Create commits (Prism #5734 r2: the fleet can learn of its new Hub before the commit answers), so
  * the section keeps this card, its checks and its sign-in link, beside Run this Hub; false when the commit is refused or the session ends.
  */
-export function HubSetupSettings({ onHold } = {}) {
+export function HubSetupSettings({ onHold, onOpen } = {}) {
   const hold = on => { try { onHold?.(on); } catch { /* the section keeps its own view */ } };
   const [view, setView] = useState(null), [step, setStep] = useState(0), [form, setForm] = useState(defaults), [busy, setBusy] = useState(false), [error, setFailureCode] = useState(""),
     [probe, setProbe] = useState(null), [fingerprints, setFingerprints] = useState([]), [caChecked, setCaChecked] = useState(false), [caError, setCaError] = useState(false),
     [review, setReview] = useState(null), [created, setCreated] = useState(null), [uncertain, setUncertain] = useState(false), [readiness, setReadiness] = useState("checking"), [readAttempt, setReadAttempt] = useState(0);
+  // M-5075: the section folds the card for joining another Hub while this form is open, and still when it says that the Hub was created.
+  const filling = step > 0 || !!created;
+  useEffect(() => { try { onOpen?.(filling); } catch { /* the section keeps its own view */ } }, [filling]);
   const life = useRef(0), running = useRef(false), requests = useRef(new Set()), draft = useRef(null), probeRef = useRef(null), caGeneration = useRef(0);
   const current = n => n === life.current && hubSetupMarked() && !(typeof window !== "undefined" && window.AgendAuth?.sessionEnded?.());
   const send = async (action, body, signal) => {
