@@ -13,12 +13,12 @@ Members sign in with the organization directory configured for this Hub. Joining
 The administrator needs an HTTPS address members can reach, a directory reachable over LDAPS, a read-only directory service account and the first administrator’s directory login name. Give the Hub and the Fleet dashboard different host names. If you generate a certificate, share the displayed fingerprint so members can verify it.
 
 1. Run `agend web` on the computer that will host the Hub. In the dashboard it opens, choose **Settings → Hub → Set up a Hub → Set up on this computer**.
-2. Enter the browser and member transport addresses, directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
+2. Under **Where will people open the Hub?**, enter the name, for example `hub.example.com`. AgEnD works out the other addresses and ports, and tells you if the name doesn't lead to this computer yet. Then enter the directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
 3. When the page shows the Hub is ready, choose **Open Hub sign-in**. The named administrator receives the role on their first organization sign-in. Open **Administration** to choose who can join.
 
-![Hub setup showing separate browser and member transport addresses.](../website/public/assets/hub-join/setup.en.png)
+![The first step of the Hub setup, with one question about the address.](../website/public/assets/hub-join/setup.en.png)
 
-The screenshot uses loopback listeners for a local demonstration. For members to connect, each advertised address must reach its corresponding listener, either directly on the network or through configured forwarding.
+The Hub uses port 19443 for browsers and 19444 for Fleets, unless you enter another port. Members must be able to reach both. If a reverse proxy passes connections on, for example from port 443, check the values under **Addresses and ports in detail**.
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 
