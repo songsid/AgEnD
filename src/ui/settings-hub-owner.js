@@ -68,6 +68,8 @@ export function stageWord(stage) {
 }
 // A date stays whole on a line (leader #4894): the formatted date's own spaces become no-break spaces; the templates are unchanged.
 const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms)).replace(/ /g, "\u00a0");
+/** M-5597: a sentence with a day in it, the day in one piece: a line may break before it, never inside (Chinese breaks between any two characters). */
+const withDay = (key, ms) => { const [before, after] = ow(key, "\n").split("\n"); return html`${before}<span class="shared-agent-day">${dayText(ms)}</span>${after}`; };
 const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : error === "hub_too_old" ? "hubTooOld" : "unreachable");
 
 /** S-324: the durations offered (as the Hub page's picker ships), 7 preselected. */
@@ -312,7 +314,7 @@ function OwnerExtend({ grant, canGrantGroups, pending, onAdd, disabled }) {
   return html`<div class="shared-agent-extend" role="group" aria-label=${ow("extendFor", grant.subject.name)}>
     <div class="seg-inline shared-agent-days">${OWNER_DAYS.map(d => html`<button type="button" class=${`seg-item${days === d ? " active" : ""}`} aria-pressed=${days === d ? "true" : "false"}
       disabled=${disabled || !choices.includes(d)} onClick=${() => setDays(d)}>${daysText(d)}</button>`)}</div>
-    <p class="note" role="status">${ok ? ow("extendNote", dayText(Date.now() + days * DAY)) : ow("notLonger")}</p>
+    <p class="note" role="status">${ok ? withDay("extendNote", Date.now() + days * DAY) : ow("notLonger")}</p>
     ${ok ? html`<button type="button" class="btn btn-sm shared-agent-add" disabled=${disabled || pending.some(p => p.key === key && (p.days === days || p.uncertain))} onClick=${() => onAdd(days)}>${ow("add")}</button>` : null}
   </div>`;
 }
@@ -553,7 +555,7 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         <span class="shared-agent-kind" aria-hidden="true"><${Icon} name=${KIND[g.subject.kind].icon} size=${14} /></span>
         <span class="shared-agent-grant-text">
           <span class="shared-agent-name">${g.subject.name}</span>
-          <small class="shared-agent-meta"><span class="shared-agent-kind-label">${ow(KIND[g.subject.kind].key)}</span> · <span class="shared-agent-when">${g.expired ? ow("expired") : ow("until", dayText(g.expiresAt))}</span></small>
+          <small class="shared-agent-meta"><span class="shared-agent-kind-label">${ow(KIND[g.subject.kind].key)}</span> · <span class="shared-agent-when">${g.expired ? ow("expired") : withDay("until", g.expiresAt)}</span></small>
           ${extending === g.id ? html`<${OwnerExtend} grant=${g} canGrantGroups=${canGrantGroups} pending=${pending} disabled=${busy} onAdd=${(days) => addExtend(g, days)} />` : null}
         </span>
         ${(editable && !g.expired) || narrows ? html`<span class="shared-agent-grant-actions">
