@@ -37,7 +37,7 @@ register("taskfiles", {
 /** Where a card's file is read: the board's own route, by the id the fleet issued (32 hex — nothing else becomes a URL). */
 export const fileUrl = (f) => `/ui/tasks/files/${f.id}`;
 const att = (f) => ({ id: f.id, kind: f.kind, name: f.name, size: f.size, mime: f.mime, url: fileUrl(f) });
-const validId = (f) => !!f && typeof f.id === "string" && /^[0-9a-f]{32}$/.test(f.id);
+export const validId = (f) => !!f && typeof f.id === "string" && /^[0-9a-f]{32}$/.test(f.id);
 
 /** The most a text file is read for display (as the chat's text cards), and the lines shown before "Show all". */
 export const TEXT_MAX = 1024 * 1024;

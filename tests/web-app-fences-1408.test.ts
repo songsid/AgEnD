@@ -182,7 +182,7 @@ describe("3. a Fleet refresh keeps an open form", () => {
     };
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
     await settle(4);
-    p.root.querySelector(".tb-wait-row .btn-primary").click();         // Confirm (held)
+    p.root.querySelector("[data-wait] .cmd-btn-ok").click();         // Confirm (held)
     p.root.querySelector(".list-head .btn-primary").click(); await settle();    // New project
     const dlg = p.root.querySelector("dialog");
     const name = dlg.querySelector("input");
@@ -233,9 +233,9 @@ describe("3a. one answer per card at a time", () => {
     };
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|dbl|en" }));
     await settle(4);
-    const confirm = p.root.querySelector(".tb-wait-row .btn-primary");
+    const confirm = p.root.querySelector("[data-wait] .cmd-btn-ok");
     confirm.click(); confirm.click(); await settle();
-    expect(p.root.querySelector(".tb-wait-row .btn-primary").disabled).toBe(true);
+    expect(p.root.querySelector("[data-wait] .cmd-btn-ok").disabled).toBe(true);
     move.open(); await settle(8);
     expect(requests.filter(r => r.startsWith("POST /ui/tasks/cards/M-1/move"))).toHaveLength(1);
   });
@@ -253,8 +253,8 @@ describe("3c. over the public link an admin session's board is writable as here 
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|link|en" }));
     await settle(6);
     expect(p.root.querySelector(".tb-readonly")).toBeNull();
-    expect(p.root.querySelector(".tb-wait-row")).not.toBeNull();                 // the waiting card is listed…
-    expect(p.root.querySelectorAll(".tb-wait-row .btn").length).toBeGreaterThan(0);   // …with its answers
+    expect(p.root.querySelector("[data-wait]")).not.toBeNull();                 // the waiting card is listed…
+    expect(p.root.querySelectorAll("[data-wait] .cmd-ask-actions .btn").length).toBeGreaterThan(0);   // …with its answers
     expect(p.root.querySelector(".list-head .btn-primary")).not.toBeNull();             // New project
     p.root.querySelector(".tb-project-open").click(); await settle(6);
     expect(p.root.querySelectorAll(".tb-tile")).toHaveLength(2);
@@ -314,7 +314,7 @@ describe("3e. a send-back that meets an agent's write keeps what the person type
     };
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|409|en" }));
     await settle(6);
-    [...p.root.querySelectorAll(".tb-wait-row .btn")].find((b: any) => b.textContent === "Send back")!.click(); await settle(4);
+    [...p.root.querySelectorAll("[data-wait] .cmd-ask-actions .btn")].find((b: any) => b.textContent === "Send back")!.click(); await settle(4);
     const reason = p.root.querySelector("dialog textarea");
     reason.value = "the login page 500s"; fire(reason, "input"); await settle();
     p.root.querySelector("dialog .btn-primary").click(); await settle(8);
@@ -340,15 +340,15 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     };
   });
 
-  it("the waiting row shows the checklist count; Confirm asks, backing out sends nothing, Confirm anyway sends the note", async () => {
+  it("the waiting card shows the checklist count; Confirm asks, backing out sends nothing, Confirm anyway sends the note", async () => {
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|wrap|en" }));
     await settle(6);
-    expect(p.root.querySelector(".tb-wait-reason.wrapup").textContent).toBe("0 of 1 checklist items ticked");
-    p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(4);
+    expect(p.root.querySelector(".cmd-ask-gap.wrapup").textContent).toBe("0 of 1 checklist items ticked");
+    p.root.querySelector("[data-wait] .cmd-btn-ok").click(); await settle(4);
     expect(p.root.querySelector("dialog .dlg-title, dialog h2")?.textContent ?? p.root.querySelector("dialog").textContent).toContain("Confirm M-1?");
     [...p.root.querySelectorAll("dialog .btn")].find((b: any) => b.textContent === "Cancel")!.click(); await settle(6);
     expect(posts()).toEqual([]);
-    p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(4);
+    p.root.querySelector("[data-wait] .cmd-btn-ok").click(); await settle(4);
     const note = p.root.querySelector("dialog textarea"); note.value = "fine for now"; fire(note, "input"); await settle();
     const anyway = p.root.querySelector("dialog .btn-primary");
     expect(anyway.textContent).toBe("Confirm anyway");
@@ -370,7 +370,7 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     // The sentence replaces the compact fraction on that tile (no "0/1" beside it).
     expect(p.root.querySelector('[data-tile="M-2"] .tb-tile-foot').textContent).not.toContain("0/1");
     p.root.querySelector(".tb-bar-head .btn-ghost").click(); await settle(6);
-    p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(8);      // M-1 is first: wrapped up
+    p.root.querySelector('[data-wait="M-1"] .cmd-btn-ok').click(); await settle(8);      // M-1 is wrapped up
     expect(p.root.querySelector("dialog")).toBeNull();
     expect(posts()).toEqual(['POST /ui/tasks/cards/M-1/move {"to":"done","version":3}']);
   });
@@ -384,7 +384,7 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     };
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|wrap3|en" }));
     await settle(6);
-    expect(p.root.querySelector(".tb-wait-reason.wrapup")).toBeNull();
+    expect(p.root.querySelector(".cmd-ask-gap.wrapup")).toBeNull();
     // The tile, before any write: mounted in review, no checklist line, and its compact fraction kept.
     p.root.querySelector(".tb-project-open").click(); await settle(6);
     const tile = p.root.querySelector('[data-tile="M-2"]');
@@ -393,7 +393,7 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     expect(tile.querySelector(".tb-tile-note.wrapup")).toBeNull();
     expect(tile.querySelector(".tb-tile-foot").textContent).toContain("1/1");
     p.root.querySelector(".tb-bar-head .btn-ghost").click(); await settle(6);
-    p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(8);
+    p.root.querySelector('[data-wait="M-2"] .cmd-btn-ok').click(); await settle(8);
     expect(p.root.querySelector("dialog")).toBeNull();
     expect(posts()).toEqual(['POST /ui/tasks/cards/M-2/move {"to":"done","version":3}']);
   });
@@ -535,7 +535,7 @@ describe("3b. the list stays while it refreshes, and a form's late success is it
     };
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
     await settle(4);
-    p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(6);
+    p.root.querySelector("[data-wait] .cmd-btn-ok").click(); await settle(6);
     expect(gets).toBe(2);
     expect(p.root.querySelector(".skeleton")).toBeNull();
     expect(p.root.querySelector(".tb-project")).not.toBeNull();

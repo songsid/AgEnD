@@ -176,9 +176,9 @@ describe("a right click on a card", () => {
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/ui/tasks/cards/M-1/move", body: { to: "blocked", reason: "Which scores count?", version: 4 } }]);
   });
 
-  it("on a waiting row at Home: Confirm is there, and confirms", async () => {
+  it("on a waiting card at Home: Confirm is there, and confirms", async () => {
     await mount(null);
-    await rightClick(q('.tb-wait-row[data-wait="M-3"]'));
+    await rightClick(q('[data-wait="M-3"]'));
     expect(labels().slice(0, 3)).toEqual(["Open", "Confirm", "Send back"]);
     await choose("Confirm");
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/ui/tasks/cards/M-3/move", body: { to: "done", version: 4 } }]);
