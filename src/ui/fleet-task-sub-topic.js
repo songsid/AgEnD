@@ -83,7 +83,7 @@ register("tasksub", {
     noteCloseFailed: "Card saved, but sub-topic {0} could not be archived: {1}",
     noteReopened: "Reopened sub-topic {0}",
     noteArchivedNotice: "Bound sub-topic {0} is archived and was not woken. Reopen it to continue.",
-    archiveSafeNote: "Safety guard: archives only the sub-topic thread; unmerged git branches are preserved. If another open card shares this sub-topic, it stays open.",
+    archiveSafeNote: "Archives only the sub-topic chat. Unmerged git branches are kept, and if another open card shares this sub-topic it stays open.",
   },
   "zh-TW": {
     startBtn: "開子主題",
@@ -154,7 +154,7 @@ register("tasksub", {
     noteCloseFailed: "卡片已儲存，但子主題 {0} 無法封存：{1}",
     noteReopened: "已重新開啟子主題 {0}",
     noteArchivedNotice: "綁定的子主題 {0} 目前已封存，沒有喚醒它。請重新開啟後再繼續。",
-    archiveSafeNote: "安全保護：只會封存子主題對話，不會刪除未合併的 Git 分支；若仍有其他未完成卡片共用此子主題，將自動保留開啟。",
+    archiveSafeNote: "只會封存子主題聊天，不會刪除未合併的 Git 分支。若還有其他未完成卡片共用，會自動保留開啟。",
   },
 });
 

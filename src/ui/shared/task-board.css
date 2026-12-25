@@ -138,15 +138,14 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 
 /* ── The toolbar: board / list, search, Filter and Display in one row (fleet-task-view.js TaskToolbar) ─────────────── */
 .tb-view-bar { gap: var(--s-2); }
-/* A segmented switch (board / list / command, the phone's statuses, the timeline's filter): clean Swiss rail. */
-.tb-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
-.tb-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 0 var(--s-3); border: 0; border-radius: 6px; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+/* A segmented switch (board / list / command, the phone's statuses, the timeline's filter): pill rail matching ui-gate geometry. */
+.tb-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); }
+.tb-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-full); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .tb-seg-btn:hover { background: var(--surface-2); color: var(--text); }
 .tb-seg-btn.active { background: var(--bg); color: var(--text); font-weight: var(--fw-semibold); box-shadow: var(--shadow-1); }
 .tb-seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tb-find { flex: 1 1 140px; max-width: 260px; min-width: 120px; }
-.tb-find input { min-height: 34px; border: 1px solid var(--border); background: var(--surface); }
-.tb-find input:focus { border-color: var(--focus); background: var(--bg); box-shadow: 0 0 0 3px var(--accent-dim); }
+.tb-find input { min-height: 30px; }
 
 /* ── The list: a header to sort by, folding groups, sub-topic branch, priority and ⋯ per row ────────────────────── */
 .tb-list-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); background: transparent; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
@@ -605,8 +604,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   }
   .tb-head-back { --drawn: 30px; }
   .tb-stats > .tb-insights { --drawn: 26px; }
-  /* Swiss-rail view toggle keeps 6px painted corners inside the 44px touch box (6px across, 6px + --grow down). */
-  .tb-view-toggle .tb-seg-btn { --drawn: 28px; --bx: 0px; border-radius: 6px / calc(6px + var(--grow)); }
+  .tb-view-toggle .tb-seg-btn { --drawn: 28px; --bx: 0px; }
   .tb-scroll-btn { --drawn: 30px; --bx: 2px; }
   .tb-view-actions .btn { --drawn: 30px; }
   /* a button that had an outline keeps it as a ring on the painted edge (the border that carried it is transparent now),

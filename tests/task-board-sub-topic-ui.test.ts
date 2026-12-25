@@ -551,7 +551,7 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
   });
 
   it("aligns Show archived toggle with scope and activeFilter, and omits safeNote when a sub-topic is shared with other open cards", async () => {
-    const M2_SHARED = { ...M2, subTopic: { ...M2.subTopic, otherOpenCards: 1 } };
+    const M2_SHARED = card({ ...M2, subTopic: { ...(M2 as any).subTopic, otherOpenCards: 1 } });
     const M_DONE = card({
       id: "M-4", title: "Finished sub-topic work", status: "done", assignee: "dev-a-sub-done", doneAt: ago(1), sort: 4,
       subTopic: { name: "dev-a-sub-done", parent: "dev-a", title: "Done in project", state: "archived", branch: "sub/dev-a/done" },
@@ -628,5 +628,21 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     await settle(6);
     expect(text(q(".cmd-show-archived"))).toContain("(3)");
     expect(q('[data-lane="other-agent-sub-old"]')).toBeNull();
+
+    // Reviewed PR 5 EN & zh-TW wording (lowercase agent in EN, no semicolons in zh-TW, consistent sub-topic vocabulary).
+    i18n.setLang("en", { store: false });
+    expect(i18n.t("taskhome.kpiWaiting")).toBe("Waiting for you");
+    expect(i18n.t("taskhome.kpiRunning")).toBe("Active agents");
+    expect(i18n.t("taskhome.kpiSubtopics")).toBe("Open sub-topics");
+    expect(i18n.t("tasksub.archiveSafeNote")).not.toContain(";");
+    expect(i18n.t("taskview.colSub")).toBe("Sub-topic");
+
+    i18n.setLang("zh-TW", { store: false });
+    expect(i18n.t("taskhome.kpiWaiting")).toBe("待你處理");
+    expect(i18n.t("taskhome.kpiSubtopics")).toBe("進行中子主題");
+    expect(i18n.t("tasksub.archiveSafeNote")).not.toContain("；");
+    expect(i18n.t("tasksub.archiveSafeNote")).toContain("聊天");
+    expect(i18n.t("taskview.colSub")).toBe("子主題");
+    i18n.setLang("en", { store: false });
   });
 });

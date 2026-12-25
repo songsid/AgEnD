@@ -27,7 +27,12 @@ const BoardStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 const BoardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
-import { BranchIcon, cardSubTopicContext, filterVisibleBoardInstances, subTopicOf } from "./fleet-task-sub-topic.js";
+import { cardSubTopicContext, subTopicOf } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const BoardBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
+const boardFilterVisibleInstances = (instances, opts) => (typeof taskSub.filterVisibleBoardInstances === "function"
+  ? taskSub.filterVisibleBoardInstances(instances, opts)
+  : (Array.isArray(instances) ? instances : []));
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
@@ -51,14 +56,14 @@ const DONE_OPEN_KEY = "agend_tasks_done_open";
 register("taskhome", {
   en: {
     kpiLabel: "Tasks overview metrics",
-    kpiWaiting: "Waiting on you",
+    kpiWaiting: "Waiting for you",
     kpiWaitingSub: "{0} awaiting reply · {1} to confirm",
     kpiWaitingClear: "All clear",
-    kpiRunning: "Active Agents",
+    kpiRunning: "Active agents",
     kpiRunningNone: "All idle",
-    kpiSubtopics: "Live sub-topics",
+    kpiSubtopics: "Open sub-topics",
     kpiSubArchived: "{0} archived",
-    kpiSubNone: "None active",
+    kpiSubNone: "None open",
     kpiDoneWeek: "Done this week",
     kpiProjectsOne: "1 active project",
     kpiProjectsCount: "{0} active projects",
@@ -70,9 +75,9 @@ register("taskhome", {
     kpiWaitingClear: "目前皆已處理",
     kpiRunning: "執行中 Agent",
     kpiRunningNone: "目前皆待命",
-    kpiSubtopics: "活躍子主題",
+    kpiSubtopics: "進行中子主題",
     kpiSubArchived: "{0} 已封存",
-    kpiSubNone: "目前無活躍子主題",
+    kpiSubNone: "目前無進行中子主題",
     kpiDoneWeek: "本週完成",
     kpiProjectsOne: "1 個進行中專案",
     kpiProjectsCount: "{0} 個進行中專案",
@@ -483,7 +488,7 @@ function HomeKpiStrip({ cards, projects, leads = [], restricted = false }) {
   const qCount = asks.filter((c) => c.status === "blocked").length;
   const cCount = asks.length - qCount;
   const visInsts = useMemo(
-    () => filterVisibleBoardInstances(instances, { restricted, leads, cards, projects }),
+    () => boardFilterVisibleInstances(instances, { restricted, leads, cards, projects }),
     [instances, restricted, leads, cards, projects],
   );
   const workingNames = visInsts
@@ -744,7 +749,7 @@ function ProjectBoard({ project, projects = [], cards, leads = [], boardOff = []
   const [spot, setSpot] = useState(null);
   const { instances } = useStore(appStore);
   const visInstances = useMemo(
-    () => filterVisibleBoardInstances(instances, { restricted: !writable, leads, cards, projects }),
+    () => boardFilterVisibleInstances(instances, { restricted: !writable, leads, cards, projects }),
     [instances, writable, leads, cards, projects],
   );
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -1134,7 +1139,7 @@ function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unr
     <button type="button" class="tb-tile-title" title=${writable ? `${card.title}\n${t("tasks.tileHint")}` : card.title}
       onClick=${(e) => { e.stopPropagation(); onOpen(card.id); }} onKeyDown=${onKeyMove}><span>${card.title}</span></button>
     ${subCtx ? html`<div class="tb-tile-sub" title=${subCtx.branch || subCtx.title}>
-      <${BranchIcon} size=${12} />
+      <${BoardBranchIcon} size=${12} />
       <span>${subCtx.branch || subCtx.title}</span>
       ${subCtx.state === "archived" ? html`<span class="tb-tile-sub-arch">· ${t("tasksub.archivedTag")}</span>` : null}
     </div>` : null}

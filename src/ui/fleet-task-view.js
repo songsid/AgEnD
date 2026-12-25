@@ -21,7 +21,9 @@ const ViewStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 const ViewPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
-import { BranchIcon, cardSubTopicContext } from "./fleet-task-sub-topic.js";
+import { cardSubTopicContext } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const ViewBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
@@ -72,7 +74,7 @@ register("taskview", {
     nValues: "{0} 項", remove: "移除這個條件", clear: "清除篩選", changed: "{0}變動", inMain: "{0} {1} 的子任務",
     fieldwaits: "等我處理", waitsYou: "等我確認", viewLabel: "看板、清單或 Fleet 指揮", scrollColumns: "捲動欄位", columnsLeft: "左邊的欄位", columnsRight: "右邊的欄位", search: "搜尋", searchLabel: "搜尋這個專案的卡片（卡號、標題、欄位、完成定義）",
     "order.assignee": "負責人", "order.code": "卡號", sortBy: "依{0}排序", sortedBy: "{0}，{1}排序", asc: "由小到大", desc: "由大到小",
-    colId: "卡號", colTitle: "標題", colSub: "關聯子主題", colPriority: "優先級", colAssignee: "負責人", colUpdated: "更新",
+    colId: "卡號", colTitle: "標題", colSub: "子主題", colPriority: "優先級", colAssignee: "負責人", colUpdated: "更新",
     collapse: "收合 {0}", expand: "展開 {0}", more: "卡片動作", statusTabs: "一次看一個狀態", noMatch: "沒有符合「{0}」的卡片", clearSearch: "清除搜尋",
   },
 });
@@ -550,7 +552,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
         ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${12} />${card.attachmentCount}</span>` : null}
       </span>
       <span class=${`tb-row-sub${subCtx ? (subCtx.state === "archived" ? " is-archived" : "") : " is-empty"}`} title=${subCtx ? (subCtx.branch || subCtx.title) : undefined}>
-        ${subCtx ? html`<${BranchIcon} size=${12} /><span>${subCtx.branch || subCtx.title}</span>` : "—"}
+        ${subCtx ? html`<${ViewBranchIcon} size=${12} /><span>${subCtx.branch || subCtx.title}</span>` : "—"}
       </span>
       <span class=${`tb-row-prio p-${card.priority}`}><${ViewPriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>
       ${who ? html`<span class="tb-row-who"><${OwnerChip} card=${card} cards=${cards} lead=${lead} canAssign=${writable && card.status !== "done" && card.status !== "cancelled"} onPick=${onOwner} /></span>` : null}

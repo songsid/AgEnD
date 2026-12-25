@@ -31,7 +31,12 @@ const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.vali
 const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
-import { BranchIcon, CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, filterVisibleBoardInstances, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
+import { CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const CmdBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
+const cmdFilterVisibleInstances = (instances, opts) => (typeof taskSub.filterVisibleBoardInstances === "function"
+  ? taskSub.filterVisibleBoardInstances(instances, opts)
+  : (Array.isArray(instances) ? instances : []));
 
 /** 14px semantic speech-exclamation SVG icon for blocking "Needs your reply" micro-badge. */
 function AskQIcon() {
@@ -271,7 +276,7 @@ function workCardsOf(w) {
  * for the current scope, filters, and visibility permissions (single source of truth for both lanes and button).
  */
 export function computeCommandLanes({ work = null, cards = [], allCards = null, instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false, showArchived = false, restricted = false, leads = null }) {
-  const visInsts = filterVisibleBoardInstances(instances, { restricted, leads, work, cards: allCards || cards });
+  const visInsts = cmdFilterVisibleInstances(instances, { restricted, leads, work, cards: allCards || cards });
   const byInst = new Map(visInsts.map((i) => [i.name, i]));
   const workByName = new Map((Array.isArray(work) ? work : []).map((w) => [w.name, w]));
   const projectByAgent = new Map();
@@ -736,7 +741,7 @@ function SubTopicLane({ lane, writable, steerOpen, stopping, kbdCardId = null, o
   return html`<div class=${`cmd-sublane${lane.busy ? " is-busy" : ""}${isArchived ? " is-archived" : ""}${isClosing ? " is-closing" : ""}`} data-lane=${lane.name} data-sublane-of=${lane.parentName || ""}>
     <div class="cmd-sublane-head">
       <div class="cmd-sublane-who">
-        <span class="cmd-sublane-ico" aria-hidden="true"><${BranchIcon} size=${14} /></span>
+        <span class="cmd-sublane-ico" aria-hidden="true"><${CmdBranchIcon} size=${14} /></span>
         <span class="cmd-sublane-name" title=${lane.name}>${displayName}</span>
         ${branch ? html`<code class="cmd-sublane-branch" title=${branch}>${branch}</code>` : null}
       </div>
