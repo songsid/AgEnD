@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { t } from "./locale.js";
-import type { SetupCheckReason, SetupCheckView } from "./setup-check.js";
+import { getLocale } from "./locale.js";
+import { setupReasonLine, type SetupCheckReason, type SetupCheckView } from "./setup-check.js";
 
 const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
@@ -36,9 +37,7 @@ export interface FinishDeps {
 export const yes = (answer: string): boolean => /^(|y|yes)$/i.test(answer.trim());
 
 /** What is missing, and the next step. */
-export function reasonLine(reason: SetupCheckReason, agent: string | null): string {
-  return reason === "no_agent" ? t("setup.check.reason.no_agent") : t(`setup.check.reason.${reason}`, agent ?? "", "agend logs");
-}
+export const reasonLine = (reason: SetupCheckReason, agent: string | null): string => setupReasonLine(getLocale(), reason, agent);
 
 export async function finishSetup(deps: FinishDeps, opts: { fleetStarting: boolean }): Promise<FinishOutcome> {
   const doFetch = deps.fetch ?? fetch, now = deps.now ?? (() => performance.now()), sleep = deps.sleep ?? (ms => new Promise<void>(r => { setTimeout(r, ms); }));
