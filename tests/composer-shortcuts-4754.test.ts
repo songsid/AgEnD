@@ -5,7 +5,7 @@ const css = readFileSync("src/ui/shared/app.css", "utf8");
 const panel = readFileSync("src/ui/panel-chat.js", "utf8");
 
 it("keeps context actions and saved replies together above the input, wrapping within the pane", () => {
-  expect(panel).toMatch(/class="composer-shortcuts" data-composer-focus>\s*<\$\{QuickActions\}[^>]+>\s*<\$\{QuickReplies\}[^>]+>\s*\$\{status\?\.\([^\n]+\)\}\s*<\/div>\s*<div class="composer-box"/);
+  expect(panel).toMatch(/class="composer-shortcuts" data-composer-focus inert=\$\{early\}>\s*<\$\{QuickActions\}[^>]+>\s*<\$\{QuickReplies\}[^>]+>\s*\$\{status\?\.\([^\n]+\)\}\s*<\/div>\s*<div class="composer-box"/);
   expect(css).toContain(".composer-shortcuts { display: contents;");
   expect(css).toMatch(/\.composer-shortcuts:has\(> \.qr\) \{ display: flex; flex-wrap: wrap; align-items: center; column-gap: var\(--s-2\); \}/);
   expect(css).toContain(".composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0;");
