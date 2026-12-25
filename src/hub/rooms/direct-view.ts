@@ -10,7 +10,7 @@ import { HubProtocolError } from "../validation.js";
 export function directRoomView(room: HubRoomListItem, presence: "idle" | "working" | "paused" | "offline" | "later" = "offline", unread = 0, intro: {intro?:string} = {}, reported = false) {
   return { ...room, kind: "direct" as const, name: room.exposureName, people: 1, agents: 1, online: presence === "idle" || presence === "working" ? 1 : 0, unread,
     lastText: "", lastAuthor: "", archived: room.state === "closed",
-    agent: { ...intro, ...(room.answerOnly?{answerOnly:true}:{}), ...(room.agentKind?{agentKind:room.agentKind}:{}), exposureId: room.exposureId, owner: { name: room.ownerName }, presence, ...(reported ? { reported: true } : {}) } };
+    agent: { ...intro, ...(room.answerOnly?{answerOnly:true}:{}), ...(room.agentKind?{agentKind:room.agentKind}:{}), exposureId: room.exposureId, owner: { name: room.ownerName, ...(personKeyString(room.asker) === personKeyString(room.ownerAtCreation) ? { mine: true } : {}) }, presence, ...(reported ? { reported: true } : {}) } };
 }
 export function directMessages(room: HubRoomListItem, entries: readonly HubRoomEntryView[], askerName: string): RoomMessage[] {
   return entries.flatMap<RoomMessage>(entry => {
@@ -24,6 +24,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       receiptStage: entry.receipt.reasonCode === "finished-without-answer" ? "consumed" : entry.receipt.stage,
       ...(entry.receipt.reasonCode === "sharing-policy-wait" || entry.receipt.reasonCode === "sharing-policy-expired" || entry.receipt.reasonCode === "sharing-owner-decision" || entry.receipt.reasonCode === "sharing-owner-expired" ? { reasonCode: entry.receipt.reasonCode } : {}),
       ...(entry.receipt.reasonCode === "access-ended" ? { reasonCode: "access-ended" as const } : {}),
+      ...(entry.receipt.reasonCode === "cannot-answer" ? { reasonCode: "cannot-answer" as const } : {}),
       ...(entry.receipt.reasonCode === "owner-declined" ? { reasonCode: "owner-declined" as const } : {}),
       // M-4399: the asker withdrew it (the question stays; the thread says so where the answer would be).
       ...(entry.receipt.reasonCode === "author-withdrawn" ? { reasonCode: "asker-withdrawn" as const } : {}),

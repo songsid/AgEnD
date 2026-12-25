@@ -14,7 +14,7 @@ function fixture(kind: "none" | "human" | "mixed" | "unknown" = "unknown"): Cont
       receiptCount: kind === "none" ? 0 : 3, revision: 7, generation: "fake-generation", canClear: kind !== "none",
       lastCleared: { actor: admin, at: "2026-11-19T09:00:00Z" } } };
 }
-async function rig(input = fixture(), allow = true, conflict = false) {
+async function rig(input = fixture(), allow = true, conflict = false, waiting = "") {
   let data = input;
   const calls: any[] = [], confirms: string[] = [];
   global.fetch = async (url: string, options: any = {}) => {
@@ -23,6 +23,7 @@ async function rig(input = fixture(), allow = true, conflict = false) {
     const method = options.method ?? "GET", body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ url, method, body });
     if (method === "POST") {
+      if (waiting) return { ok: false, status: 409, json: async () => ({ error: waiting }) };
       if (conflict) { data = { ...data, originState: { ...data.originState!, revision: 8 } }; return { ok: false, status: 409, json: async () => ({ error: "conflict" }) }; }
       data = { ...data, originState: { ...data.originState!, kind: "human", people: [admin], receiptCount: 0, revision: 8 } };
     }
@@ -34,7 +35,8 @@ async function rig(input = fixture(), allow = true, conflict = false) {
   const subscriptions = new Map<string, (data: any) => void>();
   appStore.set({ instances: [{ name: "worker" }], streamOn: (name: string, fn: any) => { subscriptions.set(name, fn); return () => subscriptions.delete(name); } });
   const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;
-  await pg.mount(h(ContactPermissionsPanel, { name: "worker" })); await settle(4);
+  const { Toasts } = await import("/assets/ui-toast.js") as any;
+  await pg.mount(waiting ? h("div", null, h(ContactPermissionsPanel, { name: "worker" }), h(Toasts)) : h(ContactPermissionsPanel, { name: "worker" })); await settle(4);
   return { pg, calls, confirms, click: async () => { fire(pg.root.querySelector(".contact-origin-clear"), "click"); await settle(8); },
     frame: async (name: string, event: any) => { subscriptions.get(name)?.(event); await settle(4); } };
 }
@@ -111,5 +113,21 @@ it.each(["en", "zh-TW"] as const)("M-3830 %s: the Clear confirmation says what r
     const roomData = fixture("mixed"); roomData.classicRoom = true;
     const room = await rig(roomData); await room.click();
     expect(room.confirms[0]).toContain(locale === "en" ? "New non-admin requests will require approval again." : "新的非管理員請求仍會再次需要核准。");
+  } finally { setLang("en", { store: false }); }
+});
+// M-5515, M-5518: refused while a message that needs approval, or a closed sub-topic's conclusion, waits: said in its own words, never "someone changed these permissions".
+const REFUSED = {
+  "origin-waiting": { en: "Not cleared: a message from someone who needs approval is still waiting for this agent.", "zh-TW": "沒有清除：還有一則需要核准的訊息在等這個 Agent 接收。" },
+  "origin-conclusion-waiting": { en: "Not cleared: a closed sub-topic's conclusion is still waiting for this agent, and it needs approval. It goes out with the next message to the agent. Send one, then try again.",
+    "zh-TW": "沒有清除：有一則已關閉子主題的結論還在等這個 Agent 接收，而且需要核准。它會跟著下一則傳給 Agent 的訊息送出。請先傳一則訊息，再試一次。" },
+} as const;
+it.each((["origin-waiting", "origin-conclusion-waiting"] as const).flatMap(code => (["en", "zh-TW"] as const).map(locale => [code, locale] as const)))("%s, %s: the refused Clear says why, and the retained origin stays", async (code, locale) => {
+  const { setLang } = await import("/assets/app-i18n.js") as any;
+  setLang(locale, { store: false });
+  try {
+    const r = await rig(fixture("mixed"), true, false, code); await r.click();
+    expect(r.calls.map(call => call.method)).toEqual(["GET", "POST"]);
+    expect(r.pg.root.textContent).toContain(REFUSED[code][locale]);
+    expect(r.pg.root.querySelector(".contact-origin-state")?.textContent?.trim()).toBe(locale === "en" ? "Multiple known people" : "多位已知提問者");
   } finally { setLang("en", { store: false }); }
 });

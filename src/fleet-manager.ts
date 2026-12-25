@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -215,7 +215,7 @@ import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
-import { migrateAgentSecrets } from "./agent-secret-migration.js";
+import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25 } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
@@ -523,7 +523,7 @@ import type { OwnedService } from "./install-ownership.js";
 import { serviceLockSenderLive } from "./service-lock.js";
 import { processFleetLockRecord } from "./fleet-lock.js";
 import { createRequire as createRequireForUpdate } from "node:module";
-import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
+import { attemptDir as updateAttemptDir, listHandback, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { ForcedUpdates } from "./forced-updates.js";
@@ -641,7 +641,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -1435,6 +1435,15 @@ interface WebChatIdentity { generation: number; daemon: unknown }
 export type GuestAuditEntry =
   | { kind: "grant"; at: number; account: string; name: string; via: "direct" | "confirmed"; added: string[]; removed: string[]; endedSessions: number; level?: "chat" | "trusted" }
   | { kind: "code"; at: number; account: string; name: string; outcome: string };
+
+/**
+ * M-5537: a message kept for the owner (deliverOwnerNotice, the only caller with an `ack`) may name a secret, so the log
+ * says that it was sent, refused or is still waiting, never its text. An error is logged by its message alone: a
+ * platform's error object can carry the whole request.
+ */
+const KEPT_NOTICE = "(a message to the owner; its text is not logged)";
+const loggedNotice = (text: string, kept: boolean): string => kept ? KEPT_NOTICE : noticePreview(text);
+const loggedNoticeError = (err: unknown, kept: boolean): unknown => kept ? (err instanceof Error ? err.message : KEPT_NOTICE) : err;
 
 /** #1490 row 27: a restart asked for one lifecycle of an instance after it was stopped, restarted or replaced. */
 export class RestartSupersededError extends Error {
@@ -2601,7 +2610,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return "claimed";
       },
       admitCopy: (sourceKey, body, target, keepReceipt) => {
-        if (!this.fleetConfig?.instances[target]) return null;
+        // M-5519: a ClassicBot room's agent isn't in fleet.yaml, and its held messages were dropped here.
+        if (!this.isKnownInstance(target)) { this.reportHeldMessageRefused(target, body); return null; }
         const payload = { ...(body as Record<string, unknown>) };
         const meta = payload.meta && typeof payload.meta === "object" ? payload.meta as Record<string, unknown> : undefined;
         // M-3770 §10.4: a copy this process journaled (the commit in the trial's own boot) keeps its receipt.
@@ -2610,13 +2620,37 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           payload.meta = stripped.meta;
           if (stripped.receiptId) outbox.markHumanReceiptUncertain(stripped.receiptId, target);
         }
+        // M-5515: the copy is now the message on its way.
+        const origin = this.heldCopyOrigin(target, body);
+        if (origin) outbox.contactAuthorizations.noteWaiting(target, origin, { kind: "delivery", ref: sourceKey });
         const admitted = outbox.admit({ operationId: sourceKey, sourceKey, sourceInstance: UPDATE_HANDBACK_SOURCE, sourceDaemonBootId: this.managerBootId,
           targetInstance: target, kind: UPDATE_HANDBACK_COPY_KIND, payload });
         return { deliveryId: admitted.delivery.deliveryId };
       },
-      runDeferred: job => { this.scheduler?.runDeferredOccurrence(job.scheduleId, job.runId, name => !!this.fleetConfig?.instances[name]); },
+      runDeferred: job => { this.scheduler?.runDeferredOccurrence(job.scheduleId, job.runId, name => this.isKnownInstance(name)); },
       recordInterrupted: job => { this.scheduler?.recordInterruptedOccurrence(job.scheduleId, job.runId); },
     };
+  }
+
+  /**
+   * M-5519: the agent was removed while an update held this message, so it can't be handed back. Its sender is told where
+   * they wrote it; when that can't be done (the web chat went with the agent, the bot is gone, the post failed), General is.
+   */
+  private reportHeldMessageRefused(target: string, body: unknown): void {
+    const meta = ((body as { meta?: unknown } | null)?.meta ?? {}) as Record<string, unknown>;
+    const text = (key: string) => typeof meta[key] === "string" && meta[key] ? meta[key] as string : undefined;
+    const receipt = text("human_receipt_id"), row = receipt ? this.deliveryOutbox?.getHumanReceipt(receipt) : undefined;
+    const origin = row ? JSON.parse(row.origin_json) as HumanOrigin : undefined;
+    const adapter = origin?.platform !== "web" && origin?.adapter_id ? this.adapters.get(origin.adapter_id) : undefined;
+    const chat = text("chat_id"), who = text("user") ?? origin?.username ?? undefined;
+    const tellGeneral = () => {
+      // The hand-back goes on whatever happens here: the messages after this one wait for it.
+      try { this.notifyFleetError(who ? t("update.held_message_refused_from", target, who) : t("update.held_message_refused_unknown", target), { throttle: false, sendOpts: { allowedMentions: { parse: [] } } }); }
+      catch (err) { this.logger.error({ err, target }, "Update hand-back: nobody could be told that a held message was refused"); }
+    };
+    if (!adapter || !chat) { tellGeneral(); return; }
+    void Promise.resolve().then(() => adapter.sendText(chat, t("update.held_message_refused", target), { threadId: text("thread_id"), allowedMentions: { parse: [] } }))
+      .catch(err => { this.logger.warn({ err, target }, "Update hand-back: the sender couldn't be told their message was refused"); tellGeneral(); });
   }
 
   private children: Map<string, import("node:child_process").ChildProcess> = new Map();
@@ -5026,7 +5060,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             locale: getLocale(),
             readState: agent => this.hubAgentState(agent),
             deliver: input => this.deliverHubQuestion(input),
-            cannotAnswer: agent => this.hubQuestionRefusal(agent) !== null,
+            cannotAnswer: agent => this.hubQuestionRefusal(agent),
             stopHubTurn: (agent, cid, current) => this.stopWithdrawnHubTurn(agent, cid, current),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
@@ -5717,13 +5751,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
         && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
   }
-  /** Why this agent can take no Hub question, as it is set up (not a state that passes), for the log; null: it can. */
-  private hubQuestionRefusal(agent: string): string | null {
+  /** Why this agent can take no Hub question, as it is set up (not a state that passes); null: it can. It isn't offered for sharing either (M-5468). */
+  private hubQuestionRefusal(agent: string): import("./hub/member/agent-mode.js").HubCannotAnswer | null {
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
-    if (isNativeExecInstance(this.hubAgentConfig(agent) ?? undefined)) return "the agent runs in the Windows runtime";
+    if (isNativeExecInstance(this.hubAgentConfig(agent) ?? undefined)) return "windows";
     // An agent that runs over ACP has no Hub question path yet (no contact window, no answer-only policy, no reply route): it takes no
     // Hub question rather than one without those limits (#3731 review, must-fix 1).
-    return this.instanceRunsAcp(agent) ? "the agent runs over ACP" : null;
+    return this.instanceRunsAcp(agent) ? "acp" : null;
   }
   private async deliverHubQuestion(input: import("./hub/representative.js").HubRepresentativeDelivery): Promise<boolean> {
     if(this.requestContextAdmission&&!await this.requestContextAdmission.wait(()=>!this.shuttingDown&&input.stillCurrent()))return false;
@@ -5732,7 +5766,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.shuttingDown || !config) return false;
     // Refused before anything is written or opened.
     const refusal = this.hubQuestionRefusal(input.agent);
-    if (refusal) { this.logger.info({ agent: input.agent }, `Hub question not delivered: ${refusal}`); return false; }
+    if (refusal) { this.logger.info({ agent: input.agent }, `Hub question not delivered: the agent runs ${refusal === "acp" ? "over ACP" : "in the Windows runtime"}`); return false; }
     const consent = input.sharingConsent;
     const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
     const view = readView();
@@ -5946,7 +5980,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** The connected member adapter; never an agent-selectable identity. */
   private hubAgentRooms: import("./hub/member/room-post.js").AgentRoomPort | null = null;
   /** M-3543: which shared agents' Hub shares lapsed (backend/folder changed since they were shared; #3147). */
-  private hubShareLapse: { lapsed(agent: string): boolean; agents(): string[] } | null = null;
+  private hubShareLapse: import("./hub/runtime.js").HubShareLapsePort | null = null;
+  /** M-5468: when each shared agent was first seen unable to take a Hub question, as it is set up. */
+  private hubShareBlockSeen = new Map<string, number>();
+  /** M-5468: the shared agents that can take no Hub question, for Needs you: one per agent and why, until it can or is no longer shared. */
+  hubShareBlocks(): import("./needs-you.js").HubShareBlockInput[] {
+    let blocked: ReturnType<NonNullable<import("./hub/runtime.js").HubShareLapsePort["blocked"]>> = [];
+    try { blocked = this.hubShareLapse?.blocked?.() ?? []; } catch { blocked = []; }
+    const live = new Set(blocked.map(b => `${b.agent}\u0000${b.why}`));
+    for (const id of live) if (!this.hubShareBlockSeen.has(id)) this.hubShareBlockSeen.set(id, Date.now());
+    for (const id of [...this.hubShareBlockSeen.keys()]) if (!live.has(id)) this.hubShareBlockSeen.delete(id);
+    return blocked.map(b => ({ ...b, since: this.hubShareBlockSeen.get(`${b.agent}\u0000${b.why}`)! }));
+  }
   /** M-3543: when each lapse (agent + its incarnation) was first seen — the Needs-you item's "since". */
   private hubShareLapseSeen = new Map<string, number>();
   /** M-3543: the shared agents whose Hub share lapsed, for Needs you: one per agent and incarnation, until shared again. */
@@ -8570,6 +8615,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
 
+  /** M-5524: secrets entered on an older version after `agend rollback` come in once; files AgEnD doesn't use are named to the owner. */
+  private takeSecretsAfterTrip(fleet: FleetConfig): void {
+    const { taken, retained, unread } = takeSecretsAfterTrip(this.dataDir, fleet.instances, tripBefore25(this.dataDir));
+    const list = (names: string[]) => names.join(t("older.secrets.sep"));
+    if (taken.size) {
+      const lines = [...taken].map(([agent, { added, replaced }]) => `${agent}${t("secrets.trip.colon")}${[replaced.length ? t("secrets.trip.replaced", list(replaced)) : "", added.length ? t("secrets.trip.added", list(added)) : ""].filter(Boolean).join(t("secrets.trip.semi"))}`);
+      this.deliverOwnerNotice([`🔒 ${t("secrets.trip.title")}`, ...lines, ...([...taken.values()].some(x => x.replaced.length) ? [t("secrets.trip.replaced_note")] : [])].join("\n"));
+      for (const [instance, { added, replaced }] of taken) this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
+        `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
+    }
+    for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
+    for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
+  }
+
   private startAgentSecrets(fleet: FleetConfig): void {
     if (this.agentSecretWritesHeld()) return;
     const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
@@ -8581,6 +8640,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
       : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+    this.takeSecretsAfterTrip(fleet);
 
     if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
     this.secretNoticeTimer = setInterval(() => {
@@ -9184,7 +9244,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       mode: room?.restrictedMode === true ? "restricted" : "legacy", approvers: service.approvers(name),
       eligibleApprovers: service.host.defaultApprovers(name),
       inheritedApprovers: policy.approvers === undefined,
-      nativeGuard,
+      nativeGuard, ...(room?.restrictedMode === true ? { subTopicsToRestart: this.subTopicsToRestart(name) } : {}),
       canManage, canSetMode, suggestRestricted: !!room && room.restrictedMode !== true && !store.suggestionDismissed(name),
       roomTools: { ...policy.roomTools, wouldDisable: [...new Set([...removedTools, ...(nativeGuard.wouldDisable ?? [])])] }, grants: policy.grants, history: store.histories(name, this.contactGeneration(name)),
       ...(service.needsApplication(name) ? { originRestriction: { active: true as const,
@@ -9885,6 +9945,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch { return userId; }
   }
 
+  /** The sub-topics that follow this room's mode (one whose room was replaced doesn't). */
+  private roomSubTopics(room: string): string[] {
+    return Object.entries(this.fleetConfig?.instances ?? {})
+      .filter(([child, cfg]) => cfg.parent === room && subTopicOf(cfg)?.room && !FleetManager.detachedRoomChild(this, child)).map(([child]) => child);
+  }
+
+  /** M-5516: the running agents only. One that is stopped is refused when it starts (`AcpRunner.setClassicRestriction`). */
+  private refuseRestrictedOverAcp(room: string): void {
+    if (this.acpRunnerOf(room)) throw new RestrictedOverAcpError(RESTRICTED_ACP_ROOM, room);
+    const child = this.roomSubTopics(room).find(name => this.acpRunnerOf(name));
+    if (child) throw new RestrictedOverAcpError(RESTRICTED_ACP_SUB_TOPIC, this.fleetConfig!.instances[child]!.display_name ?? child);
+  }
+
+  /** The room's running sub-topics whose CLI hasn't loaded its limits: started before the switch, or before a change to the room's tools. */
+  private subTopicsToRestart(room: string): string[] {
+    return this.roomSubTopics(room).filter(child => {
+      const runner = this.daemons.get(child) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
+      return runner?.getProcessStatus?.() === "running" && runner.classicNativeGuard?.().state === "restart-required";   // a paused one takes them when it wakes
+    }).map(child => this.fleetConfig!.instances[child]!.display_name ?? child);
+  }
+
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
     const parsed = ContactPermissionsSchema.safeParse(raw);
     if (!parsed.success) throw Error("invalid-request");
@@ -9909,12 +9990,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (input.revision !== before.revision) throw Error("conflict");
     // Mode persists in the existing Classic configuration; absent historical fields remain legacy.
     if (input.mode) {
+      if (input.mode === "restricted") this.refuseRestrictedOverAcp(name);   // before anything is saved: a half-applied switch is worse
       if (input.mode === "restricted" && before.mode !== "restricted") store.inheritOrigin(name, { kind: "unknown", people: [], receiptIds: [], chain: [name] });
       this.classicChannels!.setRestrictedMode(name, input.mode === "restricted");
     }
     const policy = store.writePolicy(name, input, actor, instance => this.contactGeneration(instance));
-    for (const [child, cfg] of Object.entries(this.fleetConfig?.instances ?? {})) {
-      if (cfg.parent !== name || !subTopicOf(cfg)?.room || FleetManager.detachedRoomChild(this, child)) continue;
+    for (const child of this.roomSubTopics(name)) {
       if (input.mode === "restricted" && before.mode !== "restricted") this.inheritContactOrigin(name, child);
       const running = this.daemons.get(child);
       if (running) this.configureClassicRestriction(child, running);
@@ -9937,10 +10018,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     service.host.store.clearOrigin(name, parsed.data, actor, () => {
       if (!service.canManage(name, actor)) throw Error("forbidden");
       return this.contactGeneration(name);
-    });
+    }, origin => service.originNeedsApproval(name, origin), () => this.heldUpdateOrigins(name), () => this.waitingConclusionOrigins(name));
     this.emitSseEvent("contact-auth", { instance: name, revision: parsed.data.revision,
       originRevision: service.host.store.originRevision(name) });
     return this.contactPermissions(name, actor);
+  }
+
+  /**
+   * M-5518: a closed room sub-topic's origin was folded into its parent, but its conclusion goes out only with the parent's
+   * next message. Until that is delivered, it isn't in the conversation a Clear accepts. The child keeps its own origin.
+   */
+  private waitingConclusionOrigins(parent: string): ContactOrigin[] {
+    if (!this.contactRoom(parent)) return [];
+    // As in subTopicNotesMeta: after a restart the controller is made on first use, and the notes are on disk.
+    if (!this.subTopicsCtl && !existsSync(join(this.dataDir, "sub-topic-notes.json"))) return [];
+    const store = this.contactService().host.store;
+    // A child deleted meanwhile still counts: its conclusion is on its way all the same, and its origin is kept by name.
+    return this.subTopics().waitingConclusions(parent).map(child => store.origin(child)).filter((origin): origin is ContactOrigin => !!origin);
   }
 
   /** General can propose only. The platform callback supplies the human actor. */
@@ -10227,7 +10321,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (action === "confirm" && stillCurrent) {
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
-      } catch { text = t("contactProposal.failed"); }
+      } catch (err) { const code = (err as Error)?.message;
+        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting"
+          : code === RESTRICTED_ACP_ROOM ? "contactProposal.restrictedAcpRoom" : code === RESTRICTED_ACP_SUB_TOPIC ? "contactProposal.restrictedAcpSubTopic" : "contactProposal.failed",
+          err instanceof RestrictedOverAcpError ? err.agent : ""); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
@@ -10624,7 +10721,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // admitted, so a delivery never goes out without its origin.
     const admitted = outbox.admitWith({ ...input, sourceDaemonBootId, sourceKey }, (a) => {
       if (a.inserted && inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
-        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
+        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] }, { kind: "delivery", ref: sourceKey });
     });
     if (admitted.inserted) this.quiescence?.noteAdmission(admitted.delivery.deliveryId, admitted.delivery.createdSeq);
     if (admitted.inserted) this.publishTraffic(admitted.delivery);
@@ -14049,6 +14146,53 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
   }
 
+  /**
+   * M-3830 (user 11-26, Fable): a person's message becomes contact origin only in a restricted ClassicBot room. Who may
+   * talk to a fleet agent in its own topic is the admin's channel access (#754); recording it only once some earlier
+   * inheritance had created a row made a cleared agent re-arm on its next topic message (a project lead, 11-26). What an
+   * agent inherits from peers, rooms, new instances and board notes still carries its origin.
+   */
+  private takesPersonOrigin(instance: string): boolean {
+    return isRoomChild(this.fleetConfig, instance) ? this.classicContactRestricted(instance) : this.contactRoom(instance)?.restrictedMode === true;
+  }
+  private contactPersonOf(origin: HumanOrigin): ContactPerson | undefined {
+    const authority = origin.authority;
+    const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
+    const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
+      : { adapter_id: origin.adapter_id, user_id: origin.user_id };
+    const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
+    const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
+    return actor?.adapter_id && actor.user_id
+      && (platform === "discord" || platform === "telegram" || (actor.adapter_id === "host" && actor.user_id === "operator"))
+      ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
+        adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
+  }
+  private personOrigin(instance: string, person: ContactPerson | undefined, receiptMessageId?: string): ContactOrigin {
+    return { kind: person ? "human" : "unknown", people: person ? [person] : [], receiptIds: receiptMessageId ? [receiptMessageId] : [], chain: [instance] };
+  }
+  /**
+   * M-5515: whose message a copy an update held is, read from its receipt (the receipt itself is uncertain after the restart).
+   * One without its receipt is of unknown origin. Null: this agent takes no origin from people.
+   */
+  private heldCopyOrigin(instance: string, body: unknown): ContactOrigin | null {
+    if (!this.takesPersonOrigin(instance)) return null;
+    const id = (body as { meta?: { human_receipt_id?: unknown } } | null)?.meta?.human_receipt_id;
+    const row = typeof id === "string" ? this.deliveryOutbox?.getHumanReceipt(id) : undefined;
+    if (row?.target_instance !== instance) return this.personOrigin(instance, undefined);
+    // A verified web sender is stored next to the origin, not in it (#1939).
+    const origin = JSON.parse(row.origin_json) as HumanOrigin;
+    return this.personOrigin(instance, this.contactPersonOf({ ...origin, authority: receiptAuthority(origin, row.authority_json ?? null) }), row.message_id);
+  }
+  /** M-5515: from the restart until the hand-back, a held message is only in the update's journal. */
+  private heldUpdateOrigins(instance: string): ContactOrigin[] {
+    const read = readUpdateJournal(this.dataDir);
+    if (read.state !== "open" && read.state !== "manual") return [];
+    return listHandback(this.dataDir, read.attempt.id).flatMap(entry => {
+      if (entry.kind !== "inbox" || entry.acked || entry.item.kind !== "copy" || entry.item.target !== instance) return [];
+      return this.heldCopyOrigin(instance, entry.item.body) ?? [];
+    });
+  }
+
   /** Evidence-only admission. Bots/system/agent payloads have no trusted origin. */
   private humanReceiptPayload(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string): Record<string, unknown> {
     // #1939 S3: "via web (verified)" comes only from the receipt written here — never from a caller's meta.
@@ -14065,26 +14209,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         origin: { ...origin }, inputKind: String(payload.type), managerBootId: this.managerBootId });
     // Installed work uses its admitted request only; lifetime history is no longer a permission input or shadow.
     const contactStore = scoped?undefined:this.deliveryOutbox.contactAuthorizations;
-    const restricted = !scoped && (isRoomChild(this.fleetConfig, instanceName)
-      ? this.classicContactRestricted(instanceName) : this.contactRoom(instanceName)?.restrictedMode === true);
+    const restricted = !scoped && this.takesPersonOrigin(instanceName);
     if (restricted && !contactStore) throw Error("Contact origin storage unavailable");
-    // M-3830 (user 11-26, Fable): a person's message becomes contact origin only in a restricted ClassicBot room. Who may
-    // talk to a fleet agent in its own topic is the admin's channel access (#754); recording it only once some earlier
-    // inheritance had created a row made a cleared agent re-arm on its next topic message (a project lead, 11-26). What an
-    // agent inherits from peers, rooms, new instances and board notes still carries its origin.
     if (contactStore && restricted) {
-      const authority = origin.authority;
-      const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
-      const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
-        : { adapter_id: origin.adapter_id, user_id: origin.user_id };
-      const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
-      const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
-      const person: ContactPerson | undefined = actor?.adapter_id && actor.user_id
-        && (platform === "discord" || platform === "telegram" || (actor.adapter_id === "host" && actor.user_id === "operator"))
-        ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
-          adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
-      contactStore.inheritOrigin(instanceName, { kind: person ? "human" : "unknown", people: person ? [person] : [],
-        receiptIds: [row.message_id], chain: [instanceName] });
+      const person = this.contactPersonOf(origin);
+      contactStore.inheritOrigin(instanceName, this.personOrigin(instanceName, person, row.message_id), { kind: "human", ref: row.receipt_id });
       if ((!person || !this.contactAdminOf(instanceName, person))
         && typeof payload.content === "string" && (payload.type === "fleet_inbound" || payload.type === "steer")) {
         payload = { ...payload, content: `${t(person ? "contact.originNonAdmin" : "contact.originUnknown")}\n\n${payload.content}` };
@@ -26406,8 +26535,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (this.adapter && target) {
         const out = this.renderPlaces(this.getPrimaryAdapterId(), body, opts.sendOpts ? { ...target.opts, ...opts.sendOpts } : target.opts);
         this.adapter.sendText(target.chatId, out.text, out.opts)
-          .then(() => { this.logger.info({ notice: noticePreview(body) }, "Fleet notice delivered"); opts.ack?.(true); },
-            err => { this.logger.warn({ err }, "Failed to send fleet error notification"); opts.ack?.(false); });
+          .then(() => { this.logger.info({ notice: loggedNotice(body, !!opts.ack) }, "Fleet notice delivered"); opts.ack?.(true); },
+            err => { this.logger.warn({ err: loggedNoticeError(err, !!opts.ack) }, "Failed to send fleet error notification"); opts.ack?.(false); });
         dispatched = true;
       }
     }
@@ -26426,7 +26555,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // also suppressed the next ten minutes of identical ones. Leaving the key
       // unspent lets the next caller, once an adapter is up, actually get
       // through. The counter is not reset either: nothing was shown.
-      this.logger.warn({ text: stripPlaceRefs(body) },
+      this.logger.warn({ text: opts.ack ? KEPT_NOTICE : stripPlaceRefs(body) },
         "Fleet error could not be delivered (no adapter or no target yet) — not consuming the throttle window");
       return false;
     }
@@ -26504,8 +26633,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!send) return false;
     // `ack` (a caller that must not lose the message) is told when the platform took it or refused it; everyone else only gets the log line.
     // M-3302 (#4146): a delivered notice leaves one line, so the log can tell whether the person was told (only failures were logged).
-    send.sent.then(() => { this.logger.info({ instanceName, notice: noticePreview(text) }, "Notice delivered"); ack?.(true); },
-      e => { this.logger.warn({ err: e, instanceName }, send.failure); ack?.(false); });
+    send.sent.then(() => { this.logger.info({ instanceName, notice: loggedNotice(text, !!ack) }, "Notice delivered"); ack?.(true); },
+      e => { this.logger.warn({ err: loggedNoticeError(e, !!ack), instanceName }, send.failure); ack?.(false); });
     return true;
   }
 
@@ -27252,6 +27381,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       signInKeepAlive: () => { const kept = this.keepAliveAttention(); return [...kept, ...this.loginEndsAttention(kept)]; },
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubShareBlocks: () => this.hubShareBlocks(),
       hubAccess: () => this.hubAccess,
       hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
@@ -33490,7 +33620,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const inherited = Object.values(origins).flat().filter((o): o is ContactOrigin => !!o && typeof o === "object" && Array.isArray((o as ContactOrigin).chain));
     if (inherited.length) {
       const store = this.contactService().host.store;
-      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] });
+      for (const origin of inherited) store.inheritOrigin(instance, { ...origin, chain: [...origin.chain, instance] }, { kind: "delivery", ref: key });
     }
     outbox.admitSystemNotice(instance, key, message, new Date());
     return true;

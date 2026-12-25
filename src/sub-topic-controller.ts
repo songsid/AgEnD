@@ -221,6 +221,13 @@ export class SubTopicController {
       release: key => this.releaseCarry(key),
     };
   }
+  /** M-5518: the children whose conclusion hasn't reached `parent` yet: held, or in a delivery that isn't delivered. */
+  waitingConclusions(parent: string): string[] {
+    const owner = this.config(parent)?.agent_nonce;
+    if (!owner) return [];
+    this.settleCarries("nonce:" + owner);
+    return [...new Set((this.notes.get("nonce:" + owner) ?? []).filter(n => n.kind === "closed").map(n => n.child))];
+  }
   /** A carry moves to the receipt made for its delivery. */
   rebindCarry(from: string, to: string): void { for (const c of this.carried.values()) if (c.key === from) c.key = to; }
   /** The delivery didn't go: its notes are held again. */

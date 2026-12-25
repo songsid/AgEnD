@@ -318,6 +318,20 @@ export class AgentSecretStore {
     });
   }
 
+  /**
+   * M-5524: a value entered on an older version, after a trip back: the newer one wins. The level stays what it was (a top
+   * secret stays one), an owner's save in the same moment is not overwritten, and what was given through the Hub lives in
+   * its own partition, which this store never opens.
+   */
+  adopt(nameInput: unknown, value: string): "added" | "replaced" | "same" {
+    const name = nameOf(nameInput);
+    const prior = protect(() => this.read(name, false)), before = prior ? Object.values(prior.fields) : [];
+    if (before.length === 1 && before[0] === value) return "same";
+    this.put(name, value, { savedBy: "migration", source: "migrated", ...(prior ? { replace: true, expectedRevision: prior.revision } : {}) });
+    protect(() => { if (this.require(name).fields.value !== value) throw new AgentSecretError("write"); });
+    return prior ? "replaced" : "added";
+  }
+
   // Separate metadata so older builds can still read the sealed record.
   private usagePath(name: string): string { return join(this.directory, name + ".usage.json"); }
   // M-4540 (Neon audit #4): only a hint — one that can't be read (cut short, corrupt, too long, another build's shape)

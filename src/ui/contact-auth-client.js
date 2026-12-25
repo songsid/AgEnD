@@ -2,11 +2,11 @@
 // classic-contact-authorizations.md). Same-origin fetch: the page's sign-in and write protection are added by the shell
 // (agend-auth.js). The server resolves who is asking; nothing here sends an identity as authority.
 // Every result is { ok: true, data } or { ok: false, status, code } — code: on 409 the server's own reason ("conflict":
-// someone changed it first, read it again; "expired"; "already-decided"), "forbidden" (403), "unavailable" (503), "missing"
+// someone changed it first, read it again; "expired"; "already-decided"; "origin-waiting": a Clear while a message that needs approval waits; "origin-conclusion-waiting": while a closed sub-topic's conclusion does; "restricted-acp-room", "restricted-acp-sub-topic": a switch to restricted while that `agent` runs over ACP), "forbidden" (403), "unavailable" (503), "missing"
 // (404), "updating" (503 while AgEnD checks a new version), "invalid-approver" (400: an approver who isn't eligible — a Fleet admin or the verified host operator, for now) or
 // "failed" (anything else, a network error included).
 
-const CONFLICTS = new Set(["conflict", "expired", "already-decided"]);
+const CONFLICTS = new Set(["conflict", "expired", "already-decided", "origin-waiting", "origin-conclusion-waiting", "restricted-acp-room", "restricted-acp-sub-topic"]);
 const codeOf = (status) => (status === 409 ? "conflict" : status === 403 ? "forbidden" : status === 503 ? "unavailable" : status === 404 ? "missing" : "failed");
 
 async function call(method, url, body) {
@@ -15,17 +15,17 @@ async function call(method, url, body) {
     r = await fetch(url, { method, credentials: "same-origin", ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
   } catch { return { ok: false, status: 0, code: "failed" }; }
   if (!r.ok) {
-    let code = codeOf(r.status);
+    let code = codeOf(r.status), agent;
     if (r.status === 503) {
       // M-3770: the fleet is checking a new version; nothing was recorded — try again in a moment.
       try { const b = await r.json(); if (b && b.error === "updating") code = "updating"; } catch { /* no body: unavailable */ }
     }
     if (r.status === 409 || r.status === 400 || r.status === 403) {
-      try { const b = await r.json(); const c = b && (b.code || b.error); if (CONFLICTS.has(c) || c === "invalid-approver" || c === "verification-required") code = c;
+      try { const b = await r.json(); const c = b && (b.code || b.error); if (b && typeof b.agent === "string") agent = b.agent; if (CONFLICTS.has(c) || c === "invalid-approver" || c === "verification-required") code = c;
         else if (c === "Write rejected — missing or wrong CSRF token (reload the page)") code = "csrf";
         else if (c === "Cross-site request rejected") code = "cross-site"; } catch { /* no body: the status's own code */ }
     }
-    return { ok: false, status: r.status, code };
+    return { ok: false, status: r.status, code, ...(agent ? { agent } : {}) };
   }
   try { return { ok: true, data: await r.json() }; } catch { return { ok: false, status: r.status, code: "failed" }; }
 }
