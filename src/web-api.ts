@@ -1,3 +1,4 @@
+import { setupLine } from "./setup-check.js";
 import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
 import { subTopicOf } from "./sub-topic.js";
@@ -3971,12 +3972,15 @@ export function handleWebRequest(
 
   // M-5487: setup's last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
   // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
-  if (path === "/ui/setup-check" && (method === "GET" || method === "POST")) {
+  // POST …/later puts the dashboard's card away for good on this computer. `lang` words the line for the page that asks.
+  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || (path === "/ui/setup-check/later" && method === "POST")) {
     req.resume();
     if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
-    json(res, 200, method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view());
+    if (path.endsWith("/later")) { check.later(); statusChanged(ctx); }   // every open page, and one reloaded right away, knows it at once
+    const view = path === "/ui/setup-check" && method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view();
+    json(res, 200, { ...view, line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view), later: check.putAway });
     return true;
   }
 

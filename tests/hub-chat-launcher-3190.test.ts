@@ -375,6 +375,18 @@ describe("M-4052: New chat with nothing shared to ask", () => {
   });
 });
 
+describe("M-5075: a member who can't create rooms is told who decides that", () => {
+  const who = (pg: AppPage) => pg.root.querySelector('[data-launch="rooms-who"]')?.textContent ?? null;
+  it.each(["en", "zh-TW"] as const)("in no room yet: said once, under what is shown; in a room, or able to create one: not said (%s)", async (lang) => {
+    i18n.setLang(lang, { store: false }); const none = (rooms: any[]) => rooms.filter((r) => r.kind !== "group"), seen: unknown[] = [];
+    for (const opts of [{ canCreateRooms: false, list: none }, { canCreateRooms: false }, { list: none }]) {
+      const { pg, restore } = await hubAt("/ui/hub?view=new", opts);
+      try { await until(() => pg.root.querySelector('[data-launch="none-shared"]')); seen.push([who(pg), pg.root.querySelectorAll('[data-launch="rooms-who"]').length]); } finally { restore(); }
+    }
+    expect(seen).toEqual([[i18n.t("hubChat.launchRoomsWho"), 1], [null, 0], [null, 0]]);
+  });
+});
+
 describe("M-4052 (Prism on #4687): View my rooms always lands on a room", () => {
   it("from New chat and again from the home route, focus moves to my newest room's row", async () => {
     const { pg, restore } = await hubAt("/ui/hub?view=new");

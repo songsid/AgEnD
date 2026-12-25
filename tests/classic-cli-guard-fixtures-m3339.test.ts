@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { CLASSIC_GUARD_CLAUDE_VERSIONS } from "../src/classic-cli-guard.js";
-import { AUDITED_CLI_VERSIONS } from "../src/cli-audited.js";
+import { AUDITED_CLI_VERSIONS, compareVersions } from "../src/cli-audited.js";
 // observations.json: 2.1.294 (control), 2.1.295 and 2.1.327. Every later version has its own <version>.json (to-observations.mjs).
 const folder = new URL("./fixtures/classic-cli-guard-m3339/", import.meta.url);
 const rows: any[] = readdirSync(folder).flatMap(f => JSON.parse(readFileSync(new URL(f, folder), "utf8")));
@@ -37,9 +37,12 @@ it("retains per-version real CLI allow, deny, load and fail-closed observations"
 });
 
 // M-5528: 2.1.328 to 2.1.353 were audited without the guard check, and restricted rooms silently lost these limits as people updated.
+// M-5532: the whole version is compared, so 2.2.0 needs a check too.
+const needsGuardCheck = (versions: readonly string[]) => versions.filter(v => compareVersions(v, "2.1.354") >= 0);
 it("covers every Claude Code release audited from 2.1.354 on", () => {
-  const audited = AUDITED_CLI_VERSIONS["claude-code"].filter(v => Number(v.split(".")[2]) >= 354);
+  expect(needsGuardCheck(["2.1.99", "2.1.353", "2.1.354", "2.1.1000", "2.2.0", "3.0.0"])).toEqual(["2.1.354", "2.1.1000", "2.2.0", "3.0.0"]);
+  const audited = needsGuardCheck(AUDITED_CLI_VERSIONS["claude-code"]);
   expect(audited.length).toBeGreaterThan(0);
-  const missing = audited.filter(v => !(CLASSIC_GUARD_CLAUDE_VERSIONS as readonly string[]).includes(v));
+  const missing = audited.filter(v => !(CLASSIC_GUARD_CLAUDE_VERSIONS as readonly string[]).includes(v) || !rows.some(r => r.version === v));
   expect(missing, "run scripts/manual/classic-cli-guard on these versions (docs/dev/cli-registry.md, \"Adding a release to the ledger\")").toEqual([]);
 });

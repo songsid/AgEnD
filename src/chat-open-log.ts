@@ -1,16 +1,18 @@
 /**
  * M-5444: one log line for how long a chat took to show its first message, reported by the page (src/ui/chat-open-time.js):
  *
- *   Chat opened how=load first=1290 page=410 reload=0 device=phone app=1 link=fixed copy=0
+ *   Chat opened how=load first=1290 page=410 connect=180 server=190 download=40 reload=0 device=phone app=1 link=fixed copy=0
  *
  * - how:   load (the page was opened on the chat; from the page's start) or switch (another chat on an open page; from choosing it);
  * - first: ms until its first message was on screen; page: ms until the page itself had arrived;
+ * - connect, server, download: the three parts of page (S-793). Everything until the request went out: starting the app, the name lookup, the connection;
+ *          from there to the first byte: the way there and back and AgEnD's own work; and the rest of the page. All three or none;
  * - app:   the installed app; link: local, fixed or temporary, from the connection itself, never from the page;
  * - copy:  shown from the copy kept on the device.
  *
  * Numbers and yes/no only, each checked here: nothing the page sends is written down as text, and no agent, person or address.
  */
-export interface ChatOpened { how: "load" | "switch"; first: number; page?: number; reload: boolean; phone: boolean; app: boolean; copy: boolean }
+export interface ChatOpened { how: "load" | "switch"; first: number; page?: number; parts?: { connect: number; server: number; download: number }; reload: boolean; phone: boolean; app: boolean; copy: boolean }
 const MAX_MS = 60_000;
 /** More than this many lines a minute (a page gone wrong) are not written. */
 export const CHAT_OPENED_PER_MINUTE = 30;
@@ -20,13 +22,15 @@ export function parseChatOpened(body: unknown): ChatOpened | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>, ms = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_MS;
   if ((b.how !== "load" && b.how !== "switch") || !ms(b.first) || (b.page !== undefined && !ms(b.page))) return null;
+  const parts = [b.connect, b.server, b.download], some = parts.some((v) => v !== undefined);
+  if (some && (b.page === undefined || !parts.every(ms))) return null;
   for (const k of ["reload", "phone", "app", "copy"] as const) if (typeof b[k] !== "boolean") return null;
-  return { how: b.how, first: b.first, ...(b.page !== undefined ? { page: b.page as number } : {}), reload: b.reload as boolean, phone: b.phone as boolean, app: b.app as boolean, copy: b.copy as boolean };
+  return { how: b.how, first: b.first, ...(b.page !== undefined ? { page: b.page as number } : {}), ...(some ? { parts: { connect: b.connect as number, server: b.server as number, download: b.download as number } } : {}), reload: b.reload as boolean, phone: b.phone as boolean, app: b.app as boolean, copy: b.copy as boolean };
 }
 
 export function chatOpenedLine(o: ChatOpened, link: "local" | "fixed" | "temporary"): string {
   const yes = (v: boolean) => (v ? 1 : 0);
-  return `Chat opened how=${o.how} first=${o.first}${o.page === undefined ? "" : ` page=${o.page}`} reload=${yes(o.reload)} device=${o.phone ? "phone" : "desk"} app=${yes(o.app)} link=${link} copy=${yes(o.copy)}`;
+  return `Chat opened how=${o.how} first=${o.first}${o.page === undefined ? "" : ` page=${o.page}`}${o.parts ? ` connect=${o.parts.connect} server=${o.parts.server} download=${o.parts.download}` : ""} reload=${yes(o.reload)} device=${o.phone ? "phone" : "desk"} app=${yes(o.app)} link=${link} copy=${yes(o.copy)}`;
 }
 
 /** At most CHAT_OPENED_PER_MINUTE a minute, on a monotonic clock. */
