@@ -37489,8 +37489,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // write that failed and is still owed — is paid now, so a restart neither shortens the idle window
     // nor revives a session that was revoked while the disk was refusing writes.
     this.webSessions?.flush();
-    this.webSigninFailures?.flush();
     this.seenUsers?.flush();                         // M-3827: the names seen since the last write
+    this.webSigninFailures?.flush();
 
     this.eventLog?.close();
     this.replyButtonsCtl?.stop();
