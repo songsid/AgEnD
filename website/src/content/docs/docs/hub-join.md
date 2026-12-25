@@ -31,7 +31,7 @@ You need the **Hub address** from your Hub administrator, for example `hub.examp
 2. In **Hub address**, type the address. `hub.example.com` is enough; you don't need `https://`. There is no switch to turn on first: connecting turns on this Fleet's Hub membership by itself.
    - **With a join code:** type the address, a space, then the code: `hub.example.com K7QF-3M9P`. You can also paste the whole message your administrator copied for you ("In AgEnD Settings → Hub, enter hub.example.com and this code.", with the code below it). The page picks out the address and the code, and says **Join code included.**
    - A code typed on its own gets: "That is a join code. Put the Hub address before it, with a space."
-3. Wait a moment. The page looks the Hub up and shows **Found "*Hub name*". This Fleet will appear as "*name*".** The name is this computer's name. To use another one, choose **Rename**.
+3. Wait a moment. The page looks the Hub up and shows **Found "*Hub name*".** Below it, **Fleet name** is the name that members and your Hub administrator see. Leave it empty to use this computer's name.
 4. Press **Sign in with organization account**. A new tab opens on the Hub. Sign in there with your organization account. If the page first asks you to confirm that it is really you connecting this Fleet, choose **Go to the confirm card** and confirm there; the Hub sign-in opens after that.
 5. When it is done, the Hub tab says it is connected and closes by itself. Your Fleet's page updates on its own and shows the Hub's name and **Connected with *your name*'s organization account · This Fleet is called "*name*"**.
 
