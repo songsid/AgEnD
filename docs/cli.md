@@ -136,6 +136,20 @@ warnings; inspect that file if the service cannot start. If `daemon.log` does
 not exist yet, `agend logs` falls back to `fleet.log`. Structured logs are also
 shown on stdout when running interactively in a terminal.
 
+## Agent secrets
+
+Secrets you give an agent in the dashboard are stored encrypted, outside its workspace. The agent uses them from its own session:
+
+```bash
+agend secret list                              # Names, levels and fields, never a value
+agend secret split github --map '#1=token'     # Name the parts of what was pasted
+agend secret test github -- <command>          # Try it; once it works, the pasted original is removed
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` passes saved fields to one command as environment variables. When you save a secret, choose its level: **Secret**, which the agent can read with `get`, or **Top secret**, which the agent can use with `exec` but not read. These commands work only inside a local agent session.
+
 ## Shell completion
 
 Tab-completes instance names for `agend attach` and `agend fleet start|stop|restart`,
