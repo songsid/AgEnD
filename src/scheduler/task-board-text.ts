@@ -53,12 +53,12 @@ export function cardText(board: TaskBoard, card: Card): string {
   where.push(!card.needsReview ? "finish it yourself" : `${confirmer} confirms it`);
   lines.push(where.join(" · "));
   if (card.subTopic) {
-    const sub = board.subTopicInfo(card.subTopic);
+    const sub = board.subTopicInfo(card.subTopic, card.subTopicKey);
     if (sub) {
       const bits = [`of ${sub.parent}`, sub.state, ...(sub.branch ? [`branch ${sub.branch}`] : [])];
       lines.push(`sub-topic: ${card.subTopic} (${bits.join(", ")})`);
     } else {
-      lines.push(`sub-topic: ${card.subTopic}`);
+      lines.push(`sub-topic: ${card.subTopic} (removed)`);
     }
   }
   // A card that can start says how it starts — the board shows who works on a card only once it is claimed.
@@ -117,9 +117,10 @@ export function myWorkText(board: TaskBoard, name: string, work: MyWork): string
   const parentOf = (c: Card) => (c.parent ? ` (${board.codeOf(c.parent)})` : "");
   const subTag = (c: Card) => {
     if (!c.subTopic) return "";
-    const sub = board.subTopicInfo(c.subTopic);
-    const br = sub?.branch ? `, branch ${sub.branch}` : "";
-    return c.subTopic === name ? (sub?.branch ? ` [branch: ${sub.branch}]` : "") : ` [sub-topic: ${c.subTopic}${br}]`;
+    const sub = board.subTopicInfo(c.subTopic, c.subTopicKey);
+    if (!sub) return "";
+    const br = sub.branch ? `, branch ${sub.branch}` : "";
+    return c.subTopic === name ? (sub.branch ? ` [branch: ${sub.branch}]` : "") : ` [sub-topic: ${c.subTopic}${br}]`;
   };
   section("sent back to you", work.sentBack.map(({ card, entry }) => `${card.code} ${card.title}${subTag(card)} — ${entry.author}: ${oneLine(entry.text, 160)}`));
   section("in progress", work.doing.map((c) => `${c.code} ${c.title}${parentOf(c)}${subTag(c)}`));

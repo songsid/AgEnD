@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { parseMentions } from "./task-board-mentions.js";
 import { markRead, unreadFor, UnreadCache, type Reader, type Unread } from "./task-board-unread.js";
 import { TASK_FILE_LIMITS, TaskFileError, type StagedFile, type TaskFileStore } from "./task-files.js";
+import { subTopicKeyMatches } from "../sub-topic.js";
 
 export const CARD_STATUSES = ["open", "claimed", "blocked", "review", "done", "cancelled"] as const;
 export type CardStatus = (typeof CARD_STATUSES)[number];
@@ -296,6 +297,8 @@ export interface Card {
   seenEntryId: number;
   /** Bound sub-topic instance name, when a sub-topic was started from or linked to this card. */
   subTopic: string | null;
+  /** Non-reused identity key of the bound sub-topic (prevents matching a later same-named sub-topic). */
+  subTopicKey: string | null;
 }
 
 /** Resolved sub-topic summary attached to a CardView when the card is bound to a sub-topic. */
@@ -304,6 +307,7 @@ export interface CardSubTopicInfo {
   parent: string | null;
   title: string;
   state: "open" | "closing" | "archived" | "gone";
+  key?: string;
   branch?: string;
   folder?: "worktree" | "folder";
   /** How many OTHER unfinished cards are assigned to or bound to this same sub-topic. */
@@ -315,6 +319,7 @@ export type SubTopicResolver = (name: string) => {
   parent: string;
   title: string;
   state: "open" | "closing" | "archived";
+  key?: string | null;
   branch?: string;
   folder?: "worktree" | "folder";
 } | null;
@@ -707,6 +712,8 @@ export interface MyWork {
  */
 export interface ReadScope {
   leaveOutAuthors?: readonly string[];
+  /** Public-link filter: cards matching this predicate are excluded from shared-card counts such as `otherOpenCards`. */
+  hiddenCard?: (card: { assignee: string | null; createdBy: string; dispatcher: { name: string } | null }) => boolean;
 }
 
 export interface SearchHit {
@@ -934,6 +941,7 @@ function toCard(r: Row): Card {
     doneAt: (r.done_at as string | null) ?? null,
     seenEntryId: Number(r.seen_entry_id ?? 0),
     subTopic: typeof r.sub_topic === "string" && r.sub_topic.trim() ? r.sub_topic.trim() : null,
+    subTopicKey: typeof r.sub_topic_key === "string" && r.sub_topic_key.trim() ? r.sub_topic_key.trim() : null,
   };
 }
 
@@ -1039,6 +1047,7 @@ export class TaskBoard {
     add("on_board", "INTEGER NOT NULL DEFAULT 0");                      // #2434; a row before it: its needs_review says so
     add("person_review", "INTEGER NOT NULL DEFAULT 0");                 // the person confirms an agent's main task (person_confirms_main); a row before it: 0
     add("sub_topic", "TEXT");                                           // bound sub-topic instance name (additive, nullable)
+    add("sub_topic_key", "TEXT");                                       // immutable bound sub-topic key (additive, nullable)
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_code ON tasks(code);
       CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
@@ -1535,33 +1544,65 @@ export class TaskBoard {
       const main = parent ? all.get(parent) : undefined;
       return main ? [...out, ...unmet(main.deps, main.parent, seen)] : out;
     };
-    // Count live (unfinished) cards referencing each sub-topic name (by assignee or bound sub_topic) in one pass,
-    // so multi-card sharing protection knows without N+1 queries whether a sub-topic has other open work.
-    const liveSubCards = new Map<string, Set<string>>();
-    const addLiveSub = (name: string | null, uuid: string) => {
-      if (!name) return;
-      let set = liveSubCards.get(name);
-      if (!set) { set = new Set(); liveSubCards.set(name, set); }
+    // Count live (unfinished) cards referencing each sub-topic (key-matched and respecting public-link hiddenCard filter)
+    // in one pass, so multi-card sharing protection knows without N+1 queries whether a sub-topic has other open work.
+    const liveByNameKey = new Map<string, Set<string>>();
+    const liveByNameAllKeys = new Map<string, Set<string>>();
+    const liveByNameLegacy = new Map<string, Set<string>>();
+    const liveByAssigneeOnly = new Map<string, Set<string>>();
+    const addTo = (map: Map<string, Set<string>>, bucket: string, uuid: string) => {
+      let set = map.get(bucket);
+      if (!set) { set = new Set(); map.set(bucket, set); }
       set.add(uuid);
     };
-    const subCountRows = this.db.prepare("SELECT id, assignee, sub_topic FROM tasks WHERE status NOT IN ('done', 'cancelled') AND (assignee IS NOT NULL OR sub_topic IS NOT NULL)").all() as Array<{ id: string; assignee: string | null; sub_topic: string | null }>;
+    const subCountRows = this.db.prepare(
+      "SELECT id, assignee, created_by, dispatcher, sub_topic, sub_topic_key FROM tasks WHERE status NOT IN ('done', 'cancelled') AND (assignee IS NOT NULL OR sub_topic IS NOT NULL)",
+    ).all() as Array<{ id: string; assignee: string | null; created_by: string; dispatcher: string | null; sub_topic: string | null; sub_topic_key: string | null }>;
     for (const r of subCountRows) {
-      if (r.assignee) addLiveSub(r.assignee, r.id);
-      if (r.sub_topic) addLiveSub(r.sub_topic, r.id);
+      if (scope.hiddenCard?.({ assignee: r.assignee, createdBy: r.created_by, dispatcher: r.dispatcher ? { name: r.dispatcher } : null })) continue;
+      const subName = typeof r.sub_topic === "string" && r.sub_topic.trim() ? r.sub_topic.trim() : null;
+      const subKey = typeof r.sub_topic_key === "string" && r.sub_topic_key.trim() ? r.sub_topic_key.trim() : null;
+      if (subName) {
+        if (subKey) {
+          addTo(liveByNameKey, `${subName}\u0000${subKey}`, r.id);
+          addTo(liveByNameAllKeys, subName, r.id);
+        } else {
+          addTo(liveByNameLegacy, subName, r.id);
+        }
+      }
+      if (r.assignee && r.assignee !== subName) addTo(liveByAssigneeOnly, r.assignee, r.id);
     }
+    const otherOpenCount = (name: string, key: string | null, excludeUuid: string): number => {
+      const matched = new Set<string>();
+      const keyed = key ? liveByNameKey.get(`${name}\u0000${key}`) : liveByNameAllKeys.get(name);
+      if (keyed) for (const id of keyed) if (id !== excludeUuid) matched.add(id);
+      const legacy = liveByNameLegacy.get(name);
+      if (legacy) for (const id of legacy) if (id !== excludeUuid) matched.add(id);
+      const assigned = liveByAssigneeOnly.get(name);
+      if (assigned) for (const id of assigned) if (id !== excludeUuid) matched.add(id);
+      return matched.size;
+    };
     const buildSubTopic = (card: Card): CardSubTopicInfo | undefined => {
       if (!card.subTopic) return undefined;
-      const meta = this.subTopicInfo(card.subTopic);
-      const allLive = liveSubCards.get(card.subTopic);
-      const otherOpenCards = allLive ? (allLive.has(card.uuid) ? allLive.size - 1 : allLive.size) : 0;
+      const meta = this.subTopicInfo(card.subTopic, card.subTopicKey);
+      const effectiveKey = card.subTopicKey ?? meta?.key ?? null;
+      const otherOpenCards = otherOpenCount(card.subTopic, effectiveKey, card.uuid);
       if (!meta) {
-        return { name: card.subTopic, parent: null, title: card.subTopic, state: "gone", ...(otherOpenCards > 0 ? { otherOpenCards } : {}) };
+        return {
+          name: card.subTopic,
+          parent: null,
+          title: card.subTopic,
+          state: "gone",
+          ...(card.subTopicKey ? { key: card.subTopicKey } : {}),
+          ...(otherOpenCards > 0 ? { otherOpenCards } : {}),
+        };
       }
       return {
         name: card.subTopic,
         parent: meta.parent,
         title: meta.title,
         state: meta.state,
+        ...(effectiveKey ? { key: effectiveKey } : {}),
         ...(meta.branch ? { branch: meta.branch } : {}),
         ...(meta.folder ? { folder: meta.folder } : {}),
         ...(otherOpenCards > 0 ? { otherOpenCards } : {}),
@@ -2098,6 +2139,7 @@ export class TaskBoard {
             doneAt: null,
             seenEntryId: 0,
             subTopic: null,
+            subTopicKey: null,
           };
           this.insert(card);
           this.codes.set(card.uuid, card.code);
@@ -2565,7 +2607,7 @@ export class TaskBoard {
         dispatcher: actor.kind === "instance" && params.assignee && params.assignee !== actor.name ? { kind: "instance", name: actor.name } : null,
         deps: this.checkDeps({ uuid: null, kind: "main", parent: null }, params.depends_on ?? []),
         goal: params.description ?? "", scope: "", acceptance: [], context: "", state: "", blockedReason: "", result: "", sort: this.nextSort(),
-        createdBy: actor.name, version: 1, createdAt: now, updatedAt: now, startedAt: null, submittedAt: null, doneAt: null, seenEntryId: 0, subTopic: null,
+        createdBy: actor.name, version: 1, createdAt: now, updatedAt: now, startedAt: null, submittedAt: null, doneAt: null, seenEntryId: 0, subTopic: null, subTopicKey: null,
       };
       this.insert(card);
       this.codes.set(card.uuid, card.code);
@@ -3031,24 +3073,38 @@ export class TaskBoard {
     this.noticeProgress = read;
   }
 
+  /** Whether `name` currently has the task board switched off according to the wired boardOff predicate. */
+  isBoardOff(name: string): boolean {
+    return !!name && this.boardOff(name);
+  }
+
   /** Wires live sub-topic metadata lookup for CardView, `task get`, and `task mine`. */
   setSubTopicResolver(read: SubTopicResolver): void {
     this.resolveSubTopic = read;
   }
 
-  /** Live metadata for a sub-topic instance name, or null when deleted or unwired. */
-  subTopicInfo(name: string): ReturnType<SubTopicResolver> {
+  /** Live metadata for a sub-topic instance name, or null when deleted, unwired, or its key mismatches `expectedKey`. */
+  subTopicInfo(name: string, expectedKey?: string | null): ReturnType<SubTopicResolver> {
     if (!name) return null;
-    try { return this.resolveSubTopic(name); } catch { return null; }
+    try {
+      const info = this.resolveSubTopic(name);
+      if (!info) return null;
+      if (!subTopicKeyMatches(expectedKey, info.key)) return null;
+      return info;
+    } catch { return null; }
   }
 
-  /** Other unfinished cards assigned to or bound to `subTopic` (used for multi-card sharing protection). */
-  otherLiveCardsForSubTopic(subTopic: string, excludeUuid: string): Card[] {
+  /** Other unfinished cards assigned to or bound to `subTopic` (key-matched when `subTopicKey` is known). */
+  otherLiveCardsForSubTopic(subTopic: string, excludeUuid: string, subTopicKey?: string | null): Card[] {
     if (!subTopic) return [];
+    const targetKey = subTopicKey !== undefined ? subTopicKey : (this.subTopicInfo(subTopic)?.key ?? null);
     const rows = this.db.prepare(
       "SELECT * FROM tasks WHERE id != ? AND status NOT IN ('done', 'cancelled') AND (assignee = ? OR sub_topic = ?) ORDER BY sort",
     ).all(excludeUuid, subTopic, subTopic) as Row[];
-    return rows.map(toCard);
+    return rows.map(toCard).filter((c) => {
+      if (c.subTopic === subTopic) return subTopicKeyMatches(c.subTopicKey, targetKey);
+      return c.assignee === subTopic;
+    });
   }
 
   /**
@@ -3059,14 +3115,18 @@ export class TaskBoard {
     actor: Actor,
     ref: string,
     subTopic: string,
-    opts: { assign?: boolean; parent?: string; branch?: string; title?: string } = {},
+    opts: { assign?: boolean; parent?: string; branch?: string; title?: string; key?: string | null } = {},
   ): MutationResult {
     return this.tx(() => {
       const card = this.getCard(ref);
       const name = normalizeAssignee(subTopic);
       if (!name) throw new TaskBoardError("invalid", "sub-topic name is required");
       const prev = card.subTopic;
+      const resolvedKey = (typeof opts.key === "string" && opts.key.trim() ? opts.key.trim() : null)
+        ?? this.subTopicInfo(name)?.key
+        ?? null;
       card.subTopic = name;
+      card.subTopicKey = resolvedKey;
       if (opts.assign !== false && !isFinished(card) && card.assignee !== name) {
         this.assign(card, name, actor);
       }
@@ -4292,13 +4352,13 @@ export class TaskBoard {
   private insert(card: Card): void {
     this.db.prepare(
       `INSERT INTO tasks (id, code, kind, project_id, parent_id, title, description, status, priority, assignee, dispatcher, dispatcher_kind, created_by, depends_on, result,
-        scope, acceptance, context, state, blocked_reason, size, needs_review, version, sort, created_at, updated_at, started_at, submitted_at, done_at, seen_entry_id, on_board, person_review, sub_topic)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        scope, acceptance, context, state, blocked_reason, size, needs_review, version, sort, created_at, updated_at, started_at, submitted_at, done_at, seen_entry_id, on_board, person_review, sub_topic, sub_topic_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       card.uuid, card.code, card.kind, card.projectId, card.parent, card.title, card.goal === "" ? null : card.goal, card.status, card.priority,
       card.assignee, card.dispatcher?.name ?? null, card.dispatcher?.kind ?? null, card.createdBy, card.deps.length ? JSON.stringify(card.deps) : null, card.result === "" ? null : card.result,
       card.scope, JSON.stringify(card.acceptance), card.context, card.state, card.blockedReason, card.size, card.needsReview ? 1 : 0,
-      card.version, card.sort, card.createdAt, card.updatedAt, card.startedAt, card.submittedAt, card.doneAt, card.seenEntryId, card.onBoard ? 1 : 0, card.personReview ? 1 : 0, card.subTopic,
+      card.version, card.sort, card.createdAt, card.updatedAt, card.startedAt, card.submittedAt, card.doneAt, card.seenEntryId, card.onBoard ? 1 : 0, card.personReview ? 1 : 0, card.subTopic, card.subTopicKey,
     );
   }
 
@@ -4307,14 +4367,14 @@ export class TaskBoard {
     this.db.prepare(
       `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, priority = ?, assignee = ?, dispatcher = ?, dispatcher_kind = ?,
         depends_on = ?, result = ?, scope = ?, acceptance = ?, context = ?, state = ?, blocked_reason = ?, size = ?, needs_review = ?, version = ?,
-        sort = ?, updated_at = ?, started_at = ?, submitted_at = ?, done_at = ?, seen_entry_id = ?, person_review = ?, sub_topic = ?
+        sort = ?, updated_at = ?, started_at = ?, submitted_at = ?, done_at = ?, seen_entry_id = ?, person_review = ?, sub_topic = ?, sub_topic_key = ?
        WHERE id = ?`,
     ).run(
       card.projectId, card.title, card.goal === "" ? null : card.goal, card.status, card.priority, card.assignee,
       card.dispatcher?.name ?? null, card.dispatcher?.kind ?? null,
       card.deps.length ? JSON.stringify(card.deps) : null, card.result === "" ? null : card.result,
       card.scope, JSON.stringify(card.acceptance), card.context, card.state, card.blockedReason, card.size, card.needsReview ? 1 : 0,
-      card.version, card.sort, card.updatedAt, card.startedAt, card.submittedAt, card.doneAt, card.seenEntryId, card.personReview ? 1 : 0, card.subTopic, card.uuid,
+      card.version, card.sort, card.updatedAt, card.startedAt, card.submittedAt, card.doneAt, card.seenEntryId, card.personReview ? 1 : 0, card.subTopic, card.subTopicKey, card.uuid,
     );
   }
 }

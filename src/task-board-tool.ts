@@ -500,7 +500,7 @@ export function boardLeader(fleet: { defaults?: { task_board?: { leader?: unknow
 }
 
 function cardTitle(card: Card, board?: TaskBoard) {
-  const sub = card.subTopic && board ? board.subTopicInfo(card.subTopic) : null;
+  const sub = card.subTopic && board ? board.subTopicInfo(card.subTopic, card.subTopicKey) : null;
   return {
     id: card.uuid,
     code: card.code,

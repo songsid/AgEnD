@@ -44,6 +44,11 @@ export interface TaskBoardWakerDeps {
    * Asked before flushing notices so the waker never attempts futile wakes or error spam against closed sub-topics.
    */
   subTopicClosed?(name: string): "archived" | "closing" | null;
+  /**
+   * Current non-reused key of a live sub-topic instance (or null when absent / not a sub-topic).
+   * Prevents waking a later same-named sub-topic for a card bound to a deleted earlier one.
+   */
+  subTopicKey?(name: string): string | null;
   /** What of a wake still stands now (TaskBoard.wakeHolds), and the card, to say what it lacks. */
   holds(wake: Wake): Wake | null;
   card(uuid: string): Card | undefined;
@@ -439,9 +444,16 @@ export class TaskBoardWaker {
     }
     // Only what still holds as it goes out: not finished meanwhile, still theirs, still waiting on them.
     const wakes: Wake[] = [];
+    const liveSubKey = this.deps.subTopicKey ? this.deps.subTopicKey(instance) : undefined;
     for (const gathered of batch.wakes.values()) {
       const held = this.deps.holds(gathered);
       if (!held) { this.settle(instance, gathered, { skip: "not_waiting" }); continue; }
+      const card = this.deps.card(held.uuid);
+      if (card && card.subTopic === instance && card.subTopicKey && liveSubKey !== undefined && liveSubKey !== card.subTopicKey) {
+        this.deps.log("info", "Task board news not sent: the bound sub-topic was replaced", { instance, card: held.code });
+        this.settle(instance, gathered, { skip: "sub_topic_closed" });
+        continue;
+      }
       // The card started (or was given away) while the news gathered: the handoff no longer stands, whatever else of the news does.
       if (gathered.reasons.some(isHandoff) && !held.reasons.some(isHandoff)) this.settle(instance, gathered, { skip: "not_waiting" }, "handoff");
       const reach = this.contactHolds(instance, held);

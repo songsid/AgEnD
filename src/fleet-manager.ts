@@ -41,7 +41,7 @@ import {
 } from "./prompts/registry.js";
 import { loweredFleetWarning } from "./agent-priority.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
-import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
@@ -33606,6 +33606,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         parent: cfg.parent,
         title: rec.title,
         state: rec.state,
+        key: subTopicKeyOf(rec),
         ...(rec.branch ? { branch: rec.branch } : {}),
         folder: rec.folder,
       };
@@ -33619,6 +33620,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const st = subTopicOf(this.fleetConfig?.instances?.[name])?.state;
         return st === "archived" || st === "closing" ? st : null;
       },
+      subTopicKey: (name) => subTopicKeyOf(subTopicOf(this.fleetConfig?.instances?.[name])),
       // #2801: a notice still waiting whose cards have all changed again is not delivered.
       withdraw: (prefix, stale, reason) => {
         const outbox = this.deliveryOutbox;
@@ -41420,6 +41422,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
           ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
+          ...(subTopic.key ? { key: subTopic.key } : {}),
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
           ...(subTopic.keep_open ? { keep_open: true } : {}),
           ...(subTopic.reminded_for ? { reminded_for: subTopic.reminded_for } : {}),
