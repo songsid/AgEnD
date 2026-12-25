@@ -1363,6 +1363,8 @@ function threadEntry(name, doc) {
       if (msg?.from && store.state.resendOwner && msg.from !== store.state.resendOwner && !adminViewer()) return false;
       return true;
     },
+    // M-5573: a waiting message from this device's copy leaves its room: the copy knows how the agent runs, not yet whether it still works.
+    roomForSendNow: () => !guestPage() && !publicLinkPage() && (appStore.get().instances.find((i) => i.name === name) ?? store.keptHead?.(name))?.cli_adapter === "acp",
     sendNow: (messageId) => store.sendNow(name, messageId),
     sendNowBusy: (messageId) => store.state.sendingNow.has(messageId),
     pollMine: (id) => store.state.pollMine[id],                            // #1823: this device's own vote

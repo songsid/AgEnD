@@ -156,6 +156,19 @@ describe("the chat drawn from the copy", () => {
     status(name, { state: "working", execution_state: "working", steer_supported: true, send_now_supported: true }); await settle(10); expect([sent().length, store.state.drafts[name]], "nothing goes out by itself").toEqual([0, typed]);
     await press(); expect(sent().map((b) => [b.instance, b.message, b.steer])).toEqual([[name, "look here", true]]);
   });
+  it("M-5573: a message that waited, one that was interjected and one that still waits stand where the server's answer has them, with the same marks; nothing on them works before that", async () => {
+    const name = "place-t5573", at = (s: number) => new Date(Date.parse(NOW) + s * 1000).toISOString(), { toKeep } = await import("../src/ui/shared/chat-copy.js" as string);
+    const live = [{ ...row(1, "first task"), delivery: "delivered" }, { ...row(3, "typed while it worked"), ts: at(10), delivery: "delivered", sentAt: at(40), messageId: "web-m5573a" }, { ...row(5, "interjected"), ts: at(20), delivery: "processing", steer: "added", messageId: "web-m5573b" },
+      { ...row(2, "first answer"), ts: at(30) }, { ...row(4, "second answer"), ts: at(50) }, { ...row(7, "still waits"), ts: at(45), delivery: "queued", messageId: "web-m5573c" }];
+    const shown = () => [...p.root.querySelectorAll(".p-chat .msg")].map((e: any) => [e.querySelector(".md")?.textContent.trim(), e.querySelector(".steer-mark")?.textContent ?? "", e.querySelector(".queue-mark")?.textContent ?? "", !!e.querySelector(".send-now")]);
+    copies[name] = { saved: Date.parse(NOW), head: head(name, { cli_adapter: "acp" }), messages: toKeep(live, Date.parse(at(60))) }; await p.mount(panel(name)); await settle(10);
+    const kept = shown(); expect(kept.map((r) => r[0])).toEqual(["first task", "interjected", "first answer", "typed while it worked", "second answer", "still waits"]);
+    expect(kept.map((r) => [!!r[1], !!r[2], r[3]])).toEqual([[false, false, false], [true, false, false], [false, false, false], [false, false, false], [false, false, false], [false, true, true]]);
+    const room = q(".p-chat .send-now"); expect([room.tagName.toLowerCase(), room.getAttribute("aria-hidden"), room.getAttribute("data-act"), p.root.querySelectorAll(".p-chat .msg button").length]).toEqual(["span", "true", null, 0]);
+    status(name, { cli_adapter: "acp", state: "working", execution_state: "working", steer_supported: true, send_now_supported: true }); await settle(10); expect(shown()).toEqual(kept); expect(q(".p-chat .msg button")).toBeNull();      // known, not answered yet
+    waiting.find((w) => w.path.startsWith("/ui/history"))!.reply({ body: { messages: live.map((m) => ({ ...m, instance: name })) } }); await settle(20); expect(q(".kept-line")).toBeNull(); expect(shown()).toEqual(kept); expect(q(".p-chat .send-now").tagName.toLowerCase()).toBe("button");
+    await p.unmount(); app.appStore.set({ ready: false, instances: [] }); const tmux = "place-t5574"; copies[tmux] = { ...copies[name], head: head(tmux) }; await p.mount(panel(tmux)); await settle(10); expect([shown().at(-1)![2] !== "", q(".p-chat .send-now")]).toEqual([true, null]);     // no "Send now" there, so no room for it
+  });
   it("without a copy, or with one from before this: never the raw id, and no search icon that the real header doesn't have", async () => {
     for (const [name, copy] of [["raw-t99", null], ["old-t98", { saved: Date.parse(NOW), messages: [row(2, "answer")] }]] as const) {
       app.appStore.set({ ready: false, instances: [] }); if (copy) copies[name] = copy; await p.mount(panel(name)); await settle(10);

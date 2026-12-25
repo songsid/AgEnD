@@ -1439,6 +1439,7 @@ img.amb-p { object-fit: contain; }
 .msg .meta .send-now:hover:not(:disabled) { opacity: .88; }
 .msg .meta .send-now:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .msg .meta .send-now:disabled { opacity: .5; cursor: default; }
+.msg .meta .send-now.to-come { visibility: hidden; display: inline-flex; align-items: center; }
 @media (pointer: coarse) { .msg .meta .send-now { min-height: 32px; padding: 0 var(--s-3); } }
 /* A narrow screen or long status mark: the name and marks keep their words whole, wrapping cleanly to the next right-aligned line rather than squeezing them. */
 .msg .meta:has(.send-now, .steer-mark, .queue-mark) { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-1); }

@@ -73,6 +73,17 @@ describe("the history survives a restart", () => {
     expect(shape(p3.hist.list("alpha"))).toEqual(["aa-1:one", "aa-3:two", "aa-4:three", "bb-1:four"]);
   });
 
+  it("M-5573: a message that waited, or was interjected, keeps its place and its mark; what isn't one of them is not read back", async () => {
+    const h = home(), p1 = await processWith(h, "aa"), at = new Date(Date.UTC(2026, 9, 10, 2)).toISOString();
+    for (const [text, id] of [["waited", "web-aaaa1"], ["sent now", "web-aaaa2"], ["plain", "web-aaaa3"]]) { say(p1.hist, "alpha", text!, { messageId: id }); p1.hist.setDelivery("alpha", id!, "queued"); }
+    p1.hist.setDelivery("alpha", "web-aaaa1", "processing"); p1.hist.markSentNow("alpha", "web-aaaa2", "added"); say(p1.hist, "alpha", "asked", { messageId: "web-aaaa4", steer: "interrupted" });
+    const marks = (hist: WebChatHistory) => hist.list("alpha").map(m => [m.text, m.steer, m.sentAt]), before = marks(p1.hist);
+    expect(before.map(([, steer, sent]) => [steer, typeof sent])).toEqual([[undefined, "string"], ["added", "string"], [undefined, "undefined"], ["interrupted", "undefined"]]);
+    await p1.s.flush(); expect(marks((await processWith(h, "bb")).hist)).toEqual(before);
+    const file = JSON.parse(readFileSync(fileOf(h, "alpha"), "utf8")), rows = Array.isArray(file) ? file : file.messages; Object.assign(rows[0], { sentAt: "soon", steer: "toString" }); Object.assign(rows[1], { sentAt: 5, steer: 1 }); Object.assign(rows[2], { role: "agent", sentAt: at, steer: "added" });
+    writeFileSync(fileOf(h, "alpha"), JSON.stringify(file)); expect(marks((await processWith(h, "cc")).hist).slice(0, 3)).toEqual([["waited", undefined, undefined], ["sent now", undefined, undefined], ["plain", undefined, undefined]]);
+  });
+
   it("the bounds hold across it: the latest 500, and the text cap", async () => {
     const h = home();
     const p1 = await processWith(h, "aa");
