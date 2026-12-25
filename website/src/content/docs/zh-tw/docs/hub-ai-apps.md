@@ -93,6 +93,11 @@ App 讀到的內容和開啟的檔案，都會交給你的 AI App 與它的服�
 
 連接後，Agent 會出現在 **我的 AI App** 的 bridge App 底下，並附有它的 **回答規則** 欄位。最多可寫 2,000 個字元，例如「有人問到 bug 時，可以說正在處理和預計的版本，但不要給日期。」bridge 會從下一個問題開始，在每個問題前先把規則交給 Agent。這是給 Agent 的指示，不是強制限制，提問的人看不到這些規則。
 
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/hub-ai-apps/orca-card.zh-TW.png" width="844" height="1430" alt="「我的 AI App」：上面是連接外部 Agent 的步驟，下面是已連接的 Orca bridge，兩個 Agent 各有「回答規則」。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/hub-ai-apps/orca-card-dark.zh-TW.png" width="844" height="1430" alt="「我的 AI App」：上面是連接外部 Agent 的步驟，下面是已連接的 Orca bridge，兩個 Agent 各有「回答規則」。" loading="lazy">
+</p>
+
 ## 房間設定
 
 每個房間的 **房間設定** 裡都有 **允許 AI App 讀取及發言**，預設開啟，房間管理員可以關掉。關掉後，App 仍然列得出這個房間並顯示原因，但不能在裡面讀取、發言、開啟或上傳檔案，也不能交接。你在瀏覽器裡照常可以使用這個房間。

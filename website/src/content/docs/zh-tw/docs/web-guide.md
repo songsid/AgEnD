@@ -53,9 +53,21 @@ HTML 預覽的工具列寬度足夠時會和標題排在同一列。面板較窄
 
 在「常用訊息」儲存常傳的訊息：Agent 的常用訊息在它的「設定 → 基本資料」，團隊的在「Fleet → 團隊 → 編輯」。它們會在網頁聊天中該 Agent 的輸入框上方排成一排，輕點一下就能傳送，放不下時可以左右滑動。每個清單預設最多 3 則，管理員可以在「常用訊息」旁設成 1 到 10 則。在 Telegram，bot 在 Agent 主題下一次發訊息後，常用訊息會以按鈕顯示在輸入框下方。在 Discord 輸入 `/q` 再選擇即可。
 
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/quick-replies.zh-TW.png" width="1020" height="166" alt="訊息輸入框上方有三則常用訊息排成一排。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/quick-replies-dark.zh-TW.png" width="1020" height="166" alt="訊息輸入框上方有三則常用訊息排成一排。" loading="lazy">
+</p>
+
 ## 子主題
 
 可以把對話分出一個子聊天：在訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」。填好「標題」和選填的「說明」，再按「開始」。
+
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics.zh-TW.png" width="326" height="236" alt="側欄裡的 Agent「Web dev」，下方是它的兩個進行中的子主題。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-dark.zh-TW.png" width="326" height="236" alt="側欄裡的 Agent「Web dev」，下方是它的兩個進行中的子主題。" loading="lazy">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-menu.zh-TW.png" width="326" height="236" alt="這個 Agent 的「⋯」選單，裡面有「收合子主題」。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-menu-dark.zh-TW.png" width="326" height="236" alt="這個 Agent 的「⋯」選單，裡面有「收合子主題」。" loading="lazy">
+</p>
 
 - 子主題是這個 Agent 的副本，有自己的 worktree 和分支（Agent 的資料夾不在 git 裡時，則是自己的資料夾）。沒有指定專案資料夾的 Agent 也能開子主題。資料夾還沒有 Git 提交紀錄時，子主題會有自己的空資料夾，有提交紀錄時則從 Agent 目前的提交開始。它從最近的訊息和你的說明開始（Agent 提議開的子主題則從 Agent 的摘要開始），設定沿用原本的 Agent。
 - 進行中的子主題會直接列在側欄所屬 Agent 下方，沒有列內的展開鍵，狀態點和未讀藍點都保留。要收合或展開，請開啟該 Agent 的「⋯」選單，選擇「收合子主題」或「展開子主題」。
@@ -90,6 +102,13 @@ HTML 預覽的工具列寬度足夠時會和標題排在同一列。面板較窄
 - 透過公開連結的登入最多維持 8 小時（閒置 30 分鐘就結束），連結關閉時也會結束。用自己的網域時，`web.session.public_link` 可以延長（總共 1–168 小時，閒置 5 分鐘–24 小時）。
 - 用 `/web` 裝置登入碼登入過的瀏覽器，下次登入頁會出現**傳一組新的裝置登入碼給我**，不用再回聊天室取碼。
 - 側欄最下方改為「設定」寬按鈕在前，旁邊是「已登入」小按鈕。點「已登入」會開啟**登入狀態**選單，它會顯示你的角色，並有「**管理裝置**」連結，連到設定 → 存取與安全 → 裝置與登入。那張卡列出 fleet 已登入的裝置（每台都有**登出**），也有**全部登出**。
+
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom.zh-TW.png" width="260" height="300" alt="側欄最下方：上面是篩選欄位，下面是「設定」寬按鈕，旁邊是登入狀態按鈕。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-dark.zh-TW.png" width="260" height="300" alt="側欄最下方：上面是篩選欄位，下面是「設定」寬按鈕，旁邊是登入狀態按鈕。" loading="lazy">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-mobile.zh-TW.png" width="390" height="360" alt="手機上的同一個位置，篩選欄位旁邊有排序和 + 按鈕。" loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-mobile-dark.zh-TW.png" width="390" height="360" alt="手機上的同一個位置，篩選欄位旁邊有排序和 + 按鈕。" loading="lazy">
+</p>
 
 看到不是你做的登入？讓所有瀏覽器登出：
 

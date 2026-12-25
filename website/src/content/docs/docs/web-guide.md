@@ -53,9 +53,21 @@ Open **⋯ → Files & changes** to review an agent's working folder read-only. 
 
 Save messages you send often under **Quick replies**: for an agent, in its **Settings → Basic info**; for a team, in **Fleet → Teams → Edit**. They sit in one row above that agent's message box in the web chat: tap one to send it, and scroll the row sideways when they don't all fit. A list holds 3 by default; an administrator can set 1–10 next to **Quick replies**. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message. In Discord, type `/q` and choose one.
 
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/quick-replies.en.png" width="1020" height="166" alt="Three quick replies in a row above the message box." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/quick-replies-dark.en.png" width="1020" height="166" alt="Three quick replies in a row above the message box." loading="lazy">
+</p>
+
 ## Sub-topics
 
 Branch a conversation into a child chat: choose **Branch into a sub-topic** on a message, or **New sub-topic** in the chat header. Give it a **Title** and an optional **Brief**, then press **Start**.
+
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics.en.png" width="326" height="236" alt="The agent Web dev in the sidebar, with its two open sub-topics below it." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-dark.en.png" width="326" height="236" alt="The agent Web dev in the sidebar, with its two open sub-topics below it." loading="lazy">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-menu.en.png" width="326" height="236" alt="The agent's ⋯ menu, with Collapse sub-topics." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/sub-topics-menu-dark.en.png" width="326" height="236" alt="The agent's ⋯ menu, with Collapse sub-topics." loading="lazy">
+</p>
 
 - A sub-topic is a copy of the agent with its own worktree and branch (or its own folder when the agent's folder is not in git). Sub-topics also work for agents without a project folder: if the folder has no commits yet, the sub-topic gets an empty folder of its own, otherwise it starts from the agent's current commit. It starts from the recent messages and your brief (one an agent proposed starts from the agent's summary instead), and takes its settings from its agent.
 - Open sub-topics appear directly under their agent in the sidebar without a row toggle, keeping status and unread dots. To collapse or expand them, open the agent's **⋯** menu and choose **Collapse sub-topics** or **Expand sub-topics**.
@@ -90,6 +102,13 @@ The button is missing when public links are turned off (`web.public_link.allow_p
 - A sign-in through the public link lasts at most 8 hours (30 minutes unused), and ends when the link closes. With your own domain, `web.session.public_link` can extend it (absolute 1–168 hours, idle 5 minutes–24 hours).
 - A browser that signed in with a `/web` code gets **Send me a new code** on the sign-in page next time, so you do not have to go back to chat.
 - At the bottom of the sidebar, **Settings** sits first as the wide button, with **Signed in** (your sign-in state) beside it. **Signed in** opens the **Session** menu, which shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
+
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom.en.png" width="260" height="300" alt="The bottom of the sidebar: the filter field, then the wide Settings button with the sign-in button beside it." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-dark.en.png" width="260" height="300" alt="The bottom of the sidebar: the filter field, then the wide Settings button with the sign-in button beside it." loading="lazy">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-mobile.en.png" width="390" height="360" alt="The same place on a phone, with the sort and + buttons beside the filter field." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/web-guide/sidebar-bottom-mobile-dark.en.png" width="390" height="360" alt="The same place on a phone, with the sort and + buttons beside the filter field." loading="lazy">
+</p>
 
 Saw a sign-in you did not make? Sign every browser out:
 

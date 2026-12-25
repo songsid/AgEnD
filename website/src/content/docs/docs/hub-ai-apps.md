@@ -93,6 +93,11 @@ To carry a session's context over to a Fleet agent, ask the app to write what it
 
 Once it's connected, the agent appears under the bridge app in **My AI apps**, with **Answer rules for** *agent*. Write up to 2,000 characters, for example "If someone asks about a bug, say it's being worked on and the expected version. Never give dates." The bridge puts the rules before each question it hands to the agent, starting with the next question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 
+<p align="center">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/hub-ai-apps/orca-card.en.png" width="844" height="1526" alt="My AI apps, with the steps to connect an external agent, and below them a connected Orca bridge with answer rules for its two agents." loading="lazy">
+  <img class="light:sl-hidden" src="/AgEnD/assets/hub-ai-apps/orca-card-dark.en.png" width="844" height="1526" alt="My AI apps, with the steps to connect an external agent, and below them a connected Orca bridge with answer rules for its two agents." loading="lazy">
+</p>
+
 ## Room setting
 
 Each room has **Allow AI apps to read and post** in **Room settings**. It starts on. A room manager can turn it off. Your app then still lists the room, with the reason, but can't read, post, open or upload files, or hand over in it. You can still use the room in the browser.

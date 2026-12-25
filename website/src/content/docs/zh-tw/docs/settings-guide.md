@@ -30,7 +30,7 @@ description: 依照儀表板分頁順序，查找設定的位置、預設值與�
 - **在這個瀏覽器保留最近的聊天**對管理員預設開啟。它會加密保留 10 個聊天、每個最近 50 則訊息的文字，最多 7 天，再次打開聊天時就能立刻顯示。按「立即刪除」可以移除。
 - **重新播放導覽**在這個裝置重新介紹聊天功能。「查看快捷鍵」列出搜尋、聊天和設定頁可用的按鍵。
 
-<img src="/AgEnD/assets/settings-guide/preferences.zh-TW.png" width="1320" height="940" alt="偏好分頁" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/preferences.zh-TW.png" width="1320" height="1037" alt="偏好分頁" loading="lazy">
 
 ## 外觀
 
@@ -57,7 +57,9 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 - **工作目錄**決定檔案存取位置。**頻道**管理聊天綁定與 General 主題。**進階**包含自動暫停、卡住逾時、Agent 模式與工具組、儀表板權限、工具進度、Agent 互傳訊息的可見性、紀錄層級、送達回覆保護、每日提示、輕量模式、備用模型及狀態表情。選「繼承」可移除個別覆寫，欄位會顯示沿用的 Fleet 設定或內建值。儲存列會說明是否要重啟。
 - **常用訊息**放顯示在 Agent 輸入框上方的訊息，團隊也有自己的清單。每個清單預設 3 則，管理員可以把「每個清單的常用訊息數」設成 1 到 10 則，套用到所有 Agent 和團隊。調低後已存的訊息都會保留。「工具與模式」中的「壓縮對話後讀 soul.md」預設關閉，建議 General 和看板負責人開啟：對話被壓縮後，AgEnD 會請 Agent 先讀 soul.md 再繼續。Antigravity Agent 的指示超過 Antigravity 每個規則檔只讀的前 24,000 位元組，或多個 Antigravity Agent 共用同一個工作目錄時，這一頁會提醒。Agent 自己的 worktree 有尚未提交的變更時，「刪除」會說有幾項。刪除就會捨棄這些變更，分支和已提交的內容仍會保留。
 
-<img src="/AgEnD/assets/settings-guide/agents.zh-TW.png" width="1320" height="940" alt="Agent 分頁" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/agents.zh-TW.png" width="1320" height="779" alt="Agent 分頁" loading="lazy">
+
+<img src="/AgEnD/assets/settings-guide/agents-soul.zh-TW.png" width="816" height="465" alt="Agent 設定的「工具與模式」，裡面有「壓縮對話後讀 soul.md」開關。" loading="lazy">
 
 ## Runtime
 
@@ -84,7 +86,7 @@ Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對�
 - 在帳號上按「查看用量」，會開啟「AI 訂閱用量」並停在這個帳號。在那裡，帳號的 ⓘ 有「管理這個帳號」可以回到這裡。「AI 訂閱用量」也會列出這台電腦上已登入但沒有 Agent 使用的帳號，管理員透過固定連結登入時也一樣。臨時連結仍只顯示使用中的帳號。查詢用量不會消耗模型額度。要更新 Claude 用量登入，請按「立即更新用量登入」，或在完整檢視中需要更新時按帳號列的 ↻（按鈕提示會說明可能用掉少量額度）。精簡檢視的 ↻ 只查詢用量。展開帳號的用量詳細資料，可以查看 AgEnD 何時要求讀取用量、上次成功查詢服務的時間和用量紀錄時間，需要等待時會顯示重試倒數。Antigravity、Grok 和 Muse 的 ⓘ 會顯示這台電腦上用量最高的 Agent，Antigravity 會依模型群組分開顯示。
 - **各 Agent 的 Token 用量**：在「AI 訂閱用量」最下方按「依 Agent →」，會開啟「Fleet → 用量」，列出每個 Agent 在今天、7 天、本月或自訂日期內用了多少 Token。
 
-<img src="/AgEnD/assets/settings-guide/accounts.zh-TW.png" width="1320" height="940" alt="AI 帳號與金鑰分頁" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/accounts.zh-TW.png" width="1320" height="849" alt="AI 帳號與金鑰分頁" loading="lazy">
 
 ## AgEnD 連接器
 

@@ -30,7 +30,7 @@ Choose how the dashboard addresses you and displays your list. The signed-in ope
 - **Keep recent chats in this browser** is on for administrators. It keeps the text of the last 50 messages of 10 chats, encrypted, for at most 7 days, so a chat you open again shows at once. **Delete now** removes the copy.
 - **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
 
-<img src="/AgEnD/assets/settings-guide/preferences.en.png" width="1320" height="940" alt="Preferences tab in the example Fleet" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/preferences.en.png" width="1320" height="1061" alt="Preferences tab in the example Fleet" loading="lazy">
 
 ## Look
 
@@ -57,7 +57,9 @@ Find an agent to change its settings or lifecycle. Fleet administrators can crea
 - **Workspace** selects where files are read and written. **Channels** manages the chat binding and General topic. **Advanced** includes auto-pause, stuck timeout, agent mode/tool set, dashboard permissions, tool progress, bot-to-bot visibility, log level, delivered-reply guard, tips, lightweight/fallback options and status emojis. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
 - **Quick replies** holds the messages shown above the agent's message box; teams have their own list. A list holds 3 by default, and an administrator can set **Quick replies per list** from 1 to 10 for every agent and team. Lowering it keeps the replies already saved. **Read soul.md after a compaction**, under **Tools & modes**, is off by default and suggested for General and the board leader: after the conversation is compacted, AgEnD tells the agent to read its soul.md before it continues. For an Antigravity agent, the page warns when its instructions go past the first 24,000 bytes Antigravity reads from each rules file, or when several Antigravity agents share one working directory. When the agent's own worktree has uncommitted changes, **Delete** says how many; deleting discards them, and the branch and its commits stay.
 
-<img src="/AgEnD/assets/settings-guide/agents.en.png" width="1320" height="940" alt="Agents tab in the example Fleet" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/agents.en.png" width="1320" height="799" alt="Agents tab in the example Fleet" loading="lazy">
+
+<img src="/AgEnD/assets/settings-guide/agents-soul.en.png" width="816" height="489" alt="Tools &amp; modes in an agent's settings, with the switch Read soul.md after a compaction." loading="lazy">
 
 ## Runtime
 
@@ -84,7 +86,7 @@ Fleet administrators use the host's account cards and the separate rows for pair
 - **View usage** on an account opens AI subscription usage at that account, and there the account's ⓘ has **Manage this account** to come back here. AI subscription usage also lists signed-in accounts on this computer that no agent uses, including for an administrator over the fixed link; a temporary link shows only accounts in use. Checking usage doesn't spend model quota. To renew a Claude usage sign-in, choose **Renew usage sign-in**, or ↻ in the account row in the full view when it is due (its tooltip warns about quota); in compact view, ↻ only checks usage. An account's usage details show when AgEnD requested usage, last reached the service and recorded the numbers, and count down when you need to wait. For Antigravity, Grok and Muse, ⓘ shows which agents used the most tokens on this computer, with Antigravity's model pools listed separately.
 - **Token use per agent**: at the bottom of AI subscription usage, press **By agent →** to open **Fleet → Usage**. It lists each agent's tokens for today, 7 days, this month or dates you choose.
 
-<img src="/AgEnD/assets/settings-guide/accounts.en.png" width="1320" height="940" alt="AI accounts &amp; keys tab in the example Fleet" loading="lazy">
+<img src="/AgEnD/assets/settings-guide/accounts.en.png" width="1320" height="869" alt="AI accounts &amp; keys tab in the example Fleet" loading="lazy">
 
 ## AgEnD connectors
 
