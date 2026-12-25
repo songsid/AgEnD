@@ -133,6 +133,20 @@ agend delivery show --delivery-id <id>  # 讀取一筆耐久 delivery 狀態（�
 
 `agend logs` 讀取 `~/.agend/daemon.log` 的 Fleet 執行日誌。服務的 stdout/stderr 留在 `~/.agend/fleet.log`，用來查啟動錯誤和 Node 警告；若服務無法啟動，請查看該檔。`daemon.log` 尚未建立時，`agend logs` 會先讀 `fleet.log`。在互動式終端執行時，結構化日誌也會顯示在 stdout。
 
+## Agent 的機密
+
+你在儀表板交給 Agent 的機密會加密存放在它的工作區之外。Agent 在自己的工作階段裡使用：
+
+```bash
+agend secret list                              # 名稱、等級和欄位，不會顯示內容
+agend secret split github --map '#1=token'     # 為貼上的內容命名各個欄位
+agend secret test github -- <command>          # 試用一次，成功後會移除貼上的原文
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` 會把已儲存的欄位當成環境變數交給一個指令。儲存機密時要選等級：「機密」（Agent 可以用 `get` 讀取）或「極機密」（Agent 只能用 `exec` 使用、不能讀取）。這些指令只能在這台電腦上的 Agent 工作階段裡執行。
+
 ## Shell 補全 (Shell Completion)
 
 幫 `agend attach` 與 `agend fleet start|stop|restart` 補實例名，其他位置補子指令名。

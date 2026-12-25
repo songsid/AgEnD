@@ -82,7 +82,7 @@ If the server cannot save the change (a disk problem), the reply says so: everyo
 
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
-For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose its level: **Secret**, which the agent can read, or **Top secret**, which the agent can use but not read. AgEnD stores it encrypted outside the agent's workspace, and the agent receives its name and how to use it. Only the person who saved a top secret can later let the agent read it, in the agent's **Settings → Workspace → Secrets**. Discord and Telegram direct you to this web form.
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
