@@ -31,11 +31,47 @@ If the browser does not open (a server, or WSL without one), use the page and co
 
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
-For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose its level: **Secret**, which the agent can read, or **Top secret**, which the agent can use but not read. AgEnD stores it encrypted outside the agent's workspace, and the agent receives its name and how to use it. Only the person who saved a top secret can later let the agent read it, in the agent's **Settings → Workspace → Secrets**. Discord and Telegram direct you to this web form.
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
+The sidebar, the chat header and the Fleet overview show which CLI each agent uses; select it in the chat header to switch. On a phone, the header shows a small CLI logo next to the agent's name instead: tap it to see the CLI and model. In the compact agent list, a row with nothing to show reads **No info** so every CLI icon lines up. At the bottom of the sidebar, one row holds the search field and a filter button whose menu has **Status** and **CLI**, with a count of how many are set. On a phone, sort and **+** sit in that row too.
+
+Attach up to 100 files to one message with 📎, by pasting or by dropping them in. By default, each file can be up to 50 MB and one message up to 100 MB. A message that never reached the agent shows **Not delivered** with **Resend**.
+
+The row above the message box shows when the agent is working. The chat header names a state only when the agent is paused, stopped, crashed, starting or queued.
+
+An HTML preview's toolbar shares the title row when it fits. In a narrow panel, open **⋯** for more options.
+
+When you delete an agent whose own worktree has uncommitted changes, the **Delete** dialog says how many, and deleting discards them. The branch and its commits always stay. If files change after you open the dialog, AgEnD keeps the agent and asks you to review them again.
+
+The dashboard reloads to a new version only when it must: an idle tab updates while you are away, a reload keeps your unsent messages, and it asks first if you have attached files. Messages, the working bar and confirmation cards now move smoothly; with your device's reduced-motion setting on, they change instantly.
+
 Open **⋯ → Files & changes** to review an agent's working folder read-only. Choose **Compare from** (uncommitted changes, since this task started, or against `origin/main`), comment on changed lines, whole files or the changes overall, and press **Send comments** to send them as one chat message (nothing goes to GitHub). Choose **Looks good** to send a next step in chat. On a phone, long lines wrap, tapping a changed line opens a comment sheet with the code in view, and the review bar stays at the bottom.
+
+## Quick replies
+
+Save messages you send often under **Quick replies**: for an agent, in its **Settings → Basic info**; for a team, in **Fleet → Teams → Edit**. They sit in one row above that agent's message box in the web chat: tap one to send it, and scroll the row sideways when they don't all fit. A list holds 3 by default; an administrator can set 1–10 next to **Quick replies**. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message. In Discord, type `/q` and choose one.
+
+## Sub-topics
+
+Branch a conversation into a child chat: choose **Branch into a sub-topic** on a message, or **New sub-topic** in the chat header. Give it a **Title** and an optional **Brief**, then press **Start**.
+
+- A sub-topic is a copy of the agent with its own worktree and branch (or its own folder when the agent's folder is not in git). Sub-topics also work for agents without a project folder: if the folder has no commits yet, the sub-topic gets an empty folder of its own, otherwise it starts from the agent's current commit. It starts from the recent messages and your brief (one an agent proposed starts from the agent's summary instead), and takes its settings from its agent.
+- Open sub-topics appear directly under their agent in the sidebar without a row toggle, keeping status and unread dots. To collapse or expand them, open the agent's **⋯** menu and choose **Collapse sub-topics** or **Expand sub-topics**.
+- **Archive sub-topic** first asks the sub-topic to write a conclusion for its agent. If the conclusion isn't finished, the sub-topic is archived without one. Its folder and branch stay, and **Reopen** continues it. Idle sub-topics pause after 2 hours (send a message to wake one) and are archived without a conclusion after 7 days without activity. After 6 idle days, the sub-topic's chat gets one reminder with **Keep open** and **Archive now**. **Keep open**, also in its **⋯** menu, stops it being archived or removed for being idle; it still pauses, and still counts toward the limits below. An archived sub-topic is normally deleted after 30 days without activity and at least 7 days after archiving. Sub-topics whose agent no longer exists, and archives beyond an agent's 20 most recent, can be removed sooner. A folder with uncommitted changes is never removed this way. If it has uncommitted changes you are asked first, and only a person can discard them.
+- An agent can propose a sub-topic; it opens only when a person presses **Start** (Fleet admins can also choose **Start** or **Not now** in the agent's Discord channel). When the agent's Discord text channel has **Web echo** on, new sub-topics can be shared to a public thread with **Share to Discord** (anyone who can see the channel can read it), and messages and replies sync both ways. Fleet admins can also start one with `/subtopic` in an agent's Discord text channel or a ClassicBot room on the bot's own server. **Web echo** must be on there. ClassicBot rooms support sub-topics too and follow the room's contact rules. An agent can have up to 6 open and the Fleet up to 30. Guests cannot open sub-topics.
+
+## Needs you
+
+**Needs you** lists everything waiting on you. Open it near the top of the sidebar. On a phone, it is a tab at the bottom, or under **⋯** in an agent's chat.
+
+- **Got it** hides a reminder until it changes. **Mark as read** clears your unread count for an item that still needs a decision; the item and its buttons stay.
+- Deliveries that could not be confirmed are grouped by agent. **Acknowledge all** clears the ones shown, and newer ones stay on the list.
+- Agents that ran out of quota show as one line per account. Expand it to see the agents, or press **Got it** to hide it until something changes.
+- **Messages are not reaching this agent** means the agent looks idle, but AgEnD can't confirm it is ready, so messages have waited over 10 minutes. Open the agent's **View** to see what is on its screen. If the item doesn't clear, restart the agent.
+- A dangerous command that AgEnD held reads **Dangerous command held: review it**.
+- An installed dashboard app shows on its icon how many items need you, and an installed Hub app shows your unread messages. The badge clears at zero.
 
 ## From a phone
 
@@ -53,7 +89,7 @@ The button is missing when public links are turned off (`web.public_link.allow_p
 - A sign-in on the AgEnD computer lasts **48 hours**, or until it is unused for 48 hours. **Settings → Access & security** can change both.
 - A sign-in through the public link lasts at most 8 hours (30 minutes unused), and ends when the link closes. With your own domain, `web.session.public_link` can extend it (absolute 1–168 hours, idle 5 minutes–24 hours).
 - A browser that signed in with a `/web` code gets **Send me a new code** on the sign-in page next time, so you do not have to go back to chat.
-- The **Session** menu at the bottom of the sidebar shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
+- At the bottom of the sidebar, **Settings** sits first as the wide button, with **Signed in** (your sign-in state) beside it. **Signed in** opens the **Session** menu, which shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
 
 Saw a sign-in you did not make? Sign every browser out:
 
@@ -66,7 +102,7 @@ Saw a sign-in you did not make? Sign every browser out:
 
 ## `/view` is open by default
 
-`/view` shows every agent's live terminal, roster and usage. By default reading it needs **no sign-in** (`web.view_access: open`): anyone who can reach the dashboard's port can watch your agents. That is fine on a machine only you can reach. Otherwise require a sign-in:
+`/view` shows every agent's live terminal, roster and usage. Agents that run over ACP have no terminal to show. By default reading it needs **no sign-in** (`web.view_access: open`): anyone who can reach the dashboard's port can watch your agents. That is fine on a machine only you can reach. Otherwise require a sign-in:
 
 ```yaml
 web:

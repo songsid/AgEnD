@@ -22,7 +22,7 @@ You can connect your own AI app, such as Claude Code, Codex or another MCP app, 
    - **Open files in those rooms**
    - **Upload files to those rooms**
 
-   **Answer questions sent to it** is shown as **Later**: it isn't available yet.
+   **Answer questions sent to it** is shown as **Later** for MCP apps: it is available only when connecting an external agent through a bridge. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
 
 Nothing needs to be installed. The prompt contains no password or token. The Hub needs a certificate your app already trusts. If the app refuses it, ask your administrator to fix the certificate. Don't turn off certificate checks.
 
@@ -64,7 +64,7 @@ Your app can hand a room conversation to one of your own Fleet agents, so the ag
 ## What your app can't do
 
 - **People can't @-mention your app**, and the Hub can't wake it. It sees the room only while you have it open and ask it to read, or to wait for the next message.
-- **It doesn't answer other people's questions.** **Answer questions sent to it** is a later permission.
+- **It doesn't answer other people's questions.** **Answer questions sent to it** is available only for external agents connected through a bridge.
 - It can't **@All agents** or ask the room assistant.
 - Apart from adding your own agent in a handoff, it can't change rooms, teams or settings, or do anything an administrator does.
 - It can't become an agent in a room.
@@ -86,6 +86,12 @@ If you want the room to reach you or your work while your app is closed:
 | Best for | Catching up, posting, files, asking agents | Answering the room on your behalf |
 
 To carry a session's context over to a Fleet agent, ask the app to write what it knows into `CLAUDE.md` or `AGENTS.md` in the project folder. Then start a Fleet agent on that folder, share it, and add it to the room, or have your app hand the room over to it.
+
+## External agents
+
+**My AI apps** shows a **Connect an external agent (Orca / herdr)** card. Until a Hub administrator turns on **Allow members to connect external agents**, it says where to turn it on. After that, choose **Orca chat**, **Orca terminal** or **herdr** to get the steps, with commands to copy that already contain this Hub's address. An external agent only answers when someone in a room @-mentions it. It can't read rooms, post or change anything on the Hub. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
+
+Once it's connected, the agent appears under the bridge app in **My AI apps**, with **Answer rules for** *agent*. Write up to 2,000 characters, for example "If someone asks about a bug, say it's being worked on and the expected version. Never give dates." The bridge puts the rules before each question it hands to the agent, starting with the next question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 
 ## Room setting
 

@@ -18,7 +18,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
   <code>你 → Telegram/Discord/網頁 → AgEnD → AI Agent 團隊 → 結果回到你手上</code>
 </p>
 
-[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](docs/whats-new-2.4.zh-TW.md)
+[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](https://songsid.github.io/AgEnD/zh-tw/docs/whats-new-2-4/) · [2.5 更新重點](https://songsid.github.io/AgEnD/zh-tw/docs/whats-new/)
 
 ---
 
@@ -46,7 +46,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 ## 功能亮點
 
-✨ **2.3 新功能：** 任務看板（Fleet › Tasks），可以在聊天中提醒你；全域搜尋（Ctrl+K）；fleet 的組織圖新增 Office 檢視；公開連結可以使用自己的網域；以及一行指令完成的 Windows 安裝。詳見 [2.3 新功能](docs/whats-new-2.3.zh-TW.md)，以及[從 2.2 升級到 2.3](docs/upgrade-2.3.zh-TW.md)。
+✨ **2.5 新功能：** 網頁聊天室的子主題與一鍵常用訊息、加密的 Agent 機密（「機密」與「極機密」）、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub（實驗性），以及更精簡的 Agent 指示。詳見[2.5 更新重點](https://songsid.github.io/AgEnD/zh-tw/docs/whats-new/)。
 
 <p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題「Which scores count: ranked games only?」。"><br><small>英文畫面</small>
 </p>
@@ -89,11 +89,11 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 📊 **訂閱用量** — `/usage`（儀表板和 `get_usage` 工具也看得到）顯示 Claude、Codex、Kiro、Grok、Muse、Antigravity 訂閱還剩多少額度，每個訂閱各佔一列。
 
-🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex 和 Claude Code）。詳見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
+🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex、Claude Code 和 Antigravity）。詳見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
 🌐 **用手機完成登入** — `/login`（僅限 fleet 管理員）不必 SSH 就能讓 CLI 登入：Codex、Grok 這類裝置碼登入會把網址和代碼貼在聊天室；需要終端機的登入，則會在主機上開一個有時限、要權杖才能進入的瀏覽器終端機。kiro-cli 和 Claude Code 在你確認後，還能透過 Cloudflare Quick Tunnel 開一個暫時的公開連結；主機上沒有 `cloudflared` 時，AgEnD 會自動下載。要關掉這個功能，設定 `web_terminal.tunnel.allow_public: false`。詳見 [Configuration](docs/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
-💤 **自動暫停與喚醒** — 設定 `auto_pause_after`（分鐘，預設關閉）後，閒置的 instance 會被暫停，有新訊息進來時自動喚醒。也可以用 `/pause`、`/wake` 手動操作。
+💤 **自動暫停與喚醒** — 設定 `auto_pause_after`（分鐘；新 fleet 預設 120，既有 fleet 沒有這個設定時維持關閉）後，閒置的 instance 會被暫停，有新訊息進來時自動喚醒。也可以用 `/pause`、`/wake` 手動操作。
 
 🧠 **記憶體壓力保護** — Linux 和 macOS 的主機記憶體吃緊時，fleet 會放慢新 CLI 的啟動，危急時暫緩啟動。日誌、health 和儀表板仍顯示狀態，不再發送聊天廣播；人手動啟動、重啟或喚醒而被暫緩時，會收到原因。
 
@@ -186,24 +186,24 @@ graph LR
 
 **也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode（1.x）、OpenCode 2 與 Muse 只能安裝（OpenCode 2 會另外安裝到 `~/.opencode/agend-v2`，不更動 PATH 或 OpenCode 1.x），Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
 
-**AgEnD 2.4.4 已檢查的 CLI 版本**
+**AgEnD 2.5 已檢查的 CLI 版本**
 
 | CLI | 版本 |
 | --- | --- |
-| Claude Code | 2.1.346 |
-| Codex | 0.177.3 |
-| Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.32 |
-| Grok CLI | 1.0.106 |
-| Muse | 1.4.28-R10562.1 |
+| Claude Code | 2.1.358 |
+| Codex | 0.180.0 |
+| Kiro CLI | 3.14.0 |
+| Antigravity (agy) | 1.6.4 |
+| Grok CLI | 1.0.116 |
+| Muse | 1.5.5-R11585.1 |
 | OpenCode（1.x） | 1.19.6 |
-| OpenCode 2 | 2.5.1 |
+| OpenCode 2 | 2.6.7 |
 
 ## 系統需求
 
 - macOS，或有 glibc 與 systemd 的 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機（[說明](docs/upgrade-2.2.zh-TW.md#1-升級前)）。
 - Node.js ^22.14.0 || ^23.6.0 || >=24
-- tmux
+- tmux：AgEnD 內建，不需要自行安裝（[說明](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.zh-TW.md)）
 - 以下任一 AI coding CLI（需安裝並完成認證）
 - 選用：Telegram bot token（[@BotFather](https://t.me/BotFather)）或 Discord bot token，想在聊天 app 裡也能使用 AgEnD 時才需要
 - Groq API key（選用，語音轉文字用）
@@ -321,7 +321,7 @@ channels:
         credential_profile: work   # "" = 回到共用的登入
 ```
 
-頻道的 `backend_options` 會覆蓋在 fleet.yaml defaults 的設定之上。目前 kiro-cli、Codex 和 Claude Code 支援 profile；profile 名稱不合法時，agent 會直接不啟動，而不是用錯的帳號跑；改了設定，執行中的 agent 會重啟。記得先讓這個 profile 登入，做法見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。`classicBot.yaml` 的其他欄位請見 [Configuration](docs/configuration.zh-TW.md#classicbotyaml)。
+頻道的 `backend_options` 會覆蓋在 fleet.yaml defaults 的設定之上。目前 kiro-cli、Codex、Claude Code 和 Antigravity 支援 profile；profile 名稱不合法時，agent 會直接不啟動，而不是用錯的帳號跑；改了設定，執行中的 agent 會重啟。記得先讓這個 profile 登入，做法見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。`classicBot.yaml` 的其他欄位請見 [Configuration](docs/configuration.zh-TW.md#classicbotyaml)。
 
 ## 已知限制
 
@@ -332,4 +332,4 @@ channels:
 
 MIT
 
-AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#cli-provider-marks)。
+AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/v2.5.0/THIRD_PARTY_NOTICES.md#cli-provider-marks)。

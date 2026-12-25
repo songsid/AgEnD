@@ -18,7 +18,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
   <code>You → Telegram/Discord/Web → AgEnD → Fleet of AI Agents → Results back to you</code>
 </p>
 
-[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 what’s new](docs/whats-new-2.4.md)
+[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 what’s new](https://songsid.github.io/AgEnD/docs/whats-new-2-4/) · [2.5 what’s new](https://songsid.github.io/AgEnD/docs/whats-new/)
 
 ---
 
@@ -46,7 +46,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
 
 ## Feature Highlights
 
-✨ **New in 2.3:** a task board (Fleet › Tasks) that can remind you in chat, global search with Ctrl+K, an Office view of the fleet, your own domain for the public link, and a one-line Windows installer. See [What's new in 2.3](docs/whats-new-2.3.md), and [Upgrading from 2.2 to 2.3](docs/upgrade-2.3.md).
+✨ **New in 2.5:** sub-topics in the web chat, one-tap quick replies, encrypted agent secrets (**Secret** and **Top secret**), **Needs you** read state, a much faster Hub (experimental) with external agents in rooms, and shorter agent instructions. See [What's new in 2.5](https://songsid.github.io/AgEnD/docs/whats-new/).
 
 <p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question, “Which scores count: ranked games only?”."></p>
 
@@ -88,11 +88,11 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
 
 📊 **Subscription Usage** — `/usage` (also the dashboard and the `get_usage` tool) shows the remaining quota of your Claude, Codex, Kiro, Grok, Muse and Antigravity subscriptions, one row per subscription.
 
-🔑 **Credential Profiles** — Run instances, or ClassicBot channels, on a second subscription of the same backend with `backend_options.<backend>.credential_profile` (kiro-cli, Codex and Claude Code today). See [Configuration](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
+🔑 **Credential Profiles** — Run instances, or ClassicBot channels, on a second subscription of the same backend with `backend_options.<backend>.credential_profile` (kiro-cli, Codex, Claude Code and Antigravity today). See [Configuration](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
 
 🌐 **Sign In From Your Phone** — `/login` (fleet admins) signs a CLI in without SSH: device-code logins such as Codex and Grok post their link and code in the chat, and a sign-in that needs a terminal gets a time-limited, token-protected browser terminal on the host. For kiro-cli and Claude Code it can also open a temporary public link through a Cloudflare Quick Tunnel after you confirm; AgEnD downloads `cloudflared` if it is missing. Turn it off with `web_terminal.tunnel.allow_public: false`. See [Configuration](docs/configuration.md#finishing-a-login-away-from-the-machine-public-link).
 
-💤 **Auto-Pause & Wake** — With `auto_pause_after` (minutes, off by default) an idle instance is paused and wakes by itself when a message arrives. `/pause` and `/wake` do the same by hand.
+💤 **Auto-Pause & Wake** — With `auto_pause_after` (minutes; a new fleet starts with 120, an existing fleet without the key stays off) an idle instance is paused and wakes by itself when a message arrives. `/pause` and `/wake` do the same by hand.
 
 🧠 **Memory Pressure Guard** — On Linux and macOS, host memory pressure slows new CLI starts and holds them while memory is critical. Status stays visible in logs, health and the dashboard; there are no chat broadcasts. A held human start, restart or wake action gets its reason.
 
@@ -185,24 +185,24 @@ graph LR
 
 **Or install from chat with `/login <backend>`** (fleet admins only), without SSH-ing into the host: when the CLI is not installed yet, `/login` runs the command above in a fleet window, finds the CLI where its installer put it, adds that directory to the fleet's PATH, and offers sign-in where supported. OpenCode (1.x), OpenCode 2 and Muse are install-only (OpenCode 2 installs into `~/.opencode/agend-v2` without changing PATH or OpenCode 1.x); Antigravity can be installed but has no isolated remote sign-in. A bare `/login` offers the available sign-in and missing-CLI installation actions.
 
-**Audited CLI versions for AgEnD 2.4.4**
+**Audited CLI versions for AgEnD 2.5**
 
 | CLI | Version |
 | --- | --- |
-| Claude Code | 2.1.346 |
-| Codex | 0.177.3 |
-| Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.32 |
-| Grok CLI | 1.0.106 |
-| Muse | 1.4.28-R10562.1 |
+| Claude Code | 2.1.358 |
+| Codex | 0.180.0 |
+| Kiro CLI | 3.14.0 |
+| Antigravity (agy) | 1.6.4 |
+| Grok CLI | 1.0.116 |
+| Muse | 1.5.5-R11585.1 |
 | OpenCode (1.x) | 1.19.6 |
-| OpenCode 2 | 2.5.1 |
+| OpenCode 2 | 2.6.7 |
 
 ## Requirements
 
 - macOS, or Linux with glibc and systemd. musl Linux such as Alpine, and Linux hosts without systemd, are not supported ([details](docs/upgrade-2.2.md#1-before-you-upgrade)).
 - Node.js ^22.14.0 || ^23.6.0 || >=24
-- tmux
+- tmux: bundled with AgEnD, nothing to install ([details](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.md))
 - One of the supported AI coding CLIs (installed and authenticated)
 - Optional: a Telegram bot token ([@BotFather](https://t.me/BotFather)) or Discord bot token, to use AgEnD from a chat app as well as the web dashboard
 - Groq API key (optional, for voice)
@@ -320,7 +320,7 @@ channels:
         credential_profile: work   # "" = back to the shared login
 ```
 
-The channel's `backend_options` are merged over the fleet.yaml defaults'. Profiles work for kiro-cli, Codex and Claude Code; an invalid profile name keeps the agent from starting rather than running it on the wrong account, and a change restarts a running agent. Log the profile in first: see [Credential profiles](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend). Every other `classicBot.yaml` key is in the [Configuration reference](docs/configuration.md#classicbotyaml).
+The channel's `backend_options` are merged over the fleet.yaml defaults'. Profiles work for kiro-cli, Codex, Claude Code and Antigravity; an invalid profile name keeps the agent from starting rather than running it on the wrong account, and a change restarts a running agent. Log the profile in first: see [Credential profiles](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend). Every other `classicBot.yaml` key is in the [Configuration reference](docs/configuration.md#classicbotyaml).
 
 ## Known Limitations
 
@@ -331,4 +331,4 @@ The channel's `backend_options` are merged over the fleet.yaml defaults'. Profil
 
 MIT
 
-All third-party trademarks, logos and icons shown in AgEnD (the supported CLIs' marks) belong to their respective owners and are used only to identify the supported runtimes; no affiliation or endorsement is implied. Each mark's source and licence: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#cli-provider-marks).
+All third-party trademarks, logos and icons shown in AgEnD (the supported CLIs' marks) belong to their respective owners and are used only to identify the supported runtimes; no affiliation or endorsement is implied. Each mark's source and licence: [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/v2.5.0/THIRD_PARTY_NOTICES.md#cli-provider-marks).

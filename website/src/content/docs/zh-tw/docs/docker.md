@@ -5,7 +5,7 @@ description: 在一個 Docker 容器裡執行整個 AgEnD fleet，由照著 Dock
 
 AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用自己寫：[在 Docker 中執行 AgEnD](https://github.com/songsid/AgEnD/blob/main/docs/docker.zh-TW.md) 是寫給 agent 的操作手冊。把它交給 General 或任何 agent，它會問你幾個問題、架好容器，之後也負責維護。General agent 有一個指向它的 `docker-install` skill。
 
-要長期使用的伺服器，仍建議用一般安裝（[快速開始](/AgEnD/zh-tw/docs/getting-started/)）搭配 systemd 或 launchd 服務。Docker 適合試用、展示，或不想在機器上裝 Node.js 和 tmux 的情況。
+要長期使用的伺服器，仍建議用一般安裝（[快速開始](/AgEnD/zh-tw/docs/getting-started/)）搭配 systemd 或 launchd 服務。Docker 適合試用、展示，或不想在機器上裝 Node.js 的情況。
 
 ## 你會得到什麼
 
@@ -16,7 +16,7 @@ AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用
 
 ## Agent 會問你什麼
 
-- 要安裝哪些 AI backend（`claude-code`、`codex`、`kiro-cli`、`grok`、`opencode`、`antigravity`、`muse`），以及要不要固定某個 CLI 的版本。
+- 要安裝哪些 AI backend（`claude-code`、`codex`、`kiro-cli`、`grok`、`opencode`、`opencode2`、`antigravity`、`muse`），以及要不要固定某個 CLI 的版本。
 - 只用網頁，還是也接 Telegram 或 Discord bot（那就需要 bot token、群組或伺服器 id，以及你的使用者 id）。
 - Linux，還是 macOS 或 Windows（WSL）上的 Docker Desktop，以及 CPU 架構。
 - 要用哪個 AgEnD 版本。
@@ -39,7 +39,7 @@ AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用
 |---|:-:|:-:|
 | 網頁儀表板與網頁聊天 | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| 全部七種 backend | ✅ | ✅ |
+| 全部八種 backend | ✅ | ✅ |
 | claude-code、codex、kiro-cli、grok 的 `/login` | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |
