@@ -632,6 +632,7 @@ import {
 } from "./tool-permissions.js";
 import { authorizeSession, decideWebGate, evaluateWebRequest, loadOrCreateWebToken, readSessionCookies, readWebToken, sessionCookieUpgrade, type WebGateRequest } from "./web-auth.js";
 import { takeAssetVersion, warmAssetVersion } from "./web-asset-version.js";
+import { WebSigninFailures } from "./web-signin-failures.js";
 import { bypassesWebGate, handleAuthRequest, serveGuestRefusedPage, serveSigninPage, type AuthApiContext, type TotpSignInResult } from "./auth-api.js";
 import { isWebPageNavigation } from "./web-shell-routes.js";
 import { guestSessionPolicy, localSessionPolicy, publicLinkSessionPolicy, sessionVia, tokenEpoch, WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
@@ -8437,6 +8438,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private webSessions: WebSessionStore | null = null;
   /** Heartbeat of the dashboard's SSE stream; public so a test can shorten it. */
   sseHeartbeatMs = SSE_HEARTBEAT_MS;
+  private readonly webSigninFailures = new WebSigninFailures(summary => this.logger.info(summary, "Failed web sign-ins this minute (one sample address per group)"));
   /** The dashboard's login codes. Memory only: a code that outlives the process is a code nobody can prove was not copied. */
   private webLoginCodes: WebLoginCodes | null = null;
   /** Refs #3061 (P2a): device-code sign-in requests (in memory; web-device-login.ts). Read by auth-api as `webDeviceLogins`. */
@@ -37491,6 +37493,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // nor revives a session that was revoked while the disk was refusing writes.
     this.webSessions?.flush();
     this.seenUsers?.flush();                         // M-3827: the names seen since the last write
+    this.webSigninFailures?.flush();
 
     this.eventLog?.close();
     this.replyButtonsCtl?.stop();
