@@ -1,3 +1,4 @@
+import { escapeInboundField } from "./inbound-presentation.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import Database from "better-sqlite3";
 
@@ -79,10 +80,20 @@ export class EventLog {
         username TEXT NOT NULL,
         emoji TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        consumed_at TEXT
+        consumed_at TEXT,
+        is_bot INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_reactions_pending ON reactions(instance_name, consumed_at);
     `);
+
+    // Pre-#5954 rows have no reactor type. Keep them at human priority.
+    const hasBotFlag = () => this.db.prepare("SELECT 1 FROM pragma_table_info('reactions') WHERE name = 'is_bot'").get();
+    if (!hasBotFlag()) {
+      this.db.transaction(() => {
+        // Another opener may have upgraded the table while we waited for the write lock.
+        if (!hasBotFlag()) this.db.exec("ALTER TABLE reactions ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0");
+      }).immediate();
+    }
 
     // Activity log for visualization
     this.db.exec(`
@@ -207,11 +218,13 @@ export class EventLog {
 
   private static REACTION_RETENTION_DAYS = 7;
 
+  static readonly REACTION_LINE_MAX = 512;
+
   /** Queue a reaction for the instance's next real message. */
-  addReaction(instance: string, messageId: string, username: string, emoji: string): void {
+  addReaction(instance: string, messageId: string, username: string, emoji: string, isBot = false): void {
     this.db
-      .prepare("INSERT INTO reactions (instance_name, message_id, username, emoji) VALUES (?, ?, ?, ?)")
-      .run(instance, messageId, username, emoji);
+      .prepare("INSERT INTO reactions (instance_name, message_id, username, emoji, is_bot) VALUES (?, ?, ?, ?, ?)")
+      .run(instance, messageId, username, emoji, Number(isBot));
   }
 
   /**
@@ -247,33 +260,27 @@ export class EventLog {
    */
   pendingReactions(instance: string): { summary: string; maxId: number } | null {
     const rows = this.db
-      .prepare("SELECT id, message_id, username, emoji FROM reactions WHERE instance_name = ? AND consumed_at IS NULL ORDER BY id")
-      .all(instance) as Array<{ id: number; message_id: string; username: string; emoji: string }>;
+      .prepare("SELECT id, message_id, username, emoji, is_bot FROM reactions WHERE instance_name = ? AND consumed_at IS NULL ORDER BY id")
+      .all(instance) as Array<{ id: number; message_id: string; username: string; emoji: string; is_bot: number }>;
     if (rows.length === 0) return null;
 
-    // message_id → (emoji+user → count), both insertion-ordered so the summary
-    // reads in arrival order.
-    const byMessage = new Map<string, Map<string, number>>();
+    // Keep arrival order within each priority, including across a restart.
+    const people = new Map<string, Map<string, number>>();
+    const bots = new Map<string, Map<string, number>>();
+    let remaining = 0;
     for (const row of rows) {
+      const byMessage = row.is_bot ? bots : people;
       const counts = byMessage.get(row.message_id) ?? new Map<string, number>();
       const key = `${row.emoji}\u0000${row.username}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
       byMessage.set(row.message_id, counts);
+      if (row.message_id !== EventLog.OFFICE_MESSAGE) remaining++;
     }
 
-    const groups: string[] = [];
-    // M-3293: the Office's pats and feeds — "[Office] alice patted your head ×3, bob gave you a snack" — after the
-    // messages' reactions, cut to OFFICE_LINE_MAX.
-    const office = byMessage.get(EventLog.OFFICE_MESSAGE);
-    byMessage.delete(EventLog.OFFICE_MESSAGE);
-    for (const [messageId, counts] of byMessage) {
-      const parts: string[] = [];
-      for (const [key, count] of counts) {
-        const [emoji, username] = key.split("\u0000");
-        parts.push(count > 1 ? `${emoji}×${count} from ${username}` : `${emoji} from ${username}`);
-      }
-      groups.push(`msg ${messageId}: ${parts.join(", ")}`);
-    }
+    // Reserve the Office tail before fitting other reactions.
+    const office = people.get(EventLog.OFFICE_MESSAGE);
+    people.delete(EventLog.OFFICE_MESSAGE);
+    let officeLine = "";
     if (office) {
       const verb: Record<string, string> = { pat: "patted your head", feed: "gave you a snack" };
       const parts: string[] = [];
@@ -284,11 +291,37 @@ export class EventLog {
       }
       if (parts.length) {
         const line = `[Office] ${parts.join(", ")}`, chars = [...line];
-        groups.push(chars.length > EventLog.OFFICE_LINE_MAX ? chars.slice(0, EventLog.OFFICE_LINE_MAX - 1).join("") + "…" : line);
+        // Leave room for a count even when control characters expand on escaping.
+        let end = Math.min(chars.length, EventLog.OFFICE_LINE_MAX);
+        while (escapeInboundField(chars.slice(0, end).join("")).length > 2 * EventLog.OFFICE_LINE_MAX) end--;
+        officeLine = end < chars.length ? chars.slice(0, end - 1).join("") + "…" : line;
       }
     }
-    if (!groups.length) return null;
-    return { summary: groups.join(" | "), maxId: rows[rows.length - 1].id };
+    // Budget the escaped presentation too, but return raw fields for the
+    // renderer to escape once. Count omitted rows, including collapsed repeats.
+    let budget = EventLog.REACTION_LINE_MAX - "[Recent reactions: ]".length;
+    if (officeLine) budget -= escapeInboundField(" | " + officeLine).length;
+    let summary = "";
+    for (const byMessage of [people, bots]) {
+      for (const [messageId, counts] of byMessage) {
+        let first = true;
+        for (const [key, count] of counts) {
+          const [emoji, username] = key.split("\u0000");
+          const part = `${emoji}${count > 1 ? `×${count}` : ""} from ${username}`;
+          const prefix = first ? `${summary ? " | " : ""}msg ${messageId}: ` : ", ";
+          const cost = escapeInboundField(prefix + part).length;
+          const omitted = remaining - count;
+          if (cost + (omitted ? escapeInboundField(` | ${omitted} more`).length : 0) > budget) continue;
+          summary += prefix + part;
+          budget -= cost;
+          first = false;
+          remaining = omitted;
+        }
+      }
+    }
+    summary = [summary, remaining ? `${remaining} more` : "", officeLine].filter(Boolean).join(" | ");
+    if (!summary) return null;
+    return { summary, maxId: rows[rows.length - 1].id };
   }
 
   /**

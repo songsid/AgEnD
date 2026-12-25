@@ -337,7 +337,8 @@ export function createThread(list, scroller, opts) {
     const ticks = u && x.delivery ? R().deliveryHtml(x.delivery, TICKS()) : "";
     // M-4127: a short note about my own message, right under it where the resend line goes (a Hub 1:1's "why it waits").
     const ownNote = u && typeof x.statusNote === "string" && x.statusNote ? `<div class="msg-note" role="status">${escAttr(x.statusNote)}</div>` : "";
-    const tools = u || x.kept ? "" : `<div data-trust="thread-control" class="msg-tools"><button type="button" class="chip-btn icon-only" data-act="copyMsg" data-arg="${escAttr(msgKey(x))}" title="${escAttr(tr("chat.copyMessage"))}" aria-label="${escAttr(tr("chat.copyMessage"))}">${COPY}</button></div>`;
+    const tools = u ? "" : x.kept ? `<div class="msg-tools" aria-hidden="true"><span class="chip-btn icon-only">${COPY}</span></div>`   // M-5491: nothing to press yet, but its room: the messages stay where they are when the button comes
+      : `<div data-trust="thread-control" class="msg-tools"><button type="button" class="chip-btn icon-only" data-act="copyMsg" data-arg="${escAttr(msgKey(x))}" title="${escAttr(tr("chat.copyMessage"))}" aria-label="${escAttr(tr("chat.copyMessage"))}">${COPY}</button></div>`;
     const buttons = x.role === "agent" ? replyButtonsHtml(x.buttons) + secretAskHtml(x.secretRequest) : "";
     // A person's click on a reply button shows as the button's label, never the line the agent was given (its value).
     const clicked = x.role === "user" && x.click && typeof x.click.label === "string";

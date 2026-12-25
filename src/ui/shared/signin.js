@@ -468,6 +468,8 @@
       const r = await fetch("/auth/session", { credentials: "same-origin", cache: "no-store" });
       // M-5444: no sign-in here any more: a chat copy it left (chat-copy.js DB_NAME) can't be read by anyone, and goes.
       if (r.status === 401) { try { window.indexedDB?.deleteDatabase("agend-chat-copy"); } catch { /* storage refused */ } }
+      // M-5491: and how its last chat looked (first-look.js KEY): a session can end without a sign-out, with no page open that would delete it.
+      if (r.status === 401) { try { localStorage.removeItem("agend_first_look"); } catch { /* storage refused */ } }
       return r.ok;
     } catch { return false; }
   }

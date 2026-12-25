@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import { escapeInboundField } from "../src/inbound-presentation.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { EventLog } from "../src/event-log.js";
 import { join } from "node:path";
@@ -17,6 +19,37 @@ describe("EventLog", () => {
   afterEach(() => {
     log.close();
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("#5954 upgrades old rows and keeps people first across restart, with an exact overflow count", () => {
+    const path = join(tmpDir, "events.db");
+    log.close();
+    const db = new Database(path);
+    db.exec("ALTER TABLE reactions DROP COLUMN is_bot");
+    db.exec("INSERT INTO reactions(instance_name,message_id,username,emoji) VALUES ('a','old','reader','📎')");
+    db.close();
+    log = new EventLog(path);
+    for (let i = 0; i < 100; i++) log.addReaction("a", String(i), "bot@#" + i, "custom", true);
+    log.addReaction("a", "99", "person", "📸");
+    log.addOfficeReaction("a", "sam", "pat");
+    log.close();
+    log = new EventLog(path);
+    const batch = log.pendingReactions("a")!;
+    expect(batch.summary).toMatch(/^msg old: 📎 from reader \| msg 99: 📸 from person \| msg 0: custom/);
+    expect(batch.summary).toMatch(/\[Office\] sam patted your head$/);
+    const shown = batch.summary.match(/custom from/g)!.length;
+    expect(batch.summary).toContain(` | ${100 - shown} more | `);
+    expect(`[Recent reactions: ${escapeInboundField(batch.summary)}]`.length).toBeLessThanOrEqual(512);
+    log.addReaction("a", "later", "late", "👍", true);
+    log.markReactionsConsumed("a", batch.maxId);
+    expect(log.pendingReactions("a")?.summary).toBe("msg later: 👍 from late");
+  });
+
+  it("counts every omitted repeat and never slices through a reaction", () => {
+    for (let i = 0; i < 3; i++) log.addReaction("a", "m", "😀".repeat(600), "👍", true);
+    expect(log.pendingReactions("a")?.summary).toBe("3 more");
+    log.addReaction("a", "m", "pat", "👍", true);
+    expect(log.pendingReactions("a")?.summary).toBe("msg m: 👍 from pat | 3 more");
   });
 
   it("creates table on init", () => {
