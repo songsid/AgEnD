@@ -5,6 +5,7 @@ import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { appStore, applyStatus } from "/assets/app-store.js";
 import { setLang } from "/assets/app-i18n.js";
+import { canCreateStore } from "/assets/app-shell.js";
 import { SetupFinishCard } from "/ui/js/setup-finish-card.js";
 
 let p: AppPage, calls: string[], host: { status: number; body: Record<string, unknown> };
@@ -16,6 +17,7 @@ const realFetch = globalThis.fetch;
 const frame = (setup?: unknown) => applyStatus({ instances: [{ name: "helper" }, { name: "other" }], ...(setup ? { setup } : {}) });
 const open = { state: "open", agent: "helper", line: "Ask helper for a short answer now?", later: false };
 beforeEach(() => {
+  canCreateStore.set({ value: false });   // a new page doesn't know yet whose session it is
   p = page({}); session(true); setLang("en"); calls = []; timers.clear(); let id = 0;
   vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => { timers.set(++id, { fn, ms }); return id; }) as never);
   vi.spyOn(globalThis, "clearInterval").mockImplementation(((handle: number) => { timers.delete(handle); }) as never);
