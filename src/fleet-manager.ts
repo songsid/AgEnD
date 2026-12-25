@@ -280,7 +280,7 @@ import type { FleetConfig, RawFleetConfig, InstanceConfig, ChannelConfig, CostGu
 /** Fallback access policy for a channel with no `access:` block — open (no gate). */
 const DEFAULT_OPEN_ACCESS: AccessConfig = { mode: "open", allowed_users: [], max_pending_codes: 0, code_expiry_minutes: 0 };
 import {
-  STATUS_EMOJI_CONFIG_KEYS, STATUS_EMOJI_KEYS, STATUS_EMOJI_SUGGESTIONS, TELEGRAM_REACTION_EMOJIS,
+  DISCORD_MEDIA_STAMPS, STATUS_EMOJI_CONFIG_KEYS, STATUS_EMOJI_KEYS, STATUS_EMOJI_SUGGESTIONS, TELEGRAM_REACTION_EMOJIS,
   builtinStatusEmojis, customEmojiValue, emojiImageUrl, normalizeEmoji, previewStatusEmojis, reactionForm, reactionMatchKey, resolveStatusEmojis,
   statusAvoidList, statusEmojiProblem, statusMatchKey, statusMatchKeys, textForm,
   type DeliveryStatus, type GuildEmoji, type GuildEmojiGroup, type ResolvedStatusEmojis, type StatusEmojiKey,
@@ -20676,7 +20676,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     this.eventLog?.logActivity("reaction", r.username, `${r.emoji} ${r.action}`, instanceName);
     if (r.action === "add") {
-      this.eventLog?.addReaction(instanceName, r.messageId, r.username, r.emoji);
+      this.eventLog?.addReaction(instanceName, r.messageId, r.username, r.emoji, r.isBot);
     } else {
       // Withdrawn before anyone saw it → it never happened. See removeReaction.
       this.eventLog?.removeReaction(instanceName, r.messageId, r.username, r.emoji);
@@ -25912,7 +25912,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * Is this inbound reaction one of the fleet's own delivery-status stamps?
+   * Is this a delivery or media stamp? Discord's built-in save stamps are
+   * recognizable across fleets when Discord identifies the reactor as a bot.
    * Those are machine indicators and must not reach any instance as a user
    * reaction (#1005 point 3). When every bot's user id is known, the check
    * keys on WHO reacted: a fleet bot's reaction is a status stamp only if it
@@ -25928,15 +25929,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(this.classicChannels?.getAll?.() ?? []).map(c => c.instanceName),
       ...this.instanceWorldBinding.keys(),
     ]);
-    if (worlds.length > 0 && worlds.every(w => !!w.botUserId)) {
-      const reactorWorlds = new Set(worlds.filter(w => w.botUserId === r.userId).map(w => w.id));
-      if (reactorWorlds.size === 0) return false; // a human, or a bot outside this fleet
+    const reactorWorlds = new Set(worlds.filter(w => w.botUserId === r.userId).map(w => w.id));
+    if (r.source === "discord" && (r.isBot || reactorWorlds.size) && DISCORD_MEDIA_STAMPS.has(key)) return true;
+    if (reactorWorlds.size) {
       // #1056: what this bot really stamped on this message, whatever its status set says now.
       if ([...reactorWorlds].some(id => this.stampedStatus.get(`${id}:${r.messageId}`)?.has(key))) return true;
-      return [...names]
+      if ([...names]
         .filter(n => reactorWorlds.has(this.getInstanceAdapterId(n) ?? ""))
-        .some(n => statusMatchKeys(this.resolveStatusEmojisFor(n)).includes(key));
+        .some(n => statusMatchKeys(this.resolveStatusEmojisFor(n), true).includes(key))) return true;
     }
+    if (worlds.length > 0 && worlds.every(w => !!w.botUserId)) return false;
     // Fallback: the built-in ladder (as before #1005) plus every value an
     // operator configured. Not the Telegram built-ins — 👎 is AgEnD's failed
     // stamp there, but also far too common a human reaction to swallow blind.

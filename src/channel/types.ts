@@ -400,6 +400,8 @@ export interface InboundMessage {
  * renders message_id, so the agent can correlate.
  */
 export interface InboundReaction {
+  /** Platform-provided bot identity, when available. Never infer from a display name. */
+  isBot?: boolean;
   source: string;
   adapterId: string;
   chatId: string;
