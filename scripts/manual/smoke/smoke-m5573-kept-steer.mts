@@ -34,14 +34,19 @@ const DATA = (u: URL) => ["/ui/history", "/ui/themes", "/ui/events", "/ui/stream
 for (const c of matrix(process.env.CASES ?? "phone-light-en,phone-dark-zh-TW,desk-light-zh-TW")) for (const [n, way] of [[IDLE, "idle"], [BUSY, "busy"]] as const) {
   const tag = `${c.device}-${c.theme}-${c.lang}-${way}`, path = `/ui/chat/${encodeURIComponent(n)}`, { ctx, page } = await fx.page(c, { path }); console.log(`\n== ${tag}`);
   await page.waitForSelector(".p-chat .steer-mark", { timeout: 20_000 }); await wait(4_500);                    // seen, and kept
-  await ctx.addInitScript({ content: RECORD }); let hold = true; await ctx.route(DATA, async (r: any) => { if (hold) await wait(ANSWER); await r.continue().catch(() => {}); });
-  await page.goto(fx.base + path, { waitUntil: "commit" }); await page.waitForSelector(".p-chat .msg[data-key]"); await page.screenshot({ path: join(OUT, `${tag}-1-copy.png`) });
-  await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]"), null, { timeout: 20_000 }); await wait(1_200); hold = false;
-  await page.screenshot({ path: join(OUT, `${tag}-2-server.png`) });
-  const frames = await page.evaluate("window.__frames") as any[], end = frames.at(-1), kept = frames.filter((f) => f.kept); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
+  await ctx.addInitScript({ content: RECORD }); let hold = true, frames: any[] = [], kept: any[] = [], answer = 0, tries = 0, late = false; await ctx.route(DATA, async (r: any) => { if (hold) await wait(ANSWER); await r.continue().catch(() => {}); });
+  // An answer that came at once (WebKit doesn't hold every early request back) needs no copy: that visit says nothing, and is made again.
+  while (!kept.length && !late && tries++ < 6) {
+    hold = true; await page.goto(fx.base + path, { waitUntil: "commit" }); await page.waitForSelector(".p-chat .msg[data-key]"); await page.screenshot({ path: join(OUT, `${tag}-1-copy.png`) });
+    await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]"), null, { timeout: 20_000 }); await wait(1_200); hold = false;
+    await page.screenshot({ path: join(OUT, `${tag}-2-server.png`) });
+    frames = await page.evaluate("window.__frames") as any[]; kept = frames.filter((f) => f.kept);
+    answer = await page.evaluate("Math.round(performance.getEntriesByType('resource').find((e) => e.name.includes('/ui/history'))?.duration ?? 0)") as number; late = answer >= ANSWER;
+  }
+  const end = frames.at(-1); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
   const by = (f: any, i: number) => JSON.stringify(f.rows.map((r: any) => r[i])), moved = (f: any) => Math.max(0, ...f.rows.map((r: any) => { const e = end.rows.find((x: any) => x[0] === r[0]); return e ? Math.abs(e[1] - r[1]) : 9999; }));
   const taller = (f: any) => f.rows.flatMap((r: any) => { const e = end.rows.find((x: any) => x[0] === r[0]); return e && Math.abs(e[2] - r[2]) > 0.5 ? [[r[0], r[2], e[2]]] : []; });
-  ok("the copy was on screen before the answer", kept.length > 0, { frames: frames.length, kept: kept.length });
+  ok("the copy was on screen before the answer", kept.length > 0, { visits: tries, answer, frames: frames.length, kept: kept.length });
   ok("the same order from the copy as from the server", frames.every((f) => by(f, 0) === by(end, 0))); ok("the same marks", frames.every((f) => by(f, 3) === by(end, 3)), end.rows.map((r: any) => r[3]).filter(Boolean));
   ok("every message has its final height", frames.every((f) => taller(f).length === 0), frames.flatMap(taller).slice(0, 4)); ok("no button on a message from the copy", kept.every((f) => f.buttons === 0));
   if (way === "idle") ok("no message moves", frames.every((f) => moved(f) <= 0.5), Math.max(...frames.map(moved)));
