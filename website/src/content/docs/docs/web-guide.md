@@ -69,7 +69,7 @@ Branch a conversation into a child chat: choose **Branch into a sub-topic** on a
 - **Got it** hides a reminder until it changes. **Mark as read** clears your unread count for an item that still needs a decision; the item and its buttons stay.
 - Deliveries that could not be confirmed are grouped by agent. **Acknowledge all** clears the ones shown, and newer ones stay on the list.
 - Agents that ran out of quota show as one line per account. Expand it to see the agents, or press **Got it** to hide it until something changes.
-- An agent that sits idle for over 10 minutes while messages wait for it is listed with what you can do.
+- **Messages are not reaching this agent** means the agent looks idle, but AgEnD can't confirm it is ready, so messages have waited over 10 minutes. Open the agent's **View** to see what is on its screen. If the item doesn't clear, restart the agent.
 - A dangerous command that AgEnD held reads **Dangerous command held: review it**.
 - An installed dashboard app shows on its icon how many items need you, and an installed Hub app shows your unread messages. The badge clears at zero.
 
