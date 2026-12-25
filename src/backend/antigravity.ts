@@ -332,12 +332,16 @@ const AGY_AUTO_MODE_COMPOSER = /^─{20,}[ \t]*\r?\n> Auto mode: edits & safe co
  *   ──────────────────────────────          the bottom rule, as wide as the top one
  *   ? for shortcuts            rig-model     at most one footer row, then only blank rows to the pane's end
  *
- * An echoed message also opens with a rule. Only known running-status panels (#5345) and the optional footer
+ * An echoed message also opens with a rule. Only known running-status panels (#5345, M-5538) and the optional footer
  * may follow the live box. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
  * box this reader can vouch for: null, and the daemon treats the screen as unreadable (never as proof).
  */
 const AGY_RULE_ROW = /^─{20,}$/;
 const AGY_RUNNING_ROW = /^  ● \[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \S.* running$/;
+/** M-5538: a subagent's row in the same panel, `  ● Agent(type: task) · model  what it does... · 1m7s` (325 real rows, all of this form). */
+const AGY_SUBAGENT_ROW = /^  ● Agent\([^:()]+: .*\) · \S.* · (?:\d+h)?(?:\d+m)?\d+s$/;
+/** M-5538: the panel's last row when more is running than it lists (it shows three): `  ↓ 2 more`. */
+const AGY_PANEL_MORE_ROW = /^  ↓ \d+ more$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label
  *  right-aligned after them, or the label alone. */
 const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}Press up to edit queued messages|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
@@ -488,6 +492,12 @@ function locateAgyOccupiedComposerAboveOverlay(pane: string): InputDraft | null 
   return null;
 }
 
+/** The rows between two rules are agy's panel of running work: commands, timers and subagents in any order, then the count. */
+function isAgyRunningPanel(rows: readonly string[]): boolean {
+  const listed = rows.length > 1 && AGY_PANEL_MORE_ROW.test(rows.at(-1)!) ? rows.slice(0, -1) : rows;
+  return listed.every(row => AGY_RUNNING_ROW.test(row) || AGY_SUBAGENT_ROW.test(row));
+}
+
 function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number; width: number } | null {
   if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)
     || agyModelResolvePrompt(pane) !== null || agyQuotaLimitDialogActive(pane)) return null;
@@ -512,7 +522,7 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
     }
     if (top < 0 || bottom - top < 2 || rows[top] !== rows[bottom]) return null;
     if (rows[top + 1]!.startsWith(">")) break;
-    for (let i = top + 1; i < bottom; i++) if (!AGY_RUNNING_ROW.test(rows[i]!)) return null;
+    if (!isAgyRunningPanel(rows.slice(top + 1, bottom))) return null;
     bottom = top;
   }
   const box = parseAgyComposerBox(rows, top, bottom);

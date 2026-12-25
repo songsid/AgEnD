@@ -40,11 +40,12 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // "… 2.1.353. Staying on 2.1.353." (the version number, never the exit prompt), and its three new y/n questions are `claude remote-control`'s own terminal setup. Windows x64 installs pin it.
   // 2.1.355: M-5153: isolated audit; no detector change. Against 2.1.354 the precheck is LOOK with no literal change; the
   // 2.1.353-based MAJOR was claude remote-control's consent text, identical to 2.1.354's.
-  // 2.1.357: M-5429: marked audited in the 12-23 CLI watch. Windows x64 installs pin it.
+  // 2.1.357: M-5429: marked audited in the 12-23 CLI watch.
+  // 2.1.358: M-5521: marked audited in the 12-24 CLI watch (LOOK, hinted=0). Windows x64 installs pin it.
   // M-5063 (CLI-audit note, every release from 2.1.353): AgEnD's flag-level settings set promptSuggestionEnabled: false,
   // and the pane leaves the box row's faint text out of captures (TmuxManager.composerFaint). An audit checks that the
   // key still exists (strings) and that the box reads empty after a turn on the mock model.
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354", "2.1.355", "2.1.357"]),
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354", "2.1.355", "2.1.357", "2.1.358"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -105,8 +106,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // string-table neighbour). Windows x64 installs pin this one's download.
   // 1.6.2: M-5154. "Yes, allow until Exit" is held for a person. Windows x64 installs pin this one's download.
   // 1.6.3: M-5426: audited in the 12-23 CLI watch; its LOOK (hinted=1) is a false alarm: reordered string-table neighbours.
-  // Windows x64 installs pin this one's download (M-5429).
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2", "1.6.3"]),
+  // 1.6.4: M-5521: marked audited in the 12-24 CLI watch (LOOK, hinted=0). Windows x64 installs pin this one's download.
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
@@ -122,7 +123,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.5.1-R11278.1: isolated audit (M-4822): the remote-host "Trust this host?" prompt is held for a person (synthetic fixtures; it needs a relay to render); the rig's full phase matches 1.4.28.
   // 1.5.4-R11531.1: isolated audit (M-5427, #5854, tests/muse-1.5.4-audit.test.ts): the first-run color picker is skipped, the remote-host
   // trust question stays with a person, and busy rows without a timer are read.
-  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1", "1.5.1-R11278.1", "1.5.4-R11531.1"]),
+  // 1.5.5-R11585.1: M-5521: isolated audit (tests/muse-1.5.5-audit.test.ts); no detector change: the check's "new" remote host question has 1.5.4's words.
+  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1", "1.5.1-R11278.1", "1.5.4-R11531.1", "1.5.5-R11585.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
   // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
   // 2.6.1: M-4725: audited in the 12-17 CLI watch.

@@ -37,9 +37,9 @@ it("the replies' scrollbar has 3 to 1 on what is behind it, in every built-in th
   const tokens = read("src/ui/shared/tokens.css").replace(/\/\*[\s\S]*?\*\//g, ""), mix = (over: string, on: string, share: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(over.slice(i, i + 2), 16) * share + parseInt(on.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`, seen: Array<[string, number]> = [];
   for (const [, head, body] of tokens.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
     const at = (name: string) => new RegExp(`${name}:\\s*(#[0-9a-f]{6})\\b`, "i").exec(body!)?.[1], thumb = at("--palette-chat-text-3") ?? at("--text-3"); if (!thumb) continue;
-    // Behind it: the page, or a chat palette's own ground, its wallpaper's two ends, and those under the wallpaper's drawing at its worst (all of it in the thumb's own tone).
-    const tile = Number(/opacity%3D%22(\.\d+)/.exec(body!)?.[1] ?? 0), grounds = (at("--palette-chat-bg") ? ["--palette-chat-bg", "--meadow-wallpaper-start", "--meadow-wallpaper-end"] : ["--bg"]).map(at).filter((c): c is string => !!c);
-    expect(grounds.length, head!.trim().slice(-60)).toBeGreaterThan(0); for (const g of grounds) for (const behind of [g, mix(thumb, g, tile)]) seen.push([`${head!.trim().slice(-60)}: ${thumb} on ${behind}`, contrastRatio(thumb, behind)]);
+    // Behind it: the page, or a chat palette's own ground, its wallpaper's two ends, and those under the wallpaper's drawing, in its own black and white (Prism, #5923).
+    const tile = Number(/opacity%3D%22(\.\d+)/.exec(body!)?.[1] ?? 0), drawn = [...new Set([...body!.matchAll(/(?:stroke|fill)%3D%22%23([0-9a-f]{6})%22/gi)].map((m) => `#${m[1]}`))], grounds = (at("--palette-chat-bg") ? ["--palette-chat-bg", "--meadow-wallpaper-start", "--meadow-wallpaper-end"] : ["--bg"]).map(at).filter((c): c is string => !!c);
+    expect(grounds.length, head!.trim().slice(-60)).toBeGreaterThan(0); if (tile) expect(drawn.length, "the wallpaper's colours").toBeGreaterThan(0); for (const g of grounds) for (const behind of [g, ...drawn.map((c) => mix(c, g, tile))]) seen.push([`${head!.trim().slice(-60)}: ${thumb} on ${behind}`, contrastRatio(thumb, behind)]);
   }
   expect(seen.length).toBeGreaterThanOrEqual(26); expect(seen.filter(([, ratio]) => ratio < 3)).toEqual([]);
   // An agent's theme: --text-3 is its text2 (app-themes.js), which the validator holds to 4.5 on its background.
