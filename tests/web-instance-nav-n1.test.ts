@@ -317,7 +317,9 @@ describe("M-4827: one filter row; the count in the field, only while filtering",
       "Art: the short placeholder beside the count; the field's name stays the full sentence").toEqual(["Filter", "Filter: name, model, backend"]);
     await clearFilters(pg);
     expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: null, live: null, badge: null });
-    expect((pg.root.querySelector("#filterInput") as any).getAttribute("placeholder"), "unfiltered: the full placeholder").toBe("Filter: name, model, backend");
+    const idle = pg.root.querySelector("#filterInput") as any;
+    expect([idle.getAttribute("placeholder"), idle.getAttribute("title"), pg.root.querySelector(".v-filter-box .sr-only")!.textContent],
+      "M-5592: unfiltered, a hint that fits the sidebar; what it searches is the tooltip and the field's name").toEqual(["Filter agents…", "Filter: name, model, backend", "Filter: name, model, backend"]);
     await typeFilter(pg, "ap");
     expect([seen(pg).count, seen(pg).badge], "text filters too; the badge counts menu filters only").toEqual(["1 / 5 shown", null]);
   });

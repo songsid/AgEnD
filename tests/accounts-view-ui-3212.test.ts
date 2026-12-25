@@ -223,7 +223,7 @@ describe("Settings → Agents → Accounts (#3212)", () => {
     i18n.setLang("zh-TW", { store: false });
     await mount();
     expect([text(rowOf("claude-code", "default").querySelector(".s-account-title-left strong")), text(rowOf("claude-code", "work").querySelector(".s-account-used"))])
-      .toEqual(["預設連接", "使用者：1 個 Agent · 1 個 ClassicBot 房間"]);
+      .toEqual(["預設連接", "使用中：1 個 Agent · 1 個 ClassicBot 房間"]);
   });
 
   it("the Agent dialog's Account field: the fleet default first, signed-in accounts choosable, a signed-out one disabled", async () => {
