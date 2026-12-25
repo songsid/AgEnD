@@ -6,10 +6,8 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import json, threading, subprocess, time, os, re
 
-root = Path('/rig'); V = os.environ['RIG_VERSION']; out = root / 'out' / V; out.mkdir(parents=True, exist_ok=True)
+root = Path(os.environ.get('M5538_CHECK') or '/rig'); V = os.environ['RIG_VERSION']; out = root / 'out' / V; out.mkdir(parents=True, exist_ok=True)
 base = Path('/home/rig/.gemini/antigravity-cli'); SOCK = 'agy5538'; lock = threading.Lock(); T0 = time.time()
-version = subprocess.run(['/rig/bin/agy', '--version'], capture_output=True, text=True, timeout=10).stdout
-if V not in version: raise RuntimeError('Binary version does not match capture label')
 def log(o):
     with lock, (out / 'gateway.jsonl').open('a') as f: f.write(json.dumps({'t': round(time.time() - T0, 1), **o}) + '\n')
 def text_of(m):
@@ -33,6 +31,17 @@ def wanted(said):
         calls.append(('invoke_subagent', {'Subagents': subs, **subs[0]}))
     return calls
 
+def decide(body):
+    """agy sends two requests per prompt, one without tools (a title), and appends notices of its own as user messages: look at
+    all of them. 'calls' once per PANEL prompt, in the request that offers tools; 'sub' for a subagent's own conversation."""
+    msgs = body.get('messages', []); tools = {f.get('name'): f for f in (t.get('function', t) for t in body.get('tools', []))}
+    users = [(i, text_of(m)) for i, m in enumerate(msgs) if m.get('role') == 'user']; panel = [(i, t) for i, t in users if 'PANEL' in t]
+    if not tools: return 'ok', []
+    if not panel and any('SUBWAIT' in t for _, t in users): return 'sub', []
+    if panel and not any(m.get('role') in ('assistant', 'tool') for m in msgs[panel[-1][0] + 1:]):
+        return 'calls', [(n, args_for(tools[n].get('parameters'), g) if n in tools else None) for n, g in wanted(panel[-1][1])]
+    return 'ok', []
+
 class Gateway(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
@@ -40,34 +49,42 @@ class Gateway(BaseHTTPRequestHandler):
         raw = json.dumps({'object': 'list', 'data': [{'id': 'rig-model', 'object': 'model'}]}).encode()
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}'); msgs = body.get('messages', []); last = msgs[-1] if msgs else {}
-        tools = {f.get('name'): f for f in (t.get('function', t) for t in body.get('tools', []))}
-        person = next((m for m in reversed(msgs) if m.get('role') == 'user' and 'USER_SETTINGS_CHANGE' not in text_of(m)), {}); said = text_of(person)
-        if not (out / 'tools.json').exists(): (out / 'tools.json').write_text(json.dumps({k: (v.get('parameters') or {}) for k, v in tools.items()}, indent=1))
-        sub = 'SUBWAIT' in ' '.join(text_of(m) for m in msgs if m.get('role') == 'user') and 'PANEL' not in said
-        log({'role': last.get('role'), 'said': said[-200:], 'sub': sub, 'last': text_of(last)[-200:]})
+        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}'); msgs = body.get('messages', [])
+        tools = [t.get('function', t) for t in body.get('tools', [])]; kind, calls = decide(body)
+        if tools and not (out / 'tools.json').exists(): (out / 'tools.json').write_text(json.dumps({t.get('name'): t.get('parameters') or {} for t in tools}, indent=1))
+        log({'kind': kind, 'tools': len(tools), 'calls': calls, 'messages': [[m.get('role'), text_of(m)[-160:]] for m in msgs[-4:]]})
         self.close_connection = True
         self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Connection', 'close'); self.end_headers()
         def chunk(delta, finish=None):
             self.wfile.write(('data: ' + json.dumps({'id': 'rig', 'object': 'chat.completion.chunk', 'created': int(time.time()), 'model': 'rig-model', 'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}) + '\n\n').encode()); self.wfile.flush()
         try:
-            if sub:
+            if kind == 'sub':
                 chunk({'role': 'assistant', 'content': ''})
                 for i in range(200): chunk({'content': 'reading '}); time.sleep(1.5)
                 chunk({}, 'stop')
-            elif 'PANEL' in said and last.get('role') != 'tool' and last is person:
-                calls = [(n, args_for(tools[n].get('parameters'), g)) for n, g in wanted(said) if n in tools]; log({'calls': calls, 'missing': [n for n, _ in wanted(said) if n not in tools]})
-                chunk({'role': 'assistant', 'tool_calls': [{'index': i, 'id': f'call_{int(time.time())}_{i}', 'type': 'function', 'function': {'name': n, 'arguments': json.dumps(a)}} for i, (n, a) in enumerate(calls)]}); chunk({}, 'tool_calls')
+            elif any(a for _, a in calls):
+                chunk({'role': 'assistant', 'tool_calls': [{'index': i, 'id': f'call_{int(time.time())}_{i}', 'type': 'function', 'function': {'name': n, 'arguments': json.dumps(a)}} for i, (n, a) in enumerate((n, a) for n, a in calls if a)]}); chunk({}, 'tool_calls')
             else:
                 chunk({'role': 'assistant', 'content': 'ok from the rig'}); chunk({}, 'stop')
             self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError): pass
+if os.environ.get('M5538_CHECK'):
+    run = {'function': {'name': 'run_command', 'parameters': {'properties': {'CommandLine': {'type': 'STRING'}, 'WaitMsBeforeAsync': {'type': 'INTEGER'}, 'Blocking': {'type': 'BOOLEAN'}}, 'required': ['CommandLine', 'Blocking']}}}
+    subs = {'function': {'name': 'invoke_subagent', 'parameters': {'properties': {'Subagents': {'type': 'array', 'items': {'type': 'object', 'properties': {'TypeName': {'type': 'string'}, 'Role': {'type': 'string'}, 'Prompt': {'type': 'string'}}, 'required': ['Prompt']}}}, 'required': ['Subagents']}}}
+    u = lambda t: {'role': 'user', 'content': t}; ask = [u('<message>PANEL SUBS MANY please</message>'), u('<USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>')]; T = [run, subs]
+    k, c = decide({'messages': ask, 'tools': T}); assert k == 'calls' and [n for n, _ in c] == ['run_command', 'run_command', 'invoke_subagent'], (k, c)
+    assert c[0][1] == {'CommandLine': 'sleep 900 && echo rig-0', 'WaitMsBeforeAsync': 500, 'Blocking': False} and len(c[2][1]['Subagents']) == 3 and c[2][1]['Subagents'][1]['Prompt'].startswith('SUBWAIT'), c
+    assert decide({'messages': ask, 'tools': []}) == ('ok', [])
+    assert decide({'messages': [*ask, {'role': 'assistant', 'content': ''}, {'role': 'tool', 'content': 'started'}], 'tools': T})[0] == 'ok'
+    assert decide({'messages': [*ask, {'role': 'assistant', 'content': 'ok'}, u('[from:rig] DELIVER-x')], 'tools': T})[0] == 'ok'
+    assert decide({'messages': [u('SUBWAIT 1 check'), u('notice')], 'tools': T})[0] == 'sub'
+    print('check ok'); raise SystemExit
 gw = ThreadingHTTPServer(('127.0.0.1', 18782), Gateway); gw.daemon_threads = True; threading.Thread(target=gw.serve_forever, daemon=True).start()
 
 def tm(*a): return subprocess.run(['/usr/bin/tmux', '-L', SOCK, *a], capture_output=True, text=True, timeout=5)
 def cap(name, s):
     p = tm('capture-pane', '-p', '-t', s).stdout; (out / f'{name}.pane.txt').write_text('\n'.join(l.rstrip() for l in p.split('\n'))); return p
-def say(text, s): tm('set-buffer', '-b', 'rig', text); tm('paste-buffer', '-p', '-d', '-b', 'rig', '-t', s); time.sleep(.4); tm('send-keys', '-t', s, 'Enter')
+def say(text, s): tm('set-buffer', '-b', f'rig-{s}', text); tm('paste-buffer', '-p', '-d', '-b', f'rig-{s}', '-t', s); time.sleep(.4); tm('send-keys', '-t', s, 'Enter')
 def wait(name, s, ok, n=60):
     p = ''
     for _ in range(n):
@@ -75,6 +92,7 @@ def wait(name, s, ok, n=60):
         if 'trust the contents' in p.lower(): tm('send-keys', '-t', s, 'Enter')
         if ok(p): return p
     return p
+if V not in subprocess.run(['/rig/bin/agy', '--version'], capture_output=True, text=True, timeout=10).stdout: raise RuntimeError('Binary version does not match capture label')
 ah = root / 'agend'; ah.mkdir(exist_ok=True); results = []
 def deliver(tag, s, src):
     inst = root / 'inst' / tag; inst.mkdir(parents=True, exist_ok=True); text = f'[from:rig] DELIVER-{tag}'
@@ -82,19 +100,28 @@ def deliver(tag, s, src):
     r = subprocess.run(['/rig/bin/node', '/repo/node_modules/tsx/dist/cli.mjs', '/repo/scripts/manual/agy-version-audit/m5538-deliver.mts'], env=env, capture_output=True, text=True, timeout=90)
     (out / f'{tag}.log').write_text(r.stdout + r.stderr); cap(f'{tag}-after', s); time.sleep(2)
     seen = text in (out / 'gateway.jsonl').read_text() if (out / 'gateway.jsonl').exists() else False
-    line = next((l for l in r.stdout.split('\n') if l.startswith('{')), None); results.append({'tag': tag, 'model got it': seen, **(json.loads(line) if line else {'error': (r.stderr or r.stdout)[-400:]})})
+    line = next((l for l in r.stdout.split('\n') if l.startswith('{')), None); return {'tag': tag, 'model got it': seen, **(json.loads(line) if line else {'error': (r.stderr or r.stdout)[-400:]})}
 
 (base / 'cache').mkdir(parents=True, exist_ok=True)
 (base / 'settings.json').write_text(json.dumps({'telemetryEnabled': False}))
 (base / 'cache/onboarding.json').write_text(json.dumps({'consumerOnboardingComplete': True, 'enterpriseOnboardingComplete': True, 'onboardingComplete': True}))
 ENV = 'AGY_LLM_GATEWAY_URL=http://127.0.0.1:18782 AGY_LLM_GATEWAY_MODELS=rig-model AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai'
-CASES = [('command', 'PANEL please', lambda p: 'running' in p and 'ok from the rig' in p), ('subs', 'PANEL SUBS please', lambda p: ' · ' in p and 'ok from the rig' in p), ('many', 'PANEL SUBS MANY please', lambda p: 'more\n' in p and 'ok from the rig' in p)]
-def case(tag, prompt, ok):
+ROW = {'command': r'^  ● \[[\d:]+\] .* running$', 'subs': r'^  ● \w+\(.*\) · .* · [\dhms]+$', 'many': r'^  ↓ \d+ more$'}
+CASES = [('command', 'PANEL please'), ('subs', 'PANEL SUBS please'), ('many', 'PANEL SUBS MANY please')]
+def case(tag, prompt):
+    listed = lambda p: re.search(ROW[tag], '\n'.join(l.rstrip() for l in p.split('\n')), re.M) is not None
     tm('new-session', '-d', '-s', tag, '-x', '120', '-y', '36', '-c', '/work', f'{ENV} /rig/bin/agy --dangerously-skip-permissions')
-    wait(f'{tag}-0-ready', tag, lambda p: '? for shortcuts' in p or '> Auto mode:' in p or '\n>\n' in p)
-    say(prompt, tag); wait(f'{tag}-1-panel', tag, ok); time.sleep(3); cap(f'{tag}-2-panel', tag)
-    deliver(f'{tag}-old', tag, '/old'); deliver(f'{tag}-new', tag, '/repo'); cap(f'{tag}-3-end', tag)
+    wait(f'{tag}-0-ready', tag, lambda p: '? for shortcuts' in p or '> Auto mode:' in p or '\n>\n' in p); time.sleep(1)
+    say(prompt, tag); shown = listed(wait(f'{tag}-1-panel', tag, lambda p: listed(p) and 'ok from the rig' in p, 90))
+    for i in range(3): time.sleep(1.3); cap(f'{tag}-2-panel-{i}', tag)
+    if not shown: results.append({'tag': tag, 'error': 'agy listed no such row: nothing was sent'}); return
+    for which, src in (('old', '/old'), ('new', '/repo')):
+        one = deliver(f'{tag}-{which}', tag, src); results.append({**one, 'still listed': listed(cap(f'{tag}-3-after-{which}', tag))})
+def verdict():
+    by = {r['tag']: r for r in results}; ok = lambda t: by.get(t, {}).get('landed') is True and by[t]['model got it'] and by[t]['still listed']
+    no = lambda t: by.get(t, {}).get('failed') == 'input-residue:unreadable' and not by[t]['model got it']
+    return {'command (read before too)': ok('command-old') and ok('command-new'), 'subs: refused before, in now': no('subs-old') and ok('subs-new'), 'many: refused before, in now': no('many-old') and ok('many-new')}
 try:
-    ts = [threading.Thread(target=case, args=c) for c in CASES]; [t.start() for t in ts]; [t.join(230) for t in ts]
+    ts = [threading.Thread(target=case, args=c) for c in CASES]; [t.start() for t in ts]; [t.join(max(1, 270 - (time.time() - T0))) for t in ts]
 finally:
-    (out / 'results.json').write_text(json.dumps(results, indent=1)); print(json.dumps(results, indent=1), flush=True); tm('kill-server'); gw.shutdown()
+    (out / 'results.json').write_text(json.dumps({'verdict': verdict(), 'results': results}, indent=1)); print(json.dumps(results, indent=1), json.dumps(verdict(), indent=1), flush=True); tm('kill-server'); gw.shutdown()
