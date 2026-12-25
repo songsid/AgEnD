@@ -36,7 +36,7 @@ export interface Pane {
   sendKeys(text: string, proof?: PaneInputProof): Promise<boolean>;
   sendKeySequence(keys: readonly string[]): Promise<boolean>;
   sendSpecialKey(key: PaneKey, timeoutMs?: number, proof?: PaneInputProof): Promise<boolean>;
-  deleteBackward(count: number, timeoutMs?: number): Promise<boolean>;
+  deleteBackward(count: number, timeoutMs?: number, proof?: PaneInputProof): Promise<boolean>;
   getLastSendSpecialKeyError(): string | null;
   /** Positive zero-input evidence (local pre-write rejection or exact host ACK); a lost mutation ACK is never true. */
   lastInputWasNotSent?(): boolean;
