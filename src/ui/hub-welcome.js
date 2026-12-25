@@ -68,12 +68,17 @@ export function useWelcome(pollMs = 0) {
   return { w, error, load, refresh };
 }
 
+/**
+ * Has no Fleet ever connected to this Hub? S-798: an administrator whose role doesn't include Fleets gets an empty list whatever is connected
+ * (`permissions` says so; an older Hub sends none), and a Fleet that was removed did connect once: neither is a new Hub.
+ */
+const nobodyYet = (r) => (!Array.isArray(r.permissions) || r.permissions.includes("fleets.manage")) && !(r.fleets || []).length;
 const DISMISS_KEY = "agend_hub_ready_dismissed";
 const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DISMISS_KEY) === "1"; } catch { return false; } };
 
 /**
  * M-3190: the launcher's frame on a Hub with group permissions — above the agent rows, the administrator's one-line "Hub ready"
- * (only while no Fleet is connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
+ * (only while no Fleet has ever connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
  * status line (desktop only: hub-chat.css). The rows are the caller's (`children`).
  * M-5075: an administrator of a Hub nobody has connected to yet, with nothing to talk to, gets one next step in place of the empty
  * state (`emptyKind` "none-shared"), which sends people to an agent's owner there isn't yet; until the Hub has said whether that is so, neither is
@@ -87,7 +92,7 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   useEffect(() => {
     if (!asks) { setAsking(false); return; }
     let live = true; setAsking(true);
-    c.adminOverview().then((r) => { if (live && r && r.ok) setFresh(!(r.fleets || []).some((f) => f.status === "active")); }, () => {}).then(() => { if (live) setAsking(false); });
+    c.adminOverview().then((r) => { if (live && r && r.ok) setFresh(nobodyYet(r)); }, () => {}).then(() => { if (live) setAsking(false); });
     return () => { live = false; };
   }, [admin, companyJoin]);
   const dismiss = () => { setDismissed(true); try { globalThis.localStorage?.setItem(DISMISS_KEY, "1"); } catch { /* this tab only */ } };
