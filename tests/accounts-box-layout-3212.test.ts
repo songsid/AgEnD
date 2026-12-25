@@ -194,7 +194,7 @@ describe("“used by N agents ▾”: the shared Menu, one item per agent, each 
 
   it("in zh-TW", async () => {
     i18n.setLang("zh-TW", { store: false }); await mount();
-    expect(text(pill("claude-code", "work"))).toBe("使用者：2 個 Agent");
+    expect(text(pill("claude-code", "work"))).toBe("使用中：2 個 Agent");
     expect(text(pill("claude-code", "default"))).toBe("沒有 Agent 使用");
     pill("claude-code", "work").click(); await settle(4);
     expect(text(list("claude-code", "work").querySelector(".menu-heading"))).toBe("使用此帳號的 Agent（點擊跳轉設定）");
