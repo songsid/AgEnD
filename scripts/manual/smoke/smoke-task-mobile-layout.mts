@@ -38,7 +38,7 @@ const ANN = { kind: "person", name: "operator" } as const;
 const agent = (name: string) => ({ kind: "instance", name }) as const;
 
 /**
- * "Game": open x2, one in progress with sub tasks, one in review for the person — Blocked and Done stay empty (the dimmed pills);
+ * "Tasks Workspace": open x2, one in progress with sub tasks, one in review for the person — Blocked and Done stay empty (the dimmed pills);
  * "Shop" beside it; and six cards agents opened in no project (the banner and Home's list).
  */
 function seed(c: MatrixCase) {
@@ -47,7 +47,7 @@ function seed(c: MatrixCase) {
   (fm as any).attachTaskBoard(fm.scheduler.db);
   const board = fm.scheduler.db.board;
   const L = (en: string, zh: string) => labelOf(c, { en, zh });
-  const game = board.createProject(ANN, { name: L("Game", "遊戲"), description: L("The game's work: seasons, rewards and the leaderboard", "遊戲相關工作：賽季、獎勵與排行榜"), leadInstance: "master" });
+  const game = board.createProject(ANN, { name: L("Tasks Workspace", "遊戲"), description: L("The game's work: seasons, rewards and the leaderboard", "遊戲相關工作：賽季、獎勵與排行榜"), leadInstance: "master" });
   board.createProject(ANN, { name: L("Shop", "商店"), description: L("Storefront and payments", "商店與付款") });
   const main = (title: string, extra: Record<string, unknown> = {}) => board.createCards(ANN, { project: game.id, cards: [{ title, ...extra }] }).cards[0]!.code as string;
   main(L("Serve the weekly leaderboard", "提供每週排行榜"), { assignee: "master" });
@@ -271,11 +271,32 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
     }
 
     // ── A project's board ───────────────────────────────────
-    await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Game", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
+    await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Tasks Workspace", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
     await page.waitForSelector(".tb-board-page", { timeout: 10000 });
     await settle();
     await toTop();
     await page.screenshot({ path: shotPath(SMOKE, c, "2-board") });
+    // M-5623: the title used to inherit the tiny space left by the actions in the row above.
+    if (phone) {
+      const checkTitle = async () => page.locator(".tb-name h2").evaluate((heading: HTMLElement) => {
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        const button = document.querySelector(".tb-insights")!.getBoundingClientRect();
+        const name = heading.getBoundingClientRect();
+        return range.getClientRects().length === 1 && heading.scrollWidth <= heading.clientWidth + 1
+          && name.right <= button.left && name.top >= button.top && name.bottom <= button.bottom;
+      });
+      if (!shotsOnly) chk.boardTitleFits = await checkTitle();
+      const views = page.locator(".tb-view-toggle .tb-seg-btn");
+      await views.nth(2).click();
+      await page.waitForSelector(".cmd-lanes-zone");
+      await settle();
+      if (!shotsOnly) chk.commandTitleFits = await checkTitle();
+      await page.screenshot({ path: shotPath(SMOKE, c, "2a-command") });
+      await views.first().click();
+      await page.waitForSelector(".tb-status-seg");
+      await settle();
+    }
     if (shotsOnly && phone) {   // the first status (Open: three cards)
       await page.locator(".tb-status-seg .tb-seg-btn").first().click(); await page.waitForTimeout(350);
       await page.screenshot({ path: shotPath(SMOKE, c, "2b-board-open-status") });
@@ -519,7 +540,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         chk.home320NoSidewaysScroll = await page.evaluate(OVERFLOW) as boolean;
         await page.screenshot({ path: shotPath(SMOKE, c, "8c-narrow-320-home") });
         await page.setViewportSize({ width: 360, height: 740 }); await page.waitForTimeout(500);
-        await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Game", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
+        await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Tasks Workspace", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
         await page.waitForSelector(".tb-board-page", { timeout: 10000 }); await page.waitForTimeout(400);
         // a touch screen wider than a phone (a tablet on its side: touch, 1024px) keeps the desk's layout; its controls get the 44px boxes too
         await page.setViewportSize({ width: 1024, height: 768 }); await page.waitForTimeout(900);

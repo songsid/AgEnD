@@ -631,22 +631,22 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tb-search:focus-within::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-sm); box-shadow: 0 0 0 2px var(--focus); pointer-events: none; }
 }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  /* A project's head: [← Projects … Agent + Main task], [name … Insights], the description, the progress (its bar across the width), the banner.
-     The wrappers a desk ignores (.tb-name, .tb-progress) are the cells; the rest of the head's boxes give way to the grid. */
-  .tb-bar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); }
+  /* Keep navigation on its own line. The name and Insights then share the next line
+     without inheriting the width of the actions above. Only wrap Insights if necessary. */
+  .tb-bar-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); margin-bottom: var(--s-3); }
   .tb-head-main, .tb-title, .tb-stats { display: contents; }
-  .tb-head-back { grid-column: 1; grid-row: 1; justify-self: start; }
-  .tb-bar-head > .tb-head-actions { grid-column: 2; grid-row: 1; flex: none; flex-wrap: nowrap; justify-content: flex-end; }
-  /* The name's row starts 4px lower: with the row gap that leaves the buttons' 44px boxes above and Insights' box below clear of each other. */
-  .tb-name { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: var(--s-2); min-width: 0; margin-top: var(--s-1); }
-  .tb-bar-head .tb-stats > .tb-insights { grid-column: 2; grid-row: 2; justify-self: end; --drawn: 32px; margin-top: calc(var(--s-1) - var(--grow)); padding: 0 var(--s-3); background-color: var(--surface); }
+  .tb-head-back { order: -3; }
+  .tb-bar-head > .tb-head-actions { order: -3; margin-left: auto; flex: none; flex-wrap: nowrap; }
+  .tb-bar-head::before { content: ""; order: -2; flex-basis: 100%; }
+  /* Leave 12px between the painted rows so their 44px touch targets stay clear. */
+  .tb-name { order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; max-width: 100%; margin-top: var(--s-3); }
+  .tb-name h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tb-bar-head .tb-stats > .tb-insights { order: -1; flex: none; margin-left: auto; --drawn: 32px; margin-top: calc(var(--s-3) - var(--grow)); padding: 0 var(--s-3); background-color: var(--surface); }
   .tb-bar-head .tb-stats > .tb-insights:hover:not(:disabled) { background-color: var(--surface-2); }
-  .tb-head-lead { grid-column: 1 / -1; }
-  .tb-progress { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--fs-sm); min-width: 0; }
+  .tb-head-lead, .tb-progress, .tb-stats > .tb-sort-link { flex-basis: 100%; margin-top: var(--s-2); }
+  .tb-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--fs-sm); min-width: 0; }
   .tb-progress > .tb-bar { width: auto; flex: 1 1 64px; min-width: 64px; }
-  .tb-stats > .tb-sort-link { grid-column: 1 / -1; margin-top: 0; }
-  /* M-3668: "Archived · N" on its own row under the name (in the name's row it squeezed the name letter by letter). */
-  .tb-stats > .tb-archived-link { grid-column: 1 / -1; justify-self: start; }
+  .tb-stats > .tb-archived-link { margin-top: var(--s-2); }
   /* Home's head: the title with Agent and New project in its row; the search under it, across the width. */
   .tb-home > .tb-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-2); }
   .tb-home > .tb-head > .s-page-title { flex: 1 1 auto; min-width: min-content; }
