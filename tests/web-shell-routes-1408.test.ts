@@ -228,6 +228,9 @@ describe("served: one page for every route", () => {
       expect(known.body).toMatch(/<body data-mode="full" /);
       expect(maskNonce(unknown.body)).toBe(maskNonce(known.body));
       expect(maskNonce(String(unknown.headers["content-security-policy"]))).toBe(maskNonce(String(known.headers["content-security-policy"])));
+      // M-5491: a chat page starts with a frame of its own; every other page is the plain shell, the same on every route.
+      const plain = await raw(h.port, "GET", "/settings", { cookie: h.cookie, accept: "text/html" });
+      expect([known.body, plain.body].map((b) => [b.includes('class="fp"'), b.includes('class="sk-boot"'), /<script src="[^"]*\/theme\.js">/.test(b), /<style/.test(b)])).toEqual([[true, false, false, true], [false, true, true, false]]);
       for (const p of ["/ui", "/ui/fleet", "/ui/fleet/config", "/ui/chat/%E4%B8%AD", "/settings", "/settings/general", "/settings/advanced"]) {
         const r = await raw(h.port, "GET", p, { cookie: h.cookie, accept: "text/html" });
         expect(r.status, p).toBe(200);
@@ -236,7 +239,7 @@ describe("served: one page for every route", () => {
         const FIRST_READ = /<script nonce="[^"]*">\(function [\s\S]*?AgendFirstRead[\s\S]*?<\/script>\n/;
         expect(FIRST_READ.test(r.body), p).toBe(/^\/ui(\/chat\/|$)/.test(p));
         const noPreload = (b: string) => maskNonce(b.replace(FIRST_READ, "")).replace(/<link rel="modulepreload" href="[^"]+">\n/g, "");
-        expect(noPreload(r.body), p).toBe(noPreload(known.body));
+        expect(noPreload(r.body), p).toBe(noPreload(/^\/ui(\/chat\/|$)/.test(p) ? known.body : plain.body));
       }
       // The CSP is the panels' policy: nothing inline beyond this response's nonce, no 'unsafe-*'.
       const csp = String(known.headers["content-security-policy"]);
