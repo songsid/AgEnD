@@ -60,8 +60,15 @@ register("taskcmd", {
     steerPlaceholder: "Send a direct instruction to {0}…",
     steerLabel: "Steer {0}",
     steerSend: "Send steer",
-    steerSent: "Sent instruction to {0}",
-    steerFailed: "Could not send instruction to {0}: {1}",
+    steerAdded: "{0}: added to the running turn.",
+    steerSent: "{0}: sent into the running turn.",
+    steerInterrupted: "{0}: running turn stopped, message sent next.",
+    steerUnsupported: "{0}: this agent does not take interjections, message queued.",
+    steerHeld: "{0}: could not interject because someone else's turn is running, message queued.",
+    steerHeldUnverified: "{0}: could not interject because this CLI release is not verified for it, message queued.",
+    steerRefused: "{0}: interjection refused, queued as the next message.",
+    steerPlain: "{0}: message sent.",
+    steerFailed: "Could not send to {0}: {1}",
     stop: "Stop",
     stopping: "Stopping…",
     stopSent: "{0}: stop signal sent",
@@ -121,8 +128,15 @@ register("taskcmd", {
     steerPlaceholder: "直接對 {0} 插話（不用切到聊天）…",
     steerLabel: "對 {0} 插話",
     steerSend: "送出插話",
-    steerSent: "已送出插話給 {0}",
-    steerFailed: "無法送出插話給 {0}：{1}",
+    steerAdded: "{0}：已加進進行中的這一輪。",
+    steerSent: "{0}：已送進進行中的這一輪。",
+    steerInterrupted: "{0}：已中斷進行中的這一輪，訊息接著送出。",
+    steerUnsupported: "{0}：這個 Agent 不支援插話，訊息已排隊。",
+    steerHeld: "{0}：無法插話，進行中的這一輪是別人的，訊息已排隊。",
+    steerHeldUnverified: "{0}：無法插話，這個 CLI 版本尚未驗證插話，訊息已排隊。",
+    steerRefused: "{0}：插話被拒絕，改在下一輪送出。",
+    steerPlain: "{0}：已送出訊息。",
+    steerFailed: "無法送出給 {0}：{1}",
     stop: "中斷",
     stopping: "正在中斷…",
     stopSent: "{0}：已送出中斷",
@@ -308,7 +322,43 @@ export function internalHintOf(card, sentBack = null) {
   return null;
 }
 
-/** Send an inline steer instruction directly to an Agent via POST /ui/send. */
+const STEER_OUTCOME_KEYS = {
+  added: "taskcmd.steerAdded",
+  sent: "taskcmd.steerSent",
+  interrupted: "taskcmd.steerInterrupted",
+  unsupported: "taskcmd.steerUnsupported",
+  held: "taskcmd.steerHeld",
+  held_unverified: "taskcmd.steerHeldUnverified",
+  refused: "taskcmd.steerRefused",
+};
+const STEER_NOTICE_STATES = new Set(["interrupted", "unsupported", "held", "held_unverified", "refused"]);
+
+/** Map a steerAgent() result to an honest toast message and tone matching chat's steer outcomes. */
+export function steerFeedback(name, result) {
+  if (!result || !result.ok) {
+    const why = result && typeof result.reason === "string" ? result.reason : "";
+    const key = why ? `chat.sendFailure_${why}` : "";
+    let localized = "";
+    if (key) {
+      if (why === "machine_limit") {
+        const d = result.data || {};
+        const holders = Array.isArray(d.holders)
+          ? d.holders.filter((h) => h && typeof h.name === "string").map((h) => (h.unknown ? t("chat.machineLimitUnknown", h.name) : h.name)).join(", ")
+          : "";
+        localized = t(key, String(d.limit ?? "?"), holders || "?");
+      } else {
+        localized = t(key);
+      }
+    }
+    const detail = (localized && localized !== key) ? localized : ((result && result.error) || t("tasks.loadFailed"));
+    return { ok: false, text: t("taskcmd.steerFailed", name, detail) };
+  }
+  const state = typeof result.steer === "string" ? result.steer : "";
+  const key = STEER_OUTCOME_KEYS[state] || "taskcmd.steerPlain";
+  return { ok: !STEER_NOTICE_STATES.has(state), text: t(key, name) };
+}
+
+/** Send an inline steer interjection to an Agent via POST /ui/send with steer: true. */
 export async function steerAgent(name, text, fetchFn = globalThis.fetch) {
   const words = String(text || "").trim();
   if (!name || !words) return { ok: false, error: "" };
@@ -317,13 +367,15 @@ export async function steerAgent(name, text, fetchFn = globalThis.fetch) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instance: name, message: words, clientId: rid() }),
+      body: JSON.stringify({ instance: name, message: words, clientId: rid(), steer: true }),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error || d.sent === false) {
-      return { ok: false, error: d.error || `HTTP ${r.status}` };
+      const err = d.error || (!r.ok ? `HTTP ${r.status}` : "");
+      return { ok: false, error: err, ...(typeof d.reason === "string" ? { reason: d.reason } : {}), data: d };
     }
-    return { ok: true, data: d };
+    const steer = typeof d.steer === "string" ? d.steer : null;
+    return { ok: true, steer, data: d };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
   }
@@ -858,9 +910,9 @@ export function useAgentControls() {
 
   async function handleSteer(name, text) {
     const r = await steerAgent(name, text);
-    if (r.ok) { toast(t("taskcmd.steerSent", name)); return true; }
-    toast(t("taskcmd.steerFailed", name, r.error || t("tasks.loadFailed")), false);
-    return false;
+    const fb = steerFeedback(name, r);
+    toast(fb.text, fb.ok);
+    return r.ok;
   }
 
   async function handleStop(name) {

@@ -17,7 +17,7 @@ import { fire } from "./helpers/mini-dom.js";
 
 const CMD_JS = fileURLToPath(new URL("../src/ui/fleet-task-command.js", import.meta.url));
 let p: AppPage;
-let app: any, nav: any, fleet: any, view: any, cmd: any, i18n: any;
+let app: any, nav: any, fleet: any, view: any, cmd: any, i18n: any, toastMod: any;
 const requests: Array<{ path: string; method: string; body: any }> = [];
 let handler: (path: string, method: string, body: any) => unknown = () => ({});
 
@@ -54,6 +54,7 @@ beforeAll(async () => {
   app = await import("/assets/app-store.js");
   nav = await import("/assets/app-nav.js");
   i18n = await import("/assets/app-i18n.js");
+  toastMod = await import("/assets/ui-toast.js");
   fleet = await import("/ui/js/panel-fleet.js");
   view = await import("/ui/js/fleet-task-view.js");
   cmd = await import("/ui/js/fleet-task-command.js");
@@ -116,7 +117,7 @@ async function mount(display: Record<string, unknown> | null = { view: "command"
   await p.unmount();
   (globalThis as any).localStorage.setItem("agend_tasks_project", "1");
   if (display) (globalThis as any).localStorage.setItem("agend_tasks_display", JSON.stringify(display));
-  await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|cmd-${++mounts}|en` }));
+  await p.mount(h("div", {}, h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|cmd-${++mounts}|en` }), h(toastMod.Toasts, {})));
   await settle(10);
 }
 
@@ -230,7 +231,7 @@ describe("Fleet › Tasks Command view", () => {
     fire(q('[data-lane="dev-a"] .cmd-lane-steer .btn-primary'), "click");
     await settle(6);
     const sent = requests.find((r) => r.method === "POST" && r.path === "/ui/send");
-    expect(sent?.body).toMatchObject({ instance: "dev-a", message: "Focus on phone touch targets first" });
+    expect(sent?.body).toMatchObject({ instance: "dev-a", message: "Focus on phone touch targets first", steer: true });
     expect(typeof sent?.body.clientId).toBe("string");
 
     // Click Stop on working dev-a -> calls chatOwner.cancelReply("dev-a").
@@ -811,5 +812,175 @@ describe("Fleet › Tasks Command view", () => {
       expect(img.getAttribute("loading")).toBe("lazy");
       expect(img.getAttribute("decoding")).toBe("async");
     }
+  });
+
+  it("AgentLane inline Steer sends steer: true and reports honest toast outcomes for every server steer state and error", async () => {
+    let sendReply: () => unknown = () => ({ sent: true, messageId: "web-1", steer: "added" });
+    const baseHandler = handler;
+    handler = (path, method, body) => (method === "POST" && path === "/ui/send" ? sendReply() : baseHandler(path, method, body));
+    await mount();
+
+    const clearToasts = async () => {
+      for (const el of qa(".toasts .toast")) fire(el, "click");
+      await settle(2);
+    };
+    const sendInlineSteer = async (msg: string) => {
+      if (!q('[data-lane="dev-a"] .cmd-lane-steer')) {
+        const steerToggle = qa('[data-lane="dev-a"] .cmd-lane-ctrl button').find((b) => text(b) === "Steer");
+        fire(steerToggle, "click");
+        await settle(4);
+      }
+      const steerIn = q('[data-lane="dev-a"] .cmd-lane-steer input');
+      steerIn.value = msg;
+      fire(steerIn, "input");
+      await settle(2);
+      fire(q('[data-lane="dev-a"] .cmd-lane-steer .btn-primary'), "click");
+      await settle(6);
+    };
+
+    const cases: Array<{ reply: Record<string, unknown>; cls: "ok" | "err"; expected: string; notExpected?: string }> = [
+      { reply: { sent: true, messageId: "web-1", steer: "added" }, cls: "ok", expected: "dev-a: added to the running turn." },
+      { reply: { sent: true, messageId: "web-2", steer: "sent" }, cls: "ok", expected: "dev-a: sent into the running turn." },
+      { reply: { sent: true, messageId: "web-3", steer: "interrupted" }, cls: "err", expected: "dev-a: running turn stopped, message sent next." },
+      { reply: { sent: true, messageId: "web-4", steer: "unsupported" }, cls: "err", expected: "dev-a: this agent does not take interjections, message queued.", notExpected: "added to the running turn" },
+      { reply: { sent: true, messageId: "web-5", steer: "held" }, cls: "err", expected: "dev-a: could not interject because someone else's turn is running, message queued." },
+      { reply: { sent: true, messageId: "web-6", steer: "held_unverified" }, cls: "err", expected: "dev-a: could not interject because this CLI release is not verified for it, message queued." },
+      { reply: { sent: true, messageId: "web-7", steer: "refused" }, cls: "err", expected: "dev-a: interjection refused, queued as the next message." },
+      { reply: { sent: true, messageId: "web-8" }, cls: "ok", expected: "dev-a: message sent.", notExpected: "added to the running turn" },
+    ];
+
+    for (const [idx, c] of cases.entries()) {
+      await clearToasts();
+      sendReply = () => c.reply;
+      const beforeCount = requests.filter((r) => r.method === "POST" && r.path === "/ui/send").length;
+      await sendInlineSteer(`inline steer ${idx}`);
+      const sends = requests.filter((r) => r.method === "POST" && r.path === "/ui/send");
+      expect(sends).toHaveLength(beforeCount + 1);
+      expect(sends.at(-1)?.body).toMatchObject({ instance: "dev-a", message: `inline steer ${idx}`, steer: true });
+      const toastEl = qa(".toasts .toast").at(-1);
+      expect(toastEl, `toast for ${String(c.reply.steer ?? "plain")}`).toBeTruthy();
+      expect(toastEl.className).toContain(`toast ${c.cls}`);
+      expect(text(toastEl)).toBe(c.expected);
+      if (c.notExpected) expect(text(toastEl)).not.toContain(c.notExpected);
+      // Accepted sends (including queued) clear and close the inline steer bar to avoid duplicate sends.
+      expect(q('[data-lane="dev-a"] .cmd-lane-steer')).toBeNull();
+    }
+
+    // Delivery failure: renders error toast, keeps steer bar open, and preserves the typed draft.
+    await clearToasts();
+    sendReply = () => ({ __status: 503, reason: "instance_stopped", error: "Instance stopped" });
+    await sendInlineSteer("keep me on error");
+    const errToast = qa(".toasts .toast").at(-1);
+    expect(errToast.className).toContain("toast err");
+    expect(text(errToast)).toContain("Could not send to dev-a:");
+    expect(text(errToast)).toContain("stopped or removed");
+    expect(q('[data-lane="dev-a"] .cmd-lane-steer input')?.value).toBe("keep me on error");
+  });
+
+  it("Quick Peek drawer Steer sends steer: true, reports honest outcomes, and preserves draft on error", async () => {
+    let sendReply: () => unknown = () => ({ sent: true, messageId: "web-q1", steer: "added" });
+    const baseHandler = handler;
+    handler = (path, method, body) => (method === "POST" && path === "/ui/send" ? sendReply() : baseHandler(path, method, body));
+    await mount();
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    const dlg = q("dialog.cmd-peek-dlg");
+    expect(dlg).toBeTruthy();
+
+    const clearToasts = async () => {
+      for (const el of qa(".toasts .toast")) fire(el, "click");
+      await settle(2);
+    };
+    const sendPeekSteer = async (msg: string) => {
+      const footInput = dlg.querySelector(".cmd-peek-foot input");
+      footInput.value = msg;
+      fire(footInput, "input");
+      await settle(2);
+      const steerBtn = [...dlg.querySelectorAll(".cmd-peek-foot button")].find((b: any) => text(b) === "Steer");
+      fire(steerBtn, "click");
+      await settle(6);
+    };
+
+    // 1. Added into running turn.
+    await clearToasts();
+    sendReply = () => ({ sent: true, messageId: "web-q1", steer: "added" });
+    await sendPeekSteer("check header contrast");
+    expect(requests.filter((r) => r.method === "POST" && r.path === "/ui/send").at(-1)?.body).toMatchObject({
+      instance: "dev-a",
+      message: "check header contrast",
+      steer: true,
+    });
+    expect(qa(".toasts .toast").at(-1).className).toContain("toast ok");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: added to the running turn.");
+    expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("");
+
+    // 2. Not supported -> queued notice toast, draft cleared because server accepted & queued it.
+    await clearToasts();
+    sendReply = () => ({ sent: true, messageId: "web-q2", steer: "unsupported" });
+    await sendPeekSteer("after this turn check mobile");
+    expect(requests.filter((r) => r.method === "POST" && r.path === "/ui/send").at(-1)?.body).toMatchObject({
+      instance: "dev-a",
+      message: "after this turn check mobile",
+      steer: true,
+    });
+    expect(qa(".toasts .toast").at(-1).className).toContain("toast err");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: this agent does not take interjections, message queued.");
+    expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("");
+
+    // 3. Held (someone else's running turn) -> queued notice toast.
+    await clearToasts();
+    sendReply = () => ({ sent: true, messageId: "web-q3", steer: "held" });
+    await sendPeekSteer("wait my turn");
+    expect(qa(".toasts .toast").at(-1).className).toContain("toast err");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: could not interject because someone else's turn is running, message queued.");
+    expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("");
+
+    // 4. Failure ({ sent: false } or 500 error) -> error toast and draft stays in Quick Peek input.
+    await clearToasts();
+    sendReply = () => ({ __status: 500, error: "Gateway unavailable" });
+    await sendPeekSteer("do not lose this text");
+    expect(qa(".toasts .toast").at(-1).className).toContain("toast err");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("Could not send to dev-a: Gateway unavailable");
+    expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("do not lose this text");
+  });
+
+  it("steerAgent and steerFeedback localize all steer outcomes and errors in zh-TW and handle network/sent:false failures", async () => {
+    i18n.setLang("zh-TW");
+    const zhCases: Array<[string | null, boolean, string]> = [
+      ["added", true, "dev-a：已加進進行中的這一輪。"],
+      ["sent", true, "dev-a：已送進進行中的這一輪。"],
+      ["interrupted", false, "dev-a：已中斷進行中的這一輪，訊息接著送出。"],
+      ["unsupported", false, "dev-a：這個 Agent 不支援插話，訊息已排隊。"],
+      ["held", false, "dev-a：無法插話，進行中的這一輪是別人的，訊息已排隊。"],
+      ["held_unverified", false, "dev-a：無法插話，這個 CLI 版本尚未驗證插話，訊息已排隊。"],
+      ["refused", false, "dev-a：插話被拒絕，改在下一輪送出。"],
+      [null, true, "dev-a：已送出訊息。"],
+    ];
+    for (const [steer, ok, expected] of zhCases) {
+      expect(cmd.steerFeedback("dev-a", { ok: true, steer })).toEqual({ ok, text: expected });
+    }
+
+    // Machine-limit localized failure formats {0} and {1} cleanly without raw placeholders.
+    const limitFb = cmd.steerFeedback("dev-a", {
+      ok: false,
+      reason: "machine_limit",
+      error: "limit",
+      data: { limit: 2, holders: [{ name: "win-1" }, { name: "win-2", unknown: true }] },
+    });
+    expect(limitFb.ok).toBe(false);
+    expect(limitFb.text).toContain("無法送出給 dev-a：");
+    expect(limitFb.text).toContain("win-1, win-2（結果未知）");
+    expect(limitFb.text).not.toContain("{0}");
+
+    // HTTP 200 with { sent: false } without error falls back cleanly (never "HTTP 200").
+    const rFalse = await cmd.steerAgent("dev-a", "hi", async () => ({ ok: true, status: 200, json: async () => ({ sent: false }) }));
+    expect(rFalse.ok).toBe(false);
+    expect(rFalse.error).toBe("");
+    expect(cmd.steerFeedback("dev-a", rFalse).text).not.toContain("HTTP 200");
+
+    // Thrown network error returns ok: false with error message.
+    const rNet = await cmd.steerAgent("dev-a", "hi", async () => { throw new Error("network down"); });
+    expect(rNet).toEqual({ ok: false, error: "network down" });
+    expect(cmd.steerFeedback("dev-a", rNet)).toEqual({ ok: false, text: "無法送出給 dev-a：network down" });
   });
 });
