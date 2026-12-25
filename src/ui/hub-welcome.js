@@ -68,11 +68,8 @@ export function useWelcome(pollMs = 0) {
   return { w, error, load, refresh };
 }
 
-/**
- * Has no Fleet ever connected to this Hub? S-798: an administrator whose role doesn't include Fleets gets an empty list whatever is connected
- * (`permissions` says so; an older Hub sends none), and a Fleet that was removed did connect once: neither is a new Hub.
- */
-const nobodyYet = (r) => (!Array.isArray(r.permissions) || r.permissions.includes("fleets.manage")) && !(r.fleets || []).length;
+/** Has no Fleet ever connected to this Hub? S-798: one that was removed did connect once, so its Hub isn't a new one. */
+const nobodyYet = (r) => !(r.fleets || []).length;
 const DISMISS_KEY = "agend_hub_ready_dismissed";
 const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DISMISS_KEY) === "1"; } catch { return false; } };
 

@@ -149,10 +149,10 @@ describe("the New chat welcome", () => {
     say({ ok: true, fleets: [], pairings: [] }); await settle(10); expect(seen()).toEqual([true, false]);
     for (const [f, admin] of [[fake({ ...can, adminOverview: () => new Promise(() => {}) }), false], [fake({ ...can, adminOverview: async () => { throw Error("down"); } }), true]] as const) { const other = await mountWith(f.c, h(welcome.ChatLauncherFrame, { ...props, admin })); await settle(10); expect(other.root.querySelector("#ask-owner")).toBeTruthy(); }
   });
-  it("says that no Fleet has connected yet only where that is so: not to an administrator who may not see Fleets, nor after one was removed", async () => {
+  it("says that no Fleet has connected yet only where that is so: not after one was removed", async () => {
     const see = async (overview: object, more: object) => { const pg = await mountWith(fake({ welcome: async () => W({ chat: { state: "allow" } }), adminOverview: async () => ({ ok: true, pairings: [], fleets: [], ...overview }) }).c, h(welcome.ChatLauncherFrame, { features: ["company-join-v1"], admin: true, ...more })); await settle(10); return [!!pg.root.querySelector('[data-welcome="ready"]'), !!pg.root.querySelector('[data-launch="first-step"]')]; };
     const none = { emptyState: h("p", {}, "x"), emptyKind: "none-shared" };
-    for (const [overview, isNew] of [[{}, true], [{ permissions: ["fleets.manage", "join.manage"] }, true], [{ permissions: ["join.manage"] }, false], [{ fleets: [{ id: "f", status: "revoked" }] }, false], [{ fleets: [{ id: "f", status: "active" }] }, false]] as const) expect([await see(overview, {}), await see(overview, none)], JSON.stringify(overview)).toEqual([[isNew, false], [false, isNew]]);
+    for (const [overview, isNew] of [[{}, true], [{ fleets: [{ id: "f", status: "revoked" }] }, false], [{ fleets: [{ id: "f", status: "active" }] }, false]] as const) expect([await see(overview, {}), await see(overview, none)], JSON.stringify(overview)).toEqual([[isNew, false], [false, isNew]]);
   });
   it("an administrator who is in rooms keeps the way to them beside the next step", async () => {
     const pg = await mountWith(fake({ welcome: async () => W({ chat: { state: "allow" } }) }).c, h(welcome.ChatLauncherFrame, { features: ["company-join-v1"], admin: true, emptyState: h("p", {}, "x"), emptyKind: "none-shared", roomsLink: h("a", { id: "rooms", href: "/ui/hub" }, "View my rooms") })); await settle(10);
