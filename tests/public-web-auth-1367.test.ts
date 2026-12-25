@@ -254,7 +254,7 @@ describe("private failed sign-in audit", () => {
       return h.status();
     }
     function read(tier?: "guest" | "read" | "admin", link = false) {
-      const sid = tier && sessions.create({ tier, surface: link ? "gateway" : "local", ...(link ? { exposureId: id } : {}),
+      const sid = tier && sessions.create({ tier, ...(tier === "guest" ? { owner: { adapterId: "owner", userId: "guest" } } : {}), surface: link ? "gateway" : "local", ...(link ? { exposureId: id } : {}),
         label: "fixture", tokenEpoch: tokenEpoch(token) }).sessionId;
       const h = request(audit, "GET", sid ? { cookie: `__Host-agend_session=${sid}` } : { "x-agend-token": token });
       if (link) bind(h.req);
@@ -288,6 +288,16 @@ describe("private failed sign-in audit", () => {
       expect([403, 404]).toContain(r.status());
       expect(r.json()).not.toHaveProperty("failures");
     }
+  });
+  it("records expired codes but excludes successful sign-ins and their codes", async () => {
+    vi.useFakeTimers();
+    const { attempt, failures, codes } = fixture();
+    const expired = codes.issue({ epoch: tokenEpoch(token) });
+    vi.advanceTimersByTime(6 * 60_000);
+    expect(await attempt(expired.display, peer)).toBe(401);
+    const valid = codes.issue({ epoch: tokenEpoch(token) });
+    expect(await attempt(valid.display, peer)).toBe(200);
+    expect(failures.recent()).toEqual([{ at: Date.now(), address: peer, method: "code", reason: "invalid", publicLink: false }]);
   });
   it("counts refused guests, authenticator failures and pauses without changing the response", async () => {
     vi.useFakeTimers();
