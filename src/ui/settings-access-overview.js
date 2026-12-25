@@ -19,7 +19,7 @@ import { assetUrl } from "/assets/asset-url.js";
 
 register("accessov", {
   en: {
-    failures: "Recent failed sign-ins", retention: "Up to 100 attempts from the last 7 days. Restarting the Fleet clears this list.",
+    failures: "Recent failed sign-ins", retention: "The latest 100 attempts from the last 7 days. Restarting the Fleet clears this list.",
     noFailures: "No failed sign-ins recorded.", code: "Sign-in code", authenticator: "Authenticator",
     invalid: "Wrong or expired code", guest: "Guest access refused", paused: "Sign-in paused", direct: "Direct", noAddress: "Unknown address",
     tab: "Overview", devicesTitle: "Signed-in devices", devicesCount: "{0} signed in", more: "{0} more in Devices & sign-in", manageDevices: "Devices & sign-in", manageGuests: "Guests",
@@ -45,7 +45,7 @@ register("accessov", {
     closeUnknown: "No answer came back, so it isn't known whether the link closed. Its state has been read again.",
   },
   "zh-TW": {
-    failures: "最近的登入失敗紀錄", retention: "顯示最近 7 天內最多 100 次嘗試。重啟 Fleet 會清除此清單。",
+    failures: "最近的登入失敗紀錄", retention: "顯示最近 7 天內最新的 100 次嘗試。重啟 Fleet 會清除此清單。",
     noFailures: "目前沒有登入失敗紀錄。", code: "登入碼", authenticator: "驗證器 App",
     invalid: "登入碼錯誤或已過期", guest: "訪客登入遭拒", paused: "登入已暫停", direct: "直接連線", noAddress: "位址不明",
     tab: "總覽", devicesTitle: "已登入的裝置", devicesCount: "{0} 個登入", more: "另外 {0} 個，到「裝置與登入」查看", manageDevices: "裝置與登入", manageGuests: "訪客",
