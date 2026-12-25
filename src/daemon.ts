@@ -13415,8 +13415,10 @@ export class Daemon extends EventEmitter {
       this.tellDeliveryHold(hold);
     }, DELIVERY_HELD_LOG_MS);
     log.unref?.();
-    // Gave up (false) or threw: the messages behind it still wait. Anything else (idle, stopped) ended this hold.
-    return wait.then(result => { this.endDeliveryHold(hold, (result as unknown) !== false); return result; },
+    // Gave up (false) or threw: the messages behind it still wait. Idle ended this hold. "stopped" says only that this message
+    // waits no more (cancelled, or handed over): the 10 minutes go on for the others, here or in the queue, which still counts this one (M-5407).
+    const over = (result: unknown) => result !== false && !(result === "stopped" && (hold.waits > 1 || this.pasteQueueDepth > 1));
+    return wait.then(result => { this.endDeliveryHold(hold, over(result)); return result; },
       err => { this.endDeliveryHold(hold, false); throw err; }).finally(() => clearInterval(log));
   }
 
@@ -13433,6 +13435,11 @@ export class Daemon extends EventEmitter {
   heldDeliveries(): { since: number; unsentText?: true } | null {
     const hold = this.deliveryHold;
     return hold?.told ? { since: hold.told.since, ...(hold.refused?.text ? { unsentText: true as const } : {}) } : null;
+  }
+  /** M-5407: this is said while a wait ends, or from a timer: a listener that throws must change neither. */
+  private announceHeldDeliveries(held: boolean): void {
+    try { this.emit("deliveries_held", { name: this.name, held }); }
+    catch (err) { this.logger.warn({ err: (err as Error)?.message, held }, "A listener for held deliveries failed; the deliveries go on"); }
   }
   private beginDeliveryHold(): NonNullable<typeof this.deliveryHold> {
     const last = this.deliveryHold;
@@ -13461,7 +13468,7 @@ export class Daemon extends EventEmitter {
     if (told === hold.told) return;
     if (!told) hold.refused = null;
     hold.told = told;
-    this.emit("deliveries_held", { name: this.name, held: told !== null });
+    this.announceHeldDeliveries(told !== null);
   }
   /**
    * M-5538: the pane read idle, but its input box can't take the message (agy drew a panel this build couldn't read under
@@ -13474,7 +13481,7 @@ export class Daemon extends EventEmitter {
     hold.refused ??= { since: Date.now(), mono: performance.now(), text };
     hold.refused.text = text;
     this.tellDeliveryHold(hold, true);
-    if (retold) this.emit("deliveries_held", { name: this.name, held: true });
+    if (retold) this.announceHeldDeliveries(true);
     this.endDeliveryHold(hold, false);
   }
   /** The input box is empty and takes this message: the refusals are over. */
@@ -13491,7 +13498,7 @@ export class Daemon extends EventEmitter {
     const clear = () => {
       if (hold.gap) { clearTimeout(hold.gap); hold.gap = null; }
       this.deliveryHold = null;
-      if (hold.told) this.emit("deliveries_held", { name: this.name, held: false });
+      if (hold.told) this.announceHeldDeliveries(false);
     };
     if (delivered && !hold.refused) { clear(); return; }
     if (hold.waits > 0) return;

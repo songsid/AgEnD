@@ -19,7 +19,7 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); dir = mkdtempSync(j
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
 
 function agent() {
-  const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return logger; } } as any;
+  const warned: string[] = [], logger = { info() {}, warn(_o: unknown, m: string) { warned.push(m); }, error() {}, debug() {}, child() { return logger; } } as any;
   const waits: Array<{ resolve(v: boolean): void; reject(e: Error): void }> = [];
   const control = { isIdle: () => false, getLastOutputAt: () => undefined, getObservationResetAt: () => 0, hasOutputSince: () => false,
     waitUntilIdle: () => new Promise<boolean>((resolve, reject) => { waits.push({ resolve, reject }); }) };
@@ -31,7 +31,9 @@ function agent() {
   const told: boolean[] = [];
   d.on("deliveries_held", (e: { held: boolean }) => told.push(e.held));
   const wait = () => { const p = d.waitForPaneIdleForDelivery("@1", 30 * MIN) as Promise<boolean>; p.catch(() => {}); return p; };
-  return { d, waits, told, wait };
+  /** A wait of its own that ends "stopped" when `stop.now` says so: its message was cancelled or handed over. */
+  const stoppable = () => { const stop = { now: false }; return { stop, p: d.waitForPaneIdleForDelivery("@1", 30 * MIN, async () => stop.now) as Promise<boolean | "stopped"> }; };
+  return { d, waits, told, wait, warned, stoppable };
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
@@ -88,6 +90,51 @@ describe("an idle agent whose messages don't get through", () => {
     expect(d.heldDeliveries()).toEqual({ since: T0 });
     waits[1]!.resolve(true); await pass(0);
     expect(d.heldDeliveries()).toBeNull();
+  });
+});
+
+describe("M-5407: a listener that throws changes no delivery", () => {
+  const failing = () => { const a = agent(); a.d.on("deliveries_held", () => { throw new Error("listener"); }); return a; };
+  it.each([[true, "gets through"], [false, "gives up"]] as const)("a wait that ends %s still does (%s), and the once-a-minute log goes on", async (result, _how) => {
+    const { d, waits, told, wait, warned } = failing();
+    const p = wait();
+    await pass(15 * MIN);                                        // told at 10 minutes, from the timer: nothing escapes it
+    expect([told, warned.filter(m => m === "Delivery waiting for the pane to read idle").length, warned.filter(m => m.startsWith("A listener for held deliveries failed")).length]).toEqual([[true], 15, 1]);
+    waits[0]!.resolve(result);
+    await expect(p).resolves.toBe(result);
+    await pass(2 * MIN + 1);
+    expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
+  });
+  it("a wait that fails keeps its own error", async () => {
+    const { waits, wait } = failing(), p = wait(); await pass(11 * MIN);
+    waits[0]!.reject(new Error("pane gone")); await expect(p).rejects.toThrow("pane gone");
+  });
+});
+
+describe("M-5407: a message that was cancelled or handed over ends only its own wait", () => {
+  it("another one waits at the same time: it is told after the 10 minutes, and stays told", async () => {
+    const { d, wait, waits, told, stoppable } = agent();
+    const { stop, p } = stoppable(); wait();
+    await pass(6 * MIN); stop.now = true; await pass(5_000);
+    await expect(p).resolves.toBe("stopped");
+    await pass(4 * MIN);
+    expect(d.heldDeliveries()).toEqual({ since: T0 });
+    const second = stoppable(); await pass(MIN); second.stop.now = true; await pass(5_000);
+    expect([d.heldDeliveries(), told]).toEqual([{ since: T0 }, [true]]);
+    waits[1]!.resolve(true); await pass(0);
+    expect(d.heldDeliveries()).toBeNull();
+  });
+  it.each([[2, true], [1, false]] as const)("%i in the queue, itself included: the minutes go on for the next one: %s", async (queued, listed) => {
+    const { d, wait, stoppable } = agent(); d.pasteQueueDepth = queued;
+    const { stop, p } = stoppable(); await pass(6 * MIN); stop.now = true; await pass(5_000); await expect(p).resolves.toBe("stopped");
+    d.pasteQueueDepth = 1; wait(); await pass(5 * MIN);
+    expect(d.heldDeliveries()).toEqual(listed ? { since: T0 } : null);
+  });
+  it("nothing waits behind it: what was told is taken back at once", async () => {
+    const { d, told, stoppable } = agent(); d.pasteQueueDepth = 1;
+    const { stop } = stoppable(); await pass(11 * MIN); expect(told).toEqual([true]);
+    stop.now = true; await pass(5_000);
+    expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
   });
 });
 
