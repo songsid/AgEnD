@@ -11263,7 +11263,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           sent = await this.deliverToInstance(target, { ...payload, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) },
             { waitForIdle: false, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         } else {
-          payload.meta = { ...rawMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
+          // M-5536: the fleet's mark that the sender was an admin when the update held the turn. They may not be one now, and it
+          // allows cancelling someone else's turn, so it isn't carried over (as on the retained control path below).
+          const { actor_admin: _stale, ...heldMeta } = rawMeta;
+          payload.meta = { ...heldMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
           sent = await this.deliverToInstance(target, payload, { waitForIdle: true, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         }
       } else if (claimed.kind === "raw_paste") {
