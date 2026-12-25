@@ -33,7 +33,8 @@ export class RuntimeTranscriptDeltaReader {
   }
   get readPosition(): number { return this.reference.cursor.offset; }
   close(): void { this.closed = true; }
-  async look(): Promise<TranscriptLook> {
+  /** A peek shares the in-flight guard but never commits a cursor or gap. */
+  async look(mode?: "peek"): Promise<TranscriptLook> {
     if (this.closed || !this.port.isTranscriptObservationCurrent(this.reference)) return "unavailable";
     if (this.inFlight) return "pending";
     this.inFlight = true;
@@ -48,10 +49,13 @@ export class RuntimeTranscriptDeltaReader {
       const { batch, text } = decodeRuntimeTranscriptBatch(got, before.cursor);
       if (batch.state === "pending") return "pending";
       const proof = transcriptDeltaNeedle(text, before.provider, this.needle);
-      this.reference = { ...before, cursor: batch.cursor }; this.gap ||= batch.gap;
+      if (mode !== "peek") {
+        this.reference = { ...before, cursor: batch.cursor };
+        this.gap ||= batch.gap;
+      }
       // A genuine complete user record after a gap remains positive evidence. Missing records prove no absence.
       if (proof) return proof;
-      if (this.gap) return "unavailable";
+      if (this.gap || batch.gap) return "unavailable";
       // A partial final line leaves the cursor unchanged until the writer appends its newline.
       return batch.complete ? "no-match" : "pending";
     } catch { return "unavailable"; }

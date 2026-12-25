@@ -83,7 +83,7 @@ interface ConsumedWatchCommon {
 }
 export type ConsumedWatchTarget = ConsumedWatchCommon & (
   | { path: string; offset: number; reader?: never }
-  | { path?: never; offset?: never; reader: { look(): Promise<TranscriptLook>; readonly readPosition: number; close?(): void } }
+  | { path?: never; offset?: never; reader: { look(mode?: "peek"): Promise<TranscriptLook>; readonly readPosition: number; close?(): void } }
 );
 
 type Ended = "consumed" | "fenced" | "unavailable" | "expired" | "stopped" | "not-taken";
@@ -97,7 +97,6 @@ export class ConsumedWatch {
   private idleLooks = 0;
   private early = false;
   private nextSlotMs = CONSUMED_WATCH.earlyMs;
-  private grewEarly = false;
   private interval = CONSUMED_WATCH.tickMs;
   private timer: NodeJS.Timeout | null = null;
   private startedAt = performance.now();
@@ -127,22 +126,18 @@ export class ConsumedWatch {
 
   private schedule(ms: number): void {
     if (this.ended) return;
-    // One timer, armed only after a read settles. Skip missed early slots on
-    // slow reads and keep the existing faster catch-up for a backlog.
-    let regular = !this.early;
+    // A single outstanding timer or read. Skip slots missed by a slow read.
+    let early = false;
     if (this.early) {
       const elapsed = performance.now() - this.startedAt;
       const { earlyMs, tickMs } = CONSUMED_WATCH;
       while (this.nextSlotMs < tickMs && this.nextSlotMs <= elapsed) this.nextSlotMs += earlyMs;
-      const delay = Math.max(0, Math.ceil(this.nextSlotMs - elapsed));
-      if (delay <= ms) {
-        ms = delay;
-        regular = this.nextSlotMs >= tickMs;
-        this.nextSlotMs += earlyMs;
-      }
+      ms = Math.max(0, Math.ceil(this.nextSlotMs - elapsed));
+      early = this.nextSlotMs < tickMs;
+      this.nextSlotMs += earlyMs;
     }
     this.timer = setTimeout(() => {
-      if (regular) this.early = false;
+      this.early = early;
       void this.look();
     }, ms);
     this.timer.unref?.();
@@ -150,6 +145,8 @@ export class ConsumedWatch {
 
   private end(why: Ended): void {
     if (this.ended) return;
+    // Only proof or an explicit stop can end a watch before its first regular tick.
+    if (this.early && why !== "consumed" && why !== "stopped") return this.schedule(this.interval);
     this.ended = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -181,21 +178,12 @@ export class ConsumedWatch {
     return true;
   }
 
-  /** Only a regular look can count as idle. Growth read early belongs to the first regular interval. */
   private idle(): void {
-    if (!this.early) {
-      if (this.grewEarly) this.grewEarly = false;
-      else if (++this.idleLooks >= CONSUMED_WATCH.idleLooksBeforeBackoff) {
-        this.idleLooks = 0;
-        this.interval = Math.min(this.interval * 2, CONSUMED_WATCH.maxTickMs);
-      }
+    if (!this.early && ++this.idleLooks >= CONSUMED_WATCH.idleLooksBeforeBackoff) {
+      this.idleLooks = 0;
+      this.interval = Math.min(this.interval * 2, CONSUMED_WATCH.maxTickMs);
     }
     this.schedule(this.interval);
-  }
-
-  private grew(): void {
-    this.idleLooks = 0;
-    this.grewEarly = this.early;
   }
 
   /** One bounded look. Never throws; every outcome either schedules the next look or ends the watch. */
@@ -204,15 +192,15 @@ export class ConsumedWatch {
     try {
       if (!this.stillLive()) return;
       if (this.target.reader) {
-        const before = this.offset, found = await this.target.reader.look();
+        const before = this.offset, found = await this.target.reader.look(this.early ? "peek" : undefined);
         if (!this.stillLive()) return;
-        this.offset = this.target.reader.readPosition;
+        if (!this.early) this.offset = this.target.reader.readPosition;
         if (found === "user" || found === "absorbed") {
           this.target.consumed(found === "user" ? "turn" : "mid_turn", found === "user" ? "transcript-consumed:user-entry" : "transcript-consumed:absorbed-mid-turn");
           return this.end("consumed");
         }
         if (found === "unavailable") return this.end("unavailable");
-        if (this.offset > before) { this.grew(); return this.schedule(CONSUMED_WATCH.catchUpMs); }
+        if (this.offset > before) { this.idleLooks = 0; return this.schedule(CONSUMED_WATCH.catchUpMs); }
         // M-2403: a complete read that moved nothing (not one still in flight: "pending") is the transcript's end.
         if (found === "no-match" && this.notTakenNow()) return;
         return this.idle();
@@ -229,12 +217,12 @@ export class ConsumedWatch {
         if (this.carry.length === 0 && this.notTakenNow()) return;
         return this.idle();
       }
-      this.grew();
+      if (!this.early) this.idleLooks = 0;
       const length = Math.min(CONSUMED_WATCH.chunkBytes, size - this.offset);
       const chunk = ownedRead ? ownedRead.chunk : await readAt(this.target.path, this.offset, length);
       if (!this.stillLive()) return;
       if (!chunk) return this.end("unavailable");
-      this.offset += chunk.length;
+      if (!this.early) this.offset += chunk.length;
       const found = measureSyncWork("consumedWatch.scan", () => this.scan(chunk));
       if (found) {
         if (this.writtenAt !== null) { try { this.target.takenAt?.(this.writtenAt); } catch { /* told, not needed: the proof below stands */ } }
@@ -244,6 +232,7 @@ export class ConsumedWatch {
       if (this.offset >= size && this.carry.length === 0 && this.notTakenNow()) return;
       this.schedule(this.offset < size ? CONSUMED_WATCH.catchUpMs : this.interval);
     } catch (err) {
+      if (this.early) return this.schedule(this.interval);
       this.target.logger?.warn({ err, deliveryId: this.target.deliveryId }, "Consumed-signal watch failed; it proves nothing either way");
       this.end("unavailable");
     }
@@ -266,9 +255,9 @@ export class ConsumedWatch {
     const lastNl = buffer.lastIndexOf(0x0a);
     let found: { via: ConsumedVia; evidence: string } | null = null;
     if (lastNl < 0) {
-      this.carry = buffer;
+      if (!this.early) this.carry = buffer;
     } else {
-      this.carry = buffer.subarray(lastNl + 1);
+      if (!this.early) this.carry = buffer.subarray(lastNl + 1);
       const kept: Buffer[] = [];
       for (let start = 0; start <= lastNl;) {
         const nl = buffer.indexOf(0x0a, start);

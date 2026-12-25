@@ -11,6 +11,16 @@ function rig(provider:'codex'|'claude-code'='codex'){
  const batch=(text:string,before=reference.cursor,gap=false)=>({state:'ready',cursor:{...before,offset:before.offset+Buffer.byteLength(text),fileId:'a'.repeat(64),anchor:createHash('sha256').update(text).digest('hex')},data:Buffer.from(text).toString('base64'),gap,complete:true});
  return{reference,port,delivery,marker,batch,offline:()=>{online=false;},reader:()=>new RuntimeTranscriptDeltaReader(port,reference,delivery)};
 }
+it("an early peek commits neither the cursor nor a gap to the next regular read", async () => {
+  const f = rig(), reader = f.reader(), text = line({ type: "other" });
+  vi.mocked(f.port.readTranscript)
+    .mockResolvedValueOnce(f.batch(text, f.reference.cursor, true) as any)
+    .mockResolvedValueOnce(f.batch(text) as any);
+  expect(await reader.look("peek")).toBe("unavailable");
+  expect(reader.readPosition).toBe(0);
+  expect(await reader.look()).toBe("no-match");
+  expect(reader.readPosition).toBe(Buffer.byteLength(text));
+});
 it.each(['codex','claude-code']as const)('%s proves its own consumed user marker but never returned or quoted content',async provider=>{
  const f=rig(provider),owned=provider==='codex'?{type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:f.marker}]}}:{type:'user',message:{role:'user',content:f.marker}};
  for(const record of [owned,{...owned,...(provider==='codex'?{payload:{...(owned as any).payload,role:'assistant'}}:{type:'assistant',message:{role:'assistant',content:f.marker}})},provider==='codex'?{type:'response_item',payload:{type:'function_call_output',output:f.marker}}:{type:'user',message:{role:'user',content:[{type:'tool_result',content:f.marker}]}}]){
