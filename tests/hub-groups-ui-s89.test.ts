@@ -120,7 +120,7 @@ describe("the New chat welcome", () => {
     const fresh = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: true, features }));
     await settle(10);
     const line = fresh.root.querySelector('[data-welcome="ready"]');
-    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a join code to invite members → Open Administration", "/ui/hub/admin?view=people"]);
+    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready. Next: let members connect their Fleets.Let members connect Fleets", "/ui/hub/admin?view=people"]);
     fire(line.querySelector("button"), "click"); await settle(5);
     expect([fresh.root.querySelector('[data-welcome="ready"]'), g.localStorage.getItem("agend_hub_ready_dismissed")]).toEqual([null, "1"]);
     const person = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: false, features }));
@@ -128,6 +128,18 @@ describe("the New chat welcome", () => {
     const busy = fake({ adminOverview: async () => ({ ok: true, fleets: [{ id: "f", status: "active" }], pairings: [] }) });
     const used = await mountWith(busy.c, h(welcome.ChatLauncherFrame, { admin: true, features }));
     await settle(10); expect(used.root.querySelector('[data-welcome="ready"]')).toBe(null);
+  });
+  it("M-5075: with nothing to talk to yet, that next step is the page; an agent's owner to ask only where somebody connected", async () => {
+    const empty = h("p", { id: "ask-owner" }, "Ask the agent's owner"), rooms = h("p", { id: "rooms-who" }, "who"), props = { features: ["company-join-v1"], emptyState: empty, emptyKind: "none-shared", roomNote: rooms };
+    const see = async (f: any, more: object) => { const pg = await mountWith(f.c, h(welcome.ChatLauncherFrame, { ...props, ...more })); await settle(10); return ["ready", "first-step", "ask-owner", "rooms-who"].map((k) => !!pg.root.querySelector(`[data-welcome="${k}"], [data-launch="${k}"], #${k}`)); };
+    const chat = { chat: { state: "allow" } }, can = { welcome: async () => W(chat) }, joined = { ...can, adminOverview: async () => ({ ok: true, fleets: [{ id: "f", status: "active" }], pairings: [] }) };
+    expect(await see(fake(can), { admin: true })).toEqual([false, true, false, false]);                       // one next step, said once
+    expect(await see(fake(can), { admin: true, emptyKind: "removed" })).toEqual([true, false, true, false]);  // another empty state keeps its words
+    expect(await see(fake(joined), { admin: true })).toEqual([false, false, true, false]);
+    expect(await see(fake(can), { admin: false })).toEqual([false, false, true, false]);
+    expect(await see(fake(can), { admin: false, emptyState: null, emptyKind: "" })).toEqual([false, false, false, true]);   // agents to ask, but no room: who can make one
+    const pg = await mountWith(fake(can).c, h(welcome.ChatLauncherFrame, { ...props, admin: true })); await settle(10);
+    const step = pg.root.querySelector('[data-launch="first-step"]'); expect([step.querySelectorAll("a, button").length, step.querySelector("a").getAttribute("href")]).toEqual([1, "/ui/hub/admin?view=people"]);
   });
 });
 

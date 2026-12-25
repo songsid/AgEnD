@@ -138,7 +138,8 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
 - An AD Hub accepts the organization email address, full sign-in name (UPN), or AD account name. Keep the full address; do not drop the `@` part. The directory must resolve it to one enabled account. OpenLDAP keeps its configured login attribute.
 - The Hub signs in with the organization account and password only. A code from `/web` or an authenticator app is for a
   person's own dashboard and does nothing here.
-- "That account and password didn't work." → wrong account or password. "The directory can't be reached right now. Try
+- "That account and password didn't work. If you're sure they're right, ask your Hub administrator." → wrong account or
+  password, or an account that may not sign in; the page says the same for each on purpose. "The directory can't be reached right now. Try
   again later." → the Hub cannot reach the organization directory; nothing the user typed is wrong.
 - When the page was opened from a Fleet that is connecting, the button reads **Sign in and connect Fleet**: that one
   press signs in and approves the connection.
@@ -360,8 +361,8 @@ turn on first.
      administrator's whole message works too. The page then says **Join code included.** (已帶入加入碼。)
    - A code on its own gets: "That is a join code. Put the Hub address before it, with a space: …"
    - A link from the administrator (`https://…/join-info#…`) goes in the same box.
-2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*". This Fleet will appear as
-   "*name*".** The name is this computer's name; **Rename** changes it.
+2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*".** Below it, **Fleet name**
+   (Fleet 名稱) is the name members and the Hub administrator see; left empty, it is this computer's name.
 3. Press **Sign in with organization account** (以組織帳號登入). A Hub tab opens; sign in there and press **Sign in and
    connect Fleet**.
    - If the page first asks you to confirm it is really you, do that on the confirm card (**Go to the confirm card**),

@@ -75,8 +75,10 @@ const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DIS
  * M-3190: the launcher's frame on a Hub with group permissions — above the agent rows, the administrator's one-line "Hub ready"
  * (only while no Fleet is connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
  * status line (desktop only: hub-chat.css). The rows are the caller's (`children`).
+ * M-5075: an administrator of a Hub nobody has connected to yet, with nothing to talk to, gets one next step in place of the empty
+ * state (`emptyKind` "none-shared"), which sends people to an agent's owner there isn't yet. `roomNote`: who can create rooms.
  */
-export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, roomActions = null, pollMs = 0, pausedLine = "" }) {
+export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, emptyKind = "", roomActions = null, roomNote = null, pollMs = 0, pausedLine = "" }) {
   const c = hubClient(), { w, error, load } = useWelcome(pollMs);
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
   const [fresh, setFresh] = useState(false), [dismissed, setDismissed] = useState(dismissedReady);
@@ -94,10 +96,12 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   const paused = !!pausedLine && w?.mode === "suspended" && chat.state === "deny" && chat.reason === "suspended";
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];
+  const canChat = !!w && (legacy || chat.state === "allow"), firstStep = admin && fresh && canChat && !paused && !!emptyState && emptyKind === "none-shared";
+  const letIn = html`<a class="btn btn-primary hub-launch-pill" data-launch="let-members-connect" href="/ui/hub/admin?view=people">${hg("readyGo")}</a>`;
   const [shareLead, shareEnd] = t("hubWelcome.shareHow", "\u0000").split("\u0000");
   const shareHint = html`${shareLead}<span class="hub-welcome-settings-path">${t("hubWelcome.sharePath")}</span>${shareEnd}`;
-  return html`${admin && fresh && !dismissed ? html`<div class="hub-launch-banner" role="status" data-welcome="ready"><${Icon} name="info" size=${16} />
-      <span>${hg("readyBanner")} <a href="/ui/hub/admin?view=people">${hg("readyGo")}</a></span>
+  return html`${admin && fresh && !dismissed && !firstStep ? html`<div class="hub-launch-banner" role="status" data-welcome="ready"><${Icon} name="info" size=${16} />
+      <span>${hg("readyBanner")}</span><a class="btn btn-sm" href="/ui/hub/admin?view=people">${hg("readyGo")}</a>
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}
@@ -106,7 +110,10 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
     ${paused ? null : rows}
-    ${paused ? null : w && (legacy || chat.state === "allow") ? emptyState : roomActions}
+    ${paused ? null : firstStep ? html`<section class="hub-launch-empty" data-launch="first-step"><strong><${Icon} name="check" size=${18} />${hg("readyTitle")}</strong>
+        <p>${hg("readyFirst")}</p><div class="hub-launch-actions">${letIn}</div></section>`
+      : canChat ? emptyState : roomActions}
+    ${canChat && !paused && !emptyState ? roomNote : null}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`
       : html`${shareHint}`}</p>` : null}`;

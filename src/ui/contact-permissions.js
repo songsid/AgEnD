@@ -30,12 +30,14 @@ register("rcperm", {
   en: { acpRoom: "Not switched: this room's agent runs over ACP, which can't apply restricted mode yet. Remove cli_adapter from the defaults in fleet.yaml, restart AgEnD, then try again.",
     acpSubTopic: "Not switched: {0} runs over ACP, which can't apply restricted mode yet. Set its execution mode to Terminal (tmux), then try again.",
     subTopicsToRestart: "Sub-topics still running without this room's limits: {0}. Restart them to apply the limits.",
+    subTopicsNotCovered: "These running sub-topics aren't covered by the guard, so their CLI keeps its normal permissions:", subTopicNotCovered: "{0} ({1}): {2}",
     originConclusionWaiting: "Not cleared: a closed sub-topic's conclusion is still waiting for this agent, and it needs approval. It goes out with the next message to the agent. Send one, then try again.",
     originWaiting: "Not cleared: a message from someone who needs approval is still waiting for this agent. Try again after the agent has received it.",
     originHistory: "Retained origin (history)", originHistoryNote: "Contact requests are now judged one request at a time, on their own card. What this agent retained, and any earlier clearing, stays here as history." },
   "zh-TW": { acpRoom: "沒有切換：這個房間的 Agent 以 ACP 執行，目前無法套用受限模式。請先移除 fleet.yaml 的 defaults 裡的 cli_adapter，重新啟動 AgEnD，再試一次。",
     acpSubTopic: "沒有切換：{0} 以 ACP 執行，目前無法套用受限模式。請先把它的執行模式改成「終端機（tmux）」，再試一次。",
     subTopicsToRestart: "這些子主題目前還沒有套用房間的限制：{0}。請重新啟動它們來套用。",
+    subTopicsNotCovered: "這些執行中的子主題不在防護範圍內，它們的 CLI 會以原本的權限執行：", subTopicNotCovered: "{0}（{1}）：{2}",
     originConclusionWaiting: "沒有清除：有一則已關閉子主題的結論還在等這個 Agent 接收，而且需要核准。它會跟著下一則傳給 Agent 的訊息送出。請先傳一則訊息，再試一次。",
     originWaiting: "沒有清除：還有一則需要核准的訊息在等這個 Agent 接收。請等它收到後再試一次。",
     originHistory: "保留的來源（歷史）", originHistoryNote: "聯絡申請現在逐筆在各自的卡片上判斷。這個 Agent 先前保留的來源，以及之前的清除紀錄，會留在這裡作為歷史。" },
@@ -55,6 +57,9 @@ const GUARD_REASONS = new Set(["legacy-mode", "unsupported-backend", "unsupporte
  * tool is partial coverage (the base guard runs): its own reason says which, not this.
  */
 export const notCovered = (g) => !!g && g.state === "not-covered" && g.reason !== "missing-selected-mcp";
+/** Why, in words; a code this page doesn't know, generically — never the code itself. */
+const guardReason = (g) => (GUARD_REASONS.has(g.reason) ? ca(`guardReason_${g.reason}`) : ca("guardReasonOther"));
+const guardCli = (g) => (g.version ? `${g.backend} ${g.version}` : g.backend);
 const GUARD_TONE = { ready: "ok", "restart-required": "warn", "not-covered": "warn", failed: "bad" };
 /** The guard's state as said — anything the contract doesn't name is never shown as ready. */
 const guardState = (g) => (g && ["ready", "restart-required", "not-covered", "failed"].includes(g.state) ? g.state : "failed");
@@ -212,11 +217,13 @@ export function ContactPermissionsPanel({ name }) {
     </section>
     <section class="card contact-guard" data-guard=${g}>
       <h3>${ca("guardTitle")}</h3>
-      <p><span class=${`contact-pill ${GUARD_TONE[g]}`}>${ca(`guard_${g}`)}</span>${p.nativeGuard?.backend ? html` <span class="muted">${ca("guardBackend", p.nativeGuard.version ? `${p.nativeGuard.backend} ${p.nativeGuard.version}` : p.nativeGuard.backend)}</span>` : null}</p>
+      <p><span class=${`contact-pill ${GUARD_TONE[g]}`}>${ca(`guard_${g}`)}</span>${p.nativeGuard?.backend ? html` <span class="muted">${ca("guardBackend", guardCli(p.nativeGuard))}</span>` : null}</p>
       ${/* A3's reason is a code (Cairn): said in words; one this page doesn't know, generically — never the code itself. */ ""}
       ${notCovered(p.nativeGuard) ? html`<p class="feedback warning contact-not-covered">${ca("notCoveredWarning")}</p>` : null}
-      ${p.nativeGuard?.reason ? html`<p class="note contact-guard-reason">${GUARD_REASONS.has(p.nativeGuard.reason) ? ca(`guardReason_${p.nativeGuard.reason}`) : ca("guardReasonOther")}</p>` : null}
+      ${p.nativeGuard?.reason ? html`<p class="note contact-guard-reason">${guardReason(p.nativeGuard)}</p>` : null}
       ${p.subTopicsToRestart?.length ? html`<p class="feedback warning contact-sub-topics-restart" role="status">${tq("subTopicsToRestart", p.subTopicsToRestart.join(", "))}</p>` : null}
+      ${p.subTopicsNotCovered?.length ? html`<div class="feedback warning contact-sub-topics-not-covered" role="status"><p>${tq("subTopicsNotCovered")}</p>
+        <ul>${p.subTopicsNotCovered.map((s) => html`<li key=${s.name}>${tq("subTopicNotCovered", s.name, guardCli(s.guard), guardReason(s.guard))}</li>`)}</ul></div>` : null}
       <p class="note">${ca("guardNote")}</p>
     </section>
     <section class="card contact-tools">
