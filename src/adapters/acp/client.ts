@@ -42,6 +42,8 @@ export interface AcpClientOptions {
   readonly env: Readonly<Record<string, string>>;
   readonly cwd: string;
   readonly spawn?: typeof nodeSpawn;
+  /** Called with the child's pid as soon as it exists, before it had time to start anything. Must not throw. */
+  readonly onSpawned?: (pid: number) => void;
   readonly maxLineBytes?: number;
   /** Requests of ours that may be unanswered at once. */
   readonly maxPending?: number;
@@ -131,6 +133,7 @@ export class AcpClient extends EventEmitter {
         detached: this.opts.processGroup ?? process.platform !== "win32",
       }) as ChildProcessPipes;
       this.child = child;
+      if (child.pid) this.opts.onSpawned?.(child.pid);
       let settled = false;
       child.once("error", err => {
         if (!settled) { settled = true; reject(err); }
