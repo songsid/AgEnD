@@ -643,7 +643,8 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tb-name h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tb-bar-head .tb-stats > .tb-insights { order: -1; flex: none; margin-left: auto; --drawn: 32px; margin-top: calc(var(--s-3) - var(--grow)); padding: 0 var(--s-3); background-color: var(--surface); }
   .tb-bar-head .tb-stats > .tb-insights:hover:not(:disabled) { background-color: var(--surface-2); }
-  .tb-head-lead, .tb-progress, .tb-stats > .tb-sort-link { flex-basis: 100%; margin-top: var(--s-2); }
+  .tb-head-lead, .tb-progress { flex-basis: 100%; margin-top: var(--s-2); }
+  .tb-stats > .tb-flag.tb-sort-link { margin-top: var(--s-3); }
   .tb-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--fs-sm); min-width: 0; }
   .tb-progress > .tb-bar { width: auto; flex: 1 1 64px; min-width: 64px; }
   .tb-stats > .tb-archived-link { margin-top: var(--s-2); }
