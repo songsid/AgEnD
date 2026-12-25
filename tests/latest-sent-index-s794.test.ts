@@ -31,6 +31,8 @@ describe("latestSentAt", () => {
     const root = fresh(), old = at(root); send(old, "a", "2026-12-24T10:00:00.000Z"); db(old).exec("DROP INDEX idx_delivery_source_created"); expect(plan(old)).not.toContain("idx_delivery_source_created");
     old.close(); open.splice(open.indexOf(old), 1);
     const o = at(root); expect(plan(o)).toContain("idx_delivery_source_created"); expect(o.latestSentAt("a")).toBe(Date.parse("2026-12-24T10:00:00.000Z"));
+    // Opened again, with the index there already: nothing happens to it.
+    o.close(); open.splice(open.indexOf(o), 1); const again = at(root), made = db(again).prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='idx_delivery_source_created'").all()[0]!.n; expect([made, again.latestSentAt("a")]).toEqual([1, Date.parse("2026-12-24T10:00:00.000Z")]);
   });
 });
 describe("the sweep on the 30 s timer", () => {
