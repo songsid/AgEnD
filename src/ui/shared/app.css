@@ -5733,13 +5733,17 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-setup-here { flex-wrap: wrap; }
 @media (max-width: 600px) { .hub-setup-here > .note { flex-basis: 100%; } }
 /* Chinese breaks at its punctuation, not inside a word. */
-.hub-setup-plan, .hub-setup-place > p { word-break: keep-all; overflow-wrap: anywhere; }
+.hub-setup-plan, .hub-setup-place > p, .hub-setup .field > .note { word-break: keep-all; overflow-wrap: anywhere; }
 .hub-setup-place { padding: var(--s-3); border: 1px solid var(--warn-line); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--text); }
 .hub-setup-place > p { margin: 0; line-height: 1.5; }
 /* Unfolded, the card in it looks like every other (the three card rules above look through .s-hub-connect-fold); folded, the line is the frame. */
 .s-hub-connect-fold > .card { margin: 0; }
-.p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 20px 20px; border: 0; background: none; }
-@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 16px 16px; } }
+.p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 24px 24px; border: 0; background: none; }
+/* S-798: the line stands on the same edge as the cards around it, its arrow in the middle. */
+.s-hub-connect-fold.s-ui-disclosure > summary { padding-left: 24px; }
+.s-hub-connect-fold.s-ui-disclosure > summary::after { top: calc(50% - 6px); }
+.s-hub-connect-fold.s-ui-disclosure[open] > summary::after { top: calc(50% - 2px); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 16px 16px; } .s-hub-connect-fold.s-ui-disclosure > summary { padding-left: 16px; } }
 
 /* Shared AD editor: both the host Settings card and Hub Administration, including the native trust dialog. */
 .hub-directory-editor { min-width: 0; }
