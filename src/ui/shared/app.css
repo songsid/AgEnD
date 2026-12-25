@@ -5864,6 +5864,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-kind { display: inline-flex; flex: none; padding-top: 2px; color: var(--text-2); }
 .shared-agent-name { overflow-wrap: anywhere; min-width: 0; }
 .shared-agent-meta, .shared-agent-when, .shared-agent-stage { color: var(--text-2); }
+.shared-agent-day { white-space: nowrap; }   /* M-5597: a date never breaks inside */
 .shared-agent-intro-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared-agent-more { justify-self: start; }
 /* S-324: Allow someone to ask, Extend and the pending change. */

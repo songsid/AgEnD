@@ -256,6 +256,18 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(item).toEqual({ kind: "extend", input: { grantId: G1, revision: 4, days: 30 }, exposureId: E1 });
   });
 
+  it.each(["en", "zh-TW"])("M-5597: %s: the day in Valid until and in Extend's note is one piece a line never breaks inside; the words before it stay free", async lang => {
+    const o = owner(); const { detail } = await rig(o); i18n.setLang(lang, { store: false }); await settle(5);
+    const ada = [...detail().querySelectorAll(".shared-agent-grants li")].find((li: any) => li.textContent.includes("Ada Lovelace")) as any;
+    fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    const date = lang === "en" ? /^[A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{4}$/ : /^\d{4}年\d{1,2}月\d{1,2}日$/;
+    for (const [where, before, after] of [[".shared-agent-when", lang === "en" ? "Valid until " : "有效到 ", ""], [".shared-agent-extend .note", lang === "en" ? "Their chat stays open, and their access will end on " : "對方的聊天會保持開啟，提問權限會延長到 ", lang === "en" ? "." : "。"]] as const) {
+      const line = ada.querySelector(where), days = [...line.querySelectorAll(".shared-agent-day")] as any[];
+      expect(days).toHaveLength(1); expect(days[0].textContent).toMatch(date); expect(line.textContent).toBe(before + days[0].textContent + after);
+    }
+    expect(css).toMatch(/^\.shared-agent-day \{ white-space: nowrap; \}/m);
+  });
+
   it("a pasted list is the Hub's own: matched people ticked and one Add N people; the rest stay; how many the Hub didn't check", async () => {
     const o = owner();
     const { detail, button, until } = await rig(o);
