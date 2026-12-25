@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { discordInviteUrl } from "./discord-permissions.js";
 import { writeSecretFile, type SecretWriteResult } from "./secret-file.js";
 // The same probes the Settings wizard makes — one copy, one behaviour.
-import { awaitDiscordUserMessage, awaitTelegramGroupStart, isAdminUserId, listDiscordGuilds, TelegramPollConflictError, verifyDiscordToken } from "./provider-probe.js";
+import { awaitDiscordUserMessage, awaitTelegramGroupStart, isAdminUserId, isDiscordSnowflake, listDiscordGuilds, TelegramPollConflictError, verifyDiscordToken } from "./provider-probe.js";
 import { t } from "./locale.js";
 import { join, resolve } from "node:path";
 import { homedir, platform } from "node:os";
@@ -400,7 +400,11 @@ export async function runDiscordFlow(rl: import("node:readline/promises").Interf
     console.log(`  Bot is not in any server. Invite it first:`);
     console.log(`  ${dim("https://discord.com/developers/applications → OAuth2 → URL Generator")}`);
     console.log(`  Scopes: bot | Permissions: Send Messages, Read Message History, Manage Channels\n`);
-    groupId = (await rl.question("  Paste Guild ID: ")).trim();
+    // Only an ID: a bot token pasted here by mistake would end up in the answers file and in fleet.yaml.
+    while (!isDiscordSnowflake(groupId)) {
+      groupId = (await rl.question("  Paste Guild ID: ")).trim();
+      if (!isDiscordSnowflake(groupId)) console.log(`  ${yellow(t("setup.discord_id_invalid"))}`);
+    }
   } else if (guilds.length === 1) {
     groupId = guilds[0].id;
     console.log(`  ${green("✓")} Guild: ${guilds[0].name} (${groupId})`);
@@ -429,11 +433,11 @@ export async function runDiscordFlow(rl: import("node:readline/promises").Interf
   console.log(`\n  To get a Channel ID for the General channel:`);
   console.log(`  Right-click the text channel → ${bold("Copy Channel ID")}\n`);
   let generalChannelId = "";
-  while (!generalChannelId) {
+  while (!isDiscordSnowflake(generalChannelId)) {   // only an ID, as for the server
     generalChannelId = (await rl.question("  Paste General Channel ID (required): ")).trim();
     if (!generalChannelId) {
       console.log(`  ${yellow("⚠")} General Channel ID is required for Discord. The General dispatcher needs a channel to operate in.`);
-    }
+    } else if (!isDiscordSnowflake(generalChannelId)) console.log(`  ${yellow(t("setup.discord_id_invalid"))}`);
   }
   console.log(`  ${green("✓")} General Channel: ${generalChannelId}\n`);
 

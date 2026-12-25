@@ -142,6 +142,23 @@ describe("the Discord step, stopped between its IDs (M-5507)", () => {
     expect(asks(await run(dir, ["", "discord.token.two", "^C"]))).toEqual(["Paste bot token", "Paste Guild ID"]); expect(progress(dir).answers).not.toHaveProperty("discord");
     expect(asks(await run(dir, ["", "^C"]))).toEqual(["Paste Guild ID"]);
   });
+  it.each([["the bot's token", DC], ["a name", "My server"], ["nothing", ""], ["too few digits", "12345"], ["a leading zero", `0${G}`]])("%s at the server's question is refused with a hint, asked for again and written nowhere", async (_what, wrong) => {
+    const dir = home(), files = () => ["setup-progress.json", "fleet.yaml"].map(f => existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "").join("\n");
+    const stopped = await run(dir, [...START, wrong, "^C"]); expect(asks(stopped).slice(-3)).toEqual(["Paste bot token", "Paste Guild ID", "Paste Guild ID"]); expect(stopped.text).toContain("That isn't a Discord ID.");
+    expect(progress(dir).answers).not.toHaveProperty("discord"); if (wrong) expect(files()).not.toContain(wrong);
+    const r = await run(dir, ["", wrong, G, U, C, "", "n", ""]); expect(asks(r)).toEqual(["Paste Guild ID", "Paste Guild ID", "Paste user ID", "Paste Channel ID"]); if (wrong) expect(files()).not.toContain(wrong); done(dir);
+  });
+  it.each([["the bot's token", DC], ["a name", "general"], ["too few digits", "12345"]])("%s at the channel's question is refused the same way", async (_what, wrong) => {
+    const dir = home(), files = () => ["setup-progress.json", "fleet.yaml"].map(f => existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "").join("\n");
+    const stopped = await run(dir, [...START, G, U, wrong, "^C"]); expect(asks(stopped).slice(-2)).toEqual(["Paste Channel ID", "Paste Channel ID"]); expect(stopped.text).toContain("That isn't a Discord ID.");
+    expect(progress(dir).answers).toMatchObject({ discord: { groupId: G, userId: U } }); expect(JSON.stringify(progress(dir).answers)).not.toContain(`"${wrong}"`);
+    const r = await run(dir, ["", wrong, C, "", "n", ""]); expect(asks(r)).toEqual(["Paste Channel ID", "Paste Channel ID"]); expect(yaml(dir)).toContain(`general_channel_id: "${C}"`); expect(files()).not.toContain(DC); done(dir);
+  });
+  it("an answers file that holds something else as an ID: it isn't used, and is gone with the next answer", async () => {
+    const dir = home(); await run(dir, [...START, G, U, "^C"]); const p = progress(dir), at = join(dir, "setup-progress.json");
+    writeFileSync(at, JSON.stringify({ ...p, answers: { ...p.answers, discord: { groupId: DC, userId: U } } }));
+    expect(asks(await run(dir, ["", G, "^C"]))).toEqual(["Paste Guild ID", "Paste Channel ID"]); expect(readFileSync(at, "utf8")).not.toContain(DC);
+  });
   it("IDs of the wrong shape are asked for again; the file never holds the token", async () => {
     const dir = home(); await run(dir, [...START, G, U, "^C"]); expect(readFileSync(join(dir, "setup-progress.json"), "utf8")).not.toContain(DC);
     const p = progress(dir); writeFileSync(join(dir, "setup-progress.json"), JSON.stringify({ ...p, answers: { ...p.answers, discord: { groupId: 5, userId: "everyone" } } }));

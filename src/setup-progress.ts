@@ -37,6 +37,8 @@ export interface SetupProgress {
 }
 
 const str = (v: unknown, max = 512): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}]/u.test(v);
+/** A platform's ID: digits only (a Telegram group's may be negative). A token pasted at an ID's question by mistake is never kept. */
+const id = (v: unknown): v is string => typeof v === "string" && /^-?\d{1,20}$/.test(v);
 const time = (v: unknown): v is string => str(v, 40) && Number.isFinite(Date.parse(v));
 const kind = (v: unknown): v is "telegram" | "discord" => v === "telegram" || v === "discord";
 
@@ -59,13 +61,13 @@ function answersOf(raw: unknown): SetupAnswers {
   if (Array.isArray(a.channels) && a.channels.length > 0 && a.channels.every(kind)) out.channels = [...new Set(a.channels)];
   const ids = a.discord as Record<string, unknown> | null | undefined;
   if (ids && typeof ids === "object" && !Array.isArray(ids)) {
-    const discord = { ...(str(ids.groupId, 64) ? { groupId: ids.groupId } : {}), ...(str(ids.userId, 64) ? { userId: ids.userId } : {}) };
+    const discord = { ...(id(ids.groupId) ? { groupId: ids.groupId } : {}), ...(id(ids.userId) ? { userId: ids.userId } : {}) };
     if (Object.keys(discord).length) out.discord = discord;
   }
   if (Array.isArray(a.platforms)) {
     out.platforms = (a.platforms as Array<Record<string, unknown>>).filter(p => !!p && typeof p === "object" && kind(p.type) && str(p.tokenEnvName, 128)
-      && /^[A-Z][A-Z0-9_]*$/.test(p.tokenEnvName) && typeof p.botUsername === "string" && str(p.groupId, 64) && str(p.userId, 64)
-      && (p.generalChannelId === undefined || str(p.generalChannelId, 64))).map(p => savedPlatform(p as unknown as SavedPlatform));
+      && /^[A-Z][A-Z0-9_]*$/.test(p.tokenEnvName) && typeof p.botUsername === "string" && id(p.groupId) && id(p.userId)
+      && (p.generalChannelId === undefined || id(p.generalChannelId))).map(p => savedPlatform(p as unknown as SavedPlatform));
   }
   if (Array.isArray(a.projectRoots) && a.projectRoots.every(r => str(r, 4096))) out.projectRoots = a.projectRoots as string[];
   return out;
