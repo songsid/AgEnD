@@ -92,6 +92,7 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
       const thread = createThread(list, scroller, {
         isUser: (x: any) => x.role === "user",
         t: (k: string) => tMap[k] ?? k,
+        tf: (k: string, ...a: unknown[]) => (tMap[k] ?? k).replace(/\{(\d+)\}/g, (_, i) => String(a[Number(i)] ?? "")),
         onEmpty: () => {},
         onGap: () => {},
         onJump: () => {},
