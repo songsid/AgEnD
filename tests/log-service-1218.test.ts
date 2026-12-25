@@ -18,6 +18,7 @@ import { isPassiveWebRead } from "../src/web-auth.js";
 import { parseWebSettingsBody } from "../src/web-settings-patch.js";
 import { settingsChangeDiff } from "../src/settings-change.js";
 import { validateFleetConfig } from "../src/config-validator.js";
+import { lookOf } from "./helpers/log-look.js";
 
 // The fleet's logger is a pino transport writing <AGEND_HOME>/daemon.log late (#1778): silent here.
 vi.mock("../src/logger.js", async original => {
@@ -47,7 +48,7 @@ function service(over: Partial<LogServiceDeps> & { src?: LogSource; on?: boolean
     clearInterval: (h) => { (h as { cleared: boolean }).cleared = true; },
     ...over,
   });
-  return { svc, emitted, timers, set on(v: boolean) { on = v; }, tick: (ms: number) => { clock += ms; } };
+  return { svc, emitted, timers, look: lookOf(svc), set on(v: boolean) { on = v; }, tick: (ms: number) => { clock += ms; } };
 }
 const claudeFile = () => { const f = join(temp(), "t.jsonl"); copyFileSync(CLAUDE_FIX, f); return f; };
 
@@ -168,7 +169,7 @@ describe("#1788 review: record boundaries, whole long records, and the watch end
     const s = service({ src: { backend: "claude-code", path: f, format: "claude" } });
     await s.svc.steps("w", { watch: true });
     s.on = false;
-    s.timers[0]!.fn(); await new Promise(r => setTimeout(r, 20));
+    await s.look(s.timers[0]!.fn);
     expect([s.timers[0]!.cleared, s.svc.watched(), s.emitted]).toEqual([true, 0, []]);
   });
 });
@@ -182,13 +183,13 @@ describe("live only under a watch lease", () => {
     await s.svc.steps("w", { watch: true });
     await s.svc.steps("w", { watch: true });
     expect([s.timers.length, s.svc.watched()]).toEqual([1, 1]);               // renewed, not doubled
-    s.timers[0]!.fn(); await new Promise(r => setTimeout(r, 20));
+    await s.look(s.timers[0]!.fn);
     expect(s.emitted).toEqual([]);                                             // unchanged: no tick
     appendFileSync(f, line({ type: "user", message: { role: "user", content: "more" } }));
-    s.timers[0]!.fn(); await new Promise(r => setTimeout(r, 20));
+    await s.look(s.timers[0]!.fn);
     expect(s.emitted).toEqual([["steps_tick", { instance: "w" }]]);
     s.tick(WATCH_LEASE_MS + 1);
-    s.timers[0]!.fn(); await new Promise(r => setTimeout(r, 20));
+    await s.look(s.timers[0]!.fn);
     expect([s.timers[0]!.cleared, s.svc.watched()]).toEqual([true, 0]);
     expect(WATCH_POLL_MS).toBeLessThanOrEqual(2000);
   });
@@ -199,7 +200,7 @@ describe("live only under a watch lease", () => {
     s.tick(WATCH_LEASE_MS - 1000);
     await s.svc.steps("w", { watch: true });                                  // renewed here
     s.tick(2000);                                                              // past the first lease, inside the second
-    s.timers[0]!.fn(); await new Promise(r => setTimeout(r, 20));
+    await s.look(s.timers[0]!.fn);
     expect([s.timers[0]!.cleared, s.svc.watched()]).toEqual([false, 1]);
   });
 

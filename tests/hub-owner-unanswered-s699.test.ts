@@ -24,6 +24,14 @@ describe("the Needs you item", () => {
     expect(items([{ agent: "notes", count: 9, since: SINCE }]).map(i => i.id)).toEqual([one!.id]);
     expect(items([{ agent: "gone", count: 8, since: SINCE }])).toEqual([]); expect(items([])).toEqual([]);
   });
+  it("M-5527: an agent that can take no question has only the item that says so; another agent's stays, and the count is back once it can", () => {
+    const quiet = [{ agent: "notes", count: 8, since: SINCE }, { agent: "helper", count: 2, since: SINCE }];
+    const see = (hubShareBlocks: { agent: string; why: "acp" | "windows"; since: number }[], hubUnanswered = quiet) => deriveNeedsYou({ prompts: [], deliveries: [], ownerOf: () => "w", instances: [{ name: "notes", state: "idle" }, { name: "helper", state: "idle" }], hubUnanswered, hubShareBlocks } as never);
+    const before = see([]); expect(before.map(i => [i.instance, i.reason]).sort()).toEqual([["helper", "hub_unanswered"], ["notes", "hub_unanswered"]]);
+    for (const why of ["acp", "windows"] as const)
+      expect(see([{ agent: "notes", why, since: NOW }]).map(i => [i.instance, i.reason]).sort()).toEqual([["helper", "hub_unanswered"], ["notes", "hub_share_blocked"]]);
+    const after = see([], [{ ...quiet[0]!, count: 9 }, quiet[1]!]).find(i => i.instance === "notes")!; expect(after).toMatchObject({ id: before.find(i => i.instance === "notes")!.id, hubUnanswered: { count: 9 }, since: SINCE });
+  });
   it("in the chat's list: the line and the step, both languages, 99+ at most", () => {
     const line = (count: number) => (NeedsYouHub.prototype as any).lineTitle.call({ ctx: { t, now: () => NOW } }, items([{ agent: "notes", count, since: SINCE }])[0]);
     expect(line(8)).toBe(`${EN} 12-22 09:10: ${STEP}`); expect(line(100)).toContain("the last 99+ questions");

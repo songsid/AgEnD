@@ -529,7 +529,9 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   });
 
   // S-699: a shared agent leaves Hub room questions unanswered; one item, updated in place, until it answers or reacts in a room.
-  for (const quiet of inputs.hubUnanswered ?? []) if (inputs.instances.some(i => i.name === quiet.agent)) items.push({
+  // M-5527: one that can take no question ends each of them. Its own item below says why and what to do; the count stays for when it can.
+  const cannotAnswer = new Set((inputs.hubShareBlocks ?? []).map(b => b.agent));
+  for (const quiet of inputs.hubUnanswered ?? []) if (!cannotAnswer.has(quiet.agent) && inputs.instances.some(i => i.name === quiet.agent)) items.push({
     id: `hub-unanswered:${quiet.agent}:${quiet.since}`, type: "hub", instance: quiet.agent, reason: "hub_unanswered", detail: "", since: quiet.since,
     hubUnanswered: { count: quiet.count },
   });

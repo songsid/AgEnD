@@ -60,6 +60,9 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-exposure-main { display: flex; align-items: center; gap: var(--s-2); min-height: var(--tap); }
 .hub-exposure-name { min-width: 0; overflow-wrap: anywhere; }
 .hub-exposure-why { color: var(--text-3); padding-left: calc(var(--s-2) + 18px); }
+/* M-5527: no Hub question reaches this agent. The reason sits right under the name, so it starts where the name does: after the switch (38px). */
+.hub-exposure-why.hub-exposure-cannot { padding-left: calc(38px + var(--s-2)); overflow-wrap: anywhere; }
+.hub-exposure-why.hub-exposure-cannot.is-warn { color: var(--warn); }
 /* S3b: the Hub workspace's pages */
 .hub-body { display: grid; gap: var(--s-3); align-content: start; padding: var(--s-4) var(--s-3) var(--s-6); }
 .hub-ask, .hub-mine, .hub-admin { display: grid; gap: var(--s-3); align-content: start; }
