@@ -275,10 +275,10 @@ export class RuntimePanePort implements Pane {
     return this.mutate((snapshot, expectedSeq) => ({ action: "edit", ...this.target(snapshot), expectedSeq, keys: [...keys] as PaneEditKey[] }));
   }
   sendSpecialKey(key: PaneKey, _timeoutMs?: number, proof?: PaneInputProof): Promise<boolean> { return this.mutate((snapshot, expectedSeq) => ({ action: "key", ...this.target(snapshot), expectedSeq, key, ...(proof?.cancelTurn && this.requestContextProtocol ? { cancelTurn: true as const } : {}) }), proof); }
-  async deleteBackward(count: number): Promise<boolean> {
+  async deleteBackward(count: number, _timeoutMs?: number, proof?: PaneInputProof): Promise<boolean> {
     if (!Number.isInteger(count) || count <= 0) return true;
     if (count > 8192) return false;
-    return this.mutate((snapshot, expectedSeq) => ({ action: "edit", ...this.target(snapshot), expectedSeq, keys: ["BSpace"], repeat: count }));
+    return this.mutate((snapshot, expectedSeq) => ({ action: "edit", ...this.target(snapshot), expectedSeq, keys: ["BSpace"], repeat: count }), proof);
   }
   lastInputWasNotSent(): boolean { return this.inputNotSent && !this.record.pending; }
   getLastSendSpecialKeyError(): string | null { return this.error; }

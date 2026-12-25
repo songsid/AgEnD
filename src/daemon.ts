@@ -5841,7 +5841,8 @@ export class Daemon extends EventEmitter {
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               let sent = false;
               if (key === "BSpace") {
-                sent = await pollTmux.deleteBackward(1);   // M-5354
+                // M-5354; on a native pane only onto the screen it was decided on, as every other dialog key (M-5357).
+                sent = await (this.nativePaneLifecycle ? pollTmux.deleteBackward(1, undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.deleteBackward(1));
               } else if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
               } else if (dialog.literalKeys) {
