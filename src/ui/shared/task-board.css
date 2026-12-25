@@ -1058,14 +1058,17 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .tb-batch-errors li { display: flex; align-items: baseline; gap: var(--s-2); overflow-wrap: anywhere; }
 
 @media (pointer: coarse), (max-width: 899px) {
+  .tb-view-bar { row-gap: var(--s-3); }
   .tb-check-hit { width: var(--tap); height: var(--tap); margin-inline: calc(-1 * var(--s-2)) 0; margin-block: calc(-1 * var(--s-1)); }
-  .tb-shortcuts-btn { --bx: var(--grow); width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; margin-inline: calc(-1 * var(--grow)); }
+  .tb-shortcuts-btn { --bx: var(--grow); width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; }
   .tb-batch-bar .btn, .tb-batch-report-x, .tb-list-select-bar .btn, .tb-sv-actions .btn { min-height: var(--tap); }
   .tb-batch-report-x { width: var(--tap); height: var(--tap); }
 }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tb-view-actions { flex-wrap: wrap; max-width: 100%; margin-left: 0; flex: 1 1 100%; justify-content: flex-start; gap: var(--s-2); }
   .tb-view-actions .btn:not(.tb-search-toggle):not(.tb-shortcuts-btn) { padding-inline: var(--s-2); }
+  .tb-view-actions > .tb-shortcuts-btn,
+  .tb-view-actions > :not(.tb-shortcuts-btn) + .tb-search-toggle { margin-left: auto; }
   .tb-saved-label { max-width: 8.5em; }
   .tb-list-select-bar { display: flex; }
   .tb-batch-wrap { bottom: var(--s-2); }

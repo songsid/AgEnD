@@ -9,7 +9,7 @@ import { Menu } from "/assets/ui-menu.js";
 import { COLUMNS, boardApi, checklistText, errorText, notesForPeople } from "./fleet-task-common.js";
 // M-4548: StatusIcon is a new export on fleet-task-common.js; read via namespace so a stale tab still links.
 import * as taskCommon from "./fleet-task-common.js";
-const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+const BatchStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 
@@ -62,8 +62,8 @@ register("taskbatch", {
     cancelTitle: "取消 {0} 張卡片",
     cancelConfirm: "取消這 {0} 張卡",
     doneOk: "已更新 {0} 張卡片",
-    doneOkSkipped: "已更新 {0} 張卡片（{1} 張原本即符合）",
-    doneUnchanged: "已選的 {0} 張卡片原本皆符合條件",
+    doneOkSkipped: "已更新 {0} 張卡片（{1} 張原本就符合）",
+    doneUnchanged: "已選的 {0} 張卡片原本就符合條件",
     donePartial: "成功 {0} 筆，失敗 {1} 筆",
     doneFailed: "批次更新失敗（{0} 筆）",
     reportClose: "關閉結果",
@@ -242,7 +242,7 @@ export function BatchBar({ selectedCards = [], projects = [], instances = [], bo
       <span class="tb-batch-count">${busy ? t("taskbatch.running", count) : t("taskbatch.selectedCount", count)}</span>
       <div class="tb-batch-actions">
         <${Menu} cls="tb-batch-menu" fit label=${t("taskbatch.status")} disabled=${busy} items=${statusItems}
-          triggerClass="btn btn-sm menu-text" trigger=${html`<${StatusIcon} status="claimed" size=${14} /><span>${t("taskbatch.status")}</span>`} />
+          triggerClass="btn btn-sm menu-text" trigger=${html`<${BatchStatusIcon} status="claimed" size=${14} /><span>${t("taskbatch.status")}</span>`} />
         <${Menu} cls="tb-batch-menu" fit label=${t("taskbatch.assignee")} disabled=${busy} items=${assigneeItems}
           triggerClass="btn btn-sm menu-text" trigger=${html`<${Icon} name="user" size=${16} /><span>${t("taskbatch.assignee")}</span>`} />
         <${Menu} cls="tb-batch-menu" fit label=${t("taskbatch.priority")} disabled=${busy} items=${priorityItems}
