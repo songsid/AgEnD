@@ -1,5 +1,5 @@
 /** M-5562: a 2.4 secret file that can never be moved stays where it is, and the owner hears of it once, by name. The move itself is as before. */
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { inspect } from "node:util";
 import { join } from "node:path";
@@ -76,13 +76,34 @@ describe("the owner's message", () => {
   }
   it("en: one, readable by others, once over two starts; no name in the log", async () => {
     const { x, sent, log } = await started("en", ["deploy-key"]);
-    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on this computer can read them.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on this computer can read it.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
+  });
+  it("the mark can't be written: the whole start goes on, the log says so without a name, and the owner is told again next time", async () => {
+    const x = fleet(); chmodSync(await x.save("deploy-key"), 0o644); writeFileSync(join(x.home, "fleet.yaml"), "instances: {}\n"); const fm = new FleetManager(x.home) as any, sent: string[] = [], dir = join(x.home, "secret-migrations");
+    const warn = vi.spyOn(fm.logger, "warn").mockImplementation(() => {}), mark = () => join(dir, `${readdirSync(dir).find(f => /^[0-9a-f]{64}$/.test(f))}.unmoved`);
+    fm.deliverOwnerNotice = (s: string) => { sent.push(s); mkdirSync(mark()); };   // from here on something else stands where the mark goes
+    const start = () => { fm.secretNoticeTimer = null; fm.startAgentSecrets({ instances: { atlas: { working_directory: x.work } } }); const ran = !!fm.secretNoticeTimer; clearInterval(fm.secretNoticeTimer); return ran; };
+    expect(start(), "what comes after it in the start has run").toBe(true); expect(sent).toHaveLength(1); expect(inspect(warn.mock.calls, { depth: 8 })).toContain("could not note that the owner was told"); expect(inspect(warn.mock.calls, { depth: 8 })).not.toMatch(/deploy-key|v-fixture/);
+    rmSync(mark(), { recursive: true }); expect(start()).toBe(true); expect(sent).toHaveLength(2);
+  });
+  it("a mark that throws: the start goes on, the log says so without a name", async () => {
+    const x = fleet(); writeFileSync(join(x.home, "fleet.yaml"), "instances: {}\n"); const fm = new FleetManager(x.home) as any, warn = vi.spyOn(fm.logger, "warn").mockImplementation(() => {}), sent: string[] = []; fm.deliverOwnerNotice = (s: string) => sent.push(s);
+    expect(() => fm.tellUnmovedSecrets({ agents: ["atlas"], folder: x.folder, names: ["deploy-key"], open: false, told: () => { throw Error("ENOSPC: no space left on device, write"); } })).not.toThrow();
+    expect(sent).toHaveLength(1); expect(inspect(warn.mock.calls)).toContain("ENOSPC"); expect(inspect(warn.mock.calls)).not.toContain("deploy-key");
   });
   it("en: a long list is cut after ten names", async () => {
     const names = Array.from({ length: 12 }, (_, i) => `key-${String(i).padStart(2, "0")}`), { sent } = await started("en", names, 0o600);
     expect(sent[0]).toContain(`couldn't move 12 secrets of atlas into the encrypted store: ${names.slice(0, 10).join(", ")} and 2 more.`); expect(sent[0]).not.toContain("Other accounts");
   });
-  it("zh-TW", async () => {
+  it("en: several, readable by others", async () => {
+    const { x, sent } = await started("en", ["a-key", "b-key"]);
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 2 secrets of atlas into the encrypted store: a-key, b-key. Save them again in the agent's settings, then delete the files in ${x.folder}.\nOther accounts on this computer can read them.`]);
+  });
+  it("zh-TW: one", async () => {
+    const { x, sent } = await started("zh-TW", ["a-key"]);
+    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 1 筆機密移到加密的儲存區：a-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這個檔案。`]);
+  });
+  it("zh-TW: several", async () => {
     const { x, sent } = await started("zh-TW", ["a-key", "b-key"]);
     expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 2 筆機密移到加密的儲存區：a-key、b-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這些檔案。`]);
   });

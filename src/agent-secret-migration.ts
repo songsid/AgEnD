@@ -95,7 +95,8 @@ const NAMES_TOLD = 10;
 export function unmovedSecretsNotice({ agents, folder, names, open }: Pick<UnmovedSecrets, "agents" | "folder" | "names" | "open">): string {
   const sep = t("older.secrets.sep"), more = names.length - NAMES_TOLD, gap = getLocale() === "zh-TW" ? "" : " ";
   const shown = names.slice(0, NAMES_TOLD).join(sep) + (more > 0 ? `${gap}${t("secrets.unmoved.more", more)}` : "");
-  return `🔒 ${t(names.length === 1 ? "secrets.unmoved.one" : "secrets.unmoved.many", agents.join(sep), shown, folder, names.length)}${open ? `\n${t("secrets.unmoved.open")}` : ""}`;
+  const one = names.length === 1;
+  return `🔒 ${t(one ? "secrets.unmoved.one" : "secrets.unmoved.many", agents.join(sep), shown, folder, names.length)}${open ? `\n${t(one ? "secrets.unmoved.open.one" : "secrets.unmoved.open.many")}` : ""}`;
 }
 
 /** Whether this file can never be moved as the one that was listed. Not for a read that only failed this time. */
