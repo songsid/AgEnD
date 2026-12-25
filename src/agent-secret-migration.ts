@@ -4,8 +4,9 @@ import { lstatSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { beforeSecretStore } from "./older-version-secrets.js";
-import { AgentSecretError, SECRETS_DIR, validSecretName, validSecretValue } from "./agent-secrets.js";
+import { AgentSecretError, ownerOnly, SECRETS_DIR, validSecretName, validSecretValue } from "./agent-secrets.js";
 import { checkedSecretPath, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
+import { getLocale, t } from "./locale.js";
 import { localSecretWorkspaces, type AgentSecretEntries } from "./agent-secret-target.js";
 
 const README = "AgEnD moved these secrets out of the workspace. Use `agend secret list` and `agend secret exec` in the agent's session. Older AgEnD versions require the secrets to be entered again.\n";
@@ -80,22 +81,73 @@ function workspaceGroups(instances: AgentSecretEntries): Map<string, string[]> {
 }
 const recipientsOf = (agents: readonly string[], instances: AgentSecretEntries): string => digest(JSON.stringify([...agents].sort().map(name => [name, instances[name]?.agent_nonce])));
 
+/** Secret files of one folder that no further start can move (M-5562): for the owner, by name. */
+export interface UnmovedSecrets {
+  agents: string[]; folder: string; names: string[];
+  /** Another account on this computer can read one of them. */
+  open: boolean;
+  /** Call once the owner has been told: the same files are not told again. A notice twice is better than none. */
+  told(): void;
+}
+
+const NAMES_TOLD = 10;
+/** The owner's message: which agent, which secrets (never a value), where, what to do. */
+export function unmovedSecretsNotice({ agents, folder, names, open }: Pick<UnmovedSecrets, "agents" | "folder" | "names" | "open">): string {
+  const sep = t("older.secrets.sep"), more = names.length - NAMES_TOLD, gap = getLocale() === "zh-TW" ? "" : " ";
+  const shown = names.slice(0, NAMES_TOLD).join(sep) + (more > 0 ? `${gap}${t("secrets.unmoved.more", more)}` : "");
+  return `🔒 ${t(names.length === 1 ? "secrets.unmoved.one" : "secrets.unmoved.many", agents.join(sep), shown, folder, names.length)}${open ? `\n${t("secrets.unmoved.open")}` : ""}`;
+}
+
+/** Whether this file can never be moved as the one that was listed. Not for a read that only failed this time. */
+function unmovable(path: string, listed: string | null): boolean {
+  try {
+    const st = checkedSecretPath(path, "file");
+    if (!st) return false;
+    if (listed !== null && identity(path) !== listed) return true;   // changed since: also by making it owner-only now
+    const data = readSecretBytes(path, 16 * 1024);
+    try { return !data || !validSecretValue(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data)); }
+    finally { data?.fill(0); }
+  } catch (error) { return error instanceof AgentSecretError || error instanceof TypeError; }   // TypeError: not UTF-8
+}
+
+/**
+ * What stays behind in a folder whose move didn't finish, only looked at: nothing here reads a value on, moves a file or
+ * changes the list. A folder that isn't this account's own is left alone.
+ */
+function unmovedSecrets(legacy: string, receipt: string, agents: string[], recipients: string): UnmovedSecrets | null {
+  const dir = lstatSync(legacy, { throwIfNoEntry: false }), uid = process.getuid?.();
+  if (!dir?.isDirectory() || (uid !== undefined && dir.uid !== uid)) return null;
+  const saved = readSecretBytes(receipt, RECEIPT_LIMIT), list = saved && !saved.equals(DONE) ? pending.parse(JSON.parse(saved.toString("utf8"))) : null;
+  const whole = !ownerOnly(dir) || (list !== null && list.recipients !== recipients);   // then none of them can be
+  const files = list ? list.files : readdirSync(legacy).filter(validSecretName).map(name => ({ name, identity: null }));
+  let open = false;
+  const names = files.filter(f => {
+    const path = join(legacy, f.name), st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st || !(whole || unmovable(path, f.identity))) return false;
+    open ||= st.isFile() && (st.mode & 0o044) !== 0 && (dir.mode & 0o011) !== 0;
+    return true;
+  }).map(f => f.name).sort();
+  const toldPath = `${receipt}.unmoved`, now = names.length ? digest(JSON.stringify([[...agents].sort(), names])) : "";
+  if (now === (readSecretBytes(toldPath, 128)?.toString("utf8") ?? "")) return null;
+  const told = () => writeSecretBytes(toldPath, Buffer.from(now), true);
+  if (!names.length) { told(); return null; }
+  return { agents, folder: legacy, names, open, told };
+}
+
 /** Copy to every agent sharing the workspace before removing the only plaintext copy. */
 export function migrateAgentSecrets(home: string, instances: AgentSecretEntries): {
   moved: Map<string, string[]>;
   retained: string[][];
   shared: string[][];
+  unmoved: UnmovedSecrets[];
 } {
   const groups = workspaceGroups(instances);
-  const moved = new Map<string, string[]>(), retained: string[][] = [], shared: string[][] = [];
+  const moved = new Map<string, string[]>(), retained: string[][] = [], shared: string[][] = [], unmoved: UnmovedSecrets[] = [];
   for (const [root, agents] of groups) {
-    const legacy = join(root, SECRETS_DIR);
+    const legacy = join(root, SECRETS_DIR), receipts = join(home, "secret-migrations"), receipt = join(receipts, digest(root)), recipients = recipientsOf(agents, instances);
     let failed = false, migrated = false;
     try {
-      const receipts = join(home, "secret-migrations");
       secretDirectory(receipts, true);
-      const receipt = join(receipts, digest(root));
-      const recipients = recipientsOf(agents, instances);
       const entries = originals(receipt, legacy, recipients);
       if (!entries.length) continue;
       for (const { name, identity: expected } of entries) {
@@ -110,10 +162,13 @@ export function migrateAgentSecrets(home: string, instances: AgentSecretEntries)
         writeSecretBytes(receipt, DONE, true);
       }
     } catch { failed = true; }
-    if (failed) retained.push(agents);
+    if (failed) {
+      retained.push(agents);
+      try { const left = unmovedSecrets(legacy, receipt, agents, recipients); if (left) unmoved.push(left); } catch { /* it can't be looked at: only the log's line */ }
+    }
     if (migrated && agents.length > 1) shared.push(agents);
   }
-  return { moved, retained, shared };
+  return { moved, retained, shared, unmoved };
 }
 
 // ── M-5524: back on an older version for a while, and then here again ──

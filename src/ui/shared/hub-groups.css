@@ -3,9 +3,16 @@
    card / s-row / field / btn / tag pieces; only the layout of the two entries and the group rows is here. */
 .hub-groups-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 /* M-3190: the chat launcher's frame (hub-welcome.js ChatLauncherFrame) and 我分享的 Agent → 「我的 Fleet」. */
-.hub-launch-banner { display: flex; align-items: center; gap: 10px; min-height: 40px; box-sizing: border-box; padding: 0 4px 0 14px; border: 1px solid var(--border);
+.hub-launch-banner { display: flex; align-items: center; gap: 10px; min-height: 40px; box-sizing: border-box; padding: 6px 4px 6px 14px; border: 1px solid var(--border);
   border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); }
 .hub-launch-banner > span { flex: 1; min-width: 0; }
+.hub-launch-banner > .btn { flex: none; }
+/* M-5075: on a phone the button goes under the words; beside them it left the words a column one word wide. */
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-launch-banner:has(> .btn) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 10px 4px 12px 14px; }
+  .hub-launch-banner > .btn { grid-column: 2; grid-row: 2; justify-self: start; }
+  .hub-launch-banner > .icon-btn { grid-column: 3; grid-row: 1; }
+}
 .hub-launch-foot { margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-sm); }
 .hub-launch-foot a { color: inherit; }
 .hub-launch-ok { color: var(--ok); }
