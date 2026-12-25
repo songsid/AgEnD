@@ -1,4 +1,5 @@
-import { getPriority } from "node:os";
+import { readdirSync } from "node:fs";
+import { getPriority, setPriority } from "node:os";
 
 /**
  * M-5434: agents' work runs at a lower CPU priority than AgEnD itself. On a computer whose cores are all taken, AgEnD's one
@@ -20,6 +21,39 @@ export const AGENT_NICE = 10;
 export function agentPriorityLaunchPrefix(priority: AgentCpuPriority | undefined, platform: NodeJS.Platform = process.platform): string {
   if (priority === "normal" || platform === "win32") return "";
   return `sh -c 'renice -n ${AGENT_NICE} -p $PPID' >/dev/null 2>&1; `;
+}
+
+/** What `lowerAgentProcess` needs of the computer (tests stand in for it). */
+export interface PriorityPorts {
+  readonly platform: NodeJS.Platform;
+  /** The process's threads: on Linux each has a priority of its own. */
+  threads(pid: number): number[];
+  get(id: number): number;
+  set(id: number, nice: number): void;
+}
+const hostPriority: PriorityPorts = {
+  platform: process.platform,
+  threads: pid => process.platform === "linux" ? readdirSync(`/proc/${pid}/task`).map(Number) : [pid],
+  get: getPriority, set: setPriority,
+};
+
+/**
+ * M-5439: the same for an agent AgEnD starts itself, without a shell (`cli_adapter: acp`). Called right after the start; what
+ * the agent starts later inherits it. On Linux a priority belongs to a thread and a new thread takes its creator's, so the
+ * main thread goes first, then every thread that was there before it, until none is left. Never raises one. Where it isn't
+ * allowed, or the process is gone, the agent runs as it is. A Windows agent is left alone, as with the launch command.
+ */
+export function lowerAgentProcess(pid: number | undefined, priority: AgentCpuPriority | undefined, ports: PriorityPorts = hostPriority): void {
+  if (!pid || priority === "normal" || ports.platform === "win32") return;
+  const lower = (id: number): boolean => { if (ports.get(id) >= AGENT_NICE) return false; ports.set(id, AGENT_NICE); return true; };
+  try {
+    lower(pid);
+    for (let pass = 0; pass < 5; pass++) {
+      let found = false;
+      for (const id of ports.threads(pid)) { try { if (lower(id)) found = true; } catch { /* this thread has just ended */ } }
+      if (!found) return;
+    }
+  } catch { /* not allowed, or already gone */ }
 }
 
 /**

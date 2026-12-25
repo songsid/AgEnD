@@ -2349,6 +2349,7 @@ export class InstanceLifecycle {
       model: p.config.model,
       effort: (p.config as InstanceConfig & { effort?: string }).effort,
       skipPermissions: p.config.skipPermissions !== false,
+      cpuPriority: p.config.cpu_priority,
       ...(this.ctx.signInHint ? { signInHint: (label: string) => this.ctx.signInHint!(p.backendName, label) } : {}),
       mcpServers: [],
       logger: this.ctx.logger,

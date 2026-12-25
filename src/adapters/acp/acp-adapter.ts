@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpClient, AcpRpcError, AcpTransportError, type PermissionRequest } from "./client.js";
+import { lowerAgentProcess, type AgentCpuPriority } from "../../agent-priority.js";
 import { UnsupportedCliError } from "../../backend/types.js";
 import { UpdateTranslator } from "./translate.js";
 import { clearChildRecord, retireLeftover, writeChildRecord, type ProcessPorts } from "./child-record.js";
@@ -50,6 +51,8 @@ export interface AcpAdapterOptions {
   readonly effort?: string;
   /** `skipPermissions` of the instance (unset = true): the CLI is started with its own auto-approve flag. */
   readonly skipPermissions?: boolean;
+  /** `cpu_priority` of the instance (unset = low): the CPU priority of the CLI and all it starts (M-5439). */
+  readonly cpuPriority?: AgentCpuPriority;
   /** Where a person can sign this CLI in on this host (a sentence ending the "not signed in" message); read when the failure happens. */
   readonly signInHint?: (label: string) => string;
   /** This instance's own MCP servers, passed in `session/new` / `session/load` (never shared with another instance). */
@@ -194,6 +197,7 @@ export class AcpAdapter implements CliAdapter {
         env: buildChildEnv(profile, this.opts.env ?? process.env, { ...this.opts.childEnv }),
         cwd: this.opts.cwd,
         spawn: this.opts.spawn,
+        onSpawned: pid => lowerAgentProcess(pid, this.opts.cpuPriority),
         onNotification: (method, params) => this.onNotification(method, params),
         onPermissionRequest: request => this.onPermission(request),
         trace: this.opts.trace,
