@@ -1,9 +1,10 @@
 /**
  * M-5538: agy lists its running work under the input box, at most three rows, then how many more there are. #5345 taught
  * the box reader the rows of commands and timers; a subagent's row or the count made the whole screen unreadable, so every
- * message was refused for as long as the work ran, and nobody was told. The rows here have the shape of real 1.6.x screens.
+ * message was refused for as long as the work ran, and nobody was told. The rows here have the shape of real 1.6.x screens;
+ * fixtures/agy-1.6.4-m5538 are real ones, from scripts/manual/agy-version-audit/m5538-rig.sh.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +32,18 @@ const PANELS: Array<[string, string[]]> = [
 ];
 
 describe("agy's input box above its list of running work", () => {
+  it.each([
+    ["one-command", /^  ● \[[\d:]+\] sleep 900 && echo rig-0 running$/m],
+    ["subagent-and-command", /^  ● Agent\(research: check: the docs\) · rig-model  Generating · 4s\n  ● \[/m],
+    ["three-subagents-and-more", /^  ↓ 2 more$/m],
+    ["more-after-a-delivery", /^  ↓ 2 more$/m],
+  ])("a real screen, %s: ready, with an empty box", (name, lists) => {
+    const pane = readFileSync(join(import.meta.dirname, "fixtures/agy-1.6.4-m5538", `${name}.pane.txt`), "utf8");
+    expect(pane).toMatch(lists);
+    expect(readAgyInputBox(pane)).toEqual({ text: "", collapsedPastes: 0 });
+    expect(AntigravityBackend.prototype.idleComposerReady.call(null, pane)).toBe(true);
+  });
+
   it.each(PANELS)("%s: the box is empty and ready, and the message above it reads as taken", (_name, panel) => {
     const pane = screen(">", ...panel);
     expect(readAgyInputBox(pane)).toEqual({ text: "", collapsedPastes: 0 });
