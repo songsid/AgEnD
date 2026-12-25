@@ -16,7 +16,7 @@ import { appStore, useStore } from "./app-store.js";
  * current: "chat" | "view" | "log" | "details". #1218: Log sits between View and Details. `data-label`: each tab is as
  * wide as its label in the current tab's weight (app.css), so the bar keeps its size whichever tab is current.
  */
-export function InstanceSwitch({ name, current, guest = false, instance }) {
+export function InstanceSwitch({ name, current, guest = false, instance, held = false }) {
   // M-4327: a page that passes no record still shows only the views this agent has (a Windows agent has no View).
   instance ??= (appStore.get().instances || []).find(i => i.name === name);
   const pane = paneContext.usePane?.();
@@ -31,11 +31,11 @@ export function InstanceSwitch({ name, current, guest = false, instance }) {
     ? html`<span key=${key} class="seg-item disabled" role="link" aria-disabled="true" tabindex="0" aria-label=${`${label}: ${acpText("noPaneTitle")}`} title=${acpText("noPaneTitle")} data-label=${label}>${label}</span>`
     : html`<a key=${key} class=${`seg-item${current === key ? " active" : ""}`} href=${href} onClick=${pane?.navigate ? (e) => follow(e, href) : undefined}
     aria-current=${current === key ? "page" : undefined} data-label=${label}>${label}</a>`;
-  if (guest) return html`<nav class="inst-switch seg" aria-label=${t("app.instanceViews", name)}>
+  if (guest) return html`<nav class="inst-switch seg" inert=${held} aria-label=${t("app.instanceViews", name)}>
     ${seg("chat", chatPath(name), t("app.chat"))}${supportsInstanceFeature(instance,"view") ? seg("view", viewPath(name), t("app.view")) : null}<button key="search" type="button" class="seg-item"
       data-label=${t("app.search")} onClick=${() => openSearch({ instance: name })}>${t("app.search")}</button>
   </nav>`;
-  return html`<nav class="inst-switch seg" aria-label=${t("app.instanceViews", name)}>
+  return html`<nav class="inst-switch seg" inert=${held} aria-label=${t("app.instanceViews", name)}>
     ${seg("chat", chatPath(name), t("app.chat"))}${supportsInstanceFeature(instance,"view") ? seg("view", viewPath(name), t("app.view")) : null}${supportsInstanceFeature(instance,"log") ? seg("log", logPath(name), t("app.log")) : null}${supportsInstanceFeature(instance,"details") ? seg("details", detailsPath(name), t("app.details")) : null}
   </nav>`;
 }

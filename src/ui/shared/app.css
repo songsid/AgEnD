@@ -1519,6 +1519,14 @@ img.amb-p { object-fit: contain; }
 /* M-5444: while only the device's own copy is on screen: said at the top of what is in view, on the page's ground so that no message shows through. */
 /* The composer's place while only the copy is there; the height the chat had is set by the page, this is for when it isn't known. */
 .kept-room { flex-shrink: 0; height: 128px; }
+/* M-5491: a chat before its agent is known (app-shell.js ChatToCome): the page's first frame goes on, in the colours the chat had last (first-paint.js), so
+   that nothing changes under the eye until the chat is there. What a longer wait says comes after half a second; a short one shows nothing in between. */
+.chat-to-come { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-to-come > .panel-body { flex: 1; opacity: 0; animation: come-late 1ms 500ms forwards; }
+.panel:has(> .chat-to-come) { background: var(--look-main, var(--bg)); }
+.panel:has(> .chat-to-come) > .panel-head { background: var(--look-head, var(--bg)); }
+.name-to-come { display: inline-block; width: 7em; max-width: 40vw; height: 0.7em; border-radius: var(--r-sm); background: var(--surface-2); opacity: 0; animation: come-late 1ms 500ms forwards; }
+@keyframes come-late { to { opacity: 1; } }
 .s-pref-chat-copy-now { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .kept-line { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-1) var(--s-3); background: var(--bg); border-bottom: 1px solid var(--border); }
 /* A note of the copy under a message it holds, not the message's own words. */
