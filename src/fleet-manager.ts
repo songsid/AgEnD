@@ -9254,7 +9254,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       mode: room?.restrictedMode === true ? "restricted" : "legacy", approvers: service.approvers(name),
       eligibleApprovers: service.host.defaultApprovers(name),
       inheritedApprovers: policy.approvers === undefined,
-      nativeGuard, ...(room?.restrictedMode === true ? { subTopicsToRestart: this.subTopicsToRestart(name) } : {}),
+      nativeGuard, ...(room?.restrictedMode === true ? this.subTopicGuards(name) : {}),
       canManage, canSetMode, suggestRestricted: !!room && room.restrictedMode !== true && !store.suggestionDismissed(name),
       roomTools: { ...policy.roomTools, wouldDisable: [...new Set([...removedTools, ...(nativeGuard.wouldDisable ?? [])])] }, grants: policy.grants, history: store.histories(name, this.contactGeneration(name)),
       ...(service.needsApplication(name) ? { originRestriction: { active: true as const,
@@ -9968,12 +9968,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (child) throw new RestrictedOverAcpError(RESTRICTED_ACP_SUB_TOPIC, this.fleetConfig!.instances[child]!.display_name ?? child);
   }
 
-  /** The room's running sub-topics whose CLI hasn't loaded its limits: started before the switch, or before a change to the room's tools. */
-  private subTopicsToRestart(room: string): string[] {
-    return this.roomSubTopics(room).filter(child => {
+  /**
+   * The room's running sub-topics that its limits don't reach: those whose CLI hasn't loaded them (started before the switch, or before a
+   * change to the room's tools), and those whose CLI the guard doesn't cover.
+   */
+  private subTopicGuards(room: string): Required<Pick<ContactPermissions, "subTopicsToRestart" | "subTopicsNotCovered">> {
+    const running = this.roomSubTopics(room).flatMap(child => {
       const runner = this.daemons.get(child) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
-      return runner?.getProcessStatus?.() === "running" && runner.classicNativeGuard?.().state === "restart-required";   // a paused one takes them when it wakes
-    }).map(child => this.fleetConfig!.instances[child]!.display_name ?? child);
+      const guard = runner?.getProcessStatus?.() === "running" ? runner.classicNativeGuard?.() : undefined;   // a paused one takes the limits when it wakes
+      return guard ? [{ name: this.fleetConfig!.instances[child]!.display_name ?? child, guard }] : [];
+    });
+    return { subTopicsToRestart: running.filter(s => s.guard.state === "restart-required").map(s => s.name),
+      // With a selected MCP tool missing the base guard still runs: the CLI's own tools are limited.
+      subTopicsNotCovered: running.filter(s => s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") };
   }
 
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
@@ -10919,19 +10926,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * requesters are no longer told about overdue or expired asks (they can check delivery_status / describe_instance).
    */
   sweepReplyObligations(now = new Date()): void {
-    this.sweepContactAuthorizationOutcomes();
+    // S-794: four jobs on one timer, each named on its own in a stall's line.
+    measureSyncWork("fleet.contactOutcomes", () => this.sweepContactAuthorizationOutcomes());
     const outbox = this.deliveryOutbox;
     if (!outbox || this.shuttingDown) return;
     const stateOf = (name: string) => this.daemons.get(name)?.getInstanceState();
     try {
-      this.expireReplyObligations(now);
-      for (const name of this.daemons.keys()) {
-        if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
-      }
+      measureSyncWork("fleet.replyExpiry", () => this.expireReplyObligations(now));
+      measureSyncWork("fleet.replyReminders", () => {
+        for (const name of this.daemons.keys()) {
+          if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
+        }
+      });
     } catch (err) {
       this.logger.error({ err }, "Reply-obligation sweep failed");
     }
-    this.tickDispatcherLiveness();
+    measureSyncWork("fleet.dispatcherLiveness", () => this.tickDispatcherLiveness());
   }
 
   /** #3647: the lifecycle's word that supervision gave up on an instance (crash loop, supervision ended). */

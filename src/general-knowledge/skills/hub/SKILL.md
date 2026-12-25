@@ -74,7 +74,11 @@ account.
   the Hub name, the address members will open, the directory, and the first administrator's directory sign-in name,
   then for the word `initialize` to write the settings. `agend hub handoff` prints the hand-off notes again.
 - **Browser:** on that computer's own dashboard, **Settings → Hub**, card **Set up a Hub** → **Set up on this
-  computer**. Fill in the steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
+  computer**. Step 1 asks **Where will people open the Hub?** (大家要用哪個位址開啟 Hub？): a name such as
+  `hub.example.com` is enough. The Hub then uses port 19443 for browsers and 19444 for Fleets; another port can be added
+  to the name. The page says so if the name doesn't lead to this computer yet, and setup can still go on. Every address
+  and port is under **Addresses and ports in detail** (位址與連接埠細節), for example behind a reverse proxy. Fill in
+  the other steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
   itself ("Checking whether the Hub is ready…") and offers **Open Hub sign-in** once "The Hub is ready. You can open
   sign-in."
   - Only this computer's own sign-in gets the button. Anyone else reads: "To set up a Hub, go to the computer running
@@ -133,7 +137,8 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
 - An AD Hub accepts the organization email address, full sign-in name (UPN), or AD account name. Keep the full address; do not drop the `@` part. The directory must resolve it to one enabled account. OpenLDAP keeps its configured login attribute.
 - The Hub signs in with the organization account and password only. A code from `/web` or an authenticator app is for a
   person's own dashboard and does nothing here.
-- "That account and password didn't work." → wrong account or password. "The directory can't be reached right now. Try
+- "That account and password didn't work. If you're sure they're right, ask your Hub administrator." → wrong account or
+  password, or an account that may not sign in; the page says the same for each on purpose. "The directory can't be reached right now. Try
   again later." → the Hub cannot reach the organization directory; nothing the user typed is wrong.
 - When the page was opened from a Fleet that is connecting, the button reads **Sign in and connect Fleet**: that one
   press signs in and approves the connection.
@@ -355,8 +360,8 @@ turn on first.
      administrator's whole message works too. The page then says **Join code included.** (已帶入加入碼。)
    - A code on its own gets: "That is a join code. Put the Hub address before it, with a space: …"
    - A link from the administrator (`https://…/join-info#…`) goes in the same box.
-2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*". This Fleet will appear as
-   "*name*".** The name is this computer's name; **Rename** changes it.
+2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*".** Below it, **Fleet name**
+   (Fleet 名稱) is the name members and the Hub administrator see; left empty, it is this computer's name.
 3. Press **Sign in with organization account** (以組織帳號登入). A Hub tab opens; sign in there and press **Sign in and
    connect Fleet**.
    - If the page first asks you to confirm it is really you, do that on the confirm card (**Go to the confirm card**),

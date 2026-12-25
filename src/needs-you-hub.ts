@@ -567,7 +567,7 @@ export class NeedsYouHub {
         this.ctx.t("needs.connector_signin_step"));
     }
     if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
-    if (item.reason === "deliveries_held") return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.deliveries_held"), this.ctx.t("needs.deliveries_held_step"));
+    if (item.reason === "deliveries_held" || item.reason === "unsent_text") return this.ctx.t("needs.deliveries_held_line", this.ctx.t(`needs.reason.${item.reason}`), this.ctx.t(`needs.${item.reason}_step`));
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
       : this.ctx.t(`needs.reason.${item.kiroChoice ? "kiro_choice" : item.reason}`);

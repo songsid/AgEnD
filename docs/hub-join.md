@@ -13,12 +13,12 @@ Members sign in with the organization directory configured for this Hub. Joining
 The administrator needs an HTTPS address members can reach, a directory reachable over LDAPS, a read-only directory service account and the first administrator’s directory login name. Give the Hub and the Fleet dashboard different host names. If you generate a certificate, share the displayed fingerprint so members can verify it.
 
 1. Run `agend web` on the computer that will host the Hub. In the dashboard it opens, choose **Settings → Hub → Set up a Hub → Set up on this computer**.
-2. Enter the browser and member transport addresses, directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
+2. Under **Where will people open the Hub?**, enter the name, for example `hub.example.com`. AgEnD works out the other addresses and ports, and tells you if the name doesn't lead to this computer yet. Then enter the directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
 3. When the page shows the Hub is ready, choose **Open Hub sign-in**. The named administrator receives the role on their first organization sign-in. Open **Administration** to choose who can join.
 
-![Hub setup showing separate browser and member transport addresses.](../website/public/assets/hub-join/setup.en.png)
+![The first step of the Hub setup, with one question about the address.](../website/public/assets/hub-join/setup.en.png)
 
-The screenshot uses loopback listeners for a local demonstration. For members to connect, each advertised address must reach its corresponding listener, either directly on the network or through configured forwarding.
+The Hub uses port 19443 for browsers and 19444 for Fleets, unless you enter another port. Members must be able to reach both. If a reverse proxy passes connections on, for example from port 443, check the values under **Addresses and ports in detail**.
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 
@@ -36,7 +36,7 @@ You need the **Hub address** from your Hub administrator, for example `hub.examp
 2. In **Hub address**, type the address. `hub.example.com` is enough; you don't need `https://`. There is no switch to turn on first: connecting turns on this Fleet's Hub membership by itself.
    - **With a join code:** type the address, a space, then the code: `hub.example.com K7QF-3M9P`. You can also paste the whole message your administrator copied for you ("In AgEnD Settings → Hub, enter hub.example.com and this code.", with the code below it). The page picks out the address and the code, and says **Join code included.**
    - A code typed on its own gets: "That is a join code. Put the Hub address before it, with a space."
-3. Wait a moment. The page looks the Hub up and shows **Found "*Hub name*". This Fleet will appear as "*name*".** The name is this computer's name. To use another one, choose **Rename**.
+3. Wait a moment. The page looks the Hub up and shows **Found "*Hub name*".** Below it, **Fleet name** is the name that members and your Hub administrator see. Leave it empty to use this computer's name.
 4. Press **Sign in with organization account**. A new tab opens on the Hub. Sign in there with your organization account. If the page first asks you to confirm that it is really you connecting this Fleet, choose **Go to the confirm card** and confirm there; the Hub sign-in opens after that.
 5. When it is done, the Hub tab says it is connected and closes by itself. Your Fleet's page updates on its own and shows the Hub's name and **Connected with *your name*'s organization account · This Fleet is called "*name*"**.
 

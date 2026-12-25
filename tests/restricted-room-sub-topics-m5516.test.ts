@@ -71,6 +71,26 @@ it("switching a room to restricted reaches its running terminal sub-topic and it
   for (const daemon of [own, child]) expect(daemon.classicRestriction).toBeUndefined();
 });
 
+it("M-5529: a running sub-topic whose CLI the guard doesn't cover is named with the reason, and isn't told to restart", () => {
+  const r = rig(), guards: Record<string, object> = {
+    old: { state: "not-covered", backend: "claude-code", version: "2.1.340", reason: "unsupported-version" },
+    other: { state: "not-covered", backend: "codex", reason: "unsupported-backend" },
+    partial: { state: "not-covered", backend: "claude-code", version: "2.1.358", reason: "missing-selected-mcp" },   // the base guard runs
+    covered: { state: "ready", backend: "claude-code", version: "2.1.358" },
+  };
+  const children = Object.fromEntries(Object.entries(guards).map(([name, guard]) => {
+    const child = r.subTopic(name, "terminal", name === "old" ? { display_name: "Release notes" } : {});
+    child.backend.classicNativeGuard = () => guard;
+    return [name, child];
+  }));
+  expect(r.page().subTopicsNotCovered).toBeUndefined();                             // a room without limits has none to miss
+  const page = r.change("restricted");
+  expect(page.subTopicsToRestart).toEqual([]);
+  expect(page.subTopicsNotCovered).toEqual([{ name: "Release notes", guard: expect.objectContaining(guards.old!) }, { name: "other", guard: expect.objectContaining(guards.other!) }]);
+  children.old.getProcessStatus = () => "stopped";
+  expect(r.page().subTopicsNotCovered!.map((s: { name: string }) => s.name)).toEqual(["other"]);
+});
+
 it("a terminal sub-topic starts in a restricted room, with the room's limits", () => {
   const r = rig(true);
   const child = r.subTopic("child", "terminal");

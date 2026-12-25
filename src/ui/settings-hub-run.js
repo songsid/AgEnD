@@ -8,7 +8,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { api, confirmedWrite } from "./settings-confirm.js";
 register("hubRun", {
   en: {
-    title: "Run this Hub", on: "Run this Hub",
+    title: "Run this Hub", on: "Run this Hub", open: "Open Hub sign-in",
     hint: "When this is off, the Hub stops: nobody can sign in to it, and chats with shared agents wait until it runs again. Its settings, people and records are kept.",
     stopTitle: "Stop this Hub?", stopAsk: "The Hub becomes unavailable and shared Agent chats pause. Valid sign-ins can resume when you turn it on again. Nothing is deleted.",
     summary_on: "Start this Hub. People can sign in again and shared Agent chats resume.", summary_off: "Stop this Hub and pause shared Agent chats. Valid sign-ins can resume after Run. Nothing is deleted.",
@@ -18,7 +18,7 @@ register("hubRun", {
     unavailable: "This switch applies once this fleet's Hub is set up.",
   },
   "zh-TW": {
-    title: "執行這個 Hub", on: "執行這個 Hub",
+    title: "執行這個 Hub", on: "執行這個 Hub", open: "開啟 Hub 登入",
     hint: "關閉後 Hub 會停止：沒有人能登入，與分享的 Agent 的對話會暫停，直到再次開啟。設定、人員和紀錄都會保留。",
     stopTitle: "要停止這個 Hub 嗎？", stopAsk: "Hub 暫時無法使用，與分享的 Agent 的對話會暫停。再次開啟後，仍有效的登入狀態可以恢復。不會刪除任何資料。",
     summary_on: "啟動這個 Hub。大家可以再次登入，與分享的 Agent 的對話會恢復。", summary_off: "停止這個 Hub，暫停與分享的 Agent 的對話。再次開啟後，仍有效的登入狀態可以恢復。不會刪除任何資料。",
@@ -30,7 +30,12 @@ register("hubRun", {
 });
 const copy = (key) => t(`hubRun.${key}`);
 
-export function HubRunSettings() {
+/** M-5075: this Hub's own sign-in page, from the origin the fleet's server gave the page; only a bare HTTPS origin. */
+export function hubSignInHref(origin) {
+  try { const u = new URL(String(origin || "")); return u.protocol === "https:" && u.origin === String(origin).replace(/\/$/, "") ? `${u.origin}/ui/hub` : null; } catch { return null; }
+}
+export function HubRunSettings({ hubOrigin = "" } = {}) {
+  const signIn = hubSignInHref(hubOrigin);
   const [view, setView] = useState(null), [busy, setBusy] = useState(false), [messageKey, setMessageKey] = useState("");
   useEffect(() => {
     let live = true;
@@ -56,6 +61,7 @@ export function HubRunSettings() {
     <p class="note">${copy("hint")}</p>
     ${!view && !messageKey ? html`<${Skeleton} variant="form" lines=${2} />` : null}
     ${view ? html`<label class="check"><input type="checkbox" class="s-ui-toggle" id="hubRunOn" checked=${view.enabled} disabled=${busy} onChange=${toggle} /> ${copy("on")}</label>` : null}
+    ${view?.enabled && signIn ? html`<div class="field-row"><a class="btn btn-sm" href=${signIn} target="_blank" rel="noopener noreferrer">${copy("open")}</a></div>` : null}
     ${messageKey ? html`<p role="status" class=${messageKey === "busy" || messageKey === "failed" ? "err" : "note"}>${copy(messageKey)}</p>` : null}
   </section>`;
 }

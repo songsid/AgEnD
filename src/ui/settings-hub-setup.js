@@ -42,7 +42,23 @@ export async function setupCaFingerprints(pem) {
     return [...new Uint8Array(sha)].map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(":");
   }));
 }
-const defaults = () => ({ name: "", webOrigin: "", memberOrigin: "", webHost: "127.0.0.1", webPort: "19443", memberHost: "127.0.0.1", memberPort: "19444", coexistence: "dedicated",
+/**
+ * M-5075 (A2): one answer, "Where will people open the Hub?", gives the other addresses: Fleets use the next port, and this computer
+ * listens on the same two. A port below 1024 (443) stands for a reverse proxy in front: the Hub itself then keeps to 19443. null: not an address.
+ */
+const WEB_PORT = 19443, DERIVED = ["webOrigin", "memberOrigin", "webPort", "memberPort", "webHost", "memberHost"];
+export function setupAddress(text) {
+  const raw = String(text).trim(), full = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : "https://" + raw;
+  let u; try { u = new URL(full); } catch { return null; }
+  if (!raw || u.protocol !== "https:" || !u.hostname || u.hostname.endsWith(".") || u.username || u.password || u.pathname !== "/" || u.search || u.hash) return null;
+  // The URL drops ":443", the default: somebody who typed it meant it.
+  const port = u.port ? Number(u.port) : /:0*443\/?$/.test(full) ? 443 : WEB_PORT, webPort = port < 1024 ? WEB_PORT : port, memberPort = webPort === 65535 ? 65534 : webPort + 1;
+  if (!port) return null;
+  return { host: u.hostname.replace(/^\[|\]$/g, ""), port, webOrigin: new URL(`https://${u.hostname}:${port}`).origin, memberOrigin: `https://${u.hostname}:${memberPort}`, webPort: String(webPort), memberPort: String(memberPort) };
+}
+const PLACES = ["here", "this-computer", "self", "elsewhere", "unresolved"], PLACE_TEXT = { "this-computer": "placeOnly", self: "placeSelf", elsewhere: "placeElsewhere", unresolved: "placeUnresolved" };
+/** `own`: the derived fields somebody changed by hand; the answer no longer changes those. */
+const defaults = () => ({ name: "", address: "", own: [], webOrigin: "", memberOrigin: "", webHost: "", webPort: "", memberHost: "", memberPort: "", coexistence: "dedicated",
   certificate: "generate", certPem: "", keyPem: "", realm: "", profile: "ad", url: "", baseDn: "", bindDn: "", bindPassword: "", ca: "system", caPem: "", loginAttribute: "", userFilter: "", timeoutMs: "5000", administratorLogin: "", contentDays: "30", eventDays: "90" });
 const httpsOrigin = value => { try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && u.pathname === "/" && !u.search && !u.hash; } catch { return false; } };
 const directoryEndpoint = value => {
@@ -76,11 +92,16 @@ function Field({ name, form, update, type = "text", hint, required = true, max =
  * `onHold(on)`: true from the moment Create commits (Prism #5734 r2: the fleet can learn of its new Hub before the commit answers), so
  * the section keeps this card, its checks and its sign-in link, beside Run this Hub; false when the commit is refused or the session ends.
  */
-export function HubSetupSettings({ onHold } = {}) {
+export function HubSetupSettings({ onHold, onOpen } = {}) {
   const hold = on => { try { onHold?.(on); } catch { /* the section keeps its own view */ } };
   const [view, setView] = useState(null), [step, setStep] = useState(0), [form, setForm] = useState(defaults), [busy, setBusy] = useState(false), [error, setFailureCode] = useState(""),
     [probe, setProbe] = useState(null), [fingerprints, setFingerprints] = useState([]), [caChecked, setCaChecked] = useState(false), [caError, setCaError] = useState(false),
     [review, setReview] = useState(null), [created, setCreated] = useState(null), [uncertain, setUncertain] = useState(false), [readiness, setReadiness] = useState("checking"), [readAttempt, setReadAttempt] = useState(0);
+  // M-5075: the section folds the card for joining another Hub while this form is open, and still when it says that the Hub was created.
+  const filling = step > 0 || !!created;
+  useEffect(() => { try { onOpen?.(filling); } catch { /* the section keeps its own view */ } }, [filling]);
+  // M-5075: where the entered name leads, asked once per name on Continue; and whether the details are open.
+  const [place, setPlace] = useState(null), [detail, setDetail] = useState(false);
   const life = useRef(0), running = useRef(false), requests = useRef(new Set()), draft = useRef(null), probeRef = useRef(null), caGeneration = useRef(0);
   const current = n => n === life.current && hubSetupMarked() && !(typeof window !== "undefined" && window.AgendAuth?.sessionEnded?.());
   const send = async (action, body, signal) => {
@@ -105,7 +126,7 @@ export function HubSetupSettings({ onHold } = {}) {
     send("", undefined, abort.signal).then(v => {
       if (!current(n)) return;
       if (v?.v !== 1 || typeof v.initialized !== "boolean" || typeof v.incomplete !== "boolean" || typeof v.existingFleet !== "boolean") { setFailureCode("unsupported"); return; }
-      setView(v); setForm(f => ({ ...f, coexistence: v.existingFleet ? "" : "dedicated" }));
+      setView(v); setForm(f => ({ ...f, coexistence: v.existingFleet ? "same-user-pilot" : "dedicated" }));
     }, e => { if (current(n)) setFailureCode(e.code || "unavailable"); }).finally(() => requests.current.delete(abort));
     const off = typeof window !== "undefined" ? window.AgendAuth?.onSessionEnd?.(() => {
       life.current++; for (const r of requests.current) r.abort(); setForm(defaults()); setReview(null); setProbe(null); setCreated(null); setFailureCode("denied");
@@ -151,15 +172,37 @@ export function HubSetupSettings({ onHold } = {}) {
   const update = (name, value) => {
     clearDraft(); setFailureCode("");
     if (["url", "ca"].includes(name)) { clearProbe(); setCaChecked(false); setFingerprints([]); }
-    setForm(f => ({ ...f, [name]: value, ...(name === "url" ? { caPem: "" } : {}) }));
+    setForm(f => ({ ...f, [name]: value, ...(name === "url" ? { caPem: "" } : {}), ...(name === "address" ? derived(value, f) : DERIVED.includes(name) ? { own: [...new Set([...f.own, name])] } : {}) }));
   };
+  // The answer's own values, without what was changed by hand; the listening address is known only after the lookup.
+  const derived = (text, f) => { const a = setupAddress(text); return Object.fromEntries(DERIVED.filter(k => !f.own.includes(k)).map(k => [k, a?.[k] ?? ""])); };
+  const addresses = Array.isArray(view?.addresses) ? view.addresses.filter(a => typeof a === "string" && a.length <= 64) : null;
+  const listenOn = host => { clearDraft(); setFailureCode(""); setForm(f => ({ ...f, webHost: host, memberHost: host, own: [...new Set([...f.own, "webHost", "memberHost"])] })); };
+  const checkAddress = () => run(async (n, signal) => {
+    const a = setupAddress(form.address); if (!a) throw { code: "addressInvalid" };
+    // Sign-ins are kept per host name, whatever the port: the Hub can't share the one this page is open at.
+    if (typeof location !== "undefined" && a.host === location.hostname.replace(/^\[|\]$/g, "")) throw { code: "sameHost" };
+    let hosts = { webHost: form.webHost.trim(), memberHost: form.memberHost.trim() };
+    if (addresses && place?.host !== a.host) {
+      const r = await send("/address", { host: a.host }, signal); if (!current(n)) return;
+      if (!PLACES.includes(r?.place)) throw { code: "unsupported" };
+      const known = typeof r.listen === "string" ? r.listen : addresses.length === 1 ? addresses[0] : "";
+      hosts = Object.fromEntries(Object.entries(hosts).map(([k, v]) => [k, form.own.includes(k) ? v : known]));
+      setForm(f => ({ ...f, ...hosts })); setPlace({ host: a.host, place: r.place });
+      // Anything but a plain yes is said first; the next Continue goes on.
+      if (r.place !== "here" && !(r.place === "self" && known)) { if (!hosts.webHost && !addresses.length) setDetail(true); return; }
+    }
+    if (!hosts.webHost || !hosts.memberHost) { setDetail(true); throw { code: "needListen" }; }
+    if (!httpsOrigin(form.webOrigin.trim()) || !httpsOrigin(form.memberOrigin.trim()) || !validInt(form.webPort, 1, 65535) || !validInt(form.memberPort, 1, 65535) || Number(form.webPort) === Number(form.memberPort)) { setDetail(true); throw { code: "invalid" }; }
+    setStep(2);
+  });
   const field = (name, props = {}) => html`<${Field} name=${name} form=${form} update=${update} ...${props} />`;
   const select = (name, choices, hint) => html`<label class="field" for=${"hubSetup-" + name}>${hs(name)}<select id=${"hubSetup-" + name} value=${form[name]} onChange=${e => update(name, e.target.value)} required>
     ${choices.map(([value, key]) => html`<option value=${value}>${hs(key)}</option>`)}
     </select>${hint ? html`<small class="note">${hs(hint)}</small>` : null}</label>`;
   const next = e => {
     e.preventDefault(); if (running.current) return;
-    if (step === 1 && (!httpsOrigin(form.webOrigin.trim()) || !httpsOrigin(form.memberOrigin.trim()) || !validInt(form.webPort, 1, 65535) || !validInt(form.memberPort, 1, 65535) || Number(form.webPort) === Number(form.memberPort) || !form.coexistence)) { setFailureCode("invalid"); return; }
+    if (step === 1) { void checkAddress(); return; }
     if (step === 2 && !directoryEndpoint(form.url.trim())) { setFailureCode("invalid"); return; }
     if (step === 2 && form.ca !== "system" && (!fingerprints.length || !caChecked || caError)) { setFailureCode("trust"); return; }
     setFailureCode(""); setStep(step + 1);
@@ -207,14 +250,18 @@ export function HubSetupSettings({ onHold } = {}) {
       if (current(n)) { setUncertain(true); setReview(null); setForm(defaults()); setFailureCode("uncertain"); }
     }
   });
-  const cancel = () => { clearDraft(); clearProbe(); setForm({ ...defaults(), coexistence: view?.existingFleet ? "" : "dedicated" }); setStep(0); setFailureCode(""); };
+  const cancel = () => { clearDraft(); clearProbe(); setForm({ ...defaults(), coexistence: view?.existingFleet ? "same-user-pilot" : "dedicated" }); setPlace(null); setDetail(false); setStep(0); setFailureCode(""); };
   const blocked = view?.initialized ? "initialized" : view?.incomplete ? "incomplete" : "";
   const message = error === "unsupported" || error === "caInvalid" || error === "uncertain" ? hs(error) : setupError(error, form.administratorLogin);
+  const answer = setupAddress(form.address);
+  // The form is longer than a phone: an error, above it, comes into view.
+  const errorAt = useRef(null);
+  useEffect(() => { if (error) errorAt.current?.scrollIntoView?.({ block: "center" }); }, [error]);
   const titles = ["title", "hub", "directory", "administrator", "review"];
   return html`<section class="card s-group hub-setup" id="hub-setup"><h3>${hs(created ? "created" : "title")}</h3>
     <p class="note">${created ? readyText("hint") : hs("hint")}</p>
     ${!view && !error ? html`<${Skeleton} variant="form" lines=${2} />` : null}
-    ${error ? html`<${ErrorState} message=${message} />` : null}
+    ${error ? html`<div ref=${errorAt}><${ErrorState} message=${message} /></div>` : null}
     ${blocked || uncertain || error === "unsupported" || (!view && error) ? html`<p class="note">${blocked ? hs(blocked) : ""}</p><div class="s-row"><a class="btn" href="/settings/hub">${hs("reload")}</a></div>` : null}
     ${created ? html`<p class="note" role="status">${readyText(readiness)}</p>
       <div class="s-row">${readiness === "ready" ? html`<a class="btn btn-primary" href=${created.webOrigin + "/ui/hub"} target="_blank" rel="noopener noreferrer">${hs("open")}</a>`
@@ -223,9 +270,14 @@ export function HubSetupSettings({ onHold } = {}) {
       <p class="note" role="status">${step} / 4 · ${hs(titles[step])}</p>
       <form class="form" onSubmit=${step === 3 ? prepare : step === 4 ? e => e.preventDefault() : next}>
       <fieldset class="form" disabled=${busy}>
-      ${step === 1 ? html`${field("name", { required: false, max: HUB_NAME_MAX, hint: "nameHint" })}<div class="grid2">${field("webOrigin", { type: "url" })}${field("memberOrigin", { type: "url" })}</div><p class="note">${hs("addressHint")}</p>
-        <div class="grid2">${field("webHost")}${field("webPort", { type: "number", min: 1, maxNumber: 65535 })}${field("memberHost")}${field("memberPort", { type: "number", min: 1, maxNumber: 65535 })}</div><p class="note">${hs("listenHint")}</p>
-        ${select("coexistence", [["", "choose"], ["dedicated", "dedicated"], ["same-user-pilot", "shared"]], "coexistenceHint")}
+      ${step === 1 ? html`${field("name", { required: false, max: HUB_NAME_MAX, hint: "nameHint" })}${field("address", { hint: "addressExample" })}
+        ${addresses?.length ? html`<div class="field-row hub-setup-here"><span class="note">${hs("addressHere")}</span>${addresses.map(a => html`<button type="button" class="btn btn-sm mono" key=${a} onClick=${() => update("address", a.includes(":") ? `[${a}]` : a)}>${a}</button>`)}</div>` : null}
+        ${answer ? html`<p class="note hub-setup-plan" role="status">${hs("plan", form.webOrigin, form.memberOrigin)}${form.webHost && form.webHost === form.memberHost ? html`<br />${hs("planListen", form.webHost, form.webPort, form.memberPort)}` : null}${answer.port < 1024 ? html`<br />${hs("planProxy", answer.port, form.webPort)}` : null}</p>` : null}
+        ${view.existingFleet ? html`<p class="note">${hs("besideFleet")}</p>` : null}
+        <details class="s-ui-disclosure" open=${detail} onToggle=${e => setDetail(e.target.open)} onInvalidCapture=${() => setDetail(true)}><summary>${hs("addressDetail")}</summary><div class="s-disclosure-body form">
+        <div class="grid2">${field("webOrigin", { type: "url", required: false })}${field("memberOrigin", { type: "url", required: false })}</div><p class="note">${hs("addressHint")}</p>
+        <div class="grid2">${field("webHost", { required: false })}${field("webPort", { type: "number", min: 1, maxNumber: 65535, required: false })}${field("memberHost", { required: false })}${field("memberPort", { type: "number", min: 1, maxNumber: 65535, required: false })}</div><p class="note">${hs("listenHint")}</p>
+        ${select("coexistence", [["dedicated", "dedicated"], ["same-user-pilot", "shared"]], "coexistenceHint")}</div></details>
         ${select("certificate", [["generate", "generate"], ["import", "import"]], "certificateHint")}
         ${form.certificate === "import" ? html`${field("certPem", { multiline: true, max: 65536 })}${field("keyPem", { multiline: true, max: 16384 })}` : null}` : null}
       ${step === 2 ? html`<div class="grid2">${field("realm", { max: 64, hint: "realmHint" })}${select("profile", [["ad", "ad"], ["openldap", "openldap"]])}</div>${field("url", { type: "url" })}${field("baseDn", { max: 1024 })}${field("bindDn", { max: 1024 })}${field("bindPassword", { type: "password", max: 4096, hint: "secretHint" })}
@@ -252,10 +304,14 @@ export function HubSetupSettings({ onHold } = {}) {
         <div class="kv"><span class="k">${hs("ca")}</span><span class="v">${form.ca === "system" ? hs("system") : html`<span>${fingerprints.map(fp => html`<${Fingerprint} value=${fp} />`)}</span>`}</span></div>
         </div></details>
         <p class="note">${hs("expires")}: ${dateTimeText(review.expiresAt)}</p><p class="note">${hs("reviewHint")}</p>` : null}
+      ${/* Right above the buttons: that is where Continue was pressed. */ ""}
+      ${step === 1 && answer && place?.host === answer.host && PLACE_TEXT[place.place] ? html`<div class="form hub-setup-place"><p role="alert">${hs(PLACE_TEXT[place.place], answer.host)}</p>
+        ${place.place !== "this-computer" && addresses?.length > 1 ? html`<label class="field" for="hubSetup-listenOn">${hs("listenOn")}<select id="hubSetup-listenOn" value=${form.webHost} onChange=${e => listenOn(e.target.value)} required>
+          ${form.webHost && addresses.includes(form.webHost) ? null : html`<option value=${form.webHost}>${form.webHost}</option>`}${addresses.map(a => html`<option value=${a}>${a}</option>`)}</select></label>` : null}</div>` : null}
       <div class="s-row">
         ${step > 1 ? html`<button class="btn" type="button" onClick=${() => { clearDraft(); setFailureCode(""); setStep(step === 4 ? (form.certificate === "import" ? 1 : 2) : step - 1); }}>${hs("back")}</button>` : null}
         ${step < 4 ? html`<button class="btn btn-primary" type="submit">${hs(step === 3 ? "test" : "next")}</button>` : html`<button class="btn btn-primary" type="button" disabled=${!review} onClick=${commit}>${hs("create")}</button>`}
         <button class="btn btn-ghost" type="button" onClick=${cancel}>${hs("cancel")}</button>
-      </div></fieldset></form>${busy ? html`<p class="note" role="status">${hs(step === 4 ? "creating" : "testing")}</p>` : null}` : null}
+      </div></fieldset></form>${busy ? html`<p class="note" role="status">${hs(step === 4 ? "creating" : step === 1 ? "checkingAddress" : "testing")}</p>` : null}` : null}
   </section>`;
 }

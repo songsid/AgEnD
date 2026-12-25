@@ -129,6 +129,21 @@ describe("Permissions: a ClassicBot room", () => {
       expect((await mountWith(ContactPermissionsPanel, { name: "classic-ops" })).pg.root.querySelector(".contact-sub-topics-restart")).toBeNull();
     }
   });
+  it("M-5529: running sub-topics the guard doesn't cover are listed with their CLI and the reason; none, no list", async () => {
+    let list: object[] | undefined = [{ name: "Release notes", guard: { state: "not-covered", backend: "claude-code", version: "2.1.340", reason: "unsupported-version" } },
+      { name: "Bugs", guard: { state: "not-covered", backend: "codex", reason: "some-new-code" } }];
+    api({ "GET /ui/api/instances/classic-ops/contact-permissions": () => ({ body: roomPerm({ mode: "restricted", suggestRestricted: false, subTopicsNotCovered: list as any }) }) });
+    const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;
+    const { pg } = await mountWith(ContactPermissionsPanel, { name: "classic-ops" });
+    const box = pg.root.querySelector(".contact-sub-topics-not-covered") as any;
+    expect(text(box.querySelector("p"))).toBe("These running sub-topics aren't covered by the guard, so their CLI keeps its normal permissions:");
+    expect([...box.querySelectorAll("li")].map((li: any) => text(li))).toEqual(["Release notes (claude-code 2.1.340): This version of the backend isn't covered by the guard.",
+      "Bugs (codex): The guard reported a state this page doesn't know."]);
+    for (list of [[], undefined]) {
+      const first = mounted.pop()!; await first.unmount(); first.restore();
+      expect((await mountWith(ContactPermissionsPanel, { name: "classic-ops" })).pg.root.querySelector(".contact-sub-topics-not-covered")).toBeNull();
+    }
+  });
   it("the guard: its state as said (restart needed), and coverage the contract doesn't name is never shown as Active", async () => {
     api({ "GET /ui/api/instances/classic-ops/contact-permissions": () => ({ body: roomPerm({ nativeGuard: { state: "bogus" as any, backend: "x" } }) }) });
     const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;
