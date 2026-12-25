@@ -76,13 +76,21 @@ describe("the owner's message", () => {
   }
   it("en: one, readable by others, once over two starts; no name in the log", async () => {
     const { x, sent, log } = await started("en", ["deploy-key"]);
-    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on this computer can read them.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on this computer can read it.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
   });
   it("en: a long list is cut after ten names", async () => {
     const names = Array.from({ length: 12 }, (_, i) => `key-${String(i).padStart(2, "0")}`), { sent } = await started("en", names, 0o600);
     expect(sent[0]).toContain(`couldn't move 12 secrets of atlas into the encrypted store: ${names.slice(0, 10).join(", ")} and 2 more.`); expect(sent[0]).not.toContain("Other accounts");
   });
-  it("zh-TW", async () => {
+  it("en: several, readable by others", async () => {
+    const { x, sent } = await started("en", ["a-key", "b-key"]);
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 2 secrets of atlas into the encrypted store: a-key, b-key. Save them again in the agent's settings, then delete the files in ${x.folder}.\nOther accounts on this computer can read them.`]);
+  });
+  it("zh-TW: one", async () => {
+    const { x, sent } = await started("zh-TW", ["a-key"]);
+    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 1 筆機密移到加密的儲存區：a-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這個檔案。`]);
+  });
+  it("zh-TW: several", async () => {
     const { x, sent } = await started("zh-TW", ["a-key", "b-key"]);
     expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 2 筆機密移到加密的儲存區：a-key、b-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這些檔案。`]);
   });
