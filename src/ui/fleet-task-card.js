@@ -29,6 +29,7 @@ import { FlowLines, SubRows, flowContext, handoffsMoving, hasFlow, subLine } fro
 import { wakesMoving } from "./fleet-task-wake.js";
 import { openedCard } from "./task-unread.js";
 import { LeaderRow, WatchersRow } from "./fleet-task-follow.js";
+import { CardSubTopicBar, groupedAssigneeChoices } from "./fleet-task-sub-topic.js";
 
 register("taskcard", {
   en: {
@@ -57,7 +58,7 @@ register("taskcard", {
     logTip: "A one-line work note an agent or member wrote down — not a comment",
     evCreated: "opened it", evMoved: "{0} → {1}", evAuto: " (automatic)", evAssigned: "assignee {0} → {1}", evUpdated: "changed {0}", evCommented: "commented", evLogged: "log: {0}", evWatchers: "changed watchers: {0}",
     fTitle: "title", fGoal: "goal", fScope: "scope", fContext: "context", fState: "state", fResult: "result", fBlockedReason: "blocked reason", fSize: "size",
-    fPriority: "priority", fNeedsReview: "needs review", fDependsOn: "dependencies", fAcceptance: "acceptance", fProjectId: "project",
+    fPriority: "priority", fNeedsReview: "needs review", fDependsOn: "dependencies", fAcceptance: "acceptance", fProjectId: "project", fSubTopic: "sub-topic",
     position: "Position", moveUp: "Move up", moveDown: "Move down", properties: "Properties", crumbs: "Where this card is", backBoard: "Back to the board", backList: "Back to the list", backCommand: "Back to command",
     dispatcher: "Dispatched by", dispatcherHint: "A blocked card's question goes to them first", dispatcherMe: "Me", dispatcherNone: "Nobody",
     dispatcherPerson: "{0} (a person)", fDispatcher: "dispatcher",
@@ -92,7 +93,7 @@ register("taskcard", {
     logTip: "Agent 或成員記下的一行工作紀錄，不是留言",
     evCreated: "建立卡片", evMoved: "{0}→{1}", evAuto: "（自動）", evAssigned: "負責人 {0}→{1}", evUpdated: "修改{0}", evCommented: "留言", evLogged: "紀錄：{0}", evWatchers: "修改關注者：{0}",
     fTitle: "標題", fGoal: "目標", fScope: "範圍", fContext: "背景", fState: "目前狀態", fResult: "產出", fBlockedReason: "卡住原因", fSize: "大小",
-    fPriority: "優先級", fNeedsReview: "需要確認", fDependsOn: "相依", fAcceptance: "驗收條件", fProjectId: "專案",
+    fPriority: "優先級", fNeedsReview: "需要確認", fDependsOn: "相依", fAcceptance: "驗收條件", fProjectId: "專案", fSubTopic: "子主題",
     position: "位置", moveUp: "往上移", moveDown: "往下移", properties: "屬性", crumbs: "這張卡的位置", backBoard: "回到看板", backList: "回到清單", backCommand: "回到 Fleet 指揮",
     dispatcher: "派工", dispatcherHint: "卡住要決定的事會先通知派工者", dispatcherMe: "我", dispatcherNone: "（沒有）",
     dispatcherPerson: "{0}（人）", fDispatcher: "派工者",
@@ -159,14 +160,32 @@ export function statusItems(card, act) {
   }));
 }
 
-/** Who a card can go to: nobody, each instance (one with the board off is listed, disabled), and Other… for any name. */
-export function assigneeItems(card, names, boardOff, act) {
-  const all = [...new Set([...names, card.assignee].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+/** Who a card can go to: nobody, each Agent (with open sub-topics indented under their parent Agent, archived sub-topics filtered unless currently assigned), and Other… for any name. */
+export function assigneeItems(card, names, boardOff, act, instances = null) {
+  const list = Array.isArray(instances) ? instances : (appStore.get().instances || []);
+  const nameSet = new Set([...(names || []), card.assignee].filter(Boolean));
+  const matchedInsts = list.filter((i) => i && i.name && nameSet.has(i.name));
+  const choices = matchedInsts.length
+    ? groupedAssigneeChoices(matchedInsts, card.assignee, boardOff, [...nameSet])
+    : [...nameSet].sort((a, b) => a.localeCompare(b)).map((n) => ({
+      name: n,
+      label: n,
+      isSubTopic: false,
+      archived: false,
+      off: boardOff.includes(n) && n !== card.assignee,
+    }));
   return [
     { key: "none", label: t("taskcard.unassign"), checked: !card.assignee, onSelect: () => act(null) },
-    ...all.map((n) => {
-      const off = boardOff.includes(n) && n !== card.assignee;
-      return { key: `n:${n}`, label: off ? t("tasks.boardOff", n) : n, checked: card.assignee === n, disabled: off, title: off ? t("tasks.boardOffHint") : undefined, onSelect: () => act(n) };
+    ...choices.map((c) => {
+      const text = c.off ? t("tasks.boardOff", c.label) : c.label;
+      return {
+        key: `n:${c.name}`,
+        label: text,
+        checked: card.assignee === c.name,
+        disabled: c.off,
+        title: c.off ? t("tasks.boardOffHint") : (c.isSubTopic && c.branch ? `${c.name} (${c.branch})` : undefined),
+        onSelect: () => act(c.name),
+      };
     }),
     { key: "other", label: t("taskcard.other"), onSelect: () => act("\u0000other") },
   ];
@@ -439,6 +458,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
   const flowOn = derived && !finished && hasFlow(children, detail.handoffs, doing, ready);
   const flow = flowOn ? html`<${FlowLines} subs=${children} handoffs=${detail.handoffs} doing=${doing} ready=${ready} onOpen=${onOpen} />` : null;
   const batonLine = !isMain && card.status === "open" ? subLine(card, flowContext([card], detail.handoffs, doing, ready)) : null;
+  const lead = ((projects || []).find((x) => x.id === card.projectId) || {}).leadInstance || null;
   return html`<div class="tp" ref=${root} data-card=${card.id}>
     ${bar({ parent, actions: html`${copyBtn}${blockBtn}${more}` })}
     <div class="tp-grid">
@@ -471,7 +491,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
       <aside class="card tp-side" aria-label=${t("taskcard.properties")}>
         ${group("core", t("taskcard.groupCore"), html`
           ${row(t("taskcard.status"), html`<${PropChip} label=${t("taskcard.status")} items=${can ? statusItems(card, (to) => moved(() => moveCard(card, to))) : null} value=${html`<${StatusPill} status=${card.status} card=${card} />`} />`)}
-          ${row(t("taskcard.assignee"), html`<${PropChip} label=${t("taskcard.assignee")} items=${can && !finished ? assigneeItems(card, names, boardOff, chooseAssignee) : null} value=${html`<${Who} name=${card.assignee} empty=${t("taskcard.nobody")} />`} />`)}
+          ${row(t("taskcard.assignee"), html`<${PropChip} label=${t("taskcard.assignee")} items=${can && !finished ? assigneeItems(card, names, boardOff, chooseAssignee, instances) : null} value=${html`<${Who} name=${card.assignee} empty=${t("taskcard.nobody")} />`} />`)}
           ${row(t("taskcard.priority"), html`<${PropChip} label=${t("taskcard.priority")} value=${html`<span class=${`tp-prio p-${card.priority}`}><${CardPriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>`}
             items=${can ? radioItems(PRIORITY_CHOICES, card.priority, (p) => t(`tasks.${p}`), (p) => save({ priority: p })) : null} />`)}
           ${row(t("taskcard.size"), html`<${PropChip} label=${t("taskcard.size")} value=${card.size ? t(`tasks.size${card.size}`) : t("tasks.sizeNone")}
@@ -495,6 +515,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
             ${can ? html`<button type="button" class="btn btn-ghost btn-sm" onClick=${editDeps}>${t("taskcard.edit")}</button>` : null}`)}
           ${place && (place.up || place.down) ? row(t("taskcard.position"), html`<button type="button" class="btn btn-ghost btn-sm" disabled=${!place.up} aria-label=${t("taskcard.moveUp")} title=${t("taskcard.moveUp")} onClick=${place.up}><${Icon} name="up" size=${16} /></button>
             <button type="button" class="btn btn-ghost btn-sm" disabled=${!place.down} aria-label=${t("taskcard.moveDown")} title=${t("taskcard.moveDown")} onClick=${place.down}><${Icon} name="down" size=${16} /></button>`) : null}`)}
+        <${CardSubTopicBar} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${lead} writable=${can} compact onChanged=${() => { void load(); reloadBoard(); }} />
         <p class="muted tp-opened">${t("taskcard.opened", card.createdBy, relTime(card.createdAt), relTime(card.updatedAt))} · ${t("taskcard.version", card.version)}</p>
       </aside>
 

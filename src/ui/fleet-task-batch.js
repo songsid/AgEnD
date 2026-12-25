@@ -12,6 +12,7 @@ import * as taskCommon from "./fleet-task-common.js";
 const BatchStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+import { groupedAssigneeChoices } from "./fleet-task-sub-topic.js";
 
 register("taskbatch", {
   en: {
@@ -141,6 +142,7 @@ export async function runBatchAction({ cards, action, api = boardApi }) {
       if (action.kind === "status") {
         if (card.status === action.to) { skipped.push(card.id); continue; }
         const input = { version: card.version };
+        if (action.to === "done") input.closeSubTopic = action.closeSubTopic === true;
         if (action.reason !== undefined && action.reason !== "") {
           if (action.to === "blocked" || card.status === "review") input.reason = action.reason;
         }
@@ -149,7 +151,11 @@ export async function runBatchAction({ cards, action, api = boardApi }) {
         for (const n of notesForPeople(r && r.notes)) notes.push(n);
       } else if (action.kind === "cancel") {
         if (card.status === "cancelled") { skipped.push(card.id); continue; }
-        const input = { version: card.version, ...(action.reason ? { reason: action.reason } : {}) };
+        const input = {
+          version: card.version,
+          closeSubTopic: action.closeSubTopic === true,
+          ...(action.reason ? { reason: action.reason } : {}),
+        };
         const r = await api.move(card.id, "cancelled", input);
         ok.push(card.id);
         for (const n of notesForPeople(r && r.notes)) notes.push(n);
@@ -206,19 +212,16 @@ export function BatchBar({ selectedCards = [], projects = [], instances = [], bo
     onSelect: () => onAction({ kind: "status", to }),
   }));
 
-  const names = [...new Set((instances || []).map((i) => i.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const assigneeChoices = groupedAssigneeChoices(instances, null, boardOff);
   const assigneeItems = [
     { key: "as-none", label: t("tasks.nobody"), onSelect: () => onAction({ kind: "assignee", value: null }) },
-    ...names.map((n) => {
-      const off = boardOff.includes(n);
-      return {
-        key: `as-${n}`,
-        label: off ? t("tasks.boardOff", n) : n,
-        disabled: off,
-        title: off ? t("tasks.boardOffHint") : undefined,
-        onSelect: () => onAction({ kind: "assignee", value: n }),
-      };
-    }),
+    ...assigneeChoices.map((c) => ({
+      key: `as-${c.name}`,
+      label: c.off ? t("tasks.boardOff", c.label) : c.label,
+      disabled: c.off,
+      title: c.off ? t("tasks.boardOffHint") : (c.isSubTopic && c.branch ? `${c.name} (${c.branch})` : undefined),
+      onSelect: () => onAction({ kind: "assignee", value: c.name }),
+    })),
   ];
 
   const priorityItems = PRIORITIES.map((p) => ({

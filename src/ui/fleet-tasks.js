@@ -306,7 +306,7 @@ export function TaskBoardTab({ lease }) {
   // M-3668: how many days after it finished a main task leaves the board (0: never; an older server says nothing).
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
-    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
+    ? html`<${Home} cards=${cards} projects=${projects} boardOff=${boardOff} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
     : html`<${ProjectBoard} project=${project} projects=${projects} cards=${cards} boardOff=${boardOff} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
         savedViews=${savedViews} onApplyView=${applyView} onOpenSaveView=${() => setDialog({ kind: "saveView" })} onOpenManageViews=${() => setDialog({ kind: "manageViews" })}
@@ -406,7 +406,7 @@ export function TaskBoardTab({ lease }) {
     ${menuCard ? html`<${CardMenu} at=${{ x: menu.x, y: menu.y }} label=${t("taskmenu.label", menuCard.id)} onClose=${closeMenu}
       items=${cardMenuItems(menuCard, { writable, names, act: (a) => menuAct(menuCard, a) })} />` : null}
     ${ownerCard ? html`<${CardMenu} at=${{ x: ownerMenu.x, y: ownerMenu.y }} label=${t("taskowner.changeOf", ownerCard.assignee || t("tasks.nobody"))} onClose=${closeOwnerMenu}
-      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v))} />` : null}
+      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v), appStore.get().instances || [])} />` : null}
     ${dialog && dialog.kind === "main" ? html`<${CreateMainDialog} projects=${projects} project=${dialog.project} boardOff=${boardOff} onClose=${() => setDialog(null)}
       onCreated=${(id) => { if (!lease.current()) return; setDialog(null); reload(); openCard(id); }} />` : null}
     ${dialog && dialog.kind === "instances" ? html`<${InstancesDrawer} tick=${tick} onClose=${() => setDialog(null)} onOpen=${(id) => { setDialog(null); openCard(id); }} />` : null}
@@ -443,7 +443,7 @@ function InstancesButton({ onClick }) {
   return html`<button type="button" class="btn" title=${t("tasks.instancesTip")} onClick=${onClick}><${Icon} name="team" size=${16} /><span class="tb-btn-label">${t("tasks.instances")}</span></button>`;
 }
 
-function Home({ cards, projects, stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
+function Home({ cards, projects, boardOff = [], stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
@@ -459,7 +459,7 @@ function Home({ cards, projects, stats, tick = 0, writable, kbdCardId = null, on
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
-    <${Waiting} cards=${cards} projects=${projects} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
+    <${Waiting} cards=${cards} projects=${projects} boardOff=${boardOff} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
       ${toSort ? looseTile : null}
@@ -511,7 +511,7 @@ const HOME_WAIT_LIMIT = 4;
  * with 409 conflict & checklist guards, on-demand attachment thumbnails, and right-side Quick Peek drawer), showing the
  * project name per card and folding past HOME_WAIT_LIMIT (4) cards so the project grid stays within reach.
  */
-function Waiting({ cards, projects = [], tick = 0, writable, kbdCardId = null, onOpen, reload }) {
+function Waiting({ cards, projects = [], boardOff = [], tick = 0, writable, kbdCardId = null, onOpen, reload }) {
   const [showAll, setShowAll] = useState(false);
   const [peekId, setPeekId] = useState(null);
   const asks = useMemo(() => askCardsOf(cards), [cards]);
@@ -534,7 +534,15 @@ function Waiting({ cards, projects = [], tick = 0, writable, kbdCardId = null, o
     if (showAll && asks.length <= HOME_WAIT_LIMIT) setShowAll(false);
   }, [showAll, asks.length]);
 
-  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} tick=${tick} writable=${writable}
+  const peekLead = useMemo(() => {
+    if (!peekSummary) return null;
+    const pid = peekSummary.projectId !== null && peekSummary.projectId !== undefined
+      ? peekSummary.projectId
+      : (peekSummary.kind === "sub" && peekSummary.parentId ? byId.get(peekSummary.parentId)?.projectId : null);
+    return pid !== null && pid !== undefined ? ((projects || []).find((p) => p.id === pid)?.leadInstance || null) : null;
+  }, [peekSummary, byId, projects]);
+
+  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} boardOff=${boardOff} leadInstance=${peekLead} tick=${tick} writable=${writable}
     stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
     onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null;
 
@@ -753,7 +761,7 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
       <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${instances || []} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
         onAction=${(a) => void runBatch(a)} onClear=${() => { setSelectedIds(new Set()); setBatchReport(null); }} onDismissReport=${() => setBatchReport(null)} />`;
   };
-  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} boardOff=${boardOff} leadInstance=${lead} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
     onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
   const activeViewId = activeSavedViewId({ views: savedViews, display, filters, query });
 

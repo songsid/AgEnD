@@ -45,6 +45,8 @@ export interface SubTopicRecord {
   started_by: string;
   /** ISO time. */
   started_at: string;
+  /** Non-reused identity key minted when this sub-topic is created. */
+  key?: string;
   /** The parent's web message it branched from (`<boot>-<id>`), when started from a message. */
   branch_message?: string;
   state: SubTopicState;
@@ -90,6 +92,22 @@ export const SUB_TOPIC_REFUSED_TOOLS: ReadonlySet<string> = new Set(["create_ins
 export function subTopicOf(config: object | null | undefined): SubTopicRecord | null {
   const c = config as { parent?: unknown; sub_topic?: unknown } | null | undefined;
   return c && typeof c.parent === "string" && c.sub_topic && typeof c.sub_topic === "object" && !Array.isArray(c.sub_topic) ? c.sub_topic as SubTopicRecord : null;
+}
+
+/** Non-reused identity key for a sub-topic instance: prefers its minted `key`, falling back to `started_at`. */
+export function subTopicKeyOf(record: SubTopicRecord | null | undefined): string | null {
+  if (!record) return null;
+  if (typeof record.key === "string" && record.key.trim()) return record.key.trim();
+  if (typeof record.started_at === "string" && record.started_at.trim()) return record.started_at.trim();
+  return null;
+}
+
+/** Whether a card's bound sub-topic key matches a live sub-topic key (legacy cards without a key match by name). */
+export function subTopicKeyMatches(boundKey: string | null | undefined, liveKey: string | null | undefined): boolean {
+  const bound = typeof boundKey === "string" ? boundKey.trim() : "";
+  if (!bound) return true;
+  const live = typeof liveKey === "string" ? liveKey.trim() : "";
+  return !!live && bound === live;
 }
 
 /** Phase 2's per-agent switch (`card_sub_chats`), reserved: phase 1 reads it as off whatever is stored. */

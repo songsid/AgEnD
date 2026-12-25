@@ -10,6 +10,7 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { Icon } from "/assets/ui-icons.js";
 import { sectionPath } from "/assets/app-route.js";
+import { SubTopicMoveHost, archivedAssignedSubTopic, askSubTopicMovePrompt, resolveCardSubTopic, subTopicNoteText } from "./fleet-task-sub-topic.js";
 
 register("tasks", {
   en: {
@@ -439,10 +440,10 @@ export const boardApi = {
 };
 
 /** The notes a write brings that a person wants to hear, in the page's language (the rest are for agents). */
-const PERSON_NOTES = new Set(["review_waiting", "back_to", "deps_done", "deps_unmet"]);
+const PERSON_NOTES = new Set(["review_waiting", "back_to", "deps_done", "deps_unmet", "sub_topic_closing", "sub_topic_kept_shared", "sub_topic_close_failed", "sub_topic_reopened", "sub_topic_archived_notice"]);
 export function notesForPeople(notes) {
   return (notes || []).filter((n) => n && typeof n === "object" && PERSON_NOTES.has(n.key))
-    .map((n) => t(`tasks.note.${n.key}`, ...(n.args || []).map((a, i) => word(n.key, a, i))));
+    .map((n) => subTopicNoteText(n) ?? t(`tasks.note.${n.key}`, ...(n.args || []).map((a, i) => word(n.key, a, i))));
 }
 
 /** Over the temporary public link the board is read-only (its writes are refused there). */
@@ -482,49 +483,102 @@ export function AskHost() {
   const q = queue[0];
   const [text, setText] = useState("");
   useEffect(() => { setText(q ? q.initial : ""); }, [q && q.id]);
-  if (!q) return null;
-  const ok = !q.required || text.trim() !== "";
-  const submit = () => { if (ok) answerAsk(q.id, text.trim()); };
-  return html`<${Dialog} key=${q.id} title=${q.title} onClose=${() => answerAsk(q.id, null)}
-    actions=${html`<button type="button" class="btn" onClick=${() => answerAsk(q.id, null)}>${t("tasks.cancel")}</button>
-      <button type="button" class=${`btn ${q.danger ? "btn-danger" : "btn-primary"}`} disabled=${!ok} onClick=${submit}>${q.confirmLabel}</button>`}>
-    <form class="form" onSubmit=${(e) => { e.preventDefault(); submit(); }}>
-      <label class="field"><span>${q.label}</span>
-        <textarea rows="3" value=${text} onInput=${(e) => setText(e.target.value)}
-          onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}></textarea></label>
-    </form></${Dialog}>`;
+  const main = !q ? null : (() => {
+    const ok = !q.required || text.trim() !== "";
+    const submit = () => { if (ok) answerAsk(q.id, text.trim()); };
+    return html`<${Dialog} key=${q.id} title=${q.title} onClose=${() => answerAsk(q.id, null)}
+      actions=${html`<button type="button" class="btn" onClick=${() => answerAsk(q.id, null)}>${t("tasks.cancel")}</button>
+        <button type="button" class=${`btn ${q.danger ? "btn-danger" : "btn-primary"}`} disabled=${!ok} onClick=${submit}>${q.confirmLabel}</button>`}>
+      <form class="form" onSubmit=${(e) => { e.preventDefault(); submit(); }}>
+        <label class="field"><span>${q.label}</span>
+          <textarea rows="3" value=${text} onInput=${(e) => setText(e.target.value)}
+            onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}></textarea></label>
+      </form></${Dialog}>`;
+  })();
+  return html`${main}<${SubTopicMoveHost} />`;
 }
 
 /**
  * Moving a card: the text a move needs (why it is blocked, why it is sent back), then the request with the version the
  * person saw. When an agent changed the card in between (409), typed text is not lost: the card is read again and the
  * person is asked once more, the text in place, before it is sent to the card as it now is.
+ * Also prompts cleanly when the card has a bound sub-topic (close on done/cancel, reopen archived on send-back/unblock).
  * Resolves the board's answer, or null (backed out or refused; the refusal is toasted).
  */
 export async function moveCard(card, to, extra = {}) {
   const { again: _again, ...given } = extra;
   const input = { ...given };
+  const instances = appStore.get().instances || [];
+  const boundSub = resolveCardSubTopic(card, instances);
+  const openBoundSub = boundSub && boundSub.state === "open" ? boundSub : null;
+  const archivedBoundSub = archivedAssignedSubTopic(card, instances);
+
   if (to === "blocked" && !input.reason) {
     const r = await askText({ title: t("tasks.blockTitle", card.id), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
     if (r === null) return null;
     input.reason = r;
   }
   if (card.status === "review" && (to === "claimed" || to === "open") && !input.reason) {
-    const r = await askText({ title: t("tasks.sendBackTitle", card.id), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
-    if (r === null) return null;
-    input.reason = r;
+    if (archivedBoundSub && input.reopenSubTopic === undefined) {
+      const r = await askSubTopicMovePrompt({
+        title: t("tasks.sendBackTitle", card.id),
+        textLabel: t("tasks.sendBackLabel"),
+        requireText: true,
+        confirmLabel: t("tasks.sendBack"),
+        checkLabel: t("tasksub.reopenCheck", archivedBoundSub.title),
+        defaultChecked: true,
+      });
+      if (r === null) return null;
+      input.reason = r.text;
+      input.reopenSubTopic = r.checked;
+    } else {
+      const r = await askText({ title: t("tasks.sendBackTitle", card.id), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
+      if (r === null) return null;
+      input.reason = r;
+    }
   }
-  // Confirming a card with unticked checklist items asks first; a note there is the approval's.
+  // Confirming or marking done: combine any checklist-gap prompt with bound open sub-topic archive toggle in one dialog.
   const gap = card.status === "review" && to === "done" && input.reason === undefined ? checklistText(card) : "";
-  if (gap) {
+  if (to === "done" && openBoundSub && input.closeSubTopic === undefined) {
+    const shared = openBoundSub.otherOpenCards > 0;
+    const r = await askSubTopicMovePrompt({
+      title: gap ? t("tasks.confirmGapTitle", card.id) : t("tasksub.donePromptTitle", card.id),
+      textLabel: gap ? t("tasks.confirmGapLabel", gap) : null,
+      requireText: false,
+      confirmLabel: gap ? t("tasks.confirmAnyway") : t("tasks.confirm"),
+      note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
+      checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
+      defaultChecked: true,
+    });
+    if (r === null) return null;
+    if (r.text) input.reason = r.text;
+    if (!shared) input.closeSubTopic = r.checked;
+  } else if (gap) {
     const r = await askText({ title: t("tasks.confirmGapTitle", card.id), label: t("tasks.confirmGapLabel", gap), confirmLabel: t("tasks.confirmAnyway") });
     if (r === null) return null;
     if (r) input.reason = r;
   }
   if (to === "cancelled" && input.reason === undefined) {
-    const r = await askText({ title: t("tasks.cancelTitle", card.id), label: t("tasks.cancelLabel"), confirmLabel: t("tasks.cancelConfirm"), danger: true });
-    if (r === null) return null;
-    if (r) input.reason = r;
+    if (openBoundSub && input.closeSubTopic === undefined) {
+      const shared = openBoundSub.otherOpenCards > 0;
+      const r = await askSubTopicMovePrompt({
+        title: t("tasks.cancelTitle", card.id),
+        textLabel: t("tasks.cancelLabel"),
+        requireText: false,
+        confirmLabel: t("tasks.cancelConfirm"),
+        danger: true,
+        note: shared ? t("tasksub.doneKeepSharedNote", openBoundSub.title, openBoundSub.otherOpenCards) : null,
+        checkLabel: shared ? null : t("tasksub.doneCloseCheck", openBoundSub.title, openBoundSub.parent || t("tasksub.parentFallback")),
+        defaultChecked: true,
+      });
+      if (r === null) return null;
+      if (r.text) input.reason = r.text;
+      if (!shared) input.closeSubTopic = r.checked;
+    } else {
+      const r = await askText({ title: t("tasks.cancelTitle", card.id), label: t("tasks.cancelLabel"), confirmLabel: t("tasks.cancelConfirm"), danger: true });
+      if (r === null) return null;
+      if (r) input.reason = r;
+    }
   }
   input.version = card.version;
   try {
@@ -539,7 +593,13 @@ export async function moveCard(card, to, extra = {}) {
         const typed = input.reason || input.comment;
         const again = await askText({ title: t("tasks.conflictAgain", card.id, t(`tasks.${fresh.status}`)), label: t("tasks.conflictLabel"), initial: typed, required: true, confirmLabel: t("tasks.sendAgain") });
         if (again === null) return null;
-        return moveCard(fresh, to, { ...extra, ...(input.reason ? { reason: again } : { comment: again }), again: true });
+        return moveCard(fresh, to, {
+          ...extra,
+          ...(input.closeSubTopic !== undefined ? { closeSubTopic: input.closeSubTopic } : {}),
+          ...(input.reopenSubTopic !== undefined ? { reopenSubTopic: input.reopenSubTopic } : {}),
+          ...(input.reason ? { reason: again } : { comment: again }),
+          again: true,
+        });
       } catch (e) { toast(errorText(e), false); return null; }
     }
     toast(errorText(err), false);
@@ -549,6 +609,19 @@ export async function moveCard(card, to, extra = {}) {
 
 /** Answering a blocked card: the answer as a comment, and the card back in progress. */
 export async function answerBlocked(card) {
+  const archivedBoundSub = archivedAssignedSubTopic(card, appStore.get().instances || []);
+  if (archivedBoundSub) {
+    const r = await askSubTopicMovePrompt({
+      title: t("tasks.answerTitle", card.id),
+      textLabel: t("tasks.answerLabel", card.assignee || "—", card.blockedReason),
+      requireText: true,
+      confirmLabel: t("tasks.answerConfirm"),
+      checkLabel: t("tasksub.reopenCheck", archivedBoundSub.title),
+      defaultChecked: true,
+    });
+    if (!r || !r.text) return null;
+    return moveCard(card, "claimed", { comment: r.text, reopenSubTopic: r.checked });
+  }
   const text = await askText({ title: t("tasks.answerTitle", card.id), label: t("tasks.answerLabel", card.assignee || "—", card.blockedReason), required: true, confirmLabel: t("tasks.answerConfirm") });
   if (!text) return null;
   return moveCard(card, "claimed", { comment: text });
