@@ -15,7 +15,7 @@ fx.fm.instanceRunsAcp = (n: string) => n === IDLE || n === BUSY; const state = f
 // The turns as they happened: typed at `at` seconds, handed over at `sent`.
 const hist = fx.fm.webChatHistory, T0 = Date.now() - 3_600_000, ts = (s: number) => new Date(T0 + s * 1000).toISOString();
 for (const n of [IDLE, BUSY]) {
-  let k = 0; const user = (text: string, at: number, more: any = {}) => { const messageId = `web-m5573-${n.slice(0, 6)}-${++k}`; const m = hist.record({ instance: n, sender: "Sam", text, ts: ts(at), messageId, ...more }); return { m, messageId }; }, agent = (text: string, at: number) => hist.record({ instance: n, sender: n, role: "agent", text, ts: ts(at) });
+  let k = 0; const user = (text: string, at: number, more: any = {}) => { const messageId = `web-m5573-${n.slice(0, 6)}-${++k}`; const m = hist.record({ instance: n, sender: "Sam", text, ts: ts(at), messageId, ...more }); return { m, messageId }; }, agent = (text: string, at: number) => hist.record({ instance: n, sender: n === IDLE ? "Report Writer" : "Release Notes", role: "agent", text, ts: ts(at) });
   for (let i = 0; i < 4; i++) { const u = user(`Please check section ${i + 1} of the report.`, i * 60); hist.setDelivery(n, u.messageId, "delivered"); agent(`Section ${i + 1} is fine. Two numbers were rounded differently; I corrected them.`, i * 60 + 30); }
   const first = user("Now write the summary.", 300); hist.setDelivery(n, first.messageId, "delivered");
   const waited = user("And add a table with the totals.", 310); hist.setDelivery(n, waited.messageId, "queued"); hist.setDelivery(n, waited.messageId, "delivered"); waited.m.sentAt = ts(345);
@@ -36,7 +36,7 @@ for (const c of matrix(process.env.CASES ?? "phone-light-en,phone-dark-zh-TW,des
   await page.waitForSelector(".p-chat .steer-mark", { timeout: 20_000 }); await wait(4_500);                    // seen, and kept
   await ctx.addInitScript({ content: RECORD }); let hold = true; await ctx.route(DATA, async (r: any) => { if (hold) await wait(ANSWER); await r.continue().catch(() => {}); });
   await page.goto(fx.base + path, { waitUntil: "commit" }); await page.waitForSelector(".p-chat .msg[data-key]"); await page.screenshot({ path: join(OUT, `${tag}-1-copy.png`) });
-  await page.waitForFunction("!document.querySelector('.kept-line') && !!document.querySelector('.p-chat .msg[data-key]')", null, { timeout: 20_000 }); await wait(1_200); hold = false;
+  await page.waitForFunction(() => !document.querySelector(".kept-line") && !!document.querySelector(".p-chat .msg[data-key]"), null, { timeout: 20_000 }); await wait(1_200); hold = false;
   await page.screenshot({ path: join(OUT, `${tag}-2-server.png`) });
   const frames = await page.evaluate("window.__frames") as any[], end = frames.at(-1), kept = frames.filter((f) => f.kept); writeFileSync(join(OUT, `${tag}-frames.json`), JSON.stringify(frames, null, 1));
   const by = (f: any, i: number) => JSON.stringify(f.rows.map((r: any) => r[i])), moved = (f: any) => Math.max(0, ...f.rows.map((r: any) => { const e = end.rows.find((x: any) => x[0] === r[0]); return e ? Math.abs(e[1] - r[1]) : 9999; }));
