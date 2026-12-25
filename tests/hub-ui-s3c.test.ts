@@ -197,6 +197,18 @@ describe("the card's agent share and pending rows", () => {
       sw.checked = false; fire(sw, "change"); await until(() => send.mock.calls.length > 0); expect((send.mock.calls as any)[0].slice(0, 3)).toEqual(["atlas", false, 1]); await settle(5); await close(b);
     } } finally { i18n.setLang("en", { store: false }); }
   });
+  it.each(["acp", "windows"])("M-5527: while no question reaches it (%s), the row says nothing about people asking it; all of it comes back after", async why => {
+    const exposureId = "11111111-2222-4333-8444-555555555555", blocked = { enforceable: false, reason: `cannot_answer_${why}` };
+    const healthy = { ...ROW, state: "published", exposureId, revision: 1, contactLimit: false, policy: { dataView: "agent", tools: [] } };
+    const say = (pg: any) => ({ tick: pg.root.querySelector(".hub-contact-limit input")?.checked ?? null, hint: !!pg.root.querySelector(".hub-contact-hint"), allow: [...pg.root.querySelectorAll(".hub-exposure a")].some((a: any) => a.textContent === "Allow someone to ask…"),
+      shared: !!pg.root.querySelector(".hub-exposure.is-shared"), warn: !!pg.root.querySelector(".hub-exposure-why.hub-exposure-cannot.is-warn") });
+    const see = async (row: any) => { const pg = await cardWith(fakeClient([row])), said = say(pg); await pg.unmount(); pg.restore(); mounted.splice(mounted.indexOf(pg), 1); return said; };
+    expect(await see(healthy)).toEqual({ tick: false, hint: true, allow: true, shared: true, warn: false });
+    expect(await see({ ...healthy, ...blocked })).toEqual({ tick: null, hint: false, allow: false, shared: false, warn: true });
+    expect(await see(healthy), "the contact choice is kept").toEqual({ tick: false, hint: true, allow: true, shared: true, warn: false });
+    expect(await see({ ...ROW, ...blocked }), "not shared: nothing to warn about").toEqual({ tick: null, hint: false, allow: false, shared: false, warn: false });
+    expect(await see({ ...ROW, enforceable: false, reason: "delivery_unavailable" }), "another reason: as before").toMatchObject({ tick: true, hint: true });
+  });
   it("a pending row says so and its switch waits", async () => {
     const pg = await cardWith(fakeClient([{ ...ROW, pending: { expiresAt: 9 } }]));
     expect(pg.root.querySelector(".hub-exposure-pending")!.textContent).toBe("Waiting for your confirmation");

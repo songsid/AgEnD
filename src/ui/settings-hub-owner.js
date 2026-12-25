@@ -459,7 +459,7 @@ export function OwnerRowSharing({ client, exposureId, summary, open = false, onO
 /** One open row's sections, read when it opens. Keyed by the exposure and its revision: another row or a new revision of
  * the same exposure is another mount, whose unmount retires the old reads and Show more cursors (Prism #4871 r2). S-324:
  * the add form, Extend and the pending change; `onChanged` reads the owner view again after an Apply. */
-export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, groupRealm = null, onChanged }) {
+export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, groupRealm = null, canAdd = true, onChanged }) {
   const [state, setState] = useState({ loading: true });
   const [more, setMore] = useState(null);
   const e = useOwnerEntry(client, exposureId), pending = e.items, applying = e.applying, notice = e.notice, acting = e.acting;
@@ -564,7 +564,7 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         </span>` : null}
       </li>`)}</ul>` : html`<p class="note">${ow("nobodyList")}</p>`}
       ${showMore("grants", state.grantsCursor)}
-      ${editable ? adding ? html`<${OwnerAddForm} client=${client} exposure=${state.exposure} canGrantGroups=${canGrantGroups} groupRealm=${groupRealm} pending=${pending} disabled=${busy}
+      ${editable && canAdd ? adding ? html`<${OwnerAddForm} client=${client} exposure=${state.exposure} canGrantGroups=${canGrantGroups} groupRealm=${groupRealm} pending=${pending} disabled=${busy}
           onAdd=${addGrants} onDone=${() => setAdding(false)} />`
         : html`<button type="button" class="btn btn-sm shared-agent-allow" disabled=${busy} onClick=${() => setAdding(true)}>${ow("allow")}</button>` : null}
       ${pending.length || notice ? html`<div class="shared-agent-pending" role="region" aria-label=${ow("picked")}>
