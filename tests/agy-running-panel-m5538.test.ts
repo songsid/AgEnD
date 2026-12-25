@@ -116,14 +116,50 @@ describe("messages the box can't take", () => {
     expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
   });
 
-  it("work between the refusals doesn't start the 10 minutes again; a stretch with nothing waiting does", async () => {
-    for (const [gap, listed] of [[MIN, true], [3 * MIN, false]] as const) {
-      vi.setSystemTime(T0);
-      const { d, send } = agent(MENU);
-      await send();
-      for (let i = 0; i < 12; i++) { d.instanceState = "working"; await vi.advanceTimersByTimeAsync(gap); d.instanceState = "idle"; await send(); }
-      expect(d.heldDeliveries() !== null, `${gap / MIN} min apart`).toBe(listed);
-    }
+  /** A message waits for the pane while `set` holds for `ms`; then the pane is idle and the message is tried. */
+  async function waitThrough(a: ReturnType<typeof agent>, ms: number, set: (d: any) => void) {
+    let end!: (v: boolean) => void;
+    set(a.d); const wait = a.d.withHeldDeliveryLog("@9", new Promise<boolean>(resolve => { end = resolve; }));
+    await vi.advanceTimersByTimeAsync(ms);
+    const whileWaiting = a.d.heldDeliveries();
+    a.d.instanceState = "idle"; a.d.inputBlockedDialogKey = null; end(true); await wait; await a.send();
+    return whileWaiting;
+  }
+  const working = (d: any) => { d.instanceState = "working"; };
+
+  it.each([["works", working], ["waits at its own question", (d: any) => { d.inputBlockedDialogKey = "x"; }]])
+  ("one refusal, then an agent that %s with a message waiting: that message waits as it should, and nobody is told", async (_n, set) => {
+    const a = agent(MENU);
+    await a.send(); a.at.pane = screen(">", SUB);
+    expect(await waitThrough(a, 45 * MIN, set)).toBeNull();
+    expect([a.pasted.length, a.d.heldDeliveries(), a.told]).toEqual([1, null, []]);
+  });
+
+  it("work between the refusals doesn't start the 10 minutes again: they are told at a refusal, not during the work", async () => {
+    const a = agent(MENU);
+    await a.send();
+    for (let i = 0; i < 2; i++) { expect(await waitThrough(a, 4 * MIN, working)).toBeNull(); expect(a.told).toEqual([]); }
+    expect(await waitThrough(a, 4 * MIN, working), "at work, past the 10 minutes").toBeNull();
+    expect(a.d.heldDeliveries()?.since, "since the first refusal").toBeLessThan(T0 + 5_000);
+    expect([a.told, a.pasted]).toEqual([[true], []]);
+  });
+
+  it("what was told is taken back while the agent works, and told again only after another 10 minutes of refusals", async () => {
+    const a = agent(MENU);
+    await a.send(); await waitThrough(a, 11 * MIN, working);
+    expect(a.told).toEqual([true]);
+    expect(await waitThrough(a, 5 * MIN, working)).toBeNull();
+    expect(a.told).toEqual([true, false]);
+    await waitThrough(a, 6 * MIN, working);
+    expect(a.told).toEqual([true, false]);
+    await waitThrough(a, 6 * MIN, working);
+    expect(a.told).toEqual([true, false, true]);
+  });
+
+  it("refusals far apart, with nothing waiting between them, don't add up", async () => {
+    const { d, send } = agent(MENU);
+    for (let i = 0; i < 6; i++) { await send(); await vi.advanceTimersByTimeAsync(3 * MIN); }
+    expect(d.heldDeliveries()).toBeNull();
   });
 
   it("text somebody left in the box is not told as an unreadable screen, and ends one that was", async () => {
