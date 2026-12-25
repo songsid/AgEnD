@@ -215,7 +215,7 @@ import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
-import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25 } from "./agent-secret-migration.js";
+import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25, unmovedSecretsNotice } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
@@ -8642,6 +8642,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
       : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+    for (const left of migrated.unmoved) { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }   // M-5562
     this.takeSecretsAfterTrip(fleet);
 
     if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
