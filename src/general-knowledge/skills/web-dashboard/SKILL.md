@@ -29,7 +29,9 @@ For how *you* look on the dashboard (theme, identity card, colour, widgets and a
 | what an agent did step by step | [The Log tab](#the-log-tab) |
 | any Settings control, AI accounts (connect, add, remove, keep alive, install / update a CLI), quota notices, Windows computers (Runtime) | load the `web-dashboard-settings` skill |
 | "update AgEnD", the update card (「AgEnD X 可以更新了。」, Update when idle, Pick a time, Not now), `/update` in a chat, "can't update here", Fix it for me, pause windows and pin, update failed | [Updating AgEnD](#updating-agend) |
-| AgEnD Hub (connecting a Fleet, join codes, the Hub's own pages) | load the `hub` skill |
+| AgEnD Hub: signing in, asking agents, rooms | load the `hub` skill |
+| AgEnD Hub: connecting a Fleet, sharing its agents, who may ask them | load the `hub-share-agents` skill |
+| AgEnD Hub: setting one up, join codes, permissions, Administration | load the `hub-admin` skill |
 | themes, cards, widgets, ambient effects (petals, click stars) | [Look](#look) |
 | blank page, preview refused, link fails, signed out, "live" missing | [Troubleshooting](#troubleshooting) |
 
@@ -135,7 +137,7 @@ category (「誰能用」), before Permissions. It lists and edits the same two 
   **Remove**. Each change writes that person's grant in `web.guests.grants`, the same data as Settings → Guests, under the
   same confirmations. Before any grant is saved, the list is read-only and offers **Start from today's guests**.
 - **Hub:** whether the agent is shared on the Hub, and **Open Settings → Hub**, where a Fleet admin chooses who may ask
-  it (load the `hub` skill).
+  it (load the `hub-share-agents` skill).
 
 Fleet admins can always use every agent. Who can talk to the bot in Discord or Telegram (`allowed_users`) is unchanged.
 
@@ -1010,7 +1012,7 @@ dashboard reached directly. Guests and read-only sessions cannot. A loosening
 change waits for an admin's confirmation in General chat; a value in the "Set in fleet.yaml" list must be edited in
 fleet.yaml (Advanced, or the file) and `agend reload`.
 
-For **Settings → Hub → Shared agents** (who may ask, Extend, Remove, Pause sharing, Apply), load the `hub` skill. Those grants are Hub accounts, not this Fleet dashboard's guest grants.
+For **Settings → Hub → Shared agents** (who may ask, Extend, Remove, Pause sharing, Apply), load the `hub-share-agents` skill. Those grants are Hub accounts, not this Fleet dashboard's guest grants.
 
 ## General contact-change proposals
 
