@@ -73,6 +73,20 @@ function nativeCliTag(inst) {
   const cli = inst.backend === "codex" ? "Codex" : inst.backend === "claude-code" ? "Claude Code" : inst.backend;
   return html`<span class="tag native-cli-unverified" title=${t("nativecli.unverifiedHint", cli, inst.native_cli_version || "")}>${t("nativecli.unverified")}</span>`;
 }
+/**
+ * M-5498: the header names an agent's state only when it is an exception: queued, starting, paused, stopped or crashed, which
+ * nothing else in a chat shows. Working, stuck and waiting for the person are in the row at the message box, idle is nothing to
+ * say. It comes after the sub-topics and the CLI, so while the row has room for it, nothing before it moves.
+ */
+export function exceptionLabel(inst) {
+  const starting = ["queued", "starting"].includes(inst?.startup_phase);
+  if (!starting && (!inst?.status || inst.status === "running")) return "";
+  return !starting && inst.status === "paused" ? t("app.statusPaused") : statusLabel(inst, "", null);
+}
+function ExceptionTag({ inst, beside = [] }) {
+  const label = exceptionLabel(inst);
+  return label ? html`<span class="status chat-exception" title=${[label, ...beside].filter(Boolean).join(" · ")}><span class=${`dot ${statusClass(inst, "", null)}`} aria-hidden="true"></span>${label}</span>` : null;
+}
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
 import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
@@ -268,6 +282,7 @@ import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { ModeBadge } from "./adapter-mode.js";
+import * as adapterMode from "./adapter-mode.js";   // what a tab open since before may have an older copy of
 import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
@@ -914,7 +929,6 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     ...(hasSubTopics("subTopicMenuItems")
       ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
       : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
-  const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
   const guest = guestPage();
@@ -928,11 +942,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   // (Prism, #5910): the computer's, or its state while it is offline; the others are hidden from it, so nothing is read twice.
   const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
   const offlineTitle = inst.machine_id && inst.machine_status !== "online" ? `${t(offlineKey)} · ${machineTitle}` : "";
-  const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
+  const sub = html`<${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
-    <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
+    <${ExceptionTag} inst=${inst} beside=${[machineTitle || (inst.runtime === "windows" ? "Windows" : ""), inst.native_cli_verification === "unverified" ? t("nativecli.unverified") : "", adapterMode.modeBadgeText?.(inst)]} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
@@ -1023,7 +1037,9 @@ const MODEL_TAIL_MIN = 64;
  * cut to a leftover like ")" or "Cla", and no button at all: the note that a sub-topic is kept open; the model, down to its
  * short name, or the end of an ID that has none, or nothing; the CLI's name, its logo stays; the names of the parent and the
  * computer end in "…"; "Archive sub-topic" and "Discord sync paused" are icons, and an offline computer's name is in its
- * tooltip; and last, so are the way to the parent and "Windows". Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
+ * tooltip; and last, so are the way to the parent and "Windows". If an exception (M-5498) still lacks room then, a long name gives
+ * it a little more; then what only describes the agent goes (its computer, ACP, an unverified CLI; the exception's tooltip has
+ * them); and only if that isn't enough is it its dot, as on a phone. Tried on the drawn row (model-picker.css reads the attributes), before anything is painted.
  * Answers how the model and the CLI are shown: full, short, tail, none (no model), or logo (no CLI name either).
  */
 export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
@@ -1032,7 +1048,7 @@ export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const over = () => wider(row) || wider(strip) || wider(topic);
   const whole = () => !over() && !wider(model);
   const show = (fit) => { strip.setAttribute("data-fit", fit); return fit; };
-  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [strip, "data-cli"]]) el.removeAttribute(name);
+  for (const [el, name] of [[row, "data-note"], [row, "data-names"], [row, "data-state"], [strip, "data-cli"]]) el.removeAttribute(name);
   show("full");
   if (whole()) return "full";
   if (row.querySelector(".sub-topic-kept, .sub-topic-paused")) { row.setAttribute("data-note", "off"); if (whole()) return "full"; }
@@ -1044,6 +1060,7 @@ export function fitHeaderRow(row, strip = row.querySelector(".chat-cli")) {
   const logo = !!strip.querySelector(".cli-product-mark");
   if (logo) strip.setAttribute("data-cli", "logo");
   for (const names of ["short", "off", "least"]) if (over()) row.setAttribute("data-names", names);
+  if (row.querySelector(".chat-exception")) for (const state of ["tight", "alone", "dot"]) if (over()) row.setAttribute("data-state", state);
   return logo ? "logo" : "none";
 }
 /**
@@ -1060,6 +1077,9 @@ function HeaderCli({ inst, guest, onPick }) {
   useLayoutEffect(() => {
     const el = strip.current, row = el?.closest?.(".panel-sub"), room = el?.closest?.(".panel-title");
     if (!el || !row || !room || typeof ResizeObserver !== "function") return undefined;
+    // M-5498: a short name keeps its own width free, not the least a long one needs, so what follows stands right after it.
+    const own = room.querySelector?.("h1")?.scrollWidth;
+    if (own > 0) room.style?.setProperty?.("--hd-name-own", `${own + 1}px`);
     const fit = () => setGone(["none", "logo"].includes(fitHeaderRow(row, el)));
     fit();
     const watch = new ResizeObserver(fit);                     // the room it has: the window, the sidebar, the tabs beside it

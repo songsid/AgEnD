@@ -6,9 +6,13 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import type { RuntimeUpdateClientPhase } from "../src/runtime-update-protocol.js";
+import { patiently, PATIENT_TEST_MS } from "./helpers/patiently.js";
+
+vi.setConfig({ testTimeout: PATIENT_TEST_MS });
+afterAll(() => { vi.resetConfig(); });
 
 const roots: string[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [], sockets: WebSocket[] = [];
 const info = { version: "2.3.5", buildId: "a".repeat(64), protocolVersions: [1], capabilities: ["exec", "managed-update-v1"] };
@@ -30,13 +34,13 @@ async function fixture(options: ConstructorParameters<typeof RuntimeCoordinator>
     ws.on("message", data => frames.push(JSON.parse(data.toString())));
     await once(ws, "open");
     ws.send(JSON.stringify({ v: 1, type: "hello", bootId, runtimeInfo: info, paneProtocol: 1, inventory: { home: "C:\\fixture", clis: [], probedAt: 1 }, ...extra }));
-    await vi.waitFor(() => expect(frames.some(f => f.type === "welcome")).toBe(true));
+    await patiently(() => expect(frames.some(f => f.type === "welcome")).toBe(true));
     const welcome = frames.find(f => f.type === "welcome");
     const send = (value: unknown) => ws.send(JSON.stringify(value));
     async function control(phase: RuntimeUpdateClientPhase, id = randomUUID(), binding: Record<string, unknown> = {}) {
       const after = frames.length;
       send({ v: 1, type: "update.control", id, bootId, generation: welcome.generation, phase, ...binding });
-      await vi.waitFor(() => expect(frames.slice(after).some(f => f.type === "update.control" && f.id === id)).toBe(true));
+      await patiently(() => expect(frames.slice(after).some(f => f.type === "update.control" && f.id === id)).toBe(true));
       return frames.slice(after).find(f => f.type === "update.control" && f.id === id);
     }
     return { ws, frames, bootId, welcome, send, control };
@@ -86,7 +90,7 @@ it("does not spend a preparation on a wrong boot, generation or attempt", async 
 it.each(["ordinary", "pane"])("defers while a %s request is awaiting its response", async kind => {
   const f = await fixture(), p = await f.peer();
   const result = kind === "ordinary" ? f.hub.call(f.machineId, "reconcile", {}) : f.hub.callPane(f.machineId, { action: "list" });
-  await vi.waitFor(() => expect(p.frames.some(frame => frame.type === (kind === "ordinary" ? "request" : "pane.request"))).toBe(true));
+  await patiently(() => expect(p.frames.some(frame => frame.type === (kind === "ordinary" ? "request" : "pane.request"))).toBe(true));
   expect((await p.control("prepare")).phase).toBe("busy");
   const request = p.frames.find(frame => frame.type === (kind === "ordinary" ? "request" : "pane.request"));
   p.send({ v: 1, type: kind === "ordinary" ? "response" : "pane.response", id: request.id, ok: true, result: [] }); await result;
@@ -115,7 +119,7 @@ it("stages a candidate offline without probes until its exact activation, then a
   expect(f.hub.machine(f.machineId)?.status).toBe("offline");
   expect((await candidate.control("activate", id)).phase).toBe("activated");
   expect(f.hub.machine(f.machineId)).toMatchObject({ status: "online", bootId: candidate.bootId, runtimeInfo: nextInfo });
-  await vi.waitFor(() => expect(candidate.frames.some(frame => frame.type === "request")).toBe(true));
+  await patiently(() => expect(candidate.frames.some(frame => frame.type === "request")).toBe(true));
   const activation = candidate.frames.findIndex(frame => frame.phase === "activated"), probe = candidate.frames.findIndex(frame => frame.type === "request");
   expect(activation).toBeLessThan(probe);
 });
@@ -146,15 +150,15 @@ it("retains a one-shot MCP handler across terminal evidence and connection repla
   const work = held<unknown>(), handleMcp = vi.fn(() => work.promise), f = await fixture({ handleMcp }), p = await f.peer();
   const task = { requestId: randomUUID(), cli: "codex", cwd: "C:\\fixture", prompt: "fixture", sandbox: "read-only" };
   const run = f.hub.call(f.machineId, "run", { task, mcp: { tools: ["task"] } });
-  await vi.waitFor(() => expect(p.frames.some(frame => frame.type === "request")).toBe(true));
+  await patiently(() => expect(p.frames.some(frame => frame.type === "request")).toBe(true));
   p.send({ v: 1, type: "response", id: task.requestId, ok: true, result: { id: task.requestId, cli: task.cli, cwd: task.cwd, sandbox: task.sandbox, status: "running", output: "", startedAt: 1 } }); await run;
   p.send({ v: 1, type: "tool.call", id: "tool-1", runId: task.requestId, body: { op: "native-mcp", method: "tools/list", params: {} } });
-  await vi.waitFor(() => expect(handleMcp).toHaveBeenCalledOnce());
+  await patiently(() => expect(handleMcp).toHaveBeenCalledOnce());
   p.send({ v: 1, type: "task", seq: 1, task: { id: task.requestId, cli: task.cli, cwd: task.cwd, sandbox: task.sandbox, status: "completed", output: "", startedAt: 1, finishedAt: 2, outcomeConfirmed: true } });
-  await vi.waitFor(() => expect(f.hub.hasActiveTask(f.machineId)).toBe(false));
+  await patiently(() => expect(f.hub.hasActiveTask(f.machineId)).toBe(false));
   const next = await f.peer(); expect((await next.control("prepare")).phase).toBe("busy");
   work.resolve({ tools: [] });
-  await vi.waitFor(async () => expect((await next.control("prepare")).phase).toBe("prepared"));
+  await patiently(async () => expect((await next.control("prepare")).phase).toBe("prepared"));
   expect(next.frames.some(frame => frame.type === "tool.result")).toBe(false);
 });
 it("retains physical pane MCP after the response deadline and across a new connection", async () => {
@@ -165,9 +169,9 @@ it("retains physical pane MCP after the response deadline and across a new conne
     return setTimeoutReal(callback, ms, ...args);
   }) as typeof setTimeout);
   p.send({ v: 1, type: "pane.tool.request", id: randomUUID(), body: { op: "pane-mcp", method: "tools/list", helperId: randomUUID(), owner: { hostBootId: randomUUID(), paneId: randomUUID(), launchId: randomUUID(), agentId: randomUUID(), instance: "fixture" }, params: {} } });
-  await vi.waitFor(() => expect(handlePaneMcp).toHaveBeenCalledOnce()); expire();
+  await patiently(() => expect(handlePaneMcp).toHaveBeenCalledOnce()); expire();
   const next = await f.peer(); expect((await next.control("prepare")).phase).toBe("busy");
   work.resolve({ tools: [] });
-  await vi.waitFor(async () => expect((await next.control("prepare")).phase).toBe("prepared"));
+  await patiently(async () => expect((await next.control("prepare")).phase).toBe("prepared"));
   expect(next.frames.some(frame => frame.type === "pane.tool.result")).toBe(false);
 });

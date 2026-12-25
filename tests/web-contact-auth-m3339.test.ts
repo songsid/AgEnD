@@ -94,6 +94,41 @@ describe("Permissions: a ClassicBot room", () => {
     expect(text(pg.root.querySelector(".contact-mode .contact-pill"))).toBe("Restricted");
     expect(pg.root.querySelector(".contact-suggest-banner")).toBeNull();
   });
+  it.each([
+    ["en", "restricted-acp-sub-topic", "Not switched: Release notes runs over ACP, which can't apply restricted mode yet. Set its execution mode to Terminal (tmux), then try again."],
+    ["zh-TW", "restricted-acp-sub-topic", "沒有切換：Release notes 以 ACP 執行，目前無法套用受限模式。請先把它的執行模式改成「終端機（tmux）」，再試一次。"],
+    ["en", "restricted-acp-room", "Not switched: this room's agent runs over ACP, which can't apply restricted mode yet. Remove cli_adapter from the defaults in fleet.yaml, restart AgEnD, then try again."],
+    ["zh-TW", "restricted-acp-room", "沒有切換：這個房間的 Agent 以 ACP 執行，目前無法套用受限模式。請先移除 fleet.yaml 的 defaults 裡的 cli_adapter，重新啟動 AgEnD，再試一次。"],
+  ])("M-5516 %s: a switch refused as %s says why and what to do, on the page and in Needs you", async (lang, code, line) => {
+    const i18n = await import("/assets/app-i18n.js") as any;
+    i18n.setLang(lang, { store: false });
+    try {
+      const calls = api({ "GET /ui/api/instances/classic-ops/contact-permissions": () => ({ body: roomPerm() }),
+        "PUT /ui/api/instances/classic-ops/contact-permissions": () => ({ status: 409, body: { error: code, agent: "Release notes" } }) });
+      const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;
+      const { ContactNeedsItem } = await import("/ui/js/contact-needs.js") as any;
+      const item = { id: "contact-suggest:classic-ops", type: "contact", reason: "contact_restricted_suggestion", instance: "classic-ops", since: 0, contactSuggestion: { instance: "classic-ops" } };
+      for (const [Comp, props, press] of [[ContactPermissionsPanel, { name: "classic-ops" }, ".contact-mode .field-row .btn"], [ContactNeedsItem, { item }, ".n-actions .btn"]] as const) {
+        const { pg } = await mountWith(Comp, props);
+        fire(pg.root.querySelector(press) as any, "click"); await settle(4);
+        await yes(); await settle(6);
+        expect(text((pg.document as any).body)).toContain(line);
+        const p = mounted.pop()!; await p.unmount(); p.restore();
+      }
+      expect(calls.filter(c => c.method === "PUT")).toHaveLength(2);
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+  it("M-5516: sub-topics still running without the room's limits are named, with what to do; none, no line", async () => {
+    let names: string[] | undefined = ["Release notes", "Bugs"];
+    api({ "GET /ui/api/instances/classic-ops/contact-permissions": () => ({ body: roomPerm({ mode: "restricted", suggestRestricted: false, subTopicsToRestart: names }) }) });
+    const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;
+    const { pg } = await mountWith(ContactPermissionsPanel, { name: "classic-ops" });
+    expect(text(pg.root.querySelector(".contact-sub-topics-restart"))).toBe("Sub-topics still running without this room's limits: Release notes, Bugs. Restart them to apply the limits.");
+    for (names of [[], undefined]) {
+      const first = mounted.pop()!; await first.unmount(); first.restore();
+      expect((await mountWith(ContactPermissionsPanel, { name: "classic-ops" })).pg.root.querySelector(".contact-sub-topics-restart")).toBeNull();
+    }
+  });
   it("the guard: its state as said (restart needed), and coverage the contract doesn't name is never shown as Active", async () => {
     api({ "GET /ui/api/instances/classic-ops/contact-permissions": () => ({ body: roomPerm({ nativeGuard: { state: "bogus" as any, backend: "x" } }) }) });
     const { ContactPermissionsPanel } = await import("/ui/js/contact-permissions.js") as any;

@@ -89,6 +89,22 @@ export function contactRetirementImage(db: Database.Database): string {
   return rows.length ? createHash("sha256").update(JSON.stringify(rows)).digest("hex") : "none";
 }
 
+/** M-5515: the message an origin came with: a person's, by its receipt, or a delivery from an agent or the task board, by its source key. */
+export interface OriginVia { kind: "human" | "delivery"; ref: string }
+/** The refusal of a Clear while such a message waits. */
+export const ORIGIN_WAITING = "origin-waiting";
+/** M-5518: the same for a closed sub-topic's conclusion: it goes out only with the agent's next message, so waiting alone doesn't help. */
+export const ORIGIN_CONCLUSION_WAITING = "origin-conclusion-waiting";
+/** M-5516: a room isn't switched to restricted while its agent, or one of its sub-topics, runs over ACP: ACP can't apply the limits. */
+export const RESTRICTED_ACP_ROOM = "restricted-acp-room", RESTRICTED_ACP_SUB_TOPIC = "restricted-acp-sub-topic";
+export class RestrictedOverAcpError extends Error {
+  /** `agent`: the running one, by the name people see. */
+  constructor(code: typeof RESTRICTED_ACP_ROOM | typeof RESTRICTED_ACP_SUB_TOPIC, readonly agent: string) { super(code); }
+}
+/** Not in the agent's conversation yet. A receipt or delivery that is gone, delivered, given up or uncertain isn't waiting. */
+const STILL_WAITING = `((kind='human' AND EXISTS (SELECT 1 FROM human_delivery_receipts r WHERE r.receipt_id=ref AND r.state='queued'))
+  OR (kind='delivery' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.source_key=ref AND d.state IN ('queued','retry_wait','delivering','submission_started'))))`;
+
 /** Server-private data, on the durable outbox connection so approval and admission commit together. */
 export class ContactAuthStore {
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
@@ -103,6 +119,9 @@ export class ContactAuthStore {
     // bound to the ticket's exact stored image: the ticket row itself is kept as it is (outcome unknown, history kept).
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_retirements (ticket_id TEXT NOT NULL, ticket_sha256 TEXT NOT NULL, disposition TEXT NOT NULL, retired_at INTEGER NOT NULL, actor_json TEXT NOT NULL, PRIMARY KEY (ticket_id, ticket_sha256))");
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_origin_revisions (instance TEXT PRIMARY KEY, revision INTEGER NOT NULL)");
+    // M-5515: what each message still on its way brought into its agent's origin, so a Clear can't come before the message.
+    db.exec("CREATE TABLE IF NOT EXISTS contact_auth_origin_waiting (instance TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, origin_json TEXT NOT NULL)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_contact_origin_waiting ON contact_auth_origin_waiting(instance)");
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_room_context (instance TEXT PRIMARY KEY, context_json TEXT NOT NULL)");
     // M-3381: when the restricted-mode suggestion was first raised for a room (its age counts from here, not from the room).
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_suggestion_raised (instance TEXT PRIMARY KEY, raised_at INTEGER NOT NULL)");
@@ -139,13 +158,22 @@ export class ContactAuthStore {
   dismissSuggestion(instance: string): void {
     this.db.prepare("INSERT INTO contact_auth_suggestions VALUES (?,?) ON CONFLICT(instance) DO UPDATE SET dismissed_at=excluded.dismissed_at").run(instance, this.now());
   }
-  inheritOrigin(instance: string, origin: ContactOrigin): ContactOrigin {
+  /** `via`: the message that brings the origin (it may still have to wait for the agent). Omit it when nothing is on its way. */
+  inheritOrigin(instance: string, origin: ContactOrigin, via?: OriginVia): ContactOrigin {
     return this.db.transaction(() => {
+      if (via) this.noteWaiting(instance, origin, via);
       const combined = mergeContactOrigins(this.origin(instance), origin);
       this.db.prepare("INSERT INTO contact_auth_origins VALUES (?,?) ON CONFLICT(instance) DO UPDATE SET origin_json=excluded.origin_json")
         .run(instance, JSON.stringify(combined));
       this.bumpOriginRevision(instance);
       return combined;
+    })();
+  }
+  /** Only the note that `via` is on its way: the agent's origin stays as it is (a held message handed back was counted at intake). */
+  noteWaiting(instance: string, origin: ContactOrigin, via: OriginVia): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM contact_auth_origin_waiting WHERE instance=? AND NOT (kind=? AND ref=?) AND NOT ${STILL_WAITING}`).run(instance, via.kind, via.ref);
+      this.db.prepare("INSERT INTO contact_auth_origin_waiting VALUES (?,?,?,?)").run(instance, via.kind, via.ref, JSON.stringify(normalizeContactOrigin(origin)));
     })();
   }
   private bumpOriginRevision(instance: string): void {
@@ -154,15 +182,31 @@ export class ContactAuthStore {
   originRevision(instance: string): number {
     return (this.db.prepare("SELECT revision FROM contact_auth_origin_revisions WHERE instance=?").get(instance) as { revision: number } | undefined)?.revision ?? 0;
   }
-  clearOrigin(instance: string, input: ContactOriginClear, actor: ContactPerson, currentGeneration: () => string): void {
+  /** M-5515: the origins of messages taken in for `instance` that haven't reached it yet. */
+  private waitingOrigins(instance: string): ContactOrigin[] {
+    if (!this.db.prepare("SELECT 1 FROM contact_auth_origin_waiting WHERE instance=? LIMIT 1").get(instance)) return [];
+    return (this.db.prepare(`SELECT origin_json FROM contact_auth_origin_waiting WHERE instance=? AND ${STILL_WAITING}`).all(instance) as { origin_json: string }[])
+      .map(row => normalizeContactOrigin(JSON.parse(row.origin_json) as ContactOrigin));
+  }
+  /**
+   * The administrator accepts the agent's current conversation as their own work. A message still on its way isn't in it
+   * yet, and nothing counts its sender again when it arrives (M-5515): while one that `needsApproval` waits, refused.
+   * `waitingElsewhere`: the origins of text that waits outside this database (in an update's journal); `conclusions`: of closed sub-topics' conclusions.
+   */
+  clearOrigin(instance: string, input: ContactOriginClear, actor: ContactPerson, currentGeneration: () => string,
+    needsApproval: (origin: ContactOrigin) => boolean = () => true, waitingElsewhere: () => ContactOrigin[] = () => [],
+    conclusions: () => ContactOrigin[] = () => []): void {
     this.db.transaction(() => {
       const generation = currentGeneration();
       if (generation !== input.generation || this.policy(instance, generation).revision !== input.revision
         || this.originRevision(instance) !== input.originRevision) throw Error("conflict");
       const before = this.origin(instance);
       if (!before) throw Error("conflict");
+      if ([...this.waitingOrigins(instance), ...waitingElsewhere()].some(needsApproval)) throw Error(ORIGIN_WAITING);
+      if (conclusions().some(needsApproval)) throw Error(ORIGIN_CONCLUSION_WAITING);
       const after: ContactOrigin = { kind: "human", people: [actor], receiptIds: [], chain: [instance] };
       this.db.prepare("UPDATE contact_auth_origins SET origin_json=? WHERE instance=?").run(JSON.stringify(after), instance);
+      this.db.prepare("DELETE FROM contact_auth_origin_waiting WHERE instance=?").run(instance);
       this.bumpOriginRevision(instance);
       const image = (value: ContactOrigin) => ({ kind: value.kind, people: value.people, chain: value.chain, receiptCount: value.receiptIds.length });
       this.history(instance, actor, "origin-clear", "", undefined, undefined, { generation, originChange: { before: image(before), after: image(after) } });

@@ -18,7 +18,7 @@ export interface ClassicRestrictionInput {
   policyRevision?: number;
 }
 /** Guard evidence is version-specific; an upgrade never inherits an unproved ready claim. */
-export const CLASSIC_GUARD_CLAUDE_VERSIONS = ["2.1.295", "2.1.327"] as const;
+export const CLASSIC_GUARD_CLAUDE_VERSIONS = ["2.1.295", "2.1.327", "2.1.354", "2.1.355", "2.1.356", "2.1.357", "2.1.358"] as const;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 export const classicGuardInventory = (status: ContactGuardStatus) => ({ ...status, wouldDisable: [] as string[], impactComplete: false });
 const reason = (state: ContactGuardStatus["state"], why: string): ContactGuardStatus => classicGuardInventory({ state, backend: "claude-code", reason: why });

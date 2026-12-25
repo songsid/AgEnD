@@ -2623,6 +2623,13 @@ export class InstanceLifecycle {
         this.ctx.logger.warn({ err, name }, "Failed to dispose a superseded start"));
       throw new SupersededStartError(name);
     }
+    // M-5516: the room may have been switched to restricted while this start was on its way. A terminal agent then says it needs
+    // a restart; an ACP one can't take the limits and isn't registered.
+    try { this.ctx.configureClassicRestriction?.(name, daemon); }
+    catch (refused) {
+      await daemon.abortStartup().catch(err => this.ctx.logger.warn({ err, name }, "Failed to dispose a start its room no longer allows"));
+      throw refused;
+    }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);
     nativePublished=!!native;
