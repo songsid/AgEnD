@@ -98,12 +98,13 @@ export const touchScreen = () => typeof matchMedia === "function" && matchMedia(
  * `attach`: { title, onFiles(fileList) } or null (no Attach). `stop`: accepted from older callers and not drawn (M-2904).
  * `send`: { hidden, disabled, label, onClick } — keep it shown (disabled when there is nothing to send) so the box keeps one width. `controls` / `expanded` / `activeDescendant`: the box's palette ARIA.
  * `held`: the box is drawn in its place but takes nothing yet (read-only); `attach.disabled` holds Attach's place the same way.
+ * `notYet` (M-5491): what stands beside the box looks as it will but can't be pressed; the box itself takes text (a draft).
  * `secret` (M-4302): { title, onClick } — "Send a secret", or null (none). M-4312: with it, Attach opens a small menu — attach
  *   a file (the system picker, as before; `attach.menuLabel` names it) or send a secret — instead of a second button. Paste
  *   and drop still attach at once (the caller's). Without it, Attach opens the picker directly.
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, firstReply = null, secret = null }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, notYet = false, firstReply = null, secret = null }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
   const pickFiles = () => fileIn.current && fileIn.current.click();
   const composing = useRef(false);
@@ -136,16 +137,16 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
       ${attach && (secret || firstReply) && attach.disabled !== true && Menu.triggerIdVersion === 1
-        ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"}
+        ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"} held=${notYet}
             items=${[{ key: "file", label: attach.menuLabel || attach.title, icon: "attach", onSelect: pickFiles },
               ...(secret ? [{ key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }] : []),
               ...(firstReply ? [{ key: "quick", label: firstReply.label, icon: "plus", onSelect: firstReply.onClick }] : [])]} />`
-        : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
-      ${firstReply && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn" title=${firstReply.label} aria-label=${firstReply.label} onClick=${firstReply.onClick}>+</button>` : null}
+        : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} inert=${notYet} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
+      ${firstReply && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn" title=${firstReply.label} aria-label=${firstReply.label} inert=${notYet} onClick=${firstReply.onClick}>+</button>` : null}
       ${attach ? html`<input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
       ${/* An agent that takes no files: Send a secret is the row's one extra action, its own 🔑 (no menu of one). */ ""}
-      ${secret && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
+      ${secret && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} inert=${notYet} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
       ${/* #2478: the placeholder is drawn beside the box, one line ending in "…" — a textarea's own placeholder is clipped,
           never ellipsized, and a long name wrapped it to two lines. The box keeps the words as its accessible name. Its own
           placeholder is one space: :placeholder-shown hides the drawn one (app.css) the moment the box holds text, an

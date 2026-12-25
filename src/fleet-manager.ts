@@ -632,6 +632,7 @@ import {
 } from "./tool-permissions.js";
 import { authorizeSession, decideWebGate, evaluateWebRequest, loadOrCreateWebToken, readSessionCookies, readWebToken, sessionCookieUpgrade, type WebGateRequest } from "./web-auth.js";
 import { takeAssetVersion, warmAssetVersion } from "./web-asset-version.js";
+import { WebSigninFailures } from "./web-signin-failures.js";
 import { bypassesWebGate, handleAuthRequest, serveGuestRefusedPage, serveSigninPage, type AuthApiContext, type TotpSignInResult } from "./auth-api.js";
 import { isWebPageNavigation } from "./web-shell-routes.js";
 import { guestSessionPolicy, localSessionPolicy, publicLinkSessionPolicy, sessionVia, tokenEpoch, WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
@@ -1435,6 +1436,15 @@ interface WebChatIdentity { generation: number; daemon: unknown }
 export type GuestAuditEntry =
   | { kind: "grant"; at: number; account: string; name: string; via: "direct" | "confirmed"; added: string[]; removed: string[]; endedSessions: number; level?: "chat" | "trusted" }
   | { kind: "code"; at: number; account: string; name: string; outcome: string };
+
+/**
+ * M-5537: a message kept for the owner (deliverOwnerNotice, the only caller with an `ack`) may name a secret, so the log
+ * says that it was sent, refused or is still waiting, never its text. An error is logged by its message alone: a
+ * platform's error object can carry the whole request.
+ */
+const KEPT_NOTICE = "(a message to the owner; its text is not logged)";
+const loggedNotice = (text: string, kept: boolean): string => kept ? KEPT_NOTICE : noticePreview(text);
+const loggedNoticeError = (err: unknown, kept: boolean): unknown => kept ? (err instanceof Error ? err.message : KEPT_NOTICE) : err;
 
 /** #1490 row 27: a restart asked for one lifecycle of an instance after it was stopped, restarted or replaced. */
 export class RestartSupersededError extends Error {
@@ -8428,6 +8438,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private webSessions: WebSessionStore | null = null;
   /** Heartbeat of the dashboard's SSE stream; public so a test can shorten it. */
   sseHeartbeatMs = SSE_HEARTBEAT_MS;
+  private readonly webSigninFailures = new WebSigninFailures(summary => this.logger.info(summary, "Failed web sign-ins this minute (one sample address per group)"));
   /** The dashboard's login codes. Memory only: a code that outlives the process is a code nobody can prove was not copied. */
   private webLoginCodes: WebLoginCodes | null = null;
   /** Refs #3061 (P2a): device-code sign-in requests (in memory; web-device-login.ts). Read by auth-api as `webDeviceLogins`. */
@@ -11263,7 +11274,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           sent = await this.deliverToInstance(target, { ...payload, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) },
             { waitForIdle: false, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         } else {
-          payload.meta = { ...rawMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
+          // M-5536: `actor_admin` is the fleet's mark that the sender was an admin when the update held the turn. They may not be one
+          // now, and it allows cancelling someone else's turn (#5920), so a held turn never brings it back.
+          const { actor_admin: _stale, ...heldMeta } = rawMeta;
+          payload.meta = { ...heldMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
           sent = await this.deliverToInstance(target, payload, { waitForIdle: true, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         }
       } else if (claimed.kind === "raw_paste") {
@@ -26526,8 +26540,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (this.adapter && target) {
         const out = this.renderPlaces(this.getPrimaryAdapterId(), body, opts.sendOpts ? { ...target.opts, ...opts.sendOpts } : target.opts);
         this.adapter.sendText(target.chatId, out.text, out.opts)
-          .then(() => { this.logger.info({ notice: noticePreview(body) }, "Fleet notice delivered"); opts.ack?.(true); },
-            err => { this.logger.warn({ err }, "Failed to send fleet error notification"); opts.ack?.(false); });
+          .then(() => { this.logger.info({ notice: loggedNotice(body, !!opts.ack) }, "Fleet notice delivered"); opts.ack?.(true); },
+            err => { this.logger.warn({ err: loggedNoticeError(err, !!opts.ack) }, "Failed to send fleet error notification"); opts.ack?.(false); });
         dispatched = true;
       }
     }
@@ -26546,7 +26560,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // also suppressed the next ten minutes of identical ones. Leaving the key
       // unspent lets the next caller, once an adapter is up, actually get
       // through. The counter is not reset either: nothing was shown.
-      this.logger.warn({ text: stripPlaceRefs(body) },
+      this.logger.warn({ text: opts.ack ? KEPT_NOTICE : stripPlaceRefs(body) },
         "Fleet error could not be delivered (no adapter or no target yet) — not consuming the throttle window");
       return false;
     }
@@ -26624,8 +26638,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!send) return false;
     // `ack` (a caller that must not lose the message) is told when the platform took it or refused it; everyone else only gets the log line.
     // M-3302 (#4146): a delivered notice leaves one line, so the log can tell whether the person was told (only failures were logged).
-    send.sent.then(() => { this.logger.info({ instanceName, notice: noticePreview(text) }, "Notice delivered"); ack?.(true); },
-      e => { this.logger.warn({ err: e, instanceName }, send.failure); ack?.(false); });
+    send.sent.then(() => { this.logger.info({ instanceName, notice: loggedNotice(text, !!ack) }, "Notice delivered"); ack?.(true); },
+      e => { this.logger.warn({ err: loggedNoticeError(e, !!ack), instanceName }, send.failure); ack?.(false); });
     return true;
   }
 
@@ -37479,6 +37493,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // nor revives a session that was revoked while the disk was refusing writes.
     this.webSessions?.flush();
     this.seenUsers?.flush();                         // M-3827: the names seen since the last write
+    this.webSigninFailures?.flush();
 
     this.eventLog?.close();
     this.replyButtonsCtl?.stop();
