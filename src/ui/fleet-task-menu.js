@@ -9,6 +9,11 @@ import { html, useEffect, useLayoutEffect, useRef } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { COLUMNS, followsSubs, waitsForYou } from "./fleet-task-common.js";
+// M-4548: StatusIcon is a new export on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const MenuStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 
 register("taskmenu", {
   en: {
@@ -160,7 +165,7 @@ export function CardMenu({ at, items, label, onClose }) {
         ? html`<button key=${item.key} type="button" role="menuitemradio" aria-checked=${item.checked ? "true" : "false"} class="menu-item menu-radio" onClick=${() => choose(item)}>
           <span class="menu-tick" aria-hidden="true">${item.checked ? html`<${Icon} name="check" size=${16} />` : null}</span><span>${item.label}</span></button>`
         : html`<button key=${item.key} type="button" role="menuitem" class=${`menu-item${item.danger ? " danger" : ""}`} onClick=${() => choose(item)}>
-          ${item.dot ? html`<span class=${`tb-dot st-${item.dot}`} aria-hidden="true"></span>` : item.icon ? html`<${Icon} name=${item.icon} size=${16} />` : null}<span>${item.label}</span></button>`)}
+          ${item.dot ? html`<${MenuStatusIcon} status=${item.dot} size=${14} />` : item.icon ? html`<${Icon} name=${item.icon} size=${16} />` : null}<span>${item.label}</span></button>`)}
   </div>`;
 }
 

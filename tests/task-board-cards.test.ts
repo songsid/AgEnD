@@ -246,7 +246,7 @@ describe("wider, and as tall as the content", () => {
   it("the list's columns: the title takes what is left, every other column keeps its width (head and rows alike)", () => {
     expect(rule(".tb-row-text")).toMatch(/flex: 1/);
     expect(rule(".tb-lh-title")).toMatch(/flex: 1/);
-    for (const [sel, width] of [[".tb-lh-prio", "84px"], [".tb-lh-who", "140px"], [".tb-lh-time", "7em"], [".tb-lh-code", "4.5em"], [".tb-row-prio", "84px"], [".tb-row-who", "140px"], [".tb-row-time", "7em"], [".tb-row-code", "4.5em"]] as const) {
+    for (const [sel, width] of [[".tb-lh-prio", "84px"], [".tb-lh-who", "120px"], [".tb-lh-time", "5.5em"], [".tb-lh-code", "4.5em"], [".tb-row-prio", "84px"], [".tb-row-who", "120px"], [".tb-row-time", "5.5em"], [".tb-row-code", "4.5em"]] as const) {
       expect(rule(sel), sel).toContain(`width: ${width}`);
       expect(rule(sel), sel).not.toMatch(/(^|[ ;{])flex: [1-9]/);
     }
@@ -272,7 +272,7 @@ describe("no coloured bar on the left edge", () => {
     expect(lists, "the tile is not one of its places").not.toMatch(/\.tb-tile\b/);
     expect(CSS).not.toMatch(/\.tb-tile[.\w-]*\s*\{[^}]*--lbar-color/);
     expect(rule(".tb-tile")).not.toMatch(/--lbar-color/);
-    expect(rule(".tb-tile")).toMatch(/padding: var\(--s-3\);/);
+    expect(rule(".tb-tile")).toMatch(/padding: var\(--s-3\) var\(--s-4\);/);
   });
   it("a tile of every status is drawn without a bar element or class", async () => {
     await mount();
@@ -768,19 +768,19 @@ describe("the card page's activity is a stream: a card for what is said, a thin 
     expect(text(q(".tp-activity .tl-list"))).not.toContain("hidden-bot");
     expect(qa(".tl-card").length).toBe(1);
   });
-  it("its look: a card is 1px, --r-md, --surface, 16px; a system row is none of that, small and in the secondary colour; tokens only", () => {
+  it("its look: frameless editorial comments separated by 1px hairlines; system lines stay thin rows; tokens only", () => {
     const card = rule(".tl-card")!;
-    expect(card).toMatch(/padding: var\(--s-4\)/);
-    expect(card).toMatch(/border: 1px solid var\(--border\)/);
-    expect(card).toMatch(/border-radius: var\(--r-md\)/);
-    expect(card).toMatch(/background: var\(--surface\)/);
-    expect(rule(".tl-list")).toMatch(/gap: var\(--s-3\)/);
+    expect(card).toMatch(/padding: var\(--s-4\) 0/);
+    expect(card).toMatch(/border-top: 1px solid var\(--border\)/);
+    expect(card).toMatch(/border-radius: 0/);
+    expect(card).toMatch(/background: transparent/);
+    expect(rule(".tl-list")).toMatch(/gap: 0/);
     const row = rule(".tl-line, .tl-more")!;
     expect(row).toMatch(/font-size: var\(--fs-xs\)/);
     expect(row).toMatch(/color: var\(--text-2\)/);
     expect(row, "a thin row: no box").not.toMatch(/border: 1px|background: var\(--surface\)/);
     expect(rule(".tl-more:hover, .tl-more:active"), "pointing at the fold changes its colour only").toMatch(/background: none; color: var\(--text\)/);
-    // The comment box is the card's look.
+    // The comment box stays framed as the composer at the bottom of the stream.
     const box = rules(".tc-composer");
     expect(box).toMatch(/border: 1px solid var\(--border\)/);
     expect(box).toMatch(/border-radius: var\(--r-md\)/);
@@ -789,10 +789,10 @@ describe("the card page's activity is a stream: a card for what is said, a thin 
     for (const sel of [".tl-card", ".tl-list", ".tl-line, .tl-more", ".tl-more:hover, .tl-more:active", ".tc-composer", ".tl-kind", ".tl-mark"]) expect(rules(sel), sel).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i);
     expect(rule(".tb-av-dot")).toMatch(/box-shadow: 0 0 0 2px var\(--surface\)/);
   });
-  it("a phone keeps the two forms with less inside; the panel and its padding variable are gone", () => {
-    const phone = CSS.slice(CSS.indexOf("A phone: the cards and the rows keep their forms"));
-    expect(phone).toMatch(/\.tl-card \{ padding: var\(--s-3\); \}/);
-    expect(phone).toMatch(/\.tl-line, \.tl-more \{ padding: 0 var\(--s-3\); \}/);
+  it("a phone keeps the editorial stream with less inside; the panel and its padding variable are gone", () => {
+    const phone = CSS.slice(CSS.indexOf("A phone: editorial stream keeps calm spacing"));
+    expect(phone).toMatch(/\.tl-card \{ padding: var\(--s-3\) 0; \}/);
+    expect(phone).toMatch(/\.tl-line, \.tl-more \{ padding: 0 var\(--s-2\); \}/);
     expect(CSS).not.toMatch(/--tp-panel-pad|tp-activity\.card/);
   });
 });
@@ -1078,13 +1078,9 @@ describe("round 7: a comment is formatted as the instance chat's window formats 
     expect(rule(".col.col-wide:has(> .tb > .tp)"), "the card page").toMatch(/max-width: none/);
     expect(rule(".col.col-wide:has(> .tb > .tb-board-page)"), "the board, as before").toMatch(/max-width: none/);
     expect(rule(".col.col-wide"), "Home keeps the Fleet page's width").toMatch(/max-width: 1240px/);
-    // Columns: the properties column grows with the window (300 → 460px; 301px on a 1366px window, where it was 300), the main takes the rest.
-    expect(rule(".tp-grid")).toMatch(/grid-template-columns: minmax\(0, 1fr\) clamp\(300px, 22vw, 460px\)/);
-    expect(rule(".tp-grid")).not.toMatch(/ 300px;/);
-    expect(Math.round(1366 * 0.22), "22vw at 1366px is the old 300px, give or take one").toBeLessThanOrEqual(301);
-    // The label column grows 7rem → 10rem; the rows keep one label column and one value column.
-    expect(rules(".tp")).toMatch(/--tp-label: clamp\(7rem, 6vw, 10rem\)/);
-    expect(rule(".tp .tc-field, .tp .tp-subs")).toMatch(/grid-template-columns: var\(--tp-label\) minmax\(0, 1fr\)/);
+    // Editorial flow: comfortable reading measure + frameless hairline right rail; stacked section labels eliminate the 86px CJK dead gap.
+    expect(rule(".tp-grid")).toMatch(/grid-template-columns: minmax\(0, 720px\) minmax\(260px, 310px\)/);
+    expect(rule(".tp .tc-field, .tp .tp-subs")).toMatch(/display: flex; flex-direction: column/);
     // The line of prose stops at a measure; frames, the checklist, the sub tasks and the cards do not.
     expect(rules(".tp")).toMatch(/--tp-measure: 72rem/);
     expect(rule(".tp .tc-text, .tp .tl-body")).toBe(".tp .tc-text, .tp .tl-body { max-width: var(--tp-measure); }");
@@ -1327,13 +1323,13 @@ describe("Tasks is dressed as Settings is (one product)", () => {
     expect(rule(".tb-search input")).toMatch(/border: 0/);
     expect(rule(".tb-search input")).toMatch(/border-radius: var\(--r-sm\)/);
     const list = rule(".tb-list")!;
-    expect(list).toMatch(/border: 1px solid var\(--border\)/);
-    expect(list).toMatch(/border-radius: var\(--r-md\)/);
-    expect(list).toMatch(/background: var\(--surface\)/);
+    expect(list).toMatch(/border: 0/);
+    expect(list).toMatch(/background: transparent/);
     expect(list).toMatch(/gap: 0/);
-    expect(rule(".tb-group-head")).toMatch(/background: var\(--surface-2\)/);
+    expect(rule(".tb-group-head")).toMatch(/background: transparent/);
     expect(rule(".tb-group-head")).toMatch(/border-radius: 0/);
-    expect(rule(".tb-list-head")).toMatch(/background: var\(--surface-2\)/);
+    expect(rule(".tb-list-head")).toMatch(/background: transparent/);
+    expect(rule(".tb-list-head")).toMatch(/border-bottom: 1px solid var\(--border\)/);
     expect(rule(".tb-project")).toMatch(/border-radius: var\(--r-md\)/);
     for (const sel of [".tb-list", ".tb-group-head", ".tb-list-head", ".tb-search input", ".tb-project", ".tb-head-main", ".tb-head-actions"]) expect(rule(sel), sel).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i);
   });
