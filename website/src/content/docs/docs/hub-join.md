@@ -19,7 +19,7 @@ The administrator needs an HTTPS address members can reach, a directory reachabl
 
 <img src="/AgEnD/assets/hub-join/setup.en.png" width="846" height="711" alt="The first step of the Hub setup, with one question about the address." loading="lazy">
 
-The Hub uses port 19443 for browsers and 19444 for Fleets, unless you enter another port. Members must be able to reach both. If a reverse proxy passes connections on, for example from port 443, check the values under **Addresses and ports in detail**.
+The Hub uses port 19443 for browsers and 19444 for Fleets, unless you enter another port. Members must be able to reach both. If a reverse proxy passes connections on, for example from port 443, check the values under **Addresses and ports in detail**. If you change the address later with **Change address**, a name without a port keeps the port the Hub uses now.
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 

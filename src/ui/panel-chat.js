@@ -364,6 +364,8 @@ export function linkWorkBarCss(doc = typeof document !== "undefined" ? document 
 linkWorkBarCss();
 
 import { activityDrawCtx, activityInfo, activityInfoStore, activityOffered, activityPrefs, composeActivity, mountActivity, observeActivity, setActivityOn, setActivityThinking } from "./chat-activity.js";
+// #3731: namespace import with runtime feature check so a tab caching an older chat-activity-groups.js never fails to link (M-4548).
+import * as chatActivityGroups from "./chat-activity-groups.js";
 import { timeText } from "/assets/clock-text.js";
 import { PromptCard } from "./prompt-card.js";
 /** The composer's textarea (#2342: text put back into it is a step Ctrl+Z goes back from). */
@@ -550,7 +552,14 @@ const activityShown = () => activityOffered() && activityPrefs.get().on;
 const agentBusy = (name) => R().isBusy(store.state.exec[name]);
 /** Epoch ms the agent began working, by the working bar's own clock (a monotonic one), or null. */
 const agentSince = (name) => { const t = store.state.workingSince[name]; return t == null ? null : Date.now() - (performance.now() - t); };
-const rowsOf = (name) => (activityShown() ? composeActivity(name, store.threadRows(name), Date.now(), { busy: agentBusy(name), since: agentSince(name) }) : store.threadRows(name));
+// #3731: a message waiting for the running turn is at the bottom, below the work block; one that has been handed over is where that happened.
+const rowsOf = (name) => {
+  const rows = store.threadRows(name);
+  const { main, tail } = typeof chatActivityGroups.splitQueued === "function" ? chatActivityGroups.splitQueued(rows) : { main: rows, tail: [] };
+  return (activityShown() ? composeActivity(name, main, Date.now(), { busy: agentBusy(name), since: agentSince(name) }) : main).concat(tail);
+};
+const publicLinkPage = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";
+const adminViewer = () => !guestPage() && (typeof document === "undefined" || document.body?.dataset?.chatActivity !== "0");
 /** What a chat's activity blocks need to draw: its paths to shorten, and whether thinking is shown. */
 const activityCtx = (name) => () => activityDrawCtx(name);
 
@@ -1346,6 +1355,16 @@ function threadEntry(name, doc) {
     detached: () => store.pagingState(name).detached,
     notice: (text) => toast(text, false),
     replyButtonBusy: (id) => store.state.rbBusy.has(id),
+    // #3731: "Send now" on a message that waits for the running turn — only while the agent works, for an ACP agent, never for a guest or public link,
+    // and only for the message's author or a fleet admin (must-fix 3; server enforces author-or-admin as well).
+    canSendNow: (msg) => {
+      if (guestPage() || publicLinkPage() || !agentBusy(name)) return false;
+      if (appStore.get().instances.find((i) => i.name === name)?.send_now_supported !== true) return false;
+      if (msg?.from && store.state.resendOwner && msg.from !== store.state.resendOwner && !adminViewer()) return false;
+      return true;
+    },
+    sendNow: (messageId) => store.sendNow(name, messageId),
+    sendNowBusy: (messageId) => store.state.sendingNow.has(messageId),
     pollMine: (id) => store.state.pollMine[id],                            // #1823: this device's own vote
     serverNow: () => Date.now() + store.state.clockSkew,                   // #1823: the deadline is the server's
     panel: { shown: shownKey, open: (spec, o) => openPanel(spec, o), version: panelVersion, claim: claimPanel, claims: panelClaims,   // #1481, #1704
@@ -1427,7 +1446,8 @@ function follow(name, thread) {
     // A fleet-wide status poll says `null`; an activity event, the instance.
     if ((instance === null || instance === name) && wasBusy !== agentBusy(name)) {
       wasBusy = !wasBusy;
-      if (feed) { thread.render(rowsOf(name)); feed.nudge(); }
+      thread.render(rowsOf(name));                                       // (a waiting message's "Send now" goes with the work)
+      if (feed) feed.nudge();
     }
     if (instance !== name) return;
     if (kind === "msgs") { thread.render(rowsOf(name)); wantEmojis(store.state.msgs[name]); if (feed) feed.nudge(); }   // a message came or went: read the steps now
@@ -1623,6 +1643,14 @@ function SubagentProgress({ name }) {
   return offered && Component ? html`<${Component} key=${name} name=${name} />` : null;
 }
 
+/** The key that interjects, as this machine words it (⌘ on a Mac, Ctrl elsewhere). */
+const steerKeyName = () => (/Mac|iPhone|iPad/.test((typeof navigator === "object" && navigator && (navigator.userAgentData?.platform || navigator.platform)) || "") ? "⌘" : "Ctrl");
+/** The small text under the composer: while an agent that can take an interjection works, it says what Enter and the interject key do (#3731). */
+function composerHint(inst, busy) {
+  if (busy && inst?.steer_supported && !guestPage() && !publicLinkPage()) return touchScreen() ? t("chat.composerHintBusyTouch") : t("chat.composerHintBusy", steerKeyName());
+  return t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint");
+}
+
 /** Everything under the thread: prompts, the working line, a failed send, files waiting, and the composer. */
 function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, focused, early = false }) {
   useChatTick(name, ["state"]);
@@ -1651,7 +1679,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
-      class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
+      class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
   </div></div></div>`;
 }
 
@@ -2201,7 +2229,8 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   };
   // #2342: a completion is a step Ctrl+Z goes back from (to what was typed); a command that runs consumes the line.
   const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
-  const submit = () => {
+  // `o.steer` (#3731): Ctrl+Enter / ⌘+Enter while the agent works — the message goes into the running turn.
+  const submit = (o = {}) => {
     if (early) return;
     // M-2738 (D3): AgEnD's own Update, whatever the agent's runtime can take (it never reaches the agent).
     if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
@@ -2220,8 +2249,10 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       toast(cmd ? t("chat.guestCommandNotAllowed", `/${cmd.command}`) : t("chat.guestNoCommands"), false); return;
     }
     if (cmd && needsArgument(cmd.command) && !cmd.args) { recordEdit(input.current); setValue(`/${cmd.command} `); return; }
+    // #3731: `/steer text` is an interjection: its result is a mark on the message's own bubble, not a card.
+    if (cmd && cmd.command === "steer" && cmd.args && !guest && !publicLinkPage()) { store.setDraft(name, cmd.args); store.send(name, { steer: true }); return; }
     if (cmd) { runLine(cmd); return; }
-    store.send(name);
+    store.send(name, o.steer ? { steer: true } : undefined);
   };
   const onKeyDown = (e) => {
     // M-4159: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates and Enter
@@ -2246,7 +2277,10 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     if (pick && e.key === "Tab" && !e.shiftKey) { e.preventDefault(); complete(pick); return; }
     if (palette && e.key === "Escape" && !e.isComposing) { e.preventDefault(); setClosedFor(value); return; }
     if (reply && e.key === "Escape" && !e.isComposing) { e.preventDefault(); store.clearReply(name); return; }   // #2272
-    if (R().composerKey(e, { touch: touchScreen() }) === "send") { e.preventDefault(); submit(); }
+    // Enter: send (a working agent queues it). Ctrl+Enter / ⌘+Enter: an interjection while it works, a plain send when it is idle.
+    const key = R().composerKey(e, { touch: touchScreen(), steer: true });
+    if (key === "send") { e.preventDefault(); submit(); }
+    else if (key === "steer") { e.preventDefault(); submit(busy && !guest && !publicLinkPage() ? { steer: true } : {}); }
   };
   // Files in a paste are attached; a very long text paste goes as a text file — only once it is really attached.
   const onPaste = (e) => {
@@ -2323,7 +2357,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       stop=${HIDDEN_STOP} notYet=${early}
       tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} early=${early} />` : null}
       send=${stopNow ? { hidden: false, stop: true, disabled: !!s.cancelling[name], label: t("chat.stopReply"), title: t("chat.stopReplyTitle"), onClick: () => store.cancelReply(name) }
-        : { hidden: false, disabled: !content || sendingBlocked, label: t("chat.send"), onClick: submit }} />
+        : { hidden: false, disabled: !content || sendingBlocked, label: t("chat.send"), onClick: () => submit() }} />
     ${secretOpen ? html`<${SecretDialog} instance=${name} label=${label} onClose=${() => setSecretOpen(false)} />` : null}
     </div><//>`;
 }

@@ -161,7 +161,8 @@ for (let i = 0; i < runs.length; i++) {
 const PAGES = [
   { name: "signin", who: null, path: "/ui/hub", ready: "#hubLogin" },
   // M-3190: with nothing to open, 對話 is the launcher (the welcome's cards became it and 我分享的 Agent → 我的 Fleet).
-  { name: "welcome", who: bo, path: "/ui/hub", ready: ".hub-launch-title" },
+  // S-798: its card or its rows; the question above them isn't asked of somebody with nobody to talk to.
+  { name: "welcome", who: bo, path: "/ui/hub", ready: ".hub-launch-empty, .hub-launch-row" },
   { name: "chat", who: "asker", path: "/ui/hub?room=", ready: ".hub-chat-main" },
   { name: "owner", who: owner, path: "/ui/hub/exposures", ready: "[data-hub-owner-pointer]" },
   // M-3162: Administration opens on Overview where the Hub serves it. S-297: the long Manage page became People and Fleets

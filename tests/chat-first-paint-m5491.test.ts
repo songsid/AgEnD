@@ -87,8 +87,8 @@ describe("the look remembered from the last visit", () => {
 });
 
 describe("the chat drawn from the copy", () => {
-  const NOW = "2026-12-24T08:00:00.000Z"; let p: AppPage, app: any, chat: any, i18n: any, store: any, copies: Record<string, any> = {}, waiting: Array<{ path: string; reply: (r: any) => void }> = [];
-  const fetchFake = (url: string) => new Promise<any>((resolve) => { waiting.push({ path: String(url).replace("http://127.0.0.1:19280", ""), reply: (r) => resolve({ ok: true, status: 200, json: async () => r.body ?? {} }) }); });
+  const NOW = "2026-12-24T08:00:00.000Z"; let p: AppPage, app: any, chat: any, i18n: any, store: any, copies: Record<string, any> = {}, waiting: Array<{ path: string; body?: string; reply: (r: any) => void }> = [];
+  const fetchFake = (url: string, init?: any) => new Promise<any>((resolve) => { waiting.push({ path: String(url).replace("http://127.0.0.1:19280", ""), body: init?.body, reply: (r) => resolve({ ok: true, status: 200, json: async () => r.body ?? {} }) }); });
   beforeAll(async () => {
     p = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } }); (globalThis as any).fetch = fetchFake;
     i18n = await import("/assets/app-i18n.js" as string); app = await import("/assets/app-store.js" as string); chat = await import("/ui/js/panel-chat.js" as string);
@@ -148,6 +148,13 @@ describe("the chat drawn from the copy", () => {
       expect(controls().some((e) => works(e) && !/sb-open/.test(e.className))).toBe(true); expect(works(q("#attachBtn"))).toBe(true);
       if (wide) { expect([".composer-tools .ctx-ring", ".composer-tools .composer-pick"].map((s) => works(q(s)))).toEqual([true, true]); q(".composer-tools .ctx-ring").click(); await settle(5); expect(posts()).toBe(1); }
     } finally { (globalThis as any).matchMedia = was; }
+  });
+  it.each([["Ctrl+Enter", "look here", { key: "Enter", ctrlKey: true }], ["/steer", "/steer look here", { key: "Enter" }]] as const)("an interjection (#3731) waits for the server as well: %s sends nothing before the agent is known, and goes into the turn after", async (how, typed, key) => {
+    const name = `steer-t9${typed.length}`, sent = () => waiting.filter((w) => w.path === "/ui/send").map((w) => JSON.parse(w.body ?? "{}")), press = async () => { fire(q(".p-chat textarea"), "keydown", key); await settle(5); };
+    copies[name] = { saved: Date.parse(NOW), head: head(name), messages: [row(1, "question"), row(2, "answer")] }; await p.mount(panel(name)); await settle(10); store.setDraft(name, typed); await settle(5);
+    await press(); expect([sent().length, store.state.drafts[name], q(".send-now")], how).toEqual([0, typed, null]);
+    status(name, { state: "working", execution_state: "working", steer_supported: true, send_now_supported: true }); await settle(10); expect([sent().length, store.state.drafts[name]], "nothing goes out by itself").toEqual([0, typed]);
+    await press(); expect(sent().map((b) => [b.instance, b.message, b.steer])).toEqual([[name, "look here", true]]);
   });
   it("without a copy, or with one from before this: never the raw id, and no search icon that the real header doesn't have", async () => {
     for (const [name, copy] of [["raw-t99", null], ["old-t98", { saved: Date.parse(NOW), messages: [row(2, "answer")] }]] as const) {

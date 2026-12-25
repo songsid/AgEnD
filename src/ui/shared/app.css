@@ -1110,6 +1110,11 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .tick-delivered { color: var(--ok); }
 .tick-failed { color: var(--danger); font-weight: var(--fw-bold); }
 .tick-cancelled { color: var(--text-3); }
+/* #3731: a message that asked to interject (with how it went), and one waiting for the running turn. */
+.steer-mark, .queue-mark { display: inline-block; margin-left: var(--s-1); padding: 1px 8px; border-radius: 12px; font-size: var(--fs-xs); line-height: 1.5; border: 1px solid var(--border); color: var(--text-2); max-width: 100%; }
+.steer-mark { color: var(--accent, var(--text-2)); }
+.steer-unsupported, .steer-refused, .steer-interrupted, .steer-held, .steer-held_unverified { color: var(--warn, var(--text-2)); }
+.queue-mark { color: var(--text-3); border-style: dashed; }
 .msg .atts { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 .msg.user .atts { justify-content: flex-end; }
 .msg .att-img img { max-width: 260px; max-height: 220px; border-radius: var(--r-sm); display: block; }
@@ -1427,6 +1432,17 @@ img.amb-p { object-fit: contain; }
   background: var(--surface); box-shadow: var(--shadow-1); opacity: 0; pointer-events: none; transition: opacity var(--t-fast); }
 .msg:hover > .msg-actions, .msg:focus-within > .msg-actions { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .msg-actions { display: none; } }
+/* #3731: "Send now" on a message that waits for the running turn, in its meta line right after the "Queued" mark. A solid accent button,
+   so it is never taken for the dashed mark beside it; the line is for reading, the button for pressing (a touch screen gets a 32px target). */
+.msg .meta .send-now { align-self: center; flex: none; min-height: 24px; padding: 0 var(--s-2); border: 0; border-radius: 999px;
+  background: var(--accent-fill); color: var(--on-accent); font: inherit; font-weight: var(--fw-semibold); white-space: nowrap; cursor: pointer; }
+.msg .meta .send-now:hover:not(:disabled) { opacity: .88; }
+.msg .meta .send-now:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.msg .meta .send-now:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .msg .meta .send-now { min-height: 32px; padding: 0 var(--s-3); } }
+/* A narrow screen or long status mark: the name and marks keep their words whole, wrapping cleanly to the next right-aligned line rather than squeezing them. */
+.msg .meta:has(.send-now, .steer-mark, .queue-mark) { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-1); }
+.msg .meta:has(.send-now, .steer-mark, .queue-mark) .sender, .msg .meta:has(.send-now, .steer-mark, .queue-mark) .queue-mark { white-space: nowrap; }
 .msg-quote { display: flex; align-items: center; gap: 4px; max-width: 100%; margin: 0 0 4px; padding: 2px var(--s-2) 2px calc(var(--s-2) + 3px); border: 0;
   --lbar-color: var(--border-strong, var(--border)); --lbar-inset: 4px; --lbar-left: 2px; border-radius: var(--r-sm); background: transparent; color: var(--text-3);
   font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; overflow: hidden; }
@@ -5717,13 +5733,17 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-setup-here { flex-wrap: wrap; }
 @media (max-width: 600px) { .hub-setup-here > .note { flex-basis: 100%; } }
 /* Chinese breaks at its punctuation, not inside a word. */
-.hub-setup-plan, .hub-setup-place > p { word-break: keep-all; overflow-wrap: anywhere; }
+.hub-setup-plan, .hub-setup-place > p, .hub-setup .field > .note { word-break: keep-all; overflow-wrap: anywhere; }
 .hub-setup-place { padding: var(--s-3); border: 1px solid var(--warn-line); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--text); }
 .hub-setup-place > p { margin: 0; line-height: 1.5; }
 /* Unfolded, the card in it looks like every other (the three card rules above look through .s-hub-connect-fold); folded, the line is the frame. */
 .s-hub-connect-fold > .card { margin: 0; }
-.p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 20px 20px; border: 0; background: none; }
-@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 16px 16px; } }
+.p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 24px 24px; border: 0; background: none; }
+/* S-798: the line stands on the same edge as the cards around it, its arrow in the middle. */
+.s-hub-connect-fold.s-ui-disclosure > summary { padding-left: 24px; }
+.s-hub-connect-fold.s-ui-disclosure > summary::after { top: calc(50% - 6px); }
+.s-hub-connect-fold.s-ui-disclosure[open] > summary::after { top: calc(50% - 2px); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .p-settings .s-section-layout .s-hub-connect-fold.s-ui-disclosure > .card { padding: 0 16px 16px; } .s-hub-connect-fold.s-ui-disclosure > summary { padding-left: 16px; } }
 
 /* Shared AD editor: both the host Settings card and Hub Administration, including the native trust dialog. */
 .hub-directory-editor { min-width: 0; }
@@ -5783,6 +5803,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-address .hub-addr-exp { white-space: nowrap; }
 .hub-web-address :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
 .hub-web-address fieldset.hub-addr-cert { border: 0; padding: 0; margin: 0; min-width: 0; }
+/* M-5534: a port is one number, on one line; the Chinese hint breaks at its punctuation. */
+.hub-addr-port { white-space: nowrap; }
+.hub-addr-form .note { word-break: keep-all; overflow-wrap: anywhere; }
 .hub-web-address .hub-addr-confirm h4 { margin: 0 0 var(--s-2); }
 
 /* Pilot trust in the Fleet's one Hub address box. Byte separators remain wrap points with held CSS too. */

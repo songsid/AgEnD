@@ -68,24 +68,28 @@ export function useWelcome(pollMs = 0) {
   return { w, error, load, refresh };
 }
 
+/** Has no Fleet ever connected to this Hub? S-798: one that was removed did connect once, so its Hub isn't a new one. */
+const nobodyYet = (r) => !(r.fleets || []).length;
 const DISMISS_KEY = "agend_hub_ready_dismissed";
 const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DISMISS_KEY) === "1"; } catch { return false; } };
 
 /**
  * M-3190: the launcher's frame on a Hub with group permissions — above the agent rows, the administrator's one-line "Hub ready"
- * (only while no Fleet is connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
+ * (only while no Fleet has ever connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
  * status line (desktop only: hub-chat.css). The rows are the caller's (`children`).
  * M-5075: an administrator of a Hub nobody has connected to yet, with nothing to talk to, gets one next step in place of the empty
- * state (`emptyKind` "none-shared"), which sends people to an agent's owner there isn't yet. `roomNote`: who can create rooms.
+ * state (`emptyKind` "none-shared"), which sends people to an agent's owner there isn't yet; until the Hub has said whether that is so, neither is
+ * drawn. `roomNote`: who can create rooms. `roomsLink`: the way to the rooms somebody is in already.
  */
-export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, emptyKind = "", roomActions = null, roomNote = null, pollMs = 0, pausedLine = "" }) {
+export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, emptyKind = "", roomActions = null, roomNote = null, roomsLink = null, pollMs = 0, pausedLine = "" }) {
   const c = hubClient(), { w, error, load } = useWelcome(pollMs);
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
-  const [fresh, setFresh] = useState(false), [dismissed, setDismissed] = useState(dismissedReady);
+  const asks = admin && companyJoin && typeof c.adminOverview === "function";
+  const [fresh, setFresh] = useState(false), [asking, setAsking] = useState(asks), [dismissed, setDismissed] = useState(dismissedReady);
   useEffect(() => {
-    if (!admin || !companyJoin || typeof c.adminOverview !== "function") return;
-    let live = true;
-    c.adminOverview().then((r) => { if (live && r && r.ok) setFresh(!(r.fleets || []).some((f) => f.status === "active")); }, () => {});
+    if (!asks) { setAsking(false); return; }
+    let live = true; setAsking(true);
+    c.adminOverview().then((r) => { if (live && r && r.ok) setFresh(nobodyYet(r)); }, () => {}).then(() => { if (live) setAsking(false); });
     return () => { live = false; };
   }, [admin, companyJoin]);
   const dismiss = () => { setDismissed(true); try { globalThis.localStorage?.setItem(DISMISS_KEY, "1"); } catch { /* this tab only */ } };
@@ -111,8 +115,8 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
     ${paused ? null : rows}
     ${paused ? null : firstStep ? html`<section class="hub-launch-empty" data-launch="first-step"><strong><${Icon} name="check" size=${18} />${hg("readyTitle")}</strong>
-        <p>${hg("readyFirst")}</p><div class="hub-launch-actions">${letIn}</div></section>`
-      : canChat ? emptyState : roomActions}
+        <p>${hg("readyFirst")}</p><div class="hub-launch-actions">${letIn}${roomsLink}</div></section>`
+      : canChat ? asking && emptyKind === "none-shared" ? null : emptyState : roomActions}
     ${canChat && !paused && !emptyState ? roomNote : null}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`

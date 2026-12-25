@@ -381,9 +381,9 @@ describe("M-5075: a member who can't create rooms is told who decides that", () 
     i18n.setLang(lang, { store: false }); const none = (rooms: any[]) => rooms.filter((r) => r.kind !== "group"), seen: unknown[] = [];
     for (const opts of [{ canCreateRooms: false, list: none }, { canCreateRooms: false }, { list: none }]) {
       const { pg, restore } = await hubAt("/ui/hub?view=new", opts);
-      try { await until(() => pg.root.querySelector('[data-launch="none-shared"]')); seen.push([who(pg), pg.root.querySelectorAll('[data-launch="rooms-who"]').length]); } finally { restore(); }
+      try { await until(() => pg.root.querySelector('[data-launch="none-shared"]')); seen.push([who(pg), pg.root.querySelectorAll('[data-launch="rooms-who"]').length, !!pg.root.querySelector('[data-launch="none-shared"] .hub-launch-actions')]); } finally { restore(); }
     }
-    expect(seen).toEqual([[i18n.t("hubChat.launchRoomsWho"), 1], [null, 0], [null, 0]]);
+    expect(seen).toEqual([[i18n.t("hubChat.launchRoomsWho"), 1, false], [null, 0, true], [null, 0, true]]);   // S-798: no empty row for buttons that aren't there
   });
 });
 

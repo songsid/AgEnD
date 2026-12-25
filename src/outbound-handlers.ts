@@ -211,6 +211,10 @@ export interface OutboundContext {
   hasPendingIdleGatedDelivery?(instanceName: string): boolean;
   /** The running launch's own steer capability (CliBackend.supportsSteer, #1405); undefined when it has none to give. */
   instanceLaunchSupportsSteer?(instanceName: string): boolean | undefined;
+  /** The instance runs over ACP (#3731): `steer: true` interjects or interrupts its running turn instead of joining the queue behind earlier sends. */
+  instanceRunsAcp?(instanceName: string): boolean;
+  /** How an interruption from `meta`'s sender would go on an ACP instance (#3731 review must-fix 3: cancels only the sender's own turn). */
+  acpSteerMode?(instanceName: string, meta?: Record<string, string>, admin?: boolean): "add" | "interrupt" | "idle" | "held" | "held_unverified" | undefined;
   saveFleetConfig(): void;
   queueMirrorMessage?(text: string): void;
   /** M-4293: the target's sign-in ended (Claude's own record): why its messages wait, naming the login; else null. */
@@ -589,20 +593,26 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   // host pane would deliver to the wrong recipient; safely keep their ordinary
   // targetSession-aware idle queue instead.
   const isExternalSession = targetSession !== targetInstanceName;
+  const targetRunsAcp = ctx.instanceRunsAcp?.(targetInstanceName) === true;
   const targetBackend = steer === true
     ? effectiveBackendForTarget(ctx, targetInstanceName)
     : undefined;
   const steerCapable = steer === true
     && !isExternalSession
-    && targetBackend !== undefined
-    && instanceSupportsSteer(targetBackend, ctx.instanceLaunchSupportsSteer?.(targetInstanceName));
+    && (targetRunsAcp || (targetBackend !== undefined && instanceSupportsSteer(targetBackend, ctx.instanceLaunchSupportsSteer?.(targetInstanceName))));
   // A supplement must not jump ahead of the work it is meant to amend. The
   // facade publishes its idle-gated tail synchronously, so a send immediately
   // followed by steer observes the predecessor and joins the same FIFO queue.
+  // An ACP target is the exception (#3731): its steer is an interjection, which by design runs ahead of what is queued (subject to must-fix 3).
   const queuedPredecessor = steerCapable
+    && !targetRunsAcp
     && ctx.hasPendingIdleGatedDelivery?.(targetInstanceName) === true;
   const useSteer = steerCapable && !queuedPredecessor;
-  let steerFallbackWarning = steer === true && !useSteer
+  // An ACP target cuts a running turn short only for the instance that started it: another instance's steer waits in the queue, and the sender is told.
+  const acpPlan = useSteer && targetRunsAcp ? ctx.acpSteerMode?.(targetInstanceName, { from_instance: senderLabel }, false) : undefined;
+  let steerFallbackWarning = acpPlan === "held" ? t("delivery.steer_held_acp", targetInstanceName)
+    : acpPlan === "held_unverified" ? t("delivery.steer_held_unverified_acp", targetInstanceName)
+    : steer === true && !useSteer
     ? isExternalSession
       ? t("delivery.steer_external")
       : queuedPredecessor
