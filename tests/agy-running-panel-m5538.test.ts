@@ -113,6 +113,19 @@ describe("messages the box can't take", () => {
     }
   });
 
+  it("text somebody left in the box is not told as an unreadable screen, and ends one that was", async () => {
+    const { d, at, pasted, told, refused, send } = agent(screen("> half a thought", SUB));
+    while (Date.now() < T0 + 15 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
+    expect(new Set(refused)).toEqual(new Set(["input-residue:foreign-draft"]));
+    expect([d.heldDeliveries(), told, pasted]).toEqual([null, [], []]);
+    at.pane = MENU;
+    const from = Date.now();
+    while (Date.now() < from + 12 * MIN) { await send(); await vi.advanceTimersByTimeAsync(MIN - 5_000); }
+    expect(told).toEqual([true]);
+    at.pane = screen("> half a thought", SUB); await send();
+    expect([d.heldDeliveries(), told, pasted]).toEqual([null, [true, false], []]);
+  });
+
   it("a refusal nobody was told of leaves nothing behind once a message gets in", async () => {
     const { d, at, told, send } = agent(MENU);
     await send(); at.pane = screen(">", SUB); await send();

@@ -11481,8 +11481,9 @@ export class Daemon extends EventEmitter {
           ? "request-context-held" as const : this.spawning || settleGeneration !== this.spawnGeneration ? "spawn-started" as const : false;
         const residue = await this.clearRestoredInputDraft(handingOffToNativeQueue, writeCurrent);
         if (residue === "stale") return stale();
-        if (residue !== "clear") { this.noteDeliveryRefused(); return this.failDelivery(verdict, status, "input-residue", residue); }
-        this.endRefusedHold();
+        // Only a screen AgEnD can't read: text somebody left in the box is another case, and "restart the agent" would lose it.
+        if (residue === "unreadable") this.noteDeliveryRefused(); else this.endRefusedHold();
+        if (residue !== "clear") return this.failDelivery(verdict, status, "input-residue", residue);
         let newlyBound: RequestContextTurnSnapshot | null = null;
         const written = await this.writeMessageToPane(
           formatted,
@@ -13463,7 +13464,7 @@ export class Daemon extends EventEmitter {
     this.tellDeliveryHold(hold);
     this.endDeliveryHold(hold, false);
   }
-  /** The input box took a message: the refusals are over. */
+  /** The input box reads again (it takes this message, or holds text of somebody's): the refusals are over. */
   private endRefusedHold(): void {
     const hold = this.deliveryHold;
     if (!hold?.refused) return;
