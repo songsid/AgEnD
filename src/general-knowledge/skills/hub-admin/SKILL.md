@@ -49,7 +49,11 @@ account.
   the Hub name, the address members will open, the directory, and the first administrator's directory sign-in name,
   then for the word `initialize` to write the settings. `agend hub handoff` prints the hand-off notes again.
 - **Browser:** on that computer's own dashboard, **Settings → Hub**, card **Set up a Hub** → **Set up on this
-  computer**. Fill in the steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
+  computer**. Step 1 asks **Where will people open the Hub?** (大家要用哪個位址開啟 Hub？): a name such as
+  `hub.example.com` is enough. The Hub then uses port 19443 for browsers and 19444 for Fleets; another port can be added
+  to the name. The page says so if the name doesn't lead to this computer yet, and setup can still go on. Every address
+  and port is under **Addresses and ports in detail** (位址與連接埠細節), for example behind a reverse proxy. Fill in
+  the other steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
   itself ("Checking whether the Hub is ready…") and offers **Open Hub sign-in** once "The Hub is ready. You can open
   sign-in."
   - Only this computer's own sign-in gets the button. Anyone else reads: "To set up a Hub, go to the computer running
@@ -66,7 +70,8 @@ On the computer that runs the Hub, its own dashboard: **Settings → Hub**, card
 this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
 
 - It shows the address, where the Hub listens and its certificate's fingerprint. **Change address** (變更位址) → **New
-  address** (`hub.example.com` is enough, without `https://`; add `:port` if it isn't 443) → **Check** (檢查) → "Change the Hub's
+  address** (`hub.example.com` is enough, without `https://`; a name without a port keeps the port the Hub uses now, and
+  `:443` or another port moves it) → **Check** (檢查) → "Change the Hub's
   address?" → **Confirm change** (確認變更). **Back** changes nothing.
 - The Hub listens on the address's own port. The current certificate is kept when the host name stays the same;
   another host name gets a new self-signed one (browsers warn until it's trusted; compare the fingerprint shown).

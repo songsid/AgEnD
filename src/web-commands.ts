@@ -101,11 +101,13 @@ export function guestWebCommands(scope: CommandScope, platform: Platform): WebCo
   return WEB_COMMANDS.filter((c) => { const spec = commandSpec(c); return !!spec && decideCommand(spec, scope, NO_ADMIN, platform).allow; });
 }
 
-export async function runWebCommand(deps: WebCommandDeps, input: WebCommandInput, opts: { publicLink: boolean; guest?: boolean }): Promise<WebCommandResult> {
+export async function runWebCommand(deps: WebCommandDeps, input: WebCommandInput, opts: { publicLink: boolean; gateway?: boolean; guest?: boolean }): Promise<WebCommandResult> {
   const { instance } = input;
   const command = input.command.replace(/^\//, "");
   if (!isWebCommand(command)) return { status: 400, body: { error: deps.t("web.command_unknown", `/${command}`) } };
   if (opts.publicLink && PUBLIC_LINK_REFUSED.has(command)) return { status: 403, body: { error: deps.t("web.command_public_refused", `/${command}`) } };
+  // #3731: `/steer` never interjects over the public link (Hub gateway), matching `/ui/send`, `POST /ui/send-now`, and web-dashboard SKILL.
+  if (opts.gateway && command === "steer") return { status: 403, body: { error: deps.t("web.command_public_refused", "/steer") } };
   const scope = deps.scope(instance);
   if (!scope) return { status: 404, body: { error: deps.t("instance.not_found", instance) } };
   // The same table the platforms use; the session is fleet-admin level, so only a scope refusal can stand.

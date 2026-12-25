@@ -39,9 +39,12 @@ export type RollbackResult =
   | { ok: false; stage: "npm" | "stop" | "close" | "install" | "start"; message: string };
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/** Why this can't be gone back to, before anything is asked or done; null when it is an exact version. */
+export const rollbackVersionRefusal = (to: string): string | null => VERSION.test(to) ? null : `"${to}" is not a version (e.g. 2.3.4).`;
 
 export async function rollback(d: RollbackDeps): Promise<RollbackResult> {
-  if (!VERSION.test(d.to)) return { ok: false, stage: "stop", message: `"${d.to}" is not a version (e.g. 2.3.4).` };
+  const refusal = rollbackVersionRefusal(d.to);
+  if (refusal) return { ok: false, stage: "stop", message: refusal };
   const p = d.probes ?? realProbes;
   // 0. M-2897: the npm the install will use, found before the fleet is stopped.
   if (d.npm) {

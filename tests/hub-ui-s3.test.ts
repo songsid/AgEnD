@@ -286,7 +286,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     input(pg, "#hubLogin", "alex"); input(pg, "#hubPassword", "pw"); await settle(5);
     fire(pg.root.querySelector(".hub-signin form")!, "submit");
     await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
-    expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
+    expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work. If you're sure they're right, ask your Hub administrator.");
     expect((pg.root.querySelector("#hubPassword") as any).value).toBe("");
     input(pg, "#hubPassword", "pw"); await settle(5);
     fire(pg.root.querySelector(".hub-signin form")!, "submit");
@@ -322,7 +322,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
       input(pg, "#hubLogin", "alex@example.com"); input(pg, "#hubPassword", "pw"); await settle(5);
       fire(pg.root.querySelector(".hub-signin form")!, "submit");
       await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
-      expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
+      expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work. If you're sure they're right, ask your Hub administrator.");
       expect(stored, "a refusal is never saved").toEqual([]);
       input(pg, "#hubLogin", " alex "); input(pg, "#hubPassword", "pw"); await settle(5);
       fire(pg.root.querySelector(".hub-signin form")!, "submit");
@@ -374,7 +374,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     input(pg, "#hubLogin", "alex@example.com"); input(pg, "#hubPassword", "pw"); await settle(5);
     fire(pg.root.querySelector(".hub-signin form")!, "submit");
     await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
-    expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
+    expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work. If you're sure they're right, ask your Hub administrator.");
     // The lead says what is true now: the Hub keeps nothing; the browser may offer to save.
     expect(pg.root.querySelector(".hub-signin-lead")!.textContent).toBe("Use your organization account. The Hub checks your password with the directory and never keeps it; your browser may offer to save it for you.");
   });

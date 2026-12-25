@@ -3,12 +3,13 @@
  * real SetupHost on a scratch directory (no fleet is started: spawnFleet is a spy), its host confirmation through the
  * control socket, and the written files.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import yaml from "js-yaml";
 import { SetupHost } from "../src/setup-host.js";
+import { readSetupProgress, setupUnfinished } from "../src/setup-progress.js";
 import { draftWebOnly, validateWizardInput, webOnlyConflict } from "../src/quickstart-api.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { validateFleetConfig } from "../src/config-validator.js";
@@ -48,6 +49,32 @@ describe("#2233 web-only setup on the real SetupHost", () => {
     expect((await setupHttp(h.port, h.path + "setup/finish", "POST", undefined, h.cookie)).status).toBe(202);
     await h.host.shutdown(true, "finished");
     expect(h.spawnFleet).toHaveBeenCalledOnce();
+  });
+
+  // M-5487 (#5952 review): this page only ever makes a new fleet, so a record from before is never this fleet's.
+  const EARLIER = { v: 1, startedAt: "2026-01-02T03:04:05.000Z", by: "quickstart" };
+  it.each([
+    ["nothing", null],
+    ["a quickstart stopped halfway", { ...EARLIER, answers: { mode: "bot", backend: "codex", channels: ["telegram"] } }],
+    ["a removed fleet whose agent had answered", { ...EARLIER, askedAt: "2026-01-02T03:05:00.000Z", answeredAt: "2026-01-02T03:06:00.000Z" }],
+    ["a removed fleet whose card was put away", { ...EARLIER, laterAt: "2026-01-02T03:06:00.000Z" }],
+  ])("finishing over %s: the new fleet's setup is begun, with nothing of the earlier one, before the fleet starts", async (_what, earlier) => {
+    const h = await harness(), file = join(h.dir, "setup-progress.json");
+    if (earlier) writeFileSync(file, JSON.stringify(earlier));
+    let atStart: ReturnType<typeof readSetupProgress> = null; h.spawnFleet.mockImplementation(() => { atStart = readSetupProgress(h.dir); });
+    const pending = await setupHttp(h.port, h.path + "api/settings/quickstart/commit", "POST", WEB, h.cookie);
+    await decideSetup(h.dir, pending.body.pending_change.id);
+    expect(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null, "untouched until the page is finished").toEqual(earlier);
+    expect((await setupHttp(h.port, h.path + "setup/finish", "POST", undefined, h.cookie)).status).toBe(202);
+    await h.host.shutdown(true, "finished");
+    expect(atStart).toEqual({ v: 1, startedAt: expect.not.stringMatching(/^2026-01-02/), by: "setup" });
+    expect(setupUnfinished(atStart), "the card is offered").toBe(true);
+  });
+
+  it("a page that is closed without finishing leaves an earlier record as it is", async () => {
+    const h = await harness(), file = join(h.dir, "setup-progress.json"), text = JSON.stringify(EARLIER);
+    writeFileSync(file, text); await h.host.shutdown(false, "ttl");
+    expect(readFileSync(file, "utf8")).toBe(text); expect(h.spawnFleet).not.toHaveBeenCalled();
   });
 
   it("a write that fails after the file was saved is undone: no agent in memory, no fleet.yaml, no hand-over", async () => {

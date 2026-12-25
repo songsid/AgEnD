@@ -82,7 +82,11 @@ instances:
 An ACP agent has no View tab or `agend attach`; `/raw`, `/compact`, `/clear` and `/save` are not available, `/model` and
 `/effort` are. It runs on the CLI's own sign-in (no `credential_profile`). With `skipPermissions: false` a fleet admin answers
 each tool request under Needs you or in the chat card; agy 1.5.24 and later never ask over ACP, so such an agy agent does not
-start and says why. It takes no Hub questions. A sub-topic of an ACP agent is ACP too.
+start and says why. It takes no Hub questions, so it can't be shared on the Hub. One shared before the switch keeps
+its share, but questions to it end at once, and its owner sees that in Needs you. A sub-topic of an ACP agent is ACP too.
+`/steer` and cross-instance `steer: true` interject on verified CLI releases (grok `_x.ai/interject`, agy folded prompt)
+and queue safely without cancelling on unverified releases; cancel-and-resend fallback and **Send now** are restricted to
+the running turn's / queued message's author or a fleet admin.
 
 ## Reply completion guard
 

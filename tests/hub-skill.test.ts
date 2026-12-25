@@ -114,13 +114,13 @@ describe("the hub skills", () => {
   });
 
   it("every label it quotes is a string the UI has", () => {
-    const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work.",
+    const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work. If you're sure they're right, ask your Hub administrator.",
       "Let members connect Fleets", "Allow organization-account Fleet connections", "Who can connect a Fleet", "Edit the allowed list", "Chat with agents", "Share agents",
       "Tell members how to connect", "Copy these instructions", "Finish step 2 first.", "Turn off", "Keep on", "Add by distinguished name", "Individual invitations",
       "Link with key fingerprint (Advanced)", "Edit AD connection", "Create join code", "Valid until", "Maximum Fleets", "Who can use it",
       "Anyone in the organization directory", "One AD group", "Use the group's distinguished name", "Find group", "Fleets per person",
       "Recent connections", "End this code now", "End this join code?", "This code cannot be used again.", "Fleets already connected are unchanged.",
-      "Expired", "Used up", "Hub address", "Join code included.", "Looking up the Hub…", "Rename", "Sign in with organization account", "Go to the confirm card",
+      "Expired", "Used up", "Hub address", "Join code included.", "Looking up the Hub…", "Fleet name", "Sign in with organization account", "Go to the confirm card",
       "Connected. You can close this tab.", "Reconnect", "Remove this connection", "Other ways", "Allow this fleet to connect to a Hub", "Hub membership",
       "Connection needs attention", "Recover this connection", "Cancel connection", "Check again", "Open Hub", "Replace saved Hub identity",
       "Shared agents", "Waiting for your confirmation", "Shared: Hub questions go to this agent's own conversation.", "Don't share it", "Share again",

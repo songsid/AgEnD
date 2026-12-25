@@ -11,10 +11,10 @@ const visibility = {
   terminal_input: false, codex_policy_recourse: false, general_windows_offline: false, general_location_hold: false,
   model_unavailable: false, model_switch: true, auth_paused: false, stale_auth: false, claude_session_refused: false,
   crashed: false, usage_limit: false, native_pane_hold: false, backend_missing: false, mcp_missing: true,
-  connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, missed_offline: true, task_review: false,
+  connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, unsent_text: false, missed_offline: true, task_review: false,
   task_blocked: false, task_stalled: false, backend_signin: false, config_invalid: false, config_fallback: false,
   hub_proposal: false, hub_execution_hold: false, hub_unavailable: false, hub_member_unavailable: false,
-  hub_share_lapsed: false, hub_access: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
+  hub_share_lapsed: false, hub_share_blocked: false, hub_access: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
   web_prompt: false, hub_owner_question: false, contact_verify_needed: false,
 } satisfies Record<NeedsYouReason | "web_prompt" | "hub_owner_question" | "contact_verify_needed", boolean>;
 function mark(item: unknown) {

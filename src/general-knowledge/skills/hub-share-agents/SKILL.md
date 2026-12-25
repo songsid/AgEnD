@@ -47,8 +47,8 @@ turn on first.
      administrator's whole message works too. The page then says **Join code included.** (已帶入加入碼。)
    - A code on its own gets: "That is a join code. Put the Hub address before it, with a space: …"
    - A link from the administrator (`https://…/join-info#…`) goes in the same box.
-2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*". This Fleet will appear as
-   "*name*".** The name is this computer's name; **Rename** changes it.
+2. The page looks the Hub up ("Looking up the Hub…") and shows **Found "*Hub name*".** Below it, **Fleet name**
+   (Fleet 名稱) is the name members and the Hub administrator see; left empty, it is this computer's name.
 3. Press **Sign in with organization account** (以組織帳號登入). A Hub tab opens; sign in there and press **Sign in and
    connect Fleet**.
    - If the page first asks you to confirm it is really you, do that on the confirm card (**Go to the confirm card**),

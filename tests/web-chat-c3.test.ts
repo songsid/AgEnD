@@ -150,8 +150,8 @@ describe("FleetManager: delivery reports for web messages", () => {
     fm.reactMessageStatus("w", "-100", "web-a", "received");        // not a web state
     expect(events.filter(e => e.event === "delivery").map(e => e.data)).toEqual([
       { instance: "w", messageId: "web-a", delivery: "queued" },
-      { instance: "w", messageId: "web-a", delivery: "processing" },
-      { instance: "w", messageId: "web-a", delivery: "delivered" },
+      { instance: "w", messageId: "web-a", delivery: "processing", sentAt: expect.any(String) },
+      { instance: "w", messageId: "web-a", delivery: "delivered", sentAt: expect.any(String) },
     ]);
     expect(fm.webChatHistory.list("w")[0]!.delivery).toBe("delivered");
     expect(reacted).toEqual([]);

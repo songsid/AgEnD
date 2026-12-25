@@ -225,7 +225,10 @@ Later unrelated Settings applies/reloads do not restart an agent just for that d
 normal rules, and an agent's explicit restart adopts the saved defaults. This shared-settings path does not send a CLI `/model`
 command; an individual model switch keeps its existing backend-specific behavior.
 
-**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant**.
+**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant** and **Recent failed sign-ins**.
+
+On the local dashboard, Settings → Access & security → Overview → Recent failed sign-ins shows the time, address and sign-in method of up to 100 attempts from the last 7 days. It clears when the Fleet restarts; the log keeps a per-minute summary.
+
 | Label | Key |
 |---|---|
 | Session length, hours (1–720) | `web.session.local.absolute_hours` |

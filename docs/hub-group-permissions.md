@@ -85,7 +85,7 @@ An administrator gets the same **Chats**. On a Hub with no fleet connected yet, 
 When **Connect a fleet** is allowed and they are under their fleet limit:
 
 1. In that fleet's web dashboard, open **Settings → Hub**. Type the Hub's address in **Hub address** (for example `hub.example.com`, without `https://`). With a join code, type the address, a space, then the code.
-2. The page finds the Hub and shows the name this fleet will appear as; **Rename** changes it. Choose **Sign in with organization account**. If the page first asks them to confirm it's really them, they confirm on the confirm card, or in General when the page names Discord or Telegram.
+2. The page finds the Hub. **Fleet name** is the name that members and the Hub administrator see; left empty, it is this computer's name. Choose **Sign in with organization account**. If the page first asks them to confirm it's really them, they confirm on the confirm card, or in General when the page names Discord or Telegram.
 3. A Hub tab opens. They sign in and choose **Sign in and connect Fleet**. The tab says *"Connected. You can close this tab."*, and the fleet shows that it is connected with their organization account.
 
 Connecting shares no agent. Sharing still needs its own permission and confirmation. If the directory can't confirm access, connecting waits; it never uses an old permission to finish. A Hub without organization sign-in offers the older pairing code under **Other ways**, below the box.

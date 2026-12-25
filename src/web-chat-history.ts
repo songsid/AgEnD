@@ -66,6 +66,16 @@ export function nextDeliveryState(prev: WebDeliveryState | undefined, next: WebD
   return DELIVERY_RANK[next] > DELIVERY_RANK[prev] ? next : prev;
 }
 
+/**
+ * #3731: how a person's message that asked to interject (Ctrl+Enter, `/steer`, Send now) went: `added` into the running turn, `interrupted`
+ * (the turn was cancelled and the message runs next), `sent` (a terminal agent's own steer), `unsupported` (the agent has no way
+ * to interject: the message was queued), `refused` (the CLI took it and then refused it: sent again as the next message),
+ * `held` / `held_unverified` (could not interject: someone else's turn runs or the CLI release is unverified, so it waits in the queue).
+ */
+export type WebSteerState = "added" | "interrupted" | "sent" | "unsupported" | "refused" | "held" | "held_unverified";
+const STEER_STATES: ReadonlySet<string> = new Set(["added", "interrupted", "sent", "unsupported", "refused", "held", "held_unverified"]);
+export const isWebSteerState = (v: unknown): v is WebSteerState => typeof v === "string" && STEER_STATES.has(v);
+
 export type WebChatRole = "agent" | "user" | "status";
 const ROLES: ReadonlySet<string> = new Set(["agent", "user", "status"]);
 
@@ -161,6 +171,13 @@ export interface WebChatMessage {
   boot: string;
   /** Where a web user's message has got (absent: nothing reported yet, or not the web user's). */
   delivery?: WebDeliveryState;
+  /**
+   * When a message that had waited (`queued`) was handed to the agent, as the fleet's clock saw it: where the thread puts it
+   * (after the turn that kept it waiting, not where it was typed). Kept on disk, so the order survives a restart; absent for a message that never waited.
+   */
+  sentAt?: string;
+  /** #3731: a message that asked to interject, and how it went (see WebSteerState). A person's messages only. */
+  steer?: WebSteerState;
   /** A new attempt explicitly resets the tick on the same retained bubble. */
   retry?: WebChatRetry;
   id: number;
@@ -404,6 +421,9 @@ export interface WebChatHistoryOptions {
 
 /** #1565: a message as it is kept on disk — what was said, never the interactive state; files with their paths. */
 export interface StoredWebChatMessage {
+  /** #3731: see WebChatMessage.steer and .sentAt. */
+  steer?: WebSteerState;
+  sentAt?: string;
   contactTicket?: ContactBadge;
   requestProvenance?:RequestProvenanceView;
   wrap?:true;
@@ -592,6 +612,8 @@ export class WebChatHistory {
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
     if (retired?.length) row.retiredNativeIds = [...retired];
+    if (m.steer) row.steer = m.steer;
+    if (m.sentAt) row.sentAt = m.sentAt;                 // M-5573: without it the thread goes back to the typed order after a restart
     if (m.contactTicket) row.contactTicket = { ...m.contactTicket };
     if(m.requestProvenance)row.requestProvenance={...m.requestProvenance};
     if(m.wrap)row.wrap=true;
@@ -736,7 +758,7 @@ export class WebChatHistory {
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; before?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; steer?: unknown; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; before?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -813,6 +835,7 @@ export class WebChatHistory {
     // #2272: a person's message replies to another; M-3491: so does an agent's reply (its `reply_to`, resolved by the server).
     const replyTo = entry.role === "user" || entry.role === "agent" ? webChatReplyRefOf(msg.replyTo) : undefined;
     if (replyTo) entry.replyTo = replyTo;
+    if (entry.role === "user" && isWebSteerState(msg.steer)) entry.steer = msg.steer;
     // #2281: where it is on a platform, beside the row (the caller that sent or received it knows).
     const posts = webChatPosts(msg.posts);
     if (posts.length) this.posts.set(entry, posts);
@@ -1134,11 +1157,41 @@ export class WebChatHistory {
     if (!m) return null;
     const next = nextDeliveryState(m.delivery, state);
     if (next === m.delivery) return null;
+    // A message that waited and is now with the agent: its place in the thread is this moment.
+    if (m.delivery === "queued" && !m.sentAt && (next === "processing" || next === "delivered")) m.sentAt = new Date().toISOString();
     m.delivery = next; this.ticked(m);
     if (m.retry) {
       if (next === "failed") { m.retry.failedAt = Date.now(); delete m.retry.acknowledged; }
       if (next === "delivered") { delete m.retry.failedAt; delete m.retry.acknowledged; }
     }
+    this.persist(instance);
+    return m;
+  }
+
+  /**
+   * #3731 "Send now": a message that waited was taken out of the queue and interjected now. It says how, and that it was handed over
+   * this moment (`sentAt`: the thread puts it in the turn it went into). Null when there is no such message, or it was no longer waiting.
+   */
+  markSentNow(instance: string, messageId: string, steer: WebSteerState): WebChatMessage | null {
+    const messages = this.byInstance.get(instance)?.messages ?? [];
+    let m: WebChatMessage | undefined;
+    for (let i = messages.length - 1; i >= 0 && !m; i--) if (messages[i]!.messageId === messageId) m = messages[i];
+    if (!m || m.role !== "user" || m.delivery !== "queued") return null;
+    m.steer = steer;
+    if (!m.sentAt) m.sentAt = new Date().toISOString();
+    this.ticked(m);
+    this.persist(instance);
+    return m;
+  }
+
+  /** #3731: how a message that asked to interject went. Returns the message when it changed, null when there is no such message or nothing changed. */
+  setSteer(instance: string, messageId: string, steer: WebSteerState): WebChatMessage | null {
+    const messages = this.byInstance.get(instance)?.messages ?? [];
+    let m: WebChatMessage | undefined;
+    for (let i = messages.length - 1; i >= 0 && !m; i--) if (messages[i]!.messageId === messageId) m = messages[i];
+    if (!m || m.role !== "user" || m.steer === steer) return null;
+    m.steer = steer;
+    this.ticked(m);
     this.persist(instance);
     return m;
   }
@@ -1154,10 +1207,10 @@ export class WebChatHistory {
    * the stream sends it on every (re)connect and each poll carries it (#1253 review). Ticks only move forward on
    * the page, so receiving it twice changes nothing.
    */
-  deliveries(since?: number | null): Array<{ instance: string; messageId: string; delivery: WebDeliveryState; boot?: string; id?: number; retry?: WebChatRetry }> {
+  deliveries(since?: number | null): Array<{ instance: string; messageId: string; delivery: WebDeliveryState; sentAt?: string; steer?: WebSteerState; boot?: string; id?: number; retry?: WebChatRetry }> {
     const out: ReturnType<WebChatHistory["deliveries"]> = [];
     for (const [instance, slot] of this.byInstance) {
-      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined && this.moved(m, since)) out.push({ instance, messageId: m.messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) });
+      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined && this.moved(m, since)) out.push({ instance, messageId: m.messageId, delivery: m.delivery, ...(m.sentAt ? { sentAt: m.sentAt } : {}), ...(m.steer ? { steer: m.steer } : {}), ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) });
     }
     return out;
   }
@@ -1439,6 +1492,8 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if ((role === "user" || role === "agent") && typeof r.character === "string" && CHARACTER_ID.test(r.character)) message.character = r.character;
   const replyTo = role === "user" || role === "agent" ? webChatReplyRefOf(r.replyTo) : undefined;
   if (replyTo) message.replyTo = replyTo;
+  if (role === "user" && isWebSteerState(r.steer)) message.steer = r.steer;
+  if (role === "user" && typeof r.sentAt === "string" && r.sentAt.length <= 64 && Number.isFinite(Date.parse(r.sentAt))) message.sentAt = r.sentAt;
   const reactions = webReactionsOf(r.reactions);
   if (reactions) message.reactions = reactions;
   const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, UPLOAD_LIMITS.maxFiles).flatMap((a): RestoredFile[] => {

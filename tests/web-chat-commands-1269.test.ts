@@ -416,12 +416,12 @@ describe("the chat's commands (the real page modules)", () => {
     c.fx.respond = (path: string) => (path === "/ui/command" ? new Promise((r) => { release = () => r({ text: "ok" }); }) : {});
     await c.type("/ctx"); await c.key("Enter");
     expect(c.box().value, "an admitted command consumes its line").toBe("");
-    await c.type("/steer please preserve this complete directive"); await c.key("Enter");
+    await c.type("/btw please preserve this complete directive"); await c.key("Enter");
     expect(c.commands()).toHaveLength(1);
-    expect(c.box().value).toBe("/steer please preserve this complete directive");
+    expect(c.box().value).toBe("/btw please preserve this complete directive");
     release(); await settle();
     await c.key("Enter");                                                      // now free: it runs, and is consumed
-    expect(c.commands().map((x) => x.body.command)).toEqual(["ctx", "steer"]);
+    expect(c.commands().map((x) => x.body.command)).toEqual(["ctx", "btw"]);
     expect(c.box().value).toBe("");
   });
 
@@ -678,7 +678,8 @@ describe("the chat's commands (the real page modules)", () => {
     expect(c.card().querySelector(".cmd-text").textContent).toBe("cancel.not_running");
   });
 
-  it.each(["steer x", "btw x", "pause", "wake", "save notes.md"])("an answer not marked sent (/%s) stays until dismissed", async (command) => {
+  // (`/steer x` now goes as an interjection via `/ui/send`, so its bubble carries the result rather than a command card.)
+  it.each(["btw x", "pause", "wake", "save notes.md"])("an answer not marked sent (/%s) stays until dismissed", async (command) => {
     const c = await chatPage();
     c.fx.respond = (path: string) => (path === "/ui/command" ? { text: "sent" } : {});
     await c.type(`/${command}`); await c.key("Enter"); await settle();
