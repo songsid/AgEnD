@@ -125,7 +125,8 @@ function unmovedSecrets(legacy: string, receipt: string, agents: string[], recip
   const names = files.filter(f => {
     const path = join(legacy, f.name), st = lstatSync(path, { throwIfNoEntry: false });
     if (!st || !(whole || unmovable(path, f.identity))) return false;
-    if (since !== null && lstatSync(path, { bigint: true }).ctimeNs <= since) return false;   // not of that trip
+    // Of that trip: this account's own plain file, changed since.
+    if (since !== null && (!st.isFile() || (uid !== undefined && st.uid !== uid) || lstatSync(path, { bigint: true }).ctimeNs <= since)) return false;
     open ||= st.isFile() && (st.mode & 0o044) !== 0 && (dir.mode & 0o011) !== 0;
     return true;
   }).map(f => f.name).sort();
@@ -258,10 +259,11 @@ export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries
       }
     } catch {
       result.retained.push(agents);
-      // The folder itself is open to others, so the trip's list can't be made (M-5574). What was entered since is told by name; nothing is read or moved.
+      // Others can read the folder, so the trip's list can't be made (M-5574). What was entered since is told by name; nothing is read or moved.
+      // Not if they can write to it: a file in there may be theirs, and the owner must not be advised to save it. Then only the log's line.
       try {
         const saved = readSecretBytes(statePath, RECEIPT_LIMIT), state = saved ? tripState.parse(JSON.parse(saved.toString("utf8"))) : null, dir = lstatSync(legacy, { throwIfNoEntry: false });
-        if (trip !== null && dir && !ownerOnly(dir) && (!state || (state.done && state.trip < trip))) {
+        if (trip !== null && dir && !ownerOnly(dir) && (dir.mode & 0o022) === 0 && (!state || (state.done && state.trip < trip))) {
           const left = unmovedSecrets(legacy, receipt, agents, recipientsOf(agents, instances), BigInt(trip) * 1_000_000n);
           if (left) result.unmoved.push(left);
         }
