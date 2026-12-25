@@ -140,6 +140,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ## Fixes
 
 - An Antigravity agent no longer looks finished when one step runs past a minute or its conversation is being compacted.
+- Messages reach an Antigravity agent while its subagents are running, instead of waiting until the work ends.
 - Messages to a Grok agent wait while its memory panel is open.
 - Worktrees stay inside the configured project folders.
 - Accounts stay visible during a partial usage refresh, waiting accounts show usage sooner, and a usage reading never moves to a recreated account.
