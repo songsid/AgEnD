@@ -173,7 +173,7 @@ export interface WebChatMessage {
   delivery?: WebDeliveryState;
   /**
    * When a message that had waited (`queued`) was handed to the agent, as the fleet's clock saw it: where the thread puts it
-   * (after the turn that kept it waiting, not where it was typed). Live only; absent for a message that never waited.
+   * (after the turn that kept it waiting, not where it was typed). Kept on disk, so the order survives a restart; absent for a message that never waited.
    */
   sentAt?: string;
   /** #3731: a message that asked to interject, and how it went (see WebSteerState). A person's messages only. */
@@ -421,8 +421,9 @@ export interface WebChatHistoryOptions {
 
 /** #1565: a message as it is kept on disk — what was said, never the interactive state; files with their paths. */
 export interface StoredWebChatMessage {
-  /** #3731: see WebChatMessage.steer. */
+  /** #3731: see WebChatMessage.steer and .sentAt. */
   steer?: WebSteerState;
+  sentAt?: string;
   contactTicket?: ContactBadge;
   requestProvenance?:RequestProvenanceView;
   wrap?:true;
@@ -611,6 +612,8 @@ export class WebChatHistory {
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
     if (retired?.length) row.retiredNativeIds = [...retired];
+    if (m.steer) row.steer = m.steer;
+    if (m.sentAt) row.sentAt = m.sentAt;                 // M-5573: without it the thread goes back to the typed order after a restart
     if (m.contactTicket) row.contactTicket = { ...m.contactTicket };
     if(m.requestProvenance)row.requestProvenance={...m.requestProvenance};
     if(m.wrap)row.wrap=true;
@@ -1490,6 +1493,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   const replyTo = role === "user" || role === "agent" ? webChatReplyRefOf(r.replyTo) : undefined;
   if (replyTo) message.replyTo = replyTo;
   if (role === "user" && isWebSteerState(r.steer)) message.steer = r.steer;
+  if (role === "user" && typeof r.sentAt === "string" && r.sentAt.length <= 64 && Number.isFinite(Date.parse(r.sentAt))) message.sentAt = r.sentAt;
   const reactions = webReactionsOf(r.reactions);
   if (reactions) message.reactions = reactions;
   const files = !Array.isArray(r.attachments) ? [] : r.attachments.slice(0, UPLOAD_LIMITS.maxFiles).flatMap((a): RestoredFile[] => {
