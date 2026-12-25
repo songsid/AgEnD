@@ -8619,7 +8619,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** M-5524: secrets entered on an older version after `agend rollback` come in once; files AgEnD doesn't use are named to the owner. */
   private takeSecretsAfterTrip(fleet: FleetConfig): void {
-    const { taken, retained, unread } = takeSecretsAfterTrip(this.dataDir, fleet.instances, tripBefore25(this.dataDir));
+    const { taken, retained, unmoved, unread } = takeSecretsAfterTrip(this.dataDir, fleet.instances, tripBefore25(this.dataDir));
     const list = (names: string[]) => names.join(t("older.secrets.sep"));
     if (taken.size) {
       const lines = [...taken].map(([agent, { added, replaced }]) => `${agent}${t("secrets.trip.colon")}${[replaced.length ? t("secrets.trip.replaced", list(replaced)) : "", added.length ? t("secrets.trip.added", list(added)) : ""].filter(Boolean).join(t("secrets.trip.semi"))}`);
@@ -8628,6 +8628,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
     }
     for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
+    for (const left of unmoved) { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }   // M-5531
     for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
   }
 

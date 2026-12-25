@@ -178,6 +178,8 @@ export function migrateAgentSecrets(home: string, instances: AgentSecretEntries)
 const TRIP_FILE_LIMIT = 4096;
 const tripFile = z.strictObject({ from: z.string(), to: z.string(), closedAt: z.string() });
 const tripState = z.strictObject({ v: z.literal(1), trip: z.number().int(), done: z.boolean(), recipients: z.string(), files: pending.shape.files });
+/** M-5531: listed files that can never come in, as they were when they were given up, and whether the owner has heard. A file of its own: 2.5.0 refuses a trip state with anything more in it. */
+const givenUp = z.strictObject({ v: z.literal(1), files: z.array(z.strictObject({ name: z.string().refine(validSecretName), identity: z.string(), told: z.boolean() })) });
 
 /**
  * When this computer went from 2.5 or later back to a version before it, as `agend rollback` wrote it down (tmux-rollback.ts,
@@ -204,6 +206,8 @@ export interface SecretTripResult {
   /** Per agent, what came in from the older version: names only. */
   taken: Map<string, { added: string[]; replaced: string[] }>;
   retained: string[][];
+  /** Listed files that can never come in: for the owner, by name, until told() (M-5531). */
+  unmoved: UnmovedSecrets[];
   /** Folders with secret files AgEnD doesn't use, each set of files told once. */
   unread: { agents: string[]; folder: string; count: number }[];
 }
@@ -211,9 +215,11 @@ export interface SecretTripResult {
 /** After `migrateAgentSecrets`, on every Fleet start. `trip`: tripBefore25(home). */
 export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries, trip: number | null): SecretTripResult {
   const groups = workspaceGroups(instances), receipts = join(home, "secret-migrations");
-  const result: SecretTripResult = { taken: new Map(), retained: [], unread: [] };
+  const result: SecretTripResult = { taken: new Map(), retained: [], unmoved: [], unread: [] };
   for (const [root, agents] of groups) {
-    const legacy = join(root, SECRETS_DIR), receipt = join(receipts, digest(root)), statePath = `${receipt}.trip`, toldPath = `${receipt}.unread`;
+    const legacy = join(root, SECRETS_DIR), receipt = join(receipts, digest(root)), statePath = `${receipt}.trip`, toldPath = `${receipt}.unread`, givenPath = `${receipt}.given-up`;
+    const given = () => { const saved = readSecretBytes(givenPath, RECEIPT_LIMIT); return saved ? givenUp.parse(JSON.parse(saved.toString("utf8"))).files : []; };
+    const saveGiven = (files: ReturnType<typeof given>) => writeSecretBytes(givenPath, Buffer.from(JSON.stringify({ v: 1, files })), true);
     try {
       // The first move comes first: while its own list is unfinished, nothing else is taken from this folder.
       if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
@@ -229,30 +235,40 @@ export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries
           const files = leftFiles(legacy).filter(f => { const st = lstatSync(join(legacy, f.name), { bigint: true, throwIfNoEntry: false }); return !!st && st.isFile() && st.ctimeNs > since; });
           save(state = { v: 1, trip, done: false, recipients, files });
         }
-        if (state.recipients !== recipients) throw new AgentSecretError("folder");
-        let failed = false;
+        // The list was made for other agents: nothing of it comes in any more.
+        const whole = state.recipients !== recipients, again: typeof state.files = [], never: string[] = [];
         for (const { name, identity: expected } of state.files) {
           const outcome = new Map<string, "added" | "replaced" | "same">();
+          if (whole) { never.push(name); continue; }
           try { moveFile(legacy, name, expected, value => { for (const agent of agents) outcome.set(agent, new AgentSecretStore(home, agent, [...groups.keys()]).adopt(name, value)); }); }
-          catch { failed = true; }
+          catch { if (unmovable(join(legacy, name), expected)) never.push(name); else again.push({ name, identity: expected }); }
           for (const [agent, how] of outcome) {
             if (how === "same") continue;
             const taken = result.taken.get(agent) ?? { added: [], replaced: [] };
             taken[how].push(name); result.taken.set(agent, taken);
           }
         }
-        if (failed) throw new AgentSecretError("folder");
-        save({ ...state, done: true, files: [] });
+        // Written down before they leave the list: a crash in between tells them twice, never not at all.
+        const lost = never.flatMap(name => { const stamp = identity(join(legacy, name)); return stamp ? [{ name, identity: stamp, told: false }] : []; });
+        if (lost.length) saveGiven([...given().filter(g => !never.includes(g.name)), ...lost]);
+        save({ ...state, done: !again.length, files: again });
+        if (again.length) throw new AgentSecretError("folder");
       }
     } catch { result.retained.push(agents); }
     // Whatever is left is not used by AgEnD, with or without a trip: said once for this set of files.
     try {
       if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
       const left = leftFiles(legacy), told = readSecretBytes(toldPath, 128)?.toString("utf8") ?? "";
+      const named = given().filter(g => left.some(f => f.name === g.name && f.identity === g.identity)), news = named.filter(g => !g.told);
+      if (news.length) {
+        const dir = lstatSync(legacy), open = news.some(g => { const st = lstatSync(join(legacy, g.name)); return st.isFile() && (st.mode & 0o044) !== 0 && (dir.mode & 0o011) !== 0; });
+        result.unmoved.push({ agents, folder: legacy, names: news.map(g => g.name).sort(), open, told: () => saveGiven(named.map(g => ({ ...g, told: true }))) });
+      }
       const now = left.length ? digest(JSON.stringify(left)) : "";
       if (now === told) continue;
       writeSecretBytes(toldPath, Buffer.from(now), true);
-      if (left.length) result.unread.push({ agents, folder: legacy, count: left.length });
+      const count = left.length - named.length;   // those named above are not counted once more
+      if (count) result.unread.push({ agents, folder: legacy, count });
     } catch { /* a folder that isn't AgEnD's own any more: nothing is read there, so nothing is said of it */ }
   }
   return result;
