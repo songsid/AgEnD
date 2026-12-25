@@ -62,8 +62,8 @@ describe("roomButtons (the thread's shape)", () => {
   });
   it.each(["en", "zh-TW"])("renders setup, owner decision and expiry in direct and group threads (%s)", lang => {
     i18n.setLang(lang, {store:false});
-    const expected = lang === "en" ? ["Waiting for the owner to set a sharing policy.", "Sent to the owner for a decision.", "The owner hasn’t set a sharing policy. Please ask again later."]
-      : ["正在等候擁有者設定分享原則。", "已送交擁有者決定。", "擁有者尚未設定分享原則，請稍後再問一次。"];
+    const expected = lang === "en" ? ["Waiting for the agent's owner to decide what it may share. If they decide within 24 hours, the answer appears here.", "Sent to the owner for a decision.", "The owner hasn’t set a sharing policy. Please ask again later."]
+      : ["正在等待 Agent 的擁有者決定它可以分享什麼。擁有者在 24 小時內決定後，回答會出現在這裡。", "已送交擁有者決定。", "擁有者尚未設定分享原則，請稍後再問一次。"];
     for (const [i, reasonCode] of ["sharing-policy-wait", "sharing-owner-decision", "sharing-policy-expired"].entries()) {
       for (const direct of [true,false]) {
         const m = {id:"m", roomId:"room", at:1, mentions:[], reasonCode, stage:i === 2 ? "not-answered" : "queued",
