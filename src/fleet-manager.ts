@@ -9960,7 +9960,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (child) throw new RestrictedOverAcpError(RESTRICTED_ACP_SUB_TOPIC, this.fleetConfig!.instances[child]!.display_name ?? child);
   }
 
-  /** The room's running sub-topics whose CLI hasn't loaded its limits: started before the switch, or before a change to the room's tools. */
+  /**
+   * The room's running sub-topics that its limits don't reach: those whose CLI hasn't loaded them (started before the switch, or before a
+   * change to the room's tools), and those whose CLI the guard doesn't cover.
+   */
   private subTopicGuards(room: string): Required<Pick<ContactPermissions, "subTopicsToRestart" | "subTopicsNotCovered">> {
     const running = this.roomSubTopics(room).flatMap(child => {
       const runner = this.daemons.get(child) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
