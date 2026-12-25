@@ -115,7 +115,7 @@ function unmovable(path: string, listed: string | null): boolean {
  * What stays behind in a folder whose move didn't finish, only looked at: nothing here reads a value on, moves a file or
  * changes the list. A folder that isn't this account's own is left alone.
  */
-function unmovedSecrets(legacy: string, receipt: string, agents: string[], recipients: string): UnmovedSecrets | null {
+function unmovedSecrets(legacy: string, receipt: string, agents: string[], recipients: string, since: bigint | null = null): UnmovedSecrets | null {
   const dir = lstatSync(legacy, { throwIfNoEntry: false }), uid = process.getuid?.();
   if (!dir?.isDirectory() || (uid !== undefined && dir.uid !== uid)) return null;
   const saved = readSecretBytes(receipt, RECEIPT_LIMIT), list = saved && !saved.equals(DONE) ? pending.parse(JSON.parse(saved.toString("utf8"))) : null;
@@ -125,6 +125,8 @@ function unmovedSecrets(legacy: string, receipt: string, agents: string[], recip
   const names = files.filter(f => {
     const path = join(legacy, f.name), st = lstatSync(path, { throwIfNoEntry: false });
     if (!st || !(whole || unmovable(path, f.identity))) return false;
+    // Of that trip: this account's own plain file, changed since.
+    if (since !== null && (!st.isFile() || (uid !== undefined && st.uid !== uid) || lstatSync(path, { bigint: true }).ctimeNs <= since)) return false;
     open ||= st.isFile() && (st.mode & 0o044) !== 0 && (dir.mode & 0o011) !== 0;
     return true;
   }).map(f => f.name).sort();
@@ -255,7 +257,18 @@ export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries
         save({ ...state, done: !again.length, files: again });
         if (again.length) throw new AgentSecretError("folder");
       }
-    } catch { result.retained.push(agents); }
+    } catch {
+      result.retained.push(agents);
+      // Others can read the folder, so the trip's list can't be made (M-5574). What was entered since is told by name; nothing is read or moved.
+      // Not if they can write to it: a file in there may be theirs, and the owner must not be advised to save it. Then only the log's line.
+      try {
+        const saved = readSecretBytes(statePath, RECEIPT_LIMIT), state = saved ? tripState.parse(JSON.parse(saved.toString("utf8"))) : null, dir = lstatSync(legacy, { throwIfNoEntry: false });
+        if (trip !== null && dir && !ownerOnly(dir) && (dir.mode & 0o022) === 0 && (!state || (state.done && state.trip < trip))) {
+          const left = unmovedSecrets(legacy, receipt, agents, recipientsOf(agents, instances), BigInt(trip) * 1_000_000n);
+          if (left) result.unmoved.push(left);
+        }
+      } catch { /* it can't be looked at: only the log's line */ }
+    }
     // Whatever is left is not used by AgEnD, with or without a trip: said once for this set of files.
     try {
       if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
