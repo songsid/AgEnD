@@ -8628,7 +8628,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
     }
     for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
-    for (const left of unmoved) { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }   // M-5531
+    for (const left of unmoved) this.tellUnmovedSecrets(left);   // M-5531
     for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
   }
 

@@ -63,12 +63,12 @@ describe("a listed file that can never come in (M-5531)", () => {
   const as = (x: X, agents: string[]) => takeSecretsAfterTrip(x.home, Object.fromEntries(agents.map(a => [a, { working_directory: x.work }])), tripBefore25(x.home));
   const kept = (x: X, end: string) => { const dir = join(x.home, "secret-migrations"), f = readdirSync(dir).find(f => f.endsWith(end)); return f ? JSON.parse(readFileSync(join(dir, f), "utf8")) : null; };
 
-  it.each<[string, boolean, (x: X, path: string) => void]>([
-    ["open to others", true, (_x, path) => chmodSync(path, 0o644)],
-    ["touched after it was listed, also by making it owner-only", false, (x, path) => { storeFails(x); chmodSync(path, 0o600); }],
-  ])("%s: given up at once, the others come in, and the next trip goes on", async (_what, open, spoil) => {
+  it.each<[string, (x: X, path: string) => void]>([
+    ["open to others", (_x, path) => chmodSync(path, 0o644)],
+    ["touched after it was listed, also by making it owner-only", (x, path) => { storeFails(x); chmodSync(path, 0o600); }],
+  ])("%s: given up at once, the others come in, and the next trip goes on", async (_what, spoil) => {
     const x = await sealed(); record(x.home); await x.save("fine", "f-fixture"); const { path } = await x.save("stuck", "s-fixture"); await tick(); spoil(x, path); const r = x.start();
-    expect(r.unmoved).toMatchObject([{ agents: ["atlas"], folder: join(x.work, SECRETS_DIR), names: ["stuck"], open }]); expect(r.retained).toEqual([]); expect(r.unread, "not counted once more").toEqual([]); expect([x.value("fine"), x.value("stuck")]).toEqual(["f-fixture", null]);
+    expect(r.unmoved).toMatchObject([{ agents: ["atlas"], folder: join(x.work, SECRETS_DIR), names: ["stuck"], open: false }]); expect(r.retained).toEqual([]); expect(r.unread, "not counted once more").toEqual([]); expect([x.value("fine"), x.value("stuck")]).toEqual(["f-fixture", null]);
     await again(x); expect(x.start().taken.get("atlas")).toEqual({ added: ["next"], replaced: [] }); expect(x.value("stuck")).toBeNull(); expect(x.plain()).toEqual(["stuck"]);
   });
   it("other agents share the folder now: the whole list, for all of them, and the next trip goes on", async () => {
@@ -116,7 +116,7 @@ it("a folder that was never moved is the first move's, trip or not", async () =>
 describe("the notices", () => {
   const told = async (lang: "en" | "zh-TW", prepare: (x: Awaited<ReturnType<typeof sealed>>) => Promise<unknown>) => {
     setLocale(lang); const x = await sealed(); await prepare(x); const owner: string[] = [], agent: string[] = [], log = vi.fn();
-    (FleetManager.prototype as any).takeSecretsAfterTrip.call({ dataDir: x.home, deliverOwnerNotice: (s: string) => owner.push(s), deliveryOutbox: { admitSystemNotice: (_i: string, _k: string, s: string) => agent.push(s) }, logger: { warn: log, info: log } }, { instances: x.instances });
+    (FleetManager.prototype as any).takeSecretsAfterTrip.call({ tellUnmovedSecrets: (FleetManager.prototype as any).tellUnmovedSecrets, dataDir: x.home, deliverOwnerNotice: (s: string) => owner.push(s), deliveryOutbox: { admitSystemNotice: (_i: string, _k: string, s: string) => agent.push(s) }, logger: { warn: log, info: log } }, { instances: x.instances });
     expect(owner.join() + agent.join()).not.toMatch(/fixture/); expect(JSON.stringify(log.mock.calls)).not.toMatch(/fixture|first|second/); return { owner, agent, x };
   };
   const trip = async (x: Awaited<ReturnType<typeof sealed>>) => { record(x.home); await x.save("first", "new-fixture"); await x.save("second", "s-fixture"); };

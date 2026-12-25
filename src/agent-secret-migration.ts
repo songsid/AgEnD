@@ -261,10 +261,8 @@ export function takeSecretsAfterTrip(home: string, instances: AgentSecretEntries
       if (!secretDirectory(receipts, false) || !readSecretBytes(receipt, RECEIPT_LIMIT)?.equals(DONE)) continue;
       const left = leftFiles(legacy), told = readSecretBytes(toldPath, 128)?.toString("utf8") ?? "";
       const named = given().filter(g => left.some(f => f.name === g.name && f.identity === g.identity)), news = named.filter(g => !g.told);
-      if (news.length) {
-        const dir = lstatSync(legacy), open = news.some(g => { const st = lstatSync(join(legacy, g.name)); return st.isFile() && (st.mode & 0o044) !== 0 && (dir.mode & 0o011) !== 0; });
-        result.unmoved.push({ agents, folder: legacy, names: news.map(g => g.name).sort(), open, told: () => saveGiven(named.map(g => ({ ...g, told: true }))) });
-      }
+      // `open` is false: a folder others can enter isn't looked into here at all (leftFiles).
+      if (news.length) result.unmoved.push({ agents, folder: legacy, names: news.map(g => g.name).sort(), open: false, told: () => saveGiven(named.map(g => ({ ...g, told: true }))) });
       const now = left.length ? digest(JSON.stringify(left)) : "";
       if (now === told) continue;
       writeSecretBytes(toldPath, Buffer.from(now), true);
