@@ -604,3 +604,16 @@ describe("error pauses carry their real reason (#1075 review P2-3)", () => {
     expect(fake.created[0].pauseReasons).toEqual(["error"]);
   });
 });
+
+it("M-5516: a room switched to restricted while its agent starts: the limits are applied again, and an agent that can't take them isn't registered", async () => {
+  const { fm, config } = fleet();
+  const refusal = new Error("runs over ACP, which cannot apply a restricted room's tool limits yet");
+  const configure = vi.spyOn(fm, "configureClassicRestriction").mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw refusal; });
+  await expect(fm.startInstance("worker", config, false)).rejects.toThrow(refusal);
+  expect(fake.created.map((d: any) => [d.started, d.aborted])).toEqual([[true, true]]);
+  expect(fm.lifecycle.daemons.has("worker")).toBe(false);
+  configure.mockReset();
+  await fm.startInstance("worker", config, false);
+  expect(configure.mock.calls.map(c => [c[0], c[1]])).toEqual([["worker", fake.created[1]], ["worker", fake.created[1]]]);
+  expect(fm.lifecycle.daemons.get("worker")).toBe(fake.created[1]);
+});

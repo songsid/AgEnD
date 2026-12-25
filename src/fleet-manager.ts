@@ -126,7 +126,7 @@ import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js"
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
-import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, type ContactRequest } from "./contact-auth-store.js";
+import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -215,7 +215,7 @@ import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
-import { migrateAgentSecrets } from "./agent-secret-migration.js";
+import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25, unmovedSecretsNotice, type UnmovedSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
@@ -280,7 +280,7 @@ import type { FleetConfig, RawFleetConfig, InstanceConfig, ChannelConfig, CostGu
 /** Fallback access policy for a channel with no `access:` block — open (no gate). */
 const DEFAULT_OPEN_ACCESS: AccessConfig = { mode: "open", allowed_users: [], max_pending_codes: 0, code_expiry_minutes: 0 };
 import {
-  STATUS_EMOJI_CONFIG_KEYS, STATUS_EMOJI_KEYS, STATUS_EMOJI_SUGGESTIONS, TELEGRAM_REACTION_EMOJIS,
+  DISCORD_MEDIA_STAMPS, STATUS_EMOJI_CONFIG_KEYS, STATUS_EMOJI_KEYS, STATUS_EMOJI_SUGGESTIONS, TELEGRAM_REACTION_EMOJIS,
   builtinStatusEmojis, customEmojiValue, emojiImageUrl, normalizeEmoji, previewStatusEmojis, reactionForm, reactionMatchKey, resolveStatusEmojis,
   statusAvoidList, statusEmojiProblem, statusMatchKey, statusMatchKeys, textForm,
   type DeliveryStatus, type GuildEmoji, type GuildEmojiGroup, type ResolvedStatusEmojis, type StatusEmojiKey,
@@ -458,7 +458,8 @@ import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./nati
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
 import { LogService, thinkingOn, type LiveSteps, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
 import { viewHistory, type ViewHistoryAnswer, type ViewHistoryQuery } from "./view-history.js";
-import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebChatMessage } from "./web-chat-history.js";
+import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebSteerState, type WebChatMessage } from "./web-chat-history.js";
+import { instanceSupportsSteer } from "./steer-capability.js";
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
 import { WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
 import { WebChatArchive } from "./web-chat-archive.js";
@@ -584,7 +585,7 @@ import type { InstanceRunner } from "./adapters/types.js";
 import { adapterOf, cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner, requestContextTmuxRunnerOrSkip } from "./adapters/registry.js";
 import { adapterUiView } from "./adapters/ui-view.js";
 import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
-import type { AcpRunner } from "./adapters/acp/acp-runner.js";
+import type { AcpRunner, InterruptPlan } from "./adapters/acp/acp-runner.js";
 import { splitAcpModel } from "./adapters/acp/model-id.js";
 import { cliList, cliText } from "./adapters/acp/profiles.js";
 import { adapterAfterRuntimeChange } from "./adapters/config.js";
@@ -632,6 +633,7 @@ import {
 } from "./tool-permissions.js";
 import { authorizeSession, decideWebGate, evaluateWebRequest, loadOrCreateWebToken, readSessionCookies, readWebToken, sessionCookieUpgrade, type WebGateRequest } from "./web-auth.js";
 import { takeAssetVersion, warmAssetVersion } from "./web-asset-version.js";
+import { WebSigninFailures } from "./web-signin-failures.js";
 import { bypassesWebGate, handleAuthRequest, serveGuestRefusedPage, serveSigninPage, type AuthApiContext, type TotpSignInResult } from "./auth-api.js";
 import { isWebPageNavigation } from "./web-shell-routes.js";
 import { guestSessionPolicy, localSessionPolicy, publicLinkSessionPolicy, sessionVia, tokenEpoch, WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
@@ -1435,6 +1437,15 @@ interface WebChatIdentity { generation: number; daemon: unknown }
 export type GuestAuditEntry =
   | { kind: "grant"; at: number; account: string; name: string; via: "direct" | "confirmed"; added: string[]; removed: string[]; endedSessions: number; level?: "chat" | "trusted" }
   | { kind: "code"; at: number; account: string; name: string; outcome: string };
+
+/**
+ * M-5537: a message kept for the owner (deliverOwnerNotice, the only caller with an `ack`) may name a secret, so the log
+ * says that it was sent, refused or is still waiting, never its text. An error is logged by its message alone: a
+ * platform's error object can carry the whole request.
+ */
+const KEPT_NOTICE = "(a message to the owner; its text is not logged)";
+const loggedNotice = (text: string, kept: boolean): string => kept ? KEPT_NOTICE : noticePreview(text);
+const loggedNoticeError = (err: unknown, kept: boolean): unknown => kept ? (err instanceof Error ? err.message : KEPT_NOTICE) : err;
 
 /** #1490 row 27: a restart asked for one lifecycle of an instance after it was stopped, restarted or replaced. */
 export class RestartSupersededError extends Error {
@@ -8433,6 +8444,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private webSessions: WebSessionStore | null = null;
   /** Heartbeat of the dashboard's SSE stream; public so a test can shorten it. */
   sseHeartbeatMs = SSE_HEARTBEAT_MS;
+  private readonly webSigninFailures = new WebSigninFailures(summary => this.logger.info(summary, "Failed web sign-ins this minute (one sample address per group)"));
   /** The dashboard's login codes. Memory only: a code that outlives the process is a code nobody can prove was not copied. */
   private webLoginCodes: WebLoginCodes | null = null;
   /** Refs #3061 (P2a): device-code sign-in requests (in memory; web-device-login.ts). Read by auth-api as `webDeviceLogins`. */
@@ -8611,6 +8623,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
 
+  /** M-5524: secrets entered on an older version after `agend rollback` come in once; files AgEnD doesn't use are named to the owner. */
+  private takeSecretsAfterTrip(fleet: FleetConfig): void {
+    const { taken, retained, unmoved, unread } = takeSecretsAfterTrip(this.dataDir, fleet.instances, tripBefore25(this.dataDir));
+    const list = (names: string[]) => names.join(t("older.secrets.sep"));
+    if (taken.size) {
+      const lines = [...taken].map(([agent, { added, replaced }]) => `${agent}${t("secrets.trip.colon")}${[replaced.length ? t("secrets.trip.replaced", list(replaced)) : "", added.length ? t("secrets.trip.added", list(added)) : ""].filter(Boolean).join(t("secrets.trip.semi"))}`);
+      this.deliverOwnerNotice([`🔒 ${t("secrets.trip.title")}`, ...lines, ...([...taken.values()].some(x => x.replaced.length) ? [t("secrets.trip.replaced_note")] : [])].join("\n"));
+      for (const [instance, { added, replaced }] of taken) this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
+        `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
+    }
+    for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
+    for (const left of unmoved) this.tellUnmovedSecrets(left);   // M-5531
+    for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
+  }
+
+  /** M-5562: kept for the owner first, then marked as told. A mark that can't be written means the same message again after the next start; it never stops this one. */
+  private tellUnmovedSecrets(left: UnmovedSecrets): void {
+    try { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }
+    catch (err) { this.logger.warn({ err, instances: left.agents }, "AgEnD could not note that the owner was told about secrets it can't move. They are told again after the next start."); }
+  }
+
   private startAgentSecrets(fleet: FleetConfig): void {
     if (this.agentSecretWritesHeld()) return;
     const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
@@ -8622,6 +8655,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
       : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+    for (const left of migrated.unmoved) this.tellUnmovedSecrets(left);
+    this.takeSecretsAfterTrip(fleet);
 
     if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
     this.secretNoticeTimer = setInterval(() => {
@@ -9225,7 +9260,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       mode: room?.restrictedMode === true ? "restricted" : "legacy", approvers: service.approvers(name),
       eligibleApprovers: service.host.defaultApprovers(name),
       inheritedApprovers: policy.approvers === undefined,
-      nativeGuard,
+      nativeGuard, ...(room?.restrictedMode === true ? this.subTopicGuards(name) : {}),
       canManage, canSetMode, suggestRestricted: !!room && room.restrictedMode !== true && !store.suggestionDismissed(name),
       roomTools: { ...policy.roomTools, wouldDisable: [...new Set([...removedTools, ...(nativeGuard.wouldDisable ?? [])])] }, grants: policy.grants, history: store.histories(name, this.contactGeneration(name)),
       ...(service.needsApplication(name) ? { originRestriction: { active: true as const,
@@ -9926,6 +9961,34 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch { return userId; }
   }
 
+  /** The sub-topics that follow this room's mode (one whose room was replaced doesn't). */
+  private roomSubTopics(room: string): string[] {
+    return Object.entries(this.fleetConfig?.instances ?? {})
+      .filter(([child, cfg]) => cfg.parent === room && subTopicOf(cfg)?.room && !FleetManager.detachedRoomChild(this, child)).map(([child]) => child);
+  }
+
+  /** M-5516: the running agents only. One that is stopped is refused when it starts (`AcpRunner.setClassicRestriction`). */
+  private refuseRestrictedOverAcp(room: string): void {
+    if (this.acpRunnerOf(room)) throw new RestrictedOverAcpError(RESTRICTED_ACP_ROOM, room);
+    const child = this.roomSubTopics(room).find(name => this.acpRunnerOf(name));
+    if (child) throw new RestrictedOverAcpError(RESTRICTED_ACP_SUB_TOPIC, this.fleetConfig!.instances[child]!.display_name ?? child);
+  }
+
+  /**
+   * The room's running sub-topics that its limits don't reach: those whose CLI hasn't loaded them (started before the switch, or before a
+   * change to the room's tools), and those whose CLI the guard doesn't cover.
+   */
+  private subTopicGuards(room: string): Required<Pick<ContactPermissions, "subTopicsToRestart" | "subTopicsNotCovered">> {
+    const running = this.roomSubTopics(room).flatMap(child => {
+      const runner = this.daemons.get(child) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
+      const guard = runner?.getProcessStatus?.() === "running" ? runner.classicNativeGuard?.() : undefined;   // a paused one takes the limits when it wakes
+      return guard ? [{ name: this.fleetConfig!.instances[child]!.display_name ?? child, guard }] : [];
+    });
+    return { subTopicsToRestart: running.filter(s => s.guard.state === "restart-required").map(s => s.name),
+      // With a selected MCP tool missing the base guard still runs: the CLI's own tools are limited.
+      subTopicsNotCovered: running.filter(s => s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") };
+  }
+
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
     const parsed = ContactPermissionsSchema.safeParse(raw);
     if (!parsed.success) throw Error("invalid-request");
@@ -9950,12 +10013,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (input.revision !== before.revision) throw Error("conflict");
     // Mode persists in the existing Classic configuration; absent historical fields remain legacy.
     if (input.mode) {
+      if (input.mode === "restricted") this.refuseRestrictedOverAcp(name);   // before anything is saved: a half-applied switch is worse
       if (input.mode === "restricted" && before.mode !== "restricted") store.inheritOrigin(name, { kind: "unknown", people: [], receiptIds: [], chain: [name] });
       this.classicChannels!.setRestrictedMode(name, input.mode === "restricted");
     }
     const policy = store.writePolicy(name, input, actor, instance => this.contactGeneration(instance));
-    for (const [child, cfg] of Object.entries(this.fleetConfig?.instances ?? {})) {
-      if (cfg.parent !== name || !subTopicOf(cfg)?.room || FleetManager.detachedRoomChild(this, child)) continue;
+    for (const child of this.roomSubTopics(name)) {
       if (input.mode === "restricted" && before.mode !== "restricted") this.inheritContactOrigin(name, child);
       const running = this.daemons.get(child);
       if (running) this.configureClassicRestriction(child, running);
@@ -10282,7 +10345,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       try { if (!person) throw Error("forbidden");
         entry.contactChange!.plan.apply(person); text = entry.contactChange!.plan.success;
       } catch (err) { const code = (err as Error)?.message;
-        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting" : "contactProposal.failed"); }
+        text = t(code === ORIGIN_WAITING ? "contactProposal.originWaiting" : code === ORIGIN_CONCLUSION_WAITING ? "contactProposal.originConclusionWaiting"
+          : code === RESTRICTED_ACP_ROOM ? "contactProposal.restrictedAcpRoom" : code === RESTRICTED_ACP_SUB_TOPIC ? "contactProposal.restrictedAcpSubTopic" : "contactProposal.failed",
+          err instanceof RestrictedOverAcpError ? err.agent : ""); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
@@ -10867,19 +10932,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * requesters are no longer told about overdue or expired asks (they can check delivery_status / describe_instance).
    */
   sweepReplyObligations(now = new Date()): void {
-    this.sweepContactAuthorizationOutcomes();
+    // S-794: four jobs on one timer, each named on its own in a stall's line.
+    measureSyncWork("fleet.contactOutcomes", () => this.sweepContactAuthorizationOutcomes());
     const outbox = this.deliveryOutbox;
     if (!outbox || this.shuttingDown) return;
     const stateOf = (name: string) => this.daemons.get(name)?.getInstanceState();
     try {
-      this.expireReplyObligations(now);
-      for (const name of this.daemons.keys()) {
-        if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
-      }
+      measureSyncWork("fleet.replyExpiry", () => this.expireReplyObligations(now));
+      measureSyncWork("fleet.replyReminders", () => {
+        for (const name of this.daemons.keys()) {
+          if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
+        }
+      });
     } catch (err) {
       this.logger.error({ err }, "Reply-obligation sweep failed");
     }
-    this.tickDispatcherLiveness();
+    measureSyncWork("fleet.dispatcherLiveness", () => this.tickDispatcherLiveness());
   }
 
   /** #3647: the lifecycle's word that supervision gave up on an instance (crash loop, supervision ended). */
@@ -11230,7 +11298,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           sent = await this.deliverToInstance(target, { ...payload, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) },
             { waitForIdle: false, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         } else {
-          payload.meta = { ...rawMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
+          // M-5536: `actor_admin` is the fleet's mark that the sender was an admin when the update held the turn. They may not be one
+          // now, and it allows cancelling someone else's turn (#5920), so a held turn never brings it back.
+          const { actor_admin: _stale, ...heldMeta } = rawMeta;
+          payload.meta = { ...heldMeta, delivery_id: claimed.deliveryId, delivery_attempt: String(claimed.attemptNo) };
           sent = await this.deliverToInstance(target, payload, { waitForIdle: true, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
         }
       } else if (claimed.kind === "raw_paste") {
@@ -11258,7 +11329,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             ? rawMeta.from_instance : claimed.sourceInstance } : {}),
           correlation_id: claimed.correlationId ?? String(rawMeta.correlation_id ?? ""),
         };
-        if (humanControl) { payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed); }
+        if (humanControl) {
+          // #3731: never carry a cached admin mark across a retained outbox retry (sender privileges may have changed).
+          if (payload.meta && typeof payload.meta === "object" && "actor_admin" in (payload.meta as Record<string, unknown>)) {
+            const { actor_admin: _stale, ...restMeta } = payload.meta as Record<string, unknown>;
+            payload.meta = restMeta;
+          }
+          payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed);
+        }
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
         // M-4350 PR 2 (§9): an instance's message carries the sub-topic notes held for its target — never a Hub turn, nor
         // a message from one of the target's own sub-topics. Consumed once the daemon took it.
@@ -11730,6 +11808,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   lastActivityMs(name: string): number {
     return this.lastActivity.get(name) ?? 0;
+  }
+
+  /**
+   * How an interruption from `meta`'s sender would go on an ACP instance now (`InterruptPlan`), undefined when it does not run over ACP.
+   * `admin`: the sender is a fleet admin (the cancel form may then cut someone else's turn short, #3731 review must-fix 3).
+   */
+  acpSteerMode(name: string, meta: Record<string, string> = {}, admin = false): InterruptPlan | undefined {
+    const runner = this.daemons.get(name);
+    return runner && adapterOf(runner)?.id === "acp" ? (runner as unknown as AcpRunner).interruptMode(meta, admin) : undefined;
+  }
+
+  /** A chat person the platform vouches for who is a fleet admin of that connection. A web origin is never one here: the web passes its own admission. */
+  humanOriginIsAdmin(origin: HumanOrigin | undefined): boolean {
+    if (!origin || origin.platform === "web" || !origin.adapter_id || !origin.user_id) return false;
+    try { return this.isFleetAdmin(origin.user_id, origin.adapter_id); } catch { return false; }   // an admin list that cannot be read grants nothing
   }
 
   /** The context an ACP agent reports itself, for the places that otherwise read it off a screen (/ctx, /status, the dashboard). */
@@ -14331,16 +14424,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Synchronous steer/btw handoff, using the same evidence and owner binding. */
-  sendHumanControl(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string): boolean {
-    if (this.shuttingDown || this.requestContextAdmission?.available() !== false && !this.instanceIpcClients.get(instanceName)?.connected) return false;
+  sendHumanControl(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string, opts: { admin?: boolean } = {}): boolean {
+    if (this.shuttingDown || FleetManager.detachedRoomChild(this, instanceName) || this.requestContextAdmission?.available() !== false && !this.instanceIpcClients.get(instanceName)?.connected) return false;
+    // #3731 review must-fix 3: whether the sender is a fleet admin is the fleet's to say, never the payload's. A chat person is judged by the
+    // platform identity; a web sender by the dashboard's own admission (`opts.admin`, from /ui/send or /ui/command). An ACP runner reads it to
+    // allow cancelling a turn someone else started; a tmux runner ignores it.
+    {
+      const { actor_admin: _given, ...meta } = (payload.meta ?? {}) as Record<string, unknown>;
+      payload = { ...payload, meta: { ...meta, ...(opts.admin === true || FleetManager.prototype.humanOriginIsAdmin.call(this, origin) ? { actor_admin: "1" } : {}) } };
+    }
     const admitted = this.humanReceiptPayload(instanceName, payload, origin, originalBody);
     const id = (admitted.meta as Record<string, string> | undefined)?.human_receipt_id;
     if (this.requestContextAdmission && !this.requestContextAdmission.available(requestPayloadContinuations.get(admitted))) {
       try {
         if (!this.deliveryOutbox) throw Error("Held human control storage unavailable");
         const key = `human-control:${id ?? randomUUID()}`;
+        // Drop cached actor_admin before storing in outbox so a later retry never acts under stale admin authority.
+        const { actor_admin: _cached, ...retainedMeta } = (admitted.meta ?? {}) as Record<string, unknown>;
         this.deliveryOutbox.admit({ operationId: key, sourceKey: key, sourceInstance: "agend-system",
-          sourceDaemonBootId: this.managerBootId, targetInstance: instanceName, kind: "human_control", payload: admitted });
+          sourceDaemonBootId: this.managerBootId, targetInstance: instanceName, kind: "human_control", payload: { ...admitted, meta: retainedMeta } });
         this.scheduleDeliveryOutboxPump();
         return true; // Acknowledged only after durable admission; publishing/aborting wakes the existing pump.
       } catch (error) {
@@ -20634,7 +20736,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     this.eventLog?.logActivity("reaction", r.username, `${r.emoji} ${r.action}`, instanceName);
     if (r.action === "add") {
-      this.eventLog?.addReaction(instanceName, r.messageId, r.username, r.emoji);
+      this.eventLog?.addReaction(instanceName, r.messageId, r.username, r.emoji, r.isBot);
     } else {
       // Withdrawn before anyone saw it → it never happened. See removeReaction.
       this.eventLog?.removeReaction(instanceName, r.messageId, r.username, r.emoji);
@@ -25870,7 +25972,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * Is this inbound reaction one of the fleet's own delivery-status stamps?
+   * Is this a delivery or media stamp? Discord's built-in save stamps are
+   * recognizable across fleets when Discord identifies the reactor as a bot.
    * Those are machine indicators and must not reach any instance as a user
    * reaction (#1005 point 3). When every bot's user id is known, the check
    * keys on WHO reacted: a fleet bot's reaction is a status stamp only if it
@@ -25886,15 +25989,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(this.classicChannels?.getAll?.() ?? []).map(c => c.instanceName),
       ...this.instanceWorldBinding.keys(),
     ]);
-    if (worlds.length > 0 && worlds.every(w => !!w.botUserId)) {
-      const reactorWorlds = new Set(worlds.filter(w => w.botUserId === r.userId).map(w => w.id));
-      if (reactorWorlds.size === 0) return false; // a human, or a bot outside this fleet
+    const reactorWorlds = new Set(worlds.filter(w => w.botUserId === r.userId).map(w => w.id));
+    if (r.source === "discord" && (r.isBot || reactorWorlds.size) && DISCORD_MEDIA_STAMPS.has(key)) return true;
+    if (reactorWorlds.size) {
       // #1056: what this bot really stamped on this message, whatever its status set says now.
       if ([...reactorWorlds].some(id => this.stampedStatus.get(`${id}:${r.messageId}`)?.has(key))) return true;
-      return [...names]
+      if ([...names]
         .filter(n => reactorWorlds.has(this.getInstanceAdapterId(n) ?? ""))
-        .some(n => statusMatchKeys(this.resolveStatusEmojisFor(n)).includes(key));
+        .some(n => statusMatchKeys(this.resolveStatusEmojisFor(n), true).includes(key))) return true;
     }
+    if (worlds.length > 0 && worlds.every(w => !!w.botUserId)) return false;
     // Fallback: the built-in ladder (as before #1005) plus every value an
     // operator configured. Not the Telegram built-ins — 👎 is AgEnD's failed
     // stamp there, but also far too common a human reaction to swallow blind.
@@ -25989,7 +26093,56 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private reportWebDelivery(instanceName: string, messageId: string, status: DeliveryStatus): void {
     if (status !== "queued" && status !== "processing" && status !== "delivered" && status !== "failed") return;
     const m = this.webChatHistory.setDelivery(instanceName, messageId, status);
-    if (m) this.emitSseEvent("delivery", { instance: instanceName, messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: m.retry } : {}) });
+    if (m) this.emitSseEvent("delivery", { instance: instanceName, messageId, delivery: m.delivery, ...(m.sentAt ? { sentAt: m.sentAt } : {}), ...(m.steer ? { steer: m.steer } : {}), ...(m.retry ? { boot: m.boot, id: m.id, retry: m.retry } : {}) });
+  }
+
+  private readonly earlySteer = new Map<string, WebSteerState>();
+
+  /** #3731: a message that asked to interject went another way (the turn was cancelled for it, the CLI refused it, or it was held): the bubble says so. Web messages only. */
+  reportSteer(instanceName: string, messageId: string, steer: WebSteerState): void {
+    if (!isWebMessageId(messageId)) return;
+    // The row is recorded once the send is answered, which can be after the runner has already said how it went: kept for it.
+    if (!this.webChatHistory.findByMessageId(instanceName, messageId)) {
+      this.earlySteer.set(messageId, steer);
+      if (this.earlySteer.size > 50) this.earlySteer.delete(this.earlySteer.keys().next().value as string);
+      return;
+    }
+    const m = this.webChatHistory.setSteer(instanceName, messageId, steer);
+    if (m) this.emitSseEvent("delivery", { instance: instanceName, messageId, ...(m.delivery ? { delivery: m.delivery } : {}), ...(m.sentAt ? { sentAt: m.sentAt } : {}), steer });
+  }
+
+  /**
+   * How a message that asks to interject would go now: `add` into the running turn, `interrupt` (cancel, then it runs next),
+   * `native` (a terminal agent's own steer), `idle` (nothing runs: sent as any message), `unsupported` (queued: the agent has no way to interject),
+   * `held` / `held_unverified` (could not interject: waits in the queue).
+   */
+  webSteerMode(instanceName: string, meta: Record<string, string> = {}, admin = false): "add" | "interrupt" | "native" | "idle" | "unsupported" | "held" | "held_unverified" {
+    const acp = this.acpSteerMode(instanceName, meta, admin);
+    if (acp) return acp;
+    if (!["working", "stuck"].includes(this.getInstanceExecutionState(instanceName) ?? "")) return "idle";
+    return instanceSupportsSteer(this.backendNameForInstance(instanceName), this.instanceLaunchSupportsSteer(instanceName)) ? "native" : "unsupported";
+  }
+
+  /**
+   * #3731 "Send now": a web message that waits in an ACP agent's queue is taken out and interjected. Its row says how (and when), the pages are told.
+   * Null: it is not waiting in the queue (it started, it is gone, or the runner is stopped/absent), nothing was sent and nothing is buffered for replay.
+   * Only ACP agents have a queue that one message can leave.
+   */
+  sendQueuedNow(instanceName: string, messageId: string, admin = false): "added" | "interrupted" | "idle" | "held" | "held_unverified" | null {
+    const runner = this.daemons.get(instanceName);
+    if (!runner || adapterOf(runner)?.id !== "acp") return null;
+    const mode = (runner as unknown as AcpRunner).interruptQueued(messageId, admin);
+    if (mode === null || mode === "idle") return mode;
+    if (mode === "held" || mode === "held_unverified") { this.reportSteer(instanceName, messageId, mode); return mode; }   // it keeps its place, and says why
+    const steer: WebSteerState = mode === "add" ? "added" : "interrupted";
+    const m = this.webChatHistory.markSentNow(instanceName, messageId, steer);
+    if (m) this.emitSseEvent("delivery", { instance: instanceName, messageId, ...(m.delivery ? { delivery: m.delivery } : {}), ...(m.sentAt ? { sentAt: m.sentAt } : {}), steer });
+    return steer;
+  }
+
+  /** #3731: a web message sent as an interjection, handed to the agent the way `/steer` hands one (the same receipt and epoch). */
+  sendWebSteer(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string, admin = false): boolean {
+    return this.sendHumanControl(instanceName, { ...payload, type: "steer", delivery_epoch: this.getDeliveryEpoch(instanceName) ?? undefined }, origin, originalBody, { admin });
   }
 
   /**
@@ -26493,8 +26646,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (this.adapter && target) {
         const out = this.renderPlaces(this.getPrimaryAdapterId(), body, opts.sendOpts ? { ...target.opts, ...opts.sendOpts } : target.opts);
         this.adapter.sendText(target.chatId, out.text, out.opts)
-          .then(() => { this.logger.info({ notice: noticePreview(body) }, "Fleet notice delivered"); opts.ack?.(true); },
-            err => { this.logger.warn({ err }, "Failed to send fleet error notification"); opts.ack?.(false); });
+          .then(() => { this.logger.info({ notice: loggedNotice(body, !!opts.ack) }, "Fleet notice delivered"); opts.ack?.(true); },
+            err => { this.logger.warn({ err: loggedNoticeError(err, !!opts.ack) }, "Failed to send fleet error notification"); opts.ack?.(false); });
         dispatched = true;
       }
     }
@@ -26513,7 +26666,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // also suppressed the next ten minutes of identical ones. Leaving the key
       // unspent lets the next caller, once an adapter is up, actually get
       // through. The counter is not reset either: nothing was shown.
-      this.logger.warn({ text: stripPlaceRefs(body) },
+      this.logger.warn({ text: opts.ack ? KEPT_NOTICE : stripPlaceRefs(body) },
         "Fleet error could not be delivered (no adapter or no target yet) — not consuming the throttle window");
       return false;
     }
@@ -26591,8 +26744,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!send) return false;
     // `ack` (a caller that must not lose the message) is told when the platform took it or refused it; everyone else only gets the log line.
     // M-3302 (#4146): a delivered notice leaves one line, so the log can tell whether the person was told (only failures were logged).
-    send.sent.then(() => { this.logger.info({ instanceName, notice: noticePreview(text) }, "Notice delivered"); ack?.(true); },
-      e => { this.logger.warn({ err: e, instanceName }, send.failure); ack?.(false); });
+    send.sent.then(() => { this.logger.info({ instanceName, notice: loggedNotice(text, !!ack) }, "Notice delivered"); ack?.(true); },
+      e => { this.logger.warn({ err: loggedNoticeError(e, !!ack), instanceName }, send.failure); ack?.(false); });
     return true;
   }
 
@@ -28911,7 +29064,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** #2855: the platform an instance's channel is on, for the command table's cell (a web-only fleet: Discord's). */
   private commandPlatform(instance: string): Platform { return this.getAdapterForInstance(instance)?.type === "telegram" ? "telegram" : "discord"; }
 
-  webCommand(input: { instance: string; command: string; args?: string; confirm?: string; action?: import("./web-commands.js").WebModelAction }, opts: { publicLink: boolean; person?: Pick<WebPersonView, "userId" | "name">; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<WebCommandResult> {
+  webCommand(input: { instance: string; command: string; args?: string; confirm?: string; action?: import("./web-commands.js").WebModelAction }, opts: { publicLink: boolean; gateway?: boolean; localAdmin?: boolean; person?: Pick<WebPersonView, "userId" | "name">; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<WebCommandResult> {
     const webMeta = (instance: string) => {
       const topicId = this.fleetConfig?.instances[instance]?.topic_id;
       return {
@@ -29032,7 +29185,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return { status: 200, text: await this.applyBackendSwitch(instance, entry.args, entry.from, stillCurrent) };
       },
       cancel: (instance) => this.cancelInstance(instance),
-      steer: (instance, text, originalBody) => this.topicCommands.sendSteer(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }),
+      steer: (instance, text, originalBody) => opts.gateway
+        ? t("web.command_public_refused", "/steer")
+        : this.topicCommands.sendSteer(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }, { admin: opts.localAdmin === true && !opts.guest }),
       btw: (instance, text, originalBody) => this.topicCommands.sendBtw(instance, text, { ...webMeta(instance), humanOriginalBody: originalBody }),
       pauseWake: (instance, action) => this.topicCommands.runPauseWake(instance, action),
       save: (instance, filename) => this.topicCommands.sendSave(instance, filename),
@@ -33341,12 +33496,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown; before?: unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; steer?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown; before?: unknown };
+      const early = typeof m.messageId === "string" ? this.earlySteer.get(m.messageId) : undefined;
+      if (early !== undefined && typeof m.messageId === "string") this.earlySteer.delete(m.messageId);
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
         messageId: typeof m.messageId === "string" ? m.messageId : undefined,
         anchor: typeof m.anchor === "string" ? m.anchor : undefined,
+        steer: early ?? m.steer,
         character: m.character,
         role: typeof m.role === "string" ? m.role : undefined,
         retryOwner: m.retryOwner,
@@ -37447,6 +37605,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // nor revives a session that was revoked while the disk was refusing writes.
     this.webSessions?.flush();
     this.seenUsers?.flush();                         // M-3827: the names seen since the last write
+    this.webSigninFailures?.flush();
 
     this.eventLog?.close();
     this.replyButtonsCtl?.stop();
@@ -41365,6 +41524,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         backend,
         // How it runs: the effective cli_adapter, whether it has a terminal pane, and (acp) the approve-all switch and version state.
         ...adapterUiView(this.daemons.get(name), classic ? undefined : this.fleetConfig?.instances[name], this.fleetConfig?.defaults),
+        // #3731: whether a message sent as an interjection (Ctrl+Enter) can be taken into a running turn: every ACP agent (the
+        // CLI's own way, else cancel and send for author/admin), or a terminal agent whose backend steers.
+        // "Send now" on a message that waits: only an ACP agent's queue lets one message leave it.
+        send_now_supported: (() => { try { return this.instanceRunsAcp(name); } catch { return false; } })(),
+        steer_supported: (() => { try { return this.instanceRunsAcp(name) || instanceSupportsSteer(backend, this.instanceLaunchSupportsSteer(name)); } catch { return false; } })(),
         // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
         // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
         // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.
@@ -41388,6 +41552,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #1519 P7: how many chat connections are configured — 0 is a web-only fleet, which gets the first-run card.
       connections: (this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : [])).length,
       windows_cli: localWindowsCliEnabled(),
+      // M-5487: a setup that no agent has answered yet: whose chat shows "Finish setup", and whether it was put away. Absent otherwise.
+      ...this.setupCheck().frame(),
       // #1665: the host preferences' revision — a page that has another re-reads /ui/prefs (no values in this frame).
       prefs_rev: this.webPrefs.rev(),
       // #1629: the themes' revision — the page re-reads GET /ui/themes when it moves.

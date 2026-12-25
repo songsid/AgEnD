@@ -1169,6 +1169,9 @@ export class DeliveryOutbox extends EventEmitter {
     // alone (state, target, seq covers its GROUP BY), so neither reads a row of the waiting queue.
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_delivery_state_created ON deliveries(state, created_at)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_delivery_state_target_seq ON deliveries(state, target_instance, created_seq)");
+    // S-794, additive: latestSentAt, asked every 30 s for each quiet assignee. Without it every message that agent ever sent is read from the
+    // table: 46 ms for 15,000 of them, and 3.8 s when the file isn't in memory, with the whole process waiting.
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_delivery_source_created ON deliveries(source_instance, created_at)");
     this.db.pragma("user_version = 5");
   }
 

@@ -1,3 +1,4 @@
+import { WebSigninFailures } from "../src/web-signin-failures.js";
 import { EventEmitter } from "node:events";
 import { ServerResponse, type IncomingMessage } from "node:http";
 import { performance } from "node:perf_hooks";
@@ -231,5 +232,104 @@ describe("dedicated gateway manifest and sockets", () => {
     const socket = Object.assign(new EventEmitter(), { destroy: vi.fn(() => order.push("socket")) }); server.emit("connection", socket); server.emit("upgrade", {}, socket); expect(socket.destroy).toHaveBeenCalled();
     order.length = 0; current = false; g.close(); expect(order).toEqual(["listener", "connections", "socket"]);
     const old = request("/view"); callback(old.req, old.res); expect(old.status()).toBe(403);
+  });
+});
+
+describe("private failed sign-in audit", () => {
+  const audit = "/auth/signin-failures";
+  const peer = "192.0.2.5";
+  function fixture() {
+    const summary = vi.fn(), failures = new WebSigninFailures(summary);
+    const sessions = new WebSessionStore(), codes = new WebLoginCodes(), guests = new GuestLoginCodes();
+    const ctx = { webToken: token, webSessions: sessions, webLoginCodes: codes, webGuestLoginCodes: guests,
+      webSigninFailures: failures, logger: logger as never, guestSignInAllowed: () => false };
+    async function attempt(code: string, cf: string, link?: "named" | "quick", totp?: "wrong" | "paused") {
+      const path = totp ? "/auth/totp" : "/auth/login";
+      const h = request(path, "POST", { origin, "content-type": "application/json", "cf-connecting-ip": cf, "x-forwarded-for": "192.0.2.99" });
+      Object.assign(h.req, { socket: { remoteAddress: peer } });
+      if (link) bindGatewayRequest(h.req, { surface: "gateway", named: link === "named", exposureId: id, expectedOrigin: origin, isCurrent: () => true });
+      handleAuthRequest(h.req as never, h.res as never, new URL(path, origin), { ...ctx,
+        totpSignIn: () => totp === "paused" ? { kind: "paused", retryAfterMs: 1000 } : { kind: "wrong" } });
+      h.feed({ code }); await flush();
+      return h.status();
+    }
+    function read(tier?: "guest" | "read" | "admin", link = false) {
+      const sid = tier && sessions.create({ tier, ...(tier === "guest" ? { owner: { adapterId: "owner", userId: "guest" } } : {}), surface: link ? "gateway" : "local", ...(link ? { exposureId: id } : {}),
+        label: "fixture", tokenEpoch: tokenEpoch(token) }).sessionId;
+      const h = request(audit, "GET", sid ? { cookie: `__Host-agend_session=${sid}` } : { "x-agend-token": token });
+      if (link) bind(h.req);
+      handleAuthRequest(h.req as never, h.res as never, new URL(audit, origin), ctx);
+      return h;
+    }
+    return { summary, failures, codes, guests, attempt, read };
+  }
+  it("uses only listener provenance and a single validated address, and never records a supplied code", async () => {
+    vi.useFakeTimers();
+    const { attempt, failures, summary, read } = fixture();
+    for (const link of ["named", "quick"] as const) {
+      expect(await attempt("SECRET42", "2001:db8::7", link)).toBe(401);
+    }
+    for (const bad of ["", "192.0.2.1, 192.0.2.2", "fe80::1%SECRET42", "invalid"]) await attempt("SECRET42", bad, "named");
+    await attempt("SECRET42", "192.0.2.10");
+    expect(failures.recent().map(r => r.address)).toEqual([peer, peer, peer, peer, peer, "2001:db8::7", "2001:db8::7"]);
+    const local = read("admin");
+    expect(local.status()).toBe(200);
+    expect(local.out["Cache-Control"]).toBe("no-store");
+    expect(local.json().failures).toEqual(failures.recent());
+    expect(local.json().failures[0]).toMatchObject({ method: "code", publicLink: false, reason: "invalid" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(summary).toHaveBeenCalledOnce();
+    expect(JSON.stringify([local.json(), summary.mock.calls])).not.toContain("SECRET42");
+  });
+  it("refuses public admins even if dispatched, guests, read sessions and a header token", () => {
+    const { read } = fixture();
+    expect(isPublicWebRoute("GET", audit)).toBe(false);
+    for (const r of [read("admin", true), read("guest"), read("read"), read()]) {
+      expect([403, 404]).toContain(r.status());
+      expect(r.json()).not.toHaveProperty("failures");
+    }
+  });
+  it("records expired codes but excludes successful sign-ins and their codes", async () => {
+    vi.useFakeTimers();
+    const { attempt, failures, codes } = fixture();
+    const expired = codes.issue({ epoch: tokenEpoch(token) });
+    vi.advanceTimersByTime(6 * 60_000);
+    expect(await attempt(expired.display, peer)).toBe(401);
+    const valid = codes.issue({ epoch: tokenEpoch(token) });
+    expect(await attempt(valid.display, peer)).toBe(200);
+    expect(failures.recent()).toEqual([{ at: Date.now(), address: peer, method: "code", reason: "invalid", publicLink: false }]);
+  });
+  it("counts refused guests, authenticator failures and pauses without changing the response", async () => {
+    vi.useFakeTimers();
+    const { attempt, failures, codes, guests } = fixture();
+    const guest = guests.issue({ epoch: tokenEpoch(token), recipient: { adapterId: "owner", userId: "guest" }, audiences: [id] })!;
+    expect(await attempt(guest.display, peer, "quick")).toBe(401);
+    expect(await attempt("000000", peer, "named", "wrong")).toBe(401);
+    expect(await attempt("000000", peer, "named", "paused")).toBe(429);
+    trip(codes, id);
+    expect(await attempt("SECRET42", peer, "quick")).toBe(429);
+    expect(failures.recent().map(r => [r.method, r.reason])).toEqual([
+      ["code", "paused"], ["authenticator", "paused"], ["authenticator", "invalid"], ["code", "guest"],
+    ]);
+  });
+  it("bounds a flood across changing IPs and drops expired rows", () => {
+    vi.useFakeTimers(); vi.setSystemTime(0);
+    const { failures, summary } = fixture();
+    for (let n = 1; n <= 150; n++) {
+      const h = request("/auth/login", "POST", { "cf-connecting-ip": "192.0.2." + n }); bind(h.req);
+      failures.record(h.req as never, "code", "invalid");
+    }
+    expect(failures.recent()).toHaveLength(100);
+    expect(failures.recent()[0]?.address).toBe("192.0.2.150");
+    vi.advanceTimersByTime(60_000);
+    expect(summary).toHaveBeenCalledOnce();
+    expect(summary.mock.calls[0]![0].groups).toEqual([expect.objectContaining({ count: 150 })]);
+    failures.record(request("/auth/login").req as never, "code", "paused");
+    failures.flush();
+    vi.advanceTimersByTime(7 * 86400_000 - 60_000);
+    expect(summary).toHaveBeenCalledTimes(2);
+    expect(failures.recent()).toHaveLength(1);
+    vi.advanceTimersByTime(60_000);
+    expect(failures.recent()).toHaveLength(0);
   });
 });

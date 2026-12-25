@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { fakeBusctl } from "./support/fake-busctl.js";
 
 const cli = join(process.cwd(), "dist", "cli.js");
@@ -21,11 +22,15 @@ function systemctlStub(log: string, _unitPath: string): string {
 }
 
 /** Run `agend update <args>` from an install of `installed`, with npm's tags pointing at `tags`. */
-function update(installed: string, tags: { beta: string; latest: string }, args: string[], opts: { brokenNative?: boolean; staleFleet?: boolean; unitExec?: (paths: { globalCli: string; runningCli: string }) => string } = {}) {
+function update(installed: string, tags: { beta: string; latest: string }, args: string[], opts: { brokenNative?: boolean; staleFleet?: boolean; lookup?: "fails" | "lists"; secretOf?: string; answer?: string; unitExec?: (paths: { globalCli: string; runningCli: string }) => string } = {}) {
   const home = mkdtempSync(join(tmpdir(), "agend-update-cli-"));
   dirs.push(home);
   const agendHome = join(home, ".agend");
   mkdirSync(agendHome, { recursive: true });
+  if (opts.secretOf) new AgentSecretStore(agendHome, opts.secretOf).put("deploy-key", "fixture-value-never-shown", { savedBy: "fixture" });
+  // A person at a terminal who types this answer: the CLI's own stdin and stdout say that they are one.
+  const tty = join(home, "tty.cjs");
+  writeFileSync(tty, 'for (const s of [process.stdin, process.stdout]) Object.defineProperty(s, "isTTY", { value: true });\n');
   const pkg = join(home, "pkg");
   mkdirSync(pkg);
   spawnSync("cp", ["-r", join(process.cwd(), "dist"), join(pkg, "dist")]);
@@ -55,6 +60,7 @@ function update(installed: string, tags: { beta: string; latest: string }, args:
   writeFileSync(join(bin, "npm"), `#!/bin/sh
 echo "npm $*" >> '${log}'
 case "$*" in
+  ${opts.lookup === "fails" ? "view*) exit 1;;" : opts.lookup === "lists" ? `view*) printf "@songsid/agend@2.4.5 '2.4.5'\\n@songsid/agend@2.4.6 '2.4.6'\\n";;` : ""}
   "view @songsid/agend@beta version") echo '${tags.beta}';;
   "view @songsid/agend@latest version") echo '${tags.latest}';;
   view*) echo "$2" | sed 's/.*@//';;
@@ -107,7 +113,8 @@ exit 0
     utimesSync(join(pkg, "dist", "cli.js"), later, later);
     spawnSync("sleep", ["0.2"]);
   }
-  const r = spawnSync(process.execPath, [join(pkg, "dist", "cli.js"), "update", ...args], {
+  const r = spawnSync(process.execPath, [...(opts.answer === undefined ? [] : ["-r", tty]), join(pkg, "dist", "cli.js"), "update", ...args], {
+    ...(opts.answer === undefined ? {} : { input: `${opts.answer}\n` }),
     env: {
       ...process.env, AGEND_ALLOW_TEST_FLEET_CONTROL: "1", AGEND_INSTANCE_NAME: "",
       HOME: home, AGEND_HOME: agendHome, PATH: `${bin}:/usr/bin:/bin`, npm_config_prefix: home,
@@ -191,6 +198,28 @@ describe("agend update stays on the installed channel (built CLI, stubbed npm)",
     expect(contradiction.r.status, contradiction.out).toBe(1);
     const root = spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8" });
     expect(root.stdout.trim()).toBe(JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version);
+  });
+});
+
+// M-5523 (#5931 review): npm's lookup gives no one exact version, and the install is still handed what was asked for.
+describe("`agend update --version` to before 2.5 without one exact answer from npm (built CLI, stubbed npm)", () => {
+  const TAGS = { beta: "2.5.0-beta.11", latest: "2.4.6" }, LOST = "Until you enter them again there, these agents have none: atlas.";
+  it.each([["2.4.6", "fails"], ["v2.4.6", "fails"], ["2.4", "fails"], ["2.4", "lists"], ["2.4.x", "lists"]] as const)("%s, the lookup %s: a no at the question installs nothing", (version, lookup) => {
+    const { r, installs, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup, secretOf: "atlas", answer: "n" });
+    expect(out).toContain(LOST); expect(out).toContain("Nothing was changed."); expect(out).not.toMatch(/deploy-key|fixture-value/);
+    expect(installs, out).toEqual([]); expect(r.signal, out).toBeNull();
+  });
+  it.each(["2.5.x", "latest", "^2.4", "2.4.6 || 2.5.0"])("%s may be 2.5: no warning, and the update goes on", version => {
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", version], { lookup: "lists", secretOf: "atlas", answer: "n" });
+    expect(out).not.toContain("these agents have none"); expect(out).not.toContain("[y/N]"); expect(installs, out).toEqual([`npm install -g @songsid/agend@${version} --allow-scripts=@songsid/agend`]);
+  });
+  it("a yes goes on to the install", () => {
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6"], { lookup: "fails", secretOf: "atlas", answer: "y" });
+    expect(out).toContain(LOST); expect(installs[0], out).toContain("@songsid/agend@2.4.6 ");
+  });
+  it("--yes prints the warning, asks nothing and goes on", () => {
+    const { installs, out } = update("2.5.0-beta.11", TAGS, ["--version", "2.4.6", "--yes"], { lookup: "fails", secretOf: "atlas", answer: "n" });
+    expect(out).toContain(LOST); expect(out).not.toContain("[y/N]"); expect(installs[0], out).toContain("@songsid/agend@2.4.6 ");
   });
 });
 

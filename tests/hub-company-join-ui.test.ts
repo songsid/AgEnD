@@ -39,19 +39,18 @@ describe("company join UI", () => {
     expect(p.root.textContent).toContain("Enter the Hub address, or paste what your Hub administrator sent you."); expect(p.root.querySelector("#hubCompanyAddress")).not.toBeNull(); expect(button(p, "Sign in with organization account")).toBeTruthy();
     expect(calls.every(c => !c.init.method || c.init.method === "GET")).toBe(true);
   });
-  it("M-2921: one input — Start waits for the Hub's read-only probe; the line names the Hub and this computer; no Fleet name field until 改名", async () => {
+  it("M-2921: one input — Start waits for the Hub's read-only probe; the line names the Hub, and the Fleet's name is asked for right there (M-5075)", async () => {
     fetcher(path => path.endsWith("/probe") ? { ok: true, hubName: "Acme Hub", webOrigin: "https://hub.example.test", companyJoin: true, identity: "new", separateHosts: true, suggestedLabel: "build-box", features: [] } : { ok: true, operation: null });
     const p = await mount(fleet.CompanyJoinSettings);
     expect(p.root.querySelector("#hubCompanyFleetName")).toBeNull();
     expect(button(p, "Sign in with organization account").disabled).toBe(true);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = "hub.example.test"; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(8);
     expect(calls.filter(c => c.path.endsWith("/probe")).map(c => JSON.parse(c.init.body))).toEqual([{ address: "https://hub.example.test" }]);
-    expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cAcme Hub\u201d. This Fleet will appear as \u201cbuild-box\u201d.");
+    expect(p.root.querySelector("#hubCompanyLine").textContent).toBe("Found \u201cAcme Hub\u201d.");
     expect(button(p, "Sign in with organization account").disabled).toBe(false);
-    fire(button(p, "Rename"), "click"); await settle(4);
-    const name = p.root.querySelector("#hubCompanyFleetName"); expect(name.getAttribute("placeholder")).toBe("build-box");
+    const name = p.root.querySelector("#hubCompanyFleetName"); expect([name.getAttribute("placeholder"), p.root.querySelector("#hubCompanyFleetNameHint").textContent]).toEqual(["build-box", "Members and your Hub administrator see this name. Leave it empty to use \u201cbuild-box\u201d."]);
     name.value = "QA"; fire(name, "input"); await settle(4);
-    expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("\u201cQA\u201d");
+    expect([p.root.querySelector("#hubCompanyFleetName").value, p.root.querySelector("#hubCompanyLine").textContent]).toEqual(["QA", "Found \u201cAcme Hub\u201d."]);
     expect(calls.every(c => !c.init.method || c.init.method === "GET" || c.path.endsWith("/probe"))).toBe(true);
   });
   it("#3837: a click right after typing (the input loses focus as the button is pressed) sends exactly one /start; no second look", async () => {

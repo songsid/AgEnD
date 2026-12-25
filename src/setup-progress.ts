@@ -21,6 +21,8 @@ export interface SetupAnswers {
   agentName?: string;
   channels?: Array<"telegram" | "discord">;
   platforms?: SavedPlatform[];
+  /** The Discord step's IDs answered so far, while it isn't finished (M-5507). They belong to the bot whose token was kept. */
+  discord?: { groupId?: string; userId?: string };
   /** Asked and answered, also with none ([]). */
   projectRoots?: string[];
 }
@@ -32,9 +34,13 @@ export interface SetupProgress {
   /** When the first agent was asked for an answer, and when one was seen. */
   askedAt?: string;
   answeredAt?: string;
+  /** The person put the dashboard's card away for good ("Later"). Settings keeps the way back. */
+  laterAt?: string;
 }
 
 const str = (v: unknown, max = 512): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}]/u.test(v);
+/** A platform's ID: digits only (a Telegram group's may be negative). A token pasted at an ID's question by mistake is never kept. */
+const id = (v: unknown): v is string => typeof v === "string" && /^-?\d{1,20}$/.test(v);
 const time = (v: unknown): v is string => str(v, 40) && Number.isFinite(Date.parse(v));
 const kind = (v: unknown): v is "telegram" | "discord" => v === "telegram" || v === "discord";
 
@@ -55,10 +61,15 @@ function answersOf(raw: unknown): SetupAnswers {
   }
   else if (str(a.agentName, 128)) out.agentName = a.agentName;
   if (Array.isArray(a.channels) && a.channels.length > 0 && a.channels.every(kind)) out.channels = [...new Set(a.channels)];
+  const ids = a.discord as Record<string, unknown> | null | undefined;
+  if (ids && typeof ids === "object" && !Array.isArray(ids)) {
+    const discord = { ...(id(ids.groupId) ? { groupId: ids.groupId } : {}), ...(id(ids.userId) ? { userId: ids.userId } : {}) };
+    if (Object.keys(discord).length) out.discord = discord;
+  }
   if (Array.isArray(a.platforms)) {
     out.platforms = (a.platforms as Array<Record<string, unknown>>).filter(p => !!p && typeof p === "object" && kind(p.type) && str(p.tokenEnvName, 128)
-      && /^[A-Z][A-Z0-9_]*$/.test(p.tokenEnvName) && typeof p.botUsername === "string" && str(p.groupId, 64) && str(p.userId, 64)
-      && (p.generalChannelId === undefined || str(p.generalChannelId, 64))).map(p => savedPlatform(p as unknown as SavedPlatform));
+      && /^[A-Z][A-Z0-9_]*$/.test(p.tokenEnvName) && typeof p.botUsername === "string" && id(p.groupId) && id(p.userId)
+      && (p.generalChannelId === undefined || id(p.generalChannelId))).map(p => savedPlatform(p as unknown as SavedPlatform));
   }
   if (Array.isArray(a.projectRoots) && a.projectRoots.every(r => str(r, 4096))) out.projectRoots = a.projectRoots as string[];
   return out;
@@ -70,7 +81,8 @@ export function readSetupProgress(dataDir: string): SetupProgress | null {
   try { raw = JSON.parse(readFileSync(join(dataDir, SETUP_PROGRESS_FILE), "utf8")) as Record<string, unknown>; } catch { return null; }
   if (!raw || typeof raw !== "object" || raw.v !== 1 || !time(raw.startedAt) || !(raw.by === "quickstart" || raw.by === "init" || raw.by === "setup")) return null;
   return { v: 1, startedAt: raw.startedAt, by: raw.by, ...(raw.answers ? { answers: answersOf(raw.answers) } : {}),
-    ...(time(raw.askedAt) ? { askedAt: raw.askedAt } : {}), ...(time(raw.answeredAt) ? { answeredAt: raw.answeredAt } : {}) };
+    ...(time(raw.askedAt) ? { askedAt: raw.askedAt } : {}), ...(time(raw.answeredAt) ? { answeredAt: raw.answeredAt } : {}),
+    ...(time(raw.laterAt) ? { laterAt: raw.laterAt } : {}) };
 }
 
 function write(dataDir: string, progress: SetupProgress): SetupProgress {
@@ -98,6 +110,10 @@ export function noteAsked(dataDir: string, now = new Date()): void {
 export function noteAnswered(dataDir: string, now = new Date()): void {
   const p = readSetupProgress(dataDir);
   if (p && !p.answeredAt) { const { answers: _answers, ...rest } = p; void _answers; write(dataDir, { ...rest, answeredAt: now.toISOString() }); }
+}
+export function noteLater(dataDir: string, now = new Date()): void {
+  const p = readSetupProgress(dataDir);
+  if (p && !p.answeredAt && !p.laterAt) write(dataDir, { ...p, laterAt: now.toISOString() });
 }
 /** A setup was begun here and no agent has answered yet. */
 export const setupUnfinished = (p: SetupProgress | null): p is SetupProgress => !!p && !p.answeredAt;

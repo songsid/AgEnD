@@ -760,6 +760,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
           threadId: undefined as string | undefined,
           messageId: String(update.message_id),
           userId: String(user.id),
+          isBot: user.is_bot,
           username: user.username ?? user.first_name ?? String(user.id),
           timestamp: new Date(),
         };

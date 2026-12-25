@@ -29,7 +29,7 @@ const certs=directoryCertificates(),result:any={head:git("rev-parse","HEAD"),tre
 const get=(port:number,path:string,method="GET",headers:any={},body?:any)=>new Promise<any>((resolve,reject)=>{
  const q=request({host:"127.0.0.1",port,path,method,headers},res=>{let b="";res.on("data",c=>b+=c);res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,text:b,json:()=>JSON.parse(b)}));});q.on("error",reject);q.end(body?JSON.stringify(body):undefined);
 });
-const https=(port:number,ca:Buffer,path:string)=>new Promise<any>((resolve,reject)=>{const q=httpsRequest({host:"127.0.0.1",port,path,ca,agent:false},res=>{let body="";res.on("data",b=>body+=b);res.on("end",()=>resolve({status:res.statusCode,body}));});q.on("error",reject);q.end();});
+const https=(port:number,ca:Buffer,path:string)=>new Promise<any>((resolve,reject)=>{const q=httpsRequest({host:"127.0.0.1",servername:"localhost",headers:{host:`localhost:${port}`},port,path,ca,agent:false},res=>{let body="";res.on("data",b=>body+=b);res.on("end",()=>resolve({status:res.statusCode,body}));});q.on("error",reject);q.end();});
 const check=(r:any,name:string,value:boolean,detail?:any)=>{r[name]=value?"PASS":{FAIL:detail??true};if(!value)throw Error(name+": "+JSON.stringify(detail));};
 const wait=async(fn:()=>boolean)=>{for(let i=0;i<200&&!fn();i++)await new Promise(r=>setTimeout(r,25));if(!fn())throw Error("owned listener did not start");};
 const users=[{id:PERSON_ID,login:"avery",dn:"CN=Avery,DC=example,DC=test",password:"Dummy-person-only",eligible:true}];
@@ -100,8 +100,11 @@ try{for(const c of matrix()){
   await shot("before");await page.locator("#hub-setup button").first().click();
   const fill=(key:string,v:string)=>page.locator("#hubSetup-"+key).fill(v);
   const webPort=await freeHubPort();let memberPort=await freeHubPort();while(memberPort===webPort)memberPort=await freeHubPort();
-  await fill("webOrigin",`https://127.0.0.1:${webPort}`);await fill("memberOrigin",`https://127.0.0.1:${memberPort}`);await fill("webPort",String(webPort));await fill("memberPort",String(memberPort));
+  // M-5075: one question. This page is at 127.0.0.1, so the Hub takes another name for this computer; only the free member port is set by hand.
+  await fill("address",`localhost:${webPort}`);await page.locator("#hub-setup details summary").click();await fill("memberOrigin",`https://localhost:${memberPort}`);await fill("memberPort",String(memberPort));
   await shot("addresses");await page.locator('#hub-setup button[type="submit"]').click();
+  // The real lookup: only this computer can open "localhost". Said first; the next Continue goes on.
+  await page.locator(".hub-setup-place").waitFor();await shot("only-here");await page.locator('#hub-setup button[type="submit"]').click();await page.locator("#hubSetup-realm").waitFor();
   await fill("realm","fictional");await fill("url",`ldaps://127.0.0.1:${peer.port}`);await fill("baseDn","DC=example,DC=test");await fill("bindDn","CN=Reader,DC=example,DC=test");await fill("bindPassword","Dummy-service-only");
   await page.locator("#hubSetup-ca").selectOption("paste");await fill("caPem",certs.ca);await page.locator('#hub-setup input[type="checkbox"]').waitFor();
   const caText=await page.locator("#hub-setup").innerText();check(r,"ca-fingerprint",caText.includes(new X509Certificate(certs.ca).fingerprint256));

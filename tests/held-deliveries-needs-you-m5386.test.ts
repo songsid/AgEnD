@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
-import { t } from "../src/locale.js";
+import { setLocale, t } from "../src/locale.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
+import { NeedsYouHub } from "../src/needs-you-hub.js";
 
 const MIN = 60_000, T0 = Date.parse("2026-12-23T07:32:00Z");
 let dir: string;
@@ -108,21 +109,39 @@ describe("messages that wait as they should", () => {
 });
 
 describe("the Needs you item", () => {
-  const items = (deliveriesHeld: { since: number } | null) =>
+  const items = (deliveriesHeld: { since: number; unsentText?: true } | null) =>
     deriveNeedsYou({ prompts: [], deliveries: [], ownerOf: () => "w", instances: [{ name: "dev", state: "idle", deliveriesHeld }] } as any);
   it("is the agent's own, one per hold", () => {
     expect(items(null)).toEqual([]);
     expect(items({ since: T0 })).toEqual([expect.objectContaining({ id: `deliveries-held:dev:${T0}`, type: "instance", instance: "dev", reason: "deliveries_held", since: T0 })]);
   });
+  it("M-5539: behind text left in the input box it is an item of its own", () => {
+    expect(items({ since: T0, unsentText: true })).toEqual([expect.objectContaining({ id: `unsent-text:dev:${T0}`, type: "instance", instance: "dev", reason: "unsent_text", since: T0 })]);
+  });
+  it.each([
+    ["en", "Unsent text is blocking this agent's messages: its input box holds unsent text.", "restart the agent"],
+    ["zh-TW", "輸入框裡沒送出的文字擋住了這個 Agent 的訊息：它的輸入框裡有還沒送出的文字，", "請重新啟動"],
+  ])("M-5539: the chat line names the text and never advises a restart (%s)", (lang, start, advice) => {
+    setLocale(lang as "en" | "zh-TW");
+    try {
+      const line = (held: object) => (NeedsYouHub.prototype as any).lineTitle.call({ ctx: { t } }, items(held as any)[0]!);
+      const text = line({ since: T0, unsentText: true });
+      expect(text.startsWith(start), text).toBe(true);
+      expect(text).toContain("agend attach");
+      expect([text.includes(advice), line({ since: T0 }).includes(advice)]).toEqual([false, true]);
+    } finally { setLocale("en"); }
+  });
   it("has its words in both languages, on the page too", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const locale of ["en", "zh-TW"] as const) for (const key of ["needs.reason.deliveries_held", "needs.deliveries_held_step"]) {
+    for (const locale of ["en", "zh-TW"] as const) for (const key of ["needs.reason.deliveries_held", "needs.deliveries_held_step", "needs.reason.unsent_text", "needs.unsent_text_step"]) {
       const text = (t as any)(key); expect(text, locale).not.toBe(key);
     }
     for (const file of ["../src/ui/shared/app-i18n.js", "../src/ui/shared/app-needs.js", "../src/ui/panel-needs.js"]) {
       const text = readFileSync(join(import.meta.dirname, file), "utf8");
       expect(text.match(/needs_reason_deliveries_held:/g), file).toHaveLength(2);
       expect(text.match(/needs_deliveries_held_step:/g), file).toHaveLength(2);
+      expect(text.match(/needs_reason_unsent_text:/g), file).toHaveLength(2);
+      expect(text.match(/needs_unsent_text_step:/g), file).toHaveLength(2);
     }
   });
 });

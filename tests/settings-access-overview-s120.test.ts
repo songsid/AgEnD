@@ -450,3 +450,34 @@ describe("M-4026: an action whose answer never comes leaves the dialog usable an
     expect(row("b2b2b2b2b2b2b2b2"), "the older answer is not taken").toBeNull();
   });
 });
+
+describe("recent failed sign-ins", () => {
+  const path = "/auth/signin-failures";
+  it.each(["en", "zh-TW"] as const)("shows the source, method and time on the local overview (%s)", async lang => {
+    answers["GET " + path] = { status: 200, body: { failures: [
+      { at: now, address: "2001:db8::5", method: "authenticator", publicLink: true, reason: "paused" },
+    ] } };
+    await mount(lang);
+    expect(text($("#ovFailures"))).toContain("2001:db8::5");
+    expect(text($("#ovFailures"))).toContain(lang === "en" ? "Authenticator" : "驗證器 App");
+    expect(text($("#ovFailures"))).toContain(lang === "en" ? "Sign-in paused" : "登入已暫停");
+    expect($("#ovFailures time")?.getAttribute("datetime")).toBe(new Date(now).toISOString());
+  });
+  it("does not fetch or render on either public link, even when Settings allows edits there", async () => {
+    document.body.dataset.publicLink = "1";
+    try {
+      await mount("en", { overPublicLink: false });
+      expect(sent.some(r => r.path === path)).toBe(false);
+      expect($("#ovFailures")).toBeNull();
+    } finally { delete document.body.dataset.publicLink; }
+  });
+  it("hides a refused read and never treats a failed read as an empty history", async () => {
+    answers["GET " + path] = { status: 403, body: {} };
+    await mount();
+    expect($("#ovFailures")).toBeNull();
+    await p.unmount();
+    answers["GET " + path] = "reject";
+    await mount();
+    expect(text($("#ovFailures"))).toContain("Couldn't check");
+  });
+});

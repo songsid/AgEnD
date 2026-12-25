@@ -126,6 +126,22 @@ describe("M-3770 2.5: the fleet's hand-back ports", () => {
     expect(delivered[0]!.meta).not.toHaveProperty("from_instance");
   });
 
+  it.each([["an abandoned update", false], ["a finished one, which keeps the receipt", true]])("M-5536: a held admin steer comes back without its admin mark after %s", async (_way, keepReceipt) => {
+    const { outbox, fm, ports } = fleet();
+    const body = { type: "steer", content: "stop that, do this", meta: { ...heldMeta("r"), actor_admin: "1" } };
+    const { deliveryId } = ports.admitCopy("k", body, "worker", keepReceipt)!;
+    expect(outbox.claimExact(deliveryId, "mgr-new", "boot-1")).toBe("claimed");
+    const deliverToInstance = vi.fn(async (_target: string, _payload: Record<string, unknown>) => true);
+    Object.assign(fm, { waitForDurableLaneRelease: () => Promise.resolve(), deliveryWorkerMode: () => "off", deliverToInstance });
+    await fm.dispatchDurableDelivery({ ...outbox.get(deliveryId)!, targetDaemonBootId: "boot-1" });
+    expect(deliverToInstance).toHaveBeenCalledTimes(1);
+    const sent = deliverToInstance.mock.calls[0]![1];
+    expect(sent.meta).not.toHaveProperty("actor_admin");
+    // Everything else is the turn that was held, its receipt included where that is kept.
+    expect(sent).toMatchObject({ type: "steer", content: "stop that, do this", meta: { user_id: "u-1", chat_id: "web-chat", message_id: "m-7", delivery_id: deliveryId } });
+    expect("human_receipt_id" in (sent.meta as object)).toBe(keepReceipt);
+  });
+
   it("the start walk: waits (bounded) for restart-old, then admits the held copy before returning — the 10 s re-walk only after", async () => {
     const { dir, outbox, fm } = fleet();
     const NONCE = "d".repeat(32), ID = newAttemptId(new Date("2026-11-26T16:00:00Z"), "0badcafe");

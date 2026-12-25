@@ -12,12 +12,14 @@ import { safeMode } from "./owner-css.js";
 import { t } from "./app-i18n.js";
 import { toast } from "./ui-toast.js";
 import { confirmDialog } from "./ui-confirm.js";
+import { lastThemes } from "./first-look.js";
 
 /**
  * { rev, themes: { <name>: theme }, locked: [<name>], widgets: { <name>: { <slot>: widget } }, ambient: { <name>: { loop?, click? } } }
  * as GET /ui/themes said (rev -1: not read yet).
+ * M-5491: until then, the theme the chat opened last had here, so that a page starts in the colours it will keep. It is checked like the host's (themeFor).
  */
-export const themesStore = createStore({ rev: -1, themes: {}, locked: [], widgets: {}, ambient: {}, shown: true });
+export const themesStore = createStore({ rev: -1, themes: lastThemes(), locked: [], widgets: {}, ambient: {}, shown: true });
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 
 const COLOR = /^#[0-9a-f]{6}$/;

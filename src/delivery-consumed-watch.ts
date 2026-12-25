@@ -33,7 +33,9 @@ export const CONSUMED_WATCH = {
   chunkBytes: 256 * 1024,
   /** A line longer than this (without its newline) is never decoded: skipped. */
   maxLineBytes: 256 * 1024,
-  /** First interval between looks. */
+  /** Extra positive-only looks before the first regular tick. */
+  earlyMs: 1_000,
+  /** Regular interval between looks. */
   tickMs: 5_000,
   /** Interval while a backlog is being read (the file is ahead of the offset). */
   catchUpMs: 50,
@@ -81,7 +83,7 @@ interface ConsumedWatchCommon {
 }
 export type ConsumedWatchTarget = ConsumedWatchCommon & (
   | { path: string; offset: number; reader?: never }
-  | { path?: never; offset?: never; reader: { look(): Promise<TranscriptLook>; readonly readPosition: number; close?(): void } }
+  | { path?: never; offset?: never; reader: { look(mode?: "peek"): Promise<TranscriptLook>; readonly readPosition: number; close?(): void } }
 );
 
 type Ended = "consumed" | "fenced" | "unavailable" | "expired" | "stopped" | "not-taken";
@@ -93,9 +95,11 @@ export class ConsumedWatch {
   /** The current line overran maxLineBytes: discard bytes until the next newline. */
   private skippingLine = false;
   private idleLooks = 0;
+  private early = false;
+  private nextSlotMs = CONSUMED_WATCH.earlyMs;
   private interval = CONSUMED_WATCH.tickMs;
   private timer: NodeJS.Timeout | null = null;
-  private readonly startedAt = performance.now();
+  private startedAt = performance.now();
   private ended = false;
   /** M-5381: the time beside the entry that was found, for `takenAt` only. */
   private writtenAt: number | null = null;
@@ -104,7 +108,12 @@ export class ConsumedWatch {
     this.offset = target.offset ?? target.reader!.readPosition;
   }
 
-  start(): void { this.schedule(CONSUMED_WATCH.tickMs); }
+  start(): void {
+    if (this.ended || this.timer) return;
+    this.startedAt = performance.now();
+    this.early = true;
+    this.schedule(this.interval);
+  }
 
   /** Where the next look reads from (tests). */
   get position(): number { return this.offset; }
@@ -117,12 +126,27 @@ export class ConsumedWatch {
 
   private schedule(ms: number): void {
     if (this.ended) return;
-    this.timer = setTimeout(() => { void this.look(); }, ms);
+    // A single outstanding timer or read. Skip slots missed by a slow read.
+    let early = false;
+    if (this.early) {
+      const elapsed = performance.now() - this.startedAt;
+      const { earlyMs, tickMs } = CONSUMED_WATCH;
+      while (this.nextSlotMs < tickMs && this.nextSlotMs <= elapsed) this.nextSlotMs += earlyMs;
+      ms = Math.max(0, Math.ceil(this.nextSlotMs - elapsed));
+      early = this.nextSlotMs < tickMs;
+      this.nextSlotMs += earlyMs;
+    }
+    this.timer = setTimeout(() => {
+      this.early = early;
+      void this.look();
+    }, ms);
     this.timer.unref?.();
   }
 
   private end(why: Ended): void {
     if (this.ended) return;
+    // Only proof or an explicit stop can end a watch before its first regular tick.
+    if (this.early && why !== "consumed" && why !== "stopped") return this.schedule(this.interval);
     this.ended = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -146,12 +170,20 @@ export class ConsumedWatch {
    * The idle stretch is asked last, with every read already done — a turn that started meanwhile writes first.
    */
   private notTakenNow(): boolean {
-    if (!this.target.notTaken || !this.target.idleForMs) return false;
+    if (this.early || !this.target.notTaken || !this.target.idleForMs) return false;
     const idle = this.target.idleForMs();
     if (idle === null || idle < CONSUMED_WATCH.notTakenIdleMs) return false;
     this.target.notTaken();
     this.end("not-taken");
     return true;
+  }
+
+  private idle(): void {
+    if (!this.early && ++this.idleLooks >= CONSUMED_WATCH.idleLooksBeforeBackoff) {
+      this.idleLooks = 0;
+      this.interval = Math.min(this.interval * 2, CONSUMED_WATCH.maxTickMs);
+    }
+    this.schedule(this.interval);
   }
 
   /** One bounded look. Never throws; every outcome either schedules the next look or ends the watch. */
@@ -160,9 +192,9 @@ export class ConsumedWatch {
     try {
       if (!this.stillLive()) return;
       if (this.target.reader) {
-        const before = this.offset, found = await this.target.reader.look();
+        const before = this.offset, found = await this.target.reader.look(this.early ? "peek" : undefined);
         if (!this.stillLive()) return;
-        this.offset = this.target.reader.readPosition;
+        if (!this.early) this.offset = this.target.reader.readPosition;
         if (found === "user" || found === "absorbed") {
           this.target.consumed(found === "user" ? "turn" : "mid_turn", found === "user" ? "transcript-consumed:user-entry" : "transcript-consumed:absorbed-mid-turn");
           return this.end("consumed");
@@ -171,10 +203,7 @@ export class ConsumedWatch {
         if (this.offset > before) { this.idleLooks = 0; return this.schedule(CONSUMED_WATCH.catchUpMs); }
         // M-2403: a complete read that moved nothing (not one still in flight: "pending") is the transcript's end.
         if (found === "no-match" && this.notTakenNow()) return;
-        if (++this.idleLooks >= CONSUMED_WATCH.idleLooksBeforeBackoff) {
-          this.idleLooks = 0; this.interval = Math.min(this.interval * 2, CONSUMED_WATCH.maxTickMs);
-        }
-        return this.schedule(this.interval);
+        return this.idle();
       }
       if (this.target.backend === "grok" && (!this.target.grokSessionId || !this.target.readChunk)) return this.end("unavailable");
       const ownedRead = this.target.readChunk ? await this.target.readChunk(this.offset, CONSUMED_WATCH.chunkBytes) : undefined;
@@ -186,18 +215,14 @@ export class ConsumedWatch {
       if (size < this.offset) return this.end("unavailable"); // rotated or truncated below our offset
       if (size === this.offset) {
         if (this.carry.length === 0 && this.notTakenNow()) return;
-        if (++this.idleLooks >= CONSUMED_WATCH.idleLooksBeforeBackoff) {
-          this.idleLooks = 0;
-          this.interval = Math.min(this.interval * 2, CONSUMED_WATCH.maxTickMs);
-        }
-        return this.schedule(this.interval);
+        return this.idle();
       }
-      this.idleLooks = 0;
+      if (!this.early) this.idleLooks = 0;
       const length = Math.min(CONSUMED_WATCH.chunkBytes, size - this.offset);
       const chunk = ownedRead ? ownedRead.chunk : await readAt(this.target.path, this.offset, length);
       if (!this.stillLive()) return;
       if (!chunk) return this.end("unavailable");
-      this.offset += chunk.length;
+      if (!this.early) this.offset += chunk.length;
       const found = measureSyncWork("consumedWatch.scan", () => this.scan(chunk));
       if (found) {
         if (this.writtenAt !== null) { try { this.target.takenAt?.(this.writtenAt); } catch { /* told, not needed: the proof below stands */ } }
@@ -207,6 +232,7 @@ export class ConsumedWatch {
       if (this.offset >= size && this.carry.length === 0 && this.notTakenNow()) return;
       this.schedule(this.offset < size ? CONSUMED_WATCH.catchUpMs : this.interval);
     } catch (err) {
+      if (this.early) return this.schedule(this.interval);
       this.target.logger?.warn({ err, deliveryId: this.target.deliveryId }, "Consumed-signal watch failed; it proves nothing either way");
       this.end("unavailable");
     }
@@ -229,9 +255,9 @@ export class ConsumedWatch {
     const lastNl = buffer.lastIndexOf(0x0a);
     let found: { via: ConsumedVia; evidence: string } | null = null;
     if (lastNl < 0) {
-      this.carry = buffer;
+      if (!this.early) this.carry = buffer;
     } else {
-      this.carry = buffer.subarray(lastNl + 1);
+      if (!this.early) this.carry = buffer.subarray(lastNl + 1);
       const kept: Buffer[] = [];
       for (let start = 0; start <= lastNl;) {
         const nl = buffer.indexOf(0x0a, start);

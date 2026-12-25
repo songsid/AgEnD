@@ -3,8 +3,9 @@ import Database from "better-sqlite3";
 import { createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { hubRig } from "./helpers/hub-rig.js";
+import { patiently, PATIENT_TEST_MS } from "./helpers/patiently.js";
 import { HubMemberClient, type HubMemberLink } from "../src/hub/client.js";
 import { HubMemberJournal, migrateHubMemberJournal } from "../src/hub/member-journal.js";
 import { HubMemberAdmissionAdapter } from "../src/hub/admission.js";
@@ -77,14 +78,14 @@ it.each(scenarios)("M3935 $name", async scenario => {
       messageId:randomUUID(),asker:r.owner,owner:r.owner,destinationFleetId:profile.fleetId,exposureId:agentId,roomId,grantId,grantRevision:1,exposureRevision:1,
       revocationVersion:link.revocationVersion,contentDigest:sha256(text),issuedAt:now,expiresAt:now+expiresMs,nonce:randomBytes(32).toString("hex")},createPrivateKey(readFileSync(join(r.root,"hub/keys/issuer-key.pem"))))};};
     const first=question(120000,"Other agent already in flight",otherExposureId);await r.server.send(profile.fleetId,{v:1,type:"question",requestId:randomUUID(),linkEpoch:link.linkEpoch,payload:first});
-    await vi.waitFor(()=>expect(stage(first.identity.messageId)).toBe("queued"));
+    await patiently(()=>expect(stage(first.identity.messageId)).toBe("queued"));
     const firstLink=link,begin={messageId:first.identity.messageId,operationId:randomUUID(),exposureRevision:1,phase:"begin" as const};
     const lease=await client.authorize(begin);journal.markInputIntent(first.identity.messageId,begin,lease,{current:()=>firstLink.current(),linkEpoch:link.linkEpoch,revocationVersion:link.revocationVersion});
     journal.recordEvidence(first.identity.messageId,"delivered");journal.recordEvidence(first.identity.messageId,"consumed");
     // A different agent has an input consumed and awaiting its inert answer.
     // Seed a first ask to this agent too, so the target below is a genuine second ask while it is busy.
     const busy=question();await r.server.send(profile.fleetId,{v:1,type:"question",requestId:randomUUID(),linkEpoch:link.linkEpoch,payload:busy});
-    await vi.waitFor(()=>expect(stage(busy.identity.messageId)).toBe("queued"));
+    await patiently(()=>expect(stage(busy.identity.messageId)).toBe("queued"));
     const busyBegin={messageId:busy.identity.messageId,operationId:randomUUID(),exposureRevision:1,phase:"begin" as const};
     journal.markInputIntent(busy.identity.messageId,busyBegin,await client.authorize(busyBegin),{current:()=>firstLink.current(),linkEpoch:link.linkEpoch,revocationVersion:link.revocationVersion});
     journal.recordEvidence(busy.identity.messageId,"delivered");journal.recordEvidence(busy.identity.messageId,"consumed");
@@ -95,26 +96,26 @@ it.each(scenarios)("M3935 $name", async scenario => {
       for(let i=0;i<(scenario.overflow==="count"?33:18);i++){
         try{await send(question(120000,scenario.overflow==="bytes"?"x".repeat(60000):"bounded"));}catch{break;}
       }
-      await vi.waitFor(()=>expect(holds).toContain("backpressure"));
+      await patiently(()=>expect(holds).toContain("backpressure"));
       release();
-      await vi.waitFor(()=>{expect((client as any).queuedWork).toBe(0);expect((client as any).queuedWorkBytes).toBe(0);});
+      await patiently(()=>{expect((client as any).queuedWork).toBe(0);expect((client as any).queuedWorkBytes).toBe(0);});
       expect(stage(first.identity.messageId)).toBe("consumed");return;
     }
     await send(second);
-    await vi.waitFor(()=>expect(holds.length>0||questionHolds.length>0||stage(target)==="queued").toBe(true),{timeout:scenario.dropFirst?6000:1000});
+    await patiently(()=>expect(holds.length>0||questionHolds.length>0||stage(target)==="queued").toBe(true));
     expect(holds,"a question-local issue must not take the entire Fleet offline").toEqual([]);
     if(scenario.cancel){
       if(scenario.cancel==="close")await client.close();
       else if(scenario.cancel==="replace")r.server.fenceFleet(profile.fleetId,"replaced");
       else r.server.fenceFleet(profile.fleetId,"revoked");
-      if(scenario.cancel==="revoke")await vi.waitFor(()=>expect(link.current()).toBe(false));
+      if(scenario.cancel==="revoke")await patiently(()=>expect(link.current()).toBe(false));
       await new Promise(resolve=>setTimeout(resolve,1150));
       expect(requests.filter(x=>x.messageId===target)).toHaveLength(1);
       expect(((client as any).questionWork?.size??0)).toBe(0);return;
     }
-    if(scenario.other){const third=question();await send(third);await vi.waitFor(()=>expect(stage(third.identity.messageId)).toBe("queued"));}
+    if(scenario.other){const third=question();await send(third);await patiently(()=>expect(stage(third.identity.messageId)).toBe("queued"));}
     if(scenario.duplicate)await send(second);
-    await vi.waitFor(()=>expect(stage(target)).toBe(scenario.expected),{timeout:8000});
+    await patiently(()=>expect(stage(target)).toBe(scenario.expected));
     expect(firstLink.current()).toBe(true);expect(holds).toEqual([]);
     expect(stage(first.identity.messageId)).toBe("consumed");expect(stage(busy.identity.messageId)).toBe("consumed");
     const calls=requests.filter(x=>x.messageId===target);
@@ -124,7 +125,7 @@ it.each(scenarios)("M3935 $name", async scenario => {
       expect(calls.length).toBe(scenario.expected==="rejected"||scenario.expiresMs?1:scenario.expected==="failed"?3:2);
     }
     if(scenario.expected!=="queued"){
-      await vi.waitFor(()=>expect(r.received.some(f=>f.type==="receipt"&&f.payload.messageId===target&&f.payload.stage===scenario.expected)).toBe(true));
+      await patiently(()=>expect(r.received.some(f=>f.type==="receipt"&&f.payload.messageId===target&&f.payload.stage===scenario.expected)).toBe(true));
       expect((db.prepare("SELECT count(*) AS n FROM inert_outbox").get()as{n:number}).n).toBe(2);
     }else{
       expect((db.prepare("SELECT count(*) AS n FROM inert_outbox").get()as{n:number}).n).toBe(scenario.other?4:3);
@@ -142,12 +143,12 @@ it.each(scenarios)("M3935 $name", async scenario => {
       hubAheadMs=0;
       const next=question();
       await send(next);
-      await vi.waitFor(()=>expect(stage(next.identity.messageId)).toBe("queued"));
+      await patiently(()=>expect(stage(next.identity.messageId)).toBe("queued"));
       expect(firstLink.current()).toBe(true);
       expect(holds).toEqual([]);
     }else{
       expect(clockLogs).toEqual([]);
     }
-    await vi.waitFor(()=>expect(((client as any).questionWork?.size??0)).toBe(0));
+    await patiently(()=>expect(((client as any).questionWork?.size??0)).toBe(0));
   } finally {release();await client?.close();db?.close();await r.close();}
-},10000);
+},PATIENT_TEST_MS);

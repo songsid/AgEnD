@@ -22,7 +22,7 @@ const sha = (b: Buffer): string => createHash("sha512").update(b).digest("hex");
 const GOOGLE = "CN=Google LLC, O=Google LLC, L=Mountain View, S=California, C=US";
 const real = INSTALLABLE_CLIS.antigravity;
 const URL_OF = (version: string): string => `https://storage.googleapis.com/antigravity-public/antigravity-cli/${version}-6604829099950080/windows-x64/cli_windows_x64.exe`;
-const body153 = Buffer.from("MZ-agy-1.5.3-fixture"), body16 = Buffer.from("MZ-agy-1.6.4-fixture");
+const body153 = Buffer.from("MZ-agy-1.5.3-fixture"), body16 = Buffer.from("MZ-agy-1.6.5-fixture");
 const OFFICIAL_MANIFEST = LATEST_UNAUDITED.antigravity.manifest, EVIL = "https://evil.example/anything";
 const smallPin = { ...real, bytes: body153.length, sha512: sha(body153), url: URL_OF("1.5.3") };
 
@@ -65,21 +65,21 @@ describe("the fixed text of the two fetches", () => {
 
 describe("the Runtime paths with a fake PowerShell that has an HTTP layer", () => {
   it("control: a direct answer from the official source succeeds (manifest read, file downloaded, checked, installed)", async () => {
-    const { run, requests } = fakePowerShell({ manifest: manifestOf("1.6.4", body16), file: body16 });
-    expect(await updateManagedCliToLatest("antigravity", deps({ run }))).toMatchObject({ version: "1.6.4" });
-    expect(requests).toEqual([OFFICIAL_MANIFEST, URL_OF("1.6.4")]);
-    expect(managedCliExecutable(join(home, "cli"), "antigravity")).toMatchObject({ version: "1.6.4" });
+    const { run, requests } = fakePowerShell({ manifest: manifestOf("1.6.5", body16), file: body16 });
+    expect(await updateManagedCliToLatest("antigravity", deps({ run }))).toMatchObject({ version: "1.6.5" });
+    expect(requests).toEqual([OFFICIAL_MANIFEST, URL_OF("1.6.5")]);
+    expect(managedCliExecutable(join(home, "cli"), "antigravity")).toMatchObject({ version: "1.6.5" });
   });
   it("a manifest address that answers with a redirect to another origin is refused: no manifest is read from there, no download starts, nothing is written", async () => {
-    const { run, requests } = fakePowerShell({ redirect: new Set([OFFICIAL_MANIFEST]), manifest: manifestOf("1.6.4", body16), file: body16 });
+    const { run, requests } = fakePowerShell({ redirect: new Set([OFFICIAL_MANIFEST]), manifest: manifestOf("1.6.5", body16), file: body16 });
     await expect(updateManagedCliToLatest("antigravity", deps({ run }))).rejects.toMatchObject({ reason: "install-failed", message: expect.stringContaining("could not be read") });
     expect(requests).toEqual([OFFICIAL_MANIFEST]);                                  // it never went to the other origin, and never asked for the file
     expect(existsSync(join(home, "cli", "antigravity", "current.json"))).toBe(false);
   });
   it("a file address that answers with a redirect to another origin is refused for the latest update and for the pinned install alike: no file lands", async () => {
-    const latest = fakePowerShell({ redirect: new Set([URL_OF("1.6.4")]), manifest: manifestOf("1.6.4", body16), file: body16 });
+    const latest = fakePowerShell({ redirect: new Set([URL_OF("1.6.5")]), manifest: manifestOf("1.6.5", body16), file: body16 });
     await expect(updateManagedCliToLatest("antigravity", deps({ run: latest.run }))).rejects.toMatchObject({ reason: "install-failed", message: expect.stringContaining("download could not be completed") });
-    expect(latest.requests).toEqual([OFFICIAL_MANIFEST, URL_OF("1.6.4")]);
+    expect(latest.requests).toEqual([OFFICIAL_MANIFEST, URL_OF("1.6.5")]);
     const pinned = fakePowerShell({ redirect: new Set([smallPin.url]), file: body153 });
     await expect(installManagedCli("antigravity", deps({ run: pinned.run }))).rejects.toMatchObject({ reason: "install-failed" });
     expect(pinned.requests).toEqual([smallPin.url]);
@@ -87,11 +87,11 @@ describe("the Runtime paths with a fake PowerShell that has an HTTP layer", () =
     expect(managedCliExecutable(join(home, "cli"), "antigravity")).toBeNull();
   });
   it("control (goes red without the fix): the previous command text FOLLOWS the same redirect, so the same fake network hands the Runtime an off-origin manifest and an off-origin file, and the update goes through", async () => {
-    const net = fakePowerShell({ redirect: new Set([OFFICIAL_MANIFEST, URL_OF("1.6.4")]), manifest: manifestOf("1.6.4", body16), file: body16 });
+    const net = fakePowerShell({ redirect: new Set([OFFICIAL_MANIFEST, URL_OF("1.6.5")]), manifest: manifestOf("1.6.5", body16), file: body16 });
     // the Runtime run with the old command texts: the dependency swaps each fixed command for its previous text, as the code before this change would have sent it
     const old: NonNullable<InstallDeps["run"]> = (file, args, options) => net.run(file, [...args.slice(0, -1), args[args.length - 1] === MANIFEST_COMMAND ? OLD_MANIFEST_COMMAND : args[args.length - 1] === DOWNLOAD_COMMAND ? OLD_DOWNLOAD_COMMAND : args[args.length - 1]!], options);
-    expect(await updateManagedCliToLatest("antigravity", deps({ run: old }))).toMatchObject({ version: "1.6.4" });
-    expect(net.requests).toEqual([OFFICIAL_MANIFEST, EVIL, URL_OF("1.6.4"), EVIL]);   // two fetches, both handed to another origin
+    expect(await updateManagedCliToLatest("antigravity", deps({ run: old }))).toMatchObject({ version: "1.6.5" });
+    expect(net.requests).toEqual([OFFICIAL_MANIFEST, EVIL, URL_OF("1.6.5"), EVIL]);   // two fetches, both handed to another origin
   });
 });
 

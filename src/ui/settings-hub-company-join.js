@@ -14,6 +14,13 @@ import { j1, probeMessage, waitingMessage, reasonMessage, leftOf } from "./hub-j
 import { confirmChat, confirmPlace, pendingView } from "./hub-confirm-place.js";
 import { classifyJoinInput, fromHandoffText, jc } from "./hub-join-code-input.js";
 // Own words: a new panel must also work with a cached older company-join dictionary.
+// M-5075: the words of the Fleet's name, kept with the form that says them. hub-join-one-strings.js, which the connection card loads on its
+// own, stays as it was: "found" there takes two names.
+register("companyJoinName", {
+  en: { found: "Found “{0}”.", label: "Fleet name", hint: "Members and your Hub administrator see this name. Leave it empty to use “{0}”." },
+  "zh-TW": { found: "找到「{0}」。", label: "Fleet 名稱", hint: "成員和 Hub 管理員會看到這個名稱。留空就使用「{0}」。" },
+});
+const jn = (key, ...args) => t(`companyJoinName.${key}`, ...args);
 register("companyJoinWait", {
   "en": {
     startHint: "Paste the Hub link first.", nameHint: "Enter a Fleet name to continue.",
@@ -83,7 +90,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     return { address, label: "" };
   }), live = useRef(true), token = useRef(0);
   // M-2921 (spec 1.1): the one input — classified here, probed (read only) 600 ms after typing stops and on blur.
-  const [probe, setProbe] = useState(null), [probing, setProbing] = useState(false), [renaming, setRenaming] = useState(false), [now, setNow] = useState(Date.now());
+  const [probe, setProbe] = useState(null), [probing, setProbing] = useState(false), [now, setNow] = useState(Date.now());
   // #3675 r1 P2: an answer is kept per address only to show it; it never stops another look. Blur asks again (spec 1.1),
   // a failed or limited answer is asked again on the next blur, and a replaced identity is looked up again at once.
   // The ref only keeps two looks at the same address from running at the same time.
@@ -365,11 +372,12 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       <p class="note hub-join-line" id="hubCompanyLine" role=${problem ? "alert" : "status"}>${problem ? probe?.address === kind.address && probe?.selfSigned ? trustCandidate ? null : pt("disabled", host) : problem
         : kind.kind === "pairing" ? j1("otherPairing")
         : probing ? j1("probing")
-        : probe?.ok && probe.address === kind.address ? html`${j1("found", probe.hubName || host, fleetLabel)}${kind.code ? ` ${jc("included")}` : ""} ${!renaming ? html`<button type="button" class="btn btn-ghost btn-sm hub-join-rename" onClick=${() => setRenaming(true)}>${j1("rename")}</button>` : null}`
+        : probe?.ok && probe.address === kind.address ? html`${jn("found", probe.hubName || host)}${kind.code ? ` ${jc("included")}` : ""}`
         : !form.address.trim() ? jc("hint") : null}</p>
       ${probe?.pilotTrusted && probe.address === kind.address ? html`<p class="note">${pt("trusted")}</p>` : null}
       ${trustCandidate ? html`<${PilotTrustPrompt} trust=${trustCandidate} host=${host} busy=${busy || probing} onTrust=${e => start(e, trustCandidate)} onCancel=${() => { probeSeq.current++; setProbe(null); setForm(f => ({ ...f, address: "" })); }} />` : null}
-      ${renaming ? html`<label class="field" for="hubCompanyFleetName"><span>${j1("label")}</span><input id="hubCompanyFleetName" value=${form.label} maxlength="120" placeholder=${probe?.suggestedLabel || hj("defaultFleet")} onInput=${e => setForm(f => ({ ...f, label: e.target.value }))} /></label>` : null}
+      ${/* M-5075: the name everybody on the Hub sees is asked for once the Hub is found, not behind a Rename. */ form.label || probe?.ok && probe.address === kind.address ? html`<label class="field" for="hubCompanyFleetName"><span>${jn("label")}</span><input id="hubCompanyFleetName" value=${form.label} maxlength="120" autocomplete="off" placeholder=${probe?.suggestedLabel || hj("defaultFleet")} aria-describedby="hubCompanyFleetNameHint" onInput=${e => setForm(f => ({ ...f, label: e.target.value }))} />
+        <small class="note" id="hubCompanyFleetNameHint">${jn("hint", probe?.suggestedLabel || hj("defaultFleet"))}</small></label>` : null}
       ${!trustCandidate ? html`<div class="field-row"><button class="btn btn-primary" type="submit" disabled=${busy || !ready}>${j1("go")}</button></div>` : null}
       ${identityChanged || probe?.identity === "changed" && probe.address === kind.address ? html`<p class="note">${hj("repairLead")}</p><button class="btn btn-sm" type="button" disabled=${busy || kind.kind !== "address"} onClick=${repair}>${hj("repair")}</button>` : null}
     </form>` : null}
