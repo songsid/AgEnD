@@ -142,10 +142,12 @@ describe("fleet start / fleet stop by hand (#2356): who started it, and when the
   it("quickstart's failed service install names the way out, not a bare `agend start` that refuses", () => {
     const source = readFileSync(join(process.cwd(), "src", "quickstart.ts"), "utf8");
     const at = source.indexOf('t("qs.service_install_failed"');   // #2390: the line in the fleet's language
-    const branch = source.slice(at, source.indexOf("printDashboard();", at));
+    const branch = source.slice(at, source.indexOf("return { running: serviceRunning, failed: serviceFailed };", at));   // M-5487: offerService
     expect(branch).toContain('bold("agend fleet start --direct")');
     expect(branch).toContain("serviceFailed = true;");
-    expect(branch).toContain("if (!serviceRunning && !serviceFailed) {");
+    const fresh = source.slice(source.indexOf("failed: serviceFailed } = await offerService(rl);"));
+    expect(fresh.slice(0, fresh.indexOf("printDashboard();"))).toContain("if (!serviceRunning && !serviceFailed) {");
+    expect(source).toContain('startCommand: service.failed ? "agend fleet start --direct" : "agend start"');   // setup's last step says it too
   });
 
   it("AgEnD's own detached starts carry the marker, and fleet start drops it before anything it launches", () => {

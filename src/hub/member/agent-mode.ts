@@ -24,3 +24,5 @@ export function isAgentDescriptor(local: Pick<HubLocalExposure, "agent" | "provi
   return local.providerId === HUB_AGENT_MODE && e.dataViewId === HUB_AGENT_MODE && Array.isArray(e.allowedTools)
     && e.allowedTools.length === 0 && e.policyDigest === agentPolicyDigest(local.agent);
 }
+/** M-5468: why an agent can take no Hub question, as it is set up: it runs over ACP, or in the Windows Runtime. */
+export type HubCannotAnswer = "acp" | "windows";

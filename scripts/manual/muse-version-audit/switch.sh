@@ -15,7 +15,7 @@ printf '{"data":[{"id":"mock-model"},{"id":"mock-alt"}]}' > $A/mockcatalog
 $T kill-session -t m 2>/dev/null || true
 $T new-session -d -s m -x 120 -y 36 -c $W; $T set-option -t m remain-on-exit on >/dev/null
 $T send-keys -t m "clear; $(envline META_API_KEY=dummy-key) $MUSE --provider meta --base-url http://127.0.0.1:18800 --model mock-model --disable-approval --trust-workspace; echo EXITED=\$?" Enter
-sleep 9; cap switch-0-idle
+sleep 6; $T capture-pane -p -t m | grep -q "Match my terminal" && $T send-keys -t m Escape; sleep 3; cap switch-0-idle
 paste "/model mock-alt"; sleep 3; cap switch-1-model
 paste "/effort high"; sleep 3; cap switch-2-effort
 paste "/effort bogus"; sleep 3; cap switch-3-effort-bogus

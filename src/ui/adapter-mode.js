@@ -118,6 +118,9 @@ export function ModeBadge({ inst, className = "" }) {
   return html`<span class=${`mode-badge${className ? ` ${className}` : ""}`} title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
 }
 
+/** The badge's words, "" without one: for a tooltip where the badge itself has no room (M-5498). */
+export const modeBadgeText = (inst) => (modeOf(inst) !== "acp" ? "" : acpText(unverifiedTitle(inst) ? "badgeUnverified" : "badge"));
+
 // ── A permission request, as a row (the Log's and the chat's activity block: log-row.js) ──
 
 /** The choices a permission step offers that the page may press: only once-only ones, never an *_always. */

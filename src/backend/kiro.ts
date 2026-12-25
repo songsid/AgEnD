@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, unlinkSy
 import { type BackendAgentSwitch, type BackendLaunchWarning, type BackendSessionProof, type CliBackend, type CliBackendConfig, type ErrorPattern, type StartupDialog, type RuntimeDialog, type RemoteCardOption, type RemoteInputCard, type RemoteQuestionCard, type SteerComposerMode, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError, resolveBinary, shellQuote, validateEffort, validateModel, warnIfModelMismatch } from "./types.js";
 import { KIRO_SESSION_ID_COMMAND, kiroTitleCommand } from "../kiro-session-proof.js";
 import { PIE_CLASS } from "../tui-glyphs.js";
-import { KIRO_EXPIRED_LOGIN_SCREEN } from "../login-flows.js";
+import { KIRO_EXPIRED_LOGIN_SCREEN, KIRO_LOGIN_REQUIRED_SCREEN } from "../login-flows.js";
 import { t } from "../locale.js";
 import { quotaLine } from "../quota-notice.js";
 import { sharedKiroV2StoreLane } from "./kiro-v2-store.js";
@@ -2129,6 +2129,10 @@ export class KiroBackend implements CliBackend {
 
   private activeSpec: KiroAgentSpec | null = null;
   private activeInstance: string | null = null;
+
+  signInScreenActive(pane: string): boolean {
+    return KIRO_EXPIRED_LOGIN_SCREEN.test(pane) || KIRO_LOGIN_REQUIRED_SCREEN.test(pane);
+  }
 
   getReadyPattern(): RegExp {
     // Startup: trust/banner text. Daily prompt: "22% !>" / "8% ❯";

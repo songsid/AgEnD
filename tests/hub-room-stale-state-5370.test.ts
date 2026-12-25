@@ -226,18 +226,6 @@ describe("the room page", () => {
     st.stop();
   });
 
-  it.each([["en", "Notes is paused", "Notes is stopped", "Notes is offline", "2 agents aren't running"], ["zh-TW", "Notes 已暫停", "Notes 已停止", "Notes 離線中", "2 個 Agent 沒有在執行"]])(
-    "says the agent's real state instead of working (%s)", (lang, paused, stopped, offline, many) => {
-      i18n.setLang(lang, { store: false });
-      try {
-        const w = (id: string, name: string) => ({ kind: "agent", id, name, at: 0 }), m = (id: string, presence: string, presenceReason?: string) => ({ id, kind: "agent", presence, presenceReason });
-        const of = (...members: any[]) => current.restingLine([w("a", "Notes"), w("b", "Planner")], members);
-        expect([of(m("a", "paused", "quota")), of(m("a", "paused", "stopped")), of(m("a", "offline")), of(m("a", "later"))]).toEqual([paused, stopped, offline, offline]);
-        expect(of(m("a", "offline"), m("b", "paused"))).toBe(many);
-        expect(of(m("a", "idle"), m("b", "working"))).toBeNull();
-      } finally { i18n.setLang("en", { store: false }); }
-    });
-
   it("the working line goes when the agent turns idle, without a new message", async () => {
     let presence = "working", bump = () => {};
     const store = { workers: () => [{ kind: "agent", id: "a", name: "Notes", at: Date.now() - HOUR }], detail: () => ({ members: [{ id: "a", kind: "agent", presence }] }),
@@ -250,8 +238,8 @@ describe("the room page", () => {
     expect(preact.root.textContent).not.toContain("working on it");
   });
 
-  it.each([["en", "Notes hasn't answered for 35 min", "2 agents haven't answered for 5 h"], ["zh-TW", "Notes 已經 35 分鐘 沒有回答", "2 個 Agent 已經 5 小時 沒有回答"]])(
-    "half an hour without an answer: says for how long, to those who may withdraw the question (%s)", async (lang, one, many) => {
+  it.each([["en", "Notes hasn't answered for 35 min", "2 agents haven't answered for 5 h"], ["zh-TW", "Notes 已經 35 分鐘沒有回答", "2 個 Agent 已經 5 小時沒有回答"]])(
+    "half an hour without an answer: says for how long, of the questions given (%s)", async (lang, one, many) => {
       const now = 1_800_000_000_000, MIN = 60_000, asked: Record<string, number> = { q1: now - 35 * MIN, q2: now - 5 * HOUR - 20 * MIN, q3: now - 29 * MIN };
       const row = (q: string, name: string) => ({ answerTo: q, stage: "working", author: { kind: "agent", id: name, name } });
       const rows = [row("q1", "Notes"), row("q2", "Notes"), row("q2", "Planner"), row("q3", "Notes")];
@@ -264,7 +252,7 @@ describe("the room page", () => {
       try {
         expect(of("q1", "q3")).toEqual({ question: "q1", text: one });
         expect(of("q1", "q2", "q3")).toEqual({ question: "q2", text: many });      // the oldest first
-        expect(of("q3")).toBeNull(); expect(of()).toBeNull();                       // not half an hour yet; not mine to withdraw
+        expect(of("q3")).toBeNull(); expect(of()).toBeNull();                       // not half an hour yet; none given
         const at = (list: any[], active: any[]) => say(current.unansweredQuestion(list, ["q1"], q, active, now));
         // Which question: how it begins, without the @ of the agent the line already names.
         const [open, shut] = lang === "en" ? ["“", "”"] : ["「", "」"];

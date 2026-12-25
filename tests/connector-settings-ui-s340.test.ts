@@ -3,6 +3,7 @@
  * (…/stage) and the change names it by its id; the key never shows again ("Saved · Replace"); the command shows with
  * the pinned-version hint (C17); an import shows positions until a value is marked Plain (C25).
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -115,6 +116,19 @@ describe("the Tools & modes row", () => {
     box.checked = true; fire(box, "change"); await settle();
     expect(sets).toEqual([true]);
     expect(row.ONLY_HINT()).toContain("not even one tied to its working folder");
+  });
+  it("puts the label on its own line and keeps the names and the link apart (M-5057)", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/settings/agents", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+    const { AgentConnectorsRow } = await import("/ui/js/agent-connectors-row.js");
+    await pg.mount(h(AgentConnectorsRow, { fleet: {}, inst: {}, f: {}, set: () => () => {} }));
+    const line = pg.root.querySelector(".agent-connectors-row") as any;
+    expect(Array.from(line.children).map((c: any) => c.className)).toEqual(["label", "agent-connectors-list", "link-btn"]);
+    const css = readFileSync("src/ui/shared/app.css", "utf8"), rule = (selector: string) => css.split("\n").find(l => l.startsWith(`${selector} {`)) ?? "";
+    expect(rule(".agent-connectors-row")).toMatch(/display: flex; flex-wrap: wrap;.* gap: var\(--s-1\) var\(--s-3\)/);
+    const label = rule(".agent-connectors-row > .label"), neighbour = rule(".s-lab label, .s-lab .s-lab-text");
+    expect(label).toContain("flex: 0 0 100%");
+    for (const property of ["color", "font-weight"]) { const value = new RegExp(`[{;] ${property}: ([^;]+);`).exec(neighbour)?.[1]; expect(value).toBeTruthy(); expect(label).toContain(`${property}: ${value};`); }
+    expect(rule(".agent-connectors-row > .link-btn")).toContain("color: var(--accent)");
   });
 });
 

@@ -6,10 +6,8 @@ import { HANDOFF_GRACE_MS } from "./hub-room-working.js";
 
 register("hubRoomCurrent", {
   en: { sinceAsked: "Time since the question was asked", noAnswerOne: "{0} hasn't answered for {1}", noAnswerMany: "{0} agents haven't answered for {1}",
-    paused: "{0} is paused", stopped: "{0} is stopped", offline: "{0} is offline", restingMany: "{0} agents aren't running",
     rateOver: "{0} was posting too often, so this mention was not delivered.", quoted: "“{0}”" },
-  "zh-TW": { sinceAsked: "提問後經過的時間", noAnswerOne: "{0} 已經 {1} 沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1} 沒有回答",
-    paused: "{0} 已暫停", stopped: "{0} 已停止", offline: "{0} 離線中", restingMany: "{0} 個 Agent 沒有在執行",
+  "zh-TW": { sinceAsked: "提問後經過的時間", noAnswerOne: "{0} 已經 {1}沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1}沒有回答",
     rateOver: "{0} 當時發言太頻繁，這個 @ 沒有送出。", quoted: "「{0}」" },
 });
 
@@ -41,33 +39,22 @@ export function activeWorkers(workers, members, now = Date.now()) {
   });
 }
 
-/** Of the same agents, the ones that cannot be at it, in words: "Notes is paused", or how many there are. null: none. */
-export function restingLine(workers, members) {
-  const byId = new Map((Array.isArray(members) ? members : []).filter((m) => m && m.kind === "agent").map((m) => [m.id, m]));
-  const resting = [];
-  for (const w of Array.isArray(workers) ? workers : []) {
-    const m = w && w.kind === "agent" ? byId.get(w.id) : null;
-    const state = !m ? null : m.presence === "paused" ? (m.presenceReason === "stopped" ? "stopped" : "paused") : m.presence === "offline" || m.presence === "later" ? "offline" : null;
-    if (state) resting.push(t(`hubRoomCurrent.${state}`, w.name));
-  }
-  return resting.length > 1 ? t("hubRoomCurrent.restingMany", resting.length) : resting[0] ?? null;
-}
-
+/** The question waits for the agent's owner, not for the agent: the room says so at the question itself. */
+const HELD = ["sharing-owner-decision", "sharing-policy-wait"];
 /** How long a question waits before the room offers to withdraw it by its bar (its menu always does). */
 export const NO_ANSWER_MS = 30 * 60_000;
 /**
- * The oldest question of a group room that has waited NO_ANSWER_MS and that the viewer may withdraw (`mayWithdraw`: the
- * ids the store lists by the Hub's own rule; the Hub decides). `pending`: the answers still to come; `questionOf(id)`:
+ * The oldest question of a group room that has waited NO_ANSWER_MS, of the questions `among` (their ids). `pending`: the answers still to come; `questionOf(id)`:
  * the message that asked; `active`: the agents really at work (activeWorkers). → { question, at, ids, text, quote, full } | null;
  * `quote` is how the question begins, for the bar to say which one it means (`full`: more of it, for its title).
- * Not one that only waits for an agent to come back (its own line says "answers after they come online"), and nothing
- * while an agent works on a newer question: the bar then says who.
+ * Not an agent whose owner still decides (HELD), nor a question that only waits for an agent to come back (waitingLine says
+ * that, hub-room-waiting.js), and nothing while an agent works on a newer question: the bar then says who.
  */
-export function unansweredQuestion(pending, mayWithdraw, questionOf, active = [], now = Date.now()) {
+export function unansweredQuestion(pending, among, questionOf, active = [], now = Date.now()) {
   if (active.some((w) => typeof w.at === "number" && now - w.at < NO_ANSWER_MS)) return null;
   const names = new Map();
   for (const m of Array.isArray(pending) ? pending : []) {
-    if (!m || m.stage !== "working" || m.author?.kind !== "agent" || !mayWithdraw.includes(m.answerTo)) continue;
+    if (!m || m.stage !== "working" || HELD.includes(m.reasonCode) || m.author?.kind !== "agent" || !among.includes(m.answerTo)) continue;
     names.set(m.answerTo, [...(names.get(m.answerTo) || []), { id: m.author.id, name: String(m.author.name || "") }]);
   }
   let oldest = null;

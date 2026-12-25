@@ -294,7 +294,7 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 /* Keep the active line tall enough for Withdraw. Long agent names may take another
    line, even if a Fleet chat loaded its fixed-height work bar in the same tab. */
 .hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
-.hub-dock .work-bar .lbl { white-space: normal; }
+.hub-dock .work-bar .lbl { white-space: normal; text-wrap: balance; }
 .hub-dock .work-bar .elapsed { flex: none; }
 /* M-5370 (Lumen): the waiting question's quote goes on a line of its own under the sentence, at every width (a split pane
    is as narrow as a phone): beside it, the quote and Withdraw left the sentence no room. The quote is what gets cut. */
@@ -307,6 +307,14 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    Stop folds to an icon on a phone; a Hub question's Withdraw says what it does). Still a full tap target on touch. */
 .hub-dock .work-bar .btn-stop { flex: none; margin-left: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
 @media (max-width: 899px), (pointer: coarse) { .hub-dock .work-bar .btn-stop { min-height: var(--tap, 44px); min-width: var(--tap, 44px); } }
+/* S-679 (Lumen): on a wide page Withdraw follows its sentence instead of sitting at the far end of the row. */
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  .hub-dock .work-bar .lbl { flex: 0 1 auto; }
+  .hub-dock .work-bar .btn-stop { margin-left: 0; }
+}
+/* S-679: an agent that left the last questions unanswered, right over the box: read before the next one is asked. */
+.hub-dock .hub-room-silent { margin: 0; padding: 0 var(--s-2); color: var(--text); line-break: strict; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-dock .hub-room-silent:is(:lang(zh), :lang(ja), :lang(ko)) { word-break: auto-phrase; }
 .hub-dock .work-bar .btn-stop .icon { display: none; }
 .hub-dock .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }
 

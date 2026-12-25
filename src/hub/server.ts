@@ -9,10 +9,10 @@ import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "./room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "./room-react-ack-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "./question-close-model.js";
-import { FINISHED_WITHOUT_ANSWER, HUB_NO_REPLY_RECEIPT_CAPABILITY } from "./receipt-reason.js";
+import { HUB_NO_REPLY_RECEIPT_CAPABILITY, receiptReasonFeature } from "./receipt-reason.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "./room-asker-identity-model.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "./direct-posts-model.js";
-import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "./room-answer-status-model.js";
+import {HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_CANNOT_ANSWER_CAPABILITY} from "./room-answer-status-model.js";
 import {HUB_ROOM_MEMBERS_CAPABILITY} from "./room-members-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "./room-brief-model.js";
 import {HUB_AGENT_INTRO_CAPABILITY} from "./agent-intro-model.js";
@@ -63,7 +63,9 @@ export function hubWelcomeCapabilities(configured:readonly string[],member:reado
   const roomFileCount = member.includes(HUB_ROOM_FILE_COUNT_CAPABILITY) && member.includes(HUB_ROOM_ASK_CAPABILITY) && member.includes("welcome-caps-v1");
   const repliedFiles = member.includes(HUB_ROOM_REPLIED_FILES_CAPABILITY) && member.includes(HUB_ROOM_ASK_CAPABILITY) && member.includes("welcome-caps-v1");
   const postFiles = member.includes(HUB_ROOM_POST_FILES_CAPABILITY) && member.includes("room-post-v1") && member.includes("welcome-caps-v1");
-  const offered = configured.filter(c => c !== HUB_ROOM_POST_FILES_CAPABILITY || postFiles).filter(c => c !== HUB_ROOM_REPLIED_FILES_CAPABILITY || repliedFiles).filter(c => c !== "exposure-request-v1").filter(c => c !== HUB_ROOM_FILE_COUNT_CAPABILITY || roomFileCount).filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_ACCESS_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_RESTART_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_QUESTION_WITHDRAW_CAPABILITY||member.includes(c))&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
+  // S-678: only to a member that reads the wide welcome, so it takes no slot from an older one, which would not know it.
+  const cannotAnswer = member.includes(HUB_WELCOME_WIDE_CAPABILITY) && member.includes(HUB_ROOM_ASK_CAPABILITY);
+  const offered = configured.filter(c => c !== HUB_ROOM_CANNOT_ANSWER_CAPABILITY || cannotAnswer).filter(c => c !== HUB_ROOM_POST_FILES_CAPABILITY || postFiles).filter(c => c !== HUB_ROOM_REPLIED_FILES_CAPABILITY || repliedFiles).filter(c => c !== "exposure-request-v1").filter(c => c !== HUB_ROOM_FILE_COUNT_CAPABILITY || roomFileCount).filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_ACCESS_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_RESTART_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_QUESTION_WITHDRAW_CAPABILITY||member.includes(c))&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
   // M-3940: a member up to 2.4.0-beta.31 refuses a welcome over 32 names and falls back to its legacy offer for the rest of
   // its run (no question close, Fleet updates, asker names or direct posts). Keep its welcome at 32.
   // M-3942: the trim never drops a protected name; the rest keep the list's order, its tail (the newest features) goes first.
@@ -268,6 +270,7 @@ export class HubServer {
           if (connection.headerFeatures.includes(c) && offered.length < HUB_WELCOME_WIDE_MAX) { offered.push(c); features.add(c); }
       // This is a Hub-only receiver offer; it does not take a slot in a member hello.
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&offered.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY))features.add(HUB_ROOM_ANSWER_STATUS_CAPABILITY);
+      if(features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY)&&offered.includes(HUB_ROOM_CANNOT_ANSWER_CAPABILITY))features.add(HUB_ROOM_CANNOT_ANSWER_CAPABILITY);
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&features.has(HUB_ROOM_REACT_CAPABILITY)&&offered.includes(HUB_ROOM_REACT_ACK_CAPABILITY))features.add(HUB_ROOM_REACT_ACK_CAPABILITY);
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&offered.includes(HUB_ROOM_HISTORY_CAPABILITY))features.add(HUB_ROOM_HISTORY_CAPABILITY);
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&offered.includes(HUB_ROOM_MEMBERS_CAPABILITY))features.add(HUB_ROOM_MEMBERS_CAPABILITY);
@@ -288,7 +291,7 @@ export class HubServer {
     }
     if (frame.type === "hello" || frame.linkEpoch !== context.linkEpoch) throw new HubProtocolError("stale");
     if (frame.type === "sharing-policy.wait" && !context.features.has(HUB_SHARING_WAIT_CAPABILITY)) throw new HubProtocolError("incompatible");
-    if(frame.type==="receipt"&&frame.payload.reasonCode===FINISHED_WITHOUT_ANSWER&&!context.features.has(HUB_NO_REPLY_RECEIPT_CAPABILITY))throw new HubProtocolError("incompatible");
+    if(frame.type==="receipt"){const needs=receiptReasonFeature(frame.payload.reasonCode);if(needs!==null&&!context.features.has(needs))throw new HubProtocolError("incompatible");}
     if(frame.type === "agent.intro"){
       if(!connection.introOffered)throw new HubProtocolError("incompatible");
       (context.features as Set<string>).add(HUB_AGENT_INTRO_CAPABILITY);
@@ -303,7 +306,7 @@ export class HubServer {
     if (frame.type === "agent.picture" && !context.features.has(HUB_AGENT_PICTURES_CAPABILITY)) throw new HubProtocolError("incompatible");
     // S-345: agent-catalog-v1 is never offered, so a catalog report is always refused.
     if (frame.type === "agent.catalog") throw new HubProtocolError("incompatible");
-    if(frame.type==="room.answer"&&frame.payload.notAnswered&&!context.features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))throw new HubProtocolError("incompatible");
+    if(frame.type==="room.answer"&&frame.payload.notAnswered&&!context.features.has(frame.payload.notAnswered==="cannot-answer"?HUB_ROOM_CANNOT_ANSWER_CAPABILITY:HUB_ROOM_ANSWER_STATUS_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.history"&&!context.features.has(HUB_ROOM_HISTORY_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.members"&&frame.payload.v2&&!context.features.has(HUB_ROOM_MEMBERS_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.context-state"&&frame.payload.brief){

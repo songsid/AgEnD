@@ -110,6 +110,8 @@ alone. An **Install** on a computer without Antigravity is still the pinned, aud
 **Adding a release to the ledger:** when the upstream watch marks a version audited, add it to `AUDITED_CLI_VERSIONS` (the same change carries the audit's tests and fixtures). For Claude Code or Codex that
 is also a new pin in `runtime-cli-install.ts` (its sha512 of each package, taken from the registry, and the Authenticode signer checked on the real `.exe`). Maintaining this shipped ledger is part of our audit PRs: when a version is marked
 audited, adding it here is the maintainer's step. A CLI that ships a build keeps it in the entry and in what the page reads (`versionOf`: Muse's `1.4.14-R7309.1`), so an installed `1.4.14-R7012.1` is told apart from the audited release.
+**Every Claude Code release also needs the restricted-room check** (`scripts/manual/classic-cli-guard`, about 10 seconds, no account): without it, a restricted room's agent on that release keeps its shell and file tools.
+The steps are under "Adding a version" in `docs/evidence/classic-cli-guard-m3339/README.md`; `tests/classic-cli-guard-fixtures-m3339.test.ts` fails while an audited release is missing.
 
 The ledger as the maintainer confirmed it (2026-11-09 21:00 Taipei): Claude Code 2.1.319, Codex 0.167.0, Kiro 3.1.0, Grok 1.0.77, Antigravity 1.5.3, OpenCode 1.19.5, Muse 1.4.14-R7309.1. Re-measured 2026-11-10 for the two npm pins this changes:
 `@anthropic-ai/claude-code@2.1.319` (+ `-win32-x64`) and `@openai/codex@0.167.0` (+ `0.167.0-win32-x64`) — the registry's sha512 equals the pinned values, `npm audit signatures` verified the registry signatures, `claude.exe` is Authenticode `Valid`

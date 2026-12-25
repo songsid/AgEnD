@@ -24,6 +24,7 @@ export const GENERAL_SKILL_NAMES = [
   "model-discovery",
   "multi-channel",
   "scheduling",
+  "secrets",
   "session-management",
   "sub-topics",
   "task-board",

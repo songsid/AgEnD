@@ -158,7 +158,7 @@ A private chat or group where ClassicBot runs a single agent, managed by
 Restricted rooms have a separate CLI-guard status. **Ready** means this launch's
 guard was loaded and its current room policy verified; **restart-required**,
 **not-covered** and **failed** do not promise native-tool protection. Initial
-coverage is local Linux x64 Claude Code 2.1.295 and 2.1.327 in MCP mode. Public search
+coverage is local Linux x64 Claude Code 2.1.295, 2.1.327 and 2.1.354 to 2.1.358 in MCP mode. Public search
 and fetch remain available by default, while native shell, file and subagent tools are
 refused. Additional MCP tools require the room administrator's exact selection;
 an owner-account tool can spend that account's quota or act with its identity.

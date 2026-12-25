@@ -605,6 +605,11 @@ export interface RuntimeDialog {
      */
     completeRequest?: (pane: string) => string | null };
   /**
+   * #5906: AgEnD declined something in the agent's name: why, in code-owned words (never the command), from the screen that was
+   * answered. Told to the person once the prompt is proven gone after the key. Needs {@link postDismissNotice}.retryAfterDismissal.
+   */
+  declinedReason?: (pane: string) => string;
+  /**
    * A key used only for the daemon's generation fence.  Implementations must
    * return a stable, non-secret value; never include pane contents or tokens.
    */
@@ -1038,6 +1043,13 @@ export interface CliBackend {
    * `getSessionId()` returns afterwards. Backends whose id is a file read or null do not implement it.
    */
   refreshSessionId?(): Promise<string | null>;
+
+  /**
+   * S-678: is this CLI's own sign-in screen what the pane shows now? Others are told that the agent is signed out from it, so it
+   * is structural and bound to the live bottom of the pane: the same words in a conversation don't count. Without it (OpenCode
+   * shows no such screen) the agent is never read as signed out from its pane.
+   */
+  signInScreenActive?(pane: string): boolean;
 
   /** Regex to detect when the CLI is ready to accept input. */
   getReadyPattern(): RegExp;

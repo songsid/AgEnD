@@ -132,7 +132,7 @@ export interface HubMemberFactoryOptions {
   attachAgentIntro?(port: import("../member/agent-intro.js").AgentIntroPort|null):void;
   attachAgentRooms?(port: import("../member/room-post.js").AgentRoomPort | null): void;
   /** M-3543: which shared agents' shares lapsed (their backend/folder changed since they were shared). */
-  attachShareLapse?(port: { lapsed(agent: string): boolean; agents(): string[] } | null): void;
+  attachShareLapse?(port: HubShareLapsePort | null): void;
   roomToolsChanged?(): void;
   roomConversationGeneration?(agent: string): string | null;
   attachRoomOwed?(port:{replyWarning(agent:string):string|undefined;turnEnded(agent:string,generation:string,turn:string):Promise<void>}|null):void;
@@ -172,11 +172,18 @@ export interface HubMemberFactoryOptions {
   steady?: () => number;
 }
 
+/** The shared agents whose owner has something to do: share it again (M-3543), or it can take no Hub question as it is set up (M-5468). */
+export interface HubShareLapsePort {
+  lapsed(agent: string): boolean; agents(): string[];
+  blocked?(): { agent: string; why: import("../member/agent-mode.js").HubCannotAnswer }[];
+}
 export interface HubRepresentativeHost {
   /** Derive only a coarse band from this agent's local CLI/profile. Never hands exact usage to the Hub layer. */
   quota?(agent: string): Promise<import("../types.js").HubQuota>;
   /** Room composition opt-in: cached Fleet state only, no pane probe or vendor request. */
   readState?(agent: string): AgentStateInput | Promise<AgentStateInput>;
+  /** S-678: not null: as it is set up, this agent can take no Hub question (`deliver` always refuses it). */
+  cannotAnswer?(agent: string): import("../member/agent-mode.js").HubCannotAnswer | null;
   locale?: "en" | "zh-TW";
   /** Ordinary cross-instance delivery to the published agent, with beforeInput run immediately before the IPC hand-off. */
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
@@ -661,6 +668,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (live()) options.pokeAttention();
         });
       };
+      const cannotAnswer = (agent: string) => { try { return options.representative.cannotAnswer?.(agent) ?? null; } catch { return null; } };
       const sharingGate = {
         sharingPolicyMissing(exposureId: string) {
           const local = exposures.localExposure(exposureId);
@@ -678,6 +686,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       };
       const service = new HubRepresentativeExecution({
         ...sharingGate, ownerGate,
+        cannotAnswer: agent => cannotAnswer(agent) !== null,
         policyReleased(messageId, exposureId) {
           if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "direct", messageId, exposureId, waiting: false })
             .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
@@ -745,6 +754,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         deliver: input => options.representative.deliver(input), ...(memberFiles ? { files: memberFiles } : {}),
         agentRunning: agent => { const state = options.representative.readState?.(agent); return !state || state instanceof Promise || state.process === "running"; },
+        cannotAnswer: agent => cannotAnswer(agent) !== null,
         ...(options.representative.updateHeld ? { updateHeld: options.representative.updateHeld } : {}) });
       function pendingOwnerQuestions() {
         return decisions.waiting().flatMap(key => {
@@ -839,6 +849,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             if (!service.expirePolicyWait(row.message_id)) room.expirePolicyWait(row.message_id);
           }
         } catch (error) { options.log("warn", "Hub sharing hold expiry could not finish", { error: String(error) }); }
+        // M-5468: an agent switched to a mode that takes no Hub question: what waits for it ends now.
+        try { service.refuseUnanswerable(); room.refuseUnanswerable(); } catch (error) { options.log("warn", "Hub questions could not be ended", { error: String(error) }); }
       };
       const expiryTimer = setInterval(expirePolicyWaits, 5_000);
       expiryTimer.unref();
@@ -888,7 +900,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         now,
       });
       teardown.add("quota updates", () => quota.stop());
-      const handshake = createHubMemberHandshake({ journal, publishSnapshot: (l) => sender.publishSnapshot(l),finishedWithoutAnswer:id=>service.finishedWithoutAnswer(id) });
+      const handshake = createHubMemberHandshake({ journal, publishSnapshot: (l) => sender.publishSnapshot(l),endReason:id=>service.endReason(id) });
       const admission = new HubMemberAdmissionAdapter({
         journal,
         transport: { start: async () => {}, send: (f) => client!.send(f), authorize: (r) => client!.authorize(r), close: async () => {} },
@@ -975,7 +987,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         agents: options.agents,
         afterCommit: async () => { sharingAttentionChanged(); const result = await sender.afterCommit(); void refreshRooms().catch(() => {}); void intro.defaults(); return result; },
         refused: () => sender.isRefused(),
-        lapsed: agent => shareLapsed(agent),
+        lapsed: agent => shareLapsed(agent), cannotAnswer,
         // S5's readiness: the agent's lifecycle token, recorded against the consent inside S3c's atomic publish.
         readinessCandidate: (candidate) => service.readinessCandidate(candidate),
       });
@@ -1123,7 +1135,9 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
           options.attachAgentRooms?.(posts);
-          options.attachShareLapse?.({ lapsed: shareLapsed, agents: lapsedAgents });
+          // One that can take no question isn't asked to be shared again: that would be refused.
+          options.attachShareLapse?.({ lapsed: agent => shareLapsed(agent) && !cannotAnswer(agent), agents: () => lapsedAgents().filter(agent => !cannotAnswer(agent)),
+            blocked: () => exposures.list().flatMap(row => { const why = row.committed?.exposure.state === "published" ? cannotAnswer(row.agent) : null; return why ? [{ agent: row.agent, why }] : []; }) });
           options.representative.attachReports(input => room.report(input) ?? service.report(input), (cid, agent) => {
             if(cid.startsWith("hub-room-post-answer-"))posts.deliveryFailed(cid.slice("hub-room-post-answer-".length),agent);
             if(cid.startsWith("hub-room-mention-feedback-"))feedback.deliveryFailed(cid.slice("hub-room-mention-feedback-".length),agent);

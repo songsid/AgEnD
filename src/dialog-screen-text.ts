@@ -28,6 +28,18 @@ function maskKeyBody(line: string): string {
 }
 
 /** M-2281: the same cleaning with other bounds (the live install view keeps fewer lines, under a chat message's size). */
+/**
+ * #5906: the question a dialog asks, for a notice: the one pane row its pattern matches, when that row is a question. Never the
+ * pattern, and nothing from around it (a command, a path); null when the matched row is not a question.
+ */
+export function dialogQuestion(pattern: RegExp, pane: string): string | null {
+  const text = maskSecrets(pane.replace(ANSI, "").replace(/\r/g, "").replace(CONTROLS, ""));
+  const hit = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).exec(text);
+  if (!hit) return null;
+  const row = hit[0].trim();
+  return row.length <= 160 && !row.includes("\n") && /[?？]$/.test(row) ? row : null;
+}
+
 export function dialogScreenText(pane: string | null | undefined, limits: { lines: number; bytes: number } = { lines: SCREEN_MAX_LINES, bytes: SCREEN_MAX_BYTES }): string {
   if (!pane) return "";
   const stripped = pane.replace(ANSI, "").replace(/\r\n?/g, "\n").replace(CONTROLS, "");
