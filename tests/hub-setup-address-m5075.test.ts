@@ -1,6 +1,7 @@
 /** M-5075: one question about the address. What the setup may learn about this computer's network, and who may ask. No outside name is ever resolved here. */
 import { EventEmitter } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hubAddressPlace, hubListenAddresses } from "../src/hub/init/address.js";
 import { handleHubWebInitHttp } from "../src/hub/init/web-http.js";
@@ -73,8 +74,11 @@ describe("who may ask", () => {
     expect([setup.addresses(owner).length, setup.addresses(link)]).toEqual([3, []]);
     await expect(setup.place("hub.example.test", link)).rejects.toMatchObject({ code: "denied" });
     for (const host of ["https://hub.example.test", "hub.example.test:443", "a b", "../x"]) await expect(setup.place(host, owner)).rejects.toMatchObject({ code: "invalid" });
-    const done = createHubWebInitializer({ home: homes[0]!, readConfig: () => ({ hub: { hubId: "h1" } }), writeFleet: () => {}, interfaces: () => NETS, resolveName });
-    await expect(done.place("hub.example.test", owner)).rejects.toMatchObject({ code: "initialized" });
+    // S-798: "a Hub is set up" as the address list reads it: in the config, or only its keys on disk from a setup that didn't finish.
+    for (const made of [(home: string) => writeFileSync(join(home, "fleet.yaml"), "hub:\n  hubId: h1\n"), (home: string) => mkdirSync(join(home, "hub/keys"), { recursive: true })]) {
+      const home = tempDir("m5075-"); homes.push(home); made(home); const done = createHubWebInitializer({ home, readConfig: () => ({}), writeFleet: () => {}, interfaces: () => NETS, resolveName });
+      expect((await done.inspect(owner)).initialized).toBe(true); await expect(done.place("hub.example.test", owner)).rejects.toMatchObject({ code: "initialized" });
+    }
     expect(resolveName).not.toHaveBeenCalled();
     await expect(setup.place("hub.example.test", owner)).rejects.toMatchObject({ code: "denied" });
   });

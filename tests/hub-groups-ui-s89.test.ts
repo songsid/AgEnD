@@ -141,6 +141,18 @@ describe("the New chat welcome", () => {
     const pg = await mountWith(fake(can).c, h(welcome.ChatLauncherFrame, { ...props, admin: true })); await settle(10);
     const step = pg.root.querySelector('[data-launch="first-step"]'); expect([step.querySelectorAll("a, button").length, step.querySelector("a").getAttribute("href")]).toEqual([1, "/ui/hub/admin?view=people"]);
   });
+  // S-798 (Lumen's walk of #5940)
+  it("until the Hub has said whether a Fleet is connected, an administrator sees neither the next step nor \"ask the agent's owner\"; a member and a Hub that can't say don't wait", async () => {
+    const props = { features: ["company-join-v1"], emptyState: h("p", { id: "ask-owner" }, "Ask the agent's owner"), emptyKind: "none-shared" }, can = { welcome: async () => W({ chat: { state: "allow" } }) };
+    let say!: (r: unknown) => void; const held = fake({ ...can, adminOverview: () => new Promise((yes) => { say = yes; }) }), pg = await mountWith(held.c, h(welcome.ChatLauncherFrame, { ...props, admin: true })); await settle(10);
+    const seen = () => [!!pg.root.querySelector('[data-launch="first-step"]'), !!pg.root.querySelector("#ask-owner")]; expect(seen()).toEqual([false, false]);
+    say({ ok: true, fleets: [], pairings: [] }); await settle(10); expect(seen()).toEqual([true, false]);
+    for (const [f, admin] of [[fake({ ...can, adminOverview: () => new Promise(() => {}) }), false], [fake({ ...can, adminOverview: async () => { throw Error("down"); } }), true]] as const) { const other = await mountWith(f.c, h(welcome.ChatLauncherFrame, { ...props, admin })); await settle(10); expect(other.root.querySelector("#ask-owner")).toBeTruthy(); }
+  });
+  it("an administrator who is in rooms keeps the way to them beside the next step", async () => {
+    const pg = await mountWith(fake({ welcome: async () => W({ chat: { state: "allow" } }) }).c, h(welcome.ChatLauncherFrame, { features: ["company-join-v1"], admin: true, emptyState: h("p", {}, "x"), emptyKind: "none-shared", roomsLink: h("a", { id: "rooms", href: "/ui/hub" }, "View my rooms") })); await settle(10);
+    expect(pg.root.querySelector('[data-launch="first-step"] #rooms')).toBeTruthy();
+  });
 });
 
 describe("Administration → Group permissions", () => {
