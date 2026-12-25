@@ -350,4 +350,84 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
       (globalThis as any).fetch = prevFetch;
     }
   });
+
+  it("hides reopen checkbox when reassigned away from archived sub-topic, filters board-off parents, checks sub-topic keys, and sends explicit closeSubTopic in batch moves", async () => {
+    // 1. Reassigned away from archived bound sub-topic: archivedAssignedSubTopic returns null and AskCard hides .cmd-ask-reopen.
+    const M11 = card({
+      id: "M-11", title: "Reassigned blocked card", status: "blocked", assignee: "dev-a", waitsForPerson: true, blockedReason: "Confirm deploy?", version: 2, sort: 11,
+      subTopic: { name: "dev-a-sub3", parent: "dev-a", title: "Archived with open work", state: "archived", branch: "sub/dev-a/stuck", folder: "worktree" },
+    });
+    expect(subUi.archivedAssignedSubTopic(M3, INSTANCES)?.name).toBe("dev-a-sub3");
+    expect(subUi.archivedAssignedSubTopic(M11, INSTANCES)).toBeNull();
+
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 11, projects: [PROJECT], cards: [M1, M11], boardOff: ["dev-b"] };
+      if (path.startsWith("/ui/tasks/work")) return { instances: [{ name: "dev-a", doing: [], blocked: [M11], review: [], ready: [M1], waiting: [], mains: [], sentBack: [], newComments: [] }] };
+      if (path === "/ui/tasks/cards/M-1") return { card: M1, parent: null, children: [], comments: [], logs: [], history: [], watchers: [], inheritedWatchers: [], leader: { name: "dev-a", via: "project" }, followsProgress: true, attachments: [] };
+      if (path === "/ui/tasks/cards/M-11/move") return { card: { ...M11, status: "claimed" }, notes: [] };
+      if (path.startsWith("/ui/workspace")) return { repo: true };
+      return {};
+    };
+    await mountProject({ view: "command" });
+    expect(q('[data-ask-card="M-11"] .cmd-ask-reopen')).toBeNull();
+    const inp = q('[data-ask-card="M-11"] .cmd-ask-reply input');
+    inp.value = "Proceed";
+    fire(inp, "input");
+    await settle(4);
+    fire(q('[data-ask-card="M-11"] .cmd-ask-reply button'), "click");
+    await settle(8);
+    const m11Move = requests.find((r) => r.path === "/ui/tasks/cards/M-11/move");
+    expect(m11Move?.body?.reopenSubTopic).toBeUndefined();
+
+    // 2. Board-off parents are excluded from eligibleSubTopicParents and Start sub-topic dialog.
+    expect(subUi.eligibleSubTopicParents(INSTANCES, ["dev-b"]).map((i: any) => i.name)).toEqual(["dev-a"]);
+    (globalThis as any).history.replaceState(null, "", "/ui/fleet?card=M-1");
+    await mountProject({ view: "board" });
+    fire(q(".tb-sub-start-btn"), "click");
+    await settle(6);
+    const dlg = q("dialog.tb-sub-start-dlg");
+    expect([...dlg.querySelectorAll("select option")].map((o: any) => o.value)).toEqual(["dev-a"]);
+
+    // 3. resolveCardSubTopic treats state:"gone" or mismatched key as gone even when a live same-named instance exists.
+    const staleCard = card({
+      id: "M-12",
+      subTopic: { name: "dev-a-sub1", parent: null, title: "dev-a-sub1", state: "gone", key: "k-old" },
+    });
+    expect(subUi.resolveCardSubTopic(staleCard, INSTANCES)).toMatchObject({ name: "dev-a-sub1", state: "gone", inst: null });
+    const mismatchedKeyCard = card({
+      id: "M-13",
+      subTopic: { name: "dev-a-sub1", parent: "dev-a", title: "Old title", state: "open", key: "k-old" },
+    });
+    expect(subUi.resolveCardSubTopic(mismatchedKeyCard, INSTANCES)).toMatchObject({ name: "dev-a-sub1", state: "gone", inst: null });
+
+    // 4. Batch Done / Cancel explicitly sends closeSubTopic: false (never relies on implicit server default).
+    const batchMod = await import("/ui/js/fleet-task-batch.js") as any;
+    const moves: Array<{ id: string; to: string; input: any }> = [];
+    const fakeApi = {
+      move: async (id: string, to: string, input: any) => { moves.push({ id, to, input }); return { notes: [] }; },
+      update: async () => ({ notes: [] }),
+    };
+    await batchMod.runBatchAction({ cards: [M2], action: { kind: "status", to: "done" }, api: fakeApi });
+    await batchMod.runBatchAction({ cards: [M2], action: { kind: "cancel", reason: "drop" }, api: fakeApi });
+    expect(moves).toEqual([
+      { id: "M-2", to: "done", input: { version: M2.version, closeSubTopic: false } },
+      { id: "M-2", to: "cancelled", input: { version: M2.version, closeSubTopic: false, reason: "drop" } },
+    ]);
+
+    // 5. Reviewed EN & zh-TW copy edits and removed cancelPromptTitle key.
+    i18n.setLang("en", { store: false });
+    expect(i18n.t("tasksub.startBtnTip")).toBe("Start a sub-topic for this card and assign the card to it");
+    expect(i18n.t("tasksub.folderGit", "sub/dev-a/x")).toBe("Works in its own git worktree on branch sub/dev-a/x, started from main.");
+    expect(i18n.t("tasksub.cancelPromptTitle", "M-1")).toBe("tasksub.cancelPromptTitle");
+
+    i18n.setLang("zh-TW", { store: false });
+    expect(i18n.t("tasksub.startBtn")).toBe("開子主題");
+    expect(i18n.t("tasksub.startBtnTip")).toBe("為這張卡片開一個子主題，並把卡片指派給它");
+    expect(i18n.t("tasksub.parentLabel")).toBe("所屬 Agent");
+    expect(i18n.t("tasksub.parentFallback")).toBe("所屬 Agent");
+    expect(i18n.t("tasksub.folderGit", "sub/dev-a/x")).toBe("會在獨立的 git worktree 中工作，分支 sub/dev-a/x 從 main 切出。");
+    expect(i18n.t("tasksub.openChat")).toBe("開啟聊天");
+    expect(i18n.t("tasksub.reopenInline", "修登入")).toBe("重新開啟已封存的子主題「修登入」");
+    expect(i18n.t("tasksub.noteCloseFailed", "dev-a-sub1", "busy")).toBe("卡片已儲存，但子主題 dev-a-sub1 無法封存：busy");
+  });
 });

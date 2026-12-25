@@ -142,6 +142,7 @@ export async function runBatchAction({ cards, action, api = boardApi }) {
       if (action.kind === "status") {
         if (card.status === action.to) { skipped.push(card.id); continue; }
         const input = { version: card.version };
+        if (action.to === "done") input.closeSubTopic = action.closeSubTopic === true;
         if (action.reason !== undefined && action.reason !== "") {
           if (action.to === "blocked" || card.status === "review") input.reason = action.reason;
         }
@@ -150,7 +151,11 @@ export async function runBatchAction({ cards, action, api = boardApi }) {
         for (const n of notesForPeople(r && r.notes)) notes.push(n);
       } else if (action.kind === "cancel") {
         if (card.status === "cancelled") { skipped.push(card.id); continue; }
-        const input = { version: card.version, ...(action.reason ? { reason: action.reason } : {}) };
+        const input = {
+          version: card.version,
+          closeSubTopic: action.closeSubTopic === true,
+          ...(action.reason ? { reason: action.reason } : {}),
+        };
         const r = await api.move(card.id, "cancelled", input);
         ok.push(card.id);
         for (const n of notesForPeople(r && r.notes)) notes.push(n);

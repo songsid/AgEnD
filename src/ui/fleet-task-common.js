@@ -10,7 +10,7 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { Icon } from "/assets/ui-icons.js";
 import { sectionPath } from "/assets/app-route.js";
-import { SubTopicMoveHost, askSubTopicMovePrompt, resolveCardSubTopic, subTopicNoteText } from "./fleet-task-sub-topic.js";
+import { SubTopicMoveHost, archivedAssignedSubTopic, askSubTopicMovePrompt, resolveCardSubTopic, subTopicNoteText } from "./fleet-task-sub-topic.js";
 
 register("tasks", {
   en: {
@@ -508,9 +508,10 @@ export function AskHost() {
 export async function moveCard(card, to, extra = {}) {
   const { again: _again, ...given } = extra;
   const input = { ...given };
-  const boundSub = resolveCardSubTopic(card, appStore.get().instances || []);
+  const instances = appStore.get().instances || [];
+  const boundSub = resolveCardSubTopic(card, instances);
   const openBoundSub = boundSub && boundSub.state === "open" ? boundSub : null;
-  const archivedBoundSub = boundSub && boundSub.state === "archived" ? boundSub : null;
+  const archivedBoundSub = archivedAssignedSubTopic(card, instances);
 
   if (to === "blocked" && !input.reason) {
     const r = await askText({ title: t("tasks.blockTitle", card.id), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
@@ -608,14 +609,14 @@ export async function moveCard(card, to, extra = {}) {
 
 /** Answering a blocked card: the answer as a comment, and the card back in progress. */
 export async function answerBlocked(card) {
-  const boundSub = resolveCardSubTopic(card, appStore.get().instances || []);
-  if (boundSub && boundSub.state === "archived") {
+  const archivedBoundSub = archivedAssignedSubTopic(card, appStore.get().instances || []);
+  if (archivedBoundSub) {
     const r = await askSubTopicMovePrompt({
       title: t("tasks.answerTitle", card.id),
       textLabel: t("tasks.answerLabel", card.assignee || "—", card.blockedReason),
       requireText: true,
       confirmLabel: t("tasks.answerConfirm"),
-      checkLabel: t("tasksub.reopenCheck", boundSub.title),
+      checkLabel: t("tasksub.reopenCheck", archivedBoundSub.title),
       defaultChecked: true,
     });
     if (!r || !r.text) return null;

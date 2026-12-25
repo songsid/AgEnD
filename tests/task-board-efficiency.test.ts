@@ -490,8 +490,8 @@ describe("List multi-select batch operations (status, assignee, priority, projec
 
     const cancels = requests.filter((r) => r.method === "POST" && r.path.endsWith("/move"));
     expect(cancels).toEqual([
-      { method: "POST", path: "/ui/tasks/cards/M-2/move", body: { to: "cancelled", version: 4, reason: "Duplicate scope" } },
-      { method: "POST", path: "/ui/tasks/cards/M-4/move", body: { to: "cancelled", version: 1, reason: "Duplicate scope" } },
+      { method: "POST", path: "/ui/tasks/cards/M-2/move", body: { to: "cancelled", version: 4, closeSubTopic: false, reason: "Duplicate scope" } },
+      { method: "POST", path: "/ui/tasks/cards/M-4/move", body: { to: "cancelled", version: 1, closeSubTopic: false, reason: "Duplicate scope" } },
     ]);
   });
 

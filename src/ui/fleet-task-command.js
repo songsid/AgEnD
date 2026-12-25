@@ -31,7 +31,7 @@ const validId = (f) => (typeof taskFiles.validId === "function" ? taskFiles.vali
 const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function") return taskRun.useFeed(name, on, busy); };
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
-import { CardSubTopicBadge, CardSubTopicBar, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
+import { CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
 
 register("taskcmd", {
   en: {
@@ -512,7 +512,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
   const [reopenSub, setReopenSub] = useState(true);
   const gap = !isQuestion ? checklistText(card) : "";
   const boundSub = resolveCardSubTopic(card, instances);
-  const archivedBound = isQuestion && boundSub && boundSub.state === "archived" ? boundSub : null;
+  const archivedBound = isQuestion ? archivedAssignedSubTopic(card, instances) : null;
   const quote = isQuestion
     ? (card.blockedReason || t("taskcmd.noQuestion"))
     : (card.result || card.state || t("taskcmd.noSummary"));
@@ -810,7 +810,7 @@ function AgentLane({ lane, writable, steerFor, stoppingSet, kbdCardId = null, on
 
 // ── Zone 3: Quick Peek Drawer ─────────────────────────────────
 
-export function QuickPeekDrawer({ cardId, cardSummary, allCards, leadInstance = null, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
+export function QuickPeekDrawer({ cardId, cardSummary, allCards, boardOff = [], leadInstance = null, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
   const store = useStore(appStore);
   useStore(activityPrefs);
   const [detail, setDetail] = useState(null);
@@ -966,7 +966,7 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, leadInstance = 
         ${card.status === "review" && (card.result || card.state) ? html`<p class="cmd-peek-callout is-c">${card.result || card.state}</p>` : null}
       </div>` : null}
 
-      ${card ? html`<${CardSubTopicBar} card=${card} instances=${instances} leadInstance=${(detail && detail.leader && detail.leader.name) || leadInstance} writable=${writable} compact
+      ${card ? html`<${CardSubTopicBar} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${(detail && detail.leader && detail.leader.name) || leadInstance} writable=${writable} compact
         onChanged=${() => { void loadDetail(); reload(); }} />` : null}
 
       ${it ? html`<section class="cmd-peek-live" aria-label=${t("taskcmd.peekLiveTitle", assignee)}>
@@ -1151,7 +1151,7 @@ export function useAgentControls() {
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, boardOff = [], leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
@@ -1227,7 +1227,7 @@ export function CommandView({ cards, allCards, leadInstance = null, tick = 0, wr
             onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} reload=${reload} />`)}</div>`}
     </section>
 
-    ${peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} leadInstance=${leadInstance} tick=${tick} writable=${writable}
+    ${peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} boardOff=${boardOff} leadInstance=${leadInstance} tick=${tick} writable=${writable}
       stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
       onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null}
   </div>`;

@@ -16,7 +16,7 @@ import { namesOf } from "/assets/instance-nav.js";
 register("tasksub", {
   en: {
     startBtn: "Start sub-topic",
-    startBtnTip: "Branch a dedicated sub-topic for this card and auto-assign it",
+    startBtnTip: "Start a sub-topic for this card and assign the card to it",
     dialogTitle: "Start sub-topic for {0}",
     parentLabel: "Parent agent",
     noEligibleParent: "No eligible agent is available (sub-topics and Windows agents cannot start sub-topics).",
@@ -28,7 +28,7 @@ register("tasksub", {
     discordAudience: "Anyone who can see the parent channel can read this thread.",
     discordOff: "Discord sharing is unavailable because Web echo is off.",
     folderSummary: "Folder",
-    folderGit: "Works in its own git worktree on branch {0} from {1}'s current commit.",
+    folderGit: "Works in its own git worktree on branch {0}, started from main.",
     folderPlain: "{0}'s folder is not a git repository, so the sub-topic gets its own folder.",
     startSubmit: "Start and assign",
     starting: "Starting sub-topic…",
@@ -52,7 +52,6 @@ register("tasksub", {
     sharedOther1: "Shared with 1 other open card",
     sharedOtherN: "Shared with {0} other open cards",
     donePromptTitle: "Complete {0}",
-    cancelPromptTitle: "Cancel {0}",
     doneCloseCheck: "Also archive sub-topic “{0}” and write conclusion back to {1}",
     parentFallback: "its parent agent",
     doneKeepSharedNote: "Sub-topic “{0}” still has {1} other unfinished card(s), so it will stay open.",
@@ -74,6 +73,9 @@ register("tasksub", {
     errParentNotFound: "Selected parent agent was not found.",
     errTitle: "Give the sub-topic a title.",
     errWorkspace: "Could not verify the agent workspace and Git settings.",
+    errMainMissing: "Could not find a main branch in this repository to start the sub-topic from.",
+    errGone: "The bound sub-topic no longer exists.",
+    errBoardOff: "The task board is switched off for this agent. Turn it on before starting a card sub-topic.",
     errNotCreated: "Could not start the sub-topic. Try again in a moment.",
     openIdle: "Open",
     noteClosing: "Archiving sub-topic {0} and writing conclusion back to {1}",
@@ -83,11 +85,11 @@ register("tasksub", {
     noteArchivedNotice: "Bound sub-topic {0} is archived and was not woken. Reopen it to continue.",
   },
   "zh-TW": {
-    startBtn: "開子主題執行",
-    startBtnTip: "為這張卡片建立專屬子主題，並自動指派給它",
+    startBtn: "開子主題",
+    startBtnTip: "為這張卡片開一個子主題，並把卡片指派給它",
     dialogTitle: "為 {0} 開子主題",
-    parentLabel: "母 Agent",
-    noEligibleParent: "目前沒有可開子主題的母 Agent（子主題和 Windows Agent 無法再開啟子主題）。",
+    parentLabel: "所屬 Agent",
+    noEligibleParent: "目前沒有可開子主題的所屬 Agent（子主題和 Windows Agent 無法再開啟子主題）。",
     titleLabel: "子主題標題",
     titlePlaceholder: "簡短描述這個子主題要處理的工作",
     briefLabel: "任務說明",
@@ -96,7 +98,7 @@ register("tasksub", {
     discordAudience: "看得到原頻道的人都能閱讀這個討論串。",
     discordOff: "Web 同步已關閉，無法分享到 Discord。",
     folderSummary: "資料夾",
-    folderGit: "會在獨立 git worktree 中工作，使用從 {1} 目前 commit 切出的分支 {0}。",
+    folderGit: "會在獨立的 git worktree 中工作，分支 {0} 從 main 切出。",
     folderPlain: "{0} 的資料夾不是 git 儲存庫，子主題會建立獨立資料夾。",
     startSubmit: "開啟並派工",
     starting: "正在開啟子主題…",
@@ -106,8 +108,8 @@ register("tasksub", {
     stateClosing: "正在寫結論…",
     stateArchived: "已封存",
     stateGone: "已移除",
-    openChat: "聊天",
-    archiveBtn: "封存並回報母 Agent",
+    openChat: "開啟聊天",
+    archiveBtn: "封存並回報所屬 Agent",
     archiveShort: "封存",
     archiveAskTitle: "封存子主題",
     archiveAsk: "要封存子主題「{0}」嗎？它會先寫一份結論回報給 {1}，資料夾和分支都會完整保留。",
@@ -120,12 +122,11 @@ register("tasksub", {
     sharedOther1: "另有 1 張未完成卡片共用這個子主題",
     sharedOtherN: "另有 {0} 張未完成卡片共用這個子主題",
     donePromptTitle: "完成 {0}",
-    cancelPromptTitle: "取消 {0}",
     doneCloseCheck: "一併封存子主題「{0}」並寫結論回報給 {1}",
-    parentFallback: "母 Agent",
+    parentFallback: "所屬 Agent",
     doneKeepSharedNote: "子主題「{0}」仍有另外 {1} 張未完成卡片，完成後將維持開啟。",
     reopenCheck: "同時重新開啟已封存的子主題「{0}」以接收這次更新",
-    reopenInline: "同時重新開啟已封存的子主題「{0}」",
+    reopenInline: "重新開啟已封存的子主題「{0}」",
     confirmBtn: "確認",
     subTopicsCount: "子主題 · {0}",
     expandSubs: "展開子主題",
@@ -139,14 +140,17 @@ register("tasksub", {
     errDepth: "子主題不能再開子主題。",
     errAlreadyBound: "這張卡片已經綁定進行中的子主題。",
     errCancelled: "已取消的卡片不能開啟子主題。",
-    errParentNotFound: "找不到選擇的母 Agent。",
+    errParentNotFound: "找不到選擇的所屬 Agent。",
     errTitle: "請替子主題取個標題。",
     errWorkspace: "無法確認該 Agent 的工作區和 Git 設定。",
+    errMainMissing: "在這個儲存庫中找不到 main 分支，無法從 main 切出子主題。",
+    errGone: "綁定的子主題已經不存在。",
+    errBoardOff: "這個 Agent 的任務板已關閉，請先開啟任務板再從卡片開子主題。",
     errNotCreated: "無法開啟子主題，請稍後再試。",
     openIdle: "開啟",
     noteClosing: "正在封存子主題 {0} 並寫結論回報 {1}",
     noteKeptShared: "子主題 {0} 仍有未完成卡片（{1}），已維持開啟",
-    noteCloseFailed: "卡片已完成，但子主題 {0} 無法自動封存：{1}",
+    noteCloseFailed: "卡片已儲存，但子主題 {0} 無法封存：{1}",
     noteReopened: "已重新開啟子主題 {0}",
     noteArchivedNotice: "綁定的子主題 {0} 目前已封存，沒有喚醒它。請重新開啟後再繼續。",
   },
@@ -163,16 +167,17 @@ export function subTopicOf(inst) {
     : null;
 }
 
-/** Agents eligible to act as parent of a new sub-topic (non-sub-topic, non-Windows). */
-export function eligibleSubTopicParents(instances) {
+/** Agents eligible to act as parent of a new sub-topic (non-sub-topic, non-Windows, task board enabled). */
+export function eligibleSubTopicParents(instances, boardOff = []) {
+  const offSet = new Set(Array.isArray(boardOff) ? boardOff : []);
   return (Array.isArray(instances) ? instances : [])
-    .filter((it) => !!it && typeof it.name === "string" && it.name && !subTopicOf(it) && !it.parent && it.runtime !== "windows")
+    .filter((it) => !!it && typeof it.name === "string" && it.name && !subTopicOf(it) && !it.parent && it.runtime !== "windows" && !offSet.has(it.name))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Default parent Agent for starting a card sub-topic: assignee (or its parent if sub-topic) -> project lead -> first eligible. */
-export function defaultSubTopicParent(card, instances, leadInstance = null) {
-  const eligible = eligibleSubTopicParents(instances);
+export function defaultSubTopicParent(card, instances, leadInstance = null, boardOff = []) {
+  const eligible = eligibleSubTopicParents(instances, boardOff);
   if (!eligible.length) return "";
   const eligibleNames = new Set(eligible.map((i) => i.name));
   const byName = new Map((instances || []).filter((i) => i && i.name).map((i) => [i.name, i]));
@@ -216,14 +221,40 @@ export function branchPreview(parent, title) {
 
 /**
  * Resolves a card's bound `card.subTopic` with live instance state from `appStore.instances`.
+ * Respects `bound.state === "gone"` and compares non-reused sub-topic keys so a later same-named sub-topic never matches.
  * Returns null when the card has no bound sub-topic.
  */
 export function resolveCardSubTopic(card, instances = []) {
   const bound = card && card.subTopic && typeof card.subTopic === "object" ? card.subTopic : null;
   if (!bound || !bound.name) return null;
+  if (bound.state === "gone") {
+    return {
+      name: bound.name,
+      parent: null,
+      title: bound.title || bound.name,
+      state: "gone",
+      branch: "",
+      folder: "folder",
+      otherOpenCards: 0,
+      inst: null,
+    };
+  }
   const inst = (Array.isArray(instances) ? instances : []).find((i) => i && i.name === bound.name) || null;
   const live = subTopicOf(inst);
   if (live && inst) {
+    const liveKey = (typeof live.key === "string" && live.key) || (typeof live.started_at === "string" && live.started_at) || "";
+    if (bound.key && liveKey && bound.key !== liveKey) {
+      return {
+        name: bound.name,
+        parent: null,
+        title: bound.name,
+        state: "gone",
+        branch: "",
+        folder: "folder",
+        otherOpenCards: 0,
+        inst: null,
+      };
+    }
     return {
       name: bound.name,
       parent: inst.parent || bound.parent || null,
@@ -245,6 +276,16 @@ export function resolveCardSubTopic(card, instances = []) {
     otherOpenCards: Number(bound.otherOpenCards || 0),
     inst: null,
   };
+}
+
+/**
+ * Returns the card's bound archived sub-topic ONLY when the card is still assigned to it
+ * (matches the server's `/move` reopen condition so the UI never offers a no-op reopen checkbox).
+ */
+export function archivedAssignedSubTopic(card, instances = []) {
+  const bound = resolveCardSubTopic(card, instances);
+  if (!bound || bound.state !== "archived") return null;
+  return card && card.assignee === bound.name ? bound : null;
 }
 
 /**
@@ -272,11 +313,11 @@ export function cardSubTopicContext(card, instances = []) {
 }
 
 /** Whether the admin can start a new sub-topic for this card right now. */
-export function canStartCardSubTopic(card, writable, instances = []) {
+export function canStartCardSubTopic(card, writable, instances = [], boardOff = []) {
   if (!writable || !card || card.status === "cancelled") return false;
   const bound = resolveCardSubTopic(card, instances);
   if (bound && (bound.state === "open" || bound.state === "closing")) return false;
-  return eligibleSubTopicParents(instances).length > 0;
+  return eligibleSubTopicParents(instances, boardOff).length > 0;
 }
 
 /**
@@ -377,6 +418,9 @@ export function subTopicRefusalText(r) {
   if (r.code === "sub_topic_parent_not_found") return t("tasksub.errParentNotFound");
   if (r.code === "sub_topic_title") return t("tasksub.errTitle");
   if (r.code === "sub_topic_workspace") return t("tasksub.errWorkspace");
+  if (r.code === "sub_topic_main_missing") return t("tasksub.errMainMissing");
+  if (r.code === "sub_topic_gone") return t("tasksub.errGone");
+  if (r.key === "assignee_board_off") return t("tasksub.errBoardOff");
   if (r.code === "sub_topic_not_created") return t("tasksub.errNotCreated");
   return String(r.error || r.message || t("tasksub.errNotCreated"));
 }
@@ -419,6 +463,7 @@ async function postJson(path, body) {
     status: res.status,
     error: typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`,
     ...(typeof data.code === "string" ? { code: data.code } : {}),
+    ...(typeof data.key === "string" ? { key: data.key } : {}),
     ...(Number.isInteger(data.limit) ? { limit: data.limit } : {}),
     ...(idle ? { idle } : {}),
   };
@@ -507,9 +552,9 @@ async function checkParentRepo(parent) {
 }
 
 /** Compact dialog to start a dedicated sub-topic from a task card (parent, title, brief, Discord toggle). */
-export function CardSubTopicStartDialog({ card, instances = [], leadInstance = null, onClose, onStarted }) {
-  const eligible = useMemo(() => eligibleSubTopicParents(instances), [instances]);
-  const [parent, setParent] = useState(() => defaultSubTopicParent(card, instances, leadInstance));
+export function CardSubTopicStartDialog({ card, instances = [], boardOff = [], leadInstance = null, onClose, onStarted }) {
+  const eligible = useMemo(() => eligibleSubTopicParents(instances, boardOff), [instances, boardOff]);
+  const [parent, setParent] = useState(() => defaultSubTopicParent(card, instances, leadInstance, boardOff));
   const [title, setTitle] = useState(() => defaultSubTopicTitle(card));
   const [brief, setBrief] = useState(() => defaultSubTopicBrief(card));
   const [shareDiscord, setShareDiscord] = useState(true);
@@ -536,7 +581,7 @@ export function CardSubTopicStartDialog({ card, instances = [], leadInstance = n
   const discord = parentInst ? parentInst.discord_sub_topics : undefined;
   const shownParent = parentInst ? namesOf(parentInst).primary : parent;
   const folderLine = parent && repo === true
-    ? t("tasksub.folderGit", branchPreview(parent, title), shownParent)
+    ? t("tasksub.folderGit", branchPreview(parent, title))
     : parent && repo === false
       ? t("tasksub.folderPlain", shownParent)
       : "";
@@ -620,11 +665,11 @@ const STATE_LABEL = {
  * Bound sub-topic status bar + admin actions (Archive / Reopen / Open chat / Start sub-topic)
  * rendered in Card Detail page and Quick Peek drawer. Strictly hides all write/start/close/reopen controls when `!writable`.
  */
-export function CardSubTopicBar({ card, instances = [], leadInstance = null, writable = false, compact = false, onChanged }) {
+export function CardSubTopicBar({ card, instances = [], boardOff = [], leadInstance = null, writable = false, compact = false, onChanged }) {
   const [startOpen, setStartOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const sub = useMemo(() => resolveCardSubTopic(card, instances), [card, instances]);
-  const canStart = canStartCardSubTopic(card, writable, instances);
+  const canStart = canStartCardSubTopic(card, writable, instances, boardOff);
 
   if (!sub && !canStart) return null;
 
@@ -691,7 +736,7 @@ export function CardSubTopicBar({ card, instances = [], leadInstance = null, wri
           <${Icon} name="plus" size=${14} />${t("tasksub.startBtn")}</button>
       </div>
     `}
-    ${startOpen && writable ? html`<${CardSubTopicStartDialog} card=${card} instances=${instances} leadInstance=${leadInstance}
+    ${startOpen && writable ? html`<${CardSubTopicStartDialog} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${leadInstance}
       onClose=${() => setStartOpen(false)} onStarted=${() => onChanged?.()} />` : null}
   </section>`;
 }
