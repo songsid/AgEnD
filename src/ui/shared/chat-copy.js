@@ -127,16 +127,17 @@ export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.
       const drop = async () => { await edit((l) => { const same = l.find((x) => x.name === name && x.saved === e.saved); return same ? without(l, [same]) : null; }); return null; };
       if (tooOld(e)) return drop();
       const sealed = await db.get("chats", e.id); if (!sealed) return drop();
-      try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, below: e.below ?? null, messages } : null; } catch { return drop(); }
+      try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, below: e.below ?? null, ...(e.head ? { head: e.head } : {}), messages } : null; } catch { return drop(); }
     }),
     /**
      * Keeps the newest of `messages` for `name`, which was opened now; the chat opened longest ago makes room. `below`: { px, width }, the room taken under its
      * messages and the page's width then, so that they are in the same place when only the copy is there.
+     * `head` (M-5491): what the chat's header and box are drawn with (chat-copy-keep.js headOf): encrypted with the list, like the names.
      */
-    write: (name, messages, below = null) => next(async () => {
+    write: (name, messages, below = null, head = null) => next(async () => {
       const kept = toKeep(messages, now()), at = now(), id = await lock.idOf(name), record = kept.length ? await lock.seal(id, kept) : undefined;
       return edit(async (all) => {
-        const old = all.filter((x) => x.name !== name && tooOld(x)), l = all.filter((x) => x.name !== name && !old.includes(x)); if (record) l.unshift({ id, name, opened: at, saved: at, ...(below ? { below } : {}) });
+        const old = all.filter((x) => x.name !== name && tooOld(x)), l = all.filter((x) => x.name !== name && !old.includes(x)); if (record) l.unshift({ id, name, opened: at, saved: at, ...(head ? { head } : {}), ...(below ? { below } : {}) });
         const over = l.splice(COPY.chats);
         return [["chats", id, record], ...[...old, ...over].map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l)]];
       });

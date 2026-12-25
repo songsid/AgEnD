@@ -3,6 +3,8 @@
 import { dropChatCopy, lockOf, openChatCopy, takeChatCopyMark } from "/assets/chat-copy.js";
 import { appStore } from "/assets/app-store.js";
 import { register } from "/assets/app-i18n.js";
+import { forgetLook, keepsLook } from "/assets/first-look.js";
+import { childrenOf, shownAs, subTopicOf } from "./sub-topics.js";
 
 register("chatCopy", {
   en: {
@@ -29,16 +31,29 @@ const opened = () => { copy = offered() ? openChatCopy(marked).catch(() => null)
 /** Chats waiting to be written; `emptied` counts the deletions. What was to be written before one is not written after it: deleted is deleted. */
 const waiting = new Map(); let emptied = 0;
 async function drop() {
-  emptied++; for (const timer of waiting.values()) clearTimeout(timer); waiting.clear();
+  forgetLook(); emptied++; for (const timer of waiting.values()) clearTimeout(timer); waiting.clear();
   const c = await copy; c?.close(); copy = Promise.resolve(null); await dropChatCopy();
 }
 
 /** Takes the key off the page, once. A page without one deletes whatever copy it finds. Returns what the chat's store reads from. */
 export function startChatCopy(body) {
-  marked = locked(takeChatCopyMark(body)); ended = false;
+  marked = locked(takeChatCopyMark(body)); ended = false; keepsLook(offered());      // M-5491: how the last chat looked is kept, and goes, with the copy
   if (offered()) void opened(); else void dropChatCopy();
-  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); });
+  globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); keepsLook(false); });
   return { read: async (name) => (await copy)?.read(name) ?? null };
+}
+
+/**
+ * M-5491: what a chat's header and box are drawn with, from the agent's status row: names, CLI, model. Not what it is doing: that is only known now.
+ * With it the kept chat opens in its final form. It is kept inside the encrypted copy, like the messages.
+ * Two things the header takes from other agents' rows: a sub-topic's parent by its name (`kept_parent`), and how many sub-topics are open (`kept_subs`).
+ */
+const HEAD = ["name", "display_name", "backend", "runtime", "cli_adapter", "model", "model_source", "effort", "effort_observed", "effort_supported", "context_pct", "capabilities", "general_topic",
+  "parent", "sub_topic", "machine_id", "machine_name", "native_cli_version", "native_cli_verification", "pane_view"];
+export function headOf(inst, instances = []) {
+  const head = Object.fromEntries(HEAD.filter((k) => inst[k] !== undefined && inst[k] !== null).map((k) => [k, inst[k]]));
+  const parent = subTopicOf(inst) ? instances.find((x) => x.name === inst.parent) : null, subs = childrenOf(instances, inst.name, ["open", "closing"]).length;
+  return { ...head, ...(parent ? { kept_parent: shownAs(parent.name, parent) } : {}), ...(subs ? { kept_subs: subs } : {}) };
 }
 
 /** Only an agent's own chat: a Classic room holds other people's messages from Discord or Telegram. */
@@ -49,7 +64,8 @@ export function keepChats(store, below = () => null) {
     clearTimeout(waiting.get(name)); waiting.delete(name);
     const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (!rows) return;
     const px = below(name), before = emptied, c = await copy; if (before !== emptied) return;
-    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null);
+    const inst = (appStore.get().instances || []).find((x) => x.name === name);
+    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null, inst ? headOf(inst, appStore.get().instances || []) : null);
   };
   store.subscribe((name, kind) => {
     if (kind !== "msgs" || !offered() || !store.settledMessages(name)) return;
@@ -73,7 +89,7 @@ export async function chooseChatCopy(on) {
   const b = await ask({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => null);
   if (b && !b.on) marked = { off: true };
   else if (b?.on && b.key && /^[0-9a-f]{16}$/.test(b.mark || "")) { marked = locked({ on: true, key: b.key, mark: b.mark }); ended = false; }
-  if (offered()) await opened();
+  keepsLook(offered()); if (offered()) await opened();
   return b ? { offered: b.offered, on: b.on } : null;
 }
 /** Deletes the copy and starts an empty one; what is on screen stays. */

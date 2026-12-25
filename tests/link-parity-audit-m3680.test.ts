@@ -27,6 +27,8 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 const NAMED: Record<string, string> = {
   "/ui/permission": "#3731 ACP permission answer: a fleet admin's on the dashboard reached directly only (refused for a gateway request and a guest)",
   "/ui/send-now": "#3731 ACP Send now: never over the public link (refused for a gateway request, as /ui/permission)",
+  "/ui/setup-check": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
+  "/ui/setup-check/later": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
   "/ui/scene-sessions/x/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions/x/close": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
@@ -54,6 +56,7 @@ const NAMED: Record<string, string> = {
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
   "/auth/device-loginx": "a new device's own sign-in; over the link it signs in with the authenticator's code (#3061)",
+  "/auth/signin-failures": "Failed sign-ins include source IP addresses. Only admins on the local dashboard may see them (#5951).",
   "/ui/api/contact-authorizations${s ": "template with a query: GET /ui/api/contact-authorizations is routed (#4433)",
   "/ui/chat": "a page address (the shell)",
   "/ui/claude-credentials": "Claude credentials: this computer only, verified admin (credential_local_verified_required)",

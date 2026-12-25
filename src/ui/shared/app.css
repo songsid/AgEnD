@@ -619,6 +619,23 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* #1519 P7: the first-run card (a fleet with no chat connection), above a Settings list (#1854: no longer on Chat). */
 .first-run h3 { display: flex; align-items: center; gap: var(--s-2); }
 .first-run p { color: var(--text-2); font-size: var(--fs-sm); }
+/* M-5487: "Finish setup" at the top of the first agent's chat. One fixed height through every state, so neither the
+   messages nor the message box move; the longest sentence scrolls inside rather than growing the card. */
+.setup-finish { container-type: inline-size; flex: none; background: var(--surface); border-bottom: 1px solid var(--border); }
+.setup-finish.in-settings { border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: var(--s-3); }
+.setup-finish-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--s-1) var(--s-3); height: 5rem; box-sizing: border-box; padding: var(--s-2) var(--s-4); }
+.setup-finish-icon { color: var(--accent); display: inline-flex; align-items: center; height: calc(1.4 * var(--fs-sm)); }   /* the title's line, which stays where it is whatever the sentence's length */
+.setup-finish-icon.warn { color: var(--warn); }
+.setup-finish-words { min-width: 0; max-height: 100%; overflow-y: auto; font-size: var(--fs-sm); line-height: 1.4; }
+.setup-finish-words p { margin: 0; color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.setup-finish-actions { display: flex; align-self: center; justify-content: flex-end; gap: var(--s-2); }
+/* While it waits: the dashboard's own look of a button that is off (.btn:disabled), also under the pointer that has just pressed it. */
+.setup-finish .btn-primary[aria-disabled="true"], .setup-finish .btn-primary[aria-disabled="true"]:hover { opacity: 1; cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, var(--bg)); }
+@container (max-width: 44rem) {
+  .setup-finish-row { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 11rem; padding-block: var(--s-3); }
+  .setup-finish-actions { grid-column: 1 / -1; }
+}
+@media (pointer: coarse) { .setup-finish .btn { min-height: var(--tap); } }
 .error-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); padding: var(--s-8) var(--s-4); color: var(--danger); text-align: center; }
 .error-state p { color: var(--text); }
 .skeleton { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-6) var(--s-5); max-width: var(--col); margin: 0 auto; width: 100%; opacity: 0; animation: appear 0s linear 300ms forwards; }
@@ -1535,6 +1552,14 @@ img.amb-p { object-fit: contain; }
 /* M-5444: while only the device's own copy is on screen: said at the top of what is in view, on the page's ground so that no message shows through. */
 /* The composer's place while only the copy is there; the height the chat had is set by the page, this is for when it isn't known. */
 .kept-room { flex-shrink: 0; height: 128px; }
+/* M-5491: a chat before its agent is known (app-shell.js ChatToCome): the page's first frame goes on, in the colours the chat had last (first-paint.js), so
+   that nothing changes under the eye until the chat is there. What a longer wait says comes after half a second; a short one shows nothing in between. */
+.chat-to-come { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-to-come > .panel-body { flex: 1; opacity: 0; animation: come-late 1ms 500ms forwards; }
+.panel:has(> .chat-to-come) { background: var(--look-main, var(--bg)); }
+.panel:has(> .chat-to-come) > .panel-head { background: var(--look-head, var(--bg)); }
+.name-to-come { display: inline-block; width: 7em; max-width: 40vw; height: 0.7em; border-radius: var(--r-sm); background: var(--surface-2); opacity: 0; animation: come-late 1ms 500ms forwards; }
+@keyframes come-late { to { opacity: 1; } }
 .s-pref-chat-copy-now { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .kept-line { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-1) var(--s-3); background: var(--bg); border-bottom: 1px solid var(--border); }
 /* A note of the copy under a message it holds, not the message's own words. */
@@ -6586,3 +6611,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-needs .n-personal { align-items: center; margin: 0 0 var(--s-3); padding: var(--s-1) var(--s-4); font-size: var(--fs-sm); }
 .p-needs .n-item .n-personal { margin: 0; padding: 0; }
 .p-needs .n-personal .muted { overflow-wrap: anywhere; }
+
+/* Personal assistant setup uses the same touch targets as the connector card. */
+#museDoor :is(select, .btn) { min-height: var(--tap); }
+#museDoor .s-muse-address { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+#museDoor .mono { overflow-wrap: anywhere; }

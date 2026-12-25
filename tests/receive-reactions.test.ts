@@ -104,10 +104,25 @@ describe("handleInboundReaction stores instead of delivering", () => {
     }
   });
 
-  it("drops exactly the four delivery-status emoji, whoever they arrive from", async () => {
-    // Bot-to-bot reactions are a real signal channel now (agent A reacts →
-    // agent B sees it), so sender kind is not filtered anywhere. The ONLY
-    // filter is this exact set — the ladder AgEnD itself stamps as plumbing.
+  it("#5954 skips bot save stamps even without fleet ids, including withdrawals, but keeps bot signals", async () => {
+    const { internals, eventLog, cleanup } = makeFleet();
+    try {
+      for (const emoji of ["📸", "📎"]) {
+        await internals.handleInboundReaction(reaction({ emoji, isBot: true }));
+        expect(eventLog.pendingReactions("alpha")).toBeNull();
+        await internals.handleInboundReaction(reaction({ emoji, isBot: false }));
+        await internals.handleInboundReaction(reaction({ emoji, isBot: true, action: "remove" }));
+        expect(eventLog.pendingReactions("alpha")?.summary).toContain(emoji);
+        await internals.handleInboundReaction(reaction({ emoji, isBot: false, action: "remove" }));
+      }
+      await internals.handleInboundReaction(reaction({ isBot: true }));
+      expect(eventLog.pendingReactions("alpha")?.summary).toBe("msg msg-99: 👍 from example");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("falls back to the four delivery-status emoji without fleet ids", async () => {
     const { internals, cleanup } = makeFleet();
     try {
       for (const emoji of ["👀", "⏳", "✅", "❌"]) {

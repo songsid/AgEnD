@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SETUP_ANSWER_MS, SETUP_PROBLEM_HOLD_MS, SETUP_READY_MS, SetupCheck, setupProblem, type SetupCheckHost, type SetupCheckReason, type SetupCheckView } from "../src/setup-check.js";
+import { SETUP_ANSWER_MS, SETUP_PROBLEM_HOLD_MS, SETUP_READY_MS, SetupCheck, setupLine, setupProblem, type SetupCheckHost, type SetupCheckReason, type SetupCheckView } from "../src/setup-check.js";
 import { SETUP_PROGRESS_FILE, beginSetup, dropAnswers, noteAnswered, readSetupProgress, saveAnswers, setupUnfinished, type SavedPlatform } from "../src/setup-progress.js";
 import { finishSetup, reasonLine } from "../src/setup-finish.js";
 import { getLocale, setLocale, t } from "../src/locale.js";
@@ -54,6 +54,19 @@ describe("the check", () => {
       answeredSince: vi.fn(() => f.answered), send: vi.fn(async () => true), now: () => now.ms, sleep: async ms => { now.ms += ms; script(now.ms, f); }, log: vi.fn(), ...over };
     return { dir, now, f, host, check: new SetupCheck(host) };
   }
+  it("the status frame names an unfinished setup only; Later is kept on the host", () => {
+    const x = fleet(); expect(x.check.frame()).toEqual({ setup: { agent: "general", later: false } });
+    x.check.later(); expect(x.check.frame()).toEqual({ setup: { agent: "general", later: true } }); expect(readSetupProgress(x.dir)!.laterAt).toEqual(expect.any(String));
+    x.f.answered = true; expect(x.check.frame()).toEqual({});
+    expect(new SetupCheck({ ...x.host, dataDir: scratch() }).frame()).toEqual({});
+  });
+  it("the dashboard's sentences are the command line's own, in both languages", () => {
+    for (const locale of ["en", "zh-TW"] as const) {
+      setLocale(locale);
+      for (const reason of ["signin", "usage_limit", "attention", "stopped", "not_ready", "send_failed", "no_answer", "no_agent"] as const) expect(setupLine(locale, { state: "failed", agent: "a1", reason })).toBe(reasonLine(reason, "a1"));
+      expect(setupLine(locale, { state: "open", agent: "a1" })).toBe(t("setup.check.offer", "a1")); expect(setupLine(locale, { state: "answered", agent: "a1" })).toBe(t("setup.check.answered", "a1") + (locale === "zh-TW" ? "" : " ") + t("setup.check.complete"));
+    }
+  });
   it("asks once, and an answer makes setup complete", async () => {
     const x = fleet({}, (ms, f) => { f.answered = ms >= 20_000; });
     expect(x.check.view()).toEqual({ state: "open", agent: "general" });

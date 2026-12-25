@@ -304,7 +304,7 @@ export function createChatStore(deps) {
     if (!deps.chatCopy || !nothing()) return !!s.kept[name];
     let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
     if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return !!s.kept[name];
-    s.kept[name] = { saved: c.saved, below: c.below ?? null };
+    s.kept[name] = { saved: c.saved, below: c.below ?? null, head: c.head?.name === name ? c.head : null };
     s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { keptNote: files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files) } : {}) }));
     changed(name, "msgs"); changed(name, "history");
     return true;
@@ -1093,8 +1093,11 @@ export function createChatStore(deps) {
   // at a time per instance, claimed before the request goes (a double Enter sends nothing more). /clear answers with a
   // confirmation first: asked in the app's dialog, and a yes counts only while `alive()` (the chat that asked is still
   // the one on screen) — the token is the server's, used once, for the instance as it was when asked.
+  // M-5491: none for a chat drawn before its agent is known (`hold`), whatever control asks.
+  const heldChats = new Set();
+  const hold = (name, on) => { if (on) heldChats.add(name); else heldChats.delete(name); };
   async function runCommand(target, command, args, opts = {}) {
-    if (!target || !commandFree(target)) return;
+    if (!target || heldChats.has(target) || !commandFree(target)) return;
     const alive = opts.alive || (() => true);
     if (!alive()) return;
     const previous = s.commands[target];
@@ -1220,8 +1223,8 @@ export function createChatStore(deps) {
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, sendNow,
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
-    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
-    cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
+    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
+    cancelReply, isUser, runCommand, hold, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
   };
 }
