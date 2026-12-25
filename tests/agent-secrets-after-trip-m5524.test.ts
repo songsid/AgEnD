@@ -53,7 +53,45 @@ describe("a trip back", () => {
     expect(x.start()).toMatchObject({ retained: [["atlas"]] }); expect(x.plain()).toEqual(["b-key"]); vi.restoreAllMocks();
     await x.save("later", "l"); const r = x.start(); expect(r.taken.get("atlas")).toEqual({ added: ["b-key"], replaced: [] }); expect(x.value("later")).toBeNull();
   });
-  it("a file open to others is not taken and stays where it is", async () => { const x = await sealed(); record(x.home); chmodSync((await x.save("loose", "v")).path, 0o644); expect(x.start().retained).toEqual([["atlas"]]); expect(x.value("loose")).toBeNull(); expect(x.plain()).toEqual(["loose"]); });
+  it("a file open to others is not taken and stays where it is", async () => { const x = await sealed(); record(x.home); chmodSync((await x.save("loose", "v")).path, 0o644); const r = x.start(); expect(r.unmoved).toMatchObject([{ agents: ["atlas"], names: ["loose"] }]); expect(r.retained).toEqual([]); expect(x.value("loose")).toBeNull(); expect(x.plain()).toEqual(["loose"]); });
+});
+
+describe("a listed file that can never come in (M-5531)", () => {
+  type X = Awaited<ReturnType<typeof sealed>>;
+  const again = async (x: X) => { await tick(); record(x.home, { closedAt: new Date().toISOString() }); await tick(); await x.save("next", "next-fixture"); };
+  const storeFails = (x: X) => { const spy = vi.spyOn(AgentSecretStore.prototype, "adopt").mockImplementation(() => { throw Error("disk full"); }); const r = x.start(); spy.mockRestore(); return r; };
+  const as = (x: X, agents: string[]) => takeSecretsAfterTrip(x.home, Object.fromEntries(agents.map(a => [a, { working_directory: x.work }])), tripBefore25(x.home));
+  const kept = (x: X, end: string) => { const dir = join(x.home, "secret-migrations"), f = readdirSync(dir).find(f => f.endsWith(end)); return f ? JSON.parse(readFileSync(join(dir, f), "utf8")) : null; };
+
+  it.each<[string, (x: X, path: string) => void]>([
+    ["open to others", (_x, path) => chmodSync(path, 0o644)],
+    ["touched after it was listed, also by making it owner-only", (x, path) => { storeFails(x); chmodSync(path, 0o600); }],
+  ])("%s: given up at once, the others come in, and the next trip goes on", async (_what, spoil) => {
+    const x = await sealed(); record(x.home); await x.save("fine", "f-fixture"); const { path } = await x.save("stuck", "s-fixture"); await tick(); spoil(x, path); const r = x.start();
+    expect(r.unmoved).toMatchObject([{ agents: ["atlas"], folder: join(x.work, SECRETS_DIR), names: ["stuck"], open: false }]); expect(r.retained).toEqual([]); expect(r.unread, "not counted once more").toEqual([]); expect([x.value("fine"), x.value("stuck")]).toEqual(["f-fixture", null]);
+    await again(x); expect(x.start().taken.get("atlas")).toEqual({ added: ["next"], replaced: [] }); expect(x.value("stuck")).toBeNull(); expect(x.plain()).toEqual(["stuck"]);
+  });
+  it("other agents share the folder now: the whole list, for all of them, and the next trip goes on", async () => {
+    const x = await sealed(); record(x.home); await x.save("a-key", "a-fixture"); await x.save("b-key", "b-fixture"); storeFails(x); const r = as(x, ["atlas", "beacon"]);
+    expect(r).toMatchObject({ retained: [], unread: [], unmoved: [{ agents: ["atlas", "beacon"], names: ["a-key", "b-key"] }] }); expect(r.taken.size).toBe(0); expect([x.value("a-key"), x.value("a-key", "beacon")]).toEqual([null, null]);
+    await again(x); const next = as(x, ["atlas", "beacon"]); expect([...next.taken.keys()]).toEqual(["atlas", "beacon"]); expect(x.value("next", "beacon")).toBe("next-fixture"); expect(x.value("a-key")).toBeNull();
+  });
+  it("only a later trip, and only a change after it, can bring a given-up file in", async () => {
+    const x = await sealed(); record(x.home); const { path } = await x.save("stuck", "s-fixture"); chmodSync(path, 0o644); x.start(); chmodSync(path, 0o600); expect(x.start().taken.size).toBe(0);
+    await again(x); x.start(); expect(x.value("stuck"), "fixed before that trip").toBeNull(); await tick(); record(x.home, { closedAt: new Date().toISOString() }); await tick(); rmSync(path); await x.save("stuck", "new-fixture"); expect(x.start().taken.get("atlas")).toEqual({ added: ["stuck"], replaced: [] });
+  });
+  it("AgEnD's own store failed: the file stays on the list and comes in later, beside one that was given up", async () => {
+    const x = await sealed(); record(x.home); chmodSync((await x.save("stuck", "s")).path, 0o644); await x.save("waits", "w-fixture"); const r = storeFails(x);
+    expect(r.retained).toEqual([["atlas"]]); expect(r.unmoved).toMatchObject([{ names: ["stuck"] }]); expect(kept(x, ".trip").files.map((f: { name: string }) => f.name)).toEqual(["waits"]); expect(x.start().taken.get("atlas")).toEqual({ added: ["waits"], replaced: [] });
+  });
+  it("told until the caller has told it, once after that, and never again by number", async () => {
+    const x = await sealed(); record(x.home); chmodSync((await x.save("stuck", "s")).path, 0o644); await x.save("other", "o"); expect(x.start().unmoved).toHaveLength(1); const r = x.start(); expect(r.unmoved, "a crash before the message loses nothing").toHaveLength(1);
+    r.unmoved[0]!.told(); expect(x.start()).toMatchObject({ unmoved: [], unread: [] }); await x.save("planted", "p"); expect(x.start()).toMatchObject({ unmoved: [], unread: [{ count: 1 }] });
+  });
+  it("2.5.0 can still read what is kept: nothing new in the trip's own file, and no value anywhere", async () => {
+    const x = await sealed(); record(x.home); chmodSync((await x.save("stuck", "s-fixture")).path, 0o644); x.start(); expect(Object.keys(kept(x, ".trip")).sort()).toEqual(["done", "files", "recipients", "trip", "v"]); expect(kept(x, ".trip")).toMatchObject({ done: true, files: [] });
+    expect(JSON.stringify(kept(x, ".given-up"))).not.toContain("fixture"); const dir = join(x.home, "secret-migrations"); for (const f of readdirSync(dir).filter(f => /^[0-9a-f]{64}/.test(f))) expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
+  });
 });
 
 describe("what doesn't open a sealed folder", () => {
@@ -78,11 +116,15 @@ it("a folder that was never moved is the first move's, trip or not", async () =>
 describe("the notices", () => {
   const told = async (lang: "en" | "zh-TW", prepare: (x: Awaited<ReturnType<typeof sealed>>) => Promise<unknown>) => {
     setLocale(lang); const x = await sealed(); await prepare(x); const owner: string[] = [], agent: string[] = [], log = vi.fn();
-    (FleetManager.prototype as any).takeSecretsAfterTrip.call({ dataDir: x.home, deliverOwnerNotice: (s: string) => owner.push(s), deliveryOutbox: { admitSystemNotice: (_i: string, _k: string, s: string) => agent.push(s) }, logger: { warn: log, info: log } }, { instances: x.instances });
+    (FleetManager.prototype as any).takeSecretsAfterTrip.call({ tellUnmovedSecrets: (FleetManager.prototype as any).tellUnmovedSecrets, dataDir: x.home, deliverOwnerNotice: (s: string) => owner.push(s), deliveryOutbox: { admitSystemNotice: (_i: string, _k: string, s: string) => agent.push(s) }, logger: { warn: log, info: log } }, { instances: x.instances });
     expect(owner.join() + agent.join()).not.toMatch(/fixture/); expect(JSON.stringify(log.mock.calls)).not.toMatch(/fixture|first|second/); return { owner, agent, x };
   };
   const trip = async (x: Awaited<ReturnType<typeof sealed>>) => { record(x.home); await x.save("first", "new-fixture"); await x.save("second", "s-fixture"); };
   it("en: names what was replaced and added, never a value", async () => { const { owner, agent } = await told("en", trip); expect(owner).toEqual(["🔒 AgEnD took over the secrets entered while an older version was running:\natlas: replaced first, added second\nA replaced secret has the newer value. Test it again. If you had split it into fields, it is one value again."]); expect(agent[0]).toContain("first, second"); });
   it("zh-TW", async () => { const { owner } = await told("zh-TW", trip); expect(owner[0]).toContain("atlas：已更新 first，已新增 second"); });
+  it("a file that can never come in: by name, with what to do", async () => {
+    const { owner, x } = await told("en", async x => { record(x.home); chmodSync((await x.save("second", "s-fixture")).path, 0o644); });
+    expect(owner).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: second. Save it again in the agent's settings, then delete the file in ${join(x.work, SECRETS_DIR)}.`]); expect(x.start().unmoved, "marked as told").toEqual([]);
+  });
   it("a file left over: which agent, how many, where", async () => { const { owner, x } = await told("en", x => x.save("second", "s-fixture")); expect(owner).toEqual([`🔒 AgEnD doesn't use 1 secret file in the working folder of atlas. If you need it, save it as a secret in the agent's settings. Then delete the file: ${join(x.work, SECRETS_DIR)}`]); });
 });

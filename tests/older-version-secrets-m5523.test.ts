@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { agentsWithSecrets, beforeSecretStore, olderVersionSecretsOk } from "../src/older-version-secrets.js";
 import { getLocale, setLocale } from "../src/locale.js";
+import { rollback, rollbackVersionRefusal } from "../src/tmux-rollback.js";
 
 const dirs: string[] = [], locale = getLocale(), VALUE = "fixture-value-never-shown", NAME = "deploy-key";
 const home = () => { const d = mkdtempSync(join(tmpdir(), "m5523-")); dirs.push(d); return d; };
@@ -41,5 +42,12 @@ describe("before going back", () => {
 it("both ways back ask before anything is stopped, installed or recorded", () => {
   const src = readFileSync("src/cli.ts", "utf8"), back = src.slice(src.indexOf('.command("rollback")')), up = src.slice(src.indexOf("if (isUnrequestedDowngrade(pkgVersion, targetVersion, opts))"));
   expect(back.indexOf("await olderSecretsOk(version, opts.yes)")).toBeGreaterThan(back.indexOf("gateFleetControl(")); expect(back.indexOf("await olderSecretsOk(version, opts.yes)")).toBeLessThan(back.indexOf("await rollback({"));
+  const refusal = back.indexOf("rollbackVersionRefusal(version)"); expect(refusal).toBeGreaterThan(0); expect(refusal, "M-5531: no question for a version it can't go back to").toBeLessThan(back.indexOf("await olderSecretsOk(version, opts.yes)"));
   expect(up.indexOf("await olderSecretsOk(goingTo, opts.yes)")).toBeGreaterThan(0); expect(up.indexOf("await olderSecretsOk(goingTo, opts.yes)")).toBeLessThan(up.indexOf("linuxInstallRefusal"));
 });
+
+it.each(["2.4", "2.4.x", "latest", "v2.4.6", ""])("rollback refuses %j as no version, with the same words before the question and in the command itself", async to => {
+  const said = rollbackVersionRefusal(to); expect(said).toBe(`"${to}" is not a version (e.g. 2.3.4).`);
+  expect(await rollback({ to } as never)).toEqual({ ok: false, stage: "stop", message: said });
+});
+it.each(["2.4.6", "2.5.0-beta.13"])("rollback takes %s", to => expect(rollbackVersionRefusal(to)).toBeNull());
