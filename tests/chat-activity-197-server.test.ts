@@ -24,6 +24,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { createBackend } from "../src/backend/factory.js";
 import type { InstanceConfig } from "../src/types.js";
 import type { Logger } from "../src/logger.js";
+import { lookOf } from "./helpers/log-look.js";
 
 vi.mock("../src/logger.js", async original => {
   const silent: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === "child" ? () => silent : key === "level" ? "silent" : () => {}) });
@@ -381,7 +382,8 @@ describe("the watch: a chat's block keeps its live ticks without log_tab, and st
       enabled: () => logOn.v, toolProgress: () => level.v, known: () => true, source: () => ({ backend: "claude-code", path: f, format: "claude" }), events: () => [],
       emit: (e) => { emits.push(e); }, now: () => now, setInterval: (fn: () => void) => { timers.push(fn); return timers.length; }, clearInterval: () => { timers.length = 0; },
     } as LogServiceDeps);
-    return { s, f, emits, timers, tick: async () => { for (const t of [...timers]) t(); await new Promise((r) => setTimeout(r, 10)); } };
+    const look = lookOf(s);
+    return { s, f, emits, timers, tick: async () => { for (const t of [...timers]) await look(t); } };
   }
   it("tick on growth with the Log off", async () => {
     const r = rig({ v: "standard" });
