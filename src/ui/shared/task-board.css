@@ -66,7 +66,10 @@
 .tb-scroll-nav { margin-left: auto; }
 .tb-scroll-btn { display: inline-flex; align-items: center; justify-content: center; }
 .tb-scroll-btn[aria-disabled="true"] { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; cursor: default; }
-.tb-view-bar .menu-list { left: 0; right: auto; max-height: min(70vh, 520px); overflow-y: auto; }
+.tb-view-bar .menu-list { left: 0; right: auto; max-width: calc(100vw - 16px); max-height: min(70vh, 520px); overflow-y: auto; transform: translateX(var(--menu-shift, 0px)); }
+.tb-view-bar .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
+.tb-view-bar .menu-list.menu-compact { max-height: 180px; }
+.tb-view-bar .menu-list.menu-short { max-height: 96px; }
 .tb-filters { display: contents; }
 .tb-chip { display: inline-flex; align-items: center; min-height: 30px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); font-size: var(--fs-xs); }
 .tb-chip-field { padding: 0 var(--s-2) 0 var(--s-3); color: var(--text-2); white-space: nowrap; }
@@ -649,7 +652,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tb-view-actions { display: flex; align-items: center; gap: var(--s-2); margin-left: auto; flex: none; }
   .tb-view-actions .btn { --drawn: 34px; padding-inline: var(--s-3); }
   .tb-search-toggle { --bx: var(--grow); display: inline-flex; width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; margin-inline: calc(-1 * var(--grow)); }
-  .tb-view-bar .tb-view-actions .menu-list { left: auto; right: 0; }
+  .tb-view-bar .tb-view-actions .menu-list { left: 0; right: auto; max-height: min(55vh, 420px); }
   .tb-find { flex: 1 1 100%; order: 1; min-width: 0; max-width: none; }
   .tb-find.is-closed { display: none; }
   .tb-filters > * { order: 2; }
@@ -1004,4 +1007,74 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
   .cmd-peek-open, .cmd-peek-live-actions .btn, .cmd-peek-foot input, .cmd-peek-foot .btn { min-height: var(--tap); }
   .cmd-peek-foot input { flex: 1 1 100%; }
   .cmd-peek-foot .btn { flex: 1 1 auto; }
+}
+
+/* ── Saved Views, Keyboard Shortcuts, and List Multi-Select Batch Operations ───────────────────────────── */
+.tb-saved-label { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-shortcuts-btn { min-width: 30px; min-height: 30px; padding: 0 var(--s-2); font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text-2); }
+.tb-sv-form { display: flex; flex-direction: column; gap: var(--s-3); }
+.tb-sv-summary { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.tb-sv-summary-head { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
+.tb-sv-tags { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin: 0; padding: 0; list-style: none; }
+.tb-sv-list { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.tb-sv-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); min-width: 0; }
+.tb-sv-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 160px; }
+.tb-sv-name { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-sv-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); flex: none; }
+
+/* Keyboard selection ring across Board tiles, List rows, Command cards, and Waiting rows */
+.tb-tile.is-kbd-selected, .cmd-ask-card.is-kbd-selected, .cmd-tcard.is-kbd-selected { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tb-row.is-kbd-selected, .tb-wait-row.is-kbd-selected { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--accent-dim); }
+
+/* Shortcuts reference dialog (follows settings-shortcuts.js visual rhythm with tokens only) */
+.tb-shortcuts { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.tb-shortcuts-intro, .tb-shortcuts-close { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-3); }
+.tb-shortcuts-sec { display: flex; flex-direction: column; gap: var(--s-2); padding-bottom: var(--s-3); border-bottom: 1px solid var(--border); min-width: 0; }
+.tb-shortcuts-sec > h3 { margin: 0 0 var(--s-1); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.tb-shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-2); }
+.tb-key-group { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; }
+.tb-shortcuts kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 2px var(--s-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); }
+
+/* List view leftmost multi-select checkboxes + floating sticky batch bar */
+.tb-check-hit { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; cursor: pointer; }
+.tb-check-hit input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tb-row.is-selected { background: var(--accent-dim); }
+.tb-row.is-selected:hover { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); }
+.tb-list-select-bar { display: none; align-items: center; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-1); }
+.tb-list-select-cnt { font-size: var(--fs-xs); line-height: var(--lh-xs); font-variant-numeric: tabular-nums; }
+
+.tb-batch-wrap { position: sticky; bottom: var(--s-3); z-index: 25; display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-4); min-width: 0; }
+.tb-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); min-width: 0; }
+.tb-batch-count { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-left: auto; min-width: 0; }
+.tb-batch-menu > .menu-list { left: 0; right: auto; max-width: calc(100vw - 16px); max-height: min(55vh, 360px); overflow-y: auto; transform: translateX(var(--menu-shift, 0px)); }
+.tb-batch-menu > .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
+.tb-batch-menu > .menu-list.menu-compact { max-height: 180px; }
+.tb-batch-menu > .menu-list.menu-short { max-height: 96px; }
+.tb-batch-report { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--danger-line); border-radius: var(--r-md); background: var(--danger-bg); color: var(--text); font-size: var(--fs-xs); line-height: var(--lh-xs); box-shadow: var(--shadow-1); }
+.tb-batch-report-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); color: var(--danger); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.tb-batch-report-x { width: 28px; height: 28px; color: var(--text-2); flex: none; }
+.tb-batch-errors { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.tb-batch-errors li { display: flex; align-items: baseline; gap: var(--s-2); overflow-wrap: anywhere; }
+
+@media (pointer: coarse), (max-width: 899px) {
+  .tb-view-bar { row-gap: var(--s-3); }
+  .tb-check-hit { width: var(--tap); height: var(--tap); margin-inline: calc(-1 * var(--s-2)) 0; margin-block: calc(-1 * var(--s-1)); }
+  .tb-shortcuts-btn { --bx: var(--grow); width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; }
+  .tb-batch-bar .btn, .tb-batch-report-x, .tb-list-select-bar .btn, .tb-sv-actions .btn { min-height: var(--tap); }
+  .tb-batch-report-x { width: var(--tap); height: var(--tap); }
+}
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .tb-view-actions { flex-wrap: wrap; max-width: 100%; margin-left: 0; flex: 1 1 100%; justify-content: flex-start; gap: var(--s-2); }
+  .tb-view-actions .btn:not(.tb-search-toggle):not(.tb-shortcuts-btn) { padding-inline: var(--s-2); }
+  .tb-view-actions > .tb-shortcuts-btn,
+  .tb-view-actions > :not(.tb-shortcuts-btn) + .tb-search-toggle { margin-left: auto; }
+  .tb-saved-label { max-width: 8.5em; }
+  .tb-list-select-bar { display: flex; }
+  .tb-batch-wrap { bottom: var(--s-2); }
+  .tb-batch-bar { padding: var(--s-2); gap: var(--s-2); }
+  .tb-batch-actions { margin-left: 0; width: 100%; }
+  .tb-batch-actions > .menu, .tb-batch-actions > .btn { flex: 1 1 auto; }
+  .tb-batch-actions > .menu > .btn { width: 100%; justify-content: center; }
+  .tb-batch-menu > .menu-list { left: 0; right: auto; }
 }

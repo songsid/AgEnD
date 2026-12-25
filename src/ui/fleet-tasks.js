@@ -13,7 +13,7 @@
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { recordEdit } from "/assets/text-undo.js";
-import { appStore } from "/assets/app-store.js";
+import { appStore, useStore } from "/assets/app-store.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -38,6 +38,9 @@ import { InsightsDialog } from "./fleet-task-stats.js";
 import { ToSort, sortCount } from "./fleet-task-sort.js";
 import { UnreadStrip, UnreadMark, markFor, useUnreadCards } from "./fleet-task-unread.js";
 import { ArchiveDialog, ArchivedLink, ArchivedTag, DONE_PAGE, newestDone, weekLabel } from "./fleet-task-archive.js";
+import { MAX_SAVED_VIEWS, ManageViewsDialog, SaveViewDialog, SavedViewsMenu, activeSavedViewId, applySavedView, createSavedView, readSavedViews, useSavedViews } from "./fleet-task-saved-views.js";
+import { TasksShortcutsDialog, nextViewOf, resolveTaskShortcut } from "./fleet-task-shortcuts.js";
+import { BatchBar, batchNeedsReason, batchSummaryText, pruneSelection, runBatchAction, toggleSelectAll, toggleSelectId } from "./fleet-task-batch.js";
 
 const PROJECT_KEY = "agend_tasks_project";
 const QUERY_KEY = "agend_tasks_query";
@@ -85,6 +88,10 @@ export function TaskBoardTab({ lease }) {
   const setQuery = (q) => { setQueryRaw(q); writeStored(QUERY_KEY, q === "" ? null : q); };
   const setDisplay = (d) => { setDisplayRaw(d); writeDisplay(d); };
   const setFilters = (f) => { setFiltersRaw(f); keepFilters(f); };
+  const { views: savedViews, addView, removeView } = useSavedViews();
+  const [kbdCardId, setKbdCardId] = useState(null);
+  const searchFocusRef = useRef(null);
+  const kbdCtxRef = useRef(null);
   // Finished cards "All": every done main task is read only when asked for (the server keeps recent ones otherwise).
   const allDone = display.done === "all";
   const seq = useRef(0);
@@ -204,6 +211,64 @@ export function TaskBoardTab({ lease }) {
   // #2246 step 3: who works on what — the drawer gives way to a card opened from it (one drawer at a time).
   const showInstances = () => setDialog({ kind: "instances" });
 
+  // Clear keyboard highlight when switching project, view, or entering/leaving a card page.
+  useEffect(() => { setKbdCardId(null); }, [at, display.view, openId]);
+  // Prune stale keyboard selection whenever filters, search, display options, or board data hide/remove the card.
+  useEffect(() => {
+    if (!kbdCardId || typeof document === "undefined") return;
+    if (!pageOrder(document).includes(kbdCardId)) setKbdCardId(null);
+  }, [kbdCardId, filters, query, display.done, display.subs, state]);
+
+  // Global keyboard shortcuts for Fleet › Tasks (C, /, V, J/K, Enter, ?), strictly isolated from inputs, IME, and dialogs.
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const onKey = (e) => {
+      const ctx = kbdCtxRef.current;
+      if (!ctx) return;
+      const res = resolveTaskShortcut(e, ctx);
+      if (!res) return;
+      if (res.action === "openSelected" && res.id) {
+        if (!pageOrder(document).includes(res.id)) {
+          ctx.setKbdCardId(null);
+          return;
+        }
+        e.preventDefault();
+        ctx.openCard(res.id);
+        return;
+      }
+      e.preventDefault();
+      if (res.action === "help") {
+        ctx.setDialog({ kind: "shortcuts" });
+      } else if (res.action === "create") {
+        ctx.setDialog({ kind: "main", project: ctx.projectId });
+      } else if (res.action === "search") {
+        if (ctx.searchFocusRef.current) ctx.searchFocusRef.current();
+        else {
+          const input = document.querySelector(".tb-home .tb-search input, #tb-find-input");
+          input?.focus?.();
+          input?.select?.();
+        }
+      } else if (res.action === "cycleView") {
+        ctx.setDisplay({ ...ctx.display, view: nextViewOf(ctx.display.view) });
+      } else if (res.action === "selectNext" || res.action === "selectPrev") {
+        const ids = pageOrder(document);
+        if (!ids.length) return;
+        const idx = ids.indexOf(ctx.selectedId);
+        const nextIdx = res.action === "selectNext"
+          ? (idx < 0 ? 0 : Math.min(ids.length - 1, idx + 1))
+          : (idx < 0 ? ids.length - 1 : Math.max(0, idx - 1));
+        const nextId = ids[nextIdx];
+        ctx.setKbdCardId(nextId);
+        const el = document.querySelector(`[data-tile="${nextId}"], [data-row="${nextId}"], [data-ask-card="${nextId}"], [data-card="${nextId}"], [data-wait="${nextId}"]`);
+        el?.scrollIntoView?.({ block: "nearest" });
+        const focusEl = el?.querySelector?.(".tb-tile-title, .tb-row-title, .cmd-ask-title, .cmd-tcard-title, .tb-wait-title");
+        focusEl?.focus?.({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
   if (!state) return html`<${Skeleton} lines=${5} />`;
   if (state.error) return html`<${ErrorState} message=${t("tasks.loadFailed")} onRetry=${reload} />`;
   const cards = Array.isArray(state.data.cards) ? state.data.cards : [];
@@ -215,12 +280,37 @@ export function TaskBoardTab({ lease }) {
   // The server's numbers cover every card (finished ones are not all on the board); computed here only without them.
   const stats = (key) => (state.data.stats && state.data.stats[String(key)]) || projectStats(key, cards);
   const project = at === null ? null : at === NO_PROJECT ? NO_PROJECT : projects.find((p) => p.id === at) || null;
+  const projectArchived = project !== null && project !== NO_PROJECT && !!project.archived;
+  kbdCtxRef.current = {
+    writable,
+    archived: projectArchived,
+    onBoard: project !== null,
+    openId,
+    selectedId: kbdCardId,
+    projectId: project === null || project === NO_PROJECT ? null : project.id,
+    display,
+    setDisplay,
+    openCard,
+    setDialog,
+    setKbdCardId,
+    searchFocusRef,
+  };
+  const applyView = (viewDef, label) => {
+    const next = applySavedView(viewDef, display);
+    if (!next) return;
+    setDisplay(next.display);
+    setFilters(next.filters);
+    setQuery(next.query);
+    if (label) toast(t("tasksaved.appliedToast", label));
+  };
   // M-3668: how many days after it finished a main task leaves the board (0: never; an older server says nothing).
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
-    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} tick=${tick} writable=${writable} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
-    : html`<${ProjectBoard} project=${project} cards=${cards} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
+    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
+    : html`<${ProjectBoard} project=${project} projects=${projects} cards=${cards} boardOff=${boardOff} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
+        savedViews=${savedViews} onApplyView=${applyView} onOpenSaveView=${() => setDialog({ kind: "saveView" })} onOpenManageViews=${() => setDialog({ kind: "manageViews" })}
+        onOpenShortcuts=${() => setDialog({ kind: "shortcuts" })} searchFocusRef=${searchFocusRef} kbdCardId=${kbdCardId}
         onDisplay=${setDisplay} onFilters=${setFilters} onQuery=${setQuery} onBack=${() => setAt(null)} onMore=${openMenuFor} onOwner=${openOwnerMenu}
         notSorted=${sortCount(cards, projects)} onOpenNoProject=${() => setAt(NO_PROJECT)}
         onOpen=${openCard} onCreate=${() => setDialog({ kind: "main", project: project === NO_PROJECT ? null : project.id })} onInstances=${showInstances} reload=${reload} />`;
@@ -326,6 +416,21 @@ export function TaskBoardTab({ lease }) {
       fetchJson=${async (url) => { const r = await lease.fetch(url, { method: "GET" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }} />` : null}
     ${dialog && dialog.kind === "project" ? html`<${ProjectDialog} project=${dialog.project} leads=${leads} onClose=${() => setDialog(null)}
       onSaved=${(p) => { if (!lease.current()) return; setDialog(null); reload(); if (!dialog.project) setAt(p.id); }} />` : null}
+    ${dialog && dialog.kind === "saveView" && writable ? html`<${SaveViewDialog} display=${display} filters=${filters} query=${query} count=${savedViews.length}
+      onClose=${() => setDialog(null)} onSave=${(name) => {
+        const trimmed = String(name || "").trim();
+        if (!trimmed) { toast(t("tasksaved.nameRequired"), false); return; }
+        const current = readSavedViews();
+        if (current.length >= MAX_SAVED_VIEWS) { toast(t("tasksaved.limitReached", MAX_SAVED_VIEWS), false); return; }
+        const entry = createSavedView({ name: trimmed, display, filters, query, existing: current });
+        if (!entry) { toast(t("tasksaved.nameInvalid"), false); return; }
+        addView(entry);
+        setDialog(null);
+        toast(t("tasksaved.savedToast", entry.name));
+      }} />` : null}
+    ${dialog && dialog.kind === "manageViews" && writable ? html`<${ManageViewsDialog} views=${savedViews} onClose=${() => setDialog(null)}
+      onApply=${applyView} onDelete=${(v) => { removeView(v.id); toast(t("tasksaved.deletedToast", v.name)); }} />` : null}
+    ${dialog && dialog.kind === "shortcuts" ? html`<${TasksShortcutsDialog} writable=${writable} onClose=${() => setDialog(null)} />` : null}
     <${AskHost} />
   </div>`;
 }
@@ -338,7 +443,7 @@ function InstancesButton({ onClick }) {
   return html`<button type="button" class="btn" title=${t("tasks.instancesTip")} onClick=${onClick}><${Icon} name="team" size=${16} /><span class="tb-btn-label">${t("tasks.instances")}</span></button>`;
 }
 
-function Home({ cards, projects, stats, tick = 0, writable, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
+function Home({ cards, projects, stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
@@ -354,7 +459,7 @@ function Home({ cards, projects, stats, tick = 0, writable, onOpenProject, onOpe
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
-    <${Waiting} cards=${cards} projects=${projects} tick=${tick} writable=${writable} onOpen=${onOpen} reload=${reload} />
+    <${Waiting} cards=${cards} projects=${projects} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
       ${toSort ? looseTile : null}
@@ -406,7 +511,7 @@ const HOME_WAIT_LIMIT = 4;
  * with 409 conflict & checklist guards, on-demand attachment thumbnails, and right-side Quick Peek drawer), showing the
  * project name per card and folding past HOME_WAIT_LIMIT (4) cards so the project grid stays within reach.
  */
-function Waiting({ cards, projects = [], tick = 0, writable, onOpen, reload }) {
+function Waiting({ cards, projects = [], tick = 0, writable, kbdCardId = null, onOpen, reload }) {
   const [showAll, setShowAll] = useState(false);
   const [peekId, setPeekId] = useState(null);
   const asks = useMemo(() => askCardsOf(cards), [cards]);
@@ -443,7 +548,7 @@ function Waiting({ cards, projects = [], tick = 0, writable, onOpen, reload }) {
     </div>
     <div class="cmd-ask-grid">${visibleAsks.map((c) => html`<${AskCard} key=${c.id} card=${c}
       files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])}
-      projectName=${projectNameOf(c)} waitAttr writable=${writable} busy=${busyCards.has(c.id)}
+      projectName=${projectNameOf(c)} waitAttr kbdSelected=${kbdCardId === c.id} writable=${writable} busy=${busyCards.has(c.id)}
       onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack}
       onPeek=${setPeekId} onDetails=${onOpen} />`)}</div>
     ${hiddenCount > 0 ? html`<div class="tb-waiting-more">
@@ -502,7 +607,7 @@ export function SearchBox({ onOpen, archiveDays = 0 }) {
 
 // ── A project's board ─────────────────────────────────────
 
-function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
+function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, savedViews = [], onApplyView, onOpenSaveView, onOpenManageViews, onOpenShortcuts, searchFocusRef = null, kbdCardId = null, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
   const [expanded, setExpanded] = useState({});
   // M-3668: the Done column (and the list's done rows) shows its newest DONE_PAGE, DONE_PAGE more at a time.
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE);
@@ -513,6 +618,11 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, displ
   const [phoneStatus, setPhoneStatus] = useState(null);
   const [drag, setDrag] = useState(null);
   const [spot, setSpot] = useState(null);
+  const { instances } = useStore(appStore);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const batchPending = useRef(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchReport, setBatchReport] = useState(null);
   const key = project === NO_PROJECT ? NO_PROJECT : project.id;
   // The project's lead instance (the owner info card says so of the instance that is it).
   const lead = project === NO_PROJECT ? null : project.leadInstance || null;
@@ -557,13 +667,95 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, displ
     ? listRows(matched, subsOf, display, filters, now, query)
     : matched.flatMap((c) => [c, ...(subsOf.get(c.id) || [])]));
   const cmdCards = own.filter((c) => doneShown(c, display.done, now) && cardMatches(c, filters) && searchMatches(c, query));
+  const visibleListRows = display.view === "list" ? listRows(mains, subsOf, display, filters, now, query) : [];
+  const visibleRowKey = visibleListRows.map((c) => c.id).join(",");
+
+  // Clear batch selection/report when leaving list view or switching projects; prune IDs no longer visible.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setBatchReport(null);
+  }, [key, display.view]);
+  useEffect(() => {
+    if (display.view !== "list") return;
+    const ids = visibleRowKey ? visibleRowKey.split(",") : [];
+    setSelectedIds((cur) => {
+      const next = pruneSelection(cur, ids);
+      return next.size === cur.size ? cur : next;
+    });
+  }, [display.view, visibleRowKey]);
+
+  const activeSelectedIds = writable && display.view === "list" ? pruneSelection(selectedIds, visibleListRows.map((c) => c.id)) : new Set();
+  const selectedCards = visibleListRows.filter((c) => activeSelectedIds.has(c.id));
+
+  async function runBatch(action) {
+    if (!writable || batchPending.current || !selectedCards.length) return;
+    batchPending.current = true;
+    try {
+      const need = batchNeedsReason(selectedCards, action);
+      let reason;
+      if (need) {
+        if (need.kind === "block") {
+          const r = await askText({ title: t("taskbatch.blockTitle", need.count), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "sendBack") {
+          const r = await askText({ title: t("taskbatch.sendBackTitle", need.count), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "confirmGap") {
+          const r = await askText({ title: t("taskbatch.confirmGapTitle", need.count), label: t("taskbatch.confirmGapLabel", need.count), confirmLabel: t("tasks.confirmAnyway") });
+          if (r === null) return;
+          if (r) reason = r;
+        } else if (need.kind === "cancel") {
+          const r = await askText({ title: t("taskbatch.cancelTitle", need.count), label: t("tasks.cancelLabel"), confirmLabel: t("taskbatch.cancelConfirm", need.count), danger: true });
+          if (r === null) return;
+          if (r) reason = r;
+        }
+      }
+      setBatchBusy(true);
+      setBatchReport(null);
+      const res = await runBatchAction({ cards: selectedCards, action: reason !== undefined ? { ...action, reason } : action });
+      toast(batchSummaryText(res), res.failed.length === 0);
+      for (const n of res.notes) toast(n);
+      if (res.failed.length > 0) {
+        setSelectedIds(new Set(res.failed.map((f) => f.id)));
+        setBatchReport(res);
+      } else {
+        setSelectedIds(new Set());
+        setBatchReport(null);
+      }
+      if (res.ok.length > 0 || res.failed.some((f) => f.status === 409)) reload();
+    } finally {
+      batchPending.current = false;
+      setBatchBusy(false);
+    }
+  }
+
+  const listSelection = writable ? {
+    ids: activeSelectedIds,
+    count: activeSelectedIds.size,
+    total: visibleListRows.length,
+    selectAllLabel: t("taskbatch.selectAll"),
+    deselectAllLabel: t("taskbatch.deselectAll"),
+    selectAllShort: t("taskbatch.selectAllShort"),
+    clearAllShort: t("taskbatch.clearAllShort"),
+    countLabel: t("taskbatch.selectedCount", activeSelectedIds.size),
+    selectCardLabel: (id) => t("taskbatch.selectCard", id),
+    onToggle: (id) => setSelectedIds((cur) => toggleSelectId(cur, id)),
+    onToggleAll: () => setSelectedIds((cur) => toggleSelectAll(cur, visibleListRows.map((c) => c.id))),
+  } : null;
+
   const listBody = () => {
-    const rows = listRows(mains, subsOf, display, filters, now, query);
+    const rows = visibleListRows;
     return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs} unread=${unread}
-      expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)} />${moreDone}`;
+      expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)}
+      selection=${listSelection} kbdCardId=${kbdCardId} />${moreDone}
+      <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${instances || []} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
+        onAction=${(a) => void runBatch(a)} onClear=${() => { setSelectedIds(new Set()); setBatchReport(null); }} onDismissReport=${() => setBatchReport(null)} />`;
   };
-  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable}
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
     onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
+  const activeViewId = activeSavedViewId({ views: savedViews, display, filters, query });
 
   const dropping = useRef(false);
   // A card moved from the keyboard is drawn again in its new place, and the focus it had goes with the old tile: give it
@@ -701,7 +893,9 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, displ
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${TaskToolbar} cards=${own} display=${display} onDisplay=${onDisplay} filters=${filters} onFilters=${onFilters} query=${query} onQuery=${onQuery} archiving=${archiveDays > 0}
-      scroller=${display.view === "board" ? { reach, by: scrollColumns } : null} />
+      scroller=${display.view === "board" ? { reach, by: scrollColumns } : null}
+      savedViews=${html`<${SavedViewsMenu} views=${savedViews} activeId=${activeViewId} writable=${writable} onApply=${onApplyView} onOpenSave=${onOpenSaveView} onOpenManage=${onOpenManageViews} />`}
+      shortcuts=${{ label: t("taskkeys.buttonTip"), onOpen: onOpenShortcuts }} searchRef=${searchFocusRef} />
     ${display.view === "list" ? listBody() : display.view === "command" ? commandBody() : mains.length === 0 && !drag ? empty()
     : html`${html`<div class="tb-seg tb-status-seg" role="group" aria-label=${t("taskview.statusTabs")} ref=${pillRow}>${columns.map((status) => {
         const count = (status === "done" ? doneAll : mains.filter((c) => c.status === status)).length;
@@ -721,7 +915,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, displ
           ${status === "done" && archiveDays > 0 ? html`<p class="muted tb-done-week tb-done-week-line" title=${t("tasksArchive.weekTip")}>${weekLabel(stats)}</p>` : null}
           ${cellItems(list, drag ? drag.id : null, line, (card, dragging) => {
             const lit = Math.max(flashed.get(card.id) || 0, ...(subsOf.get(card.id) || []).map((s) => flashed.get(s.id) || 0));
-            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead}
+            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} kbdSelected=${kbdCardId === card.id} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead}
               expanded=${!!expanded[card.id]} onToggleSubs=${() => toggleSubs(card.id)}
               onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} onKeyMove=${(e) => keyMove(card, e)}
               onDragStart=${(e) => { e.dataTransfer.setData("text/plain", card.id); e.dataTransfer.effectAllowed = "move"; setDrag(card); }} onDragEnd=${end} />`;
@@ -774,7 +968,7 @@ function NowLine({ now, label = true }) {
  * the counts. The tile is as tall as its content; a main task can open up its sub tasks. No coloured bar at its left edge.
  * A card whose agent is running says so with the "Running" mark in its status line (and keeps its accent edge and tint).
  */
-function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
+function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
   const accepted = card.acceptance.filter((a) => a.done).length;
   const progress = card.progress;
   const hasSubs = !!progress && progress.total > 0;
@@ -792,7 +986,7 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
   const toggle = (e) => { e.stopPropagation(); onToggleSubs(); };
   const toggleTitle = expanded ? t("tasks.hideSubs") : t("tasks.showSubs");
   // The tile is a group, not a button: its title is the control (keyboard, screen readers); a click anywhere opens it.
-  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}${unread ? " has-unread" : ""}`} data-tile=${card.id}
+  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}${unread ? " has-unread" : ""}${kbdSelected ? " is-kbd-selected" : ""}`} data-tile=${card.id}
     draggable=${writable} onDragStart=${writable ? onDragStart : undefined} onDragEnd=${writable ? onDragEnd : undefined}
     onClick=${(e) => { if (e.target && e.target.closest && e.target.closest(".tb-owner-pop")) return; onOpen(card.id); }}>
     <div class="tb-tile-top">
