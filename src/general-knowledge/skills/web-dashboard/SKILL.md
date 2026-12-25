@@ -713,7 +713,7 @@ as `nav.sort`. Guests sort, star and filter as their own preferences (kept on th
 count only replies their channel showed; no dragging); the anonymous View reader: no times, no sort (always Custom).
 In **Custom**, reports are indented below their manager if both appear in the same group. A visible manager outside
 the group can be named on the row. Guests and anonymous View readers receive no reporting metadata.
-**Filter: name, model, backend** (Esc clears), facets **Status** and **CLI**, "N / M shown".
+**Filter agents…** (by name, model or backend; Esc clears), facets **Status** and **CLI**, "N / M shown".
 While a filter is on, the instance you have open stays on top under **Current**. **Favorites**: the star on a row;
 **Edit** to reorder (at most 50; "Clear the filter to reorder favorites"). Drag to reorder the full list; groups fold.
 Order, folding, filter and favorites follow you across devices. A row keeps you on the same kind of page (from a Log
