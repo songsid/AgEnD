@@ -7,10 +7,12 @@ import { Icon } from "/assets/ui-icons.js";
 import { setHubNotify } from "./hub-notify-keep.js";
 import { counts, shouldNotify } from "./hub-room-unread.js";
 import { hroom } from "./hub-room-strings.js";
+import { missedPing } from "./hub-room-silent.js";
 
 /**
  * Which live events earn a desktop ping (web-claude M-3117: only what is about me): an @ to me, an answer to
  * a question I asked (`answerTo` mine, matched by the server-set `askedBy`; a missing `askedBy` is not mine),
+ * that question ending with no answer (S-679: `missNotice`, which the Hub sends once per agent and room until it answers),
  * a new invitation, and any new message in a direct (1:1) room (`opts.direct`). A group room's chatter and
  * answers to other people's questions only count toward unread (the list and the tab title show them).
  */
@@ -21,6 +23,7 @@ export function notifyKind(event, me, opts = {}) {
   if (c.mentioned) return "mention";
   const m = event && event.message;
   if (m && m.stage === "answered" && m.answerTo && m.askedBy && me && m.askedBy === me.id) return "answer";
+  if (m && m.stage === "not-answered" && event.missNotice === true && m.askedBy && me && m.askedBy === me.id) return "unanswered";
   if (opts.direct && event.type === "message.added") return "direct";
   return null;
 }
@@ -38,6 +41,7 @@ function pingBody(kind, event, room) {
   }
   const m = (event && event.message) || {};
   const who = (m.author && m.author.name) || "";
+  if (kind === "unanswered") return missedPing(who);
   if (kind === "direct") return hroom("notifyDirect", String(who), excerpt(m.text));
   return hroom(kind === "mention" ? "notifyMention" : "notifyAnswer", String(who), String(room), excerpt(m.text));
 }

@@ -6,6 +6,7 @@ import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
 import { HUB_LAPSE_EVIDENCE_MIGRATION } from "../lapse-carry.js";
+import { HUB_ROOM_RESPONSE_MIGRATION, HUB_ROOM_UNANSWERED_MIGRATION } from "../rooms/unanswered.js";
 import {HUB_ROOM_PURPOSE_MIGRATION} from "../rooms/purpose.js";
 import { HUB_ROOM_OFFICE_MIGRATION, HUB_ROOM_OFFICE_STYLE_MIGRATION } from "../rooms/office.js";
 import { HUB_SESSION_LIMITS_MIGRATION } from "../session-limits.js";
@@ -257,4 +258,6 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   ACCESS_REQUESTS_MIGRATION,
   GATEWAY_MIGRATION,
   GATEWAY_RULES_MIGRATION,   // M-4795: two nullable/defaulted columns on hub_external_agents
+  HUB_ROOM_UNANSWERED_MIGRATION,   // S-679: two new tables and an index, filled from the questions already ended
+  HUB_ROOM_RESPONSE_MIGRATION,   // S-699: one new table, filled from the answers there are
 ]);

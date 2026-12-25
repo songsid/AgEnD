@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setupGuide } from "../src/connect/assistant-setup.js";
 import { MuseDoorTokens } from "../src/muse-door-tokens.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -46,6 +47,14 @@ function call(method: string, path: string, body?: unknown, opts: { tier?: "admi
 }
 
 describe("settings muse-door tokens", () => {
+  it.each(["en", "zh-TW"] as const)("serves only the shared %s guide to local admins", async language => {
+    const path = "/api/settings/muse-door?guide=" + language;
+    expect(await call("GET", path)).toEqual({ status: 200, body: { guide: setupGuide[language] } });
+    for (const opts of [{ link: true }, { noAuth: true }, { tier: "read" as const }]) {
+      expect((await call("GET", path, undefined, opts)).status).toBe(403);
+    }
+  });
+
   it("starts empty, creates a token showing its secret once, then lists without it", async () => {
     expect((await call("GET", "/api/settings/muse-door")).body).toEqual({ tokens: [] });
     const created = await call("POST", "/api/settings/muse-door", { label: "my Muse" });

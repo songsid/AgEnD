@@ -179,6 +179,25 @@ describe("the reaction filter follows config (#1005 point 3)", () => {
     userId: "someone", username: "someone", emoji: "👍", action: "add", timestamp: new Date(), ...over,
   });
 
+  it("#5954 filters configured save stamps only for their bot, and built-in Discord stamps for any bot", async () => {
+    const { internals, eventLog } = makeFleet([
+      { id: "bot-a", type: "discord", adapter: recorder("bot-a", "discord").adapter, botUserId: "uid-a",
+        options: { status_emojis: { photo: INBOX, attachment: "🗂️" } } },
+    ], { alpha: { channel_id: "bot-a" } });
+    const custom = { emoji: "renamed", emojiId: "111111111111111111" };
+    for (const stamp of [custom, { emoji: "🗂" }, { emoji: "📸" }, { emoji: "📎" }]) {
+      await internals.handleInboundReaction(r({ userId: "uid-a", ...stamp }));
+    }
+    for (const emoji of ["📸", "📎"]) {
+      await internals.handleInboundReaction(r({ userId: "outside", isBot: true, emoji }));
+    }
+    expect(eventLog.pendingReactions("alpha")).toBeNull();
+    await internals.handleInboundReaction(r({ userId: "outside", username: "foreign", isBot: true, ...custom }));
+    await internals.handleInboundReaction(r({ userId: "uid-a", username: "sibling", isBot: true }));
+    await internals.handleInboundReaction(r({ username: "person", ...custom }));
+    expect(eventLog.pendingReactions("alpha")?.summary).toBe("msg m: renamed from person | msg m: renamed from foreign, 👍 from sibling");
+  });
+
   it("drops a sibling bot's custom status stamp but keeps its other reactions and every human reaction", async () => {
     const a = recorder("bot-a", "discord"); const b = recorder("bot-b", "discord");
     const { internals, eventLog } = makeFleet([

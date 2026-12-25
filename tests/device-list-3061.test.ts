@@ -40,7 +40,9 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
-beforeEach(() => setLocale("en"));
+// Codes are made at a step offset from Date.now() and AgEnD reads Date.now() again to check them, so a 30 s step boundary in between turned a
+// good code into a wrong one. Each test holds the wall clock in the middle of a step. Only Date is faked.
+beforeEach(() => { setLocale("en"); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Math.floor(Date.now() / 30_000) * 30_000 + 15_000); });
 
 interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<Res> {

@@ -107,6 +107,10 @@ describe("liftSignInPauseAfterLoginChange", () => {
     const running = manager({ paused: false, was: null, now: { backend: "claude-code", profile: null } });
     expect(running.lift(true)).toBe(false);
   });
+  it("M-5487: the same login, signed in again: lifted when the caller says so, and only a sign-in pause", () => {
+    const login = { backend: "claude-code", profile: null }, m = manager({ was: login, now: login }), again = () => (FleetManager.prototype as any).liftSignInPauseAfterLoginChange.call(m.self, "w", { signedInAgain: true });
+    expect(m.lift(true)).toBe(false); expect(again()).toBe(true); expect(again()).toBe(false);   // now an ordinary pause
+  });
   it("never throws: a failure is logged and nothing is lifted", () => {
     const m = manager({ was: { backend: "claude-code", profile: "teamlogin" }, now: { backend: "claude-code", profile: null } });
     m.self.getInstanceDir = () => { throw new Error("boom"); };

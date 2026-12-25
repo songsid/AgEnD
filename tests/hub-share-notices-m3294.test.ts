@@ -33,7 +33,7 @@ it("keeps live Undo notices beyond the routine notice window, then trims them af
   expect(store.view().items.some(row => row.id === saved.id)).toBe(true);
   now = value.undoUntil; store.add({ kind: "fleet", text: "Next" });
   expect(store.view().items.some(row => row.id === saved.id)).toBe(false); expect(store.view().items).toHaveLength(NOTICES_MAX);
-});
+}, 60_000);   // slow, not stuck: about 500 notices, each saved to disk; up to 9 s on a busy machine (M-5520)
 it("refuses before effects when the notice cannot be persisted", () => {
   const root = mkdtempSync(join(tmpdir(), "agend-share-write-")); roots.push(root);
   const store = new WebNotices(join(root, "missing", "notices.json"), { warn() {} });

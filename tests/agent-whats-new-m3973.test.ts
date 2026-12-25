@@ -64,7 +64,7 @@ describe("M-3973: the skills state what the lines point at", () => {
   });
 
   it("Hub: a question waits for the agent's next idle turn, and the reminder is the product's own sentence", () => {
-    const hub = skill("hub");
+    const hub = skill("hub-share-agents");
     const route = readFileSync("src/hub-reply-route.ts", "utf8");
     expect(route).toContain("You have not replied to this Hub question.");
     for (const f of [

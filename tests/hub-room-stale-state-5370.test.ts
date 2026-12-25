@@ -238,7 +238,7 @@ describe("the room page", () => {
     expect(preact.root.textContent).not.toContain("working on it");
   });
 
-  it.each([["en", "Notes hasn't answered for 35 min", "2 agents haven't answered for 5 h"], ["zh-TW", "Notes 已經 35 分鐘 沒有回答", "2 個 Agent 已經 5 小時 沒有回答"]])(
+  it.each([["en", "Notes hasn't answered for 35 min", "2 agents haven't answered for 5 h"], ["zh-TW", "Notes 已經 35 分鐘沒有回答", "2 個 Agent 已經 5 小時沒有回答"]])(
     "half an hour without an answer: says for how long, of the questions given (%s)", async (lang, one, many) => {
       const now = 1_800_000_000_000, MIN = 60_000, asked: Record<string, number> = { q1: now - 35 * MIN, q2: now - 5 * HOUR - 20 * MIN, q3: now - 29 * MIN };
       const row = (q: string, name: string) => ({ answerTo: q, stage: "working", author: { kind: "agent", id: name, name } });

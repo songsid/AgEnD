@@ -1,3 +1,4 @@
+import { endedText } from "./hub-room-waiting.js";
 import { personText } from "./hub-person.js";
 import { emailOffered, he } from "./hub-email-strings.js";
 import { closedChatText } from "./hub-closed-chat-strings.js";
@@ -1453,12 +1454,18 @@ function ChatLauncher() {
       await refreshRoomsAfterWrite(); navigate(r.href); return;
     }
     if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
-  const roomActions = html`${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
-    ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}`;
-  const emptyState = removedEmpty || emptyCatalog ? html`<section class="hub-launch-empty" data-launch=${removedEmpty ? "removed" : "none-shared"}>
+  const roomsLink = (primary) => groups.length ? html`<a class=${`btn${primary ? " btn-primary" : ""} hub-launch-pill`} data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null;
+  const canNewRoom = roomsLive() && !!rs.me?.canCreateRooms, hasRoomActions = !!groups.length || canNewRoom;
+  const roomActions = html`${roomsLink(true)}
+    ${canNewRoom ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}`;
+  // M-5075: a member who can't create rooms, and is in none, is told who decides that.
+  const roomNote = roomsLive() && rs.loaded && rs.me && !rs.me.canCreateRooms && !groups.length ? html`<p class="note" data-launch="rooms-who">${hc("launchRoomsWho")}</p>` : null;
+  const emptyKind = removedEmpty ? "removed" : emptyCatalog ? "none-shared" : "";
+  const emptyState = emptyKind ? html`<section class="hub-launch-empty" data-launch=${emptyKind}>
       ${removedEmpty ? html`<p>${closedChatText("removed")}</p>` : html`<strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
         <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
-      <div class="hub-launch-actions">${roomActions}</div></section>` : null;
+      ${roomNote}
+      ${hasRoomActions ? html`<div class="hub-launch-actions">${roomActions}</div>` : null}</section>` : null;
   const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
     ${!cat || !rs.loaded ? html`<${Skeleton} variant="rows" lines=${3} />` : html`<div class="hub-launch-rows" role="list">${shown.map((r) => html`<a key=${r.key} role="listitem" class="hub-launch-row"
@@ -1470,11 +1477,11 @@ function ChatLauncher() {
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
-  const standaloneRoomActions = groups.length || (roomsLive() && rs.me?.canCreateRooms)
+  const standaloneRoomActions = hasRoomActions
     ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
   const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, emptyKind, roomNote, roomsLink: roomsLink(false), roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";
@@ -1508,6 +1515,7 @@ export function reasonText(code, stage, agent) {
   if (code === "direct-reopened") return regrantText("reopened");
   if (code === "access-ended") return regrantText("ended");
   if (code === "finished-without-answer") return hc("finishedNoReply", agent || "");
+  if (code === "cannot-answer") { const said = endedText({ stage: "not-answered", reasonCode: code, author: { kind: "agent", name: agent } }); if (said) return said; }   // M-5468
   return stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown"));
 }
 export async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }

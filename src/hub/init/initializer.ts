@@ -128,7 +128,7 @@ export function originProblems(label: string, text: string): string[] {
   return problems;
 }
 
-const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+export const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 /** A listener names one interface: an IP address or host name, never a wildcard (no implicit all-interface exposure). */
 export function listenProblems(label: string, listen: { host: string; port: number } | undefined): string[] {

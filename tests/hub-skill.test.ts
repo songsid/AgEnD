@@ -1,5 +1,6 @@
 /**
- * The `hub` knowledge skill — the AgEnD Hub from the user's side (administrator and colleague). Like the web-dashboard
+ * The `hub` knowledge skills — the AgEnD Hub from the user's side. M-5479: three of them, so that one read is small: `hub`
+ * (using a Hub), `hub-share-agents` (connecting a Fleet and sharing its agents) and `hub-admin` (running a Hub). Like the web-dashboard
  * skill it is published on demand to General, workers and ClassicBot rooms, and it must not drift from the code: its
  * numbers are the code's, every label it quotes is a string the UI has, its index points at real sections, and it
  * carries no company specifics (addresses, directory names, accounts).
@@ -18,47 +19,66 @@ import { HUB_EXPOSURE_MAX } from "../src/hub/member/exposures.js";
 import { HUB_MAX_FLEETS } from "../src/hub/store.js";
 import { hubPilotTrustSettings } from "../src/hub-pilot-trust-settings.js";
 
-const PATH = join(process.cwd(), "src/general-knowledge/skills/hub/SKILL.md");
-const SKILL = readFileSync(PATH, "utf8");
-/** The skill with its hard line wraps removed: a label or sentence that wraps is still one label. */
-const FLAT = SKILL.replace(/\s*\n\s*/g, " ");
+const NAMES = ["hub", "hub-share-agents", "hub-admin"] as const; type Name = typeof NAMES[number];
+const pathOf = (name: Name) => join(process.cwd(), `src/general-knowledge/skills/${name}/SKILL.md`);
+const SKILLS = Object.fromEntries(NAMES.map(name => [name, readFileSync(pathOf(name), "utf8")])) as Record<Name, string>;
+/** All three, for what must be true wherever it is said. */
+const SKILL = NAMES.map(name => SKILLS[name]).join("\n");
+/** A skill with its hard line wraps removed: a label or sentence that wraps is still one label. */
+const flat = (text: string) => text.replace(/\s*\n\s*/g, " "), FLAT = flat(SKILL), ADMIN = flat(SKILLS["hub-admin"]), SHARE = flat(SKILLS["hub-share-agents"]);
 const UI = join(process.cwd(), "src/ui");
 const SOURCES = readdirSync(UI).filter(f => f.endsWith(".js")).map(f => readFileSync(join(UI, f), "utf8")).join("\n");
 const source = (file: string) => readFileSync(join(process.cwd(), file), "utf8");
 
-describe("the hub skill", () => {
-  it("has the skill frontmatter, for General, workers and ClassicBot agents", () => {
-    const m = SKILL.match(/^---\n([\s\S]*?)\n---\n/);
+describe("the hub skills", () => {
+  it.each(NAMES)("%s has the skill frontmatter, for General, workers and ClassicBot agents, and is far below the 128 KiB a file may have", (name) => {
+    const m = SKILLS[name].match(/^---\n([\s\S]*?)\n---\n/);
     expect(m, "frontmatter").toBeTruthy();
     const fm = parseDocument(m![1]!).toJS() as { name: string; description: string; roles: string[] };
-    expect(fm.name).toBe("hub");
+    expect(fm.name).toBe(name);
     expect(fm.description.length).toBeGreaterThan(40);
     expect(fm.description.length).toBeLessThan(420);
     expect(fm.roles).toEqual(["general", "worker", "classic"]);
-    expect(GENERAL_SKILL_NAMES).toContain("hub");
+    expect(GENERAL_SKILL_NAMES).toContain(name);
+    expect(Buffer.byteLength(SKILLS[name])).toBeLessThan(64 * 1024);
+    // Each names the two others, in its description (what an agent chooses by) and in its text.
+    for (const other of NAMES.filter(n => n !== name)) { expect(fm.description).toMatch(new RegExp(`load ${other}[;.]`)); expect(SKILLS[name]).toContain(`| \`${other}\` | `); }
   });
 
-  it("is published to a worker's native skill directory, as one SKILL.md", () => {
+  it("are published to a worker's native skill directory, as one SKILL.md each", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "agend-skill-hub-data-")), work = mkdtempSync(join(tmpdir(), "agend-skill-hub-work-"));
     try {
       const fm = new FleetManager(dataDir);
       (fm as any).fleetConfig = {};
       (fm as any).syncRoleSkills(work, "claude-code", "worker", join(process.cwd(), "src/general-knowledge"));
-      const published = join(work, ".claude/skills/hub/SKILL.md");
-      expect(existsSync(published), "published to the worker").toBe(true);
-      expect(readFileSync(published, "utf8")).toBe(SKILL);
-      expect((fm as any).readManagedSkillRoles(PATH)).toEqual(["general", "worker", "classic"]);
+      for (const name of NAMES) {
+        const published = join(work, `.claude/skills/${name}/SKILL.md`);
+        expect(existsSync(published), "published to the worker").toBe(true);
+        expect(readFileSync(published, "utf8")).toBe(SKILLS[name]);
+        expect((fm as any).readManagedSkillRoles(pathOf(name))).toEqual(["general", "worker", "classic"]);
+      }
     } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
   });
 
-  it("covers both sides, with an index pointing at real sections", () => {
-    for (const h of ["What the Hub is", "Setting up a Hub", "Signing in to the Hub", "Letting members join", "Join codes", "Connecting a Fleet",
-      "Held, refused and queued connections", "Sharing agents", "Who may ask", "Asking an agent", "Rooms and the Hub assistant", "Group permissions", "Administration",
-      "Config keys", "Limits", "Not available yet", "Troubleshooting"]) expect(SKILL, h).toContain(`\n## ${h}\n`);
-    const anchors = [...SKILL.matchAll(/\]\(#([a-z0-9-]+)\)/g)].map(m => m[1]!);
-    const slugs = [...SKILL.matchAll(/\n## (.+)\n/g)].map(m => m[1]!.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-"));
-    expect(anchors.length).toBeGreaterThan(16);
-    expect(anchors.filter(a => !slugs.includes(a))).toEqual([]);
+  const SECTIONS: Record<Name, string[]> = {
+    hub: ["What the Hub is", "Signing in to the Hub", "Connecting your own AI app", "Asking an agent", "Agents in a Hub room", "Rooms and the Hub assistant", "Teams", "Limits", "Not available yet", "Personal agents", "Troubleshooting"],
+    "hub-share-agents": ["Connecting a Fleet", "Held, refused and queued connections", "Sharing agents", "Who may ask", "Connection compatibility", "Limits", "Troubleshooting", "Agent introductions"],
+    "hub-admin": ["Setting up a Hub", "Changing the Hub's address", "Changing the Fleet connection address", "Letting members join", "Join codes", "Group permissions", "Roles and permissions", "Room assistant administration",
+      "Fleet version reports", "Administration", "Fleet versions", "Config keys", "Limits", "Troubleshooting"],
+  };
+  const heads = (name: Name) => [...SKILLS[name].matchAll(/\n## (.+)\n/g)].map(m => m[1]!);
+  it.each(NAMES)("%s has its sections, and an index that points at each of them", (name) => {
+    expect(heads(name).sort()).toEqual(["How to use this skill", "Index", ...SECTIONS[name]].sort());
+    const anchors = [...SKILLS[name].matchAll(/\]\(#([a-z0-9-]+)\)/g)].map(m => m[1]!), slug = (h: string) => h.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-");
+    expect(anchors.filter(a => !heads(name).map(slug).includes(a))).toEqual([]);
+    const index = SKILLS[name].slice(SKILLS[name].indexOf("\n## Index\n"), SKILLS[name].indexOf("\n## ", SKILLS[name].indexOf("\n## Index\n") + 5));
+    expect(SECTIONS[name].filter(h => !index.includes(`(#${slug(h)})`)), "a section the index does not lead to").toEqual([]);
+  });
+  it("a section that one of them sends the reader to is in the skill it names", () => {
+    const sent = NAMES.flatMap(name => [...flat(SKILLS[name]).matchAll(/\*\*([^*]+)\*\* in the `(hub[a-z-]*)` skill/g)].map(m => [m[1]!, m[2]!] as const));
+    expect(sent.length).toBeGreaterThan(2);
+    expect(sent.filter(([section, name]) => !heads(name as Name).includes(section))).toEqual([]);
+    for (const name of ["hub-share-agents", "hub-admin"] as const) expect(flat(SKILLS[name])).toContain("listed in the `hub` skill under **Not available yet**");
   });
 
   it("its numbers are the code's", () => {
@@ -94,13 +114,13 @@ describe("the hub skill", () => {
   });
 
   it("every label it quotes is a string the UI has", () => {
-    const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work.",
+    const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work. If you're sure they're right, ask your Hub administrator.",
       "Let members connect Fleets", "Allow organization-account Fleet connections", "Who can connect a Fleet", "Edit the allowed list", "Chat with agents", "Share agents",
       "Tell members how to connect", "Copy these instructions", "Finish step 2 first.", "Turn off", "Keep on", "Add by distinguished name", "Individual invitations",
       "Link with key fingerprint (Advanced)", "Edit AD connection", "Create join code", "Valid until", "Maximum Fleets", "Who can use it",
       "Anyone in the organization directory", "One AD group", "Use the group's distinguished name", "Find group", "Fleets per person",
       "Recent connections", "End this code now", "End this join code?", "This code cannot be used again.", "Fleets already connected are unchanged.",
-      "Expired", "Used up", "Hub address", "Join code included.", "Looking up the Hub…", "Rename", "Sign in with organization account", "Go to the confirm card",
+      "Expired", "Used up", "Hub address", "Join code included.", "Looking up the Hub…", "Fleet name", "Sign in with organization account", "Go to the confirm card",
       "Connected. You can close this tab.", "Reconnect", "Remove this connection", "Other ways", "Allow this fleet to connect to a Hub", "Hub membership",
       "Connection needs attention", "Recover this connection", "Cancel connection", "Check again", "Open Hub", "Replace saved Hub identity",
       "Shared agents", "Waiting for your confirmation", "Shared: Hub questions go to this agent's own conversation.", "Don't share it", "Share again",
@@ -133,19 +153,19 @@ describe("the hub skill", () => {
     const manager = source("src/fleet-manager.ts");
     for (const key of ["hub.enabled", "hub_member.enabled"]) expect(SKILL).toContain(`\`${key}\``);
     expect(manager).toContain("raw?.hub?.enabled === true || raw?.hub_member?.enabled === true");
-    const notYet = SKILL.slice(SKILL.indexOf("\n## Not available yet\n"), SKILL.indexOf("\n## Troubleshooting\n"));
+    const notYet = SKILLS.hub.slice(SKILLS.hub.indexOf("\n## Not available yet\n"), SKILLS.hub.indexOf("\n## Troubleshooting\n"));
     for (const topic of ["second sign-in factor"]) expect(notYet, topic).toContain(topic);
     expect(notYet).not.toContain("Pause and resume");
     expect(notYet).not.toContain("Sharing a ClassicBot room");
     expect(FLAT).toContain("one agent with one memory");
     expect(FLAT).toContain("Sharing sends no notice to the room's members.");
     expect(notYet).not.toContain("Custom roles");
-    const roles = FLAT.slice(FLAT.indexOf("## Roles and permissions"), FLAT.indexOf("## Room assistant administration"));
+    const roles = ADMIN.slice(ADMIN.indexOf("## Roles and permissions"), ADMIN.indexOf("## Room assistant administration"));
     expect(roles).toContain("On a Hub that offers roles, open **Administration → Permissions**");
     expect(roles).toContain("Older servers and clients keep their existing interface");
     expect(roles).toContain("Nine permissions can be chosen");
     expect(roles).toContain("the two approval permissions are not available");
-    const sharing = FLAT.slice(FLAT.indexOf("## Sharing agents"), FLAT.indexOf("## Who may ask"));
+    const sharing = SHARE.slice(SHARE.indexOf("## Sharing agents"), SHARE.indexOf("## Who may ask"));
     // M-4206: sharing is managed on the Fleet; the Hub no longer offers Stop sharing.
     for (const text of ["On your Fleet, **Settings → Hub**", "The Hub has no sharing page", "**Pause sharing** (暫停分享) on a shared row applies at once", "Expiry time keeps running", "The Hub no longer offers Stop sharing."])
       expect(sharing, text).toContain(text);
@@ -155,7 +175,7 @@ describe("the hub skill", () => {
     // Never-enabled policy: the asker gets the legacy permit, so a code-joined person may ask once the owner allows them.
     const auth = source("src/hub/group-policy/authorization.ts");
     expect(auth).toMatch(/before\.state === "never-enabled" && !retainedApproval\) \{[\s\S]{0,200}source: "legacy" as const/);
-    const section = FLAT.slice(FLAT.indexOf("**After joining by code.**"), FLAT.indexOf("## Connecting a Fleet"));
+    const section = ADMIN.slice(ADMIN.indexOf("**After joining by code.**"), ADMIN.indexOf("## Group permissions"));
     expect(section).toContain("**Asking, group permissions never turned on:** they can ask an agent as soon as its owner allows them");
     expect(section).toContain("Do not tell them to have group permissions turned on for this");
     expect(section).toContain("**Asking, group permissions on:** they need **Chat with agents** from an allowed AD group, team, or personal row *and* the owner's allowance");
@@ -175,8 +195,8 @@ describe("the hub skill", () => {
 
   // M-3108 (2.4.0-beta.1, leader): the Hub is a preview, and pilot trust defaults on for alpha AND beta builds, off for stable.
   it("calls the Hub a preview and states the beta pilot-trust default the code uses", () => {
-    expect(SKILL).toMatch(/^description: How the AgEnD Hub works from the user's side \(preview, off by default\)/m);
-    expect(FLAT).toContain("The Hub is **a preview and off by default**");
+    expect(SKILLS.hub).toMatch(/^description: How to use the AgEnD Hub \(preview, off by default\)/m);
+    for (const name of NAMES) expect(flat(SKILLS[name]), name).toContain("The Hub is **a preview and off by default**");
     expect(FLAT).not.toMatch(/experimental|alpha line only/i);
     expect(FLAT).toContain("A Fleet running an alpha or beta (prerelease) build permits pilot trust by default; stable builds default off.");
     for (const doc of ["docs/hub-join-trust.md", "docs/hub-join-trust.zh-TW.md"]) expect(readFileSync(doc, "utf8").replace(/\s+/g, " ")).toMatch(/alpha (?:and|與) beta/);

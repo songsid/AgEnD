@@ -416,7 +416,8 @@ export interface LifecycleContext {
    * #2897: a held dialog's notices — the instance-topic one and the General one, each unless its text is null —
    * edited in place on a re-report, never posted twice. Absent: each report is a fresh post (contexts without a ledger).
    */
-  showParkedNotice?(name: string, topicText: string | null, generalText: string | null): void;
+  /** #5906: `again`: a reminder — a new message in each place (people are notified), and the earlier one goes. */
+  showParkedNotice?(name: string, topicText: string | null, generalText: string | null, opts?: { again?: boolean }): void;
   /** #2897: the held dialog is resolved, or the instance stopped/restarted: take its notices back. No-op if none. */
   resolveParkedNotice?(name: string): void;
   /** Called after a replacement Daemon object is live, for generation fencing and post-resume notices. */
@@ -436,6 +437,8 @@ export interface LifecycleContext {
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
   noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void;
+  /** #3731: a web message that asked to interject went another way (see WebSteerState). */
+  reportSteer?(instanceName: string, messageId: string, steer: "interrupted" | "refused" | "held" | "held_unverified"): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
   statusEmojiAvoidList?(instanceName: string): string[];
   startPersistedPausedInstance(name: string, transition?: TransitionHandle): Promise<void>;
@@ -839,7 +842,7 @@ export class InstanceLifecycle {
    * has one (one live message per place, edited in place, taken back on resolve), else as two fresh posts. The topic
    * notice is suppressed as before; the General text skips notifyFleetError's text throttle, as the ledger keeps it to one.
    */
-  private notifyParked(name: string, kind: string, topicText: string, generalText: string): void {
+  private notifyParked(name: string, kind: string, topicText: string, generalText: string, again = false): void {
     if (!this.ctx.showParkedNotice) {
       this.notifyIncident(name, kind, topicText);
       this.ctx.notifyFleetError?.(generalText);
@@ -852,7 +855,8 @@ export class InstanceLifecycle {
     // As before: a storm folds the topic notice into its summary; General's is not part of that.
     const stormed = this.ctx.stormSuppressed?.(kind) === true;
     if (stormed) this.ctx.logger.info({ name, kind }, "Incident notification suppressed — included in tmux storm summary");
-    this.ctx.showParkedNotice(name, stormed ? null : topicText, generalText);
+    if (again) this.ctx.showParkedNotice(name, stormed ? null : topicText, generalText, { again });
+    else this.ctx.showParkedNotice(name, stormed ? null : topicText, generalText);
   }
 
   /**
@@ -954,6 +958,9 @@ export class InstanceLifecycle {
     this.authVerifyCache.set(key, { at: Date.now(), promise });
     return promise;
   }
+
+  /** M-5487: the next question asks the CLI again: a person says that they have just signed in. */
+  forgetAuthVerdict(backend: string, profile: string | null): void { this.authVerifyCache.delete(InstanceLifecycle.loginKey(backend, profile)); }
 
   /**
    * Startup pre-flight: warm the per-backend auth verification cache so the
@@ -1238,6 +1245,10 @@ export class InstanceLifecycle {
     daemon.on("message_delivered", (data: { chatId: string; messageId: string; threadId?: string }) => {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "processing", data.threadId);
     });
+    // #3731: a message that asked to interject went another way than first said (the turn was cut short, the CLI refused it, or it was held).
+    daemon.on("message_steered", safeHandler((data: { messageId: string; steer: string }) => {
+      if (data && (data.steer === "interrupted" || data.steer === "refused" || data.steer === "held" || data.steer === "held_unverified")) this.ctx.reportSteer?.(name, data.messageId, data.steer);
+    }, this.ctx.logger, `daemon.message_steered[${name}]`));
     daemon.on("message_confirmed", (data: { chatId: string; messageId: string; threadId?: string }) => {
       if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, data.chatId, data.messageId, "delivered", data.threadId);
       else this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "delivered", data.threadId);
@@ -1715,7 +1726,7 @@ export class InstanceLifecycle {
         this.ctx.logger.error({ err, name }, "MCP auto-restart failed"));
     }, this.ctx.logger, `daemon.mcp_restart_requested[${name}]`));
 
-    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin"; screen?: string }) => {
+    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; waitedMs?: number; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin"; screen?: string }) => {
       // A CLI dialog the daemon will NOT answer on its own. No assist buttons
       // here on purpose: the General "Confirm" assist sends Enter, and Enter is
       // exactly the destructive default for Claude's resume prompt. The text
@@ -1723,9 +1734,15 @@ export class InstanceLifecycle {
       // position, so the human must LOOK and pick the option explicitly — no
       // fixed key sequence; a known dialog whose auto-dismiss did not take gets
       // the keys we would have pressed.
-      this.ctx.eventLog?.insert(name, "dialog_parked", { description: data.description, holdOnly: data.holdOnly, ...this.screenForLog(name, data.screen) });
-      this.ctx.logger.warn({ name, description: data.description, holdOnly: data.holdOnly }, "Instance is parked on a CLI dialog — not auto-answering");
-      if (this.ctx.isPlannedRestart()) return;
+      const again = data.waitedMs !== undefined;   // #5906: a reminder for one already reported (and already in the Log)
+      if (!again) this.ctx.eventLog?.insert(name, "dialog_parked", { description: data.description, holdOnly: data.holdOnly, ...this.screenForLog(name, data.screen) });
+      this.ctx.logger.warn({ name, description: data.description, holdOnly: data.holdOnly, ...(again ? { waitedMs: Math.round(data.waitedMs!) } : {}) }, "Instance is parked on a CLI dialog — not auto-answering");
+      if (this.ctx.isPlannedRestart()) {
+        this.ctx.logger.info({ name, kind: "dialog_parked" }, "Incident notification suppressed — planned restart in progress");
+        return;
+      }
+      const lead = again ? t("inst.dialog_reminder", Math.round(data.waitedMs! / 60_000)) : "";
+      const asks = data.question && !data.unrecognised ? t("inst.dialog_asks", noPlaceMarkers(data.question)) : "";
       // kind === "dialog" is the default bucket for dialogs without a specific
       // interactionKind — it says no more than no kind at all, so the
       // code-owned description stays in the notice instead of the generic
@@ -1743,7 +1760,7 @@ export class InstanceLifecycle {
       if (data.unrecognised) {
         // #1990: the question is a pane line — it may not name a place of its own.
         const asked = data.question ? t("inst.unrecognised_prompt_question", noPlaceMarkers(data.question)) : "";
-        this.notifyParked(name, "dialog_parked", t("inst.unrecognised_prompt", label, asked), t("fleet.unrecognised_prompt", place, asked));
+        this.notifyParked(name, "dialog_parked", lead + t("inst.unrecognised_prompt", label, asked), lead + t("fleet.unrecognised_prompt", place, asked), again);
         return;
       }
       const category = data.kind && data.kind !== "dialog" ? interactionCategory(data.kind, data.backend) : null;
@@ -1758,7 +1775,7 @@ export class InstanceLifecycle {
         ? t("inst.dialog_parked_hold", label, data.description) + (data.advice === "claude-resume" ? " " + t("inst.dialog_parked_hold_claude_resume") : "")
         : t("inst.dialog_parked_stuck", label, data.description) + (data.advice === "claude-resume" ? " " + t("inst.dialog_parked_stuck_claude_resume") : "");
       // #1990: in General, the instance's name links to its topic.
-      this.notifyParked(name, "dialog_parked", text, category ? t("fleet.interaction_parked", place, category) : t("fleet.dialog_parked", place, data.description));
+      this.notifyParked(name, "dialog_parked", lead + text + asks, lead + (category ? t("fleet.interaction_parked", place, category) : t("fleet.dialog_parked", place, data.description)) + asks, again);
     }, this.ctx.logger, `daemon.dialog_parked[${name}]`));
 
     // M-4238: an answer AgEnD made that a person would want to see: a line on the agent's Log tab.
@@ -1776,6 +1793,11 @@ export class InstanceLifecycle {
     }, this.ctx.logger, `daemon.dialog_answer_unconfirmed[${name}]`));
 
     // #2897: the held dialog is gone (closed, answered, auto-answered) — its notices go with it.
+    // #5906: AgEnD declined a command too long to show in full: the person is told what happened and why, never the command.
+    daemon.on("dialog_declined", safeHandler((data: { name: string; reason: string }) => {
+      const label = this.ctx.fleetConfig?.instances[name]?.display_name?.trim() || name;
+      this.notifyIncident(name, "dialog_declined", t("inst.command_declined", label, data.reason));
+    }, this.ctx.logger, `daemon.dialog_declined[${name}]`));
     daemon.on("dialog_unparked", safeHandler(() => this.ctx.resolveParkedNotice?.(name), this.ctx.logger, `daemon.dialog_unparked[${name}]`));
 
     daemon.on("dialog_answer_ignored", safeHandler((data: { name: string; description: string; attempts: number; holdsDeliveries: boolean }) => {
@@ -2606,6 +2628,13 @@ export class InstanceLifecycle {
       await daemon.abortStartup().catch(err =>
         this.ctx.logger.warn({ err, name }, "Failed to dispose a superseded start"));
       throw new SupersededStartError(name);
+    }
+    // M-5516: the room may have been switched to restricted while this start was on its way. A terminal agent then says it needs
+    // a restart; an ACP one can't take the limits and isn't registered.
+    try { this.ctx.configureClassicRestriction?.(name, daemon); }
+    catch (refused) {
+      await daemon.abortStartup().catch(err => this.ctx.logger.warn({ err, name }, "Failed to dispose a start its room no longer allows"));
+      throw refused;
     }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);

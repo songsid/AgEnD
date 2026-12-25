@@ -57,7 +57,7 @@ const WAITING = [{ name: "dev", crashedAt: 1 }];
  */
 const MIDDAY = Date.UTC(2026, 9, 31, 4, 0);   // 12:00 Taipei
 
-function hubRig(waiting: Array<{ name: string; crashedAt: number }> = WAITING, at = MIDDAY) {
+function hubRig(waiting: Array<{ name: string; crashedAt?: number }> = WAITING, at = MIDDAY, more: Partial<NeedsYouHubContext> = {}) {
   vi.useFakeTimers();
   vi.setSystemTime(at);
   setLocale("zh-TW");
@@ -72,7 +72,7 @@ function hubRig(waiting: Array<{ name: string; crashedAt: number }> = WAITING, a
     noticeTarget: () => ({ chatId: "-100123" }), instanceTopic: () => undefined,
     isFleetAdmin: () => true, fleetAdmins: () => [], emitSse: () => {}, acknowledge: () => false,
     settings: () => ({ liveMessage: true, dm: false }), stopping: () => false, t,
-    log: (_level, message) => { logs.push(message); },
+    log: (_level, message) => { logs.push(message); }, ...more,
   };
   const hub = new NeedsYouHub(ctx);
   hub.start();
@@ -98,6 +98,17 @@ describe("#1751 real hub → renderer → Telegram edits", () => {
     expect(r.edits).toHaveLength(1); // The persisted pointer needs one successful render this lifecycle.
     expect(r.edits[0].text).toContain("📥 等你處理");
     expect(r.logs.some(x => x.includes("posting a new one"))).toBe(false);
+  });
+
+  it("S-699: one more unanswered question changes the line at once, on the web and in chat: the same item, still read, no new message", async () => {
+    let count = 2; const since = MIDDAY - 50 * 3_600_000, web: any[] = [];
+    const r = hubRig([{ name: "dev" }], MIDDAY, { hubUnanswered: () => [{ agent: "dev", count, since }], emitSse: (event, data: any) => { if (event === "needs") web.push(data.items); } });
+    await vi.advanceTimersByTimeAsync(EDIT_MIN_MS + RENEW_MS); const edits = r.edits.length; expect(r.edits.at(-1)!.text).toContain("最近 2 個問題"); expect(web).toHaveLength(1);
+    r.hub.recompute(); await vi.advanceTimersByTimeAsync(EDIT_MIN_MS); expect([web.length, r.edits.length], "nothing new, nothing sent").toEqual([1, edits]);
+    count = 3; r.hub.recompute(); expect(web).toHaveLength(2); await vi.advanceTimersByTimeAsync(EDIT_MIN_MS);
+    expect(r.edits).toHaveLength(edits + 1); expect(r.edits.at(-1)!.text).toContain("最近 3 個問題"); expect(r.posts).toEqual([]);
+    const [before, after] = web.map(list => list.find((i: any) => i.reason === "hub_unanswered")); expect([before.hubUnanswered.count, after.hubUnanswered.count]).toEqual([2, 3]); expect(after.id).toBe(before.id);
+    const { occurrence, isRead } = await import("../src/ui/shared/needs-read.js" as string), { key, revision } = occurrence(before); expect(isRead(after, { [key]: revision }), "read stays read").toBe(true);
   });
 
   it("M-2209: across 00:00 UTC the day-scale age rolls over — one edit with the new age, still no post", async () => {

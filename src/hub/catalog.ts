@@ -1,3 +1,4 @@
+import { unansweredAnywhere } from "./rooms/unanswered.js";
 import { effectiveExposureState, exposureShared, exposureSharedSql } from "./exposure-state.js";
 import { prepareGroupGrantChange, replacingNested } from "./grant-change-preview.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
@@ -126,7 +127,7 @@ export function grantApplies(grant: HubGrant, exposure: HubExposure, asker: Pers
 }
 
 export interface HubCatalogView {
-  mine: readonly (HubExposure & { canAskAsOwner?: true; grants: readonly (HubGrant & { subjectName: string; subjectLogin: string; subjectSignedIn?: boolean })[] })[];
+  mine: readonly (HubExposure & { canAskAsOwner?: true; unanswered?: { count: number; since: number }; grants: readonly (HubGrant & { subjectName: string; subjectLogin: string; subjectSignedIn?: boolean })[] })[];
   askable: readonly { exposure: HubExposure; grant: HubGrant; ownerName: string }[];
   /** Present only in an explicitly selected room-picker/invitation view. Never a direct-chat grant. */
   findable?: readonly { exposure: HubExposure; ownerName: string }[];
@@ -422,7 +423,9 @@ export class HubCatalogService {
           return stored && stored.revision === grant.revision && stored.state === "active" && stored.expires_at > this.core.now();
         }).map(grant => grant.subject.kind === "person" ? ({ ...grant, subjectSignedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(grant.subject.person)) }) : grant);
         // New chat uses this hint for discovery. Opening the room checks the exact exposure and asker together.
-        return [{ ...exposure, grants, ...(canAsk && exposure.state === "published" ? { canAskAsOwner: true as const } : {}) }];
+        // S-699: an agent that leaves room questions unanswered says so to its owner here too, whatever version the Fleet has.
+        const unanswered = unansweredAnywhere(db, exposure.id);
+        return [{ ...exposure, grants, ...(unanswered ? { unanswered } : {}), ...(canAsk && exposure.state === "published" ? { canAskAsOwner: true as const } : {}) }];
       });
       return use({ mine: visibleMine, askable: selectAskable(db, projectGrantList(subjectProof, proof => askable.filter(candidate => {
       const e = readExposure(db, candidate.exposure.id), g = readGrant(db, candidate.grant.id);

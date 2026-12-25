@@ -30,7 +30,7 @@ import { codexMetadataHomes } from "./backend/codex-metadata.js";
 import { claudeMinimumError, cliVersionBelow } from "./claude-model-minimum.js";
 import { quotaNoticeProblem } from "./quota-notice-config.js";
 import { quotaHistoryCount, quotaAfterInput } from "./pane-quota-history.js";
-import { dialogScreenText } from "./dialog-screen-text.js";
+import { dialogQuestion, dialogScreenText } from "./dialog-screen-text.js";
 import { readActiveKiroModel } from "./backend/kiro.js";
 import { dashboardAccessOf } from "./dashboard-permissions.js";
 import { sendPackSources } from "./web-office-pack-read.js";
@@ -158,10 +158,10 @@ import { codexPackageProblemMessage } from "./backend/codex-package.js";
 import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
-import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
+import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
 import { unrecognisedPromptShape, type PromptShape } from "./unrecognised-prompt.js";
 import { selectionCard } from "./selection-card.js";
-import type { InteractionOwner, InteractionSnapshot } from "./backend/types.js";
+import type { InteractionKind, InteractionOwner, InteractionSnapshot } from "./backend/types.js";
 import type { KiroLogLaunch } from "./kiro-log-gate.js";
 
 
@@ -200,6 +200,7 @@ const DELIVERY_HELD_LOG_MS = 60_000;
 const DELIVERY_HELD_TELL_MS = 10 * 60_000;
 /** M-5386: a wait that gave up is usually followed at once by the next one: the same hold, unless none comes within this. */
 const DELIVERY_HELD_GAP_MS = 2 * 60_000;
+type HoldClock = { since: number; mono: number };
 // Tools whose success proves the agent performed an outbound action this turn.
 // While any of these succeeded, a dead-MCP proxy reply would duplicate output.
 const TURN_OUTBOUND_TOOLS = new Set([
@@ -779,6 +780,12 @@ const CODEX_SWITCH_ROLLOUT_READ = 4 * 1024 * 1024;
 interface CodexSwitchBefore { rollout: { path: string; offset: number } | null; answers: number; version: string | null }
 /** A blocking dialog still on screen this long after first being seen is reported for a human. */
 const DIALOG_PARKED_NOTIFY_MS = 60_000;
+/** #5906: one AgEnD never answers (`holdOnly`) has nothing to wait for: reported after this long, once it is no repaint. */
+const DIALOG_HELD_NOTIFY_MS = 10_000;
+/** #5906: a reported dialog still on screen is said again this long after the report, then each time after the last one. */
+const DIALOG_REMINDER_MS = [15 * 60_000, 60 * 60_000];
+/** #5906 (leader 12-24): a prompt no table knows is a reading of the screen's shape, which can be wrong: this many reminders at most. */
+const UNRECOGNISED_REMINDERS_MAX = 3;
 /** #2675: a card a person can answer from the chat is posted once it has been on screen, unchanged, this long. */
 const REMOTE_CARD_STABLE_MS = 1_500;
 /** #1691: a prompt no table knows must sit unchanged this long (monotonic) before it holds deliveries and is reported. */
@@ -1685,6 +1692,12 @@ export class Daemon extends EventEmitter {
   private heldReasonLoggedKey: string | null = null;
   private dialogParkedInteractionEpisode: number | null = null;
   private dialogParkedReported = false;
+  /** #5906: since when (monotonic) every read has shown a hold-only entry of the tracked dialog; null: the last one did not. */
+  private dialogHeldSince: number | null = null;
+  /** #5906: when (monotonic) the tracked dialog was last said, first seen, and how many reminders went out. */
+  private dialogSaidAt = 0;
+  private dialogFirstSeenAt = 0;
+  private dialogReminders = 0;
   /**
    * #2897: a "needs a human" notice is out for a dialog, and what it lives with: "parked" — the parked clock (retired when
    * that dialog leaves the pane or another replaces it); "answer" — an answer episode of a dialog the parked clock does
@@ -1766,6 +1779,9 @@ export class Daemon extends EventEmitter {
   } | null = null;
   /** Current stdin-owning runtime dialog, independent from execution state. */
   private inputBlockedDialogKey: string | null = null;
+  /** #5906: what kind of dialog that is, for a notice (never the pattern it is matched by). */
+  private inputBlockedDialogKind: InteractionKind = "dialog";
+  private inputBlockedDialogQuestion: string | null = null;
   private readonly interactionObservation = new InteractionObservation();
   private interactionConfirmationTimer: ReturnType<typeof setTimeout> | null = null;
   private interactionOutputRevision = 0;
@@ -3053,7 +3069,8 @@ export class Daemon extends EventEmitter {
   private classicRestrictionFailed = false;
   private classicRestrictionNeedsRestart = false;
   setClassicRestriction(input: ClassicRestrictionInput): void {
-    if (this.runtimeIdentity?.kind !== "classic") {
+    // M-5516: a room's sub-topic starts as a fleet agent, and takes its room's limits too.
+    if (this.runtimeIdentity?.kind !== "classic" && subTopicOf(this.config)?.room === undefined) {
       if (input?.mode === "legacy") return; // The optional adapter also sees existing/default-kind starts.
       throw Error("Classic restriction requires a Classic room");
     }
@@ -4197,7 +4214,7 @@ export class Daemon extends EventEmitter {
     if (this.claudeSessionIssue()) return t("needs.reason.claude_session_refused");
     if (this.staleAuthIssue()) return t("inst.codex_stale_auth");
     if (this.pauseWakeState !== "active") return t("delivery.hold_state", this.pauseWakeState);
-    if (this.inputBlockedDialogKey !== null) return t("delivery.hold_dialog", this.inputBlockedDialogKey);
+    if (this.inputBlockedDialogKey !== null) return t("delivery.hold_dialog", [interactionCategory(this.inputBlockedDialogKind, this.config.backend ?? "claude-code"), this.inputBlockedDialogQuestion].filter(Boolean).join(" — "));
     if (this.authFailureUnresolved) return t("delivery.hold_auth");
     if (this.instanceState === "stuck") return t("delivery.hold_stuck");
     return null;
@@ -5813,6 +5830,7 @@ export class Daemon extends EventEmitter {
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
             let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
             let noticeRequest: string | undefined;   // Prism #5165 P2: the request that attempt answered
+            let declinedReason: string | undefined;  // #5906: what the person is told once that denial is confirmed
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5849,6 +5867,7 @@ export class Daemon extends EventEmitter {
                   const owed = this.pendingDialogNotice;
                   noticeAttempt = ++this.dialogNoticeAttempt;
                   try { noticeRequest = notice.completeRequest?.(keyScreen) || undefined; } catch { noticeRequest = undefined; }
+                  try { declinedReason = dialog.declinedReason?.(keyScreen) || undefined; } catch { declinedReason = undefined; }
                   this.pendingDialogNotice = owed && owed.label === notice.label
                     ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
                     : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
@@ -5892,6 +5911,7 @@ export class Daemon extends EventEmitter {
               }
               // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
               if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
+              if (declinedReason) this.emit("dialog_declined", { name: this.name, reason: declinedReason });
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
                 this.unverifyInteraction(afterKeysMono, afterKeysOrder, afterKeysPane);
                 followUpFailure = "capture-watermark";
@@ -11462,6 +11482,7 @@ export class Daemon extends EventEmitter {
           ? "request-context-held" as const : this.spawning || settleGeneration !== this.spawnGeneration ? "spawn-started" as const : false;
         const residue = await this.clearRestoredInputDraft(handingOffToNativeQueue, writeCurrent);
         if (residue === "stale") return stale();
+        if (residue === "clear") this.endRefusedHold(); else this.noteDeliveryRefused(residue !== "unreadable");
         if (residue !== "clear") return this.failDelivery(verdict, status, "input-residue", residue);
         let newlyBound: RequestContextTurnSnapshot | null = null;
         const written = await this.writeMessageToPane(
@@ -11867,6 +11888,7 @@ export class Daemon extends EventEmitter {
   private updateInputBlockedState(pane: string, dialogs = this.runtimeDialogs()): RuntimeDialog | null {
     const active = dialogs.find(dialog => dialog.inputBlocked && Daemon.dialogMatches(dialog, pane)) ?? null;
     const nextKey = active ? Daemon.dialogKey(active) : null;
+    if (active) { this.inputBlockedDialogKind = active.interactionKind ?? "dialog"; this.inputBlockedDialogQuestion = dialogQuestion(active.pattern, pane); }
     if (nextKey !== this.inputBlockedDialogKey) {
       this.inputBlockedDialogKey = nextKey;
       this.emit("input_blocked", {
@@ -12270,7 +12292,7 @@ export class Daemon extends EventEmitter {
     if (episode.ignored < DIALOG_ANSWER_IGNORED_MAX || episode.reported) return;
     episode.reported = true;
     // The time-based "parked" report would say the same thing again a minute later.
-    if (this.dialogParkedKey === Daemon.dialogKey(dialog)) this.dialogParkedReported = true;
+    if (this.dialogParkedKey === Daemon.dialogKey(dialog)) { this.dialogParkedReported = true; this.dialogSaidAt = performance.now(); this.dialogReminders = 0; }
     const holdsDeliveries = dialog.blocksDelivery === true || dialog.holdOnly === true;
     this.logger.warn({ dialog: dialog.description, attempts: episode.ignored, holdsDeliveries },
       "Runtime dialog is ignoring AgEnD's answer — reporting for a human");
@@ -12457,6 +12479,7 @@ export class Daemon extends EventEmitter {
       this.heldReasonLoggedKey = null;
       this.dialogParkedInteractionEpisode = null;
       this.dialogParkedReported = false;
+      this.dialogHeldSince = null;
       this.mcpSigninParkId = null;
       // #2897: whatever it posted is out of date — the fleet takes its notices back.
       this.retireParkedNotice("parked");
@@ -12489,23 +12512,40 @@ export class Daemon extends EventEmitter {
       this.dialogParkedSince = Date.now();
       this.dialogParkedKey = key;
       this.dialogParkedReported = false;
+      this.dialogFirstSeenAt = performance.now();
+      this.dialogHeldSince = dialog.holdOnly ? this.dialogFirstSeenAt : null;
       return;
     }
     // #1691: the catch-all waited its minute before it became active; it is reported on the next scan.
     const unrecognised = dialog === this.unrecognisedPromptDialog;
     if (unrecognised && this.unrecognisedPrompt?.reportedElsewhere) this.dialogParkedReported = true;
-    if (!this.dialogParkedReported && Date.now() - this.dialogParkedSince >= (unrecognised ? 0 : DIALOG_PARKED_NOTIFY_MS)) {
+    // #5906: an entry AgEnD answers and the hold behind it share one key, so the shorter wait counts only reads of the hold;
+    // AgEnD's own switch dialog is its to answer. A hold with a card to answer is already in the chat: it keeps the minute.
+    const now = performance.now();
+    if (!dialog.holdOnly || this.ownSwitch) this.dialogHeldSince = null; else this.dialogHeldSince ??= now;
+    const held = this.dialogHeldSince !== null && now - this.dialogHeldSince >= DIALOG_HELD_NOTIFY_MS && !dialog.remoteCard?.(pane);
+    const question = unrecognised ? null : dialogQuestion(dialog.pattern, pane);
+    const report = { name: this.name, description: dialog.description, holdOnly: dialog.holdOnly === true,
+      ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
+      ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" }
+        : dialog.interactionKind ? { kind: dialog.interactionKind, backend: this.config.backend ?? "claude-code" } : {}),
+      ...(question ? { question } : {}),
+      ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) };
+    if (!this.dialogParkedReported && (held || Date.now() - this.dialogParkedSince >= (unrecognised ? 0 : DIALOG_PARKED_NOTIFY_MS))) {
       this.dialogParkedReported = true;
+      this.dialogSaidAt = now;
+      this.dialogReminders = 0;
       this.parkedNoticeOut = "parked";
       this.logger.warn({ dialog: dialog.description, parkedForMs: Date.now() - this.dialogParkedSince },
         "CLI dialog is still on screen — not auto-answering, reporting for a human");
       const screen = dialogScreenText(pane);
-      this.emit("dialog_parked", { name: this.name, description: dialog.description, holdOnly: dialog.holdOnly === true,
-        ...(screen ? { screen } : {}),
-        ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
-        ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" } : {}),
-        ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) });
+      this.emit("dialog_parked", { ...report, ...(screen ? { screen } : {}) });
       if (signin) this.setMcpSigninHeld({ connector: signin.server, since: this.dialogParkedSince });
+    } else if (this.dialogParkedReported && this.parkedNoticeOut === "parked" && !(unrecognised && this.dialogReminders >= UNRECOGNISED_REMINDERS_MAX)
+      && now - this.dialogSaidAt >= DIALOG_REMINDER_MS[Math.min(this.dialogReminders, DIALOG_REMINDER_MS.length - 1)]!) {
+      this.dialogSaidAt = now;
+      this.dialogReminders++;
+      this.emit("dialog_parked", { ...report, waitedMs: now - this.dialogFirstSeenAt });
     }
   }
 
@@ -13384,13 +13424,20 @@ export class Daemon extends EventEmitter {
    * M-5386: the waits for an idle pane that follow one another without a delivery getting through. 12-23: AgEnD had lost
    * track of four agents' windows, each message waited up to 30 minutes, then the next, and only the log said so.
    */
-  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; endedMono: number; told: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
+  private deliveryHold: {
+    /** Since when the agent has sat idle, and since when its input box has refused messages (M-5538): for a screen AgEnD can't read, or for `text` left in it (M-5539). `told`: the one that is listed. */
+    idle: HoldClock | null; refused: (HoldClock & { text: boolean }) | null; told: HoldClock | null;
+    waits: number; endedMono: number; gap: ReturnType<typeof setTimeout> | null;
+  } | null = null;
   /** The hold Needs you lists: since when this agent has sat idle with deliveries waiting; null while there is none to tell. */
-  heldDeliveries(): { since: number } | null { const hold = this.deliveryHold; return hold?.told && hold.idle ? { since: hold.idle.since } : null; }
+  heldDeliveries(): { since: number; unsentText?: true } | null {
+    const hold = this.deliveryHold;
+    return hold?.told ? { since: hold.told.since, ...(hold.refused?.text ? { unsentText: true as const } : {}) } : null;
+  }
   private beginDeliveryHold(): NonNullable<typeof this.deliveryHold> {
     const last = this.deliveryHold;
     if (last && last.waits === 0 && !last.told && performance.now() - last.endedMono > DELIVERY_HELD_GAP_MS) this.deliveryHold = null;
-    const hold = this.deliveryHold ??= { idle: null, waits: 0, endedMono: 0, told: false, gap: null };
+    const hold = this.deliveryHold ??= { idle: null, refused: null, told: null, waits: 0, endedMono: 0, gap: null };
     if (!hold.told) this.noteHoldIdle(hold);
     if (hold.gap) { clearTimeout(hold.gap); hold.gap = null; }
     hold.waits++;
@@ -13404,13 +13451,39 @@ export class Daemon extends EventEmitter {
     if (this.instanceState !== "idle" || this.inputBlockedDialogKey !== null) hold.idle = null;
     else hold.idle ??= { since: Date.now(), mono: performance.now() };
   }
-  private tellDeliveryHold(hold: NonNullable<typeof this.deliveryHold>): void {
+  private tellDeliveryHold(hold: NonNullable<typeof this.deliveryHold>, atRefusal = false): void {
     if (this.deliveryHold !== hold) return;
     this.noteHoldIdle(hold);
-    const told = hold.idle !== null && performance.now() - hold.idle.mono >= DELIVERY_HELD_TELL_MS;
+    const long = (clock: HoldClock | null) => clock && performance.now() - clock.mono >= DELIVERY_HELD_TELL_MS ? clock : null;
+    // The refusals' clock runs on while the agent works, so only a refusal may tell by it: a message that waits for that
+    // work to end waits as it should. What is told stays until the agent is at work again; then both start over.
+    const told = hold.told ? (atRefusal || hold.idle ? hold.told : null) : long(hold.idle) ?? (atRefusal ? long(hold.refused) : null);
     if (told === hold.told) return;
+    if (!told) hold.refused = null;
     hold.told = told;
-    this.emit("deliveries_held", { name: this.name, held: told });
+    this.emit("deliveries_held", { name: this.name, held: told !== null });
+  }
+  /**
+   * M-5538: the pane read idle, but its input box can't take the message (agy drew a panel this build couldn't read under
+   * it). Each retry's wait ends "idle" at once, so without this every one of them ended the hold and nobody was told.
+   * M-5539: or it holds `text` that isn't AgEnD's to clear. That is told in its own words: a restart would lose the text.
+   */
+  private noteDeliveryRefused(text: boolean): void {
+    const hold = this.beginDeliveryHold();
+    const retold = !!hold.told && text !== !!hold.refused?.text;
+    hold.refused ??= { since: Date.now(), mono: performance.now(), text };
+    hold.refused.text = text;
+    this.tellDeliveryHold(hold, true);
+    if (retold) this.emit("deliveries_held", { name: this.name, held: true });
+    this.endDeliveryHold(hold, false);
+  }
+  /** The input box is empty and takes this message: the refusals are over. */
+  private endRefusedHold(): void {
+    const hold = this.deliveryHold;
+    if (!hold?.refused) return;
+    hold.refused = null;
+    if (hold.waits > 0) return;              // another delivery still waits: its own end settles the hold
+    hold.waits = 1; this.endDeliveryHold(hold, true);
   }
   private endDeliveryHold(hold: NonNullable<typeof this.deliveryHold>, delivered: boolean): void {
     hold.waits--;
@@ -13420,7 +13493,7 @@ export class Daemon extends EventEmitter {
       this.deliveryHold = null;
       if (hold.told) this.emit("deliveries_held", { name: this.name, held: false });
     };
-    if (delivered) { clear(); return; }
+    if (delivered && !hold.refused) { clear(); return; }
     if (hold.waits > 0) return;
     hold.endedMono = performance.now();
     if (!hold.told) return;   // nothing is listed, so nothing has to be taken back: the next wait sees how long ago this was

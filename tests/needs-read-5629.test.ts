@@ -11,10 +11,10 @@ const visibility = {
   terminal_input: false, codex_policy_recourse: false, general_windows_offline: false, general_location_hold: false,
   model_unavailable: false, model_switch: true, auth_paused: false, stale_auth: false, claude_session_refused: false,
   crashed: false, usage_limit: false, native_pane_hold: false, backend_missing: false, mcp_missing: true,
-  connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, missed_offline: true, task_review: false,
+  connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, unsent_text: false, missed_offline: true, task_review: false,
   task_blocked: false, task_stalled: false, backend_signin: false, config_invalid: false, config_fallback: false,
   hub_proposal: false, hub_execution_hold: false, hub_unavailable: false, hub_member_unavailable: false,
-  hub_share_lapsed: false, hub_access: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
+  hub_share_lapsed: false, hub_share_blocked: false, hub_access: false, hub_unanswered: false, hub_policy_setup: false, tmux_hold: false, sub_topic_uncommitted: false,
   web_prompt: false, hub_owner_question: false, contact_verify_needed: false,
 } satisfies Record<NeedsYouReason | "web_prompt" | "hub_owner_question" | "contact_verify_needed", boolean>;
 function mark(item: unknown) {
@@ -42,6 +42,8 @@ describe("display-only reads", () => {
       [{ hostAlert: { level: "warning" } }, { hostAlert: { level: "urgent" } }],
     ]) expect(isRead(two, mark(one))).toBe(false);
     expect(isRead({ hostAlert: { value: 22, updatedAt: 20 } }, mark({ hostAlert: { value: 21, updatedAt: 19 } }))).toBe(true);
+    const quiet = { id: "hub-unanswered:notes:1", type: "hub", reason: "hub_unanswered", since: 1 };   // S-699: one more question is no new item
+    expect(isRead({ ...quiet, hubUnanswered: { count: 9 } }, mark({ ...quiet, hubUnanswered: { count: 8 } }))).toBe(true);
     expect(isRead(proposalNeed({ id: "p", remaining_ms: 5 }), mark(proposalNeed({ id: "p", remaining_ms: 6 })))).toBe(true);
     expect(isRead(updateNeedOf({card:{ failureId: "new" }}, "failed"), mark(updateNeedOf({card:{ failureId: "old" }}, "failed")))).toBe(false);
     const quota = { stateHash: "same", resetsAt: 10, resetPassed: false };

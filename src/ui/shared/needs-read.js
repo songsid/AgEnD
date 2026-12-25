@@ -12,7 +12,7 @@ function fingerprint(value) {
 }
 
 export function occurrence(item) {
-  const { hostAlert, quotaGroup, prompt, requestContextCutover, ...row } = item;
+  const { hostAlert, quotaGroup, prompt, requestContextCutover, hubUnanswered, ...row } = item;   // hubUnanswered: a count that grows (S-699)
   // Exclude sampled measurements, moving countdowns and incidental render revisions.
   const key = fingerprint([row.type, row.id]);
   const revision = fingerprint([row,

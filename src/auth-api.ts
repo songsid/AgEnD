@@ -87,6 +87,7 @@ export type TotpSignInResult =
 export interface AuthApiContext {
   readonly webToken: string | null;
   readonly webSessions: WebSessionStore | null;
+  readonly webSigninFailures?: import("./web-signin-failures.js").WebSigninFailures;
   readonly webLoginCodes: WebLoginCodes | null;
   /** #1920 step 4: guests' codes (local sign-in), one per account — tried before the admins' code, never counted by it. */
   readonly webGuestLoginCodes?: GuestLoginCodes | null;
@@ -238,7 +239,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // #1629 r4 §3: links the signed-in person's owner CSS (static code; the stylesheet itself is session-gated).
     "owner-css.js",
     // #1629: agents' themes on their own chat surfaces (static code; the themes are read behind the gate).
-    "app-themes.js",
+    "app-themes.js", "first-look.js",
     "theme-picker.js",
     // #1629 r4 §1: the identity card (Details, the chat header, and View — whose anonymous reader sees cards too).
     "identity-card.js", "card-strings.js",
@@ -584,12 +585,13 @@ export function handleAuthRequest(
       const result = signIn({ exposureId: gateway?.exposureId, peer, account: body.account as string | undefined, code: body.code, browser: { id: browserId, address }, knownCookie });
       const withCookies = (extra: Record<string, string | string[]> = {}): Record<string, string | string[]> => ({ ...extra, ...(issued.length ? { "Set-Cookie": issued } : {}) });
       if (result.kind === "paused") {
+        ctx.webSigninFailures?.record(req, "authenticator", "paused");
         json(res, 429, { error: "paused", retryAfterMs: result.retryAfterMs }, withCookies({ "Retry-After": String(Math.ceil(result.retryAfterMs / 1000)) }));
         return;
       }
       if (result.kind === "closed") { json(res, 404, { error: "not_found" }); return; }
       if (result.kind === "unavailable") { json(res, 503, { error: "unavailable" }, withCookies()); return; }
-      if (result.kind === "wrong") { ctx.logger.debug("authenticator sign-in refused"); json(res, 401, { error: "wrong_code" }, withCookies()); return; }
+      if (result.kind === "wrong") { ctx.webSigninFailures?.record(req, "authenticator", "invalid"); json(res, 401, { error: "wrong_code" }, withCookies()); return; }
       for (const previous of readSessionCookies(gateReq, token)) {
         if (sessions.authenticate(previous, tokenEpoch(token), { touch: false, surface: gateway?.surface ?? "local", exposureId: gateway?.exposureId })) sessions.revokeById(previous);
       }
@@ -722,18 +724,19 @@ export function handleAuthRequest(
         : guestCodes?.match(body.code, tokenEpoch(token), audience) ?? codes.redeem(body.code, tokenEpoch(token), audience, redeemContext);
       if (result.kind === "invalid") guestCodes?.recordWrong(body.code);
       if (result.kind === "paused") {
+        ctx.webSigninFailures?.record(req, "code", "paused");
         json(res, 429, { error: LOGIN_PAUSED_MESSAGE }, { "Retry-After": String(Math.ceil(result.retryAfterMs / 1000)) });
         return;
       }
       if (result.kind === "invalid") {
-        ctx.logger.debug("web sign-in refused");
+        ctx.webSigninFailures?.record(req, "code", codes.pausedForMs(audience) > 0 || (guestCodes?.pausedForMs() ?? 0) > 0 ? "paused" : "invalid");
         json(res, 401, { error: LOGIN_REFUSED_MESSAGE });
         return;
       }
       // A guest code signs in only its account, and only while that account is still a guest with something to see
       // (guest sign-in turned off, the account made an admin or out of scope since the code went out: refused).
       if (result.tier === "guest" && (!result.recipient || !ctx.guestSignInAllowed?.(result.recipient))) {
-        ctx.logger.info("Guest web sign-in refused: the account is no longer admitted");
+        ctx.webSigninFailures?.record(req, "code", "guest");
         json(res, 401, { error: LOGIN_REFUSED_MESSAGE });
         return;
       }
@@ -876,6 +879,18 @@ export function handleAuthRequest(
     const issued = ctx.webLoginCodes.issue({ tier: "admin", epoch: tokenEpoch(token), host: true, ...(bootstrap ? { bootstrap: true as const } : {}) });
     ctx.logger.info({ source: "cli", ...(issued.bootstrap ? { bootstrap: true } : {}) }, "Web login code issued");
     json(res, 200, { code: issued.display, expiresAt: issued.expiresAt, ...(issued.bootstrap ? { bootstrap: true } : {}) });
+    return true;
+  }
+
+  // Private to a signed-in admin on the direct dashboard. Keep off the public route allowlist.
+  if (path === "/auth/signin-failures") {
+    res.setHeader("Cache-Control", "no-store");
+    if (gatewayRequestContext(req) || method !== "GET") { json(res, 404, { error: "not_found" }); return true; }
+    const auth = authorizeSession(gateReq, ctx.webToken, ctx.webSessions, { touch: false });
+    if (auth.kind === "reject" || auth.session.tier !== "admin" || auth.session.surface !== "local") {
+      json(res, 403, { error: "admin_only" }); return true;
+    }
+    json(res, 200, { failures: ctx.webSigninFailures?.recent() ?? [] });
     return true;
   }
 

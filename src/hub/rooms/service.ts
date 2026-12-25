@@ -39,6 +39,7 @@ import type { HubLinkContext } from "../server.js";
 import { RoomAutomation } from "./automation.js";
 import { PersonAgentPacer } from "../fairness.js";
 import { finishExternalAnswer } from "./delivery-state.js";
+import { missedInRoom, missedRead, unansweredInRoom } from "./unanswered.js";
 import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
@@ -79,7 +80,8 @@ const unreadPosts = (room: "?" | "viewer.room_id") => `FROM hub_room_posts p
   LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
   LEFT JOIN hub_room_posts original ON original.id=p.answer_to
   WHERE p.room_id=${room} AND p.deleted_at IS NULL AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')`;
-const UNREAD_FOR_VIEWER = `SELECT COUNT(*) ${unreadPosts("viewer.room_id")}
+// S-679: and the viewer's own questions that ended with no answer since they last read the room.
+const UNREAD_FOR_VIEWER = `SELECT (SELECT COUNT(*) FROM hub_room_missed x WHERE x.member_id=viewer.id)+COUNT(*) ${unreadPosts("viewer.room_id")}
   AND p.sequence>=viewer.joined_sequence AND COALESCE(l.audience_sequence,p.sequence)>=viewer.joined_sequence
   AND p.sequence>viewer.read_sequence AND (p.author_kind<>'person' OR p.author_subject<>viewer.subject)
   AND (p.answer_to IS NULL OR original.sequence>=viewer.joined_sequence)`;
@@ -333,7 +335,10 @@ export class HubGroupRooms {
     this.agents.sweep(roomId);
     this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
+  /** S-699: called after a change that can alter which agents leave questions unanswered. */
+  onAnswersChanged?: () => void;
   private emit(event: RoomEvent): void {
+    if (event.type === "message.added" || event.type === "message.updated" || event.type === "member.changed" || event.type === "room.changed") this.onAnswersChanged?.();
     this.replay?.record(event);
     let dispatch: RoomDispatch | undefined;
     const notify = (person: string, unread?: UnreadSnapshot, member?: UnreadMember) => {
@@ -369,10 +374,10 @@ export class HubGroupRooms {
       p.answer_to, original.sequence parent ${unreadPosts("?")} AND p.sequence>=? LIMIT ?`)
       .all(roomId, start, STREAM_UNREAD_POSTS + 1) as { sequence: number; author_kind: string; author_subject: string; audience: number; answer_to: string | null; parent: number | null }[];
     if (posts.length > STREAM_UNREAD_POSTS) return;
-    const counts = new Map<string, UnreadSnapshot>();
+    const counts = new Map<string, UnreadSnapshot>(), missed = missedInRoom(db, roomId);
     for (const member of members) {
       const floor = member.joined_sequence;
-      let count = 0;
+      let count = missed.get(member.id) ?? 0;
       for (const post of posts) {
         if (post.sequence >= floor && post.sequence > member.read_sequence && post.audience >= floor &&
           (post.author_kind !== "person" || post.author_subject !== member.subject) &&
@@ -802,8 +807,8 @@ export class HubGroupRooms {
   }
   private unread(db: DB, roomId: string, member: UnreadMember): number {
     return (db.prepare(`SELECT (${UNREAD_FOR_VIEWER}) AS n FROM
-      (SELECT ? AS room_id, ? AS joined_sequence, ? AS read_sequence, ? AS subject) viewer`)
-      .get(roomId, member.joined_sequence, member.read_sequence, member.subject) as { n: number }).n;
+      (SELECT ? AS id, ? AS room_id, ? AS joined_sequence, ? AS read_sequence, ? AS subject) viewer`)
+      .get(member.id, roomId, member.joined_sequence, member.read_sequence, member.subject) as { n: number }).n;
   }
   /** The viewer index bounds the scan to joined rooms. Count posts separately from
    * members so a room with many readers never multiplies its post history. */
@@ -1083,11 +1088,13 @@ export class HubGroupRooms {
         if (!catalogs.has(fleetId)) catalogs.set(fleetId, this.looks ? this.looks(fleetId, db, transportState) : null);
         return catalogs.get(fleetId)?.get(exposureId) ?? null;
       };
+      // S-679: how many questions in a row each agent left unanswered here. Not for an AI app: its people see it on the page.
+      const silent = ctx.application ? undefined : unansweredInRoom(db, id, own.joined_sequence);
       const members = (db.prepare("SELECT * FROM hub_room_members WHERE room_id=? ORDER BY kind,id").all(id) as MemberRow[]).map(m => {
         if (m.kind === "assistant") return { id: "assistant", kind: m.kind, name: "Hub assistant", role: m.role, presence: this.assistant.presence(id) };
         if (m.kind === "agent") { const e = readExposure(db, m.subject), look = memberLook(e?.fleet_id ? lookOf(e.fleet_id, m.subject) : null); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, ...(look ? { look } : {}), ...agentIntro(db,m.subject), role: m.role,
           ...(e ? { agentKind: e.source_kind === "personal" ? "personal" as const : "fleet" as const } : {}),
-          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presenceFor(m.subject, me, db), canAsk: canAsk.has(m.subject) || ownerAsks(m.subject) }; }
+          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presenceFor(m.subject, me, db), ...(silent?.has(m.subject) ? { unanswered: silent.get(m.subject) } : {}), canAsk: canAsk.has(m.subject) || ownerAsks(m.subject) }; }
         return { id: m.id, kind: m.kind, name: this.name(db, m.subject), role: m.role,
           signedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(m.subject),
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
@@ -2039,6 +2046,7 @@ export class HubGroupRooms {
       if (!row) throw new HubRoomRefusal(404, "not-found");
       if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
       runHubSql(db, "UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?", row.sequence, member.id);
+      missedRead(db, member.id, row.sequence);
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
@@ -2123,6 +2131,7 @@ export class HubGroupRooms {
           if (!parent) return null;
           projected.parent = { id: parent.id, ask: this.projection(parent, db).ask };
         }
+        if (data.missNotice === true && row.stage === "not-answered") projected.missNotice = true;
         event = { ...event, data: projected };
       } else if (event.type === "presence.changed") {
         const memberId = data.memberId;

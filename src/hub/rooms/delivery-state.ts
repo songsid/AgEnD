@@ -2,6 +2,7 @@
  * Only a successful guarded transition may change its own reply placeholder. */
 import type Database from "better-sqlite3";
 import { HubProtocolError } from "../validation.js";
+import { agentAnswered, questionGone, questionMissed } from "./unanswered.js";
 
 type DB = Database.Database;
 type Reply = { reply_id: string };
@@ -32,7 +33,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
   const change = (set: string, guard: string, ...args: (string | number | null)[]) =>
     db.prepare(`UPDATE hub_room_deliveries SET ${set} WHERE id=? AND ${guard} RETURNING reply_id`)
       .get(...args, id) as Reply | undefined;
-  let row: Reply | undefined;
+  let row: Reply | undefined, endedBefore = false;
   switch (event.kind) {
     case "dispatch":
       row = change("state='sent',sent_epoch=?,last_sent_at=?", pending + " AND COALESCE(reason_code,'')<>'finished-without-answer'", event.epoch, event.at);
@@ -53,6 +54,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
         pending + " AND answer_id IS NULL", event.at);
       if (!row) throw new HubProtocolError("stale");
       db.prepare("UPDATE hub_room_posts SET stage='answered' WHERE id=?").run(row.reply_id);
+      agentAnswered(db, id, event.at);
       return true;
     case "answer":
       row = change("state='answered',reason_code=NULL,answer_id=?,answer_digest=?,answered_at=COALESCE(answered_at,?)",
@@ -60,6 +62,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
         event.answerId, event.digest, event.answer.at);
       if (!row) throw new HubProtocolError("stale");
       finish(db, row, event.answer);
+      agentAnswered(db, id, event.answer.at);
       return true;
     case "discard":
       // Pin late-answer identity for replay without publishing its content or replacing an answer.
@@ -71,10 +74,14 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
       break;
     case "expired":
     case "retired":
+      // S-679 (Prism): it ended before, when its agent finished without an answer. That end was counted and told; this one isn't another.
+      endedBefore = db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='finished-without-answer'").get(id) !== undefined;
       row = change("state=?,reason_code=?", pending, event.kind, event.reason);
       break;
   }
   if (row) finish(db, row);
+  // S-679: ended by the agent's silence, not by a change to its sharing or its place in the room.
+  if (row && !endedBefore && (event.kind === "missing" || event.kind === "expired" || event.kind === "retired" && event.reason === "cannot-answer")) questionMissed(db, id);
   return !!row;
 }
 
@@ -116,6 +123,7 @@ export function retireQuestion(db: DB, parent: string, reason: "deleted" | "with
   const calls = db.prepare(`UPDATE hub_room_assistant_calls SET state='failed',reason=? WHERE parent_id=?
     AND ${withdrawing ? "state IN ('queued','working')" : "state='queued'"} RETURNING reply_id`).all(withdrawing && byOther ? "withdrawn-by-other" : reason, parent);
   for (const row of [...rows, ...calls] as Reply[]) finish(db, row);
+  questionGone(db, parent);
   return ([...rows, ...calls] as Reply[]).map(r => r.reply_id);
 }
 
