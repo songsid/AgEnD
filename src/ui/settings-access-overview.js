@@ -13,11 +13,15 @@ import { appStore, useStore } from "/assets/app-store.js";
 import { sectionPath } from "/assets/app-route.js";
 import { api } from "./settings-confirm.js";
 import { agoWords } from "./settings-devices.js";
+import { dateTimeText } from "/assets/clock-text.js";
 import { roleName } from "/assets/device-roles.js";
 import { assetUrl } from "/assets/asset-url.js";
 
 register("accessov", {
   en: {
+    failures: "Recent failed sign-ins", retention: "The latest 100 attempts from the last 7 days. Restarting the Fleet clears this list.",
+    noFailures: "No failed sign-ins recorded.", code: "Sign-in code", authenticator: "Authenticator",
+    invalid: "Wrong or expired code", guest: "Guest access refused", paused: "Sign-in paused", direct: "Direct", noAddress: "Unknown address",
     tab: "Overview", devicesTitle: "Signed-in devices", devicesCount: "{0} signed in", more: "{0} more in Devices & sign-in", manageDevices: "Devices & sign-in", manageGuests: "Guests",
     legend: "✓ the verified owner: may add devices and sign others out. Not verified: everyday use only.",
     blockedOwner: "Verify as the owner first to sign out other devices.", blockedOther: "Another admin's device: only that admin can sign it out.",
@@ -41,6 +45,9 @@ register("accessov", {
     closeUnknown: "No answer came back, so it isn't known whether the link closed. Its state has been read again.",
   },
   "zh-TW": {
+    failures: "最近的登入失敗紀錄", retention: "顯示最近 7 天內最新的 100 次嘗試。重啟 Fleet 會清除此清單。",
+    noFailures: "目前沒有登入失敗紀錄。", code: "登入碼", authenticator: "驗證器 App",
+    invalid: "登入碼錯誤或已過期", guest: "訪客登入遭拒", paused: "登入已暫停", direct: "直接連線", noAddress: "位址不明",
     tab: "總覽", devicesTitle: "已登入的裝置", devicesCount: "{0} 個登入", more: "另外 {0} 個，到「裝置與登入」查看", manageDevices: "裝置與登入", manageGuests: "訪客",
     legend: "✓ 已驗證的擁有者：可新增裝置、登出其他裝置。未驗證：只能使用一般功能。",
     blockedOwner: "要先驗證為擁有者，才能登出其他裝置。", blockedOther: "別的管理員的裝置，只有那位管理員本人能登出。",
@@ -103,6 +110,31 @@ function Row({ label, value, tone, hint }) {
 }
 function More({ label, onClick }) {
   return html`<button type="button" class="s-ov-link" onClick=${onClick}><span>${label}</span><${Icon} name="chevron" size=${14} /></button>`;
+}
+
+// Mount only while this tab is visible. Discard its private rows on unmount.
+function RecentFailures() {
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    let current = true;
+    api("/auth/signin-failures").then(r => {
+      if (!current || r.status === 403 || r.status === 404) return;
+      setRows(r.ok && Array.isArray(r.body?.failures) ? r.body.failures : UNKNOWN);
+    }).catch(() => { if (current) setRows(UNKNOWN); });
+    return () => { current = false; };
+  }, []);
+  if (!rows) return null;
+  return html`<section class="card s-ov-card" id="ovFailures">
+    <h3 class="s-ov-title">${to("failures")}</h3>
+    <p class="note">${to("retention")}</p>
+    ${rows === UNKNOWN || !rows.length ? html`<p class="note">${to(rows === UNKNOWN ? "unknown" : "noFailures")}</p>`
+      : html`<ol class="s-ov-devlist s-ov-list s-ov-failures" tabindex="0" aria-label=${to("failures")}>${rows.map(row => html`<li class="s-ov-dev">
+        <div class="s-ov-dev-main">
+          <span class="s-ov-dev-name">${row.address || to("noAddress")} · ${to(row.publicLink ? "publicLink" : "direct")}</span>
+          <span class="s-ov-dev-meta"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time> · ${to(row.method)} · ${to(row.reason)}</span>
+        </div>
+      </li>`)}</ol>`}
+  </section>`;
 }
 
 export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active = true }) {
@@ -251,6 +283,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
         <footer><${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></footer>
       </section>
     </div>
+    ${active && !overPublicLink && document.body?.dataset.publicLink !== "1" ? html`<${RecentFailures} />` : null}
     <section class="s-ov-other" id="ovOther"><h3>${to("otherTitle")}</h3><p class="note">${to("otherLead")}</p>
       <div class="s-ov-tiles">
         ${[["plug", "hub", "hubHint", "hub", hub ? to("hubOn") : null], ["code", "windows", "windowsHint", "runtimes", machines ? to("paired", machines) : null]].map(([icon, k, hint, sec, state]) => html`

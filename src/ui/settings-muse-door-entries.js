@@ -1,7 +1,7 @@
 // M-4320 (#5053): the Personal assistant card's entries in Settings search
 // (settings-registry.js). A file with no imports of its own, so the registry
 // can read them while settings-muse-door.js is still loading.
-const assistantNames = ["Muse", "Grok Bot", "Dot", "Claude Duet"];
+export const assistantNames = ["Muse", "Grok Bot", "Dot", "Claude Duet"];
 
 export const MUSE_DOOR_SETTINGS = [
   { id: "muse.access", section: "access", card: "muse", target: "#museDoor",

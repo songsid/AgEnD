@@ -217,14 +217,15 @@ export function SubTopicChip({ name, inst }) {
   if (!mayStartSubTopic(inst)) return null;
   const open = childrenOf(app.instances, name, ["open", "closing"]);
   // None open: the header's New sub-topic (A2). Some: the chip (C1) lists them, with New sub-topic under them.
-  if (!open.length) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
+  const count = inst.kept_subs ?? open.length;                            // M-5491: from the saved copy (headOf), before the agents are known
+  if (!count) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
   const items = [
     ...open.map((c) => ({ key: `sub:${c.name}`, label: c.sub_topic.title, onSelect: () => navigate(chatPath(c.name)) })),
     { key: "new", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
   ];
   // M-4429: its list in the top layer, placed to fit — the header clips what it holds (the chip's list was cut off).
-  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" fit=${true} topLayer=${true} label=${ts("chip", open.length)} items=${items}
-    trigger=${html`<span>${ts("chip", open.length)}</span>`} />`;
+  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" fit=${true} topLayer=${true} label=${ts("chip", count)} items=${items}
+    trigger=${html`<span>${ts("chip", count)}</span>`} />`;
 }
 /** The chat ⋯ menu's Archived sub-topics (only when there are some). */
 export function archivedMenuItems(name, inst, instances, onOpen) {
@@ -298,7 +299,7 @@ export function SubTopicChildLine({ name, inst }) {
   const busy = useArchiving(name);
   if (!sub) return null;
   // M-5472: its tooltip has what the row may have no room for: the parent's whole name, and that it is kept open.
-  const of = ts("of", shownAs(inst.parent)), whole = !guestPage() && sub.state === "open" && sub.keep_open ? `${of} · ${ts("keptOpenNote")}` : of;
+  const of = ts("of", inst.kept_parent ?? shownAs(inst.parent)), whole = !guestPage() && sub.state === "open" && sub.keep_open ? `${of} · ${ts("keptOpenNote")}` : of;
   return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)} title=${whole} aria-label=${whole}><${Icon} name="back" size=${14} /><span class="sub-topic-word">${of}</span></a>
     ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span class="sub-topic-paused" role="status" title=${ts("discordPaused")} aria-label=${ts("discordPaused")}><${Icon} name="alert" size=${14} /><span class="sub-topic-word">${ts("discordPaused")}</span></span>` : null}
     ${!guestPage() && sub.state === "open" && sub.keep_open ? html`<span class="sub-topic-kept">${ts("keptOpenNote")}</span>` : null}
