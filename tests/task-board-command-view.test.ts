@@ -841,11 +841,11 @@ describe("Fleet › Tasks Command view", () => {
     const cases: Array<{ reply: Record<string, unknown>; cls: "ok" | "err"; expected: string; notExpected?: string }> = [
       { reply: { sent: true, messageId: "web-1", steer: "added" }, cls: "ok", expected: "dev-a: added to the running turn." },
       { reply: { sent: true, messageId: "web-2", steer: "sent" }, cls: "ok", expected: "dev-a: sent into the running turn." },
-      { reply: { sent: true, messageId: "web-3", steer: "interrupted" }, cls: "err", expected: "dev-a: running turn stopped, message sent next." },
-      { reply: { sent: true, messageId: "web-4", steer: "unsupported" }, cls: "err", expected: "dev-a: this agent does not take interjections, message queued.", notExpected: "added to the running turn" },
-      { reply: { sent: true, messageId: "web-5", steer: "held" }, cls: "err", expected: "dev-a: could not interject because someone else's turn is running, message queued." },
-      { reply: { sent: true, messageId: "web-6", steer: "held_unverified" }, cls: "err", expected: "dev-a: could not interject because this CLI release is not verified for it, message queued." },
-      { reply: { sent: true, messageId: "web-7", steer: "refused" }, cls: "err", expected: "dev-a: interjection refused, queued as the next message." },
+      { reply: { sent: true, messageId: "web-3", steer: "interrupted" }, cls: "err", expected: "dev-a: the running turn stopped; the message goes next." },
+      { reply: { sent: true, messageId: "web-4", steer: "unsupported" }, cls: "err", expected: "dev-a: this agent doesn't take interjections, so the message is queued.", notExpected: "added to the running turn" },
+      { reply: { sent: true, messageId: "web-5", steer: "held" }, cls: "err", expected: "dev-a: someone else's turn is running, so the message is queued." },
+      { reply: { sent: true, messageId: "web-6", steer: "held_unverified" }, cls: "err", expected: "dev-a: interjecting isn't verified for this CLI release, so the message is queued." },
+      { reply: { sent: true, messageId: "web-7", steer: "refused" }, cls: "err", expected: "dev-a: the interjection was refused. It goes as the next message." },
       { reply: { sent: true, messageId: "web-8" }, cls: "ok", expected: "dev-a: message sent.", notExpected: "added to the running turn" },
     ];
 
@@ -924,7 +924,7 @@ describe("Fleet › Tasks Command view", () => {
       steer: true,
     });
     expect(qa(".toasts .toast").at(-1).className).toContain("toast err");
-    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: this agent does not take interjections, message queued.");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: this agent doesn't take interjections, so the message is queued.");
     expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("");
 
     // 3. Held (someone else's running turn) -> queued notice toast.
@@ -932,7 +932,7 @@ describe("Fleet › Tasks Command view", () => {
     sendReply = () => ({ sent: true, messageId: "web-q3", steer: "held" });
     await sendPeekSteer("wait my turn");
     expect(qa(".toasts .toast").at(-1).className).toContain("toast err");
-    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: could not interject because someone else's turn is running, message queued.");
+    expect(text(qa(".toasts .toast").at(-1))).toBe("dev-a: someone else's turn is running, so the message is queued.");
     expect(dlg.querySelector(".cmd-peek-foot input").value).toBe("");
 
     // 4. Failure ({ sent: false } or 500 error) -> error toast and draft stays in Quick Peek input.
