@@ -31,7 +31,7 @@ If the browser does not open (a server, or WSL without one), use the page and co
 
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
-For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose its level: **Secret**, which the agent can read, or **Top secret**, which the agent can use but not read. AgEnD stores it encrypted outside the agent's workspace, and the agent receives its name and how to use it. Only the person who saved a top secret can later let the agent read it. Discord and Telegram direct you to this web form.
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose its level: **Secret**, which the agent can read, or **Top secret**, which the agent can use but not read. AgEnD stores it encrypted outside the agent's workspace, and the agent receives its name and how to use it. Only the person who saved a top secret can later let the agent read it, in the agent's **Settings → Workspace → Secrets**. Discord and Telegram direct you to this web form.
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
@@ -51,7 +51,7 @@ Open **⋯ → Files & changes** to review an agent's working folder read-only. 
 
 ## Quick replies
 
-Save messages you send often under **Quick replies** in an agent's or a team's settings. They sit in one row above that agent's message box in the web chat: tap one to send it, and scroll the row sideways when they don't all fit. A list holds 3 by default; an administrator can set 1–10 next to **Quick replies**. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message. In Discord, type `/q` and choose one.
+Save messages you send often under **Quick replies**: for an agent, in its **Settings → Basic info**; for a team, in **Fleet → Teams → Edit**. They sit in one row above that agent's message box in the web chat: tap one to send it, and scroll the row sideways when they don't all fit. A list holds 3 by default; an administrator can set 1–10 next to **Quick replies**. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message. In Discord, type `/q` and choose one.
 
 ## Sub-topics
 
@@ -64,7 +64,7 @@ Branch a conversation into a child chat: choose **Branch into a sub-topic** on a
 
 ## Needs you
 
-**Needs you** lists everything waiting on you.
+**Needs you** lists everything waiting on you. Open it near the top of the sidebar. On a phone, it is a tab at the bottom, or under **⋯** in an agent's chat.
 
 - **Got it** hides a reminder until it changes. **Mark as read** clears your unread count for an item that still needs a decision; the item and its buttons stay.
 - Deliveries that could not be confirmed are grouped by agent. **Acknowledge all** clears the ones shown, and newer ones stay on the list.
