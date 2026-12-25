@@ -88,6 +88,16 @@ describe("a listed file that can never come in (M-5531)", () => {
     const x = await sealed(); record(x.home); chmodSync((await x.save("stuck", "s")).path, 0o644); await x.save("other", "o"); expect(x.start().unmoved).toHaveLength(1); const r = x.start(); expect(r.unmoved, "a crash before the message loses nothing").toHaveLength(1);
     r.unmoved[0]!.told(); expect(x.start()).toMatchObject({ unmoved: [], unread: [] }); await x.save("planted", "p"); expect(x.start()).toMatchObject({ unmoved: [], unread: [{ count: 1 }] });
   });
+  it("the folder itself is open to others: what was entered on that trip is told by name, once, and nothing comes in (M-5574)", async () => {
+    const x = await sealed(); await x.save("before", "b-fixture"); await tick(); record(x.home, { closedAt: new Date().toISOString() }); await tick(); await x.save("second", "s-fixture"); chmodSync((await x.save("third", "t-fixture")).path, 0o644); chmodSync(join(x.work, SECRETS_DIR), 0o755); const r = x.start();
+    expect(r.unmoved).toMatchObject([{ agents: ["atlas"], folder: join(x.work, SECRETS_DIR), names: ["second", "third"], open: true }]); expect(r.retained).toEqual([["atlas"]]); expect(r.taken.size).toBe(0); expect(x.plain()).toEqual(["before", "second", "third"]); expect(kept(x, ".trip")).toBeNull();
+    expect(x.start().unmoved, "not told yet").toHaveLength(1); r.unmoved[0]!.told(); expect(x.start().unmoved).toEqual([]);
+    chmodSync(join(x.work, SECRETS_DIR), 0o700); expect(x.start().taken.get("atlas"), "closed again: the trip's list is made, except for the file that is open itself").toEqual({ added: ["second"], replaced: [] });
+  });
+  it("an open folder without a trip, or after that trip was done, is not told that way", async () => {
+    const x = await sealed(); await x.save("planted", "p"); chmodSync(join(x.work, SECRETS_DIR), 0o755); expect(x.start().unmoved).toEqual([]);
+    const y = await sealed(); record(y.home); await y.save("second", "s-fixture"); y.start(); await y.save("planted", "p"); chmodSync(join(y.work, SECRETS_DIR), 0o755); expect(y.start().unmoved).toEqual([]);
+  });
   it("2.5.0 can still read what is kept: nothing new in the trip's own file, and no value anywhere", async () => {
     const x = await sealed(); record(x.home); chmodSync((await x.save("stuck", "s-fixture")).path, 0o644); x.start(); expect(Object.keys(kept(x, ".trip")).sort()).toEqual(["done", "files", "recipients", "trip", "v"]); expect(kept(x, ".trip")).toMatchObject({ done: true, files: [] });
     expect(JSON.stringify(kept(x, ".given-up"))).not.toContain("fixture"); const dir = join(x.home, "secret-migrations"); for (const f of readdirSync(dir).filter(f => /^[0-9a-f]{64}/.test(f))) expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
