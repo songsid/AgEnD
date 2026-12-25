@@ -12,6 +12,7 @@ import { lang, register, t } from "/assets/app-i18n.js";
 import { appStore, guestPage, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
 import { sectionPath } from "/assets/app-route.js";
+import { useCanCreate } from "/assets/app-shell.js";
 import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 
@@ -29,20 +30,23 @@ register("setupFinish", {
 });
 const tr = key => t(`setupFinish.${key}`);
 const running = view => view.state === "waiting" || view.state === "asked";
+// The host refuses every request that came over the public link, an admin's too.
+const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
 
 /** `name`: the chat it stands in. Without one: Settings, which shows it also after "Later". */
 export function SetupFinishCard({ name = null }) {
   const app = useStore(appStore), setup = app.setup || null, inChat = name !== null;
-  const wanted = !guestPage() && !!setup && (!inChat || (setup.agent === name && !setup.later));
+  const may = useCanCreate() && !guestPage() && !overPublicLink();   // an admin's session, on this computer's own address
+  const wanted = may && !!setup && (!inChat || (setup.agent === name && !setup.later));
   const [held, setHeld] = useState(false), [closed, setClosed] = useState(false);
   useEffect(() => { if (wanted) setHeld(true); }, [wanted]);
   // Once shown it stays through the answer (the frame's `setup` is gone then); "Later" on another page takes it away.
-  if (closed || guestPage() || !(wanted || (held && !setup))) return null;
+  if (closed || !may || !(wanted || (held && !setup))) return null;
   return html`<${Card} inChat=${inChat} onClose=${() => setClosed(true)} />`;
 }
 
 function Card({ inChat, onClose }) {
-  const lease = useLease("setup-finish"), [view, setView] = useState(null), [busy, setBusy] = useState(false);
+  const lease = useLease("setup-finish"), [view, setView] = useState(null), [busy, setBusy] = useState(false), [refused, setRefused] = useState(false);
   const flight = useRef(0), language = lang();
   const call = async (path, method, agent) => {
     const mine = ++flight.current;
@@ -51,18 +55,20 @@ function Card({ inChat, onClose }) {
       const next = response.ok ? await response.json() : null;
       // An older answer never replaces a newer one: a slow poll must not undo what the press has started.
       if (!lease.current() || mine !== flight.current) return null;
+      // Not this session's any more (or never): nothing shows and nothing is asked again. Any other failure is tried again.
+      if (method === "GET" && response.status === 403) { setRefused(true); return null; }
       if (next && next.state !== "none") setView(next);
       return next;
     } catch { return null; }
   };
   const state = view ? view.state : "";
-  useEffect(() => { void call("/ui/setup-check", "GET"); }, [language]);
+  useEffect(() => { if (!refused) void call("/ui/setup-check", "GET"); }, [language]);
   // Under way: every 1.5 s. Otherwise slowly, for an answer to a message the person wrote themselves.
   useEffect(() => {
-    if (state === "answered") return undefined;
+    if (refused || state === "answered") return undefined;
     const timer = lease.interval(() => { if (!busy && document.visibilityState !== "hidden") void call("/ui/setup-check", "GET"); }, running({ state }) ? 1500 : 5000);
     return () => lease.clear(timer);
-  }, [state, busy]);
+  }, [state, busy, refused]);
   const press = async (path, agent) => {
     if (busy) return null;
     setBusy(true);
@@ -71,8 +77,8 @@ function Card({ inChat, onClose }) {
     return next;
   };
   const later = async () => { if (await press("/ui/setup-check/later")) { toast(tr("putAway")); onClose(); } };
-  // Not before the host has answered: over the public link, or for a session that may not ask, it refuses and nothing shows.
-  if (!view) return null;
+  // Not before the host has answered, and not where it refuses.
+  if (!view || refused) return null;
   // The press asks only the agent named here; another first agent by now is offered in its own chat.
   const done = state === "answered", failed = state === "failed", going = running(view);
   const account = failed && (view.reason === "signin" || view.reason === "usage_limit");

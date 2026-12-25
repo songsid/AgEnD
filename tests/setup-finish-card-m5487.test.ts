@@ -1,6 +1,6 @@
 /** M-5487 PR 2: the "Finish setup" card. Who sees it, what its buttons ask of the host, and that it keeps its place. */
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { appStore, applyStatus } from "/assets/app-store.js";
@@ -8,14 +8,21 @@ import { setLang } from "/assets/app-i18n.js";
 import { SetupFinishCard } from "/ui/js/setup-finish-card.js";
 
 let p: AppPage, calls: string[], host: { status: number; body: Record<string, unknown> };
+/** The page's timers, run by hand: every one that is still set fires once per tick(). */
+const timers = new Map<number, { fn: () => void; ms: number }>();
+const tick = async () => { for (const { fn } of [...timers.values()]) fn(); await settle(); };
+const session = (admin: boolean) => { (p.window as any).AgendAuth = { canWrite: async () => admin, sessionEnded: () => false, onSessionEnd: () => () => {} }; };
 const realFetch = globalThis.fetch;
 const frame = (setup?: unknown) => applyStatus({ instances: [{ name: "helper" }, { name: "other" }], ...(setup ? { setup } : {}) });
 const open = { state: "open", agent: "helper", line: "Ask helper for a short answer now?", later: false };
 beforeEach(() => {
-  p = page({}); setLang("en"); calls = []; host = { status: 200, body: open };
+  p = page({}); session(true); setLang("en"); calls = []; timers.clear(); let id = 0;
+  vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => { timers.set(++id, { fn, ms }); return id; }) as never);
+  vi.spyOn(globalThis, "clearInterval").mockImplementation(((handle: number) => { timers.delete(handle); }) as never);
+  host = { status: 200, body: open };
   globalThis.fetch = (async (url: string, init?: RequestInit) => { calls.push(`${init?.method ?? "GET"} ${url}`); return { ok: host.status < 400, status: host.status, json: async () => host.body } as Response; }) as typeof fetch;
 });
-afterEach(async () => { await p.unmount(); globalThis.fetch = realFetch; appStore.set({ setup: null }); delete p.document.body.dataset.tier; });
+afterEach(async () => { await p.unmount(); globalThis.fetch = realFetch; appStore.set({ setup: null }); delete p.document.body.dataset.tier; delete p.document.body.dataset.publicLink; vi.restoreAllMocks(); });
 const card = () => p.root.querySelector(".setup-finish");
 const buttons = () => [...p.root.querySelectorAll(".setup-finish button")] as any[];
 const show = async (name: string | null = "helper") => { await p.mount(h(SetupFinishCard as any, name === null ? {} : { name })); await settle(); };
@@ -34,8 +41,19 @@ describe("who sees it", () => {
   it("never a guest", async () => {
     p.document.body.dataset.tier = "guest"; frame({ agent: "helper", later: false }); await show(); expect(card()).toBeNull(); expect(calls).toEqual([]);
   });
-  it("nor anyone the host refuses, as over the public link", async () => {
+  it.each([["a read-only session", () => session(false)], ["the public link, an admin's too", () => { p.document.body.dataset.publicLink = "1"; }]] as const)("nor %s: nothing is asked of the host, now or later", async (_who, become) => {
+    become(); frame({ agent: "helper", later: false });
+    for (const place of ["helper", null]) { await show(place); expect(card()).toBeNull(); await tick(); expect(calls).toEqual([]); expect(timers.size).toBe(0); await p.unmount(); }
+  });
+  it("where the host refuses all the same, it is asked once and never again", async () => {
     host = { status: 403, body: { error: "admin_only" } }; frame({ agent: "helper", later: false }); await show(); expect(card()).toBeNull();
+    expect(timers.size).toBe(0); await tick(); setLang("zh-TW"); frame({ agent: "helper", later: false }); await settle(); expect(calls).toEqual(["GET /ui/setup-check?lang=en"]);
+  });
+  it("a refusal while it shows takes it away and ends the asking; a host that is only busy is asked again", async () => {
+    frame({ agent: "helper", later: false }); await show(); expect([...timers.values()].map(t => t.ms)).toEqual([5000]);
+    host.status = 503; await tick(); expect(card()).not.toBeNull(); expect(timers.size).toBe(1);
+    host.status = 200; await tick(); expect(calls).toHaveLength(3);
+    host.status = 403; await tick(); expect(card()).toBeNull(); expect(timers.size).toBe(0); await tick(); expect(calls).toHaveLength(4);
   });
   it("put away it is gone from the chat, and still in Settings", async () => {
     frame({ agent: "helper", later: true }); await show(); expect(card()).toBeNull();
