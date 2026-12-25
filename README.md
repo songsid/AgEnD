@@ -48,7 +48,12 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
 
 ✨ **New in 2.5:** sub-topics in the web chat, one-tap quick replies, encrypted agent secrets (**Secret** and **Top secret**), **Needs you** read state, a much faster Hub (experimental) with external agents in rooms, and shorter agent instructions. See [What's new in 2.5](docs/whats-new-2.5.md).
 
-<p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question, “Which scores count: ranked games only?”."></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.5/hero-dark.webp">
+    <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar.">
+  </picture><br><small>Web dev splits the header fix and the release check into two sub-topics, then reports back in the main chat.</small>
+</p>
 
 🚀 **Fleet Management** — One bot, N projects. Each Telegram forum topic or Discord channel is an isolated agent session.
 

@@ -48,7 +48,11 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 ✨ **2.5 新功能：** 網頁聊天室的子主題與一鍵常用訊息、加密的 Agent 機密（「機密」與「極機密」）、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub（實驗性），以及更精簡的 Agent 指示。詳見[2.5 更新重點](docs/whats-new-2.5.zh-TW.md)。
 
-<p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題「Which scores count: ranked games only?」。"><br><small>英文畫面</small>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.5/hero-dark.webp">
+    <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。">
+  </picture><br><small>Web dev 把標題列修正和發布檢查分成兩個子主題，再回到原本的聊天回報。（英文畫面）</small>
 </p>
 
 🚀 **Fleet 管理** — 一個 bot、N 個專案。每個 Telegram forum topic 或 Discord 頻道，就是一個獨立的 agent session。
