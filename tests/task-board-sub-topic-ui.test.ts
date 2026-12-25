@@ -296,12 +296,12 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     };
     await mountProject({ view: "command" });
 
-    // 1. Click Confirm on M-9 -> checkbox label uses fallback "its parent Agent", not trailing "to ".
+    // 1. Click Confirm on M-9 -> checkbox label uses fallback "its parent agent", not trailing "to ".
     fire(q('[data-ask-card="M-9"] .cmd-btn-ok'), "click");
     await settle(6);
     const doneDlg = q("dialog.tb-sub-move-dlg");
     expect(doneDlg).toBeTruthy();
-    expect(text(doneDlg)).toContain("its parent Agent");
+    expect(text(doneDlg)).toContain("its parent agent");
     fire(doneDlg.querySelector("button.btn:not(.btn-primary)"), "click");
     await settle(6);
 
