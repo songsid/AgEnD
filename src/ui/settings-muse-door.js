@@ -8,7 +8,12 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { api } from "./settings-confirm.js";
+import * as museEntries from "./settings-muse-door-entries.js";
+import { layoutText } from "./settings-layout.js";
 import { bareHost } from "./settings-preview-address.js";
+
+// Tabs opened before the upgrade may still have the search module without this export.
+const assistantNames = museEntries.assistantNames ?? ["Muse", "Grok Bot", "Dot", "Claude Duet"];
 
 register("musedoor", {
   en: {
@@ -19,11 +24,17 @@ register("musedoor", {
     empty: "No tokens yet.",
     address: "Address",
     connections: "Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.",
-    setup: "In Muse, add this address and token as a custom connector.",
-    cloudAddress: "Address for Muse in the cloud",
-    cloudNote: "If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.",
+    assistant: "Assistant",
+    other: "Other",
+    hint: "Copy the prompt and paste it into your assistant.",
+    prompt: "Setup prompt",
+    copyPrompt: "Copy setup prompt",
+    named: "{0}, connect to my Fleet using this MCP address: {1}",
+    generic: "Connect to my Fleet using this MCP address: {0}",
+    cloudAddress: "Cloud address",
+    cloudNote: "Keep your fixed link open so your assistant can connect.",
     localAddress: "Address on this computer only",
-    needsFixed: "Muse in the cloud can't reach a localhost address. It needs a fixed named link: set Fixed public hostname in Settings › Access & security › Public & sharing.",
+    needsFixed: "Cloud assistants can’t reach localhost. Set a fixed public hostname first.",
     create: "Create token",
     nameLabel: "Name",
     createGo: "Create",
@@ -52,11 +63,17 @@ register("musedoor", {
     empty: "還沒有權杖。",
     address: "網址",
     connections: "兩種連線方式共用同一個權杖。MCP 連接器可以呼叫 Fleet 工具。WebSocket（WSS）輔助程式還能透過固定網址收發訊息和檔案。撤銷權杖會中斷這兩種連線。",
-    setup: "在 Muse 中把這個網址和權杖新增為自訂連接器。",
-    cloudAddress: "雲端 Muse 用的網址",
-    cloudNote: "如果 Muse 在雲端執行，請用這個網址。固定網址開啟時，它就能連到這個 Fleet。",
+    assistant: "助理",
+    other: "其他",
+    hint: "複製設定提示，貼到你的助理中。",
+    prompt: "設定提示",
+    copyPrompt: "複製設定提示",
+    named: "{0}，請用這個 MCP 網址連接我的 Fleet：{1}",
+    generic: "請用這個 MCP 網址連接我的 Fleet：{0}",
+    cloudAddress: "雲端連線網址",
+    cloudNote: "請保持固定網址開啟，讓助理可以連線。",
     localAddress: "只在這台電腦上可用的網址",
-    needsFixed: "雲端的 Muse 連不到 localhost 網址，需要固定網址。請到「設定 › 存取與安全 › 公開與分享」填寫「固定公開網域」。",
+    needsFixed: "雲端助理無法連到 localhost。請先設定固定公開網域。",
     create: "建立權杖",
     nameLabel: "名稱",
     createGo: "建立",
@@ -88,7 +105,46 @@ export const museTime = (iso) => {
   return d.toLocaleString(lang() === "zh-TW" ? "zh-TW" : "en-GB", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 };
 /** M-4378: the address a cloud Muse can reach — the saved fixed hostname (web.public_link.hostname), or none. */
-export const cloudDoorUrl = (hostname) => { const host = bareHost(hostname); return host ? `https://${host}/mcp/fleet` : ""; };
+export function cloudDoorUrl(hostname) {
+  // Only a DNS name can be interpolated into the guide's shell command.
+  const host = bareHost(hostname);
+  if (host.length > 253 || !host.includes(".") || /\.(local|localhost|[0-9]+)$/.test(host)
+      || !host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return "";
+  return `https://${host}/mcp/fleet`;
+}
+
+function AssistantSetup({ cloud, copy }) {
+  const [assistant, setAssistant] = useState(assistantNames[0]);
+  const [guide, setGuide] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const language = lang() === "zh-TW" ? "zh-TW" : "en";
+  useEffect(() => {
+    let current = true;
+    setGuide(null);
+    api("/api/settings/muse-door?guide=" + language).then(r => {
+      if (current) setGuide(r.ok && typeof r.body?.guide === "string" ? r.body.guide : false);
+    }).catch(() => { if (current) setGuide(false); });
+    return () => { current = false; };
+  }, [language, attempt]);
+  if (guide === null) return null;
+  if (!guide) return html`<p class="note" role="status">${t("app.loadFailed")}
+    <button type="button" class="btn" onClick=${() => setAttempt(attempt + 1)}>${t("app.retry")}</button></p>`;
+  const header = assistant === "other" ? to("generic", cloud) : to("named", assistant, cloud);
+  const prompt = header + "\n\n" + guide.replaceAll("https://YOUR_HOST", new URL(cloud).origin);
+  return html`<div class="form">
+    <label class="field"><span>${to("assistant")}</span>
+      <select id="museAssistant" value=${assistant} onChange=${e => setAssistant(e.target.value)}>
+        ${assistantNames.map(name => html`<option value=${name}>${name}</option>`)}
+        <option value="other">${to("other")}</option>
+      </select>
+    </label>
+    <label class="field"><span>${to("prompt")}</span>
+      <textarea id="musePrompt" rows="6" readOnly value=${prompt}></textarea>
+    </label>
+    <p class="note">${to("hint")}</p>
+    <p><button type="button" class="btn btn-primary" id="museCopyPrompt" onClick=${() => copy(prompt)}>${to("copyPrompt")}</button></p>
+  </div>`;
+}
 
 async function copyText(text) {
   try {
@@ -103,7 +159,7 @@ export const MUSE_REFRESH_MS = 15_000;
  * The Personal assistant card: the token list with create (secret once) and revoke. `hostname`: the saved fixed hostname.
  * `active`: its tab is shown — the list is read again each time it is, and every MUSE_REFRESH_MS while it stays shown.
  */
-export function MuseDoorCard({ hostname = "", active = true } = {}) {
+export function MuseDoorCard({ hostname = "", active = true, openSharing } = {}) {
   const cloud = cloudDoorUrl(hostname);
   const [rows, setRows] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -160,15 +216,17 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
   return html`<section class="card" id="museDoor">
     <h3>${to("title")}</h3>
     <p class="note">${to("lead")}</p>
+    ${cloud ? active && Array.isArray(rows) && html`<${AssistantSetup} cloud=${cloud} copy=${copy} />` : html`
+      <p class="note" id="museNeedsFixed">${to("needsFixed")}</p>
+      <p><button type="button" class="btn" id="museOpenSharing" onClick=${openSharing}>${layoutText("accessSharing")}</button></p>`}
     <p class="note">${to("connections")}</p>
-    <p class="note">${to("setup")}</p>
     ${cloud ? html`<h4>${to("cloudAddress")}</h4>
     <p class="note">${to("cloudNote")}</p>
     <p class="s-muse-address"><span class="note mono" id="museCloudAddress">${cloud}</span>
       <button type="button" class="btn" id="museCopyCloud" onClick=${() => { copy(cloud); }}>${to("copy")}</button></p>
+    ` : null}
     <h4>${to("localAddress")}</h4>
-    <p class="note mono" id="museLocalAddress">${doorUrl()}</p>` : html`<p class="note mono" id="museLocalAddress">${doorUrl()}</p>
-    <p class="note" id="museNeedsFixed">${to("needsFixed")}</p>`}
+    <p class="note mono" id="museLocalAddress">${doorUrl()}</p>
     <h4>${to("tokens")}</h4>
     ${rows === "localOnly" ? html`<p class="note" role="status">${to("localOnly")}</p>` : html`
     ${rows === null ? html`<p class="note">${to("empty")}</p>` : rows === false ? html`<p class="note">${to("failed")}</p>` : rows.length === 0 ? html`<p class="note">${to("empty")}</p>` : html`<ul class="s-muse-tokens">${rows.map((row) => html`<li>

@@ -53,6 +53,7 @@ const NAMED: Record<string, string> = {
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
   "/auth/device-loginx": "a new device's own sign-in; over the link it signs in with the authenticator's code (#3061)",
+  "/auth/signin-failures": "Failed sign-ins include source IP addresses. Only admins on the local dashboard may see them (#5951).",
   "/ui/api/contact-authorizations${s ": "template with a query: GET /ui/api/contact-authorizations is routed (#4433)",
   "/ui/chat": "a page address (the shell)",
   "/ui/claude-credentials": "Claude credentials: this computer only, verified admin (credential_local_verified_required)",

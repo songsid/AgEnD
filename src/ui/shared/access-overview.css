@@ -52,3 +52,4 @@
 .p-settings .s-ov-again { margin-left: var(--s-2); }
 .p-settings .s-ov-actions .s-ov-again { margin-left: 0; }
 @media (max-width: 899px), (pointer: coarse) { .p-settings .s-ov-again { min-height: var(--tap); min-width: var(--tap); } }
+.p-settings .s-ov-failures { max-height: 21rem; overflow-y: auto; }

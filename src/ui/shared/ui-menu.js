@@ -12,7 +12,7 @@ import { t } from "./app-i18n.js";
  * Optional `trigger` and `triggerClass` customize the button content and styling; `label` remains its accessible name.
  * `triggerId` (M-4312): the button's id, for a caller that names it (the chat tour spots the composer's 📎).
  */
-export function Menu({ items, label, icon = "more", cls = "", active = false, trigger, triggerClass = "icon-btn", triggerId, disabled = false, fit = false, topLayer = false, ownerKey, inactive = false, onOpen, leading, context }) {
+export function Menu({ items, label, icon = "more", cls = "", active = false, trigger, triggerClass = "icon-btn", triggerId, disabled = false, held = false, fit = false, topLayer = false, ownerKey, inactive = false, onOpen, leading, context }) {
   const [open, setOpen] = useState(false);
   const [placement,setPlacement] = useState("");
   const btn = useRef(null), list = useRef(null);
@@ -76,7 +76,7 @@ export function Menu({ items, label, icon = "more", cls = "", active = false, tr
   }
   function choose(item) { if (disabled || item.disabled) return; anchor()?.focus({ preventScroll: true }); close(); item.onSelect(); }
   return html`<div class=${`menu ${cls}`}>
-    ${context ? null : html`<button ref=${btn} id=${triggerId} type="button" class=${`${triggerClass}${active ? " active" : ""}`} aria-haspopup="menu" aria-expanded=${open ? "true" : "false"} disabled=${disabled}
+    ${context ? null : html`<button ref=${btn} id=${triggerId} type="button" class=${`${triggerClass}${active ? " active" : ""}`} aria-haspopup="menu" aria-expanded=${open ? "true" : "false"} disabled=${disabled} inert=${held}
       aria-label=${label || t("app.more")} title=${label || t("app.more")} onClick=${() => { if (!disabled) { if (!open) onOpen?.(); setOpen(!open); } }}
       onKeyDown=${(e) => { if (!disabled && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); onOpen?.(); setOpen(true); } }}>${trigger === undefined ? html`<${Icon} name=${icon} />` : trigger}</button>`}
     ${open && !disabled ? html`<div data-trust="menu" ref=${list} popover=${anchored ? "manual" : undefined} class=${`menu-list${anchored ? " menu-anchored" : ""}${fit ? placement : ""}`} role="menu" aria-label=${label || t("app.more")} onKeyDown=${onKey}>

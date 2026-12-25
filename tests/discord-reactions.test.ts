@@ -201,10 +201,21 @@ describe("Discord inbound reaction listener", () => {
         threadId: "topic-3",
         messageId: "message-3",
         userId: "sibling-bot",
+        isBot: true,
         emoji: "🎯",
         action: "add",
       });
       expect(await seen).not.toHaveProperty("emojiId");
+
+      for (const bot of [true, false]) {
+        const removed = new Promise(resolve => adapter.once("reaction", resolve));
+        client.emit("messageReactionRemove", {
+          partial: false,
+          message: { id: "m", channelId: "topic-3", guildId: "guild-1", author: { id: "self-bot" } },
+          emoji: { name: "📸" },
+        }, { id: "other", username: "same", bot });
+        await expect(removed).resolves.toMatchObject({ emoji: "📸", action: "remove", isBot: bot });
+      }
 
       // #1005: a server custom emoji carries its id — the name alone can be
       // renamed or shared, and the status filter matches configured ids.
