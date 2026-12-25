@@ -10911,19 +10911,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * requesters are no longer told about overdue or expired asks (they can check delivery_status / describe_instance).
    */
   sweepReplyObligations(now = new Date()): void {
-    this.sweepContactAuthorizationOutcomes();
+    // S-794: four jobs on one timer, each named on its own in a stall's line.
+    measureSyncWork("fleet.contactOutcomes", () => this.sweepContactAuthorizationOutcomes());
     const outbox = this.deliveryOutbox;
     if (!outbox || this.shuttingDown) return;
     const stateOf = (name: string) => this.daemons.get(name)?.getInstanceState();
     try {
-      this.expireReplyObligations(now);
-      for (const name of this.daemons.keys()) {
-        if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
-      }
+      measureSyncWork("fleet.replyExpiry", () => this.expireReplyObligations(now));
+      measureSyncWork("fleet.replyReminders", () => {
+        for (const name of this.daemons.keys()) {
+          if (stateOf(name) === "idle") outbox.remindReplyObligations(name, { now, graceMs: REPLY_REMINDER_GRACE_MS });
+        }
+      });
     } catch (err) {
       this.logger.error({ err }, "Reply-obligation sweep failed");
     }
-    this.tickDispatcherLiveness();
+    measureSyncWork("fleet.dispatcherLiveness", () => this.tickDispatcherLiveness());
   }
 
   /** #3647: the lifecycle's word that supervision gave up on an instance (crash loop, supervision ended). */
