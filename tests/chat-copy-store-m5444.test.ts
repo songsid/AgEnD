@@ -59,6 +59,12 @@ describe("when it goes", () => {
     await after.write("atlas", [msg(3)]); const was = seen(store); await before.write("atlas", [msg(5)]); await before.only(new Set()); expect(await before.read("atlas")).toBeNull(); expect(before.closed).toBe(true); expect(seen(store)).toBe(was);
     expect((await after.read("atlas")).messages.map((m: any) => m.id)).toEqual([3]);
   });
+  it("M-5491: the chat's head is kept and given back, inside the encryption like the names; a copy without one has none", async () => {
+    const s = sign(), store = memory(), c = await open(s, store), head = { name: "atlas", display_name: "Atlas the Secret", model: "opus" };
+    await c.write("atlas", [msg(1)], null, head); await c.write("plain", [msg(2)]);
+    expect([(await c.read("atlas")).head, "head" in (await c.read("plain"))]).toEqual([head, false]);
+    const raw = [...store.raw.chats.values(), ...store.raw.meta.values()].map((v: any) => (typeof v === "string" ? v : Buffer.from(v.data).toString("latin1"))).join(""); expect(raw).not.toContain("Atlas the Secret");
+  });
   it("a list that doesn't open: all of it goes; one chat that doesn't: that chat", async () => {
     const s = sign(), store = memory(); let c = await open(s, store); await c.write("a", [msg(1)]); await c.write("b", [msg(2)]);
     const a = [...store.raw.chats.keys()][0]!; store.raw.chats.set(a, { iv: new Uint8Array(12), data: new ArrayBuffer(40) }); expect(await c.read("a")).toBeNull(); expect((await c.read("b")).messages).toHaveLength(1); expect(store.raw.chats.size).toBe(1);

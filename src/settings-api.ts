@@ -29,6 +29,7 @@ import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } fro
 import { permitWebContinuation } from "./web-continuation.js";
 import { connectorRouteLabel, isConnectorMutation } from "./connector-settings.js";
 import { WEB_NAME_FALLBACK } from "./web-profile.js";
+import { setupGuide } from "./connect/assistant-setup.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
@@ -845,6 +846,11 @@ export function handleSettingsRequest(
     };
     if (!caller()) { json(res, 403, { error: "admin_required" }, true); return true; }
     if (method === "GET" && path === "/api/settings/muse-door") {
+      // Fetch the same public instructions as setup_guide only when needed, outside the 15 s token poll.
+      const guide = url.searchParams.get("guide");
+      if (guide === "en" || guide === "zh-TW") {
+        json(res, 200, { guide: setupGuide[guide] }, true); return true;
+      }
       const rows = new MuseDoorTokens(ctx.dataDir).list().map(t => ({ id: t.id, label: t.label,
         person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt, last_used_at: t.lastUsedAt ?? null }));
       json(res, 200, { tokens: rows }, true); return true;

@@ -124,11 +124,11 @@ describe("M-5374: a chat's first history read while the server does not answer",
       expect([q(".p-chat .sk-say"), chat.store.historyState(name), text().includes("hello from before")]).toEqual([null, "", true]);
     });
   for (const lang of ["en", "zh-TW"])
-    it(`${lang}: before the first agent status is in, the chat says "${WAIT[lang]}" under the agent's name`, async () => {
+    it(`${lang}: before the first agent status is in, the chat says "${WAIT[lang]}" under a header that is still to come, never the raw id (M-5491)`, async () => {
       i18n.setLang(lang); const ready = app.appStore.get().ready; app.appStore.set({ ready: false });
       try {
         await p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: "early" }, navKey: `chat:early|1|${lang}` })); await settle(10);
-        expect(q(".panel-head").textContent).toContain("early"); expect(q(".p-chat .sk-say").textContent).toBe(WAIT[lang]);
+        expect(q(".panel-head").textContent).not.toContain("early"); expect(q(".panel-head .name-to-come")).not.toBeNull(); expect(q(".p-chat .sk-say").textContent).toBe(WAIT[lang]);
       } finally { await p.unmount(); app.appStore.set({ ready }); }
     });
   it("a chat that is really empty says so only once the answer is in", async () => {

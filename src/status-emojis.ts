@@ -17,7 +17,7 @@ export type DeliveryStatus = typeof STATUS_EMOJI_KEYS[number];
  * The stamps a classic bot puts on an inbound photo / file it saved (#1080).
  * Configurable like the delivery statuses, but not delivery statuses: they are
  * not part of the received → delivered ladder, so they stay out of
- * STATUS_EMOJI_KEYS (the avoid list and the own-reaction filter).
+ * STATUS_EMOJI_KEYS (the avoid list). The own-bot filter checks both sets.
  */
 export const MEDIA_STAMP_KEYS = ["photo", "attachment"] as const;
 export type MediaStamp = typeof MEDIA_STAMP_KEYS[number];
@@ -183,10 +183,15 @@ export function statusAvoidList(resolved: ResolvedStatusEmojis): string[] {
   return [...new Set(STATUS_EMOJI_KEYS.map(k => displayForm(resolved[k])))];
 }
 
-/** Match keys for every status reaction in `resolved`. */
-export function statusMatchKeys(resolved: ResolvedStatusEmojis): string[] {
-  return STATUS_EMOJI_KEYS.map(k => statusMatchKey(resolved[k]));
+/** Include saved-media stamps only for an identified fleet bot (#5954). */
+export function statusMatchKeys(resolved: ResolvedStatusEmojis, includeMedia = false): string[] {
+  const keys = includeMedia ? [...STATUS_EMOJI_KEYS, ...MEDIA_STAMP_KEYS] : STATUS_EMOJI_KEYS;
+  return keys.map(k => statusMatchKey(resolved[k]));
 }
+
+export const DISCORD_MEDIA_STAMPS: ReadonlySet<string> = new Set(
+  MEDIA_STAMP_KEYS.map(k => statusMatchKey(BUILTIN_DEFAULT[k])),
+);
 
 // ── Settings picker / preview (#1005 phase 3.2) ─────────────────────────────
 // The page asks the server to resolve and render, so what it previews is what

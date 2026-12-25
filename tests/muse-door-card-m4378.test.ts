@@ -5,6 +5,7 @@
  * a fixed named link and where it is set. As rendered (the real Settings panel in the mini DOM, a fake fetch).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setupGuide } from "../src/connect/assistant-setup.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
@@ -30,6 +31,8 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
   }
   const body = (() => {
     if (method !== "GET") return { ok: true };
+    if (path === "/api/settings/muse-door?guide=en") return { guide: setupGuide.en };
+    if (path === "/api/settings/muse-door?guide=zh-TW") return { guide: setupGuide["zh-TW"] };
     if (path === "/api/settings/schema") return schema;
     if (path === "/api/settings/fleet/raw") return fleet;
     if (path === "/api/settings/classic") return { channels: {}, defaults: {} };
@@ -94,6 +97,48 @@ describe("M-4724: Personal assistant token management", () => {
   });
 });
 
+describe("M-5542: setup prompt", () => {
+  it.each(["en", "zh-TW"] as const)("copies the selected header and the canonical guide in %s", async language => {
+    museTokens = [{ id: "private-id", label: "private-label", person: "private-person", secret: "private-secret" }];
+    const { $ } = await openMuse("https://Fleet.Example.org/", language);
+    const picker = $("museAssistant");
+    expect([...picker.querySelectorAll("option")].map(o => o.textContent)).toEqual([
+      "Muse", "Grok Bot", "Dot", "Claude Duet", language === "en" ? "Other" : "其他",
+    ]);
+    for (const name of ["Muse", "Grok Bot", "Dot", "Claude Duet", "other"]) {
+      if (name !== "Muse") {
+        picker.value = name;
+        fire(picker, "change");
+        await settle();
+      }
+      const prompt = $("musePrompt").value;
+      const [header, ...body] = prompt.split("\n\n");
+      expect(header).toContain("https://fleet.example.org/mcp/fleet");
+      if (name === "other") expect(header).not.toMatch(/Muse|Grok Bot|Dot|Claude Duet|other/i);
+      else expect(header).toContain(name);
+      expect(body.join("\n\n")).toBe(setupGuide[language].replaceAll("https://YOUR_HOST", "https://fleet.example.org"));
+      expect(prompt).not.toMatch(/private-|localhost|YOUR_HOST/);
+      fire($("museCopyPrompt"), "click");
+      await settle();
+      expect(copied.pop()).toBe(prompt);
+    }
+  });
+  it("withholds the prompt and opens Public & sharing without a fixed host", async () => {
+    const { $ } = await openMuse();
+    expect($("musePrompt")).toBeNull();
+    expect($("museCopyPrompt")).toBeNull();
+    fire($("museOpenSharing"), "click");
+    await settle();
+    expect($("access-tab-sharing").getAttribute("aria-selected")).toBe("true");
+  });
+  it("never inserts local addresses, credentials or command syntax into setup instructions", async () => {
+    const { cloudDoorUrl } = await import("/ui/js/settings-muse-door.js");
+    for (const bad of ["localhost", "127.0.0.1", "a.local", "a.localhost", "id@a.com", "a.com;id", "a.com/$(id)", "a.com?key=abc"]) {
+      expect(cloudDoorUrl(bad)).toBe("");
+    }
+  });
+});
+
 describe("M-4378: the Personal assistant card's address", () => {
   it.each([
     ["en", "Personal assistant", "Connect your personal assistant (for example Muse, Grok Bot, Dot, Claude Duet) to this Fleet's agents."],
@@ -109,8 +154,8 @@ describe("M-4378: the Personal assistant card's address", () => {
   it("with a fixed hostname: https://<hostname>/mcp/fleet first, with Copy, and the cloud note; localhost after it", async () => {
     const w = await openMuse("https://Agend.Example.net/");
     expect(w.$("museCloudAddress").textContent).toBe("https://agend.example.net/mcp/fleet");
-    expect(w.text()).toContain("Address for Muse in the cloud");
-    expect(w.text()).toContain("If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.");
+    expect(w.text()).toContain("Cloud address");
+    expect(w.text()).toContain("Keep your fixed link open so your assistant can connect.");
     expect(w.text().indexOf("https://agend.example.net/mcp/fleet")).toBeLessThan(w.text().indexOf("http://localhost:19280/mcp/fleet"));
     expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
     expect(w.text()).toContain("Address on this computer only");
@@ -122,7 +167,7 @@ describe("M-4378: the Personal assistant card's address", () => {
     const w = await openMuse("agend.example.net", "en", { allow_public: false });
     expect(w.$("museCloudAddress").textContent).toBe("https://agend.example.net/mcp/fleet");
     expect(w.$("museCopyCloud")).not.toBeNull();
-    expect(w.text()).toContain("If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.");
+    expect(w.text()).toContain("Keep your fixed link open so your assistant can connect.");
   });
   it("without one: the localhost address and the line saying a cloud Muse needs a fixed named link, and where", async () => {
     for (const hostname of [undefined, "", "  "]) {
@@ -130,16 +175,16 @@ describe("M-4378: the Personal assistant card's address", () => {
       expect(w.$("museCloudAddress"), String(hostname)).toBeNull();
       expect(w.$("museCopyCloud")).toBeNull();
       expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
-      expect(w.$("museNeedsFixed").textContent).toBe("Muse in the cloud can't reach a localhost address. It needs a fixed named link: set Fixed public hostname in Settings › Access & security › Public & sharing.");
+      expect(w.$("museNeedsFixed").textContent).toBe("Cloud assistants can’t reach localhost. Set a fixed public hostname first.");
     }
   });
   it("worded in zh-TW too", async () => {
     let w = await openMuse("agend.example.net", "zh-TW");
-    expect(w.text()).toContain("雲端 Muse 用的網址");
-    expect(w.text()).toContain("如果 Muse 在雲端執行，請用這個網址。固定網址開啟時，它就能連到這個 Fleet。");
+    expect(w.text()).toContain("雲端連線網址");
+    expect(w.text()).toContain("請保持固定網址開啟，讓助理可以連線。");
     expect(w.text()).toContain("只在這台電腦上可用的網址");
     w = await openMuse(undefined, "zh-TW");
-    expect(w.$("museNeedsFixed").textContent).toBe("雲端的 Muse 連不到 localhost 網址，需要固定網址。請到「設定 › 存取與安全 › 公開與分享」填寫「固定公開網域」。");
+    expect(w.$("museNeedsFixed").textContent).toBe("雲端助理無法連到 localhost。請先設定固定公開網域。");
   });
 });
 
