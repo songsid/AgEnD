@@ -13,6 +13,7 @@ import { appStore, useStore } from "/assets/app-store.js";
 import { sectionPath } from "/assets/app-route.js";
 import { api } from "./settings-confirm.js";
 import { agoWords } from "./settings-devices.js";
+import { dateTimeText } from "/assets/clock-text.js";
 import { roleName } from "/assets/device-roles.js";
 import { assetUrl } from "/assets/asset-url.js";
 
@@ -130,7 +131,7 @@ function RecentFailures() {
       : html`<ol class="s-ov-devlist s-ov-list s-ov-failures" tabindex="0" aria-label=${to("failures")}>${rows.map(row => html`<li class="s-ov-dev">
         <div class="s-ov-dev-main">
           <span class="s-ov-dev-name">${row.address || to("noAddress")} · ${to(row.publicLink ? "publicLink" : "direct")}</span>
-          <span class="s-ov-dev-meta"><time datetime=${new Date(row.at).toISOString()}>${new Date(row.at).toLocaleString()}</time> · ${to(row.method)} · ${to(row.reason)}</span>
+          <span class="s-ov-dev-meta"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time> · ${to(row.method)} · ${to(row.reason)}</span>
         </div>
       </li>`)}</ol>`}
   </section>`;
