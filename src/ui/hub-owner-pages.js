@@ -173,6 +173,13 @@ function untilLeft(ms) {
   const open = /[(（]$/.test(head) ? head.slice(-1) : "";
   return html`${open ? head.slice(0, -1) : head}<span class="hub-nowrap">${open}${daysLeft(ms)}${tail}</span>`;
 }
+register("hubOwnerSilent", {
+  en: { line: "Hasn't answered the last {0} questions from Hub rooms, since {1}", oneToOneNone: "No one has asked it one-to-one yet. Questions from rooms aren't listed here." },
+  "zh-TW": { line: "從 {1} 起，Hub 房間的最近 {0} 個問題都沒有回答", oneToOneNone: "還沒有人一對一問過它。房間裡的問題不會列在這裡。" },
+});
+/** S-699: the owner's own line for an agent that leaves room questions unanswered, or null. The Fleet's Needs you says the same. */
+const silentNote = (e) => (e?.unanswered?.count > 1 ? t("hubOwnerSilent.line", e.unanswered.count > 99 ? "99+" : e.unanswered.count,
+  dateTimeText(new Date(e.unanswered.since), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : null);
 const stateTag = (state) => state === "published" ? html`<span class="tag ok">${ho("stateShared")}</span>`
   : state === "paused" ? html`<span class="tag warn">${t("hubSharing.paused")}</span>`
   : state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>` : html`<span class="tag">${ho("stateWithdrawn")}</span>`;
@@ -391,12 +398,13 @@ function HubOwnerFleetList({ client }) {
 function HubSharedAgentList({ client }) {
   const [cat, reload] = useRead(() => client.catalog());
   const mine = fleetShared(cat?.mine);
-  return html`<div class="card" data-hub-shared-agents>
+  // S-699: the line is its row's second one, drawn by the rules of Connected Fleets' version facts: a tab from before has them too.
+  return html`<div class="card hub-fleet-list" data-hub-shared-agents>
     ${!cat ? html`<${Skeleton} variant="rows" lines=${2} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />`
       : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
       <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
         <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
-        ${stateTag(e.state)}<${Icon} name="next" size=${16} /></a>`)}</div>`}
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<span class="hub-fleet-version"><small class="note" data-hub-silent>${silentNote(e)}</small></span>` : null}</a>`)}</div>`}
   </div>`;
 }
 
@@ -449,6 +457,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
       ? `${hroom("agentNoOneToOne")} · ${roomCount === 1 ? hroom("inRoomsOne") : hroom("inRoomsMany", String(roomCount))}` : grantSummary(grants)} />
     <div class="s-section-layout">
       ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
+      ${silentNote(x) ? html`<p class="note" data-hub-silent>${silentNote(x)}</p>` : null}
       ${live ? html`<section class="card" data-hub-who-may-ask><div class="hub-card-head"><h3>${ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
         ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
           <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />
@@ -462,7 +471,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
       ${live && roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="AgentRoomsSection" props=${{ client, exposureId: x.id, onRooms: setRoomCount, readOnly: true }} />` : null}
       <section class="card" data-hub-recent-questions><h3>${ho("recent")}</h3><p class="note">${ho("recentLead")}</p>
         ${!activity ? html`<${Skeleton} variant="rows" lines=${3} />` : activity.error ? html`<${ErrorState} message=${activity.error} onRetry=${reloadActivity} />` : null}
-        ${activity && !activity.error && !acts.length ? html`<p class="note">${ho("recentNone")}</p>` : null}
+        ${activity && !activity.error && !acts.length ? html`<p class="note">${roomCount > 0 ? t("hubOwnerSilent.oneToOneNone") : ho("recentNone")}</p>` : null}
         ${acts.length ? html`<div class="hub-rows">${acts.map((a, i) => html`<div key=${i} class="s-row hub-row">
           <${Avatar} name=${a.askerName || "?"} size="sm" /><span class="hub-row-text"><strong>${a.askerName || "—"}</strong><small class="note">${when(a.askedAt)}</small></span>${stageWord(a.stage)}
         </div>`)}</div>` : null}

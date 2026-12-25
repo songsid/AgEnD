@@ -4,6 +4,7 @@ import {AgentGateway} from "../gateway/server.js";
 import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
+import { HubUnansweredNotices } from "../rooms/unanswered-notice.js";
 import { previewPageSchema } from "../preview-share-source.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
@@ -291,6 +292,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const rooms = new HubRoomsService(core, policy);
   const replay = new RoomReplay(() => core.now());
   const groupRooms = new HubGroupRooms(core, deps.roomOffice === true, replay);
+  const unansweredNotices = new HubUnansweredNotices(core, (fleetId, frame) => deps.transport()?.send(fleetId, frame));
+  groupRooms.onAnswersChanged = () => unansweredNotices.changed();
   const previewShares = deps.previewShares;
   const previewPolicy = previewShares && new HubAudiencePolicy(core, () => previewShares.store.endAll(), "previewShares");
   const directPosts=new HubDirectPosts(core,(roomId,asker,id)=>{
@@ -2507,11 +2510,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     // S1 has validated the frame discriminator against the closed member protocol.
     receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
     ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}),
-    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId, link); refreshAccess({ fleetId: link.fleetId }); } recommendations.ready(link); fleetUpdates.ready(link); }),
+    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId, link); refreshAccess({ fleetId: link.fleetId }); } unansweredNotices.ready(link); recommendations.ready(link); fleetUpdates.ready(link); }),
     memberConnected: link => withHubCallback("hub.link.connected", () => { fleetVersions.connected(link); agentCatalogs.connected(link); }),
-    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
+    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); unansweredNotices.disconnected(fleetId); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
     agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_CANNOT_ANSWER_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; replay.gap(); gateway.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

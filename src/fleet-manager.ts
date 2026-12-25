@@ -5123,12 +5123,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               this.hubAccess = undefined;
               this.needsYou?.poke();
             }
+            // S-699: gone with the link, or with another binding; the next connection says at once what holds then. (On the very first
+            // one the list can be here before this "online", with no binding known yet: it stays.)
+            if (this.hubUnanswered.length && (state !== "online" || this.hubMemberLinkBinding !== null && digest !== this.hubMemberLinkBinding)) { this.hubUnanswered = []; this.needsYou?.poke(); }
             this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null;
           },
           accessPending: (first, origin) => {
             this.hubAccess = first && origin ? { ...first, url: new URL("/ui/hub?view=notices&request=" + first.id, origin).href } : undefined;
             this.needsYou?.poke();
           },
+          roomUnanswered: agents => { this.hubUnanswered = agents; this.needsYou?.poke(); },
           hubRestarting: notice => this.hubRestartNotice.received(notice, this.hubMemberLinkBinding),
         },
       });
@@ -5945,6 +5949,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubMemberBinding: ((home: string) => { hubId: string } | null) | null = null;
   /** The member link as the "Connect to a Hub" view shows it (S5's client lifecycle). */
   private hubMemberLink: "online" | "offline" | "revoked" | "rejected" = "offline";
+  private hubUnanswered: import("./needs-you.js").HubUnansweredInput[] = [];
   private hubAccess?: { id: string; since: number; url: string };
   private hubMemberLinkBinding: string | null = null;
   /** M-3887 S3: the Hub said it restarts for an update; shown while this binding's link is down, until its time has passed. */
@@ -27489,6 +27494,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubShareLapses: () => this.hubShareLapses(),
       hubShareBlocks: () => this.hubShareBlocks(),
       hubAccess: () => this.hubAccess,
+      hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
       // M-4142: a company join's member side holds "pairing" until the Hub's ack makes its journal active (one round trip);

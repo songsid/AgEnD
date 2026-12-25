@@ -212,6 +212,7 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
   | HubFrame<"pairing.notice-reviewed", { id: string }>
   | HubFrame<"access.pending", { first: { id: string; since: number } | null }>
+  | HubFrame<"room.unanswered", { agents: { exposureId: string; count: number; since: number }[] }>
   | HubFrame<"hub.restarting", { version: string; expectedBy: number }>
   | HubFrame<"question.withdraw", import("./question-withdraw-model.js").HubQuestionWithdraw>
   | HubFrame<"relocate", HubRelocation>

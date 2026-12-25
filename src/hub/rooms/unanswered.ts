@@ -31,10 +31,26 @@ INSERT INTO hub_room_unanswered SELECT d.agent_member,d.created_at,d.id,${AUDIEN
   AND p.deleted_at IS NULL AND ${PERSON_ASKED} AND d.created_at>COALESCE(a.at,-1)`);
 } });
 
+/**
+ * S-699: when an agent last responded in a room: a reaction, or an answer, also one that follows its reaction to the same
+ * question (`answered_at` keeps the first; an answer's own time is its reply's). It outlives the agent's membership and the
+ * room's questions, so leaving a room brings back nothing that an answer there had ended. An upgrade also takes out of a
+ * room's row what S-679's own upgrade step counted by the reaction's time.
+ */
+export const HUB_ROOM_RESPONSE_MIGRATION = Object.freeze({ component: "s3-room-response", version: 1, up(db: DB) {
+  db.exec(`CREATE TABLE hub_room_responses(exposure_id TEXT NOT NULL,room_id TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(exposure_id,room_id)) WITHOUT ROWID;
+INSERT INTO hub_room_responses SELECT d.exposure_id,d.room_id,MAX(MAX(COALESCE(d.answered_at,d.created_at),
+    CASE WHEN d.state='answered' AND d.answer_id IS NOT NULL THEN COALESCE(p.created_at,0) ELSE 0 END))
+  FROM hub_room_deliveries d LEFT JOIN hub_room_posts p ON p.id=d.reply_id
+  WHERE d.state='answered' OR d.answered_at IS NOT NULL GROUP BY d.exposure_id,d.room_id;
+UPDATE hub_room_unanswered SET counted=0 WHERE counted=1 AND EXISTS(SELECT 1 FROM hub_room_members m
+  JOIN hub_room_responses a ON a.exposure_id=m.subject AND a.room_id=m.room_id WHERE m.id=agent_member AND a.at>=asked_at)`);
+} });
+
 /** A question ended with no answer: its time ran out, its agent finished without one, or its agent takes no Hub question. */
 export function questionMissed(db: DB, delivery: string): void {
   const d = db.prepare(`SELECT d.agent_member,d.asker_member,d.created_at,${AUDIENCE} audience,p.deleted_at IS NULL AND NOT EXISTS(
-      SELECT 1 FROM hub_room_deliveries a WHERE a.agent_member=d.agent_member AND a.answered_at>=d.created_at) in_a_row
+      SELECT 1 FROM hub_room_responses a WHERE a.exposure_id=d.exposure_id AND a.room_id=d.room_id AND a.at>=d.created_at) in_a_row
     FROM hub_room_deliveries d JOIN hub_room_members m ON m.id=d.agent_member JOIN hub_room_posts p ON p.id=d.parent_id
     LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id WHERE d.id=? AND ${PERSON_ASKED}`).get(delivery) as
     { agent_member: string; asker_member: string; created_at: number; audience: number; in_a_row: number } | undefined;
@@ -47,7 +63,9 @@ export function questionMissed(db: DB, delivery: string): void {
 }
 
 /** The agent answered or reacted to a question here: nothing is unanswered in a row any more. */
-export function agentAnswered(db: DB, delivery: string): void {
+export function agentAnswered(db: DB, delivery: string, at: number): void {
+  db.prepare(`INSERT INTO hub_room_responses SELECT exposure_id,room_id,? FROM hub_room_deliveries WHERE id=?
+    ON CONFLICT(exposure_id,room_id) DO UPDATE SET at=MAX(at,excluded.at)`).run(at, delivery);
   db.prepare("DELETE FROM hub_room_unanswered WHERE agent_member=(SELECT agent_member FROM hub_room_deliveries WHERE id=?)").run(delivery);
   db.prepare("DELETE FROM hub_room_missed WHERE member_id=(SELECT asker_member FROM hub_room_deliveries WHERE id=?) AND delivery_id=?").run(delivery, delivery);
 }
@@ -76,6 +94,28 @@ export function unansweredInRoom(db: DB, room: string, floor: number): Map<strin
     (SELECT u.asked_at ${seen} ORDER BY u.asked_at LIMIT 1) since FROM hub_room_members m WHERE m.room_id=@room AND m.kind='agent')
     WHERE count>=${UNANSWERED_SHOWN}`).all({ room, floor }) as { agent: string; count: number; since: number }[];
   return new Map(rows.map(r => [r.agent, { count: r.count, since: r.since }]));
+}
+
+/**
+ * S-699, for the agent's owner: how many questions in a row have no answer over all the rooms this agent is in, and when the
+ * first of them was asked. An answer or a reaction in any room, also one it has left since, ends the row everywhere: the agent
+ * works. Undefined below two.
+ */
+export function unansweredAnywhere(db: DB, agent: string): { count: number; since: number } | undefined {
+  const members = "FROM hub_room_members m WHERE m.kind='agent' AND m.subject=@agent";
+  const { heard } = db.prepare("SELECT COALESCE(MAX(at),-1) heard FROM hub_room_responses WHERE exposure_id=?").get(agent) as { heard: number };
+  const missed = "FROM hub_room_unanswered u WHERE u.agent_member=m.id AND u.counted=1 AND u.asked_at>@heard";
+  const row = db.prepare(`SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM hub_room_members m JOIN hub_room_unanswered u ON u.agent_member=m.id
+      WHERE m.kind='agent' AND m.subject=@agent AND u.counted=1 AND u.asked_at>@heard LIMIT ${COUNT_LIMIT})) count,
+    (SELECT MIN((SELECT u.asked_at ${missed} ORDER BY u.asked_at LIMIT 1)) ${members}) since`).get({ agent, heard }) as { count: number; since: number };
+  return row.count >= UNANSWERED_SHOWN ? row : undefined;
+}
+
+/** The agents that can be in unansweredAnywhere, with whose they are: shared ones with two or more such questions in some rooms. */
+export function silentAgents(db: DB): { id: string; fleet: string; owner: string }[] {
+  return db.prepare(`SELECT e.id,e.fleet_id fleet,e.owner FROM hub_room_unanswered u JOIN hub_room_members m ON m.id=u.agent_member
+    JOIN hub_exposures e ON e.id=m.subject WHERE u.counted=1 AND e.fleet_id IS NOT NULL AND e.state<>'withdrawn'
+    GROUP BY e.id HAVING COUNT(*)>=${UNANSWERED_SHOWN} ORDER BY e.id`).all() as { id: string; fleet: string; owner: string }[];
 }
 
 /** The person has read the room through `sequence`: the ended questions up to there are no longer unread. One asked later still is. */

@@ -335,7 +335,10 @@ export class HubGroupRooms {
     this.agents.sweep(roomId);
     this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
+  /** S-699: called after a change that can alter which agents leave questions unanswered. */
+  onAnswersChanged?: () => void;
   private emit(event: RoomEvent): void {
+    if (event.type === "message.added" || event.type === "message.updated" || event.type === "member.changed" || event.type === "room.changed") this.onAnswersChanged?.();
     this.replay?.record(event);
     let dispatch: RoomDispatch | undefined;
     const notify = (person: string, unread?: UnreadSnapshot, member?: UnreadMember) => {
