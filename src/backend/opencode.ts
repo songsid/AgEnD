@@ -1,4 +1,4 @@
-import { emptyOpenCodeComposer } from "./opencode-composer.js";
+import { emptyOpenCodeComposer, openCodeMessageOpensWith } from "./opencode-composer.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
@@ -208,7 +208,7 @@ export class OpenCodeBackend implements CliBackend {
 
   workingSessionId(): string | null { return this.launchedSessionId; }
   emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
-  emptyRecoveryInputProvesSent(): boolean { return true; }
+  recoveryPromptArrived(pane: string, marker: string): boolean { return openCodeMessageOpensWith(pane, marker); }
 
   getReadyPattern(): RegExp {
     return /Ask anything|ctrl\+p commands/m;

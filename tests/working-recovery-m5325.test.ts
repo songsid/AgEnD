@@ -435,8 +435,9 @@ describe("typing it", () => {
   const screen = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", `opencode-1.19.6-${name}.pane.txt`), "utf8");
   const ID = "00000002-0000-4000-8000-000000000002", idOf = (sent: string) => /agend-delivery-id:([0-9a-f-]{36})/.exec(sent)![1]!;
   const box = (pane: string, text: string) => { const rows = pane.trimEnd().split("\n"); rows[rows.length - 5] = `  \u2503  ${text}`; return rows.join("\n"); };
-  const opencode = (cls: { prototype: { emptyRecoveryInput(pane: string): boolean; emptyRecoveryInputProvesSent(): boolean } }) => ({ getReadyPattern: () => /ctrl\+p commands/m, getBusyPattern: () => /esc interrupt/,
-    emptyRecoveryInput: cls.prototype.emptyRecoveryInput, emptyRecoveryInputProvesSent: cls.prototype.emptyRecoveryInputProvesSent });
+  const opencode = (cls: { prototype: { emptyRecoveryInput(pane: string): boolean; recoveryPromptArrived(pane: string, marker: string): boolean } }) => ({ getReadyPattern: () => /ctrl\+p commands/m, getBusyPattern: () => /esc interrupt/,
+    emptyRecoveryInput: cls.prototype.emptyRecoveryInput, recoveryPromptArrived: cls.prototype.recoveryPromptArrived });
+  const MARKER = `[agend-delivery-id:${ID}]`, row = (text: string) => screen("recovery-answered").replace(`  \u2503  ${MARKER}`, text);
   it.each([
     ["opencode", OpenCodeBackend, "recovery-answered"], ["opencode", OpenCodeBackend, "working"], ["opencode2", OpenCode2Backend, "recovery-answered"],
   ] as const)("%s: a prompt that arrived is recorded as delivered (%s, %s)", async (name, cls, shot) => {
@@ -453,6 +454,11 @@ describe("typing it", () => {
     ["only an older prompt is on screen", () => screen("recovery-answered")],
     ["the prompt is still in the box as a paste chip", sent => box(screen("recovery-answered").replace(ID, idOf(sent)), "[Pasted ~9 lines]")],
     ["the prompt is still in the box as text", sent => box(screen("recovery-answered"), `[agend-delivery-id:${idOf(sent)}]`)],
+    // M-5449: the box is empty in all of these, but no message opens with the id.
+    ["its id stands further right, as in a palette over the chat", sent => row(`  \u2503          [agend-delivery-id:${idOf(sent)}]`)],
+    ["its id stands inside another message", sent => row(`  \u2503  see [agend-delivery-id:${idOf(sent)}]`)],
+    ["its id opens a later row of a message", sent => screen("recovery-answered").replace("  \u2503  this once.", `  \u2503  [agend-delivery-id:${idOf(sent)}]`)],
+    ["its id is in the agent's reply", sent => screen("recovery-answered").replace("     Noted.", `     [agend-delivery-id:${idOf(sent)}]`)],
     ["the box is not on screen", sent => screen("recovery-answered").replace(ID, idOf(sent)).split("\n").slice(0, 27).join("\n")],
   ])("opencode: not proven while %s; Enter is never pressed again, and Needs you stays out of it", async (_what, frame) => {
     const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => frame(sent), undefined, screen("recovery-answered"));
@@ -470,12 +476,12 @@ describe("typing it", () => {
   });
   // M-5447 (Fable): Kiro's newer screens have no general reader either, and 2.5 can tell that their box is empty. Nobody has
   // shown that this proves a submit there, so Kiro has not opted in. The control: with the opt-in the same screen would.
-  it.each([[undefined, "uncertain"], [() => true, "delivered"]] as const)("kiro's newer screen, its own box reader, opt-in %s: %s", async (optIn, state) => {
-    const kiro = Object.assign(Object.create(KiroBackend.prototype), { activeUi: "tui" }) as KiroBackend & { emptyRecoveryInputProvesSent?(): boolean };
+  it.each([[undefined, "uncertain"], [(pane: string, marker: string) => pane.startsWith(marker), "delivered"]] as const)("kiro's newer screen, its own box reader, opt-in %s: %s", async (optIn, state) => {
+    const kiro = Object.assign(Object.create(KiroBackend.prototype), { activeUi: "tui" }) as KiroBackend & { recoveryPromptArrived?(pane: string, marker: string): boolean };
     const idle = readFileSync(join(import.meta.dirname, "fixtures", "kiro-2.34.0-tui-d5", "idle.pane.txt"), "utf8");
-    expect(kiro.emptyRecoveryInput(idle)).toBe(true); expect(kiro.getBottomReadyPattern()).toBeNull(); expect(kiro.emptyRecoveryInputProvesSent).toBeUndefined();
+    expect(kiro.emptyRecoveryInput(idle)).toBe(true); expect(kiro.getBottomReadyPattern()).toBeNull(); expect(kiro.recoveryPromptArrived).toBeUndefined();
     const f = await late("kiro-cli", { getReadyPattern: () => kiro.getReadyPattern(), emptyRecoveryInput: (pane: string) => kiro.emptyRecoveryInput(pane),
-      emptyRecoveryInputProvesSent: optIn }, (_n, sent) => `[agend-delivery-id:${idOf(sent)}]\n${idle}`, undefined, idle);
+      recoveryPromptArrived: optIn }, (_n, sent) => `[agend-delivery-id:${idOf(sent)}]\n${idle}`, undefined, idle);
     expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce(); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
     expect(f.outbox.get(f.row.deliveryId)?.state).toBe(state);
   });

@@ -1031,10 +1031,11 @@ export interface CliBackend {
   /** Recovery only, for CLIs without readInputRow. Require a positively empty live composer. */
   emptyRecoveryInput?(pane: string, sessionId: string | null): boolean;
   /**
-   * M-5441: on this CLI an empty input box, with the continuation's own id on screen, proves that it was sent. Opt in only
-   * after a round with the real CLI: a sent message shows its id, and an unsent one can be nowhere but in the box.
+   * M-5441: whether a sent message that opens with `marker` is on screen. With an empty input box that proves the continuation
+   * went out. Opt in only after a round with the real CLI, and only for a message row: the same text can stand elsewhere, as in
+   * a command palette's filter, while the box behind it is empty (M-5449).
    */
-  emptyRecoveryInputProvesSent?(): boolean;
+  recoveryPromptArrived?(pane: string, marker: string): boolean;
   /** #3810: exact UUID passed to this launch, never inferred from newest cwd files. */
   getDeliverySessionId?(): string | null;
   /**

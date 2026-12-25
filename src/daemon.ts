@@ -7601,18 +7601,18 @@ export class Daemon extends EventEmitter {
   /**
    * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
    * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
-   * within seconds missed the prompt of its next interruption. One screen settles it: the delivery's own id is on it (a
-   * narrow pane may wrap it), and the box is positively empty. A prompt typed but not sent would still be in the box.
-   * Only for a CLI that opted in (`emptyRecoveryInputProvesSent`): Kiro's newer screens have no reader either, unproven.
+   * within seconds missed the prompt of its next interruption. One screen settles it: a message on it opens with the
+   * delivery's own id, and the box is positively empty. A prompt typed but not sent would still be in the box.
+   * Only for a CLI that can tell its message rows (`recoveryPromptArrived`): Kiro's newer screens have no reader either, unproven.
    */
   private async confirmContinuation(signature: SubmissionSignature, baseline: PaneEvidence, current: () => boolean): Promise<SubmitProof> {
     const proof = await this.confirmSubmitted(signature, baseline, current);
-    if (proof === "submitted" || !this.backend?.emptyRecoveryInput || !this.backend.emptyRecoveryInputProvesSent?.()
+    if (proof === "submitted" || !this.backend?.emptyRecoveryInput || !this.backend.recoveryPromptArrived
       || this.readsInput() || !this.tmux || !current()) return proof;
     let pane: string;
     try { pane = await this.tmux.capturePane(); } catch { return proof; }
     if (!current()) return "unproven";
-    return pane.replace(/[\s\u2503]/g, "").includes(signature.value) && this.backend.emptyRecoveryInput(pane, this.ownedWorkingSession) ? "submitted" : proof;
+    return this.backend.recoveryPromptArrived(pane, `[${signature.value}]`) && this.backend.emptyRecoveryInput(pane, this.ownedWorkingSession) ? "submitted" : proof;
   }
 
   /** Local system work: no user turn, channel reply target, wake or replay of an original request. */

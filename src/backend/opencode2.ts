@@ -1,4 +1,4 @@
-import { emptyOpenCodeComposer } from "./opencode-composer.js";
+import { emptyOpenCodeComposer, openCodeMessageOpensWith } from "./opencode-composer.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -239,7 +239,7 @@ export class OpenCode2Backend implements CliBackend {
 
   workingSessionId(): string | null { return this.session; }
   emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
-  emptyRecoveryInputProvesSent(): boolean { return true; }
+  recoveryPromptArrived(pane: string, marker: string): boolean { return openCodeMessageOpensWith(pane, marker); }
 
   getSessionId() { return this.session ?? this.savedSession(); }
   getContextUsage() { return null; }
