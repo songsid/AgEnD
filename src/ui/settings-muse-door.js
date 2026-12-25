@@ -8,9 +8,12 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { api } from "./settings-confirm.js";
-import { assistantNames } from "./settings-muse-door-entries.js";
+import * as museEntries from "./settings-muse-door-entries.js";
 import { layoutText } from "./settings-layout.js";
 import { bareHost } from "./settings-preview-address.js";
+
+// Tabs opened before the upgrade may still have the search module without this export.
+const assistantNames = museEntries.assistantNames ?? ["Muse", "Grok Bot", "Dot", "Claude Duet"];
 
 register("musedoor", {
   en: {
