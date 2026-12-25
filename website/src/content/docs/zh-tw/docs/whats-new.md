@@ -37,6 +37,12 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 ### 網頁聊天室與儀表板
 
+<p align="center">
+  <a class="dark:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero.webp"><img src="/AgEnD/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。" loading="lazy"></a>
+  <a class="light:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero-dark.webp"><img src="/AgEnD/assets/whats-new-2.5/hero-dark.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。" loading="lazy"></a>
+  <br><small>Web dev 把標題列修正和發布檢查分成兩個子主題，再回到原本的聊天回報。（英文畫面）</small>
+</p>
+
 - **子主題。** 在訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」。子主題是這個 Agent 的副本，有自己的 worktree 和分支（資料夾不在 git 裡時，則是自己的資料夾），從最近的訊息和你的說明開始。按「封存子主題」時，會先請它為原本的 Agent 寫一份結論，之後也可以重新開啟。Agent 可以提議開子主題，要等人按「開始」才會開。Agent 的 Discord 文字頻道開啟「Web 同步」時，子主題可以分享到討論串，也可以在那裡用 `/subtopic` 開。閒置 2 小時會暫停，7 天沒有活動會封存，在「⋯」選單選「保持開啟」就不會封存。每個 Agent 最多 6 個進行中，每個 Fleet 最多 30 個。訪客不能開子主題。清除規則和 Discord 的用法請見[子主題](/AgEnD/zh-tw/docs/web-guide/#子主題)。
 - **常用訊息。** 在 Agent 或團隊的設定中最多可以儲存 3 則訊息。它們排成一列，放在那個 Agent 的訊息輸入框上方，放不下時可以左右捲動。在 Telegram，bot 在 Agent 主題下一次發訊息後，常用訊息會以按鈕顯示在輸入框下方。在 Discord 輸入 `/q` 再選擇即可。管理員可以把每個清單的數量設為 1 到 10。
 - **CLI 標示。** 側欄、聊天標題列和 Fleet 概覽都會顯示每個 Agent 的 CLI。手機上，聊天標題列的 Agent 名稱旁會顯示小的 CLI 圖示，點一下就能看到 CLI 和模型。在「設定」→「外觀」可以選擇 Agent 清單的哪些位置顯示圖示。
