@@ -7,6 +7,7 @@
 // and the display choices are remembered on this device. No style attribute anywhere (the CSP).
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t, register, lang } from "/assets/app-i18n.js";
+import { appStore, useStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { RunMark, runOf } from "./fleet-task-run.js";
@@ -20,6 +21,9 @@ const ViewStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
   ? html`<${taskCommon.StatusIcon} ...${props} />`
   : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
 const ViewPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+import { cardSubTopicContext } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const ViewBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
@@ -56,7 +60,7 @@ register("taskview", {
     nValues: "{0} values", remove: "Remove this filter", clear: "Clear filters", changed: "Changed {0}", inMain: "Sub task of {0} {1}",
     fieldwaits: "Needs you", waitsYou: "Waiting for me", viewLabel: "Board, list or command", scrollColumns: "Scroll the columns", columnsLeft: "Columns to the left", columnsRight: "Columns to the right", search: "Search", searchLabel: "Search this project's cards (numbers, titles, fields, checklists)",
     "order.assignee": "Assignee", "order.code": "Number", sortBy: "Sort by {0}", sortedBy: "{0}, sorted {1}", asc: "ascending", desc: "descending",
-    colId: "ID", colTitle: "Title", colPriority: "Priority", colAssignee: "Assignee", colUpdated: "Updated",
+    colId: "ID", colTitle: "Title", colSub: "Sub-topic", colPriority: "Priority", colAssignee: "Assignee", colUpdated: "Updated",
     collapse: "Collapse {0}", expand: "Expand {0}", more: "Card actions", statusTabs: "Show one status", noMatch: "No cards match “{0}”", clearSearch: "Clear search",
   },
   "zh-TW": {
@@ -70,7 +74,7 @@ register("taskview", {
     nValues: "{0} 項", remove: "移除這個條件", clear: "清除篩選", changed: "{0}變動", inMain: "{0} {1} 的子任務",
     fieldwaits: "等我處理", waitsYou: "等我確認", viewLabel: "看板、清單或 Fleet 指揮", scrollColumns: "捲動欄位", columnsLeft: "左邊的欄位", columnsRight: "右邊的欄位", search: "搜尋", searchLabel: "搜尋這個專案的卡片（卡號、標題、欄位、完成定義）",
     "order.assignee": "負責人", "order.code": "卡號", sortBy: "依{0}排序", sortedBy: "{0}，{1}排序", asc: "由小到大", desc: "由大到小",
-    colId: "卡號", colTitle: "標題", colPriority: "優先級", colAssignee: "負責人", colUpdated: "更新",
+    colId: "卡號", colTitle: "標題", colSub: "子主題", colPriority: "優先級", colAssignee: "負責人", colUpdated: "更新",
     collapse: "收合 {0}", expand: "展開 {0}", more: "卡片動作", statusTabs: "一次看一個狀態", noMatch: "沒有符合「{0}」的卡片", clearSearch: "清除搜尋",
   },
 });
@@ -459,9 +463,10 @@ function ListHead({ display, onDisplay, who, selection = null }) {
       const on = display.order === order;
       const label = t(`taskview.${word}`);
       const dirWord = t(`taskview.${display.dir}`);
-      return html`<button key=${order} type="button" class=${`tb-lh ${cls}${on ? " active" : ""}`} aria-pressed=${on ? "true" : "false"}
+      const colBtn = html`<button key=${order} type="button" class=${`tb-lh ${cls}${on ? " active" : ""}`} aria-pressed=${on ? "true" : "false"}
         title=${t("taskview.sortBy", label)} aria-label=${on ? t("taskview.sortedBy", label, dirWord) : t("taskview.sortBy", label)}
         onClick=${() => onDisplay(sortedBy(display, order))}>${label}${on ? html`<${Icon} name=${display.dir === "asc" ? "up" : "down"} size=${12} />` : null}</button>`;
+      return order === "title" ? html`${colBtn}<span class="tb-lh-sub">${t("taskview.colSub")}</span>` : colBtn;
     })}
     <span class="tb-lh-more" aria-hidden="true"></span>
   </div>`;
@@ -473,7 +478,9 @@ function ListHead({ display, onDisplay, who, selection = null }) {
  * main task's sub-task progress opens up its sub tasks under it (unless they are rows already); its ⋯ opens the card's menu.
  * When `writable` and `selection` is given, adds leftmost multi-select checkboxes and select-all control.
  */
-export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unread = null, expanded, onToggleSubs, onOpen, onMore, onOwner, cards = [], lead = null, writable = false, onDisplay, scope = "", selection = null, kbdCardId = null }) {
+export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unread = null, expanded, onToggleSubs, onOpen, onMore, onOwner, cards = [], lead = null, writable = false, onDisplay, scope = "", selection = null, kbdCardId = null, instances = null }) {
+  const store = useStore(appStore);
+  const visInstances = instances ?? store.instances;
   const [folded, setFolded] = useState(readCollapsed);
   const toggle = (id) => setFolded((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); writeCollapsed(next); return next; });
   const groups = groupRows(orderRows(rows, display.order, byId, display.dir), display.group);
@@ -498,7 +505,7 @@ export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unre
           const lit = Math.max(flashed.get(c.id) || 0, ...(display.subs ? [] : subs.map((s) => flashed.get(s.id) || 0)));
           return html`<${Row} key=${c.id} card=${c} subs=${subs} main=${c.kind === "sub" ? byId.get(c.parentId) : null} flash=${now - lit < 4000} now=${now} runs=${runs} unread=${markFor(c, subs, unread)}
             subsAsRows=${display.subs} who=${who} expanded=${!!expanded[c.id]} onToggleSubs=${() => onToggleSubs(c.id)} onOpen=${onOpen} onMore=${onMore}
-            onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable}
+            onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} instances=${visInstances}
             selectable=${canSelect} selected=${canSelect && selection.ids.has(c.id)} selectLabel=${canSelect ? selection.selectCardLabel(c.id) : ""}
             onToggleSelect=${canSelect ? () => selection.onToggle(c.id) : null} kbdSelected=${kbdCardId === c.id} />`;
         })}</ul>`}
@@ -507,7 +514,7 @@ export function ListView({ rows, display, subsOf, byId, flashed, now, runs, unre
 }
 
 /** One card's row; its assignee is left out under an assignee's own heading. */
-function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, who, expanded, onToggleSubs, onOpen, onMore, onOwner, cards, lead, writable, selectable = false, selected = false, selectLabel = "", onToggleSelect = null, kbdSelected = false }) {
+function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, who, expanded, onToggleSubs, onOpen, onMore, onOwner, cards, lead, writable, instances = null, selectable = false, selected = false, selectLabel = "", onToggleSelect = null, kbdSelected = false }) {
   const progress = card.progress;
   const hasSubs = card.kind === "main" && !!progress && progress.total > 0;
   const accepted = card.acceptance.filter((a) => a.done).length;
@@ -515,6 +522,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
   const replied = card.lastComment && card.lastComment.authorKind !== "person";
   // Its assignee (or, for a main task, a sub task's) is working on it now.
   const run = runOf(card, runs, subs);
+  const subCtx = cardSubTopicContext(card, instances);
   const bar = hasSubs ? html`<${ProgressBar} progress=${progress} /><span>${t("tasks.subProgress", progress.done, progress.total)}</span>` : null;
   return html`<li class=${`tb-row st-${card.status}${card.kind === "sub" ? " is-sub" : ""}${flash ? " flash" : ""}${run && run.state === "working" && !run.shared ? " running" : ""}${unread ? " has-unread" : ""}${selected ? " is-selected" : ""}${kbdSelected ? " is-kbd-selected" : ""}`} data-row=${card.id} onClick=${(e) => { if (e.target && e.target.closest && e.target.closest(".tb-owner-pop, .tb-row-check")) return; onOpen(card.id); }}>
     <div class="tb-row-line">
@@ -542,6 +550,9 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
         ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${12} /></span>` : null}
         ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${12} />${card.commentCount}</span>` : null}
         ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${12} />${card.attachmentCount}</span>` : null}
+      </span>
+      <span class=${`tb-row-sub${subCtx ? (subCtx.state === "archived" ? " is-archived" : "") : " is-empty"}`} title=${subCtx ? (subCtx.branch || subCtx.title) : undefined}>
+        ${subCtx ? html`<${ViewBranchIcon} size=${12} /><span>${subCtx.branch || subCtx.title}</span>` : "—"}
       </span>
       <span class=${`tb-row-prio p-${card.priority}`}><${ViewPriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>
       ${who ? html`<span class="tb-row-who"><${OwnerChip} card=${card} cards=${cards} lead=${lead} canAssign=${writable && card.status !== "done" && card.status !== "cancelled"} onPick=${onOwner} /></span>` : null}

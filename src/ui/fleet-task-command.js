@@ -32,13 +32,35 @@ const useFeed = (name, on, busy) => { if (typeof taskRun.useFeed === "function")
 import { MdBody, commentHtml } from "./fleet-task-md.js";
 import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
 import { CardSubTopicBadge, CardSubTopicBar, archivedAssignedSubTopic, closeSubTopicDirect, reopenSubTopicDirect, resolveCardSubTopic, subTopicOf, subTopicRefusalText } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const CmdBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
+const cmdFilterVisibleInstances = (instances, opts) => (typeof taskSub.filterVisibleBoardInstances === "function"
+  ? taskSub.filterVisibleBoardInstances(instances, opts)
+  : (Array.isArray(instances) ? instances : []));
+
+/** 14px semantic speech-exclamation SVG icon for blocking "Needs your reply" micro-badge. */
+function AskQIcon() {
+  return html`<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+    <line x1="12" y1="8.5" x2="12" y2="12"/><line x1="12" y1="15.2" x2="12.01" y2="15.2"/>
+  </svg>`;
+}
+
+/** 14px semantic check-circle SVG icon for "Ready to confirm" micro-badge. */
+function AskCIcon() {
+  return html`<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="12" cy="12" r="9"/><path d="M8.8 12.3l2.2 2.2 4.4-4.6"/>
+  </svg>`;
+}
 
 register("taskcmd", {
   en: {
     askTitle: "Needs your reply or decision",
     askHint: "Only questions for you and work waiting for your confirmation. Discussion between agents stays below.",
     askEmpty: "Nothing is waiting for your reply or confirmation. The agents are carrying on by themselves.",
-    badgeQuestion: "Question for you",
+    badgeQuestion: "Needs your reply",
     badgeConfirm: "Ready to confirm",
     fromWho: "from {0}",
     details: "Details",
@@ -101,15 +123,17 @@ register("taskcmd", {
     quickPeekTip: "Open Quick Peek drawer",
     waitShowMore: "Show {0} more",
     waitShowLess: "Show less",
+    showArchivedSubs: "Show archived ({0})",
+    hideArchivedSubs: "Hide archived",
   },
   "zh-TW": {
     askTitle: "需要你回應和確認",
     askHint: "只顯示問你的問題和等你確認的交件。Agent 之間的討論不會打擾這裡。",
     askEmpty: "目前沒有需要你回應的問題或待確認項目，Agent 們正自行推進中。",
-    badgeQuestion: "詢問你的問題",
+    badgeQuestion: "需要你回覆",
     badgeConfirm: "交件等你確認",
     fromWho: "來自 {0}",
-    details: "看詳情",
+    details: "詳情",
     noQuestion: "卡住，等你回覆後繼續。",
     noSummary: "已完成並等待你確認。",
     replyPlaceholder: "直接輸入你的決定並繼續…",
@@ -169,6 +193,8 @@ register("taskcmd", {
     quickPeekTip: "開啟快速旁觀抽屜",
     waitShowMore: "顯示其餘 {0} 張",
     waitShowLess: "收合",
+    showArchivedSubs: "顯示已封存（{0}）",
+    hideArchivedSubs: "隱藏已封存",
   },
 });
 
@@ -245,8 +271,13 @@ function workCardsOf(w) {
  * filtered out in both "project" and "all" scope unless they still hold unfinished cards (in which case
  * they are explicitly flagged as archived with a Reopen action so work never stalls invisibly).
  */
-export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false }) {
-  const byInst = new Map((instances || []).map((i) => [i.name, i]));
+/**
+ * Compute Fleet Command swimlanes together with the exact count of toggleable empty archived sub-topics
+ * for the current scope, filters, and visibility permissions (single source of truth for both lanes and button).
+ */
+export function computeCommandLanes({ work = null, cards = [], allCards = null, instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false, showArchived = false, restricted = false, leads = null }) {
+  const visInsts = cmdFilterVisibleInstances(instances, { restricted, leads, work, cards: allCards || cards });
+  const byInst = new Map(visInsts.map((i) => [i.name, i]));
   const workByName = new Map((Array.isArray(work) ? work : []).map((w) => [w.name, w]));
   const projectByAgent = new Map();
   const unassigned = [];
@@ -262,6 +293,7 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
   const names = new Set([...workByName.keys(), ...projectByAgent.keys(), ...byInst.keys()]);
   const parentLanes = new Map();
   const childEntries = [];
+  let hiddenArchivedCount = 0;
 
   const makeLane = (name, it, w, laneCards, sub = null) => {
     const state = it ? dotState(it, exec[name], awaiting[name]) : null;
@@ -292,9 +324,16 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
 
     if (sub) {
       const lane = makeLane(name, it, w, laneCards, sub);
-      // Archived sub-topics are filtered out unless they still carry unfinished cards.
+      // Archived sub-topics stay visible when they still carry unfinished cards.
+      // Empty/finished archived sub-topics are only toggleable when no filter is active, and in project scope only
+      // when they actually hold project cards (never pulling unrelated Fleet empty archived sub-topics into a project).
       if (sub.state === "archived") {
-        if (lane.unfinishedCount === 0) continue;
+        if (lane.unfinishedCount === 0) {
+          const toggleable = !activeFilter && (scope === "all" || lane.cards.length > 0);
+          if (!toggleable) continue;
+          hiddenArchivedCount++;
+          if (!showArchived) continue;
+        }
       } else {
         if (activeFilter && lane.cards.length === 0) continue;
         // In project scope without active filters, show open/closing sub-topics that have cards, are busy, or are open in all-projects.
@@ -364,7 +403,11 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
       subLanes: [],
     });
   }
-  return lanes;
+  return { lanes, hiddenArchivedCount };
+}
+
+export function agentLanesOf(opts) {
+  return computeCommandLanes(opts).lanes;
 }
 
 /**
@@ -526,40 +569,46 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
 
   return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}${kbdSelected ? " is-kbd-selected" : ""}`} data-ask-card=${card.id} data-wait=${waitAttr ? card.id : undefined}>
     <div class="cmd-ask-top">
-      <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
+      <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>
+        ${isQuestion ? html`<${AskQIcon} />` : html`<${AskCIcon} />`}
+        <span>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
+      </span>
+      <span class="cmd-ask-sep" aria-hidden="true">·</span>
       <${CmdPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-code">${card.id}</span>
       ${projectName ? html`<span class="cmd-ask-project" title=${projectName}>${projectName}</span>` : null}
-      <${CardSubTopicBadge} card=${card} instances=${instances} />
       ${card.assignee && !boundSub && !(instances || []).some((i) => i && i.name === card.assignee && subTopicOf(i))
         ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>`
         : null}
       <span class="cmd-ask-top-actions">
         ${onDetails ? html`<button type="button" class="btn btn-ghost btn-sm cmd-ask-watch" title=${t("taskcmd.quickPeekTip")} onClick=${() => onPeek(card.id)}><${Icon} name="eye" size=${14} />${t("taskcmd.quickPeek")}</button>` : null}
-        <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => (onDetails || onPeek)(card.id)}>${t("taskcmd.details")}</button>
+        <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => (onDetails || onPeek)(card.id)}><span>${t("taskcmd.details")}</span><${Icon} name="external" size=${14} /></button>
       </span>
     </div>
     <h4 class="cmd-ask-head"><button type="button" class="cmd-ask-title" onClick=${() => onPeek(card.id)}>${card.title}</button></h4>
-    <p class="cmd-ask-quote">${quote}</p>
-    ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
-    <${AskFiles} cardId=${card.id} files=${files} onPeek=${onPeek} />
-    ${!writable ? null : isQuestion
-      ? html`<div class="cmd-ask-reply-wrap">
-          <div class="cmd-ask-reply">
+    <div class="cmd-ask-body">
+      <p class="cmd-ask-quote">${quote}</p>
+      <${CardSubTopicBadge} card=${card} instances=${instances} />
+      ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
+      <${AskFiles} cardId=${card.id} files=${files} onPeek=${onPeek} />
+      ${writable && isQuestion && archivedBound ? html`<label class="tb-check cmd-ask-reopen">
+        <input type="checkbox" checked=${reopenSub} disabled=${busy} onChange=${(e) => setReopenSub(e.target.checked)} />
+        <span>${t("tasksub.reopenInline", archivedBound.title)}</span>
+      </label>` : null}
+    </div>
+    ${!writable ? null : html`<div class="cmd-ask-foot">
+      ${isQuestion
+        ? html`<div class="cmd-ask-reply">
             <input type="text" value=${draft} disabled=${busy} placeholder=${t("taskcmd.replyPlaceholder")} aria-label=${t("taskcmd.replyLabel", card.id)}
               onInput=${(e) => setDraft(e.target.value)}
               onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitReply(); } }} />
-            <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}>${t("taskcmd.replySend")}</button>
-          </div>
-          ${archivedBound ? html`<label class="tb-check cmd-ask-reopen">
-            <input type="checkbox" checked=${reopenSub} disabled=${busy} onChange=${(e) => setReopenSub(e.target.checked)} />
-            <span>${t("tasksub.reopenInline", archivedBound.title)}</span>
-          </label>` : null}
-        </div>`
-      : html`<div class="cmd-ask-actions">
-          <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
-          <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => void onSendBack(card)}>${t("taskcmd.sendBack")}</button>
-        </div>`}
+            <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}><${Icon} name="send" size=${14} />${t("taskcmd.replySend")}</button>
+          </div>`
+        : html`<div class="cmd-ask-actions">
+            <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
+            <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => void onSendBack(card)}>${t("taskcmd.sendBack")}</button>
+          </div>`}
+    </div>`}
   </article>`;
 }
 
@@ -692,14 +741,13 @@ function SubTopicLane({ lane, writable, steerOpen, stopping, kbdCardId = null, o
   return html`<div class=${`cmd-sublane${lane.busy ? " is-busy" : ""}${isArchived ? " is-archived" : ""}${isClosing ? " is-closing" : ""}`} data-lane=${lane.name} data-sublane-of=${lane.parentName || ""}>
     <div class="cmd-sublane-head">
       <div class="cmd-sublane-who">
-        <span class="cmd-sublane-glyph" aria-hidden="true">↳</span>
-        ${lane.it ? html`<${InstanceAvatar} it=${lane.it} state=${lane.state} />` : html`<${Who} name=${lane.name} />`}
+        <span class="cmd-sublane-ico" aria-hidden="true"><${CmdBranchIcon} size=${14} /></span>
         <span class="cmd-sublane-name" title=${lane.name}>${displayName}</span>
         ${branch ? html`<code class="cmd-sublane-branch" title=${branch}>${branch}</code>` : null}
       </div>
       ${pillText ? html`<span class=${`cmd-lane-pill s-${pillState}`}>${pillState === "working" ? html`<span class="tr-dot" aria-hidden="true"></span>` : null}${pillText}</span>` : null}
-      ${isArchived ? html`<span class="cmd-sublane-warn">${t("tasksub.archivedUnfinishedNote")}</span>`
-        : html`<${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />`}
+      ${isArchived && lane.unfinishedCount > 0 ? html`<span class="cmd-sublane-warn">${t("tasksub.archivedUnfinishedNote")}</span>`
+        : !isArchived ? html`<${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />` : null}
       ${writable ? html`<div class="cmd-lane-ctrl">
         <a class="btn btn-ghost btn-sm" href=${chatPath(lane.name)} onClick=${(e) => { e.preventDefault(); navigate(chatPath(lane.name)); }}>
           <${Icon} name="external" size=${14} />${t("tasksub.openChat")}</a>
@@ -1151,13 +1199,14 @@ export function useAgentControls() {
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, boardOff = [], leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, leads = [], boardOff = [], leadInstance = null, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
   const [workErr, setWorkErr] = useState(false);
   const [workRetry, setWorkRetry] = useState(0);
   const [scope, setScope] = useState("project");
+  const [showArchived, setShowArchived] = useState(false);
   const [steerFor, setSteerFor] = useState(null);
   const [peekId, setPeekId] = useState(null);
 
@@ -1175,7 +1224,10 @@ export function CommandView({ cards, allCards, boardOff = [], leadInstance = nul
   const { busyCards, handleReply, handleConfirm, handleSendBack } = useAskActions(reload);
   const { stopping, handleSteer, handleStop } = useAgentControls();
 
-  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching]);
+  const { lanes, hiddenArchivedCount } = useMemo(
+    () => computeCommandLanes({ work, cards, allCards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived, restricted: !writable, leads }),
+    [work, cards, allCards, instances, exec, awaiting, scope, filters, query, done, now, searching, showArchived, writable, leads],
+  );
   const peekSummary = useMemo(() => {
     if (!peekId) return null;
     const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);
@@ -1205,7 +1257,7 @@ export function CommandView({ cards, allCards, boardOff = [], leadInstance = nul
       ${asks.length === 0
         ? html`<div class="cmd-ask-empty"><${CmdStatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
         : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])} writable=${writable} busy=${busyCards.has(c.id)} kbdSelected=${kbdCardId === c.id}
-            onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} />`)}</div>`}
+            onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} onDetails=${onOpen} />`)}</div>`}
     </section>
 
     <section class="cmd-zone cmd-lanes-zone" aria-label=${t("taskcmd.lanesTitle")}>
@@ -1217,6 +1269,9 @@ export function CommandView({ cards, allCards, boardOff = [], leadInstance = nul
           <button type="button" aria-pressed=${scope === "all" ? "true" : "false"} class=${`tb-seg-btn${scope === "all" ? " active" : ""}`}
             onClick=${() => setScope("all")}>${t("taskcmd.scopeAll")}</button>
         </div>
+        ${hiddenArchivedCount > 0 ? html`<button type="button" class="btn btn-ghost btn-sm cmd-show-archived" aria-pressed=${showArchived ? "true" : "false"} onClick=${() => setShowArchived((v) => !v)}>
+          <${Icon} name="clock" size=${14} />${showArchived ? t("taskcmd.hideArchivedSubs") : t("taskcmd.showArchivedSubs", hiddenArchivedCount)}
+        </button>` : null}
         <span class="cmd-sec-hint">${t("taskcmd.lanesHint")}</span>
       </div>
       ${workErr && !work ? html`<${ErrorState} message=${t("taskcmd.workFailed")} onRetry=${() => setWorkRetry((n) => n + 1)} />`

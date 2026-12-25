@@ -476,6 +476,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
           ${card.status === "blocked" ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy} onClick=${() => moved(() => answerBlocked(card))}>${t("tasks.answer")}</button>` : null}
           ${finished ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => moved(() => moveCard(card, card.status === "done" ? "claimed" : "open"))}><${Icon} name="restart" size=${14} />${t("taskcard.reopen")}</button>` : null}
         </div>` : null}
+        <${CardSubTopicBar} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${lead} writable=${can} onChanged=${() => { void load(); reloadBoard(); }} />
       </div>
 
       <div class="tp-body">
@@ -515,7 +516,6 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
             ${can ? html`<button type="button" class="btn btn-ghost btn-sm" onClick=${editDeps}>${t("taskcard.edit")}</button>` : null}`)}
           ${place && (place.up || place.down) ? row(t("taskcard.position"), html`<button type="button" class="btn btn-ghost btn-sm" disabled=${!place.up} aria-label=${t("taskcard.moveUp")} title=${t("taskcard.moveUp")} onClick=${place.up}><${Icon} name="up" size=${16} /></button>
             <button type="button" class="btn btn-ghost btn-sm" disabled=${!place.down} aria-label=${t("taskcard.moveDown")} title=${t("taskcard.moveDown")} onClick=${place.down}><${Icon} name="down" size=${16} /></button>`) : null}`)}
-        <${CardSubTopicBar} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${lead} writable=${can} compact onChanged=${() => { void load(); reloadBoard(); }} />
         <p class="muted tp-opened">${t("taskcard.opened", card.createdBy, relTime(card.createdAt), relTime(card.updatedAt))} · ${t("taskcard.version", card.version)}</p>
       </aside>
 

@@ -309,11 +309,11 @@ describe("a card whose agent is running says so once, with the \"Running\" mark 
     expect(tile("M-20").className).not.toContain("running");
     expect(tile("M-21").className).not.toContain("running");
   });
-  it("the CSS has no light: no layer, no keyframes, no animation on a tile; the original running tile (edge, tint) stays", () => {
+  it("the CSS has no light: no layer, no keyframes, no animation on a tile; the running tile uses a calm accent hairline on neutral surface", () => {
     expect(CSS).not.toMatch(/tb-tile-shine|tb-shine|tb-breathe/);
     expect(CSS, "nothing on a tile animates but its flash when a card changes").not.toMatch(/\.tb-tile[^{]*\{[^}]*animation: (?!tb-flash|none)/);
-    expect(rule(".tb-tile.running")).toMatch(/border-color: var\(--accent\)/);
-    expect(rule(".tb-tile.running")).toMatch(/background: color-mix\(in srgb, var\(--accent\) 6%, var\(--bg\)\)/);
+    expect(rule(".tb-tile.running")).toMatch(/border-color: color-mix\(in srgb, var\(--accent\) 30%, var\(--border\)\)/);
+    expect(rule(".tb-tile.running")).toMatch(/background: var\(--surface\)/);
     expect(rule(".tb-row.running")).toBeTruthy();
   });
 });

@@ -83,6 +83,7 @@ register("tasksub", {
     noteCloseFailed: "Card saved, but sub-topic {0} could not be archived: {1}",
     noteReopened: "Reopened sub-topic {0}",
     noteArchivedNotice: "Bound sub-topic {0} is archived and was not woken. Reopen it to continue.",
+    archiveSafeNote: "Archives only the sub-topic chat. Unmerged git branches are kept, and if another open card shares this sub-topic it stays open.",
   },
   "zh-TW": {
     startBtn: "開子主題",
@@ -153,10 +154,27 @@ register("tasksub", {
     noteCloseFailed: "卡片已儲存，但子主題 {0} 無法封存：{1}",
     noteReopened: "已重新開啟子主題 {0}",
     noteArchivedNotice: "綁定的子主題 {0} 目前已封存，沒有喚醒它。請重新開啟後再繼續。",
+    archiveSafeNote: "只會封存子主題聊天，不會刪除未合併的 Git 分支。若還有其他未完成卡片共用，會自動保留開啟。",
   },
 });
 
 const SAFE_NAME = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** 14px/16px monochrome SVG branch icon (reused across sub-topic strips, Zone 1 rows, Board tiles, List rows, and Fleet tree). */
+export function BranchIcon({ size = 14, cls = "" }) {
+  return html`<svg class=${`icon ${cls}`} width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7a2.5 2.5 0 0 0 2.5 2.5h7"/>
+  </svg>`;
+}
+
+/** 14px monochrome SVG shield-check icon for safe-archive notices. */
+function ShieldIcon({ size = 14 }) {
+  return html`<svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.5-3.8"/>
+  </svg>`;
+}
 
 // ── Pure helpers (tests import these) ─────────────────────────
 
@@ -165,6 +183,31 @@ export function subTopicOf(inst) {
   return inst && typeof inst.parent === "string" && inst.parent && inst.sub_topic && typeof inst.sub_topic === "object"
     ? inst.sub_topic
     : null;
+}
+
+/**
+ * Over a restricted read-only session (public read-only link or guest), constrain appStore.instances to the
+ * whitelist authorized by the task board APIs (`/ui/tasks/board` leads/cards/projects and `/ui/tasks/work`).
+ * Prevents `cross_instance_visibility: hidden` agents and their sub-topics from leaking through `/ui/poll`.
+ */
+export function filterVisibleBoardInstances(instances, { restricted = false, leads = null, work = null, cards = null, projects = null } = {}) {
+  const list = Array.isArray(instances) ? instances : [];
+  if (!restricted) return list;
+  const allowed = new Set();
+  for (const n of Array.isArray(leads) ? leads : []) if (n) allowed.add(n);
+  for (const w of Array.isArray(work) ? work : []) if (w && w.name) allowed.add(w.name);
+  for (const p of Array.isArray(projects) ? projects : []) if (p && p.leadInstance) allowed.add(p.leadInstance);
+  for (const c of Array.isArray(cards) ? cards : []) {
+    if (!c) continue;
+    if (c.assignee) allowed.add(c.assignee);
+    if (c.subTopic && c.subTopic.name) allowed.add(c.subTopic.name);
+    if (c.subTopic && c.subTopic.parent) allowed.add(c.subTopic.parent);
+  }
+  return list.filter((it) => {
+    if (!it || !it.name || !allowed.has(it.name)) return false;
+    if (subTopicOf(it) && it.parent && !allowed.has(it.parent)) return false;
+    return true;
+  });
 }
 
 /** Agents eligible to act as parent of a new sub-topic (non-sub-topic, non-Windows, task board enabled). */
@@ -524,10 +567,23 @@ export function SubTopicMoveHost() {
     actions=${html`<button type="button" class="btn" onClick=${() => settleMovePrompt(q.id, null)}>${t("tasks.cancel")}</button>
       <button type="button" class=${`btn ${q.danger ? "btn-danger" : "btn-primary"}`} disabled=${!ok} onClick=${submit}>${q.confirmLabel || t("tasksub.confirmBtn")}</button>`}>
     <form class="form" onSubmit=${(e) => { e.preventDefault(); submit(); }}>
+      ${q.subTopic ? html`<div class="tb-sub-bar is-compact is-warn">
+        <div class="tb-sub-bar-main">
+          <span class="tb-sub-ico" aria-hidden="true"><${BranchIcon} size=${14} /></span>
+          <div class="tb-sub-bar-info">
+            <div class="tb-sub-bar-title-row">
+              ${q.subTopic.parent ? html`<span class="tb-sub-parent">${q.subTopic.parent}</span><span class="tb-sub-sep" aria-hidden="true">›</span>` : null}
+              <strong class="tb-sub-name">${q.subTopic.title}</strong>
+            </div>
+            ${q.subTopic.branch ? html`<div class="tb-sub-bar-meta"><code class="tb-sub-branch">${q.subTopic.branch}</code></div>` : null}
+          </div>
+        </div>
+      </div>` : null}
       ${q.textLabel ? html`<label class="field"><span>${q.textLabel}</span>
         <textarea rows="3" value=${text} onInput=${(e) => setText(e.target.value)}
           onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}></textarea></label>` : null}
-      ${q.note ? html`<p class="tb-sub-move-note" role="note"><${Icon} name="info" size=${16} /><span>${q.note}</span></p>` : null}
+      ${q.note ? html`<p class="tb-sub-move-note is-warn" role="note"><${Icon} name="info" size=${14} /><span>${q.note}</span></p>` : null}
+      ${q.safeNote ? html`<p class="tb-notice-strip is-ok" role="note"><${ShieldIcon} size=${14} /><span>${q.safeNote}</span></p>` : null}
       ${q.checkLabel ? html`<label class="tb-check tb-sub-move-opt">
         <input type="checkbox" checked=${checked} onChange=${(e) => setChecked(e.target.checked)} />
         <span>${q.checkLabel}</span>
@@ -618,6 +674,7 @@ export function CardSubTopicStartDialog({ card, instances = [], boardOff = [], l
       <button type="button" class="btn btn-primary" disabled=${busy || !eligible.length || !parent} onClick=${() => void submit()}>${t("tasksub.startSubmit")}</button>`}>
     ${!eligible.length ? html`<p class="feedback error" role="alert">${t("tasksub.noEligibleParent")}</p>` : html`
       <div class="form">
+        <p class="tb-notice-strip is-accent" role="note"><${Icon} name="info" size=${14} /><span><strong class="tb-code">${card.id}</strong> · ${card.title}</span></p>
         <label class="field"><span>${t("tasksub.parentLabel")}</span>
           <select value=${parent} disabled=${busy} onChange=${(e) => { setParent(e.target.value); setRefusal(null); }}>
             ${eligible.map((it) => {
@@ -707,12 +764,12 @@ export function CardSubTopicBar({ card, instances = [], boardOff = [], leadInsta
   return html`<section class=${`tb-sub-bar${compact ? " is-compact" : ""}${sub ? ` st-${sub.state}` : " is-empty"}`} aria-label=${t("tasksub.barLabel")} data-sub-topic-bar=${sub ? sub.name : "none"}>
     ${sub ? html`
       <div class="tb-sub-bar-main">
-        <span class="tb-sub-branch-mark" aria-hidden="true">↳</span>
+        <span class="tb-sub-ico" aria-hidden="true"><${BranchIcon} size=${14} /></span>
         <div class="tb-sub-bar-info">
           <div class="tb-sub-bar-title-row">
             ${sub.parent ? html`<span class="tb-sub-parent">${sub.parent}</span><span class="tb-sub-sep" aria-hidden="true">›</span>` : null}
             <strong class="tb-sub-name" title=${sub.name}>${sub.title}</strong>
-            <span class=${`tb-sub-state st-${sub.state}`}>${t(STATE_LABEL[sub.state] || "tasksub.stateOpen")}</span>
+            <span class=${`tb-sub-state st-${sub.state}`}><span class=${`tb-st-dot${sub.state === "open" ? " is-ok" : sub.state === "closing" || sub.state === "archived" ? " is-warn" : ""}`} aria-hidden="true"></span>${t(STATE_LABEL[sub.state] || "tasksub.stateOpen")}</span>
           </div>
           <div class="tb-sub-bar-meta">
             ${sub.branch ? html`<code class="tb-sub-branch" title=${sub.branch}>${sub.branch}</code>` : null}
@@ -722,7 +779,7 @@ export function CardSubTopicBar({ card, instances = [], boardOff = [], leadInsta
       </div>
       <div class="tb-sub-bar-actions">
         ${sub.state !== "gone" && writable ? html`<a class="btn btn-ghost btn-sm tb-sub-chat" href=${chatPath(sub.name)} onClick=${(e) => { e.preventDefault(); navigate(chatPath(sub.name)); }}>
-          <${Icon} name="chat" size=${14} />${t("tasksub.openChat")}</a>` : null}
+          <${Icon} name="external" size=${14} />${t("tasksub.openChat")}</a>` : null}
         ${writable && sub.state === "open" ? html`<button type="button" class="btn btn-sm tb-sub-archive" disabled=${busy} onClick=${() => void handleArchive()}>
           <${Icon} name="clock" size=${14} />${compact ? t("tasksub.archiveShort") : t("tasksub.archiveBtn")}</button>` : null}
         ${writable && sub.state === "archived" ? html`<button type="button" class="btn btn-primary btn-sm tb-sub-reopen" disabled=${busy} onClick=${() => void handleReopen()}>
@@ -733,7 +790,7 @@ export function CardSubTopicBar({ card, instances = [], boardOff = [], leadInsta
     ` : html`
       <div class="tb-sub-bar-cta">
         <button type="button" class="btn btn-sm tb-sub-start-btn" title=${t("tasksub.startBtnTip")} onClick=${() => setStartOpen(true)}>
-          <${Icon} name="plus" size=${14} />${t("tasksub.startBtn")}</button>
+          <${BranchIcon} size=${14} />${t("tasksub.startBtn")}</button>
       </div>
     `}
     ${startOpen && writable ? html`<${CardSubTopicStartDialog} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${leadInstance}
@@ -741,15 +798,18 @@ export function CardSubTopicBar({ card, instances = [], boardOff = [], leadInsta
   </section>`;
 }
 
-/** Compact `parent › sub-topic` (+ branch) badge for Zone 1 AskCard and Home "Waiting for you" cards. */
+/** Dedicated flat `parent › sub-topic` (+ branch + independent archived status) context row for Zone 1 AskCard and Home Waiting (zero pill-in-pill). */
 export function CardSubTopicBadge({ card, instances = [] }) {
   const ctx = useMemo(() => cardSubTopicContext(card, instances), [card, instances]);
   if (!ctx) return null;
   const label = ctx.parent ? `${ctx.parent} › ${ctx.title}` : ctx.title;
-  return html`<span class=${`cmd-ask-sub st-${ctx.state}`} data-ask-sub=${ctx.name} title=${ctx.branch ? `${label} (${ctx.branch})` : label}>
-    <span class="cmd-ask-sub-glyph" aria-hidden="true">↳</span>
-    <span class="cmd-ask-sub-name">${label}</span>
+  return html`<div class=${`cmd-ask-sub st-${ctx.state}`} data-ask-sub=${ctx.name} title=${ctx.branch ? `${label} (${ctx.branch})` : label}>
+    <span class="cmd-ask-sub-path">
+      <${BranchIcon} size=${14} />
+      ${ctx.parent ? html`<span class="cmd-ask-sub-parent">${`${ctx.parent} ›`}</span>` : null}
+      <span class="cmd-ask-sub-name">${ctx.title}</span>
+    </span>
     ${ctx.branch ? html`<code class="cmd-ask-sub-branch">${ctx.branch}</code>` : null}
-    ${ctx.state === "archived" ? html`<span class="cmd-ask-sub-arch">${t("tasksub.archivedTag")}</span>` : null}
-  </span>`;
+    ${ctx.state === "archived" ? html`<span class="cmd-ask-sub-arch"><span class="tb-st-dot is-warn" aria-hidden="true"></span>${t("tasksub.archivedTag")}</span>` : null}
+  </div>`;
 }

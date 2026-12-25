@@ -525,16 +525,31 @@ describe("Fleet › Tasks Command view", () => {
     expect(src).not.toMatch(/艦隊|(?<!反向)代理/);
   });
 
-  it("Zone 1 ask cards align outer box rail (--r-sm) and inner text rail (--s-3 + 1px) across badge, title, quote, input, and actions", () => {
+  it("Tasks UI redesign enforces zero left bars, flush-left Zone 1 editorial axis, pinned aligned footers, and curved L-elbow sub-topic tree", () => {
     const css = readFileSync(fileURLToPath(new URL("../src/ui/shared/task-board.css", import.meta.url)), "utf8");
-    expect(css).toMatch(/\.cmd-ask-badge\s*\{[^}]*padding:\s*2px var\(--s-3\);[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-title\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border-inline:\s*1px solid transparent;/);
-    expect(css).toMatch(/\.cmd-ask-quote\s*\{[^}]*padding:\s*var\(--s-2\) var\(--s-3\);[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-gap\s*\{[^}]*padding:\s*2px var\(--s-3\);[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-thumb\s*\{[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-other\s*\{[^}]*padding:\s*var\(--s-1\) var\(--s-3\);[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-reply input\s*\{[^}]*padding:\s*0 var\(--s-3\);[^}]*border:\s*1px solid var\(--border-strong\);[^}]*border-radius:\s*var\(--r-sm\);/);
-    expect(css).toMatch(/\.cmd-ask-reply \.btn,\s*\.cmd-ask-actions \.btn\s*\{[^}]*border-radius:\s*var\(--r-sm\);/);
+    const runJs = readFileSync(fileURLToPath(new URL("../src/ui/fleet-task-run.js", import.meta.url)), "utf8");
+    // Zero .lbar left bars across Tasks UI
+    expect(runJs).not.toMatch(/\blbar\b/);
+    expect(css).not.toMatch(/\.tr-run\.tp-agent\s*\{[^}]*--lbar-color/);
+    expect(css).not.toMatch(/\.cmd-sublane::before\s*\{[^}]*width:\s*3px/);
+    // Zone 1 flush-left axis (zero box-in-box, zero stray 12px title indent) & whisper-quiet question tint only
+    expect(css).toMatch(/\.cmd-ask-card\.is-question\s*\{[^}]*color-mix\(in srgb, var\(--danger\) 2\.5%, var\(--surface\)\)/);
+    expect(css).toMatch(/\.cmd-ask-card\.is-confirm\s*\{[^}]*border-color:\s*var\(--border\);[^}]*background:\s*var\(--surface\);/);
+    expect(css).toMatch(/\.cmd-ask-title\s*\{[^}]*padding:\s*0;/);
+    expect(css).toMatch(/\.cmd-ask-quote\s*\{[^}]*padding:\s*0;[^}]*border:\s*0;[^}]*background:\s*none;/);
+    expect(css).toMatch(/\.cmd-ask-body\s*\{[^}]*flex:\s*1 1 auto;/);
+    expect(css).toMatch(/\.cmd-ask-foot\s*\{[^}]*border-top:\s*1px solid/);
+    expect(css).toMatch(/\.cmd-ask-reply\s*\{[^}]*border:\s*1px solid var\(--border\);[^}]*background:\s*var\(--bg\);/);
+    // Fleet Command curved L-elbow tree aligned under 22px parent avatar center (x = 27px) with zero floating tail on last child
+    expect(css).toMatch(/\.cmd-lane-subs\s*\{[^}]*padding:\s*0 var\(--s-4\) var\(--s-3\) 46px;/);
+    expect(css).toMatch(/\.cmd-sublane:not\(:last-child\)::before\s*\{[^}]*left:\s*-19px;[^}]*width:\s*1px;/);
+    expect(css).toMatch(/\.cmd-sublane::after\s*\{[^}]*left:\s*-19px;[^}]*border-bottom-left-radius:\s*8px;/);
+    // Mobile touch targets (>= 44px --tap for .cmd-show-archived), ui-gate pill radii, and zero stale .lbar rules
+    expect(css).not.toMatch(/\.lbar\b/);
+    expect(css).toMatch(/\.tb-seg-btn\s*\{[^}]*border-radius:\s*var\(--r-full\);/);
+    expect(css).toMatch(/\.tb-view-toggle \.tb-seg-btn\s*\{[^}]*--drawn:\s*28px;/);
+    const mobileBlock = css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px)"));
+    expect(mobileBlock).toMatch(/\.cmd-show-archived[^}]*min-height:\s*var\(--tap\);/);
   });
 
   it("Zone 1 fetches attachments on demand for cards with files, renders thumbnails (+N overflow & non-image chip), omits empty blocks, and preserves draft on tick refresh", async () => {
@@ -750,7 +765,7 @@ describe("Fleet › Tasks Command view", () => {
       expect(q('[data-ask-card="M-3"] .cmd-ask-actions')).toBeNull();
       expect(qa('[data-ask-card="M-3"] .cmd-ask-thumb')).toHaveLength(1);
       expect(q('[data-ask-card="M-3"] .cmd-ask-thumb').getAttribute("href")).toBe(`/ui/tasks/files/${ID.img}`);
-      fire(q('[data-ask-card="M-3"] .cmd-ask-peek'), "click");
+      fire(q('[data-ask-card="M-3"] .cmd-ask-watch'), "click");
       await settle(10);
       const pubDlg = q("dialog.cmd-peek-dlg");
       expect(pubDlg.querySelector(".cmd-peek-foot")).toBeNull();
@@ -767,7 +782,7 @@ describe("Fleet › Tasks Command view", () => {
       await mount();
       expect(q('[data-ask-card="M-3"] .cmd-ask-actions')).toBeNull();
       expect(qa('[data-ask-card="M-3"] .cmd-ask-thumb')).toHaveLength(1);
-      fire(q('[data-ask-card="M-3"] .cmd-ask-peek'), "click");
+      fire(q('[data-ask-card="M-3"] .cmd-ask-watch'), "click");
       await settle(10);
       const guestDlg = q("dialog.cmd-peek-dlg");
       expect(guestDlg.querySelector(".cmd-peek-foot")).toBeNull();

@@ -393,7 +393,7 @@ describe("one invisible grid: label column, value column", () => {
     expect(text(row.querySelector(".tp-code"))).toBe("M-2");
     expect(row.querySelector(".tb-pill.st-open")).toBeTruthy();
     expect(text(row.querySelector(".tp-derived"))).toBe("It has sub tasks: its status follows them");
-    expect([...q(".tp-head").children].map((c: any) => c.className.split(" ")[0])).toEqual(["tp-idrow", "tc-head", "tc-actions"]);
+    expect([...q(".tp-head").children].map((c: any) => c.className.split(" ")[0])).toEqual(["tp-idrow", "tc-head", "tc-actions", "tb-sub-bar"]);
     expect(text(q(".tc-head")), "the heading is the title only").toBe("Add the shop");
   });
 
