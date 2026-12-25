@@ -12,7 +12,7 @@ beforeAll(async () => {
   (await import("/assets/app-nav.js" as string)).startRouter(p.window);
 });
 afterAll(async () => { await p.unmount(); p.restore(); delete (globalThis as any).fetch; });
-it.each([["en", "Unsent text is blocking this agent's messages", "A restart would lose it."], ["zh-TW", "輸入框裡沒送出的文字擋住了這個 Agent 的訊息", "重新啟動會讓它消失。"]])("%s: the title once, and what to do once", async (lang, title, step) => {
+it.each([["en", "Unsent text is blocking this agent's messages", "A restart would lose it."], ["zh-TW", "輸入框裡沒送出的文字擋住了這個 Agent 的訊息", "重新啟動會讓這段文字消失。"]])("%s: the title once, and what to do once", async (lang, title, step) => {
   await p.unmount(); i18n.setLang(lang);
   app.appStore.set({ ready: true, needsLoaded: true, proposals: [], instances: [], needs: [{ id: "unsent-text:dev:1", type: "instance", instance: "dev", reason: "unsent_text", detail: "", since: Date.now() }] });
   await p.mount(h(panel.NeedsPanel, { route: { panel: "needs" }, navKey: `needs:|1|${lang}` })); await settle(4);

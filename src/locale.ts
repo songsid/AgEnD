@@ -3190,7 +3190,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.reason.usage_limit": "用量已達上限 · {0} · 恢復時間未知",
     "needs.reason.connector_signin": "等待 MCP 登入（{0}）",
     "needs.reason.unsent_text": "輸入框裡沒送出的文字擋住了這個 Agent 的訊息",
-    "needs.unsent_text_step": "它的輸入框裡有還沒送出的文字，AgEnD 不會蓋掉它，所以訊息已經等了超過 10 分鐘。請在 AgEnD 所在的電腦執行 agend attach 打開這個 Agent，再送出或清掉這段文字。重新啟動會讓它消失。",
+    "needs.unsent_text_step": "它的輸入框裡有還沒送出的文字，AgEnD 不會蓋掉它，所以訊息已經等了超過 10 分鐘。請在 AgEnD 所在的電腦執行 agend attach 打開這個 Agent，再送出或清掉這段文字。重新啟動會讓這段文字消失。",
     "needs.reason.deliveries_held": "訊息送不到這個 Agent",
     "needs.deliveries_held_step": "它看起來閒置，但 AgEnD 無法確認它可以接收，訊息已經等了超過 10 分鐘。如果一直沒有恢復，請重新啟動這個 Agent。",
     "needs.deliveries_held_line": "{0}：{1}",
