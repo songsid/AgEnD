@@ -4500,8 +4500,10 @@ program
   .addOption(new Option("--no-start", "install only; do not start the older version (CI)").hideHelp())
   .action(async (version: string, opts: { yes?: boolean; package?: string; start?: boolean }) => {
     if (!gateFleetControl(DATA_DIR, "rollback", { yes: opts.yes, target: version })) process.exit(1);
+    const { rollback, rollbackVersionRefusal } = await import("./tmux-rollback.js");
+    const refusal = rollbackVersionRefusal(version);   // before the question about secrets (M-5531)
+    if (refusal) { console.error(`  ✗ ${refusal}`); process.exit(1); }
     if (!await olderSecretsOk(version, opts.yes)) return;
-    const { rollback } = await import("./tmux-rollback.js");
     const { readServerRecord } = await import("./tmux-server.js");
     const { tmuxSocket } = await import("./tmux-binary.js");
     const { spawnSync } = await import("node:child_process");
