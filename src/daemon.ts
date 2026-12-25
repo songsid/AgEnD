@@ -11481,7 +11481,8 @@ export class Daemon extends EventEmitter {
           ? "request-context-held" as const : this.spawning || settleGeneration !== this.spawnGeneration ? "spawn-started" as const : false;
         const residue = await this.clearRestoredInputDraft(handingOffToNativeQueue, writeCurrent);
         if (residue === "stale") return stale();
-        if (residue !== "clear") return this.failDelivery(verdict, status, "input-residue", residue);
+        if (residue !== "clear") { this.noteDeliveryRefused(); return this.failDelivery(verdict, status, "input-residue", residue); }
+        this.endRefusedHold();
         let newlyBound: RequestContextTurnSnapshot | null = null;
         const written = await this.writeMessageToPane(
           formatted,
@@ -13422,7 +13423,7 @@ export class Daemon extends EventEmitter {
    * M-5386: the waits for an idle pane that follow one another without a delivery getting through. 12-23: AgEnD had lost
    * track of four agents' windows, each message waited up to 30 minutes, then the next, and only the log said so.
    */
-  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; endedMono: number; told: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
+  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; endedMono: number; told: boolean; refused?: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
   /** The hold Needs you lists: since when this agent has sat idle with deliveries waiting; null while there is none to tell. */
   heldDeliveries(): { since: number } | null { const hold = this.deliveryHold; return hold?.told && hold.idle ? { since: hold.idle.since } : null; }
   private beginDeliveryHold(): NonNullable<typeof this.deliveryHold> {
@@ -13439,6 +13440,7 @@ export class Daemon extends EventEmitter {
    * holds its messages as it should, however long.
    */
   private noteHoldIdle(hold: NonNullable<typeof this.deliveryHold>): void {
+    if (hold.refused && hold.idle) return;   // M-5538: the pane was idle, and the message still didn't go in: work since then didn't let one in either
     if (this.instanceState !== "idle" || this.inputBlockedDialogKey !== null) hold.idle = null;
     else hold.idle ??= { since: Date.now(), mono: performance.now() };
   }
@@ -13450,6 +13452,25 @@ export class Daemon extends EventEmitter {
     hold.told = told;
     this.emit("deliveries_held", { name: this.name, held: told });
   }
+  /**
+   * M-5538: the pane read idle, but its input box can't take the message (agy drew a panel this build couldn't read under
+   * it). Each retry's wait ends "idle" at once, so without this every one of them ended the hold and nobody was told.
+   */
+  private noteDeliveryRefused(): void {
+    const hold = this.beginDeliveryHold();
+    hold.idle ??= { since: Date.now(), mono: performance.now() };
+    hold.refused = true;
+    this.tellDeliveryHold(hold);
+    this.endDeliveryHold(hold, false);
+  }
+  /** The input box took a message: the refusals are over. */
+  private endRefusedHold(): void {
+    const hold = this.deliveryHold;
+    if (!hold?.refused) return;
+    hold.refused = false;
+    if (hold.waits > 0) return;              // another delivery still waits: its own end settles the hold
+    hold.waits = 1; this.endDeliveryHold(hold, true);
+  }
   private endDeliveryHold(hold: NonNullable<typeof this.deliveryHold>, delivered: boolean): void {
     hold.waits--;
     if (this.deliveryHold !== hold) return;
@@ -13458,7 +13479,7 @@ export class Daemon extends EventEmitter {
       this.deliveryHold = null;
       if (hold.told) this.emit("deliveries_held", { name: this.name, held: false });
     };
-    if (delivered) { clear(); return; }
+    if (delivered && !hold.refused) { clear(); return; }
     if (hold.waits > 0) return;
     hold.endedMono = performance.now();
     if (!hold.told) return;   // nothing is listed, so nothing has to be taken back: the next wait sees how long ago this was
