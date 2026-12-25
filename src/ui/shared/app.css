@@ -5766,6 +5766,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-address .hub-addr-exp { white-space: nowrap; }
 .hub-web-address :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
 .hub-web-address fieldset.hub-addr-cert { border: 0; padding: 0; margin: 0; min-width: 0; }
+/* M-5534: a port is one number, on one line; the Chinese hint breaks at its punctuation. */
+.hub-addr-port { white-space: nowrap; }
+.hub-addr-form .note { word-break: keep-all; overflow-wrap: anywhere; }
 .hub-web-address .hub-addr-confirm h4 { margin: 0 0 var(--s-2); }
 
 /* Pilot trust in the Fleet's one Hub address box. Byte separators remain wrap points with held CSS too. */

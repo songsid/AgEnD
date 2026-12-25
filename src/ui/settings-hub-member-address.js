@@ -9,7 +9,7 @@ import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
 import { shownAddress, defaultListen } from "./settings-hub-web-address.js";
-import { addressWithPort, portHint, typedAddress } from "./settings-hub-address-port.js";
+import { addressWithPort, HostPort, portHint, typedAddress } from "./settings-hub-address-port.js";
 import { clockFormat } from "/assets/clock-text.js";
 
 register("hubMemberAddress", {
@@ -174,8 +174,8 @@ export function HubMemberAddressSettings({ client: given = null } = {}) {
   };
   const fleetCount = Array.isArray(view.fleets) ? view.fleets.length : 0;
   const current = html`<dl class="s-web-ro hub-addr-now">
-    <dt>${copy("address")}</dt><dd><code>${shownAddress(view.origin)}</code></dd>
-    ${view.listen ? html`<dt>${copy("listens")}</dt><dd><code>${view.listen.host}:${view.listen.port}</code></dd>` : null}
+    <dt>${copy("address")}</dt><dd><code><${HostPort} text=${shownAddress(view.origin)} /></code></dd>
+    ${view.listen ? html`<dt>${copy("listens")}</dt><dd><code><${HostPort} text=${`${view.listen.host}:${view.listen.port}`} /></code></dd>` : null}
     <dt>${copy("fleets")}</dt><dd>${fleetCount ? String(fleetCount) : copy("none")}</dd>
   </dl>`;
   const err = error ? html`<p class="err" role="alert">${error}</p>` : null;
@@ -184,9 +184,9 @@ export function HubMemberAddressSettings({ client: given = null } = {}) {
     const s = proposal.summary || {}, moving = Array.isArray(s.fleets) ? s.fleets : [], same = s.fleetsRejoin === false;
     return wrap(html`${head}<div class="hub-addr-confirm" role="group" aria-label=${copy("confirmTitle")}><h4>${copy("confirmTitle")}</h4>
         <dl class="s-web-ro">
-          <dt>${copy("from")}</dt><dd>${addressWithPort(s.from)}</dd>
-          <dt>${copy("to")}</dt><dd><strong>${addressWithPort(s.to)}</strong></dd>
-          ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code>${s.listen.host}:${s.listen.port}</code></dd>` : null}
+          <dt>${copy("from")}</dt><dd><${HostPort} text=${addressWithPort(s.from)} /></dd>
+          <dt>${copy("to")}</dt><dd><strong><${HostPort} text=${addressWithPort(s.to)} /></strong></dd>
+          ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code><${HostPort} text=${`${s.listen.host}:${s.listen.port}`} /></code></dd>` : null}
         </dl>
         ${moving.length ? html`<p class="note hub-member-moving"><strong>${copy(same ? "connected" : "moving", String(moving.length))}</strong> ${moving.map((f, i) => html`<span key=${f.id} class="hub-member-fleet">${i ? copy("sep") : ""}${f.label || copy("unnamed")}</span>`)}</p>`
           : html`<p class="note">${copy("noneMoving")}</p>`}

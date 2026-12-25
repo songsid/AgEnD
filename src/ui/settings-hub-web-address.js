@@ -8,7 +8,7 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
-import { addressWithPort, portHint, typedAddress } from "./settings-hub-address-port.js";
+import { addressWithPort, HostPort, portHint, typedAddress } from "./settings-hub-address-port.js";
 import { clockFormat } from "/assets/clock-text.js";
 
 register("hubWebAddress", {
@@ -192,8 +192,8 @@ export function HubWebAddressSettings({ client: given = null } = {}) {
     setView((v) => ({ ...v, origin: r.origin || proposal.summary?.to, listen: proposal.summary?.listen || v.listen, certificate: proposal.certificate || v.certificate }));
   };
   const current = html`<dl class="s-web-ro hub-addr-now">
-    <dt>${copy("address")}</dt><dd><a href=${view.origin} target="_blank" rel="noopener noreferrer">${shownAddress(view.origin)}</a></dd>
-    ${view.listen ? html`<dt>${copy("listens")}</dt><dd><code>${view.listen.host}:${view.listen.port}</code></dd>` : null}
+    <dt>${copy("address")}</dt><dd><a href=${view.origin} target="_blank" rel="noopener noreferrer"><${HostPort} text=${shownAddress(view.origin)} /></a></dd>
+    ${view.listen ? html`<dt>${copy("listens")}</dt><dd><code><${HostPort} text=${`${view.listen.host}:${view.listen.port}`} /></code></dd>` : null}
     ${view.certificate ? html`<dt>${copy("certificate")}</dt><dd><${Fingerprint} info=${view.certificate} /></dd>` : null}
   </dl>`;
   const err = error ? html`<p class="err" role="alert">${error}</p>` : null;
@@ -203,9 +203,9 @@ export function HubWebAddressSettings({ client: given = null } = {}) {
     return html`<section class="card hub-web-address" data-section="hub-address">${head}
       <div class="hub-addr-confirm" role="group" aria-label=${copy("confirmTitle")}><h4>${copy("confirmTitle")}</h4>
         <dl class="s-web-ro">
-          <dt>${copy("from")}</dt><dd>${addressWithPort(s.from)}</dd>
-          <dt>${copy("to")}</dt><dd><strong>${addressWithPort(s.to)}</strong></dd>
-          ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code>${s.listen.host}:${s.listen.port}</code></dd>` : null}
+          <dt>${copy("from")}</dt><dd><${HostPort} text=${addressWithPort(s.from)} /></dd>
+          <dt>${copy("to")}</dt><dd><strong><${HostPort} text=${addressWithPort(s.to)} /></strong></dd>
+          ${s.listen ? html`<dt>${copy("listens")}</dt><dd><code><${HostPort} text=${`${s.listen.host}:${s.listen.port}`} /></code></dd>` : null}
           ${proposal.certificate ? html`<dt>${copy("certificate")}</dt><dd><${Fingerprint} info=${proposal.certificate} /></dd>` : null}
         </dl>
         ${proposal.certificate?.selfSigned && mode !== "keep" ? html`<p class="note">${copy("selfSignedWarn")}</p>` : null}

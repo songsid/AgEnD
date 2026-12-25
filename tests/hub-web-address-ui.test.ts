@@ -183,6 +183,11 @@ describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () =
     await f.type("#hubAddrNew", "hub2.example.com"); await f.submit(); expect(f.calls[1]!.body).toMatchObject({ origin: "https://hub2.example.com", listen: { port: 443 } });
     expect(f.q(".hub-addr-confirm strong").textContent).toBe("hub2.example.com:443");
   });
+  it("an address breaks before its port, never inside the number", async () => {
+    const f = await fixture(); await f.click("Change address"); await f.type("#hubAddrNew", "hub2.example.com"); await f.submit();
+    expect((Array.from(f.pg.root.querySelectorAll(".hub-addr-port")) as any[]).map(e => e.textContent)).toEqual([":8443", ":8443", ":8443"]); expect(f.q(".hub-addr-confirm strong").textContent).toBe("hub2.example.com:8443");
+    const { HostPort } = await import("/ui/js/settings-hub-address-port.js"); expect([HostPort({ text: "hub.example.com" }), HostPort({ text: "" }), HostPort({})]).toEqual(["hub.example.com", "", ""]);
+  });
   it("typing today's name again changes nothing, and says so; the hint names today's port", async () => {
     const f = await fixture(); await f.click("Change address"); expect(f.text()).toContain("Without a port, the Hub stays on port 8443. For another port, add a colon and its number, for example :443.");
     await f.type("#hubAddrNew", "hub.example.com"); await f.submit(); expect(f.q('[role="alert"]').textContent).toContain("That is already the Hub's address."); expect(f.calls).toHaveLength(1);

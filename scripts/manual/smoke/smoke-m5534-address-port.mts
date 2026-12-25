@@ -38,6 +38,8 @@ try {
     await card.locator(".hub-addr-confirm .btn:not(.btn-primary)").click(); await page.fill(k.field, "hub2.example.test:443"); await card.locator("form button[type=submit]").click(); await card.locator(".hub-addr-confirm").waitFor(); const second = await question(); if (second !== `hub.example.test:${k.port} → hub2.example.test:443` || asked[1]?.origin !== "https://hub2.example.test") say(`with :443: ${second}, ${JSON.stringify(asked[1])}`);
     await card.locator(".hub-addr-confirm .btn:not(.btn-primary)").click(); await page.fill(k.field, "hub.example.test"); await card.locator("form button[type=submit]").click(); await card.locator("[role=alert]").waitFor(); if (asked.length !== 2) say("today's own name was sent to the server");
     const wide: any = await page.evaluate(`[document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll(${JSON.stringify(k.card + " .note, " + k.card + " dd")})].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).length]`); if (wide[0] > 0 || wide[1]) say(`sideways ${wide}`);
+    // Each port stands on one line, today's too.
+    const torn: any = await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(k.card + " .hub-addr-port")})].filter((e) => e.getClientRects().length > 1).map((e) => e.textContent)`); if (torn.length) say(`a port is torn: ${torn}`); if (!(await card.locator(".hub-addr-port").count())) say("no port is marked");
     if (wrote.length || errors.length) say(`writes ${wrote} errors ${errors}`); await ctx.close();
   });
 } finally { await fx.close(); }
