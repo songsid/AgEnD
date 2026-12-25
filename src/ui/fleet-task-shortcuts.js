@@ -33,7 +33,7 @@ register("taskkeys", {
     secCards: "卡片瀏覽和操作",
     secDetail: "卡片詳情頁",
     actCreate: "快速建立主任務",
-    actSearch: "聚焦搜尋欄",
+    actSearch: "移到搜尋欄",
     actView: "循環切換視角（看板／清單／Fleet 指揮）",
     actNext: "選取下一張卡片",
     actPrev: "選取上一張卡片",
