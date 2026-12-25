@@ -739,6 +739,8 @@ export class SetupHost {
     // M-4740: stamp the release this setup ran on; the first-run trial is for new installs only.
     markSetupComplete(this.opts.dataDir, agendVersion() ?? undefined);
     // M-5487: the page is done, setup is not: the dashboard's card asks the first agent for its answer. Never in the way of the start.
+    // An earlier record is replaced on purpose. This page only makes a NEW fleet (start() refuses one that has agents), which
+    // hasn't run yet: what is there is a quickstart stopped halfway, or a removed fleet's, whose "answered" isn't this one's.
     try { beginSetup(this.opts.dataDir, "setup"); } catch (err) { this.log(`Setup progress could not be written: ${(err as Error).message}`); }
     this.log("Setup complete — starting AgEnD.");
     // #1519 P7: where its dashboard will be, and how to sign in to it.
