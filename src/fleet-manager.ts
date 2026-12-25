@@ -215,7 +215,7 @@ import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
-import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25, unmovedSecretsNotice } from "./agent-secret-migration.js";
+import { migrateAgentSecrets, takeSecretsAfterTrip, tripBefore25, unmovedSecretsNotice, type UnmovedSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
@@ -8631,6 +8631,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
   }
 
+  /** M-5562: kept for the owner first, then marked as told. A mark that can't be written means the same message again after the next start; it never stops this one. */
+  private tellUnmovedSecrets(left: UnmovedSecrets): void {
+    try { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }
+    catch (err) { this.logger.warn({ err, instances: left.agents }, "AgEnD could not note that the owner was told about secrets it can't move. They are told again after the next start."); }
+  }
+
   private startAgentSecrets(fleet: FleetConfig): void {
     if (this.agentSecretWritesHeld()) return;
     const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
@@ -8642,7 +8648,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
       : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
-    for (const left of migrated.unmoved) { this.deliverOwnerNotice(unmovedSecretsNotice(left)); left.told(); }   // M-5562
+    for (const left of migrated.unmoved) this.tellUnmovedSecrets(left);
     this.takeSecretsAfterTrip(fleet);
 
     if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
