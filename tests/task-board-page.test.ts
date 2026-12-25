@@ -1386,7 +1386,7 @@ describe("the columns that do not fit the window", () => {
     const TOUCH = "@media (pointer: coarse), (max-width: 899px)";
     expect(mediaOf(".tb-name, .tb-progress, .tb-view-actions { display: contents; }").depth, "the wrappers: for every screen").toBe(0);
     expect(mediaOf(".tb-search-toggle { display: none; }").depth, "no 🔍 on a desk").toBe(0);
-    for (const needle of [".tb-bar-head { display: grid", ".tb-home > .tb-head { display: flex", ".tb-status-seg { display: flex", ".tb-find.is-closed { display: none; }", ".tb-col { padding: 0; border-width: 0"]) {
+    for (const needle of [".tb-bar-head { display: flex; flex-wrap: wrap", ".tb-home > .tb-head { display: flex", ".tb-status-seg { display: flex", ".tb-find.is-closed { display: none; }", ".tb-col { padding: 0; border-width: 0"]) {
       expect(mediaOf(needle), needle).toEqual({ depth: 1, query: PHONE });
     }
     for (const needle of [":is(.tb-head-back, .tb-bar-head .tb-head-actions .btn", ":is(.tb-search input)"]) expect(mediaOf(needle), needle).toEqual({ depth: 1, query: TOUCH });
