@@ -28,18 +28,20 @@ def wanted(said):
     for n in range(2 if 'MANY' in said else 1): calls.append(('run_command', {'CommandLine': f'sleep 90{n} && echo rig-{n}', 'Cwd': '/work', 'WaitMsBeforeAsync': 500, 'toolSummary': 'Waiting'}))
     if 'SUBS' in said:
         subs = [{'TypeName': 'research', 'Role': b, 'Prompt': f'SUBWAIT {i} {b}'} for i, (a, b) in enumerate(SUBS[:3 if 'MANY' in said else 1])]
-        calls.append(('invoke_subagent', {'Subagents': subs, **subs[0]}))
+        calls += [('invoke_subagent', s) for s in subs]
     return calls
 
 def decide(body):
     """agy sends two requests per prompt, one without tools (a title), and appends notices of its own as user messages: look at
-    all of them. 'calls' once per PANEL prompt, in the request that offers tools; 'sub' for a subagent's own conversation."""
+    all of them. 'calls': the PANEL prompt's next tool call, one per request (agy runs only the first of several), until all are
+    made; 'sub' for a subagent's own conversation."""
     msgs = body.get('messages', []); tools = {f.get('name'): f for f in (t.get('function', t) for t in body.get('tools', []))}
     users = [(i, text_of(m)) for i, m in enumerate(msgs) if m.get('role') == 'user']; panel = [(i, t) for i, t in users if 'PANEL' in t]
     if not tools: return 'ok', []
     if not panel and any('SUBWAIT' in t for _, t in users): return 'sub', []
-    if panel and not any(m.get('role') in ('assistant', 'tool') for m in msgs[panel[-1][0] + 1:]):
-        return 'calls', [(n, args_for(tools[n].get('parameters'), g) if n in tools else None) for n, g in wanted(panel[-1][1])]
+    after = msgs[panel[-1][0] + 1:] if panel else []; want = wanted(panel[-1][1]) if panel else []; made = sum(m.get('role') == 'tool' for m in after)
+    if made < len(want) and not any(m.get('role') == 'assistant' and 'ok from the rig' in text_of(m) for m in after):
+        n, g = want[made]; return 'calls', [(n, args_for(tools[n].get('parameters'), g) if n in tools else None)]
     return 'ok', []
 
 class Gateway(BaseHTTPRequestHandler):
@@ -70,13 +72,17 @@ class Gateway(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError): pass
 if os.environ.get('M5538_CHECK'):
     run = {'function': {'name': 'run_command', 'parameters': {'properties': {'CommandLine': {'type': 'STRING'}, 'WaitMsBeforeAsync': {'type': 'INTEGER'}, 'Blocking': {'type': 'BOOLEAN'}}, 'required': ['CommandLine', 'Blocking']}}}
-    subs = {'function': {'name': 'invoke_subagent', 'parameters': {'properties': {'Subagents': {'type': 'array', 'items': {'type': 'object', 'properties': {'TypeName': {'type': 'string'}, 'Role': {'type': 'string'}, 'Prompt': {'type': 'string'}}, 'required': ['Prompt']}}}, 'required': ['Subagents']}}}
+    subs = {'function': {'name': 'invoke_subagent', 'parameters': {'properties': {k: {'type': 'string'} for k in ('Model', 'Prompt', 'Role', 'TypeName', 'Workspace')}, 'required': ['TypeName', 'Role', 'Prompt']}}}
     u = lambda t: {'role': 'user', 'content': t}; ask = [u('<message>PANEL SUBS MANY please</message>'), u('<USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>')]; T = [run, subs]
-    k, c = decide({'messages': ask, 'tools': T}); assert k == 'calls' and [n for n, _ in c] == ['run_command', 'run_command', 'invoke_subagent'], (k, c)
-    assert c[0][1] == {'CommandLine': 'sleep 900 && echo rig-0', 'WaitMsBeforeAsync': 500, 'Blocking': False} and len(c[2][1]['Subagents']) == 3 and c[2][1]['Subagents'][1]['Prompt'].startswith('SUBWAIT'), c
+    talk = list(ask); made = []
+    while True:
+        k, c = decide({'messages': talk, 'tools': T})
+        if k != 'calls': break
+        assert len(c) == 1, c; made += c; talk += [{'role': 'assistant', 'content': ''}, {'role': 'tool', 'content': 'started'}]
+    assert k == 'ok' and [n for n, _ in made] == ['run_command'] * 2 + ['invoke_subagent'] * 3, made
+    assert made[0][1] == {'CommandLine': 'sleep 900 && echo rig-0', 'WaitMsBeforeAsync': 500, 'Blocking': False} and [a['Prompt'][:9] for n, a in made[2:]] == ['SUBWAIT 0', 'SUBWAIT 1', 'SUBWAIT 2'] and all(a['TypeName'] == 'research' for n, a in made[2:]), made
+    assert decide({'messages': [*talk, {'role': 'assistant', 'content': 'ok from the rig'}, u('[from:rig] DELIVER-x')], 'tools': T})[0] == 'ok'
     assert decide({'messages': ask, 'tools': []}) == ('ok', [])
-    assert decide({'messages': [*ask, {'role': 'assistant', 'content': ''}, {'role': 'tool', 'content': 'started'}], 'tools': T})[0] == 'ok'
-    assert decide({'messages': [*ask, {'role': 'assistant', 'content': 'ok'}, u('[from:rig] DELIVER-x')], 'tools': T})[0] == 'ok'
     assert decide({'messages': [u('SUBWAIT 1 check'), u('notice')], 'tools': T})[0] == 'sub'
     print('check ok'); raise SystemExit
 gw = ThreadingHTTPServer(('127.0.0.1', 18782), Gateway); gw.daemon_threads = True; threading.Thread(target=gw.serve_forever, daemon=True).start()
@@ -106,7 +112,7 @@ def deliver(tag, s, src):
 (base / 'settings.json').write_text(json.dumps({'telemetryEnabled': False}))
 (base / 'cache/onboarding.json').write_text(json.dumps({'consumerOnboardingComplete': True, 'enterpriseOnboardingComplete': True, 'onboardingComplete': True}))
 ENV = 'AGY_LLM_GATEWAY_URL=http://127.0.0.1:18782 AGY_LLM_GATEWAY_MODELS=rig-model AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai'
-ROW = {'command': r'^  ● \[[\d:]+\] .* running$', 'subs': r'^  ● \w+\(.*\) · .* · [\dhms]+$', 'many': r'^  ↓ \d+ more$'}
+ROW = {'command': r'^  ● \[[\d:]+\] .* running$', 'subs': r'^  ● [^\[].*\d+s$', 'many': r'^  ↓ \d+ more$'}
 CASES = [('command', 'PANEL please'), ('subs', 'PANEL SUBS please'), ('many', 'PANEL SUBS MANY please')]
 def case(tag, prompt):
     listed = lambda p: re.search(ROW[tag], '\n'.join(l.rstrip() for l in p.split('\n')), re.M) is not None
