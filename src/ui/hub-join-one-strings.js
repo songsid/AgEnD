@@ -9,7 +9,7 @@ register("joinOne", {
   en: {
     input: "Hub address", placeholder: "hub.example.com", go: "Sign in with organization account", other: "Other ways",
     otherPairing: "This looks like a pairing code. Use it below.",
-    found: "Found “{0}”.", label: "Fleet name", labelHint: "Members and your Hub administrator see this name. Leave it empty to use “{0}”.",
+    found: "Found “{0}”. This Fleet will appear as “{1}”.", rename: "Rename", label: "Fleet name (optional)",
     probing: "Looking up the Hub…",
     E1: "That is not a Hub address. Enter one like hub.example.com.",
     E2: "A Hub address must use https.",
@@ -37,7 +37,7 @@ register("joinOne", {
   "zh-TW": {
     input: "Hub 位址", placeholder: "hub.example.com", go: "以組織帳號登入", other: "其他方式",
     otherPairing: "這看起來是配對碼，請在下方使用。",
-    found: "找到「{0}」。", label: "Fleet 名稱", labelHint: "成員和 Hub 管理員會看到這個名稱。留空就使用「{0}」。",
+    found: "找到「{0}」。這個 Fleet 會顯示為「{1}」", rename: "改名", label: "Fleet 名稱（選填）",
     probing: "正在查詢 Hub…",
     E1: "這不是 Hub 位址。請輸入像 hub.example.com 的位址。",
     E2: "Hub 位址必須是 https。",
