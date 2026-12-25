@@ -638,8 +638,8 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     expect(i18n.t("taskview.colSub")).toBe("Sub-topic");
 
     i18n.setLang("zh-TW", { store: false });
-    expect(i18n.t("taskhome.kpiWaiting")).toBe("待你處理");
-    expect(i18n.t("taskhome.kpiSubtopics")).toBe("進行中子主題");
+    expect(i18n.t("taskhome.kpiWaiting")).toBe("等你處理");
+    expect(i18n.t("taskhome.kpiSubtopics")).toBe("進行中的子主題");
     expect(i18n.t("tasksub.archiveSafeNote")).not.toContain("；");
     expect(i18n.t("tasksub.archiveSafeNote")).toContain("聊天");
     expect(i18n.t("taskview.colSub")).toBe("子主題");

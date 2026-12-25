@@ -193,7 +193,7 @@ register("taskcmd", {
     quickPeekTip: "開啟快速旁觀抽屜",
     waitShowMore: "顯示其餘 {0} 張",
     waitShowLess: "收合",
-    showArchivedSubs: "顯示已封存 ({0})",
+    showArchivedSubs: "顯示已封存（{0}）",
     hideArchivedSubs: "隱藏已封存",
   },
 });

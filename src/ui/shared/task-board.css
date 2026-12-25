@@ -891,6 +891,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tb-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tb-kpi-sub { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; }
   .tb-home .tb-projects { grid-template-columns: minmax(0, 1fr); }
 }
 
