@@ -30,7 +30,7 @@ const RECORD = `(() => { const log = (window.__frames = []); let last = "";
       const s = JSON.stringify(now); if (now.rows.length && s !== last) { last = s; log.push({ ms, ...now }); } };
   const frame = () => { requestAnimationFrame(frame); if (!document.body) return; const ms = Math.round(performance.now()), eye = new ResizeObserver(() => { eye.disconnect(); read(ms); }); eye.observe(document.body); };
   requestAnimationFrame(frame); })();`;
-// The answers come late from the server itself: once the app's service worker is there, a delay set in the browser misses the page's requests.
+// The answers come late from the server itself: a delay set in the browser missed the page's requests in some sessions (probably once the app's service worker is there).
 let hold = false; const DATA = new Set(["/ui/history", "/ui/themes", "/ui/events", "/ui/stream"]), srv = fx.fm.healthServer, answers = srv.listeners("request") as Array<(...a: any[]) => void>; srv.removeAllListeners("request");
 srv.on("request", (req: any, res: any) => { const go = () => { for (const f of answers) f.call(srv, req, res); }; if (hold && DATA.has(String(req.url).split("?")[0]!)) setTimeout(go, ANSWER); else go(); });
 for (const c of matrix(process.env.CASES ?? "phone-light-en,phone-dark-zh-TW,desk-light-zh-TW")) for (const [n, way] of [[IDLE, "idle"], [BUSY, "busy"]] as const) {
