@@ -1,0 +1,36 @@
+
+  Resume a previous session
+  ⟩ zzzz-m5697-no-match
+  Filter: [Cwd] All  Sort: [Updated] Created
+  1 session open elsewhere was excluded
+
+  No selectable sessions found.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  0 / 0 · 0%  enter resume  esc clear  ctrl+c exit  tab focus sort/filter  ←/→ change option
+  ctrl+o comfortable view  ctrl+t transcript  ctrl+e expand  ↑/↓ browse  pgup/pgdn page
