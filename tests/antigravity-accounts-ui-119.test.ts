@@ -64,12 +64,25 @@ const dialog = () => p.document.querySelector("dialog") ?? p.root.querySelector(
 const btn = (root: any, label: string) => [...root.querySelectorAll("button")].find((b: any) => text(b) === label);
 const toastText = () => text(p.root.querySelector(".toasts, [popover]") ?? p.root);
 
+const openAcctMenu = async (row: any) => {
+  const trigger = row?.querySelector(".s-account-menu button[aria-haspopup='menu']");
+  if (trigger && trigger.getAttribute("aria-expanded") !== "true") { trigger.click(); await settle(4); }
+};
+const clickAcctMenu = async (row: any, sel: string) => {
+  await openAcctMenu(row);
+  row.querySelector(sel).click();
+  await settle(6);
+};
+
 describe("Antigravity's card", () => {
   it("has + Add account on the host, none under the computer's name, and Sign out on each signed-in host account", async () => {
     await mount();
     expect(card().querySelectorAll(".s-account-head .s-account-add").length).toBe(1);
     expect(card().querySelector(".s-account-machine .s-account-add")).toBe(null);
-    expect(card().querySelector(".s-account-machine .s-account-signout")).toBe(null);          // the computer's own login is never signed out from here
+    expect(card().querySelector(".s-account-machine .s-account-menu")).toBe(null);            // the computer's own login is never signed out from here
+    await openAcctMenu(rowOf("default"));
+    await openAcctMenu(rowOf("work"));
+    await openAcctMenu(rowOf("spare"));
     expect([!!rowOf("default").querySelector(".s-account-signout"), !!rowOf("work").querySelector(".s-account-signout"), !!rowOf("spare").querySelector(".s-account-signout")]).toEqual([true, true, false]);
     expect(!!rowOf("default").querySelector(".s-account-switch")).toBe(true);
     expect(!!rowOf("work").querySelector(".s-account-remove")).toBe(true);
@@ -93,7 +106,7 @@ describe("Antigravity's card", () => {
 describe("Sign out: agy has no logout command", () => {
   it("says AgEnD deletes the account's sign-in file and checks, and posts { profile, confirm: true }", async () => {
     await mount();
-    rowOf("work").querySelector(".s-account-signout").click(); await settle(6);
+    await clickAcctMenu(rowOf("work"), ".s-account-signout");
     expect(text(dialog())).toContain("has no logout command");
     expect(text(dialog())).not.toContain("own logout");
     btn(dialog(), "Disconnect").click(); await settle(12);
@@ -103,7 +116,7 @@ describe("Sign out: agy has no logout command", () => {
   it("a sign-out that did not take effect (kept in the system's keyring) is said as that, and the dialog stays", async () => {
     await mount();
     answer = () => ({ status: 409, body: { error: "still_signed_in" } });
-    rowOf("default").querySelector(".s-account-signout").click(); await settle(6);
+    await clickAcctMenu(rowOf("default"), ".s-account-signout");
     btn(dialog(), "Disconnect").click(); await settle(10);
     expect(text(dialog().querySelector(".err"))).toContain("still says it is connected");
     expect(text(dialog().querySelector(".err"))).toContain("keyring");
@@ -111,13 +124,13 @@ describe("Sign out: agy has no logout command", () => {
   it("one agy could not confirm is said as unconfirmed", async () => {
     await mount();
     answer = () => ({ status: 200, body: { signedOut: "work", unverified: true } });
-    rowOf("work").querySelector(".s-account-signout").click(); await settle(6);
+    await clickAcctMenu(rowOf("work"), ".s-account-signout");
     btn(dialog(), "Disconnect").click(); await settle(12);
     expect(toastText()).toContain("not confirmed");
   });
   it("Switch account says the same, then opens Sign in", async () => {
     await mount();
-    rowOf("default").querySelector(".s-account-switch").click(); await settle(6);
+    await clickAcctMenu(rowOf("default"), ".s-account-switch");
     expect(text(dialog())).toContain("has no logout command");
     btn(dialog(), "Disconnect and reconnect").click(); await settle(14);
     expect(calls[0]).toEqual({ method: "POST", url: "/ui/accounts/antigravity/signout", body: { profile: null, confirm: true } });
@@ -126,7 +139,7 @@ describe("Sign out: agy has no logout command", () => {
   it("繁體中文", async () => {
     i18n.setLang("zh-TW", { store: false });
     await mount();
-    rowOf("work").querySelector(".s-account-signout").click(); await settle(6);
+    await clickAcctMenu(rowOf("work"), ".s-account-signout");
     expect(text(dialog())).toContain("沒有登出指令");
     answer = () => ({ status: 409, body: { error: "still_signed_in" } });
     btn(dialog(), "撤銷連接").click(); await settle(10);
@@ -153,10 +166,10 @@ describe("Move", () => {
 describe("Remove", () => {
   it("says the account's conversations go with its sign-in (its whole folder), in both languages", async () => {
     await mount();
-    rowOf("work").querySelector(".s-account-remove").click(); await settle(6);
+    await clickAcctMenu(rowOf("work"), ".s-account-remove");
     expect(text(dialog())).toContain("its connection and its own conversations");
     await p.unmount(); i18n.setLang("zh-TW", { store: false }); A.accountsStore.set({ loaded: false, failed: false, view: null }); await mount();
-    rowOf("work").querySelector(".s-account-remove").click(); await settle(6);
+    await clickAcctMenu(rowOf("work"), ".s-account-remove");
     expect(text(dialog())).toContain("它的連接，以及它自己的對話");
   });
 });

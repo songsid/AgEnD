@@ -185,6 +185,7 @@ describe("#3291 review (Prism): writes and the reads and dialogs around them", (
     await mount();
     const del = deferred();
     answer = async () => { await del.p; return { status: 200, body: { removed: "personal" } }; };
+    rowOf("claude-code", "personal").querySelector(".s-account-menu button[aria-haspopup='menu']").click(); await settle(4);
     rowOf("claude-code", "personal").querySelector(".s-account-remove").click(); await settle(6);
     await type(dialog().querySelector("#acctRemoveName"), "personal");
     btn(dialog(), "Remove").click(); await settle(4);
@@ -197,14 +198,25 @@ describe("#3291 review (Prism): writes and the reads and dialogs around them", (
 });
 
 describe("Remove (#3212 PR 2)", () => {
+  const openRemove = async (acct: string) => {
+    const row = rowOf("claude-code", acct);
+    row.querySelector(".s-account-menu button[aria-haspopup='menu']").click(); await settle(4);
+    row.querySelector(".s-account-remove").click(); await settle(6);
+  };
   it("on named host rows only (not the default sign-in, not a paired computer's)", async () => {
     await mount();
-    expect(["default", "personal", "work"].map((a) => !!rowOf("claude-code", a).querySelector(".s-account-remove"))).toEqual([false, true, true]);
-    expect(card("claude-code").querySelector('.s-account-machine .s-account-remove')).toBe(null);
+    const hasRemove = async (acct: string) => {
+      const row = rowOf("claude-code", acct);
+      const t = row.querySelector(".s-account-menu button[aria-haspopup='menu']");
+      if (t) { t.click(); await settle(4); }
+      return !!row.querySelector(".s-account-remove");
+    };
+    expect([await hasRemove("default"), await hasRemove("personal"), await hasRemove("work")]).toEqual([false, true, true]);
+    expect(card("claude-code").querySelector('.s-account-machine .s-account-menu')).toBe(null);
   });
   it("in use: who uses it, each with where to move it; no Remove and no name to type", async () => {
     await mount();
-    rowOf("claude-code", "work").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("work");
     const d = dialog();
     expect(text(d.querySelector("h2, .dlg-title, header"))).toContain("Remove the Claude Code account “work”?");
     expect(text(d)).toContain("its connection and its own copies of conversations");
@@ -214,14 +226,14 @@ describe("Remove (#3212 PR 2)", () => {
     expect(text(d.querySelector(".s-account-inuse li:last-child small"))).toBe("In that room's settings: Runtime & model → Account.");
     ([...d.querySelectorAll(".s-account-inuse li")] as any[])[2].querySelector("button").click(); await settle(6);
     expect(openedRooms).toEqual(["room1"]);
-    rowOf("claude-code", "work").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("work");
     dialog().querySelector(".s-account-inuse li button").click(); await settle(6);
     expect(opened).toEqual(["dev"]);
     expect(calls).toEqual([]);
   });
   it("unused: Remove only once its name is typed exactly; DELETE carries the typed name; the view is read again", async () => {
     await mount();
-    rowOf("claude-code", "personal").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("personal");
     const d = dialog(), input = d.querySelector("#acctRemoveName"), go = btn(d, "Remove");
     expect(text(d.querySelector("label"))).toBe("Type personal to confirm");
     for (const v of ["", "Personal", "persona", "personal "]) {
@@ -238,7 +250,7 @@ describe("Remove (#3212 PR 2)", () => {
   });
   it("a refusal: in use now turns the dialog into the list; a sign-in running is said in words", async () => {
     await mount();
-    rowOf("claude-code", "personal").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("personal");
     answer = () => ({ status: 409, body: { error: "signing_in" } });
     await type(dialog().querySelector("#acctRemoveName"), "personal");
     btn(dialog(), "Remove").click(); await settle(10);
@@ -252,7 +264,7 @@ describe("Remove (#3212 PR 2)", () => {
     i18n.setLang("zh-TW", { store: false });
     await mount();
     expect(text(card("codex").querySelector(".s-account-add"))).toBe("＋ 新增帳號");
-    rowOf("claude-code", "personal").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("personal");
     expect(text(dialog().querySelector("label"))).toBe("輸入 personal 以確認");
     expect(text(dialog())).toContain("這會刪除這台主機上該帳號的資料夾：它的連接，以及它自己的對話副本。之後 Agent 就不能使用它");
   });

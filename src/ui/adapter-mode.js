@@ -21,6 +21,7 @@ register("adapter", {
     switchConfirm: "Switch and restart",
     noPane: "No terminal: this agent runs over ACP.",
     permission: "Permission requested", allow: "Allow", deny: "Deny", cancelTurn: "Stop reply",
+    incomplete: "Part of this request can't be shown, so it can't be approved.",
     waiting: "Waiting for you", waitingAdmin: "Waiting for a fleet admin", sending: "Answer sent…", sendFailed: "Could not send the answer: {0}",
     answered: "Answered: {0}", outcomeCancelled: "Reply stopped", notOffered: "The CLI did not offer this choice",
     what: "Wants to use", noSubject: "(no details)",
@@ -36,6 +37,7 @@ register("adapter", {
     switchConfirm: "切換並重新啟動",
     noPane: "沒有終端機：這個 Agent 以 ACP 執行。",
     permission: "要求權限", allow: "允許", deny: "拒絕", cancelTurn: "停止回覆",
+    incomplete: "這項權限請求有部分內容無法顯示，因此不能核准。",
     waiting: "等你決定", waitingAdmin: "等待 Fleet 管理員決定", sending: "已送出回覆…", sendFailed: "無法送出回覆：{0}",
     answered: "已回覆：{0}", outcomeCancelled: "已停止回覆", notOffered: "CLI 沒有提供這個選項",
     what: "想要使用", noSubject: "（沒有細節）",
@@ -176,8 +178,9 @@ export function PermissionCard({ step, instance, fetcher }) {
     <div class="perm-what"><span class="perm-label">${ta("what")}</span>${step.tool ? html` <span class="log-tool mono">${step.tool}</span>` : null}
       ${step.subject ? html` <span class="log-subject mono">${step.subject}</span>` : null}</div>
     ${step.body ? html`<div class="log-text perm-title">${step.body}</div>` : null}
+    ${step.permissionIncomplete ? html`<p class="note perm-incomplete">${ta("incomplete")}</p>` : null}
     ${canAnswer ? html`<div class="perm-actions" role="group" aria-label=${ta("permission")}>
-      ${button("allow", ta("allow"), !!choices.allow, ta("notOffered"))}${button("deny", ta("deny"), !!choices.deny, ta("notOffered"))}${button("cancel", ta("cancelTurn"), true)}
+      ${step.permissionIncomplete ? null : button("allow", ta("allow"), !!choices.allow, ta("notOffered"))}${button("deny", ta("deny"), !!choices.deny, ta("notOffered"))}${button("cancel", ta("cancelTurn"), true)}
     </div>` : null}
     ${pending && canAnswer && busy ? html`<p class="note perm-sending" role="status">${ta("sending")}</p>` : null}
     ${pending && canAnswer && !busy && !error ? html`<p class="note perm-waiting">${ta("waiting")}</p>` : null}

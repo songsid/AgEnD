@@ -268,9 +268,11 @@ describe("the Teams tab: Edit opens the form filled in", () => {
     fire(save, "click"); await settle(6);
     expect(writes).toEqual([{ path: "/ui/teams/core", method: "PATCH", body: { members: ["gone", "beta"], description: "The core" } }]);
   });
-  it("the public link lists the teams and offers New, Edit and Delete as here (M-3278)", async () => {
+  it("the public link lists the teams and offers New, Edit and Delete (in the More menu) as here (M-3278, M-5677)", async () => {
     const { pg } = await teamsTab({ publicLink: true });
     expect([pg.root.querySelectorAll(".row-item").length, !!pg.root.querySelector("button.team-edit"), !!pg.root.querySelector(".list-head button"), !!pg.root.querySelector(".row-item button.danger")])
-      .toEqual([1, true, true, true]);
+      .toEqual([1, true, true, false]);
+    fire(pg.root.querySelector(".row-item .team-menu button[aria-haspopup='menu']") as any, "click"); await settle(4);
+    expect(!!pg.root.querySelector(".row-item .team-delete.danger")).toBe(true);
   });
 });
