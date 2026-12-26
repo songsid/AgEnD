@@ -160,13 +160,15 @@ describe("Classic and Needs-you integration", () => {
     rmSync(r.history.dbPath);
     expect(() => new ClassicChannelManager(r.home, logger)).toThrow("Cannot start: classicBot.yaml");
   });
-  it("derives one fleet-wide item with full body and routes only to its owner", () => {
+  it("derives one fleet-wide item with full body that no single world owns (M-5657)", () => {
     const r = rig(); r.accept(); writeFileSync(r.path, r.bad); expect(() => r.history.read(r.file, r.path)).toThrow();
     const issue = r.history.currentIssues()[0]!;
     const items = deriveNeedsYou({ prompts: [], instances: [], deliveries: [], ownerOf: () => undefined,
-      configIssues: [{ ...issue, detail: configIssueText(issue, t), owner: "primary" }] });
+      configIssues: [{ ...issue, detail: configIssueText(issue, t) }] });
     expect(items).toHaveLength(1); expect(items[0]!.reason).toBe("config_invalid");
-    expect(itemsForWorld(items, "primary")).toHaveLength(1); expect(itemsForWorld(items, "other")).toEqual([]);
+    expect(items[0]!.owner).toBeUndefined();
+    const routed = items.map(item => ({ ...item, fleetWide: true as const }));
+    expect(itemsForWorld(routed, "any", true)).toHaveLength(1); expect(itemsForWorld(routed, "any")).toEqual([]); expect(itemsForWorld(items, "any", true)).toEqual([]);
     const rendered = renderLiveMessage([{ item: items[0]!, title: t("needs.reason.config_invalid") + ": " + items[0]!.detail }], Date.now(), t);
     expect(rendered.text).toContain("The next restart would use"); expect(rendered.ackable).toEqual([]);
     expect(configIssueText(issue, t)).toContain("the file has not been changed by AgEnD");

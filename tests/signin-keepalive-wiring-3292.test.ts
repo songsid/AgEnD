@@ -115,27 +115,27 @@ describe("the Accounts view carries each row's keep-alive part", () => {
 
 describe("Needs you: a kept sign-in", () => {
   const inputs = (over: Partial<NeedsYouInputs> = {}): NeedsYouInputs => ({ prompts: [], instances: [], deliveries: [], ownerOf: () => "dc", ...over });
-  it("reason backend_signin (every panel renders it), its detail, its world, and Sign in for that profile when the dashboard can", () => {
+  it("reason backend_signin (every panel renders it), its detail, no world of its own (M-5657), and Sign in for that profile when the dashboard can", () => {
     const items = deriveNeedsYou(inputs({ signInKeepAlive: [
-      { backend: "claude-code", profile: "work", kind: "ending", detail: "Claude Code · work: this sign-in ends by 2026-11-18", since: 1_000, owner: "dc", signIn: true },
-      { backend: "codex", profile: null, kind: "transient", detail: "Codex · default sign-in: failing since 2026-11-05", since: 2_000, owner: "dc", signIn: false },
+      { backend: "claude-code", profile: "work", kind: "ending", detail: "Claude Code · work: this sign-in ends by 2026-11-18", since: 1_000, signIn: true },
+      { backend: "codex", profile: null, kind: "transient", detail: "Codex · default sign-in: failing since 2026-11-05", since: 2_000, signIn: false },
     ] }));
     expect(items).toEqual([
-      { id: "keepalive:ending:claude-code:work:1000", type: "backend", instance: "", reason: "backend_signin", detail: "Claude Code · work: this sign-in ends by 2026-11-18", since: 1_000, keepAlive: true, owner: "dc", signIn: { backend: "claude-code", profile: "work" } },
-      { id: "keepalive:transient:codex::2000", type: "backend", instance: "", reason: "backend_signin", detail: "Codex · default sign-in: failing since 2026-11-05", since: 2_000, keepAlive: true, owner: "dc" },
+      { id: "keepalive:ending:claude-code:work:1000", type: "backend", instance: "", reason: "backend_signin", detail: "Claude Code · work: this sign-in ends by 2026-11-18", since: 1_000, keepAlive: true, signIn: { backend: "claude-code", profile: "work" } },
+      { id: "keepalive:transient:codex::2000", type: "backend", instance: "", reason: "backend_signin", detail: "Codex · default sign-in: failing since 2026-11-05", since: 2_000, keepAlive: true },
     ]);
-    // The chat line names which sign-in and why (the chat shows no detail line); a plain backend sign-in keeps its bare title.
+    // The chat line names which sign-in and why (the chat shows no detail line); one chosen at install names its CLI.
     const dataDir = mkdtempSync(join(tmpdir(), "agend-signin-needs-you-"));
     try {
       const hub = new NeedsYouHub({ dataDir, mono: () => 0, t: (k: string) => (k === "needs.reason.backend_signin" ? "Backend sign-in needed" : k) } as never);
       expect((hub as any).lineTitle(items[0])).toBe("Backend sign-in needed: Claude Code · work: this sign-in ends by 2026-11-18");
       const plain = deriveNeedsYou(inputs({ backendSignIns: [{ backend: "codex", since: 1, browser: true }] }))[0]!;
-      expect((hub as any).lineTitle(plain)).toBe("Backend sign-in needed");
+      expect((hub as any).lineTitle(plain)).toBe("Backend sign-in needed: Codex");
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
     // A changed line renders again.
-    const other = deriveNeedsYou(inputs({ signInKeepAlive: [{ backend: "claude-code", profile: "work", kind: "ending", detail: "different", since: 1_000, owner: "dc", signIn: true }] }));
+    const other = deriveNeedsYou(inputs({ signInKeepAlive: [{ backend: "claude-code", profile: "work", kind: "ending", detail: "different", since: 1_000, signIn: true }] }));
     expect(renderSignature(other, 5_000)).not.toBe(renderSignature(items.slice(0, 1), 5_000));
   });
 });
