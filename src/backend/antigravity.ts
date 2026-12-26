@@ -415,6 +415,12 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   const rawBody = rows.slice(border + 1, firstOpt);
   const firstBodyIndex = rawBody.findIndex(r => r.trim() !== "");
   if (firstBodyIndex < 0 || !/^Requesting permission for:[ \t]*$/.test(rawBody[firstBodyIndex]!)) return null;
+  // Reject ambiguous captures where a command echoes/wraps a second "Requesting permission for:" heading.
+  let headingCount = 0;
+  for (let i = 0; i < firstOpt; i++) {
+    if (/^[ \t]*Requesting permission for:[ \t]*$/.test(rows[i]!)) headingCount++;
+  }
+  if (headingCount !== 1) return null;
   if (!rawBody.slice(firstBodyIndex + 1).some(r => r.trim() !== "")) return null;
   if (rawBody.some(r => AGY_COLLAPSED_LINES.test(r))) return null;
   const question = rawBody.map(r => r.trim()).filter(Boolean).join("\n");
