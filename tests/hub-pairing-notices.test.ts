@@ -57,7 +57,7 @@ function fixture() {
   const mutate = (work: Parameters<typeof store.mutate>[1]) => store.mutate({ at: now, requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.change", result: "completed" }, work);
   const raw = () => JSON.parse((db.prepare("SELECT state FROM hub_transport_state").get() as { state: string }).state) as ReturnType<typeof store.read>;
   return { db, store, directory, eligible, owner, administrator, group, other, audit, append, groups, resources, policy, read, prepare, atomic, service, ctx, action, enqueue, committed, notices, send,
-    enable, pending, approved, mutate, raw, off: () => { enabled = false; }, expire: () => { now += 600_001; } };
+    enable, pending, approved, mutate, raw, advance: (ms: number) => { now += ms; }, off: () => { enabled = false; }, expire: () => { now += 600_001; } };
 }
 
 
@@ -257,4 +257,94 @@ it("keeps delivery distinct from owner review and relays the review to existing 
   await w.notices.flushFleet(link);
   expect(w.send).toHaveBeenCalledTimes(1);
   expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+});
+
+const thirtyDays = 30 * 86_400_000;
+it("retains delivery ACKs and partial reviews past 30 days until the last recipient reviews", async () => {
+  const w = fixture();
+  w.enable();
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser"), admin = session(w, w.administrator, "admin");
+  const [notice] = await w.notices.forSession(owner);
+  await w.notices.acknowledgeSession(owner, notice!.id);
+  await w.notices.reviewSession(owner, notice!.id);
+  w.advance(thirtyDays + 1);
+  expect(await w.notices.forSession(admin)).toEqual([notice]);
+  w.append.mockImplementationOnce(() => { throw Error("audit failed"); });
+  await expect(w.notices.reviewSession(admin, notice!.id)).rejects.toThrow("audit failed");
+  expect(await w.notices.forSession(admin)).toEqual([notice]);
+  await w.notices.reviewSession(admin, notice!.id);
+  for (const table of ["hub_pairing_notices", "hub_pairing_notice_targets", "hub_pairing_notice_reviews"]) {
+    expect(w.db.prepare("SELECT * FROM " + table).all()).toEqual([]);
+  }
+  expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+});
+
+it("keeps reviewed history at exactly 30 days and removes it on the next read after expiry", async () => {
+  const w = fixture();
+  w.enable();
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const [notice] = await w.notices.forSession(owner);
+  await w.notices.reviewSession(owner, notice!.id);
+  await w.notices.reviewSession(session(w, w.administrator, "admin"), notice!.id);
+  w.advance(thirtyDays);
+  expect(await w.notices.forSession(owner)).toEqual([{ ...notice, reviewed: true }]);
+  w.advance(1);
+  expect(await w.notices.forSession(owner)).toEqual([]);
+  expect(w.db.prepare("SELECT * FROM hub_pairing_notices").all()).toEqual([]);
+});
+
+it("keeps expired outbox work until the offline Fleet acknowledges the owner's review", async () => {
+  const w = fixture();
+  w.enable(2);
+  const old = await w.approved();
+  await w.service.claim(old.input);
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const [notice] = await w.notices.forSession(owner);
+  await w.notices.reviewSession(owner, notice!.id);
+  await w.notices.reviewSession(session(w, w.administrator, "admin"), notice!.id);
+  w.advance(thirtyDays + 1);
+  expect(await w.notices.forSession(owner)).toEqual([]);
+  const link: HubLinkContext = { fleetId: old.fleetId, owner: w.owner, linkEpoch: 1, current: () => true,
+    features: new Set(["welcome-caps-v1", "pairing-notices-v1", "pairing-notice-review-v1"]) };
+  await w.notices.flushFleet(link);
+  expect(w.send).toHaveBeenCalledWith(link.fleetId, expect.objectContaining({ type: "pairing.notice" }));
+  w.notices.acknowledgeFleet(link, notice!.id);
+  expect(await w.notices.forSession(owner)).toEqual([]);
+  await w.notices.flushFleet(link);
+  expect(w.send).toHaveBeenCalledWith(link.fleetId, expect.objectContaining({ type: "pairing.notice-reviewed" }));
+  w.notices.acknowledgeReviewFleet(link, notice!.id);
+  expect(w.db.prepare("SELECT * FROM hub_pairing_notices").all()).toEqual([]);
+});
+
+it("blocks only at 1,024 unread joins and keeps the oldest unread notice in the bounded view", async () => {
+  const w = fixture();
+  w.enable();
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const [first] = await w.notices.forSession(owner);
+  const copy = w.db.prepare(`INSERT INTO hub_pairing_notices SELECT ?,?,generation,owner,initiating_session,
+    json_set(body,'$.id',?,'$.fleetId',?) FROM hub_pairing_notices WHERE id=?`);
+  const targets = w.db.prepare("INSERT INTO hub_pairing_notice_targets SELECT ?,kind,target,state FROM hub_pairing_notice_targets WHERE notice_id=?");
+  const id = randomUUID();
+  for (let i = 1; i < 1024; i++) {
+    const next = i === 1 ? id : randomUUID(), fleet = randomUUID();
+    copy.run(next, fleet, next, fleet, first!.id);
+    targets.run(next, first!.id);
+  }
+  const state = w.store.read(), fleet = state.fleets[0]!;
+  const enqueue = w.db.transaction(() => w.notices.enqueue(w.db, {
+    fleetId: fleet.id, generation: fleet.generation + 1, owner: w.owner, label: "Next", at: 100, initiatingSessionId: "original",
+  }, { ...state, fleets: [{ ...fleet, generation: fleet.generation + 1 }] }));
+  await w.notices.reviewSession(owner, id);
+  expect(() => enqueue.immediate()).toThrow("backpressure");
+  await w.notices.reviewSession(session(w, w.administrator, "admin"), id);
+  enqueue.immediate();
+  const list = await w.notices.forSession(owner);
+  expect(list).toHaveLength(1024);
+  expect(list.at(-1)?.id).toBe(first!.id);
+  expect(list[0]?.label).toBe("Next");
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices").all()).toHaveLength(1025);
 });

@@ -8,7 +8,7 @@ import type { HubPairingNotice } from "../src/hub/types.js";
 
 const dbs: Database.Database[] = [];
 afterEach(() => { dbs.splice(0).forEach(db => db.close()); });
-function setup() {
+function setup(now = () => 100) {
   const db = new Database(":memory:"); dbs.push(db); HUB_PAIRING_INBOX_MIGRATION.up(db);
   let current = true;
   const audit = vi.fn(() => { if (!db.inTransaction) throw Error("audit outside transaction"); });
@@ -16,7 +16,7 @@ function setup() {
   const send = vi.fn(async () => { expect(db.inTransaction).toBe(false); expect(db.prepare("SELECT * FROM hub_pairing_notice_inbox").all()).toHaveLength(1); });
   const link: HubMemberLink = { current: () => current, features: new Set(["welcome-caps-v1", "pairing-notices-v1"]), linkEpoch: 1, revocationVersion: 1,
     profile: {} as HubMemberLink["profile"], endpoint: "https://hub.example.test:9443", exchange: async () => { throw Error("exchange not used"); }, send };
-  const inbox = createHubPairingNoticeInbox({ db, current: () => current, now: () => 100, audit: { appendInTransaction: audit }, changed });
+  const inbox = createHubPairingNoticeInbox({ db, current: () => current, now, audit: { appendInTransaction: audit }, changed });
   const notice: HubPairingNotice = { id: randomUUID(), fleetId: randomUUID(), generation: 1, label: "<script>text</script>", at: 100, source: "group", revoked: false };
   return { db, audit, changed, send, link, inbox, notice, fence: () => { current = false; } };
 }
@@ -107,4 +107,47 @@ it("refuses to ACK a review whose retained notice does not match its id", async 
   await expect(w.inbox.receiveReview(w.notice.id, link)).rejects.toThrow("uncertain");
   expect(w.send).not.toHaveBeenCalled();
   expect(w.audit).not.toHaveBeenCalled();
+});
+
+it("expires by join time only after review, including a late review from the Hub", async () => {
+  let now = 100;
+  const w = setup(() => now);
+  w.send.mockImplementation(async () => {});
+  await w.inbox.receive(w.notice, w.link);
+  const second = { ...w.notice, id: randomUUID() };
+  await w.inbox.receive(second, w.link);
+  now += 30 * 86_400_000;
+  w.inbox.markReviewed(second.id, w.link.current);
+  expect(w.inbox.list()).toEqual([{ ...second, reviewed: true }, w.notice]);
+  now++;
+  expect(w.inbox.list()).toEqual([w.notice]);
+  const link = { ...w.link, features: new Set([...w.link.features, "pairing-notice-review-v1"]) };
+  await w.inbox.receiveReview(w.notice.id, link);
+  await w.inbox.receiveReview(w.notice.id, link);
+  expect(w.send).toHaveBeenCalledTimes(4);
+  expect(w.db.prepare("SELECT * FROM hub_pairing_notice_reviewed").all()).toEqual([]);
+  expect(w.db.prepare("SELECT * FROM hub_pairing_notice_inbox").all()).toEqual([]);
+});
+
+it("accepts a new notice above 1,024 retained rows only after review, without hiding older unread rows", async () => {
+  const w = setup();
+  w.send.mockImplementation(async () => {});
+  await w.inbox.receive(w.notice, w.link);
+  const insert = w.db.prepare("INSERT INTO hub_pairing_notice_inbox VALUES(?,?)");
+  const review = randomUUID();
+  for (let i = 1; i < 1024; i++) {
+    const id = i === 1 ? review : randomUUID();
+    insert.run(id, JSON.stringify({ ...w.notice, id }));
+  }
+  const next = { ...w.notice, id: randomUUID() };
+  await expect(w.inbox.receive(next, w.link)).rejects.toThrow("backpressure");
+  expect(w.send).toHaveBeenCalledOnce();
+  w.inbox.markReviewed(review, w.link.current);
+  await w.inbox.receive(next, w.link);
+  await w.inbox.receive(next, w.link);
+  const list = w.inbox.list();
+  expect(list).toHaveLength(1024);
+  expect(list[0]).toEqual(next);
+  expect(list.at(-1)).toEqual(w.notice);
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notice_inbox").all()).toHaveLength(1025);
 });
