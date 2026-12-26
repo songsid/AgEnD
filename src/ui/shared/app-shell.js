@@ -1588,7 +1588,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
       if (still && typingNow) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
-      if (host) lift.raise(host, fitH); else lift.drop();
+      if (host) lift.raise(host, fitH, tallest - fitH); else lift.drop();
       if (!(still && kbMoveStore.get().mode === "native")) unpan(top);
     };
     const follow = () => {

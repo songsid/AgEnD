@@ -54,8 +54,9 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `composer-drag-pans-page` | M-4055 | A long draft could not be scrolled: a swipe in the box moved the whole page instead, so earlier lines were out of reach. |
 | `drawer-filter-above-keyboard` | M-4870 | Mobile drawer: focusing the agent filter floated the filter row over a safe-area gap where list rows bled below it, with the account footer still underneath. |
 | `drawer-half-height` | M-5645 | Home-screen app: opened from a chat with the keyboard up, the drawer stood at the keyboard's height for half a second, its last row missing and black below, then jumped to the whole screen. |
+| `box-moves-page-stays` | M-5688 (a trial, off by default) | The page moved after the keyboard, not with it. With "Only the input box moves" the box starts with the focus and the page is never resized. |
 
-The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152` and `smoke-phone-drawer-keyboard-m5645`. `--list` shows which cases each one covers.
+The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 
 #2478's own smoke (`smoke-2478-keyboard`) has been retired (M-3362). It measured the bottom tabs in an agent's chat, and M-3115 (#3911) removed the tabs from an agent's pages, so it failed on today's app for a reason that had nothing to do with the keyboard. The `tabs-over-keyboard` case is pinned by its unit tests in `tests/web-keyboard-2478.test.ts`, including the CSS rule that hides the tabs with the keyboard up. The box staying on the keyboard is shown in WebKit by `smoke-phone-kb-steady` and `smoke-phone-keyboard-motion-m3327`.
 

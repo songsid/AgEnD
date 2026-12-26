@@ -28,11 +28,11 @@ async function phone(mode: string | null) {
   shell.shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
   startRouter(pg.window); applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }, { name: "web-two", status: "running", backend: "claude-code" }] });
   await pg.mount(h(shell.Shell, { panels: new Map(["chat", "view", "fleet", "settings", "needs"].map(k => [k, Stub])), onNewInstance() {} })); await settle(3);
-  const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<[string, string, number]> = [];
+  const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<{ from: string; to: string; steps: number; wait: number; ms: number }> = [];
   const place = (el: any, bottom: number, height: number) => {
     // As a browser: the box with the transform it has (app.css), where the lift put it.
     el.getBoundingClientRect = () => { const b = bottom - (parseFloat(el.style["--kb-lift"]) || 0); return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
-    el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push([frames[0].transform, frames[1].transform, o.duration]); setTimeout(() => run.onfinish?.(), 0); return run; };
+    el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration }); setTimeout(() => run.onfinish?.(), 0); return run; };
   };
   place(q("#cbox"), 810, 60); q("#dock").getBoundingClientRect = () => ({ top: 740, bottom: 844, height: 104 });
   const heights: Array<string | null> = [], el = q(".shell");
@@ -59,7 +59,8 @@ describe("box: only the input box moves", () => {
     await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
-    expect(p.slides.map(([a, b]) => [a, b]), "up with the keyboard, a correction, and down with it").toEqual([["translateY(0px)", "translateY(-337px)"], ["translateY(-337px)", "translateY(-318px)"], ["translateY(-318px)", "translateY(0px)"]]);
+    const up = { from: "translateY(0px)", steps: 25, wait: 100, ms: 350 };
+    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 25, wait: 0, ms: 350 }]);
   });
   it("the next time it goes straight to where this phone's keyboard was", async () => {
     const p = await phone("box"), f = p.field("#box");
@@ -90,6 +91,18 @@ describe("box: only the input box moves", () => {
   it("any other field: as ever, the page moves up", async () => {
     const p = await phone("box"), f = p.field("#other"); await f.focus(); await p.view(480); await p.wait(850);
     expect(p.state()).toEqual({ height: "480px", kbOpen: true, still: false }); expect(p.lifted().on).toBe(false);
+  });
+});
+
+describe("the box's way", () => {
+  it("is the keyboard's own, as measured on the user's iPhone: the box waits until the edge reaches it, then stays on it", async () => {
+    await phone(null); const { toGo, way, SPRING_MS } = await import("/assets/keyboard-move.js");
+    // One opening, read from the recording (px of its 380 pt travel still to go, each 1/60 s, from 0.700 s; its start: 0.658 s).
+    const seen = [830, 664, 518, 398, 298, 216, 162, 120, 88, 64, 46, 32, 24, 16, 12, 8];
+    seen.forEach((px, i) => expect(Math.abs(1140 * toGo(42 + i * 1000 / 60) - px), `frame ${i}: ${px}`).toBeLessThan(12));
+    const K = 364, L = 330, up = way(L, K, true), down = way(L, K, false);
+    expect([up[0], up.at(-1), down[0], down.at(-1)]).toEqual([0, L, L, 0]);
+    up.forEach((y: number, i: number) => { const edge = K * (1 - toGo(i / 24 * SPRING_MS)); expect(y, `step ${i}`).toBeCloseTo(Math.max(0, edge - (K - L)), 0); if (i) expect(y).toBeGreaterThanOrEqual(up[i - 1]); });
   });
 });
 
