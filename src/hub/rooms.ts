@@ -141,6 +141,7 @@ export class HubRoomsService {
     if (!old || old.linkEpoch <= link.linkEpoch) this.links.set(link.fleetId, link);
   }
 
+  linkOf(fleetId: string): HubLinkContext | undefined { return this.links.get(fleetId); }
   forget(): void { this.links.clear(); this.polls.clear(); }
   presence(exposureId: string, batchDb?: Database.Database): "idle" | "working" | "paused" | "offline" | "later" {
     const exposure = batchDb ? readExposure(batchDb, exposureId) : this.core.atomic(db => readExposure(db, exposureId));

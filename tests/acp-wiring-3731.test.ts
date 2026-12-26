@@ -294,7 +294,7 @@ describe("a sub-topic of an ACP agent", () => {
     expect(h.fm.fleetConfig.instances["dev-sub1"]).toBeUndefined();          // rolled back: no child at all
   });
 
-  it("its permission card goes to the dashboard (its own chat), admin-only — never to the parent's group; a terminal card there is unchanged", async () => {
+  it("its permission card goes to the dashboard (its own chat), admin-only — never to the parent's group; a terminal card also reaches the dashboard", async () => {
     const h = fleet("    backend: grok\n    cli_adapter: acp\n");
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", backend: "grok", cli_adapter: "acp", parent: "dev", sub_topic: record };
     const post = vi.spyOn(h.fm, "postNonceButtonPrompt").mockResolvedValue("nonce");
@@ -306,8 +306,10 @@ describe("a sub-topic of an ACP agent", () => {
       extra: { remoteCard: { requiresAdmin: true, acpPermission: true } } });
     post.mockClear();
     const { acpPermission: _a, ...terminal } = card;
-    await h.fm.postRemoteCard("dev-sub1", terminal);                         // a tmux CLI's dialog: no place, the parked notice stands, as before
-    expect(post).not.toHaveBeenCalled();
+    await h.fm.postRemoteCard("dev-sub1", terminal);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]![0]).toMatchObject({ instanceName: "dev-sub1", adapterId: "web", chatId: "web",
+      extra: { remoteCard: { requiresAdmin: true } } });
   });
   it("its permission card is a dashboard prompt, never a chat message: a sub-topic's Discord thread, which mirrors chat messages (also those with buttons, #5648 / #5656), never carries it", async () => {
     const h = fleet("    backend: grok\n    cli_adapter: acp\n");

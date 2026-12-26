@@ -270,8 +270,19 @@ work is added to any endpoint the web calls on a timer.
     `isFleetAdmin(userId, owner)` (§5.2).
 - **`/ui` is global.** The web view lists every item from every world and can handle any of them. A signed-in web
   session is already fleet-admin level (§6.1).
+- **The fleet's own items** (M-5657): an item about the fleet as a whole (its computer's health, its configuration
+  file, its Hub connection, a sign-in, a held tmux server, a failed Runtime update, a card nobody is assigned), or about
+  an agent that runs through the Windows Runtime and so has no chat of its own. No world owns it.
+  - **Every live world with fleet admins** (`access.allowed_users` names at least one) lists it in its General and DMs it
+    to its admins. A world without an admin gets none of them.
+  - Two bots that share one room list it there once.
+  - A button on it works for an admin of the world whose message shows it, checked again at the click.
+  - It carries no link: the reader's platform may have no place for it.
+  - A card shows its number and why it waits. Its title and question stay on the web, and so does answering a question.
+  - The kinds are named in a list (`FLEET_WIDE_REASONS`): a new kind without an instance stays on the web until it is added.
+  - Web only: the offer to turn on host monitoring, and an update's own "starting agents".
 - **No owning world** (a web-only fleet, or an instance whose bound world is gone): the item appears **only in
-  `/ui`**.
+  `/ui`**, never in another bot's chat.
 
 ### 5.1 The live message
 

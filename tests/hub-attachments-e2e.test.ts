@@ -29,6 +29,7 @@ import { HubCatalogService } from "../src/hub/catalog.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../src/hub/http/compose.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../src/hub/attachments/store.js";
 import { HUB_WELCOME_WIDE_CAPABILITY, HUB_ATTACHMENT_CHUNK, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
+import { isTestIdentity } from "../src/hub/test-question-model.js";
 import type { HubAttachmentRef, HubAuditRecord, HubDirectory, HubQuestion, HubTx, PersonKey } from "../src/hub/types.js";
 
 const sha = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
@@ -258,6 +259,9 @@ it("#5845: a one-to-one room whose Fleet takes any type: a zip reaches it, and t
   const bytes = Buffer.from("PK\u0003\u0004 zip"), up = await w.alex("POST", `/hub/v1/rooms/${w.room.id}/files`, undefined, { bytes, name: "all.zip" });
   expect(up.status).toBe(200); expect(up.json.file).toMatchObject({ name: "all.zip", mime: "application/octet-stream" });
   await w.alex("POST", `/hub/v1/rooms/${w.room.id}/messages`, { idempotencyKey: randomUUID(), text: "look", files: [up.json.file.id] });
-  await vi.waitFor(() => expect(w.seen).toHaveLength(1), { timeout: 10_000 });
-  expect(w.seen[0]!.files[0]!.equals(bytes)).toBe(true);
+  // This Fleet also takes the Hub's own first test question (#5946), which comes with no file; the asked one has the zip.
+  const asked = () => w.seen.filter(s => s.q.text === "look");
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 10_000 });
+  expect(asked()[0]!.files.map(f => f.equals(bytes))).toEqual([true]);
+  expect(w.seen.filter(s => !asked().includes(s)).map(s => [isTestIdentity(s.q.identity), s.files.length])).toEqual([[true, 0]]);
 });

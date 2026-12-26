@@ -27,6 +27,8 @@ import { roomDiscoverySupported, roomDiscoveryView } from "./room-agent-discover
 import { agentIntro } from "./agent-intro.js";
 import { hubAdminForGroups } from "./group-admin.js";
 import { HubRoomRefusal } from "./rooms/service.js";
+import { HubTestRefusal, type HubTestQuestions } from "./test-questions.js";
+import { HUB_TEST_QUESTION_CAPABILITY, type HubTestView } from "./test-question-model.js";
 import {
   OWNER_ACTIVITY_ROWS, OWNER_GRANTS_PAGE, OWNER_PAGE_BYTES, OWNER_PREVIEW_NAMES, OWNER_REPLAY_MS, OWNER_ROOMS_PAGE, OWNER_VIEW_PAGE,
   isOwnerWrite, ownerRequestSchema, ownerResultSchema,
@@ -50,6 +52,7 @@ export interface HubOwnerManageDeps {
   intros: { save(ctx: HubRequestContext, id: string, revision: number, value: unknown, record?: HubOwnerRecord<{ text: string }>): Promise<unknown> };
   quota: { setVisible(ctx: HubRequestContext, id: string, revision: number, visible: boolean, record?: HubOwnerRecord<{ visible: boolean }>): Promise<void>; visible(id: string, db?: Database.Database): boolean };
   roomDiscovery?: HubRoomAgentDiscovery;
+  tests?: HubTestQuestions;
   /** After a sharing change: what the HTTP route does (room agents re-read the publication). */
   sharingChanged?(exposureId: string): void;
 }
@@ -298,6 +301,18 @@ export class HubOwnerManage {
         await this.d.rooms.removeAgent(ctx, input.roomId, input.exposureId, link.fleetId, this.recorder<void, "room-remove">(link, "room-remove", id, w, ctx, input.exposureId, () => ({})));
         return {};
       }
+      case "test": {
+        const input = request.input, tests = this.d.tests;
+        if (!tests || !link.features.has(HUB_TEST_QUESTION_CAPABILITY)) throw new HubProtocolError("incompatible");
+        const record = this.recorder<HubTestView, "test">(link, "test", id, w, ctx, input.exposureId, view => ({ test: view }));
+        const row = this.d.core.atomic(db => this.bound(db, input.exposureId, link));
+        if (input.after) {
+          tests.policyReady(link, row.id);
+          return this.d.core.atomic((db, tx) => { const view = tests.view(db, this.bound(db, row.id, link)) ?? { state: "none" as const }; record(db, tx, view); return { test: view }; });
+        }
+        try { return { test: await tests.start(ctx, row.id, record) }; }
+        catch (error) { if (!(error instanceof HubTestRefusal)) throw error; throw new HubProtocolError(error.code === "running" ? "conflict" : "backpressure"); }
+      }
     }
   }
 
@@ -384,11 +399,12 @@ export class HubOwnerManage {
     const fleet = this.d.core.deps.store.read().fleets.find(f => f.id === link.fleetId);
     const kept = !!fleet && !!db.prepare(`SELECT 1 FROM hub_stopped_ask_lists WHERE exposure_id=? AND owner=? AND fleet_id=? AND generation=? AND expires_at>?`)
       .get(row.id, row.owner, link.fleetId, fleet.generation, now);
+    const tests = link.features.has(HUB_TEST_QUESTION_CAPABILITY) ? this.d.tests : undefined, test = tests?.view(db, row);
     const findable = roomDiscoverySupported(db) ? roomDiscoveryView(db, e) : null;
     return { id: row.id, revision: row.revision, displayName: row.display_name, state: e.state, sharingEpoch: row.sharing_epoch ?? 0,
       grantCount: counts.n, earliestExpiry: counts.soonest, quotaVisible: this.d.quota.visible(row.id, db),
       findable: findable ? { on: findable.findable, available: findable.available, revision: findable.revision } : { on: false, available: false, revision: 0 },
-      previousList: kept };
+      previousList: kept, ...(test ? { test } : {}), ...(tests?.waitsForPolicy(db, row.id) ? { testAfterPolicy: true as const } : {}) };
   }
   private grantPage(db: Database.Database, row: ExposureRow, after: { id: string } | null, budget?: number) {
     const now = this.d.core.now();

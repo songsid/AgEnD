@@ -20,6 +20,7 @@ import { hg } from "./hub-grant-strings.js";
 import { ho, linkHubOwnerCss } from "./hub-owner-strings.js";
 import { personLink, personTarget, personText } from "./hub-person.js";
 import { OwnedFleetRevoke } from "./hub-quick-pairing.js";
+import { AgentTest, useTestResults } from "./hub-test-question.js";
 import * as panelHub from "./panel-hub.js";
 
 const Avatar = (props) => html`<${panelHub.Avatar} ...${props} />`;
@@ -394,16 +395,20 @@ function HubOwnerFleetList({ client }) {
   </div>`;
 }
 
+/** #5946: the owner's own test of an agent; a tab from before it has a client that can't ask. */
+const starter = (client, id) => typeof client?.testAgent === "function" ? () => client.testAgent(id) : undefined;
 function HubSharedAgentList({ client }) {
   const [cat, reload] = useRead(() => client.catalog());
   const mine = fleetShared(cat?.mine);
+  useTestResults(mine.map(e => e.test), reload);
   // S-699: the line is its row's second one, drawn by the rules of Connected Fleets' version facts: a tab from before has them too.
   return html`<div class="card hub-fleet-list" data-hub-shared-agents>
     ${!cat ? html`<${Skeleton} variant="rows" lines=${2} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />`
       : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
-      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
+      <div class="hub-rows">${mine.map(e => html`<div key=${e.id} class="hub-agent-item"><a class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
         <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
-        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<span class="hub-fleet-version"><small class="note" data-hub-silent>${silentNote(e)}</small></span>` : null}</a>`)}</div>`}
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} />${silentNote(e) ? html`<span class="hub-fleet-version"><small class="note" data-hub-silent>${silentNote(e)}</small></span>` : null}</a>
+        <${AgentTest} test=${e.test} name=${e.displayName} onHub start=${starter(client, e.id)} changed=${reload} /></div>`)}</div>`}
   </div>`;
 }
 
@@ -419,6 +424,7 @@ function HubOwnerAgent({ client, id }) {
     return r;
   };
   const x = fleetShared(cat?.mine).find(e => e.id === id);
+  useTestResults([x?.test], reload);
   if (!cat) return html`<${Skeleton} variant="rows" lines=${4} />`;
   if (x) return html`<${HubAgentPage} key=${x.id} x=${x} act=${act} msg=${msg} client=${client} refresh=${reload} />`;
   return html`<div class="col hub-owner" data-hub-owner-agent><${SharedAgentsCrumb} />
@@ -457,6 +463,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
     <div class="s-section-layout">
       ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
       ${silentNote(x) ? html`<p class="note" data-hub-silent>${silentNote(x)}</p>` : null}
+      ${x.test ? html`<section class="card"><${AgentTest} test=${x.test} name=${x.displayName} onHub start=${starter(client, x.id)} changed=${refresh} /></section>` : null}
       ${live ? html`<section class="card" data-hub-who-may-ask><div class="hub-card-head"><h3>${ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
         ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
           <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />

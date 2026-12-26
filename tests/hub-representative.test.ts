@@ -31,6 +31,7 @@ import { buttonsDigest } from "../src/hub/buttons-model.js";
 import { HubAuthorizationError } from "../src/hub/client.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
 import { createHubMemberHandshake } from "../src/hub/member-reconciliation.js";
+import { HUB_TEST_QUESTION_CAPABILITY, HUB_TEST_QUESTION_TEXT } from "../src/hub/test-question-model.js";
 import { HUB_BEGIN_RETRY_MS } from "../src/hub/representative.js";
 import { HUB_ANSWER_HELD, HUB_ANSWER_TURN_ENDED, HUB_ANSWER_USED } from "../src/hub-report-target.js";
 
@@ -61,7 +62,9 @@ function fixture(opts: { ownerDecision?: boolean; cannotAnswer?: () => boolean; 
     ? { agent: "rep", providerId: "claude", consentId: randomUUID(), generation: 1, exposure: { id: randomUUID(), fleetId: profile.fleetId, owner, displayName: "Rep", revision: 1, state: "published", dataViewId: "handbook", allowedTools: ["documents.read"], policyDigest: sha256("view") } }
     : { agent: "rep", providerId: "agent", consentId: randomUUID(), generation: 1, exposure: { id: randomUUID(), fleetId: profile.fleetId, owner, displayName: "Rep", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: agentPolicyDigest("rep") } };
   let current: HubLocalExposure | null = local;
-  const question = (text = "What is in the folder?", attachments?: HubAttachmentRef[]): HubQuestion => ({ text, ...(attachments ? { attachments } : {}), identity: signAsker({ v: 1, issuer: profile.hub.hubId, issuerKeyId: profile.issuerKeyId, messageId: randomUUID(), asker: { realm: "directory", objectId: randomUUID() }, owner, destinationFleetId: profile.fleetId, exposureId: local.exposure.id, roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: 1, contentDigest: messageContentDigest("question", text, { attachments }), issuedAt: now, expiresAt: now + 120_000, nonce: randomBytes(32).toString("hex") }, keys.privateKey) });
+  const question = (text = "What is in the folder?", attachments?: HubAttachmentRef[], own: Partial<HubQuestion["identity"]> = {}): HubQuestion => ({ text, ...(attachments ? { attachments } : {}), identity: signAsker({ v: 1, issuer: profile.hub.hubId, issuerKeyId: profile.issuerKeyId, messageId: randomUUID(), asker: { realm: "directory", objectId: randomUUID() }, owner, destinationFleetId: profile.fleetId, exposureId: local.exposure.id, roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: 1, contentDigest: messageContentDigest("question", text, { attachments }), issuedAt: now, expiresAt: now + 120_000, nonce: randomBytes(32).toString("hex"), ...own }, keys.privateKey) });
+  /** #5946: the Hub's own test question, by its signed identity. */
+  const testQuestion = (): HubQuestion => { const id = randomUUID(); return question(HUB_TEST_QUESTION_TEXT, undefined, { messageId: id, roomId: id, grantId: id, asker: owner }); };
   const lease = (request: HubAuthorizationRequest) => ({ decisionId: randomUUID(), messageId: request.messageId, operationId: request.operationId, phase: request.phase, operationDigest: operationDigest(request), exposureRevision: request.exposureRevision, revocationVersion: 1, linkEpoch: 1, expiresAt: now + 5_000 });
   const authorize = vi.fn(async (r: HubAuthorizationRequest) => lease(r));
   const frames: any[] = [];
@@ -146,7 +149,7 @@ function fixture(opts: { ownerDecision?: boolean; cannotAnswer?: () => boolean; 
   const publish = () => db.transaction(() => rep.readinessCandidate({ ...local, exposure: { ...local.exposure, state: "withdrawn" } })).immediate();
   const stage = (id: string) => (JSON.parse((db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(id) as { value: string }).value) as { stage: string }).stage;
   const state = (id: string) => (db.prepare("SELECT state, reason FROM hub_representative_questions WHERE message_id=?").get(id) as { state: string; reason: string | null } | undefined);
-  return { decisions, setTime: (at: number) => { now = at; }, puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
+  return { testQuestion, decisions, setTime: (at: number) => { now = at; }, puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
     setToken: (t: string | null) => { token = t; }, withdraw: () => { current = null; }, stop: () => { live = false; }, offline: () => { online = null; }, online: () => { online = link; },
     setHandOff: (v: boolean) => { handOff = v; }, whileWaiting: (fn: () => void) => { onDeliver = fn; },
     failAuditOf: (action: string | null) => { failAudit = action; }, exchange: (mode: "ok" | "reject" | "bad-ack") => { exchangeMode = mode; } };
@@ -1361,4 +1364,79 @@ it("admits another question with 4096 acknowledged agent answers in the represen
   expect(f.db.prepare("SELECT count(*) AS n FROM hub_representative_questions WHERE state='released'").get()).toEqual({ n: 4096 });
   expect(f.db.prepare("SELECT count(*) AS n FROM hub_member_messages").get()).toEqual({ n: 4096 });
   expect((await f.admission.admit(f.question())).stage).toBe("queued");
+});
+
+describe("#5946: the Hub's own test question", () => {
+  const TESTS = [HUB_TEST_QUESTION_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, "direct-posts-v1"];
+  const ended = (f: ReturnType<typeof fixture>) => f.frames.filter(x => x.type === "receipt" && x.payload.stage === "failed").map(x => x.payload.reasonCode);
+  const nothingForTheOwner = (f: ReturnType<typeof fixture>) => { expect(f.rep.attentionItems()).toEqual([]); expect(f.frames.some(x => x.type === "answer")).toBe(false); };
+
+  it("reaches the agent the way a real one does, labelled as a test, with no person and no chat to write to", async () => {
+    const f = fixture({ features: TESTS }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q);
+    await until(() => f.handed.length === 1, "handed over");
+    const d = f.deliveries[0]!;
+    expect(d.test).toBe(true);
+    expect(d.text).toBe(`Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer.
+Answer it with report_result to agend-hub with correlation_id ${d.correlationId}, your whole answer in summary. It takes exactly one answer. Your reply tool does not reach the Hub.
+
+${HUB_TEST_QUESTION_TEXT}`);
+    expect(d.text).not.toContain(q.identity.asker.objectId); expect(d.text).not.toContain("hub_room_post");
+    expect(f.db.prepare("SELECT COUNT(*) n FROM hub_member_direct_rooms").get()).toEqual({ n: 0 });
+    expect((await f.rep.report({ caller: "rep", correlationId: d.correlationId, text: "Yes." }))!.ok).toBe(true);
+    expect(f.state(q.identity.messageId)).toMatchObject({ state: "released" });
+  });
+
+  it("a question that isn't exactly the Hub's own is an ordinary one", async () => {
+    const f = fixture({ features: TESTS }); f.publish(); const id = randomUUID();
+    for (const own of [{ messageId: id, roomId: id }, { messageId: randomUUID(), asker: f.local.exposure.owner }]) await f.admission.admit(f.question("Anything", undefined, own));
+    const sameIds = randomUUID(); await f.admission.admit(f.question("Not the owner", undefined, { messageId: sameIds, roomId: sameIds, grantId: sameIds }));
+    await until(() => f.handed.length === 3, "handed over");
+    for (const d of f.deliveries) { expect(d.test).toBeUndefined(); expect(d.text).toContain("A question from the Hub."); }
+  });
+
+  it("without a sharing policy it ends at once: it never waits, never asks the owner, never reaches the agent", async () => {
+    const wait = vi.fn(), f = fixture({ features: TESTS, sharingPolicyMissing: () => true, policyWait: wait }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q);
+    await until(() => ended(f).length === 1, "ended");
+    expect(ended(f)).toEqual(["test-no-policy"]); expect(wait).not.toHaveBeenCalled(); expect(f.deliveries).toEqual([]); nothingForTheOwner(f);
+    expect(f.state(q.identity.messageId)).toEqual({ state: "released", reason: "test-no-policy" });
+  });
+
+  it.each([["decline", "test-declined"], ["expired", "test-approval-expired"]] as const)("the owner's approval: %s ends it, and is no answer", async (how, reason) => {
+    const f = fixture({ features: TESTS, ownerDecision: true }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q);
+    await until(() => f.decisions.waiting().length === 1, "asks the owner");
+    expect(f.rep.ownerQuestionDetails(q.identity.messageId)).toMatchObject({ test: true, text: HUB_TEST_QUESTION_TEXT });
+    if (how === "decline") f.decisions.decide(f.decisions.waiting()[0]!.id, f.decisions.waiting()[0]!, "decline", () => {}); else { f.setTime(1_800_000_000_000 + 86_400_001); f.decisions.expireDue(); }
+    f.rep.pump(); await until(() => ended(f).length === 1, "ended");
+    expect(ended(f)).toEqual([reason]); expect(f.deliveries).toEqual([]); nothingForTheOwner(f);
+  });
+
+  it("approved, it goes to the agent", async () => {
+    const f = fixture({ features: TESTS, ownerDecision: true }); f.publish(); await f.admission.admit(f.testQuestion());
+    await until(() => f.decisions.waiting().length === 1, "asks the owner"); const [item] = f.decisions.waiting(); f.decisions.decide(item!.id, item!, "allow", () => {});
+    f.rep.pump(); await until(() => f.handed.length === 1, "handed over"); expect(f.deliveries[0]!.test).toBe(true);
+  });
+
+  it("an agent that isn't running, one that can take no question, and a turn that ends without an answer: each its own reason", async () => {
+    const stopped = fixture({ features: TESTS }); stopped.publish(); (stopped.rep as any).options.deliver = async () => false; await stopped.admission.admit(stopped.testQuestion());
+    await until(() => ended(stopped).length === 1, "ended"); expect(ended(stopped)).toEqual(["test-agent-stopped"]); nothingForTheOwner(stopped);
+    const cannot = fixture({ features: [...TESTS, "receipt-cannot-answer-v1"], cannotAnswer: () => true }); cannot.publish(); await cannot.admission.admit(cannot.testQuestion());
+    await until(() => ended(cannot).length === 1, "ended"); expect(ended(cannot)).toEqual(["cannot-answer"]); nothingForTheOwner(cannot);
+    const silent = fixture({ features: TESTS }); silent.publish(); await silent.admission.admit(silent.testQuestion()); await until(() => silent.handed.length === 1, "handed over");
+    silent.rep.turnEnded("rep", silent.deliveries[0]!.correlationId); await until(() => ended(silent).length === 1, "ended"); expect(ended(silent)).toEqual(["finished-without-answer"]); nothingForTheOwner(silent);
+  });
+
+  it("whatever else stops it leaves nothing in Needs you and tells the Hub", async () => {
+    const refused = fixture({ features: TESTS }); refused.publish();
+    await refused.admission.admit(refused.testQuestion()); refused.authorize.mockImplementation(async () => { throw new HubAuthorizationError("denied", "revoked"); });
+    await until(() => ended(refused).length === 1, "ended"); expect(ended(refused)).toEqual([undefined]); nothingForTheOwner(refused);
+    const pane = fixture({ features: TESTS }); pane.publish(); await pane.admission.admit(pane.testQuestion()); await until(() => pane.handed.length === 1, "handed over");
+    pane.rep.deliveryFailed(pane.deliveries[0]!.correlationId, "rep"); await until(() => ended(pane).length === 1, "ended"); nothingForTheOwner(pane);
+  });
+
+  it("is still a test after a restart in the middle of it", async () => {
+    const f = fixture({ features: TESTS }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q); await until(() => f.handed.length === 1, "handed over");
+    const again = new HubRepresentativeExecution((f.rep as any).options); reps.push(again); again.recover();
+    expect(f.journal.isTest(q.identity.messageId)).toBe(true); expect(again.attentionItems()).toEqual([]);
+    expect(f.state(q.identity.messageId)).toMatchObject({ state: "released", reason: "uncertain" });
+  });
 });

@@ -104,7 +104,7 @@ import {detectMonitoringPlatform} from './host-monitoring-defaults.js';
 import { SharedDefaultAdoption } from "./shared-default-adoption.js";
 import { scopedDefaultModel } from "./model-defaults.js";
 import {HostFootprint} from "./host-monitoring-footprint.js";
-import {hostAlertSummary} from './host-monitoring-alert-text.js';
+import {hostAlertLabel,hostAlertSummary} from './host-monitoring-alert-text.js';
 import {HostMonitoringAlerts} from './host-monitoring-alerts.js';
 import {readHostAlertSettings,writeHostAlertSettings,defaultHostAlertSettings,parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import {hostAlertResources} from './host-monitoring-alert-resources.js';
@@ -2753,8 +2753,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
       instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
-    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:'Host alerts unavailable. Open Host health.',since:0}];
-    return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:`${record.level}: ${record.kind}`,since:record.openedAt,hostAlert:record}));
+    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:t('needs.host_unavailable'),since:0}];
+    return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:hostAlertLabel(record,getLocale()),since:record.openedAt,hostAlert:record}));
   }
   /** Effective Settings view: the drive is intentionally outside FleetConfig/fleet.yaml. */
   hostMonitoringSettings(): import('./host-monitoring-config.js').HostMonitoringConfig {
@@ -5802,7 +5802,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       correlation_id: input.correlationId,
       request_kind: "query",
       requires_reply: "true",
-      task_summary: "A question from the Hub",
+      task_summary: input.test ? "Test question from the Hub" : "A question from the Hub",
     };
     if (policy) ipcMeta.hub_sharing_policy = "answer-only";
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
@@ -21062,8 +21062,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   private subTopicProposalsRev = 0;
-  /** #5733: where a child's idle reminder goes on Discord: its own live thread, on the adapter its parent shares on. */
-  private idleReminderRoute(child: string): ReminderRoute | null {
+  /** Where a child's reminders and notices go on Discord: its own live thread, on the adapter its parent shares on. */
+  private subTopicThreadRoute(child: string): ReminderRoute | null {
     const parent = this.fleetConfig?.instances[child]?.parent;
     const route = this.childRoute(child);
     const world = parent ? this.discordParent(parent) : undefined;
@@ -21092,7 +21092,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   protected override async dispatchAdapterCallback(data: AdapterCallbackData, adapterId: string, adapter: ChannelAdapter | undefined): Promise<boolean> {
     if (data.callbackData.startsWith(IDLE_REMINDER_PREFIX)) {
-      await answerIdleReminder(this.subTopics(), data, adapterId, adapter, child => this.idleReminderRoute(child),
+      await answerIdleReminder(this.subTopics(), data, adapterId, adapter, child => this.subTopicThreadRoute(child),
         user => this.isFleetAdmin(user, adapterId));
       return true;
     }
@@ -21139,7 +21139,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #5733: the idle reminder: a card in the child's own chat, and its Discord thread with the buttons when shared.
       idleReminder(child, title, stretch) {
         this.chatLine(child, `Sub-topic idle for 6 days: ${title}`, null, { kind: "idle_reminder", child, title, stretch });
-        const route = fm.idleReminderRoute(child);
+        const route = fm.subTopicThreadRoute(child);
         if (route) void sendIdleReminder(child, title, route)
           // A late send (Keep open, an archive or new activity won meanwhile) is bound to nothing: its buttons go at once.
           .then(message => {
@@ -27085,7 +27085,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ownerQuestionNeeds() {
     return (this.ownerQuestionInbox?.list() ?? []).map(item => ({
       id: "hub-owner:" + item.id, type: "hub", reason: "hub_owner_question", instance: item.agent, since: item.since,
-      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text) },
+      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text), ...(item.test ? { test: true } : {}) },
     }));
   }
   decideOwnerQuestion(id: string, decision: "allow" | "decline", currentActor: () => ContactPerson | null): boolean {
@@ -27510,7 +27510,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hostAlerts:()=>this.hostNeedsYouItems(),
       compatibilityUpdates: () => (this.compatibility?.notices ?? []).map(n => ({
         id: `compatibility:${n.product}:${n.at}`, type: "config", reason: "compatibility",
-        instance: "", since: n.at, detail: n.text, owner: this.worlds.keys().next().value,
+        instance: "", since: n.at, detail: n.text,
       })),
       contactSuggestions: () => this.contactSuggestions(),
       dataDir: this.dataDir,
@@ -27540,7 +27540,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       laneTarget: instance => this.instanceChannelTarget(instance),
       taskRoute: code => this.needsYouRoute(code),
       isFleetAdmin: (userId, world) => this.isFleetAdmin(userId, world),
-      fleetAdmins: world => (this.getChannelConfig(world)?.access?.allowed_users ?? []).map(String),
+      // Exactly this world's list (adminListOf): getChannelConfig answers a world without a channel with the primary's.
+      fleetAdmins: world => this.adminListOf(world) ?? [],
+      // M-5657: an agent that runs through the Windows Runtime has no chat of its own; one whose bot is gone is not this.
+      withoutChat: instance => isNativeExecInstance(this.fleetConfig?.instances[instance]),
       emitSse: (event, data) => this.emitSseEvent(event, data),
       acknowledge: (deliveryId, by) => {
         if (deliveryId.startsWith("web:")) return this.webChatHistory.acknowledgeWebDelivery(deliveryId);
@@ -27561,7 +27564,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),
-      runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
+      runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t) : [],
       // M-4142: a company join's member side holds "pairing" until the Hub's ack makes its journal active (one round trip);
       // that is the join connecting, not a failure: no item (no desktop notification). A held/expired join shows it again.
       hubHolds: () => this.hubHolds.filter(h => !(h.side === "member" && h.code === "hub-member-pairing" && this.hubJoinConnecting?.() === true)).map(h => {
@@ -27573,7 +27576,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       tmuxHolds: () => [...(this.tmuxHold ? [{ instance: null, ...this.tmuxHold }] : []), ...this.updateHoldNotice(),
         ...[...this.legacyWindowHolds].map(([instance, h]) => ({ instance, ...h }))],
       configIssues: () => (this.configHistory?.currentIssues() ?? []).map(issue => ({
-        ...issue, detail: configIssueText(issue, t), owner: this.worlds.keys().next().value,
+        ...issue, detail: configIssueText(issue, t),
       })),
       taskAction: action => this.taskActionFromChat(action),
       itemAction: (verb, itemId, place) => this.needsYouActions.press(verb, itemId, place),
@@ -29706,6 +29709,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { adapter, adapterId, chatId, threadId: String(topicId) };
   }
 
+  // A Fleet child has no topic and need not inherit channel_id. Never infer its owner from the primary bot.
+  private subTopicCardWorld(name: string): AdapterWorld | undefined {
+    const child = this.fleetConfig?.instances[name], record = subTopicOf(child);
+    if (!child?.parent || record?.state !== "open") return;
+    const parent = record.room !== undefined ? this.classicSubTopicParent(child.parent) : this.fleetConfig?.instances[child.parent];
+    if (!parent || (record.room !== undefined && record.room !== parent.agent_nonce)
+        || (child.creator_nonce && child.creator_nonce !== parent.agent_nonce)) return;
+    const world = this.getWorldForInstance(child.parent);
+    if (world && this.adapters.get(world.id) === world.adapter) return world;
+  }
+
+  // Even a shared child thread can include non-admins. Only point to the authorized dashboard card.
+  private async notifySubTopicCard(name: string, nonce: string, owner: AdapterWorld): Promise<void> {
+    const current = () => this.remoteCardPosts.get(name) === nonce && this.subTopicCardWorld(name) === owner;
+    if (!current()) return;
+    const message = t("card.sub_topic_waiting");
+    const thread = this.subTopicThreadRoute(name);
+    if (thread && thread.adapter === owner.adapter) {
+      try {
+        await thread.adapter.sendText(thread.chatId, message, { threadId: thread.threadId });
+        return;
+      } catch { /* The thread may have closed. Try only the same connection's General. */ }
+    }
+    if (!current()) return;
+    const general = this.generalOwnerOf(owner.id, "");
+    if (general && general.chatId === owner.groupId) {
+      await owner.adapter.sendText(general.chatId, message, { threadId: general.threadId });
+    }
+  }
+
   /**
    * The daemon saw a card held still on `instanceName`'s screen (remote_card): put it to the people who talk to that
    * instance, with a button per answer. A card already posted for the instance is retired first (the daemon said it
@@ -29719,10 +29752,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Classic rooms may include people outside the fleet. Keep their generic parked notice; the full CLI dialog
     // and its approval live only on the existing admin dashboard, never in that room or an assumed-private General.
     const privateDashboard = requiresAdmin && this.classicChannels?.getChannelIdByInstance(instanceName) !== undefined;
-    // An ACP agent's permission request with no chat place of its own (a sub-topic child on a chat fleet has no topic: its chat is its web
-    // sub-chat) is put to the dashboard, where Needs you lists it under the child: never the parent's group, and never left unanswerable.
-    const place = privateDashboard ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : this.remoteCardPlace(instanceName)
-      ?? (card.kind === "question" && card.acpPermission ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : null);
+    const ownPlace = privateDashboard ? null : this.remoteCardPlace(instanceName);
+    const acp = card.kind === "question" && card.acpPermission;
+    const child = this.fleetConfig?.instances[instanceName];
+    const sub = !ownPlace && !privateDashboard && !acp && child?.topic_id == null && subTopicOf(child)?.state === "open";
+    const owner = sub ? this.subTopicCardWorld(instanceName) : undefined;
+    const ownerId = sub && child?.parent ? this.getInstanceAdapterId(child.parent) : undefined;
+    // loadConfig replaces every config object. Pin the child generation and parent, not object identity.
+    const parentName = child?.parent, childNonce = child?.agent_nonce;
+    const childKey = subTopicKeyOf(subTopicOf(child));
+    const dashboardAudience = (actor: ContactPerson | null) => {
+      const live = this.fleetConfig?.instances[instanceName];
+      if (!live || live.parent !== parentName || live.agent_nonce !== childNonce || !childKey
+          || subTopicKeyOf(subTopicOf(live)) !== childKey) return false;
+      const world = this.subTopicCardWorld(instanceName);
+      return !!actor && !!world && world.id === ownerId && (!owner || world === owner)
+        && actor.adapterId === world.id && actor.platform === world.adapter.type
+        && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
+    };
+    const place = ownPlace ?? (privateDashboard || acp || sub
+      ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : null);
     if (!place) {
       this.logger.warn({ instanceName }, "A card is waiting on screen but the instance has no place to post it — the parked notice stands");
       return;
@@ -29741,11 +29790,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       message: prompt.message, choices: prompt.choices, webInput: prompt.webInput, ...(prompt.view ? { view: prompt.view } : {}),
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],
+        ...(sub ? { dashboardAudience } : {}),
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
         ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
         ...(card.kind === "question" && card.acpPermission ? { acpPermission: true as const } : {}) } },
     });
-    if (nonce) this.remoteCardPosts.set(instanceName, nonce);
+    if (nonce) {
+      this.remoteCardPosts.set(instanceName, nonce);
+      if (owner) void this.notifySubTopicCard(instanceName, nonce, owner).catch(() =>
+        this.logger.warn({ instanceName }, "Could not post the sub-topic prompt notice"));
+    }
   }
 
   /**
@@ -31525,18 +31579,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
   }
 
-  /** #3292: Needs you's lines for kept sign-ins, in the fleet's language (posted in General's world, like config issues). */
+  /** #3292: Needs you's lines for kept sign-ins, in the fleet's language (fleet-wide, like config issues). */
   private keepAliveAttention(): import("./needs-you.js").SignInKeepAliveInput[] {
     const ka = this.signInKeepAlive; if (!ka) return [];
     // M-2825: in the host's own time (the people reading it are where the fleet runs; a UTC day was a day off near midnight in Taipei).
     const p2 = (n: number) => String(n).padStart(2, "0");
     const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
-    const owner = this.worlds.keys().next().value;
     // M-2932: only what a refresh showed (needs_sign_in, transient) — never a stored end date (M-4297's
     // early warning, below, is the one exception: Team and Enterprise logins, as the CLI warns).
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
-      ...(owner ? { owner } : {}),
       // M-4296: one found by the read-only look on a sign-in its agents use says so (nothing failed: it ended).
       detail: t(a.endedInUse ? "keepalive.ended_in_use" : `keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
     }));
@@ -32160,7 +32212,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       this.loginEndsCache = { at: mono, list };
     }
-    const owner = this.worlds.keys().next().value;
     const p2 = (n: number) => String(n).padStart(2, "0");
     // S-373: this computer's time, with its zone (the line is read in Discord or Telegram too, often in another zone).
     const zone = (d: Date) => { const off = -d.getTimezoneOffset(), a = Math.abs(off); return `UTC${off < 0 ? "-" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${p2(a % 60)}` : ""}`; };
@@ -32171,7 +32222,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         && !kept.some(k => k.backend === "claude-code" && (k.profile ?? null) === profile))
       .map(({ profile, ends }) => ({
         backend: "claude-code", profile, kind: "ends_soon", since: ends.to - LOGIN_ENDS_ASK_MS, signIn: this.signInFromDashboard("claude-code", profile),
-        ...(owner ? { owner } : {}),
         detail: t("keepalive.ends_soon", BACKEND_LABELS["claude-code"] ?? "Claude Code", profile ?? t("keepalive.default_name"), when(ends.to)),
       }));
   }

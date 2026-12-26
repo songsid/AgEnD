@@ -288,7 +288,7 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   {
     const id = "[0-9a-f-]{36}", agents = (re: string) => new RegExp(`^/api/hub/member/agents${re}$`).test(path);
     if (method === "GET" && (agents("") || agents(`/${id}(?:/(?:grants|previous|activity|rooms))?`))) return true;
-    if (method === "POST" && (agents("/changes") || agents(`/${id}/(?:search|grant-preview|pause)`))) return true;
+    if (method === "POST" && (agents("/changes") || agents(`/${id}/(?:search|grant-preview|pause|test)`))) return true;
     if (method === "PUT" && agents(`/${id}/(?:intro|quota|room-discovery)`)) return true;
     if (method === "DELETE" && agents(`/${id}/(?:grants|rooms)/${id}`)) return true;
   }

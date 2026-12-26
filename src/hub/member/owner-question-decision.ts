@@ -113,6 +113,8 @@ export interface OwnerQuestionItem {
   asker: string;
   text: string;
   since: number;
+  /** #5946: the Hub's own test question: no person asked it. */
+  test?: true;
 }
 export interface OwnerQuestionInbox {
   list(): OwnerQuestionItem[];

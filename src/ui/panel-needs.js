@@ -68,7 +68,7 @@ register("needs", {
     quotaGotIt: "Got it", quotaGotItBusy: "Saving…",
     checklist: "{0} of {1} checklist items ticked", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "Close this question to end it here.", hubCloseMessage: "The Hub tells the asker this question is closed, and closing is final. The asker can send a new question. An answer already sent stays visible, and work the agent has started carries on.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub didn't confirm the closure. Check its connection and close it again.",
-    ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
+    ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.", ownerQuestionTest: "Test question from the Hub",
     hubRetry: "Try again", hubRetrying: "Trying again…", hubRetryDone: "Asked the Hub again.",
     hubRetryGone: "This item has already changed. The list will refresh.", hubRetryNot: "Ask the person to send the question again: the Hub refused this one, or the agent changed.",
     hubHoldDetail: "This question waits for the Hub's OK before it reaches the agent. Try again asks the Hub again.",
@@ -117,7 +117,7 @@ register("needs", {
     quotaGotIt: "知道了", quotaGotItBusy: "儲存中…",
     checklist: "清單已勾 {0}/{1} 項", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以在這裡結束這題。", hubCloseMessage: "Hub 會告訴提問者這題已結束，結束後無法復原。提問者可以另問一題。已經送出的答案會保留，Agent 已經開始的工作會繼續進行。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 沒有確認結束，請檢查連線後再結束一次。",
-    ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
+    ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。", ownerQuestionTest: "Hub 的測試提問",
     hubRetry: "再試一次", hubRetrying: "重試中…", hubRetryDone: "已重新詢問 Hub。",
     hubRetryGone: "這個項目已經有變化，清單會重新整理。", hubRetryNot: "請提問的人重新送出問題：Hub 已拒絕這一則，或 Agent 已變更。",
     hubHoldDetail: "這個問題要等 Hub 同意才會交給 Agent。按「再試一次」會重新詢問 Hub。",
@@ -602,7 +602,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
       </div></div></article>`;
   if (item.ownerQuestion) return html`<article class="n-item">
     <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${dateTimeText(item.since)}</time></div>
-    <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
+    <p class="n-detail">${item.ownerQuestion.test ? tn("ownerQuestionTest") : item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
     <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
     <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;
   if (sharedPrompt && !policyRecourse) return html`<article class="n-item" data-trust="permission">

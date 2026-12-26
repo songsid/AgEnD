@@ -46,14 +46,29 @@ export interface MessageRow {
   grant_id: string; grant_revision: number; asker: string; owner: string; content_digest: string; question_ref: string;
   stage: string; member_sequence: number; reason_code: string | null; stage_at: number; sent_epoch: number;
   deleted_at?: number | null; deleted_answer?: number; answer_deleted_at?: number | null; answer_id: string | null; answer_digest: string | null; answer_ref: string | null; created_at: number; expires_at: number;
+  /** #5946: a test question (readTestQuestion). */
+  test?: true;
 }
 export const readMessage = (db: Database.Database, id: string) => db.prepare("SELECT * FROM hub_messages WHERE id=?").get(id) as MessageRow | undefined;
+/**
+ * #5946: a test question, as the checks below read a question. The owner is its asker, and it stands for its own room and
+ * access (as its signed identity does): neither exists anywhere else, so nothing can be opened or asked with them.
+ */
+export function readTestQuestion(db: Database.Database, id: string): MessageRow | undefined {
+  const t = db.prepare("SELECT * FROM hub_test_questions WHERE id=?").get(id) as (Omit<MessageRow, "room_id" | "grant_id" | "grant_revision" | "asker">) | undefined;
+  return t && { ...t, room_id: t.id, grant_id: t.id, grant_revision: t.exposure_revision, asker: t.owner, test: true };
+}
+/** A question a Fleet may ask about: one of a chat, or a test. */
+const readAsked = (db: Database.Database, id: string) => readMessage(db, id) ?? readTestQuestion(db, id);
+/** A question's own references for an audit row. A test has no chat and no access record to name. */
+const auditRefs = (m: MessageRow) => ({ exposureId: m.exposure_id, ownerAtEvent: personFromString(m.owner), ...(m.test ? {} : { roomId: m.room_id, grantId: m.grant_id, grantRevision: m.grant_revision }) });
 
-export type Facts = { ok: true; exposure: HubExposure; grant: HubGrant } | { ok: false; reason: "revoked" | "stale" | "expired" | "denied" };
+export type Facts = { ok: true; exposure: HubExposure; grant?: HubGrant } | { ok: false; reason: "revoked" | "stale" | "expired" | "denied" };
 /** The message's room, grant and exposure as they are now — the synchronous half of "authorize now". */
 export function messageFacts(db: Database.Database, msg: MessageRow, now: number, permit?: HubOperationPermit): Facts {
   if (msg.expires_at <= now) return { ok: false, reason: "expired" };
   if (TERMINAL.has(msg.stage)) return { ok: false, reason: "denied" };
+  if (msg.test) return testFacts(db, msg);
   const room = db.prepare("SELECT state, grant_id FROM hub_direct_room_access WHERE id=?").get(msg.room_id) as { state: string; grant_id: string } | undefined;
   if (!room || room.state !== "active" || room.grant_id !== msg.grant_id) return { ok: false, reason: "revoked" };
   const g = readDirectAccess(db, msg.grant_id), e = readExposure(db, msg.exposure_id);
@@ -63,6 +78,15 @@ export function messageFacts(db: Database.Database, msg: MessageRow, now: number
   if (exposure.state !== "published" || exposure.fleetId !== msg.fleet_id || personKeyString(exposure.owner) !== msg.owner) return { ok: false, reason: "revoked" };
   if (!grantApplies(grant, exposure, personFromString(msg.asker), now, permit?.grant)) return { ok: false, reason: "revoked" };
   return { ok: true, exposure, grant };
+}
+
+/** A test needs no grant: its asker is the agent's owner now, and the agent is shared, from this Fleet, as it was then. */
+function testFacts(db: Database.Database, msg: MessageRow): Facts {
+  const e = readExposure(db, msg.exposure_id);
+  if (!e || e.owner !== msg.owner || msg.asker !== msg.owner || e.fleet_id !== msg.fleet_id || e.source_kind === "personal") return { ok: false, reason: "revoked" };
+  const exposure = exposureOf(e);
+  if (exposure.state !== "published") return { ok: false, reason: "revoked" };
+  return exposure.revision === msg.exposure_revision ? { ok: true, exposure } : { ok: false, reason: "stale" };
 }
 
 export class HubPolicyService {
@@ -80,7 +104,7 @@ export class HubPolicyService {
     try {
     const identity = (m: MessageRow) => JSON.stringify([m.id, m.fleet_id, m.asker, m.owner, m.grant_id, m.grant_revision, m.exposure_id, m.exposure_revision, m.content_digest]);
     trace.stage = "message";
-    const row = this.core.atomic(db => readMessage(db, msg.id));
+    const row = this.core.atomic(db => readAsked(db, msg.id));
     if (!row || identity(row) !== identity(msg) || row.fleet_id !== link.fleetId || row.owner !== personKeyString(link.owner)) throw new HubProtocolError("stale");
     const image = identity(row), epoch = link.linkEpoch;
     // M-3600: each directory lookup is its own step, so a refusal's log names which one could not answer.
@@ -98,18 +122,31 @@ export class HubPolicyService {
     trace.stage = "grant";
     const finishGrant = this.core.sendTiming?.start("authorize.grant");
     let permit: HubOperationPermit;
-    try { permit = await this.core.exposureGrant(row.exposure_id, row.grant_id, personFromString(row.asker),
-      { requestId: randomUUID(), current: () => link.current() }); } finally { finishGrant?.(); }
+    const ctx = { requestId: randomUUID(), current: () => link.current() };
+    try { permit = row.test ? await this.testAccess(row, ctx)
+      : await this.core.exposureGrant(row.exposure_id, row.grant_id, personFromString(row.asker), ctx); } finally { finishGrant?.(); }
     trace.stage = "link";
     if (!link.current()) throw new HubProtocolError("stale");
     const assertCurrent = () => {
       permit.assertCurrent();
-      const fresh = this.core.atomic(db => readMessage(db, row.id));
+      const fresh = this.core.atomic(db => readAsked(db, row.id));
       if (!fresh || identity(fresh) !== image || !link.current() || link.linkEpoch !== epoch || link.fleetId !== row.fleet_id
         || personKeyString(link.owner) !== row.owner) throw new HubProtocolError("stale");
     };
     assertCurrent(); return { grant: permit.grant, assertCurrent };
     } finally { finishTiming?.(); }
+  }
+
+  /** The owner's own access to their own agent, as when they open a chat with it: the group rules and the agent's own state. */
+  private async testAccess(row: MessageRow, ctx: Parameters<HubCore["groupExposure"]>[2]): Promise<HubOperationPermit> {
+    const base = await this.core.groupExposure(row.exposure_id, personFromString(row.asker), ctx);
+    const assertCurrent = () => {
+      base.assertCurrent();
+      // Shared again since, or not shared any more: this one can never go on, so the Fleet doesn't ask again.
+      if (!this.core.atomic(db => testFacts(db, row)).ok) throw new HubProtocolError("revoked");
+    };
+    assertCurrent();
+    return { ...(base.source ? { source: base.source } : {}), assertCurrent };
   }
 
   /** A member's `authorize.request` on its current link → a lease for exactly that operation, or a bounded refusal. */
@@ -119,12 +156,12 @@ export class HubPolicyService {
     const refuse = (reasonCode: "denied" | "stale" | "revoked" | "expired" | "unavailable" | "not-found" | "conflict", msg?: MessageRow): HubAuthorizationResult => {
       try {
         this.core.atomic((_db, tx) => this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: `authorize.${request.phase}`,
-          result: "denied", reasonCode, messageId: request.messageId, fleetId: link.fleetId, ...(msg ? { roomId: msg.room_id, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner), grantId: msg.grant_id, grantRevision: msg.grant_revision } : {}) }));
+          result: "denied", reasonCode, messageId: request.messageId, fleetId: link.fleetId, ...(msg ? auditRefs(msg) : {}) }));
       } catch { /* the refusal stands even when its audit cannot be written */ }
       return { ok: false, reasonCode };
     };
     let first: MessageRow | undefined;
-    try { first = this.core.atomic((db) => readMessage(db, request.messageId)); } catch { return { ok: false, reasonCode: "unavailable" }; }
+    try { first = this.core.atomic((db) => readAsked(db, request.messageId)); } catch { return { ok: false, reasonCode: "unavailable" }; }
     // Another fleet's message is "not-found": a member never learns what it was not sent.
     if (!first || first.fleet_id !== link.fleetId) return refuse("not-found");
     if (request.exposureRevision !== first.exposure_revision) return refuse("stale", first);
@@ -156,7 +193,7 @@ export class HubPolicyService {
     const now = this.core.now();
     try {
       return this.core.atomic((db, tx) => {
-        const msg = readMessage(db, request.messageId)!;
+        const msg = readAsked(db, request.messageId)!;
         const facts = messageFacts(db, msg, now, permit);
         if (!facts.ok) throw new HubProtocolError(facts.reason);
         if (request.phase === "admit" && msg.stage !== "queued") throw new HubProtocolError("conflict");
@@ -173,8 +210,7 @@ export class HubPolicyService {
           VALUES(?,?,?,?,?,?,?,?,?,?)`).run(lease.decisionId, link.fleetId, lease.linkEpoch, lease.messageId, lease.operationId, lease.phase, lease.operationDigest,
           lease.exposureRevision, lease.revocationVersion, lease.expiresAt);
         this.core.audit(tx, { requestId: lease.decisionId, actor: { kind: "member", fleetId: link.fleetId }, action: `authorize.${request.phase}`, result: "allowed",
-          messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
-          grantId: msg.grant_id, grantRevision: msg.grant_revision });
+          messageId: msg.id, fleetId: link.fleetId, ...auditRefs(msg) });
         return { ok: true as const, lease };
       }, permit);
     } catch (e) {

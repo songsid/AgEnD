@@ -23,7 +23,7 @@ afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.
 
 const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "mcp-apps-v1", "email-notifications-v1", "room-assistant-v1", "directory-editor-v1", "company-join-v1"];
 const no = async () => ({ ok: false, status: 503, code: "unavailable" });
-async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; features?: string[]; roles?: boolean; rooms?: boolean } = {}) {
+async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; features?: string[]; roles?: boolean; rooms?: boolean; more?: object } = {}) {
   const lang = o.lang ?? "en", features = o.features ?? ALL;
   const p = page({ url: `https://hub.example.test/ui/hub/admin${o.view ? `?view=${o.view}` : ""}`, storage: { agend_lang: lang } }); pages.push(p); words.setLang(lang);
   const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: o.admin !== false, csrf: "c", features, ...(o.management ? { management: o.management } : {}) };
@@ -35,7 +35,7 @@ async function admin(o: { view?: string; lang?: string; admin?: boolean; managem
     assistantAdminV1: true, assistantSettings: spy("assistantSettings"), assistantUsage: spy("assistantUsage"),
     personalAgentSettings: spy("personalAgentSettings"), aiAppsScope: () => "c", aiAppsSettings: spy("aiAppsSettings"),
     sessionLimits: spy("sessionLimits"), thisHubV1: true, thisHub: spy("thisHub"), emailAdmin: vi.fn(async () => ({ ok: true, enabled: false, host: "", port: 587, security: "starttls", user: "", sender: "" })), emailPreferences: spy("emailPreferences"), emailLanguage: vi.fn(async () => ({ ok: true })),
-    groupPolicyV1: true, groupPolicy: spy("groupPolicy"), roleSettingsV1: o.roles === true, roles: spy("roles"), directoryEditorV1: true };
+    groupPolicyV1: true, groupPolicy: spy("groupPolicy"), roleSettingsV1: o.roles === true, roles: spy("roles"), directoryEditorV1: true, ...o.more };
   clients.setHubClient(c);
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ ok: false, code: "unavailable" }) })));
   const scrolled: string[] = [];
@@ -85,6 +85,11 @@ describe("S-297 each card on the tab that owns it", () => {
     const a = await admin({ view: "people", features: ALL.filter((f) => f !== "directory-editor-v1") });
     await until(() => a.p.root.querySelector("[data-who-signs-in]"));
     expect(a.p.root.querySelector('[data-who-signs-in] a')).toBeNull();
+  });
+  it.each([[true], [false]])("#5946: Features has the test question's switch where the Hub offers it (%s)", async (offered) => {
+    const agentTests = vi.fn(async () => ({ ok: true, automatic: true, revision: 0 }));
+    const a = await admin({ view: "features", features: offered ? [...ALL, "agent-tests-v1"] : ALL, more: { agentTests } }), card = () => a.p.root.querySelector("#hub-admin-agent-tests");
+    if (offered) await until(card); else { await until(() => called(a.c, ["aiAppsSettings"]).length === 1); await settle(40); expect(card()).toBeNull(); expect(agentTests).not.toHaveBeenCalled(); }
   });
   it("Features: rooms, room assistant and AI apps, under its own lead; no Fleet list", async () => {
     const a = await admin({ view: "features" });
