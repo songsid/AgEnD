@@ -38,6 +38,11 @@ function usageCreditsConfirmation(agent: string, u: { model: string; picker: boo
     message: t("claude.usage_credits.confirm_message", agent), confirmLabel: t("claude.usage_credits.confirm_label") };
 }
 
+/** M-5660: a bigger plan costs money too, and it is the account's, not only this agent's. */
+function upgradeConfirmation(agent: string) {
+  return { title: t("claude.usage_credits.upgrade_title", agent), message: t("claude.usage_credits.upgrade_message", agent), confirmLabel: t("claude.usage_credits.upgrade_label") };
+}
+
 /** The message and buttons for `card`, asked by `instance` (`agent`: the name people know it by, for words that name it). */
 export function remoteCardPrompt(instance: string, card: RemoteCard, agent = instance, handedOff = false): RemoteCardPrompt {
   if (card.kind === "input") {
@@ -74,7 +79,7 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
     return o.description ? `${title} — ${o.description}` : title;
   });
   const buttons = card.options.length > REMOTE_CARD_MAX_OPTIONS ? [] : card.options.map(o => {
-    const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.confirmation;
+    const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.role === "upgrade" ? upgradeConfirmation(agent) : o.confirmation;
     return { action: `opt-${o.n}`, label: clip(`${o.n}. ${o.title}${o.recommended ? " ★" : ""}`),
       ...(card.policyRecourse ? { webLabel: `${o.n}. ${o.title}` } : {}), ...(o.hint ? { hint: o.hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
   });
