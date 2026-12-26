@@ -36,14 +36,14 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
     await settle(4);
     const want = lang === "en" ? "Calculating…" : "計算中…";
     const vals = active.root.querySelectorAll(".ch-fleet .ch-metric dd").map(text);
-    expect(vals.slice(0, 2)).toEqual([want, want]);
+    expect(vals).toEqual([want, want, want]);
 
     await active.unmount();
     const doneReport = { ...initialReport, scanning: { active: false, caughtUp: true, pendingBytes: 0, pendingFiles: 0 } };
     await active.mount(h(CacheReport, { report: doneReport, win: "7d", setWin: () => {}, refresh: () => {} }));
     await settle(4);
     const doneVals = active.root.querySelectorAll(".ch-fleet .ch-metric dd").map(text);
-    expect(doneVals.slice(0, 2)).toEqual(["$0", "$0"]);
+    expect(doneVals).toEqual(["$0", "$0", lang === "en" ? "0 of 0" : "0 個中的 0 個"]);
   });
 
   it.each(["en", "zh-TW"] as const)("24.3 Fleet → Tasks puts unchecked warning and View checklist beside Confirm done (%s)", async (lang) => {
