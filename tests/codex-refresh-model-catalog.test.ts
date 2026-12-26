@@ -153,3 +153,22 @@ describe("CodexBackend.refreshModelCatalog", () => {
   });
 });
 import { registerExecutableFixture } from "./support/process-guard.js";
+
+it("M-5675 a physical agent receipt blocks debug models before spawn, including through an alias", async () => {
+  const { codexLocation, reserveCodexProcess, codexProcessHeld } = await import("../src/codex-holders.js");
+  const { symlinkSync } = await import("node:fs");
+  const alias = join(root, "alias");
+  symlinkSync(shared, alias, "dir");
+  stubCodex("refetch");
+  const instanceDir = join(root, "instance");
+  const backend = new CodexBackend(instanceDir);
+  const config = { instanceDir, instanceName: "w", workingDirectory: root, mcpServers: {}, codexCatalogDataDir: root };
+  const receipt = reserveCodexProcess(root, codexLocation(alias));
+  try {
+    await expect(backend.refreshModelCatalog(config)).rejects.toThrow("already in use");
+    expect(recorded()).toEqual([]);
+  } finally { receipt.exited(); }
+  await backend.refreshModelCatalog(config);
+  expect(recorded().map(c => c.args)).toEqual(["debug models"]);
+  expect(codexProcessHeld(root, codexLocation(shared))).toBe(false);
+});

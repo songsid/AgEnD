@@ -158,6 +158,8 @@ export interface CliBackendConfig {
   credentialStoreHome?: string;
   /** Daemon-owned explicit catalog discovery; ordinary probes retain their documented fallback. */
   catalogDiscovery?: boolean;
+  /** Fleet-owned directory for a Codex catalog child's sign-in reservation. */
+  codexCatalogDataDir?: string;
   /** Daemon-owned localhost Muse usage relay, prepared before spawn. */
   museBaseUrl?: string;
   /**

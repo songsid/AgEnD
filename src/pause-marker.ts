@@ -42,7 +42,7 @@ export function writePausedMarker(instanceDir: string, pausedAt = Date.now(), re
  * uses. Beside the marker, like the reason, so the marker's format stays what older versions read.
  */
 export const PAUSED_LOGIN_FILE = "paused-login";
-export interface PausedLogin { readonly backend: string; readonly profile: string | null }
+export interface PausedLogin { readonly backend: string; readonly profile: string | null; readonly reconnect?: true }
 
 export function isSignInPause(reason: PauseReason | null | undefined): reason is "auth" | "stale_auth" {
   return reason === "auth" || reason === "stale_auth";
@@ -50,15 +50,15 @@ export function isSignInPause(reason: PauseReason | null | undefined): reason is
 
 export function writePausedLogin(instanceDir: string, login: PausedLogin): void {
   ensureInstanceDir(instanceDir);
-  writeFileSync(join(instanceDir, PAUSED_LOGIN_FILE), JSON.stringify({ backend: login.backend, profile: login.profile ?? null }), { encoding: "utf8", mode: 0o600 });
+  writeFileSync(join(instanceDir, PAUSED_LOGIN_FILE), JSON.stringify({ backend: login.backend, profile: login.profile ?? null, ...(login.reconnect ? { reconnect: true } : {}) }), { encoding: "utf8", mode: 0o600 });
 }
 
 export function readPausedLogin(instanceDir: string): PausedLogin | null {
   try {
-    const value = JSON.parse(readFileSync(join(instanceDir, PAUSED_LOGIN_FILE), "utf8")) as { backend?: unknown; profile?: unknown };
+    const value = JSON.parse(readFileSync(join(instanceDir, PAUSED_LOGIN_FILE), "utf8")) as { backend?: unknown; profile?: unknown; reconnect?: unknown };
     if (typeof value?.backend !== "string" || !value.backend) return null;
     if (value.profile !== null && typeof value.profile !== "string") return null;
-    return { backend: value.backend, profile: value.profile || null };
+    return { backend: value.backend, profile: value.profile || null, ...(value.reconnect === true ? { reconnect: true } : {}) };
   } catch {
     return null;
   }
