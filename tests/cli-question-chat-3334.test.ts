@@ -174,6 +174,55 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     expect(h.repost).not.toHaveBeenCalled();
   });
 
+  function privateRoom(origin: string | null) {
+    const h = fleet(type, true);
+    const fm = h.fm as any;
+    fm.fleetConfig.instances.general = { general_topic: true, topic_id: "admin-topic", channel_id: h.adapterId };
+    fm.fleetConfig.web = { public_link: { hostname: "dashboard.example.org" } };
+    fm.publicWebLink = { openDashboardOrigin: () => origin };
+    return h;
+  }
+
+  it("sends only a sign-in dashboard destination to General for a private room dialog", async () => {
+    const h = privateRoom("https://dashboard.example.org");
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("owned-group",
+      "A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard.\nhttps://dashboard.example.org/ui/needs",
+      expect.objectContaining({ threadId: "admin-topic" }));
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.currentPrompt().text).toContain("perm-probe.txt");
+    expect(h.keys).toEqual([]);
+  });
+
+  it("keeps the web card usable if chat fails and sends nothing for a failed web post", async () => {
+    const h = privateRoom(null);
+    h.adapter.sendText.mockRejectedValueOnce(new Error("offline"));
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.adapter.sendText.mock.calls[0]?.[1]).toBe("A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard.");
+    expect(h.currentPrompt().actions).toHaveLength(4);
+    vi.spyOn(h.fm as any, "postNonceButtonPrompt").mockResolvedValueOnce(null);
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.adapter.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Hub owner notices generic and ignores stale or unsafe dashboard origins", () => {
+    const h = privateRoom(null);
+    const fm = h.fm as any;
+    const notice = vi.spyOn(fm, "postFleetSecurityNotice").mockImplementation(() => {});
+    const text = "A Hub question is waiting for your decision. Open Needs you on the dashboard.";
+    for (const origin of [null, "http://dashboard.example.org", "https://other.example.org", "invalid", "https://dashboard.example.org:8443"]) {
+      fm.publicWebLink = { openDashboardOrigin: () => origin };
+      fm.pingOwnerQuestion("private-agent");
+      expect(notice).toHaveBeenLastCalledWith(text);
+    }
+    fm.publicWebLink = { openDashboardOrigin: () => "https://dashboard.example.org" };
+    fm.pingOwnerQuestion("private-agent");
+    expect(notice).toHaveBeenLastCalledWith(text + "\nhttps://dashboard.example.org/ui/needs");
+    delete fm.fleetConfig.web.public_link.hostname;
+    fm.pingOwnerQuestion("private-agent");
+    expect(notice).toHaveBeenLastCalledWith(text);
+  });
+
   it("a Classic room receives no CLI dialog body or buttons; the admin dashboard retains the exact answer", async () => {
     const h = fleet(type, true);
     await h.fm.postRemoteCard("worker", permission());
