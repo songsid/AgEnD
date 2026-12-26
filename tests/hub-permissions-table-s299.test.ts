@@ -376,3 +376,30 @@ describe("S-299 the Permissions tab", () => {
     expect(p.root.querySelector("[data-perm-subtabs]")).toBeNull();
   });
 });
+
+it("keeps conditional connections and unknowns separate and lists only applicable room sources", () => {
+  words.setLang("en");
+  const view = { connect: { outcome: "legacy", sources: [{ kind: "legacy" }] }, chat: { outcome: "deny" },
+    rooms: { everyone: true, sources: [{ kind: "team", teamId: "team" }] } };
+  const people = [{ login: "Member", view }, { login: "Unknown", view: null }];
+  const connect = sum.accessGroups(people, "connect");
+  expect(connect.granted).toEqual([]);
+  expect(connect.conditional[0].login).toBe("Member");
+  expect(connect.unknown[0].login).toBe("Unknown");
+  const rooms = sum.accessGroups(people, "rooms", new Map([["team", "Design"]]));
+  expect(rooms.granted[0].reasons).toEqual(["Named list: team Design"]);
+});
+
+it("reads the next and previous people pages on demand and separates unknown access", async () => {
+  const p = page(); pages.push(p);
+  const permissionPage = vi.fn(async (after: string | null) => ({ ok: true, next: after ? null : "cursor",
+    people: [{ login: after ? "Second" : "First", person: "key", view: null }] }));
+  await p.mount(h(sum.EffectiveAccess, { client: { permissionPage }, ability: "chat" }));
+  const details = p.root.querySelector("details")!;
+  details.open = true; fire(details, "toggle"); await settle(20);
+  expect(details.textContent).toContain("First");
+  fire(details.querySelector("button")!, "click"); await settle(20);
+  expect(details.textContent).toContain("Second");
+  fire(details.querySelector("button")!, "click"); await settle(20);
+  expect(permissionPage.mock.calls).toEqual([[null], ["cursor"], [null]]);
+});

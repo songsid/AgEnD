@@ -450,6 +450,41 @@ describe("S-300 one person's permissions on the actual Hub HTTPS factory", () =>
   const PERMS = "/hub/v1/admin/people/permissions", id = (k: { realm: string; objectId: string }) => `${k.realm}/${k.objectId}`;
   const state = (r: Awaited<ReturnType<typeof rig>>) => JSON.stringify(["hub_audit", "hub_sessions", "hub_people", "hub_people_groups", "hub_group_policy"]
     .map(t => r.db!.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()));
+  const PAGE = "/hub/v1/admin/people/permissions-page";
+  it("refuses a non-admin, missing session, wrong CSRF, GET and client-selected page sizes", async () => {
+    const r = await rig(), other = await r.signIn(r.colleague.login), body = { after: null };
+    expect((await r.call(other, "POST", PAGE, body)).status).toBe(403);
+    expect((await r.call(null, "POST", PAGE, body)).status).toBe(401);
+    expect((await r.call(r.admin, "POST", PAGE, body, { "X-AgEnD-Hub-CSRF": "wrong" })).status).toBe(403);
+    expect((await r.call(r.admin, "GET", PAGE)).status).toBe(405);
+    for (const bad of [{}, { after: 1 }, { after: "bad" }, { after: null, limit: 1000 }])
+      expect((await r.call(r.admin, "POST", PAGE, bad)).status).toBe(400);
+  });
+  it("pages stored explanations once per person, separates missing eligibility and skips disabled accounts", async () => {
+    const r = await rig(); await r.save(await r.proposal());
+    await r.call(r.admin, "GET", "/hub/v1/me/welcome");
+    const add = r.db!.prepare("INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,?,?)");
+    for (let i = 0; i < 23; i++) {
+      const key = { realm: "corp", objectId: randomUUID() };
+      add.run(id(key), key.realm, key.objectId, "Example", "sample" + i, i === 0 ? "disabled" : "unknown", 0);
+    }
+    const expected = r.db!.prepare("SELECT person FROM hub_people WHERE status != 'disabled' ORDER BY person").pluck().all();
+    const single = await r.call(r.admin, "POST", PERMS, { person: id(ADMIN.key) });
+    const before = state(r); r.read.mockClear();
+    const first = (await r.call(r.admin, "POST", PAGE, { after: null })).json;
+    expect(first.people).toHaveLength(20);
+    expect(first.next).toBe(first.people[19].person);
+    const last = (await r.call(r.admin, "POST", PAGE, { after: first.next })).json;
+    expect(last.next).toBeNull();
+    const people = [...first.people, ...last.people];
+    expect(people.map(p => p.person)).toEqual(expected);
+    expect(people.find(p => p.login === "sample1").view).toBeNull();
+    const admin = people.find(p => p.person === id(ADMIN.key));
+    expect(admin.view.chat).toEqual(single.json.chat);
+    expect(admin.view.rooms.sources).toContainEqual({ kind: "administrator" });
+    expect(state(r)).toBe(before);
+    expect(r.read).not.toHaveBeenCalled();
+  });
   it("names the allowed-list group behind each self-service ability, from the kept answer; an outsider gets none", async () => {
     const r = await rig(); await r.save(await r.proposal());
     expect((await r.call(r.admin, "GET", "/hub/v1/me/welcome")).json.chat.state).toBe("allow");   // keeps the admin's groups

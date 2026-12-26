@@ -9,6 +9,7 @@ import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { chatTime } from "/assets/chat-time.js";
 import { navigate } from "/assets/app-nav.js";
+import { EffectiveAccess } from "./hub-permissions-summary.js";
 import { hubClient } from "./hub-client.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha } from "./hub-admin-rooms-strings.js";
@@ -26,6 +27,7 @@ linkRoomsU2Css();
 
 export function AdminRooms({ client = hubClient() } = {}) {
   const [creators, setCreators] = useState(null), [rooms, setRooms] = useState(null), [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [everyone, setEveryone] = useState(null);
   const [error, setError] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const live = useRef(true);
@@ -48,6 +50,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
     if (!live.current) return false;
     setBusy(false);
     if (!r?.ok) { setCreators(before); setError(ha("saveFailed")); return false; }
+    setRevision(n => n + 1);
     return true;
   };
   const act = async (send, after) => {
@@ -63,7 +66,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
     const result = await client.saveRoomCreators({ everyone: value });
     if (!live.current) return;
     setBusy(false);
-    if (result?.ok) setEveryone(result.everyone);
+    if (result?.ok) { setEveryone(result.everyone); setRevision(n => n + 1); }
     else { setEveryone(everyone); setError(ha("saveFailed")); }
   };
   const archive = async (room) => {
@@ -78,6 +81,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
         onChange=${(e) => { const value = e.currentTarget.checked; setEveryone(value); void saveEveryone(value); }}
         /><span>${t("hubRoomCreation.everyone")}</span></label><p class="note" data-rooms-chat-note>${t("hubRoomCreation.chatNote")}</p>` : null}
       <p class="note">${ha("roleCreators")}</p>
+      <${EffectiveAccess} client=${client} ability="rooms" revision=${revision} />
       <${RoomPicker} client=${client} id="hubRoomCreators" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
         picked=${creators} onChange=${(next) => busy ? false : saveCreators(next)} />
       ${creators.length || everyone ? null : html`<p class="note">${ha("adminOnly")}</p>`}
