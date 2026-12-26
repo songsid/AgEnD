@@ -26,13 +26,13 @@ import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
 import {
-  deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
-  type BackendSignInInput, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
+  chatVerbs, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
+  type BackendSignInInput, type ChatVerb, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
 import { GroupMembership, topicUrl } from "./topic-link.js";
 import { NeedsYouLiveMessage, canonicalTarget, samePlace, type LiveAcks, type LivePointer, type LiveTarget } from "./needs-you-live.js";
 
-const ACK_RE = promptCallbackPattern(NEEDS_ACK_PREFIX, /([0-9a-f]{32}):(ack|confirm|back|answer)$/);
+const ACK_RE = promptCallbackPattern(NEEDS_ACK_PREFIX, /([0-9a-f]{32}):(ack|confirm|back|answer|retry|close|policy|work)$/);
 /** A Send back or Answer prompt waits this long for its reply (monotonic). */
 export const TASK_REPLY_TTL_MS = 10 * 60_000;
 /** Send back / Answer prompts open at once, being sent or waiting for their reply, over every card and person (#2306 review). */
@@ -117,6 +117,10 @@ export interface NeedsYouHubContext {
    * question with `text`. Checked against the version the button showed; the answer is said to the clicker.
    */
   taskAction?(action: TaskAction): { ok: boolean; message: string };
+  /** M-5659: a press on one of needs-you-actions.ts's buttons, already checked (who, where, whose item): what to tell the presser. */
+  itemAction?(verb: ItemVerb, itemId: string, place: { adapterId: string; chatId: string; threadId?: string }): Promise<string>;
+  /** M-5659: the list was derived again. */
+  itemsChanged?(items: readonly NeedsYouItem[]): void;
   settings(): { liveMessage: boolean; dm: boolean };
   stopping(): boolean;
   t(key: string, ...args: Array<string | number>): string;
@@ -124,6 +128,8 @@ export interface NeedsYouHubContext {
 }
 
 export type TaskVerb = "confirm" | "back" | "answer";
+export type ItemVerb = Exclude<ChatVerb, "ack" | TaskVerb>;
+const ITEM_VERB_LABEL: Record<ItemVerb, string> = { retry: "needs.hub_retry_button", close: "needs.hub_close_button", policy: "needs.hub_policy_button", work: "needs.sub_topic_button" };
 export interface TaskAction {
   verb: TaskVerb;
   code: string;
@@ -180,8 +186,9 @@ interface AckEntry {
   chatId: string;
   threadId?: string;
   messageId?: string;
-  /** What the button does: Acknowledge a delivery, or a person's move on a task card. */
-  verb: "ack" | TaskVerb;
+  /** What the button does: Acknowledge a delivery, a person's move on a task card, or an item's own decision. */
+  verb: ChatVerb;
+  itemId: string;
   deliveryId?: string;
   deliveryIds?: readonly string[];
   missedId?: string;
@@ -407,6 +414,12 @@ export class NeedsYouHub {
     });
   }
 
+  /** M-5659: an item as it is now, derived again: a decision never rests on the last render. */
+  currentItem(id: string): NeedsYouItem | undefined {
+    this.recompute();
+    return this.stopped ? undefined : this.items.find(item => item.id === id);
+  }
+
   recompute(): void {
     if (this.stopped) return;
     const now = this.ctx.now();
@@ -436,6 +449,7 @@ export class NeedsYouHub {
     this.items.push(...(this.ctx.compatibilityUpdates?.() ?? []));
     this.items.push(...(this.ctx.hostAlerts?.() ?? []));
     if (this.seeded) this.pruneQuotaAcks();
+    this.ctx.itemsChanged?.(this.items);
     const webSig = renderSignature(this.quotaDigestFor(this.items, now), now);
     if (webSig !== this.webSignature) {
       this.webSignature = webSig;
@@ -567,6 +581,8 @@ export class NeedsYouHub {
       return this.ctx.t("needs.connector_signin_line", this.ctx.t("needs.reason.connector_signin", c.connectors.join(this.ctx.t("needs.mcp_missing_sep"))),
         this.ctx.t("needs.connector_signin_step"));
     }
+    if (item.subTopicPending) return this.ctx.t("needs.reason.sub_topic_uncommitted", item.subTopicPending.title);
+    if (item.hubRetry || item.hubClose) return this.ctx.t("needs.hub_hold_line");
     if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
     if (item.hubUnanswered) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_unanswered",
       item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, formatQuotaResetTime(item.since, this.ctx.now())), this.ctx.t("needs.hub_unanswered_step"));
@@ -641,7 +657,7 @@ export class NeedsYouHub {
         world, owner,
         title: (item.card?.code || item.quotaGroup?.accountLabel || (item.instance && (this.ctx.instanceName?.(item.instance) || item.instance)) || item.missedId || "").replace(/[\p{C}]/gu, " ").trim().slice(0, 80),
         deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
-        ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
+        ...(place.messageId ? { messageId: place.messageId } : {}), verb, itemId: item.id, instance: item.instance, ...(lane ? { lane } : {}),
         ...(item.deliveryIds ? { deliveryIds: item.deliveryIds } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
@@ -657,6 +673,8 @@ export class NeedsYouHub {
       if (item.deliveryId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
       if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
+      const own = chatVerbs(item).filter((v): v is ItemVerb => v in ITEM_VERB_LABEL);
+      if (own.length) return own.map(verb => mint(item, verb, this.ctx.t(ITEM_VERB_LABEL[verb], (item.subTopicPending?.title || this.ctx.instanceName?.(item.instance) || item.instance).slice(0, 40))));
       if (item.type !== "task" || !item.card || item.reason === "task_stalled") return [];   // #3647: nothing to answer here
       const code = item.card.code;
       return item.reason === "task_review"
@@ -722,6 +740,15 @@ export class NeedsYouHub {
       data.ack?.(this.ctx.t(`needs.ack_${outcome}`));
       return true;
     }
+    if (entry.verb in ITEM_VERB_LABEL) {
+      const answer = this.ctx.itemAction?.(entry.verb as ItemVerb, entry.itemId, { adapterId, chatId: entry.chatId, ...(entry.threadId !== undefined ? { threadId: entry.threadId } : {}) })
+        ?? Promise.resolve(this.ctx.t("needs.action_gone"));
+      void answer.then(text => data.ack?.(text), err => {
+        this.ctx.log("warn", "Needs you: an action from the chat failed", { verb: entry.verb, err: String((err as Error)?.message ?? err) });
+        data.ack?.(this.ctx.t("needs.action_failed"));
+      });
+      return true;
+    }
     const card = entry.card!;
     const by = { platform, userId: data.userId, ...(data.username ? { username: data.username } : {}) };
     if (entry.verb === "confirm") {
@@ -738,7 +765,7 @@ export class NeedsYouHub {
     if (this.asking.size + this.livePending() >= TASK_REPLY_MAX) { data.ack?.(this.ctx.t("needs.task_reply_busy")); return true; }
     this.asking.add(askKey);
     data.ack?.(this.ctx.t("needs.task_reply_asked"));
-    void this.askForReply(entry, entry.verb, by, askKey);
+    void this.askForReply(entry, entry.verb as "back" | "answer", by, askKey);
     return true;
   }
 

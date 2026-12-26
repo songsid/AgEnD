@@ -105,6 +105,7 @@ export abstract class PromptMechanism {
   protected abstract handleUpdateNowCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleUpdateAskCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleKiroReconcileCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
+  protected abstract handleNeedsCardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleOfficePackCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleDashboardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleClassicApproval(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
@@ -188,12 +189,13 @@ export abstract class PromptMechanism {
     try {
       const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
-      const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      const literal = !!opts.extra?.policySave || opts.extra?.needsAction?.literal === true;
+      const posted = literal ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
       const posting: Promise<PrivateSentMessage> = opts.deliver ? opts.deliver(choices) : opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
-        ...(opts.extra?.policySave ? { literalText: true as const } : {}),
+        ...(literal ? { literalText: true as const } : {}),
         choices,
       }, posted.opts);
       if (entry.selection) entry.selectionPost = posting;
@@ -562,6 +564,7 @@ export abstract class PromptMechanism {
       return buttons.handleCallback(data, adapterId);
     }
     if (this.needsYou?.handleCallback(data, adapterId)) return true;
+    if (await this.handleNeedsCardCallback(data, adapterId, adapter)) return true;   // M-5659
     if (await this.handleTipDismiss(data, adapterId, adapter)) return true;
     if (await this.handleTipUnlock(data, adapterId, adapter)) return true;
     if (await this.handleLoginBackendSelect(data, adapterId, adapter)) return true;
