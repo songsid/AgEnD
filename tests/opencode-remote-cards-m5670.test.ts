@@ -1,16 +1,16 @@
 /**
- * M-5670 (M-5656 PR 2 / G6): OpenCode 1 (manual mode) and OpenCode 2 styled remoteCard readers
- * (`opencodePermissionCard`, `opencodeAlwaysCard`, `openCode2PermissionCard`) + horizontal `Left`/`Right`
- * navigation in `answerRemoteCard` + `Daemon` `remoteCardStyled` (`capturePaneStyled`) plumbing.
+ * M-5670 (M-5656 PR 2 / G6): OpenCode 2 styled remoteCard reader (`openCode2PermissionCard`) +
+ * horizontal `Left`/`Right` navigation in `answerRemoteCard` + `Daemon` `remoteCardStyled`
+ * (`capturePaneStyled`) plumbing. OpenCode 1 stays text-only until its own 1.18.34 capture PR.
  *
- * Uses real ANSI (`capture-pane -p -e`) captures from OpenCode 1.18.34 and OpenCode 2.5.1.
+ * Uses real ANSI (`capture-pane -p -e`) captures from OpenCode 2.5.1.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpenCodeBackend } from "../src/backend/opencode.js";
-import { opencodeAlwaysCard, opencodePermissionBodyCapped, opencodePermissionCard } from "../src/backend/opencode-permission.js";
+import { opencodePermissionBodyCapped } from "../src/backend/opencode-permission.js";
 import { OpenCode2Backend, openCode2PermissionCard } from "../src/backend/opencode2.js";
 import { Daemon } from "../src/daemon.js";
 import { answerRemoteCard, type RemoteCardKey } from "../src/remote-card-answer.js";
@@ -50,134 +50,16 @@ function toOc2TwoOption(ansi: string, highlight: 0 | 1): string {
   return ansi.replace(fromOpt, toOpt);
 }
 
-describe("M-5670: OpenCode 1 manual-mode remoteCardStyled readers", () => {
+describe("M-5670: OpenCode 1 stays text-only (no remoteCardStyled)", () => {
   const oc1ExtAnsi = readFixture("opencode-1.18.34-permission-external-directory.pane.ansi.txt");
   const oc1ExtPlain = stripSgr(oc1ExtAnsi);
 
-  const oc1WithCursor = (which: 0 | 1 | 2): string => {
-    const base = "\x1b[48;5;234m  \x1b[48;5;215m \x1b[38;5;232mAllow once\x1b[38;5;15m \x1b[48;5;234m  \x1b[38;5;8mAllow always\x1b[38;5;15m   \x1b[38;5;8mReject\x1b[38;5;15m ";
-    expect(oc1ExtAnsi).toContain(base);
-    if (which === 0) return oc1ExtAnsi;
-    if (which === 1) {
-      return oc1ExtAnsi.replace(
-        base,
-        "\x1b[48;5;234m   \x1b[38;5;8mAllow once\x1b[38;5;15m  \x1b[48;5;215m \x1b[38;5;232mAllow always\x1b[38;5;15m \x1b[48;5;234m  \x1b[38;5;8mReject\x1b[38;5;15m ",
-      );
-    }
-    return oc1ExtAnsi.replace(
-      base,
-      "\x1b[48;5;234m   \x1b[38;5;8mAllow once\x1b[38;5;15m   \x1b[38;5;8mAllow always\x1b[38;5;15m  \x1b[48;5;215m \x1b[38;5;232mReject\x1b[38;5;15m \x1b[48;5;234m",
-    );
-  };
-
-  it("parses real OpenCode 1.18.34 ANSI capture, excludes right sidebar, keeps identity across cursor moves", () => {
-    const c0 = opencodePermissionCard(oc1WithCursor(0))!;
-    expect(c0).not.toBeNull();
-    expect(c0).toMatchObject({
-      kind: "question",
-      title: "OpenCode",
-      page: "options",
-      cursor: 0,
-      horizontal: true,
-      freeText: false,
-      noSkip: true,
-      webOnly: true,
-      humanOnly: true,
-    });
-    expect(c0.question).toContain("△ Permission required");
-    expect(c0.question).toContain("Access external directory /tmp/ocprobe-ext");
-    expect(c0.question).toContain("- /tmp/ocprobe-ext/*");
-    // Right-hand sidebar text outside cardWidth MUST NOT leak into question or identity.
-    expect(c0.question).not.toContain("/tmp/ocprobe/proj");
-    expect(c0.question).not.toContain("OpenCode 1.18.34");
-    expect(c0.options.map(o => [o.n, o.title, o.submitKey])).toEqual([
-      [1, "Allow once", undefined],
-      [2, "Allow always", undefined],
-      [3, "Reject", "Escape"],
-    ]);
-
-    const c1 = opencodePermissionCard(oc1WithCursor(1))!;
-    const c2 = opencodePermissionCard(oc1WithCursor(2))!;
-    expect(c1.cursor).toBe(1);
-    expect(c2.cursor).toBe(2);
-    expect(c1.identity).toBe(c0.identity);
-    expect(c2.identity).toBe(c0.identity);
-
-    // Different external path -> different identity.
-    const diffPath = oc1ExtAnsi.replaceAll("/tmp/ocprobe-ext", "/tmp/other-place");
-    expect(opencodePermissionCard(diffPath)!.identity).not.toBe(c0.identity);
-
-    // Sidebar edit outside cardWidth -> identical identity.
-    const diffSidebar = oc1ExtAnsi.replace("1.18.34", "1.19.99");
-    expect(opencodePermissionCard(diffSidebar)!.identity).toBe(c0.identity);
-
-    // Plain text (no SGR highlight) MUST fail closed (null).
-    expect(opencodePermissionCard(oc1ExtPlain)).toBeNull();
-
-    // Manual-mode dialog holds with humanOnly and exposes remoteCardStyled.
+  it("keeps manual-mode OpenCode 1 held text-only with no remoteCardStyled", () => {
     const hits = oc1ManualMatches(oc1ExtPlain);
     expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({ holdOnly: true, humanOnly: true, keys: [], interactionKind: "permission" });
-    expect(hits[0]!.remoteCardStyled?.(oc1ExtAnsi)).toEqual(c0);
-  });
-
-  it("walks horizontally with Left/Right + Enter and submits Reject via Escape", async () => {
-    const frames = [oc1WithCursor(0), oc1WithCursor(1), oc1WithCursor(2)];
-    const c0 = opencodePermissionCard(frames[0]!)!;
-    let pos = 0;
-    const sim = makeSimIo(frames[0]!, (_p, key) => {
-      if (key === "Right" && pos < 2) { pos++; return frames[pos]!; }
-      if (key === "Left" && pos > 0) { pos--; return frames[pos]!; }
-      if (key === "Enter" || key === "Escape") return "Ask anything\nctrl+p commands\n";
-      return frames[pos]!;
-    });
-    const out = await answerRemoteCard(sim.io, p => opencodePermissionCard(p), c0.identity, { kind: "option", n: 2 });
-    expect(out).toEqual({ outcome: "answered" });
-    expect(sim.keys).toEqual(["Right", "Enter"]);
-
-    // Reject uses submitKey: "Escape" directly without walking.
-    const simReject = makeSimIo(frames[0]!, (_p, key) => (key === "Escape" ? "Ask anything\n" : frames[0]!));
-    const outReject = await answerRemoteCard(simReject.io, p => opencodePermissionCard(p), c0.identity, { kind: "option", n: 3 });
-    expect(outReject).toEqual({ outcome: "answered" });
-    expect(simReject.keys).toEqual(["Escape"]);
-  });
-
-  it("parses OpenCode 1 '△ Always allow' (Confirm / Cancel) and walks Left+Enter / Escape", async () => {
-    // Craft an ANSI capture of OpenCode 1's Always allow page from the real 1.18.34 card geometry (cardWidth = 86).
-    const makeAlwaysAnsi = (cursor: 0 | 1) => {
-      const optInner = cursor === 0
-        ? "\x1b[48;5;234m  \x1b[48;5;215m \x1b[38;5;232mConfirm\x1b[38;5;15m \x1b[48;5;234m  \x1b[38;5;8mCancel\x1b[38;5;15m" + " ".repeat(39) + "\x1b[38;5;255m⇆ \x1b[38;5;8mselect\x1b[38;5;15m  \x1b[38;5;255menter \x1b[38;5;8mconfirm\x1b[38;5;15m  \x1b[48;5;232m  \x1b[48;5;233m"
-        : "\x1b[48;5;234m   \x1b[38;5;8mConfirm\x1b[38;5;15m  \x1b[48;5;215m \x1b[38;5;232mCancel\x1b[38;5;15m \x1b[48;5;234m" + " ".repeat(38) + "\x1b[38;5;255m⇆ \x1b[38;5;8mselect\x1b[38;5;15m  \x1b[38;5;255menter \x1b[38;5;8mconfirm\x1b[38;5;15m  \x1b[48;5;232m  \x1b[48;5;233m";
-      return oc1ExtAnsi
-        .replace("Permission required\x1b[38;5;15m" + " ".repeat(60), "Always allow\x1b[38;5;15m" + " ".repeat(67))
-        .replace(
-          "\x1b[48;5;234m  \x1b[48;5;215m \x1b[38;5;232mAllow once\x1b[38;5;15m \x1b[48;5;234m  \x1b[38;5;8mAllow always\x1b[38;5;15m   \x1b[38;5;8mReject\x1b[38;5;15m  \x1b[38;5;255mctrl+f \x1b[38;5;8mfullscreen\x1b[38;5;15m  \x1b[38;5;255m⇆ \x1b[38;5;8mselect\x1b[38;5;15m  \x1b[38;5;255menter \x1b[38;5;8mconfirm\x1b[38;5;15m  \x1b[48;5;232m  \x1b[48;5;233m",
-          optInner,
-        );
-    };
-    const onCancel = makeAlwaysAnsi(1);
-    const onConfirm = makeAlwaysAnsi(0);
-    expect(opencodeAlwaysCard(stripSgr(onConfirm))).toBeNull();
-    const c1 = opencodeAlwaysCard(onCancel)!;
-    const c0 = opencodeAlwaysCard(onConfirm)!;
-    expect(c1).not.toBeNull();
-    expect(c1.cursor).toBe(1);
-    expect(c0.cursor).toBe(0);
-    expect(c1.identity).toBe(c0.identity);
-    expect(c1.options.map(o => [o.n, o.title, o.submitKey])).toEqual([
-      [1, "Confirm", undefined],
-      [2, "Cancel", "Escape"],
-    ]);
-
-    let cur = onCancel;
-    const sim = makeSimIo(cur, (_p, key) => {
-      if (key === "Left") { cur = onConfirm; return cur; }
-      if (key === "Enter") return "Ask anything\n";
-      return cur;
-    });
-    const out = await answerRemoteCard(sim.io, p => opencodeAlwaysCard(p), c1.identity, { kind: "option", n: 1 });
-    expect(out).toEqual({ outcome: "answered" });
-    expect(sim.keys).toEqual(["Left", "Enter"]);
+    expect(hits[0]).toMatchObject({ holdOnly: true, keys: [], interactionKind: "permission" });
+    expect(hits[0]!.remoteCard).toBeUndefined();
+    expect(hits[0]!.remoteCardStyled).toBeUndefined();
   });
 
   it("keeps auto-mode OpenCode 1 unchanged (no remoteCardStyled when skipPermissions is enabled)", () => {
@@ -187,7 +69,7 @@ describe("M-5670: OpenCode 1 manual-mode remoteCardStyled readers", () => {
       mcpServers: {}, skipPermissions: true,
     });
     const autoDialogs = oc1Auto.getRuntimeDialogs();
-    expect(autoDialogs.every(d => !d.holdOnly && !d.remoteCardStyled)).toBe(true);
+    expect(autoDialogs.every(d => !d.holdOnly && !d.remoteCard && !d.remoteCardStyled)).toBe(true);
   });
 });
 
@@ -364,22 +246,19 @@ describe("M-5670: OpenCode 2.5.1 remoteCardStyled reader (real 2.5.1 ANSI captur
 const dirs: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-describe("M-5670: Daemon emits remote_card via capturePaneStyled and never auto-answers held OpenCode/2 prompts", () => {
-  it.each([
-    ["OpenCode 1 manual", "opencode", () => new OpenCodeBackend("/nonexistent-oc1-d"), readFixture("opencode-1.18.34-permission-external-directory.pane.ansi.txt"), "OpenCode"],
-    ["OpenCode 2", "opencode2", () => new OpenCode2Backend("/nonexistent-oc2-d"), readFixture("opencode2-2.5.1-m5670/01-normal-init.pane.ansi.txt"), "OpenCode 2"],
-  ])("%s: emits remote_card with humanOnly + horizontal, sends 0 auto keys, and answers via capturePaneStyled", async (_label, backendName, makeBackend, ansiPane, expectedTitle) => {
+describe("M-5670: Daemon emits remote_card via capturePaneStyled for OpenCode 2 and keeps OpenCode 1 text-only", () => {
+  it("OpenCode 2: emits remote_card with humanOnly + horizontal, sends 0 auto keys, and answers via capturePaneStyled", async () => {
     vi.useFakeTimers();
-    const work = mkdtempSync(join(tmpdir(), "agend-oc-5670-"));
+    const work = mkdtempSync(join(tmpdir(), "agend-oc2-5670-"));
     dirs.push(work);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    let currentAnsi = ansiPane;
-    const d = new Daemon(`oc-m5670-${backendName}`, {
-      working_directory: work, backend: backendName, log_level: "silent",
+    let currentAnsi = readFixture("opencode2-2.5.1-m5670/01-normal-init.pane.ansi.txt");
+    const d = new Daemon("oc-m5670-opencode2", {
+      working_directory: work, backend: "opencode2", log_level: "silent",
       restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
       context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
       hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
-    } as any, work, false, makeBackend(), undefined, { child: () => logger } as any) as any;
+    } as any, work, false, new OpenCode2Backend("/nonexistent-oc2-d"), undefined, { child: () => logger } as any) as any;
     d.instanceState = "idle";
     d.tmux = {
       capturePane: vi.fn(async () => stripSgr(currentAnsi)),
@@ -404,14 +283,50 @@ describe("M-5670: Daemon emits remote_card via capturePaneStyled and never auto-
       expect(d.tmux.sendKeys).not.toHaveBeenCalled();
       expect(d.tmux.capturePaneStyled).toHaveBeenCalled();
       expect(cards.length).toBeGreaterThanOrEqual(1);
-      expect(cards[0]).toMatchObject({ kind: "question", title: expectedTitle, humanOnly: true, webOnly: true, horizontal: true });
+      expect(cards[0]).toMatchObject({ kind: "question", title: "OpenCode 2", humanOnly: true, webOnly: true, horizontal: true });
 
-      // Answer Reject from chat (option 3 for OpenCode 1, option 2 for OpenCode 2) -> sends Escape.
-      const rejectN = backendName === "opencode" ? 3 : 2;
-      const ansPromise = d.answerRemoteCard(cards[0]!.identity, { kind: "option", n: rejectN });
+      // Answer Reject from chat (option 2) -> sends Escape.
+      const ansPromise = d.answerRemoteCard(cards[0]!.identity, { kind: "option", n: 2 });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(await ansPromise).toEqual({ outcome: "answered" });
       expect(d.tmux.sendSpecialKey).toHaveBeenCalledWith("Escape");
+    } finally {
+      d.freezeRuntimeMonitors?.();
+    }
+  });
+
+  it("OpenCode 1 manual mode: stays held text-only (emits 0 remote_cards, sends 0 auto keys)", async () => {
+    vi.useFakeTimers();
+    const work = mkdtempSync(join(tmpdir(), "agend-oc1-5670-"));
+    dirs.push(work);
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const currentAnsi = readFixture("opencode-1.18.34-permission-external-directory.pane.ansi.txt");
+    const d = new Daemon("oc-m5670-opencode", {
+      working_directory: work, backend: "opencode", log_level: "silent",
+      restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
+      context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+      hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
+    } as any, work, false, new OpenCodeBackend("/nonexistent-oc1-d"), undefined, { child: () => logger } as any) as any;
+    d.instanceState = "idle";
+    d.tmux = {
+      capturePane: vi.fn(async () => stripSgr(currentAnsi)),
+      capturePaneStyled: vi.fn(async () => currentAnsi),
+      capturePaneWithHistory: vi.fn(async () => stripSgr(currentAnsi)),
+      isWindowAlive: vi.fn(async () => true),
+      getWindowId: () => "@owned-stub",
+      pasteText: vi.fn(async () => true),
+      pasteBuffer: vi.fn(async () => true),
+      sendSpecialKey: vi.fn(async () => true),
+      sendKeys: vi.fn(async () => true),
+    };
+    const cards: RemoteCard[] = [];
+    d.on("remote_card", (e: { card: RemoteCard }) => cards.push(e.card));
+    d.startErrorMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(cards).toHaveLength(0);
+      expect(d.tmux.sendSpecialKey).not.toHaveBeenCalled();
+      expect(d.tmux.sendKeys).not.toHaveBeenCalled();
     } finally {
       d.freezeRuntimeMonitors?.();
     }

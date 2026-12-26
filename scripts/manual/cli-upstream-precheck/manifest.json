@@ -3628,7 +3628,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/opencode-permission.ts",
-     "line": 204,
+     "line": 202,
      "symbol": "OPENCODE_BODY_FORGED_OPTION"
     },
     {
@@ -3636,23 +3636,15 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/opencode-permission.ts",
-     "line": 205,
+     "line": 203,
      "symbol": "OPENCODE_2_ALWAYS_PREVIEW"
-    },
-    {
-     "text": "Allow always",
-     "kind": "regex",
-     "surface": "other",
-     "file": "src/backend/opencode-permission.ts",
-     "line": 207,
-     "symbol": "OPENCODE_ANY_PERM_OPTIONS"
     },
     {
      "text": "  ┃  △ Permission required",
      "kind": "string",
      "surface": "approval",
      "file": "src/backend/opencode-permission.ts",
-     "line": 223,
+     "line": 221,
      "symbol": "opencodePermissionBodyCapped"
     },
     {
@@ -3660,7 +3652,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode-permission.ts",
-     "line": 231,
+     "line": 229,
      "symbol": "opencodePermissionBodyCapped"
     },
     {
@@ -3668,7 +3660,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 216,
+     "line": 214,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3676,7 +3668,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 216,
+     "line": 214,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3684,7 +3676,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 225,
+     "line": 223,
      "symbol": "OpenCodeBackend.getErrorPatterns.pattern"
     },
     {
@@ -3692,7 +3684,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 226,
+     "line": 224,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3700,7 +3692,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 232,
+     "line": 230,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3708,7 +3700,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 384,
+     "line": 382,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3716,7 +3708,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 387,
+     "line": 384,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3748,7 +3740,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17660,
+     "line": 17662,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3756,7 +3748,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3764,7 +3756,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3772,7 +3764,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3780,7 +3772,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3788,7 +3780,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3796,7 +3788,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17661,
+     "line": 17663,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3804,7 +3796,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17662,
+     "line": 17664,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3812,7 +3804,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17764,
+     "line": 17766,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3820,7 +3812,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17898,
+     "line": 17900,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3828,7 +3820,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17898,
+     "line": 17900,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]

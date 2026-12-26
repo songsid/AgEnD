@@ -169,7 +169,6 @@ export function openCode2DangerousBlockedNotice(pane: string): string {
 /** M-5670: remoteCardStyled reader for OpenCode 2's held `△ Permission required` prompt (excludes dangerousShell). */
 export function openCode2PermissionCard(styledPane: string): RemoteQuestionCard | null {
   return parseOpenCodeStyledCard(styledPane, {
-    variant: "oc2-perm",
     title: "OpenCode 2",
     idPrefix: "opencode2-permission",
     headingText: "Permission required",

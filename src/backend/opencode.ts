@@ -11,10 +11,8 @@ import { t } from "../locale.js";
 import { UnsupportedCliError, type CliBackend, type CliBackendConfig, type ErrorPattern, type StartupDialog, type RuntimeDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import {
   cachedOpencodeAutoSupport,
-  opencodeAlwaysCard,
   opencodeAlwaysConfirmActive,
   opencodeAlwaysRequest,
-  opencodePermissionCard,
   opencodePermissionPromptActive,
   opencodePermissionRequest,
   probeOpencodeAutoSupport,
@@ -376,16 +374,14 @@ export class OpenCodeBackend implements CliBackend {
     // Right+Enter = "Allow always", an implicit and wider grant.) Both are structural, not a
     // viewport grep: a transcript that quotes the prompt has the idle prompt below it and is not
     // answered, and while a real one is up the pane takes no delivery and is not "stuck".
-    // M-5231 / M-5670 (decision e836a515): that net is for a launch that skips prompts. In manual mode, or when the
-    // launch is unknown, both pages wait for a person; remoteCardStyled reads the ANSI SGR highlight for chat buttons.
+    // M-5231 (decision e836a515): that net is for a launch that skips prompts. In manual mode, or when the launch is
+    // unknown, both pages wait for a person. No buttons: the pane's text doesn't show which choice is highlighted.
     if (!this.skipsPermissions) {
-      const held = { keys: [], holdOnly: true, humanOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" } as const;
+      const held = { keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" } as const;
       return [
         { ...held, keys: [], pattern: /Permission required/i, isActive: opencodePermissionPromptActive, requestIdentity: opencodePermissionRequest,
-          remoteCardStyled: opencodePermissionCard,
           description: "OpenCode is asking for permission — waiting for a person" },
         { ...held, keys: [], pattern: /Always allow/i, isActive: opencodeAlwaysConfirmActive, requestIdentity: opencodeAlwaysRequest,
-          remoteCardStyled: opencodeAlwaysCard,
           description: "OpenCode 'Always allow' confirmation — waiting for a person" },
       ];
     }
