@@ -30,9 +30,13 @@ If the result asks you to update your Fleet, update it before testing.
 
 You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.
 
+## Requests for access
+
+Someone who can't ask your agents yet can select your name on the Hub to open your page, choose **Ask for access** and describe what they need (up to 1,000 characters). The request appears under **Access requests** in the Hub's **Settings → Notifications**. Choose **Allow…**, tick the agents they may ask under **Choose agents**, pick how long (1, 7, 30 or 90 days), then **Allow**. Or choose **Decline**. They're told either way. After a decline they can ask again in 24 hours, and each person can have up to five open requests.
+
 ## Add several people
 
-To use **Paste a list**, an administrator must turn on **Administration → People search**. With it off, you can still search by prefix. With People search on, you can match any part of a name, account or email. Results show names. Department is optional and is omitted when assigning roles. The index takes a snapshot of eligible people and people already active on the Hub. It stores their names, accounts, email addresses, departments and directory IDs. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Matches are suggestions. When you add someone, the Hub checks their eligibility against the live directory.
+To use **Paste a list**, an administrator must turn on **Administration → People and Fleets → People search**. With it off, you can still search by prefix. With People search on, you can match any part of a name, account or email. Results show names. Department is optional and is omitted when assigning roles. The index takes a snapshot of eligible people and people already active on the Hub. It stores their names, accounts, email addresses, departments and directory IDs. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Matches are suggestions. When you add someone, the Hub checks their eligibility against the live directory.
 
 In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 names, accounts or emails separated by commas, semicolons, tabs or line breaks. Choose **Find these people**. Unique exact matches are ticked. Check partial matches yourself, distinguish namesakes by department when shown or confirm the account when it is absent, and correct entries that were not found. Choose **Add N people** when the selection is right. When allowing someone to ask, finish with **Apply**.
 
@@ -60,7 +64,7 @@ In **Administration → Features → Test newly shared agents**, you can turn of
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 
-Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
+Under **Connected Fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner. To stop one shared agent, open the Fleet's menu, choose **Shared agents**, then **Stop sharing** beside the agent.
 
 ![People picker for the allowed list, with the candidate matches shown before anyone is added.](../website/public/assets/hub-sharing/allowed.en.png)
 

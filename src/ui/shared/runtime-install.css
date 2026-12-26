@@ -30,6 +30,20 @@
 .runtime-update-notice { margin-block: .75rem; padding: .6rem .8rem; border-inline-start: 3px solid var(--border, #777); }
 .runtime-update-notice p { margin-block: .25rem; overflow-wrap: anywhere; }
 .runtime-update-notice[role="alert"] { border-inline-start-color: var(--warning, #b87218); }
+.runtime-update-actions { margin-top: var(--s-2); }
+.runtime-update-troubleshoot { margin-top: var(--s-2); }
+.runtime-update-troubleshoot > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.runtime-update-troubleshoot > .note { margin: var(--s-1) 0 var(--s-2); }
+.runtime-switch-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.runtime-switch-env-tag { background: var(--warn-bg); color: var(--warn); font-weight: var(--fw-medium); }
+.runtime-switch-env-details { margin: var(--s-2) 0 0 32px; font-size: var(--fs-sm); }
+.runtime-switch-env-details > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.runtime-switch-env-details > .runtime-switch-env { margin: var(--s-1) 0 0; }
+@media (max-width: 600px) { .runtime-switch-env-details { margin-left: 0; } }
+@media (max-width: 899px), (pointer: coarse) {
+  .runtime-switch-env-details > summary, .runtime-update-troubleshoot > summary { padding-block: 11px; line-height: 22px; }
+  .runtime-update-notice .btn { min-height: var(--tap, 44px); }
+}
 /* the one-time install command's card, and the notice that a computer joined with it. */
 .runtime-enroll-card h4 { margin: 0 0 var(--s-3); font-size: var(--fs-md); }
 .runtime-enroll-card.is-used .runtime-pair-status { color: var(--ok); }

@@ -3,9 +3,9 @@ title: Hub 群組權限
 description: 依 Active Directory 群組決定成員在 AgEnD Hub 上可以做什麼（預覽版，預設關閉）。
 ---
 
-:::caution
-**預覽版功能。2.4.0-beta.1 起提供，預設關閉。** 群組權限讓 Hub 管理員依 Active Directory 安全性群組，決定成員登入 AgEnD Hub 後可以做什麼。管理員開啟之前，Hub 的行為和以前一樣。
-:::
+<!-- Generated from docs/hub-group-permissions.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
+> **預覽版功能。2.4.0-beta.1 起提供，預設關閉。** 群組權限讓 Hub 管理員依 Active Directory 安全性群組，決定成員登入 AgEnD Hub 後可以做什麼。管理員開啟之前，Hub 的行為和以前一樣。
 
 目錄中的每個人仍然都能**登入** Hub。群組權限決定每個人登入後能**做**什麼：
 
@@ -103,7 +103,7 @@ Hub 管理員可在「管理 → 成員與 Fleet」的「讓成員連接 Fleet�
 
 Hub 會為你的其他登入工作階段、Hub 管理員與你其他已連接的 Fleet 保留安全通知。離線時通知會保留待送；舊版 Fleet 更新前不會收到新訊息。通知只有 Fleet 名稱與 ID，不含配對碼或憑證。展開**較早的通知**，並用**顯示更早的通知**查看更早保留的記錄。Fleet 上的通知提供**在 Hub 查看並撤銷**；到 Hub 後仍須正常登入，連結本身不授權。在 Hub 上按**撤銷此 Fleet** 會先請你確認，而且只會撤銷通知指定的 Fleet。
 
-管理員仍可明確核准成員的手動配對，即使他的群組沒有開放自助配對，或暫時無法確認群組成員資格。目錄帳號仍須有效且符合資格；刻意設定的個人「連接 Fleet」排除仍會阻擋，管理員須先解除。手動核准不會授予聊天、分享或自助配對權限。核准時可以超過個人的 Fleet 數上限，但已保留的手動 Fleet 會計入日後自助配對的名額，並且一律受 Hub 整體容量限制。
+管理員仍可明確核准成員的手動配對，即使該成員的群組沒有開放自助配對，或暫時無法確認群組成員資格。目錄帳號仍須有效且符合資格；刻意設定的個人「連接 Fleet」排除仍會阻擋，管理員須先解除。手動核准不會授予聊天、分享或自助配對權限。核准時可以超過個人的 Fleet 數上限，但已保留的手動 Fleet 會計入日後自助配對的名額，並且一律受 Hub 整體容量限制。
 
 ## 4. 關閉、暫停與恢復
 
@@ -114,13 +114,14 @@ Hub 會為你的其他登入工作階段、Hub 管理員與你其他已連接的
 - **恢復已暫停的項目：** 編輯器的**已暫停**區塊會列出先前由允許清單允許、因其他原因（例如失去群組資格或被個人排除）目前暫停的項目：Fleet、已分享的 Agent 與聊天權限（「先前由允許清單允許、目前暫停。確認仍然需要後再逐一恢復。」）。對每個仍然需要的項目選擇**恢復**（「已恢復。」）。關閉再重新開啟群組權限，這份清單維持原樣。
 - **排除某個人：** 編輯器會顯示**排除的人**；這個版本還不能從編輯器新增排除的人。
 
-**撤銷自己的 Fleet：** 在 Hub「設定 → 通知」中該 Fleet 的安全通知裡選擇**撤銷此 Fleet**，或在「我的 Agent → 分享的 Agent」該 Fleet 那一列的選單裡選擇。即使失去自助配對權限，只要目錄帳號仍符合資格，就仍可撤銷。只會結束這個 Fleet 目前的連接。從群組編輯器新增或撤銷某個人，仍是後續工作。
+**撤銷自己的 Fleet：** 在 Hub 的「我的 Agent → 分享的 Agent」打開該 Fleet 那一列的選單，選擇**撤銷此 Fleet**。「設定 → 通知」中該 Fleet 的安全通知也有同樣的按鈕。即使失去自助配對權限，只要目錄帳號仍符合資格，就仍可撤銷。只會結束這個 Fleet 目前的連接。從群組編輯器新增或撤銷某個人，仍是後續工作。
 
 **從 Fleet 離開：** 在那個 Fleet 自己的「設定 → Hub」選擇**移除這個連接**（配對卡片上是**撤銷連接**）。Fleet 會停止連接，它分享的 Agent 都會停止回答。如果移除時連不到 Hub，Hub 上可能會繼續把這個 Fleet 列為離線；在 Hub 上按**撤銷此 Fleet**即可移除。
 
 ## 另請參閱
 
-- [網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)：登入你自己 Fleet 的 儀表板。
-- [概念](https://github.com/songsid/AgEnD/blob/main/docs/concepts.zh-TW.md)：host owner、fleet admin 與其他角色。
+- [把 Fleet 連接到 Hub](../hub-join/)：一個輸入框的連接方式，以及管理員的「讓成員連接 Fleet」卡片。
+- [Web dashboard](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.zh-TW.md)：登入你自己 Fleet 的 dashboard。
+- [概念](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/concepts.zh-TW.md)：host owner、fleet admin 與其他角色。
 
 - [分享 Agent、設定提問名單與貼上人員名單](../hub-sharing/)

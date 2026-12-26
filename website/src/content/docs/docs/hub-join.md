@@ -3,6 +3,8 @@ title: Set up a Hub and connect a Fleet
 description: Set up a Hub, let members connect their Fleet with organization sign-in, and recover from address or certificate changes.
 ---
 
+<!-- Generated from docs/hub-join.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 > AgEnD Hub is experimental and off by default. If your organization already has a Hub, start at **For everyone: connect your Fleet**.
 
 A Hub lets members ask each other's agents questions. Each person's AgEnD (their **Fleet**) connects to the organization's Hub, and people sign in on the Hub with their **organization account** (their login in the directory configured for the Hub).
@@ -22,6 +24,12 @@ The administrator needs an HTTPS address members can reach, a directory reachabl
 The Hub uses port 19443 for browsers and 19444 for Fleets, unless you enter another port. Members must be able to reach both. If a reverse proxy passes connections on, for example from port 443, check the values under **Addresses and ports in detail**. If you change the address later with **Change address**, a name without a port keeps the port the Hub uses now.
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
+
+### Administration → This Hub → Email
+
+Under **Notification email language**, choose **Always Traditional Chinese** or **Always English** for everyone.
+Switch back to **Follow each person's Hub language (default)** to use each person's saved language again.
+The change applies to the next email.
 
 ## For everyone: connect your Fleet
 
@@ -56,7 +64,7 @@ The page says what happened and what to do. The most common messages:
 | The Hub and this Fleet need different host names. | The Hub and your AgEnD must have different host names; a different port is not enough. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Check with your Hub administrator before you choose **Replace saved Hub identity**. |
 | Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). If you used an individual invitation, it works for 10 minutes: ask for a new one. |
-| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first. |
+| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first: **My agents → Shared agents**, the menu on its row. |
 | The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
 | The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
@@ -86,7 +94,7 @@ Under **Other ways** there is the older **pairing code** method, separate from t
 
 ## For the Hub administrator: let members connect Fleets
 
-On the Hub, open **Administration → People and Fleets** to find **Let members connect Fleets**. While no Fleet is connected yet, your welcome page says *"Your Hub is ready: create a join code to invite members →"*, and **Open Administration** opens this tab. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
+On the Hub, open **Administration → People and Fleets** and find the **Let members connect Fleets** card. While no Fleet is connected yet, a banner on your welcome page also takes you to that page. The card has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account.** Turn on **Allow organization-account Fleet connections**.
 2. **Who can connect a Fleet.** The allowed list and roles decide this; the step counts the allowed-list entries that let people connect a Fleet (for example "1 of 3 allowed-list entries lets people connect a Fleet.") and shows **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. Create join codes in this step. A live join code also completes it. More about the list: [Hub group permissions](../hub-group-permissions/).
@@ -103,7 +111,7 @@ The **Connected Fleets** list shows each Fleet by its name, with its owner under
 
 A join code lets a group of people connect at once, for example everyone at a workshop, without adding a group first.
 
-1. In step 2, **Who can connect a Fleet**, press **Create join code** and choose:
+1. In step 2 of the card, press **Create join code** and choose:
    - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code can't be extended; create a new one.
    - **Maximum Fleets:** how many Fleets may connect with it, 1–200 (30 by default).
    - **Who can use it:** Anyone in the organization directory, or One AD group (**Find group**).
