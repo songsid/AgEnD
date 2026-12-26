@@ -1,1 +1,37 @@
-{ "overflow": {}, "contrast": {}, "tap": {}, "focus": {} }
+{
+ "overflow": {},
+ "contrast": {
+  "dark org div.oc-tools > label.s-search.oc-find > input::placeholder": 1,
+  "dark schedules li.row-item.sched > span.grow.sched-text > span.sched-sub.muted": 1,
+  "dark schedules li.row-item.sched > span.sched-actions > button.btn.btn-ghost": 2,
+  "dark schedules span.grow.sched-text > span.sched-sub.muted > a.link": 1,
+  "dark schedules span.grow.sched-text > span.sched-sub.muted > span.sched-when": 1,
+  "dark schedules ul.rows > li.row-item.sched > span.pill.off": 1,
+  "dark task-board div.tb-seg.tb-status-seg > button.tb-seg-btn.active > span.tb-count": 1,
+  "dark task-board div.tb-view-bar > div.tb-search.tb-find > input#tb-find-input::placeholder": 1,
+  "dark tasks div.cmd-ask-top > span.cmd-ask-badge.is-q > span": 1,
+  "dark tasks div.tb-head-actions > div.tb-search > input::placeholder": 1,
+  "light authorizations article.card.contact-ticket > div.contact-ticket-head > span.tag.contact-ticket-state": 1,
+  "light org div.oc-tools > label.s-search.oc-find > input::placeholder": 1,
+  "light schedules li.row-item.sched > span.grow.sched-text > span.sched-sub.muted": 1,
+  "light schedules li.row-item.sched > span.sched-actions > button.btn.btn-ghost": 2,
+  "light schedules span.grow.sched-text > span.sched-sub.muted > a.link": 1,
+  "light schedules span.grow.sched-text > span.sched-sub.muted > span.sched-when": 1,
+  "light schedules ul.rows > li.row-item.sched > span.pill.off": 1,
+  "light task-board div.tb-columns.done-collapsed > button.tb-done-rail > span.tb-done-rail-cnt": 1,
+  "light task-board div.tb-seg.tb-status-seg > button.tb-seg-btn.active > span.tb-count": 1,
+  "light task-board div.tb-view-bar > div.tb-search.tb-find > input#tb-find-input::placeholder": 1,
+  "light tasks div.tb-head-actions > div.tb-search > input::placeholder": 1
+ },
+ "tap": {
+  "phone org div.list-head.org-head > div.oc-tools > button.btn.btn-sm": 1,
+  "phone org div.oc-tools > div.seg-inline > button.btn.btn-sm": 4,
+  "phone schedules div.col > div.list-head > button.btn.btn-primary": 1,
+  "phone schedules span.grow.sched-text > span.sched-sub.muted > a.link": 3,
+  "phone teams div.col > div.list-head > button.btn.btn-primary": 1,
+  "phone usage div.us-bar-top > div.seg-inline > button.btn.btn-sm": 1,
+  "phone usage div.us-bar-top > label.us-group > select": 1,
+  "phone usage p.note.us-fresh > span.us-scan > button.btn.btn-sm": 1
+ },
+ "focus": {}
+}
