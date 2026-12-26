@@ -201,12 +201,13 @@ describe("M-5657: the fleet's own items in chat", () => {
 
   it("a new reading of an open alert does not edit the chat's list; a new level does", async () => {
     const r = rig();
-    r.state.host = [hostAlert(99)];
+    // A list with a button: every render mints a new one, so a needless render is an edit.
+    r.state.host = [hostAlert(99)]; r.state.tasks = [card()];
     r.hub.start(); await r.advance(0);
     const before = r.dc.a.editAlert.mock.calls.length + r.dc.a.notifyAlert.mock.calls.length;
     for (let i = 0; i < 5; i++) { r.state.host = [hostAlert(90 + i)]; r.hub.poke(); await r.advance(30_000); }
     expect(r.dc.a.editAlert.mock.calls.length + r.dc.a.notifyAlert.mock.calls.length).toBe(before);
-    expect(r.hub.webItems()[0]!.hostAlert).toMatchObject({ value: 94 });
+    expect(r.hub.webItems().find(i => i.hostAlert)!.hostAlert).toMatchObject({ value: 94 });
     r.state.host = [{ ...hostAlert(80), detail: "Warning · CPU" }]; r.hub.poke(); await r.advance(30_000);
     expect(r.dc.shown.text).toContain("Warning · CPU");
   });
@@ -292,6 +293,20 @@ describe("M-5657: DMs", () => {
     expect(r.tg.dms[0]!.text).toContain("Urgent · CPU");
     expect(r.tg.dms[0]!.text).not.toContain("alpha");
     expect(r.open.dms).toEqual([]);
+  });
+
+  it("asked again when it is sent: an item that names another bot by then is not sent by the first", async () => {
+    const r = rig();
+    const missed = (id: string, owner: string): MissedOfflineInput => ({ id, instance: "", owner, username: "u", place: "p", preview: id, since: 5 });
+    r.state.dm = true;
+    r.hub.start(); await r.advance(0);
+    r.state.missed = [missed("missed:tg:1", "dc")]; r.hub.poke(); await r.advance(1_000);
+    expect(r.dc.dms).toHaveLength(1);
+    // The next one waits out the minute between two DMs; its bot changes meanwhile.
+    r.state.missed = [missed("missed:tg:2", "dc")]; r.hub.poke(); await r.advance(1_000);
+    r.state.missed = [missed("missed:tg:2", "tg")]; r.hub.poke(); await r.advance(120_000);
+    expect(r.dc.dms).toHaveLength(1);
+    expect(r.tg.dms).toHaveLength(1);
   });
 });
 
