@@ -83,8 +83,9 @@ describe("the account box: three layers (#3212)", () => {
     expect(work.querySelector(".s-auth-state").className).toContain("tag");
     expect(work.querySelector(".s-account-identity").className.split(" ")).toContain("tag");
     expect(work.querySelector(".s-account-used").className.split(" ")).toContain("tag");
-    for (const b of work.querySelectorAll(".s-actions button")) expect(b.className.split(" "), text(b)).toContain("btn");
-    expect(rowOf("claude-code", "work").querySelector(".s-account-remove").className.split(" ")).toContain("danger");   // Remove reads as the shared danger button
+    for (const b of work.querySelectorAll(".s-actions > button")) expect(b.className.split(" "), text(b)).toContain("btn");
+    work.querySelector(".s-account-menu button[aria-haspopup='menu']").click(); await settle(4);
+    expect(work.querySelector(".s-account-remove").className.split(" ")).toContain("danger");   // Remove reads as the shared danger menu item
   });
 
   it("the meter's fill is drawn through the CSSOM (CSP style-src 'self'): the percent is its width; nothing on the page has a style attribute", async () => {
@@ -103,7 +104,8 @@ describe("the account box: three layers (#3212)", () => {
   it("no toolbar button ends with “…”, in both languages", async () => {
     for (const lang of ["en", "zh-TW"]) {
       i18n.setLang(lang, { store: false }); await p.unmount(); await mount();
-      const labels = p.root.querySelectorAll(".s-actions button").map((b: any) => text(b));
+      for (const trigger of p.root.querySelectorAll(".s-account-menu button[aria-haspopup='menu']")) { trigger.click(); await settle(2); }
+      const labels = p.root.querySelectorAll(".s-actions button").map((b: any) => text(b)).filter(Boolean);
       expect(labels.length, lang).toBeGreaterThan(4);
       expect(labels.filter((l: string) => /[….]$/.test(l)), lang).toEqual([]);
     }

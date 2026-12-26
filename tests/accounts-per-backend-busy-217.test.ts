@@ -48,7 +48,11 @@ const card = (b: string) => p.root.querySelector(`.s-account-card[data-backend="
 const btn = (b: string, label: RegExp) => card(b)?.querySelectorAll("button").find((x: any) => label.test(x.textContent.trim()));
 const off = (el: any) => !!el && (el.disabled === true || el.getAttribute("disabled") !== null);   // present and disabled: a missing button is not "disabled"
 const connect = (b: string) => btn(b, /^Connect$|^Reconnect$/);
-const signOut = (b: string) => card(b)?.querySelector(".s-account-signout");
+const signOut = async (b: string) => {
+  const trigger = card(b)?.querySelector(".s-account-menu button[aria-haspopup='menu']");
+  if (trigger && trigger.getAttribute("aria-expanded") !== "true") { trigger.click(); await settle(4); }
+  return card(b)?.querySelector(".s-account-signout");
+};
 
 describe("a sign-in on one AI holds only that AI's buttons", () => {
   it("nothing running: every Connect is pressable (the checks below are not vacuous)", async () => {
@@ -59,7 +63,7 @@ describe("a sign-in on one AI holds only that AI's buttons", () => {
     structured = SNAP(STRUCT());
     await mount();
     expect(off(connect("claude-code"))).toBe(true);
-    expect(off(signOut("claude-code"))).toBe(true);
+    expect(off(await signOut("claude-code"))).toBe(true);
     expect(off(connect("grok"))).toBe(false);
     expect(off(connect("codex"))).toBe(false);
   });
@@ -83,7 +87,7 @@ describe("a sign-in on one AI holds only that AI's buttons", () => {
     await mount();
     expect(off(connect("grok"))).toBe(true);
     expect(off(connect("claude-code"))).toBe(false);
-    expect(off(signOut("claude-code"))).toBe(false);
+    expect(off(await signOut("claude-code"))).toBe(false);
   });
   it("both running at once: each holds its own AI, and Codex is still free", async () => {
     structured = SNAP(STRUCT()); controller = CTRL();

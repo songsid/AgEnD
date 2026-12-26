@@ -340,10 +340,11 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     };
   });
 
-  it("the waiting card shows the checklist count; Confirm asks, backing out sends nothing, Confirm anyway sends the note", async () => {
+  it("the waiting card shows the unchecked warning and View checklist link beside Confirm; Confirm asks, backing out sends nothing, Confirm anyway sends the note", async () => {
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|wrap|en" }));
     await settle(6);
-    expect(p.root.querySelector(".cmd-ask-gap.wrapup").textContent).toBe("0 of 1 checklist items ticked");
+    expect(p.root.querySelector(".cmd-ask-foot .cmd-ask-gap.wrapup").textContent).toBe("1 item unchecked");
+    expect(p.root.querySelector(".cmd-ask-foot .cmd-ask-check-open").textContent).toBe("View checklist");
     p.root.querySelector("[data-wait] .cmd-btn-ok").click(); await settle(4);
     expect(p.root.querySelector("dialog .dlg-title, dialog h2")?.textContent ?? p.root.querySelector("dialog").textContent).toContain("Confirm M-1?");
     [...p.root.querySelectorAll("dialog .btn")].find((b: any) => b.textContent === "Cancel")!.click(); await settle(6);
@@ -709,7 +710,13 @@ describe("#1465 review: a delete confirmed after its tab went sends nothing", ()
         nav.navigate(`/ui/fleet/${tab}`);
         await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab }, navKey: `fleet:${tab}|1|en` }));
         await settle(6);
-        [...p.root.querySelectorAll(".row-item .btn")].find((b: any) => b.textContent.includes("Delete"))!.click();
+        if (tab === "teams") {
+          p.root.querySelector(".row-item .team-menu button[aria-haspopup='menu']")!.click();
+          await settle(2);
+          p.root.querySelector(".row-item .team-delete")!.click();
+        } else {
+          [...p.root.querySelectorAll(".row-item .btn")].find((b: any) => b.textContent.includes("Delete"))!.click();
+        }
         await settle(2);
         const q = C.confirmStore.get().queue[0];
         expect(q, tab).toBeDefined();
