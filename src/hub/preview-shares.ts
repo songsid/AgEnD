@@ -22,6 +22,9 @@ export const HUB_PREVIEW_SHARE_LIMITS = Object.freeze({ perPerson: 20, perHub: 2
 const TICKET_TTL_MS = 30_000;
 const TICKETS_PER_SHARE = 12;
 const TIDY_MS = 30_000;
+/** After "later" a link isn't asked about again for this long (the page says Retry-After 60): a reader who keeps trying makes
+ *  the Hub neither ask its directory nor write a refusal to its audit each time. */
+const LATER_MS = 60_000;
 /** Every link's sharer is asked about this often, whatever happened (a team or a company group can change without a trigger). */
 const CHECK_ALL_MS = 60 * 60_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -48,11 +51,19 @@ type NotOpen = { state: "ended" | "later" | "busy" };
 export type HubPreviewSource = { owner: string; sharer: string; kind: "direct" | "group"; place: string; title: string; html: string;
   room: string; question: string; answer: string; exposure: string; /** When the sharer's own access ends, if it does. */ until: number };
 
+/** Also run where no preview address is set (any more): nothing opens a link there, but its copy still goes when its time comes. */
+export function clearExpiredPreviewShares(core: Pick<HubCore, "atomic" | "readAtomic" | "now">): void {
+  const now = core.now();
+  if (core.readAtomic(db => db.prepare("SELECT 1 FROM hub_preview_shares WHERE expires_at<=? LIMIT 1").get(now)))
+    core.atomic(db => { db.prepare("DELETE FROM hub_preview_shares WHERE expires_at<=?").run(now); });
+}
+
 export class HubPreviewShares {
   private readonly tickets = new Map<string, { id: string; until: number }>();
   private readonly reader: OfficeShareLimiter;
   private readonly perShare: OfficeShareLimiter;
   private readonly asked = new Set<string>();
+  private readonly later = new Map<string, number>();
   private readonly timer: ReturnType<typeof setInterval>;
   private tidying: Promise<void> = Promise.resolve();
   private checkAllAt: number;
@@ -141,8 +152,10 @@ export class HubPreviewShares {
     // Read again: it may have been stopped, or its time may have come, while the Hub asked.
     return access === "open" ? read() ?? { state: "ended" } : { state: access };
   }
-  private async check(row: Row): Promise<PreviewShareAccess> {
+  private async check(row: Row, again = false): Promise<PreviewShareAccess> {
+    if (!again && (this.later.get(row.id) ?? 0) > performance.now()) return "later";
     const access = await this.access({ sharer: row.owner, kind: row.kind, room: row.room, answer: row.kind === "direct" ? row.answer + ":answer" : row.answer });
+    if (access === "later") this.later.set(row.id, performance.now() + LATER_MS); else this.later.delete(row.id);
     if (access === "ended") this.core.atomic(db => { db.prepare("DELETE FROM hub_preview_shares WHERE id=?").run(row.id); });
     return access;
   }
@@ -151,18 +164,18 @@ export class HubPreviewShares {
   tidy(all = false): Promise<void> {
     const run = async () => {
       const now = this.core.now(), every = all || now >= this.checkAllAt;
-      if (this.core.readAtomic(db => db.prepare("SELECT 1 FROM hub_preview_shares WHERE expires_at<=? LIMIT 1").get(now)))
-        this.core.atomic(db => { db.prepare("DELETE FROM hub_preview_shares WHERE expires_at<=?").run(now); });
+      clearExpiredPreviewShares(this.core);
       if (every) this.checkAllAt = now + CHECK_ALL_MS;
       for (const row of this.core.readAtomic(db => db.prepare("SELECT * FROM hub_preview_shares WHERE recheck=1 OR ?").all(Number(every))) as (Row & { recheck: number })[]) {
         // Unmarked first, so a change while the Hub asks marks it again. No answer now: asked again next time.
         if (row.recheck) this.mark(row.id, 0);
         let access: PreviewShareAccess = "later";
-        try { access = await this.check(row); } finally { if (access === "later" && row.recheck) this.mark(row.id, 1); }
+        try { access = await this.check(row, every); } finally { if (access === "later" && row.recheck) this.mark(row.id, 1); }
       }
-      if (!this.asked.size) return;
+      if (!this.asked.size && !this.later.size) return;
       const live = new Set(this.core.readAtomic(db => db.prepare("SELECT id FROM hub_preview_shares").pluck().all()) as string[]);
       for (const id of this.asked) if (!live.has(id)) { this.asked.delete(id); this.perShare.forget(id); }
+      for (const id of this.later.keys()) if (!live.has(id)) this.later.delete(id);
     };
     return this.tidying = this.tidying.catch(() => {}).then(run);
   }

@@ -4465,6 +4465,12 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .os-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .os-row { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); }
 .os-what { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+/* #5914: the Hub's Shared links. A date never breaks inside; where the row is narrow, Stop sharing goes under the text. */
+.shared-link { flex-wrap: wrap; }
+.shared-link .os-what { flex-basis: 16rem; }
+.shared-link-times > span { display: inline-block; }
+.shared-link-times > i { font-style: normal; }
+@media (max-width: 480px) { .shared-link-times > span { display: block; } .shared-link-times > i { display: none; } }
 .os-all { margin-top: var(--s-2); }
 .os-none { margin: 0; }
 .os-fail { display: flex; flex-direction: column; gap: var(--s-2); }   /* M-5208: what failed, above the links still open */

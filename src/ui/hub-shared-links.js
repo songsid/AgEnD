@@ -41,6 +41,9 @@ export function SharedLinksEntry({ client, active, onPick }) {
     onClick=${(e) => { onPick?.(); if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(SHARED_LINKS_PATH); }}><${Icon} name="link" /><span class="grow">${sl("title")}</span></a>`;
 }
 
+/** "Created … · Expires …", each half in one piece; a phone shows them on two lines, without the dot. */
+const times = (share) => { const [made, ends] = sl("times", linkTime(share.createdAt), linkTime(share.expiresAt)).split(" · "); return html`<span>${made}</span><i> · </i><span>${ends}</span>`; };
+
 export function SharedLinks({ client, admin = false }) {
   const scope = client.previewShareScope?.();
   const [read, setRead] = useState(null), [busy, setBusy] = useState(""), [said, setSaid] = useState(""), again = useRef(() => {});
@@ -67,10 +70,10 @@ export function SharedLinks({ client, admin = false }) {
   if (!read) return html`<${Skeleton} variant="rows" lines=${3} />`;
   if (!read.ok) return html`<${ErrorState} message=${sl("failed")} onRetry=${() => again.current()} />`;
   return html`<section class="card" data-shared-links=${admin ? "all" : "mine"}><p class="note">${admin ? sl("adminLead", read.origin) : sl("lead")}</p>
-    ${read.shares.length ? html`<ul class="os-rows">${read.shares.map((share) => { const title = share.title || sl("untitled"); return html`<li class="os-row" key=${share.id}>
+    ${read.shares.length ? html`<ul class="os-rows">${read.shares.map((share) => { const title = share.title || sl("untitled"); return html`<li class="os-row shared-link" key=${share.id}>
       <div class="os-what"><strong>${title}</strong>
         <div class="note">${[admin ? sl("by", share.sharer) : null, share.place ? sl(share.kind === "direct" ? "chat" : "room", share.place) : null].filter(Boolean).join(" · ")}</div>
-        <div class="note">${sl("times", linkTime(share.createdAt), linkTime(share.expiresAt))}</div></div>
+        <div class="note shared-link-times">${times(share)}</div></div>
       <button type="button" class="btn danger" disabled=${!!busy} aria-label=${sl("stopOf", title)} onClick=${() => stop(share)}>${sl("stop")}</button>
     </li>`; })}</ul>` : html`<${Empty} icon="link" title=${sl(admin ? "noneAdmin" : "none")} hint=${admin ? undefined : sl("noneHint")} />`}
     <p role="status">${said}</p></section>`;

@@ -9,8 +9,8 @@ const ANSWER = "```html\n" + PAGE + "\n```";
 const SETTINGS = "/hub/v1/admin/preview-shares/settings";
 
 /** A sharer ("asker") with one answer in a one-to-one chat and one in a room, each holding PAGE. Sharing is on. */
-export async function previewShareWorld() {
-  const rig = await hubPreviewRig();
+export async function previewShareWorld(opts: Parameters<typeof hubPreviewRig>[0] = {}) {
+  const rig = await hubPreviewRig(opts);
   try {
     const sample = await rig.htmlWorld("<p>Page</p>"), admin = await rig.signIn("admin");
     const save = async (change: Record<string, unknown>) => {

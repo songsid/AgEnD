@@ -12,7 +12,7 @@ import { createHubServerFactory } from "../../src/hub/compose/server.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { hubTxDatabase } from "../../src/hub/db.js";
 import type { HubBrowserCertificateControl } from "../../src/hub/browser-certificate.js";
-import type { HubDirectory, HubMemberFrame } from "../../src/hub/types.js";
+import type { HubDirectory, HubMemberFrame, PersonKey } from "../../src/hub/types.js";
 import type { DirectoryPerson } from "../../src/hub/directory/index.js";
 import type { HubLinkContext } from "../../src/hub/server.js";
 import type { PreviewShareSource } from "../../src/hub/preview-share-access.js";
@@ -21,7 +21,7 @@ import { ADMIN, makeTestCerts } from "../support/hub-init-fixtures.js";
 import { hubListenerPorts } from "./hub-listener-ports.js";
 
 export interface PreviewBrowser { cookie: string; csrf: string }
-export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean } = {}) {
+export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean; /** Company groups everyone here is in (AD): group permissions can be used. */ groups?: readonly string[] } = {}) {
   mkdirSync(".artifacts", { recursive: true });
   const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-preview-")); chmodSync(home, 0o700);
   const cleanups: Array<() => void | Promise<void>> = [() => rmSync(home, { recursive: true, force: true })];
@@ -65,6 +65,8 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
         if (directoryDown) return { eligible: false, reason: "unavailable" };
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
+      ...(opts.groups ? { groupPolicy: "ad-direct-guid" as const,
+        readPolicyGroups: async (person: PersonKey) => ({ kind: "complete" as const, person, groups: [...opts.groups!], observedAt: Date.now() }) } : {}),
     };
     let directoryDown = false;
     let httpDeps!: Parameters<typeof createHubHttp>[0];
@@ -146,7 +148,8 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
       /** #5914: what the Hub says about a shared link's sharer now. */
       previewShareAccess: (source: PreviewShareSource) => http.previewShares!.access(source),
       /** #5914: what the Hub does by itself twice a minute (`all`: hourly). */
-      tidyPreviewShares: (all = false) => http.previewShares!.tidy(all), previewShares: () => http.previewShares!, restart,
+      tidyPreviewShares: (all = false) => http.previewShares!.tidy(all), previewShares: () => http.previewShares!, restart, refreshEligibility: () => http.refreshEligibility!(),
+      groupPolicy: () => httpDeps.grantDirectory!.policy(),
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }

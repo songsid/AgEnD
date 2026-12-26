@@ -56,6 +56,9 @@ describe("the lists", () => {
         await pg.mount(h(SharedLinks, { client: client(), admin })); await settle(10);
         const text = pg.root.textContent!;
         for (const word of ["Q3 report", "2027", ...words]) expect(text).toContain(word);
+        // Each half stands alone, so a phone can put them on two lines and neither date breaks.
+        const [made, ends] = [...pg.root.querySelectorAll(".shared-link-times")[0]!.children].filter(x => x.tagName === "SPAN").map(x => x.textContent!);
+        expect([made, ends]).toEqual(lang === "en" ? [expect.stringMatching(/^Created .*2026/), expect.stringMatching(/^Expires .*2027/)] : [expect.stringMatching(/^建立於 2026/), expect.stringMatching(/^2027.* 到期$/)]);
         expect([text.includes(by), text.includes("hub.example.test:9445")]).toEqual([admin, admin]);
       }
     });

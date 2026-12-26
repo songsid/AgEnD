@@ -826,7 +826,8 @@ export class HubRoomsService {
       return room && readExposure(db, room.exposure_id)?.owner;
     });
     if (!owner || !await this.core.eligibleOrUnavailable(personFromString(owner))) throw new HubProtocolError("revoked");
-    const { asker, permit } = await this.ownerEligible(ctx, roomId);
+    // As a list's read: an anonymous reader's open leaves no "allowed" audit row behind.
+    const { asker, permit } = await this.ownerEligible(ctx, roomId, true);
     return (db: RoomDb) => {
       permit.assertCurrent();
       this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);

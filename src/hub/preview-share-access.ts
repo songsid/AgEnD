@@ -5,11 +5,13 @@
  * A link opens only while its sharer could open that answer themselves, may still share, and the answer is there.
  * - "open": all of that holds.
  * - "ended": the Hub knows that it doesn't. The caller ends the link for good.
- * - "later": the Hub can't tell now (the directory doesn't answer, or the Hub is busy or stopping). Nothing is shown and
+ * - "later": the Hub can't tell now (the directory doesn't answer, or the Hub is busy or stopping), or group permissions are
+ *   switched off for the whole Hub, which gives everyone back what they had once they are on again. Nothing is shown and
  *   nothing ends.
  */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
+import { HubGroupAuthorizationError } from "./group-policy/authorization.js";
 import { personFromString, type HubCore } from "./http/core.js";
 import type { HubAudiencePolicy } from "./mcp/policy.js";
 import { HubRoomRefusal } from "./rooms/service.js";
@@ -47,7 +49,8 @@ export function createPreviewShareAccess(core: HubCore, policy: Pick<HubAudience
       if (!current()) return "later";
       const refused = error instanceof HubRoomRefusal ? error.status === 403 || error.status === 404   // not a member, no such post
         : error instanceof HubProtocolError && KNOWN_REFUSALS.has(error.code);
-      return refused ? "ended" : "later";
+      const switchedOff = error instanceof HubProtocolError && error.cause instanceof HubGroupAuthorizationError && error.cause.switchedOff;
+      return refused && !switchedOff ? "ended" : "later";
     }
   };
 }

@@ -7,7 +7,7 @@ import { HubAudiencePolicy } from "../mcp/policy.js";
 import { HubUnansweredNotices } from "../rooms/unanswered-notice.js";
 import { previewPageSchema } from "../preview-share-source.js";
 import { createPreviewShareAccess } from "../preview-share-access.js";
-import { HubPreviewShares } from "../preview-shares.js";
+import { clearExpiredPreviewShares, HubPreviewShares } from "../preview-shares.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubEmail } from "../email/service.js";
@@ -2486,7 +2486,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   return {
     upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
     retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
-    refreshEligibility: () => closed ? Promise.resolve(0) : withHubOperation("hub.eligibility", () => eligibilityRefresh.tick()),
+    refreshEligibility: () => {
+      if (closed) return Promise.resolve(0);
+      if (!previewLinks) try { clearExpiredPreviewShares(core); } catch { /* next tick */ }
+      return withHubOperation("hub.eligibility", () => eligibilityRefresh.tick());
+    },
     ...(previewLinks ? { previewShares: previewLinks } : {}),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },

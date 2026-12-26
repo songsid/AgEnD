@@ -31,6 +31,16 @@ describe("a link's time", () => {
     expect(stored()).toEqual([0, 0]);
   }, 30_000);
 
+  it("with the preview address removed, a link's copy still goes when its time comes, and not before", async () => {
+    const first = await w.made(w.group), second = await w.made(w.direct);
+    delete w.rig.config.web;
+    await w.rig.restart();
+    sql("UPDATE hub_preview_shares SET expires_at=? WHERE id=?", Date.now() - 1, first.id);
+    await w.rig.refreshEligibility();
+    expect(stored()).toEqual([1, 1]);
+    expect(w.rig.write(db => db.prepare("SELECT id FROM hub_preview_shares").pluck().all())).toEqual([second.id]);
+  }, 30_000);
+
   it.each([15, 60, 480, 1440, 4320, 10_080, 43_200])("%i minutes is a choice", async minutes => {
     const link = await w.made(w.group, minutes);
     expect(link.expiresAt - link.createdAt).toBe(minutes * 60_000);
@@ -169,8 +179,38 @@ describe("what doesn't end a link", () => {
     expect(now.text).not.toContain("Sample");
     await w.rig.tidyPreviewShares(true);
     w.rig.directoryDown(false);
+    expect((await w.read(link.path)).status, "not asked again within the minute").toBe(503);
+    await w.rig.tidyPreviewShares(true);
     expect(await w.view(link.path)).toContain("Sample page");
   });
+
+  it("group permissions switched off for the whole Hub: nothing is shown, nothing ends, and readers don't fill the audit", async () => {
+    await w.rig.close();
+    const group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ctx = { requestId: randomUUID(), current: () => true };
+    w = await previewShareWorld({ groups: [group] });
+    const administrator = w.rig.people.get("admin")!.person.key;
+    const policy = (state: "enabled" | "suspended", allow = ["ask_agents", "publish_agents", "pair_fleet"]) => { const store = w.rig.groupPolicy() as unknown as { read(): object; replace(next: object, by: object, ctx: object): void };
+      store.replace({ ...store.read(), state, groups: [{ group: { realm: "corp", objectId: group }, dn: "CN=Everyone,DC=example,DC=test", allow, maxFleets: 5 }] }, administrator, ctx); };
+    const checks = (result: string) => w.rig.write(db => db.prepare("SELECT COUNT(*) FROM hub_audit WHERE action LIKE 'group-policy.%' AND result=?").pluck().get(result)) as number;
+    policy("enabled");
+    // What switching permissions on records for an agent that was already shared.
+    const resource = { kind: "exposure", id: w.ids.exposure, revision: 1, owner: w.rig.people.get("owner")!.person.key };
+    sql("INSERT INTO hub_group_resources(resource_key,body,source,state,revision) VALUES(?,?,'manual','active',1)", JSON.stringify(["exposure", resource.id, 1]), JSON.stringify(resource));
+    const link = await w.made(w.direct), allowed = checks("allowed");
+    for (let n = 0; n < 5; n++) expect(await w.view(link.path)).toContain("Sample page");
+    expect(checks("allowed"), "five opens").toBe(allowed);
+    policy("suspended");
+    const refused = checks("denied");
+    for (let n = 0; n < 5; n++) expect((await w.read(link.path)).status).toBe(503);
+    expect(checks("denied") - refused, "five tries, asked about once").toBeLessThanOrEqual(1);
+    await w.rig.tidyPreviewShares(true);
+    expect(await mine()).toMatchObject([{ id: link.id }]);
+    policy("enabled");
+    await w.rig.tidyPreviewShares(true);
+    expect(await w.view(link.path)).toContain("Sample page");
+    policy("enabled", ["publish_agents", "pair_fleet"]);
+    expect(await w.view(link.path), "a decision about this person does end it").toBe(404);
+  }, 60_000);
 });
 
 describe("what the Hub stores", () => {

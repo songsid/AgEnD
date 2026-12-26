@@ -149,7 +149,7 @@ export class HubCore {
         try { permit.assertCurrent(); } catch { throw new HubProtocolError("unavailable"); }
       } };
     } catch (error) {
-      if (error instanceof HubGroupAuthorizationError && (error.reason === "denied" || error.reason === "resume-required")) throw new HubProtocolError("denied");
+      if (error instanceof HubGroupAuthorizationError && (error.reason === "denied" || error.reason === "resume-required")) throw new HubProtocolError("denied", { cause: error });
       if (error instanceof HubGroupPolicyError) throw new HubProtocolError("unavailable", { cause: error });
       throw error;
     }
