@@ -2656,7 +2656,10 @@ export class InstanceLifecycle {
       // M-4314: a sign-in pause is for the login this daemon was launched with. If the agent is moved to another login,
       // the pause (and its Needs you item) no longer applies; the manager compares against this record.
       if (isSignInPause(data.reason)) {
-        try { writePausedLogin(this.ctx.getInstanceDir(name), launchBinding); }
+        try { writePausedLogin(this.ctx.getInstanceDir(name), {
+          ...launchBinding,
+          ...(data.reason === "stale_auth" && daemon.staleAuthIssue?.()?.reconnect ? { reconnect: true } : {}),
+        }); }
         catch (err) { this.ctx.logger.warn({ name, err: (err as Error).message }, "Could not record the login a sign-in pause is for"); }
       }
       this.ctx.eventLog?.insert(name, "instance_paused", { reason: data.reason, paused_at: data.pausedAt });

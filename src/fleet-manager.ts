@@ -6294,7 +6294,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** Pause reason/time read from the marker, per paused instance; dropped on any attention change of it, and at most
    *  NEEDS_PAUSE_TTL_MS old — so a recompute does not re-read the file every time (#1386 §4.3). */
-  private readonly needsPauseCache = new Map<string, { reason: string | null; pausedAt: number | null; readAt: number }>();
+  private readonly needsPauseCache = new Map<string, { reconnectProfile?: string | null; reason: string | null; pausedAt: number | null; readAt: number }>();
   /** M-4863 (#5607): quota-paused instances whose automatic or explicit resume failed (cleared on wake or unpause). */
   private readonly quotaResumeFailed = new Map<string, number>();
   /** #2675: the nonce of each instance's posted card. */
@@ -27366,6 +27366,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const p = this.instancePresentation(name);
       const wait = p.interaction ? this.interactionWaitKey(name) : null;
       let pauseReason: string | null = null, pausedAt: number | null = null;
+      let reconnectProfile: string | null | undefined;
       if (this.lifecycle.isPaused(name)) {
         const now = performance.now();
         let cached = this.needsPauseCache.get(name);
@@ -27373,10 +27374,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const dir = this.getInstanceDir(name);
           // M-4314: a sign-in pause for a login the agent has since left is not listed (and is lifted).
           this.liftSignInPauseAfterLoginChange(name);
-          cached = { reason: readPauseReason(dir), pausedAt: readPausedAt(dir), readAt: now };
+          const reason = readPauseReason(dir);
+          const login = reason === "stale_auth" ? readPausedLogin(dir) : null;
+          cached = { reason, pausedAt: readPausedAt(dir), readAt: now,
+            reconnectProfile: login?.backend === "codex" && login.reconnect ? login.profile : undefined };
           this.needsPauseCache.set(name, cached);
         }
-        ({ reason: pauseReason, pausedAt } = cached);
+        ({ reason: pauseReason, pausedAt, reconnectProfile } = cached);
       } else {
         this.needsPauseCache.delete(name);
       }
@@ -27384,9 +27388,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
       // M-4314: any paused agent's CLI has quit, so the record is that gone CLI's, on the login it had then (a sign-in
       // pause lifted by a login change leaves it behind); the next wake starts a new CLI that reads the current login.
-      const signInLost = pauseReason ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
-      const signInLostItem = signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null;
-      const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
+      const daemon = this.daemons.get(name);
+      const staleAuth = pauseReason ? null : daemon?.staleAuthIssue?.() ?? null;
+      // M-5675: a changed login needs a restart only. Offer Connect only for the
+      // rejected login, never a replacement profile or the host for a remote pane.
+      const launched = staleAuth?.reconnect ? daemon?.getConfigSnapshot?.() : undefined;
+      if (launched) reconnectProfile = this.launchCredentialProfile(launched, "codex");
+      const codexLost = reconnectProfile !== undefined && reconnectProfile === this.credentialProfileOf(name, "codex")
+        && this.backendNameForInstance(name) === "codex" && !isWindowsInstance(this.fleetConfig?.instances[name])
+        ? { since: staleAuth?.since ?? pausedAt ?? 0 } : null;
+      const signInLost = pauseReason ? null : daemon?.claudeSignInLostIssue?.() ?? null;
+      const signInLostItem = codexLost ?? (signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null);
+      const signInTarget = pauseReason === "auth" || signInLostItem ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -27399,7 +27412,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         backendMissing: this.missingBinaryHold(name),
         pauseReason, pausedAt,
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
-        staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
+        staleAuth,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: signInTarget,
         signInLost: signInLostItem ? { since: signInLostItem.since, detail: (() => {
