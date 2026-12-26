@@ -183,22 +183,43 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     return h;
   }
 
-  it("sends only a sign-in dashboard destination to General for a private room dialog", async () => {
+  it("points General to /web without publishing the open dashboard URL", async () => {
     const h = privateRoom("https://dashboard.example.org");
     await h.fm.postRemoteCard("worker", permission());
     expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("owned-group",
-      "A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard.\nhttps://dashboard.example.org/ui/needs",
+      "A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard. Send /web for a sign-in link.",
       expect.objectContaining({ threadId: "admin-topic" }));
     expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
     expect(h.currentPrompt().text).toContain("perm-probe.txt");
     expect(h.keys).toEqual([]);
   });
 
+  it("falls back to the primary General when the room connection has no General", async () => {
+    const h = privateRoom(null);
+    (h.fm as any).fleetConfig.instances.worker.channel_id = "room-only";
+    expect(h.fm.getInstanceAdapterId("worker")).toBe("room-only");
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("owned-group",
+      "A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard. Send /web for a sign-in link.",
+      expect.objectContaining({ threadId: "admin-topic" }));
+  });
+
+  it("refuses General when it would post outside a fleet topic", async () => {
+    const h = privateRoom(null);
+    delete (h.fm as any).fleetConfig.instances.general.topic_id;
+    expect(h.fm.instanceNoticeRoute("general")).not.toBe("topic");
+    const notify = vi.spyOn(h.fm, "notifyInstanceTopic");
+    await h.fm.postRemoteCard("worker", permission());
+    expect(notify).not.toHaveBeenCalled();
+    expect(h.adapter.sendText).not.toHaveBeenCalled();
+    expect(h.currentPrompt().text).toContain("perm-probe.txt");
+  });
+
   it("keeps the web card usable if chat fails and sends nothing for a failed web post", async () => {
     const h = privateRoom(null);
     h.adapter.sendText.mockRejectedValueOnce(new Error("offline"));
     await h.fm.postRemoteCard("worker", permission());
-    expect(h.adapter.sendText.mock.calls[0]?.[1]).toBe("A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard.");
+    expect(h.adapter.sendText.mock.calls[0]?.[1]).toBe("A CLI dialog is waiting for a fleet admin. Open Needs you on the dashboard. Send /web for a sign-in link.");
     expect(h.currentPrompt().actions).toHaveLength(4);
     vi.spyOn(h.fm as any, "postNonceButtonPrompt").mockResolvedValueOnce(null);
     await h.fm.postRemoteCard("worker", permission());

@@ -153,7 +153,7 @@ import { maskSecrets } from "./log-steps.js";
 import { loginNoticeMode, normalizeNoticeDelivery, setNoticeMode } from "./notice-delivery.js";
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
-import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken, publicTunnelHostname } from "./public-tunnel-config.js";
+import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
 import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
@@ -7284,13 +7284,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
-  /** Chat readers may not be admins. Never open a tunnel, mint a login or pass through a prompt URL. */
+  /** General can have non-admin readers. Leave private sign-in delivery to /web. */
   private needsYouNotice(text: string): string {
-    const host = publicTunnelHostname(this.fleetConfig?.web?.public_link?.hostname);
-    if (host && this.publicWebLink?.openDashboardOrigin() === `https://${host}`) {
-      return `${text}\nhttps://${host}/ui/needs`;
-    }
-    return text;
+    return this.isWebOnlyFleet() ? text : `${text} ${t("card.web_signin_hint")}`;
   }
 
   private pingPrivateDialog(instanceName: string): void {

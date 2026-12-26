@@ -48,24 +48,21 @@ function harness(initial: Record<string, unknown>) {
 const settle = async () => { for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10)); };
 
 describe("FleetManager Hub hooks (S-51)", () => {
-  it("keeps Hub owner notices generic and ignores stale or unsafe dashboard origins", async () => {
+  it("points chat to /web without sharing an owner name or dashboard URL", async () => {
     const { fm } = harness({ hub_member: { enabled: true } });
     await fm.hubRuntimeCreated();
     fm.fleetConfig.web = { public_link: { hostname: "dashboard.example.org" } };
+    fm.publicWebLink = { openDashboardOrigin: vi.fn(() => "https://dashboard.example.org") };
     const notice = vi.spyOn(fm, "postFleetSecurityNotice").mockImplementation(() => {});
-    const text = t("hub_owner.waiting");
-    expect(text).not.toContain("{0}");
-    for (const origin of [null, "http://dashboard.example.org", "https://other.example.org", "invalid", "https://dashboard.example.org:8443"]) {
-      fm.publicWebLink = { openDashboardOrigin: () => origin };
-      hub.options.member.ownerQuestionPing("private-agent");
-      expect(notice).toHaveBeenLastCalledWith(text);
-    }
-    fm.publicWebLink = { openDashboardOrigin: () => "https://dashboard.example.org" };
+    const webOnly = vi.spyOn(fm, "isWebOnlyFleet").mockReturnValue(false);
     hub.options.member.ownerQuestionPing("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(text + "\nhttps://dashboard.example.org/ui/needs");
-    delete fm.fleetConfig.web.public_link.hostname;
+    expect(notice).toHaveBeenCalledExactlyOnceWith(t("hub_owner.waiting") + " " + t("card.web_signin_hint"));
+    expect(notice.mock.calls[0]?.[0]).toContain("/web");
+    expect(notice.mock.calls[0]?.[0]).not.toMatch(/private-agent|https?:|dashboard\.example/);
+    expect(fm.publicWebLink.openDashboardOrigin).not.toHaveBeenCalled();
+    webOnly.mockReturnValue(true);
     hub.options.member.ownerQuestionPing("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(text);
+    expect(notice).toHaveBeenLastCalledWith(t("hub_owner.waiting"));
   });
 
   it("off: nothing is imported, before or after the fleet starts, and through reloads", async () => {
