@@ -513,7 +513,7 @@ function buildCardSubTopicBrief(board: TaskBoard, card: BoardCard): string {
 }
 
 /** Refreshes a CardView's `subTopic` from live fleetConfig, checks key identity, and redacts hidden/unverifiable ones over a public link. */
-function enrichCardSubTopic<T extends { subTopic?: CardSubTopicInfo }>(
+function enrichCardSubTopic<T extends { subTopic?: CardSubTopicInfo; assignee?: string | null; status?: string }>(
   view: T,
   ctx: WebApiContext,
   gateway: boolean,
@@ -526,10 +526,11 @@ function enrichCardSubTopic<T extends { subTopic?: CardSubTopicInfo }>(
   const liveKey = subTopicKeyOf(rec);
   const keyOk = !!rec && subTopicKeyMatches(raw.key, liveKey);
   const parent = keyOk && typeof cfg?.parent === "string" && cfg.parent ? cfg.parent : null;
+  const holdGoneAssignee = !keyOk && view.assignee === raw.name && view.status !== "done" && view.status !== "cancelled";
   if (gateway) {
     // Fail-closed over a public read-only link: strip `subTopic` if hidden OR if deleted/mismatched (visibility can no longer be verified).
     if (!keyOk || !parent || hiddenName(raw.name) || hiddenName(parent)) {
-      const rest = { ...view };
+      const rest = { ...view, ...(holdGoneAssignee ? { assignee: null } : {}) };
       delete rest.subTopic;
       return rest;
     }
@@ -552,7 +553,7 @@ function enrichCardSubTopic<T extends { subTopic?: CardSubTopicInfo }>(
       state: "gone",
       ...(raw.key ? { key: raw.key } : {}),
     };
-  return { ...view, subTopic };
+  return { ...view, ...(holdGoneAssignee ? { assignee: null } : {}), subTopic };
 }
 
 /**

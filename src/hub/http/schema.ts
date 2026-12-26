@@ -22,7 +22,7 @@ import { HUB_AGENT_CATALOG_MIGRATION } from "../agent-catalog.js";
 import { HUB_PERSONAL_AGENTS_MIGRATION, HUB_PERSONAL_ANSWER_ONLY_MIGRATION } from "../personal/schema.js";
 import {HUB_ROOM_BRIEF_MIGRATION} from "../rooms/brief.js";
 import { HUB_ROOM_CONTEXT_MIGRATION } from "../rooms/context-cursor.js";
-import { HUB_MCP_AUTH_MIGRATION } from "../mcp/auth-schema.js";
+import { HUB_MCP_AUTH_MIGRATION, HUB_MCP_CLIENT_USAGE_MIGRATION } from "../mcp/auth-schema.js";
 import { HUB_MCP_DOOR_MIGRATION, HUB_MCP_FILE_LINKS_MIGRATION, HUB_MCP_UPLOAD_LINKS_MIGRATION } from "../mcp/door-schema.js";
 /**
  * AgEnD Hub P1, slice 3: S3's own tables in the Hub server DB (`hub/hub.sqlite`), as S5 `HubMigration`s (component
@@ -261,5 +261,6 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   GATEWAY_RULES_MIGRATION,   // M-4795: two nullable/defaulted columns on hub_external_agents
   HUB_ROOM_UNANSWERED_MIGRATION,   // S-679: two new tables and an index, filled from the questions already ended
   HUB_ROOM_RESPONSE_MIGRATION,   // S-699: one new table, filled from the answers there are
+  HUB_MCP_CLIENT_USAGE_MIGRATION,
   HUB_PREVIEW_SHARES_MIGRATION,   // #5914: preview links kept in the database, and the longest one may last
 ]);

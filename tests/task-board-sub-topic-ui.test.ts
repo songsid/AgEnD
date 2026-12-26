@@ -645,4 +645,59 @@ describe("Fleet Command, Card Detail, Quick Peek, and Public Read-Only UI", () =
     expect(i18n.t("taskview.colSub")).toBe("子主題");
     i18n.setLang("en", { store: false });
   });
+
+  it("M-5633: CardSubTopicStartDialog rechecks folder type on reopen and parent change after repo flag flips", async () => {
+    const repoState: Record<string, boolean> = { "dev-a": false, "dev-b": true };
+    const baseHandler = handler;
+    let holdDevA: ((v: { repo: boolean }) => void) | null = null;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/workspace?")) {
+        const u = new URL(path, "http://127.0.0.1:19280");
+        const inst = u.searchParams.get("instance") || "";
+        if (inst === "dev-a" && holdDevA === null && requests.filter((r) => r.path.startsWith("/ui/workspace?instance=dev-a")).length === 3) {
+          return new Promise<{ repo: boolean }>((resolve) => { holdDevA = resolve; });
+        }
+        return { repo: repoState[inst] ?? false };
+      }
+      return baseHandler(path, method, body);
+    };
+
+    // 1. Open dialog for dev-a while repo === false -> shows plain-folder note.
+    await p.mount(h(subUi.CardSubTopicStartDialog, { card: M1, instances: INSTANCES, leadInstance: "dev-a", onClose: () => {} }));
+    await settle(6);
+    expect(text(q(".sub-topic-folder .note"))).toContain("not a git repository");
+
+    // 2. Close dialog, initialize git on dev-a (repo: true), reopen -> re-fetches and shows git worktree note.
+    await p.unmount();
+    repoState["dev-a"] = true;
+    await p.mount(h(subUi.CardSubTopicStartDialog, { card: M1, instances: INSTANCES, leadInstance: "dev-a", onClose: () => {} }));
+    await settle(6);
+    expect(text(q(".sub-topic-folder .note"))).toContain("git worktree");
+    expect(requests.filter((r) => r.path === "/ui/workspace?instance=dev-a&op=changes")).toHaveLength(2);
+
+    // 3. Switch parent to dev-b (repo: true), flip dev-a back to false, switch back to dev-a (held slow),
+    //    then switch to dev-b (repo: false) before dev-a resolves -> slow dev-a response cannot overwrite dev-b!
+    const sel = q("dialog.tb-sub-start-dlg select");
+    sel.value = "dev-b";
+    fire(sel, "change");
+    await settle(6);
+    expect(text(q(".sub-topic-folder .note"))).toContain("git worktree");
+
+    repoState["dev-a"] = false;
+    sel.value = "dev-a";
+    fire(sel, "change");
+    await settle(4);
+    expect(holdDevA).toBeTruthy();
+
+    repoState["dev-b"] = false;
+    sel.value = "dev-b";
+    fire(sel, "change");
+    await settle(6);
+    expect(text(q(".sub-topic-folder .note"))).toContain("dev-b's folder is not a git repository");
+
+    // Resolve the stale dev-a request with repo: true -> must be ignored because dev-b is selected.
+    holdDevA!({ repo: true });
+    await settle(6);
+    expect(text(q(".sub-topic-folder .note"))).toContain("dev-b's folder is not a git repository");
+  });
 });

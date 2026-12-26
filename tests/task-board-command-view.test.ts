@@ -998,4 +998,92 @@ describe("Fleet › Tasks Command view", () => {
     expect(rNet).toEqual({ ok: false, error: "network down" });
     expect(cmd.steerFeedback("dev-a", rNet)).toEqual({ ok: false, text: "無法送出給 dev-a：network down" });
   });
+
+  it("M-5633: useAskFiles deletes inactive card keys and ignores late completions/rejections after remove and re-add", async () => {
+    const trackedMaps = new Set<Map<unknown, unknown>>();
+    const origMapSet = Map.prototype.set;
+    const setSpy = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, k: unknown, v: unknown) {
+      if (typeof k === "string" && k.startsWith("M-churn-")) trackedMaps.add(this);
+      return origMapSet.call(this, k, v);
+    });
+
+    type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    const inflight: Record<string, Deferred[]> = {};
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      const m = /^\/ui\/tasks\/cards\/(M-churn-\d+)$/.exec(path);
+      if (m) {
+        return new Promise((resolve, reject) => {
+          (inflight[m[1]] ??= []).push({ resolve, reject });
+        });
+      }
+      return baseHandler(path, method, body);
+    };
+
+    let latestFiles: Record<string, any[]> = {};
+    function Probe({ asks }: { asks: any[] }) {
+      latestFiles = cmd.useAskFiles(asks);
+      return h("div", { class: "ask-probe" }, JSON.stringify(Object.keys(latestFiles).sort()));
+    }
+
+    const askCard = (id: string, version = 1) => card({ id, status: "review", waitsForPerson: true, attachmentCount: 1, version, updatedAt: ago(1) });
+    const f = (id: string, name: string) => ({ id, name, kind: "file" });
+
+    try {
+      // 1. Mount with M-churn-1 and M-churn-2 -> both fetches in flight.
+      const c1 = askCard("M-churn-1", 1);
+      const c2 = askCard("M-churn-2", 1);
+      await p.mount(h(Probe, { asks: [c1, c2] }));
+      await settle(4);
+      expect(inflight["M-churn-1"]).toHaveLength(1);
+      expect(inflight["M-churn-2"]).toHaveLength(1);
+      expect(trackedMaps.size).toBeGreaterThanOrEqual(2); // askFilesKey + askFilesToken
+
+      // 2. Remove both cards -> internal Maps must delete inactive keys (zero retention).
+      await p.mount(h(Probe, { asks: [] }));
+      await settle(4);
+      for (const m of trackedMaps) {
+        expect(m.size, "inactive keys must be deleted from internal Maps").toBe(0);
+      }
+
+      // 3. Re-add M-churn-1 and M-churn-2 -> second fetches start with fresh unique tokens.
+      await p.mount(h(Probe, { asks: [c1, c2] }));
+      await settle(4);
+      expect(inflight["M-churn-1"]).toHaveLength(2);
+      expect(inflight["M-churn-2"]).toHaveLength(2);
+
+      // 4. Resolve NEW fetches first with fresh attachments.
+      inflight["M-churn-1"][1].resolve({ attachments: [f("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fresh-1.txt")] });
+      inflight["M-churn-2"][1].resolve({ attachments: [f("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "fresh-2.txt")] });
+      await settle(4);
+      expect(latestFiles["M-churn-1"]?.map((x) => x.name)).toEqual(["fresh-1.txt"]);
+      expect(latestFiles["M-churn-2"]?.map((x) => x.name)).toEqual(["fresh-2.txt"]);
+
+      // 5. Late completion from pre-removal M-churn-1 must NOT overwrite fresh-1.txt;
+      //    late rejection from pre-removal M-churn-2 must NOT clear askFilesKey or trigger a refetch on next render.
+      inflight["M-churn-1"][0].resolve({ attachments: [f("cccccccccccccccccccccccccccccccc", "stale-1.txt")] });
+      inflight["M-churn-2"][0].reject(new Error("stale network failure"));
+      await settle(6);
+      expect(latestFiles["M-churn-1"]?.map((x) => x.name)).toEqual(["fresh-1.txt"]);
+      expect(latestFiles["M-churn-2"]?.map((x) => x.name)).toEqual(["fresh-2.txt"]);
+
+      // Re-rendering with same c1/c2 must not re-fetch M-churn-2 (proving stale rejection did not delete its key).
+      await p.mount(h(Probe, { asks: [c1, c2] }));
+      await settle(4);
+      expect(inflight["M-churn-2"]).toHaveLength(2);
+
+      // 6. Churn several more cards and remove all -> Maps stay empty after cleanup.
+      const batch = [askCard("M-churn-3"), askCard("M-churn-4"), askCard("M-churn-5")];
+      await p.mount(h(Probe, { asks: batch }));
+      await settle(4);
+      await p.mount(h(Probe, { asks: [] }));
+      await settle(4);
+      for (const m of trackedMaps) {
+        expect(m.size, "all churned inactive keys removed").toBe(0);
+      }
+      expect(latestFiles).toEqual({});
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
 });

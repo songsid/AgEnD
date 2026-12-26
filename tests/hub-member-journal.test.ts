@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { HubMemberJournal, migrateHubMemberJournal, questionContextDigest } from "../src/hub/member-journal.js";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { takeSnapshot } from "../src/update-snapshot.js";
+import { restoreHome } from "../src/update-restore.js";
+import { applyHubMigrations } from "../src/hub/db.js";
+import { HubMemberJournal, HUB_MEMBER_JOURNAL_MIGRATION, migrateHubMemberJournal, questionContextDigest } from "../src/hub/member-journal.js";
 import { migrateHubExecution } from "../src/hub/execution/store.js";
 import { migrateHubRepresentative } from "../src/hub/representative.js";
 import { HubMemberAdmissionAdapter } from "../src/hub/admission.js";
@@ -27,7 +33,7 @@ function fixture() {
   const admission = new HubMemberAdmissionAdapter({ journal, transport, binding: () => ({ profile, linkEpoch: 1, revocationVersion: revocation, current: () => live }), exposure: () => ({ ...exposure, revision }), fenceLocal, hold, now: () => now });
   const begin = () => ({ messageId: q.identity.messageId, operationId: randomUUID(), exposureRevision: 1, phase: "begin" as const });
   const fence = { current: () => live, linkEpoch: 1, revocationVersion: 1 };
-  return { advanceClock: () => { now += 120_001; }, db, options, journal, admission, q, keys, profile, exposure, insert, authorize, lease, begin, fence, hold, fenceLocal, stop: () => { live = false; }, changeExposure: () => { revision++; }, revoke: () => { revocation++; } };
+  return { advanceClock: (ms = 120_001) => { now += ms; }, db, options, journal, admission, q, keys, profile, exposure, insert, authorize, lease, begin, fence, hold, fenceLocal, stop: () => { live = false; }, changeExposure: () => { revision++; }, revoke: () => { revocation++; } };
 }
 describe("#3823 durable pairing ownership", () => {
   it("infers the legacy owner from authenticated questions, never the replacement profile", async () => {
@@ -212,4 +218,131 @@ it.each(["owner", "fleet", "expiry"] as const)("keeps the signed %s binding afte
     return f.lease(request);
   });
   await expect(f.admission.admit(f.q)).rejects.toThrow(); expect(f.insert).not.toHaveBeenCalled(); expect(f.hold).toHaveBeenCalled();
+});
+
+describe("member journal capacity and retention", () => {
+  const month = 30 * 86_400_000;
+  function bound() {
+    const f = fixture();
+    f.journal.bindPairing(f.profile, []);
+    const next = () => ({ ...f.q, identity: { ...f.q.identity, messageId: randomUUID() } });
+    const finish = (q = next()) => {
+      const { operationId } = f.journal.prepare(q);
+      const receipt = f.journal.rejectAdmission(q, "rejected", () => true);
+      return { q, operationId, receipt };
+    };
+    const exists = (q: HubQuestion) => !!f.db.prepare("SELECT 1 FROM hub_member_messages WHERE message_id=?").get(q.identity.messageId);
+    return { ...f, next, finish, exists };
+  }
+
+  it("reopens 4096 finished questions, admits another and still deduplicates the first", async () => {
+    const f = bound(), first = f.finish();
+    f.journal.acknowledge(first.receipt);
+    for (let n = 2; n <= 4096; ++n) f.journal.acknowledge(f.finish().receipt);
+    const reopened = new HubMemberJournal(f.db, f.options);
+    expect(reopened.recoverInterruptedInputs()).toEqual([]);
+    expect(reopened.prepare(f.q).receipt).toBeNull();
+    expect((await f.admission.admit(f.q)).stage).toBe("queued");
+    f.advanceClock(month - 1);
+    expect(reopened.prepare(first.q)).toEqual({ operationId: first.operationId, receipt: first.receipt });
+    expect(f.insert).toHaveBeenCalledTimes(1);
+    expect(() => reopened.prepare({ ...first.q, identity: { ...first.q.identity, roomId: randomUUID() } })).toThrow("conflict");
+    // Acknowledged queued items and unacknowledged failures still consume slots.
+    f.db.exec(`UPDATE hub_member_messages SET value=json_set(value,'$.stage','queued') WHERE json_extract(value,'$.sequence') BETWEEN 2 AND 4095`);
+    const last = f.finish();
+    expect(() => reopened.prepare(f.next())).toThrow("backpressure");
+    expect(reopened.prepare(first.q).receipt).toEqual(first.receipt);
+    f.journal.acknowledge(last.receipt);
+    expect(reopened.prepare(f.next()).receipt).toBeNull();
+  }, 30_000);
+
+  it("prunes only after 30 days, never crosses an outstanding ACK and resumes at the durable cursor", () => {
+    const f = bound(), first = f.finish(), waiting = f.finish(), later = f.finish(), pending = f.next();
+    f.journal.prepare(pending);
+    f.journal.acknowledge(first.receipt);
+    f.journal.acknowledge(later.receipt);
+    f.advanceClock(month - 1);
+    f.journal.recoverInterruptedInputs();
+    expect(f.exists(first.q)).toBe(true);
+    f.advanceClock(1);
+    f.journal.prepare(f.next());
+    expect(f.exists(first.q)).toBe(false);
+    expect(f.exists(waiting.q)).toBe(true);
+    expect(f.exists(later.q)).toBe(true);
+    const reopened = new HubMemberJournal(f.db, f.options);
+    expect(reopened.replayCursor()).toBe(first.receipt.sequence);
+    expect(reopened.unackedReceipts().receipts).toEqual([waiting.receipt]);
+    reopened.acknowledge(waiting.receipt);
+    reopened.recoverInterruptedInputs();
+    expect(reopened.replayCursor()).toBe(later.receipt.sequence);
+    expect(f.exists(later.q)).toBe(false);
+    expect(f.exists(pending)).toBe(true);
+  });
+
+  it("keeps referenced evidence and acknowledged uncertain work on recovery", async () => {
+    const f = bound();
+    const refs = Array.from({ length: 4 }, () => f.finish());
+    for (const r of refs) f.journal.acknowledge(r.receipt);
+    const free = f.finish();
+    f.journal.acknowledge(free.receipt);
+    await f.admission.admit(f.q);
+    const request = f.begin();
+    f.journal.markInputIntent(f.q.identity.messageId, request, f.lease(request), f.fence);
+    const uncertain = f.journal.recordEvidence(f.q.identity.messageId, "uncertain");
+    f.journal.acknowledge(uncertain);
+    f.db.exec(`CREATE TABLE hub_representative_questions(source TEXT,message_id TEXT);
+      CREATE TABLE hub_execution_queue(source TEXT);
+      CREATE TABLE hub_member_direct_rooms(message_id TEXT);
+      CREATE TABLE hub_owner_questions(message_id TEXT,scope TEXT)`);
+    f.db.prepare("INSERT INTO hub_representative_questions VALUES(NULL,?)").run(refs[0]!.receipt.messageId);
+    f.db.prepare("INSERT INTO hub_execution_queue VALUES(?)").run(`hub:${f.options.hubId}:${refs[1]!.receipt.messageId}`);
+    f.db.prepare("INSERT INTO hub_member_direct_rooms VALUES(?)").run(refs[2]!.receipt.messageId);
+    f.db.prepare("INSERT INTO hub_owner_questions VALUES(?,'direct')").run(refs[3]!.receipt.messageId);
+    f.advanceClock(month + 1);
+    f.journal.recoverInterruptedInputs();
+    expect(f.exists(free.q)).toBe(false);
+    for (const r of refs) expect(f.exists(r.q)).toBe(true);
+    expect(f.journal.prepare(f.q).receipt).toEqual(uncertain);
+  });
+});
+
+it("Go back restores the v2 member DB, pending question, floor and key together", () => {
+  const root = mkdtempSync(join(tmpdir(), "member-go-back-"));
+  const home = join(root, "home"), snapshot = join(root, "prior"), work = join(root, "go-back");
+  const f = fixture(), prepared = f.journal.prepare(f.q);
+  const folder = join(home, "hub-member", f.options.hubId, "bindings", "a".repeat(64));
+  const path = join(folder, "member.sqlite"), key = join(folder, "keys", "journal.key"), floor = join(folder, "floors", "journal");
+  const gone = { proveWritersGone: () => ({ ok: true as const }) };
+  const v2 = { component: "s1-member-journal", version: 2, up: () => { throw Error("expected an existing v2 database"); } };
+  try {
+    mkdirSync(snapshot); mkdirSync(work);
+    mkdirSync(join(folder, "keys"), { recursive: true });
+    mkdirSync(join(folder, "floors"));
+    writeFileSync(key, f.options.encryptionKey);
+    writeFileSync(floor, String(f.options.floor.read()));
+    f.db.exec(`DROP INDEX hub_member_open; DROP INDEX hub_member_finished;
+      ALTER TABLE hub_member_meta DROP COLUMN pruned_through;
+      CREATE TABLE hub_schema(component TEXT PRIMARY KEY, version INTEGER NOT NULL);
+      INSERT INTO hub_schema VALUES('s1-member-journal',2)`);
+    writeFileSync(path, f.db.serialize());
+    expect(takeSnapshot(home, snapshot, gone).ok).toBe(true);
+    const upgraded = new Database(path);
+    try {
+      applyHubMigrations(upgraded, [HUB_MEMBER_JOURNAL_MIGRATION]);
+      expect(new HubMemberJournal(upgraded, f.options).replayCursor()).toBe(0);
+      expect(() => applyHubMigrations(upgraded, [v2])).toThrow(/v3/);
+      upgraded.exec("UPDATE hub_member_meta SET revision=99");
+    } finally { upgraded.close(); }
+    writeFileSync(floor, "99");
+    writeFileSync(key, randomBytes(32));
+    expect(restoreHome(home, work, gone, { snapshotFrom: snapshot })).toEqual({ ok: true });
+    const restored = new Database(path, { fileMustExist: true });
+    try {
+      applyHubMigrations(restored, [v2]);
+      expect(restored.prepare("SELECT 1 FROM pragma_table_info('hub_member_meta') WHERE name='pruned_through'").get()).toBeUndefined();
+      const old = new HubMemberJournal(restored, { ...f.options, encryptionKey: readFileSync(key),
+        floor: { read: () => Number(readFileSync(floor, "utf8")), raise: n => writeFileSync(floor, String(n)) } });
+      expect(old.prepare(f.q)).toEqual(prepared);
+    } finally { restored.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

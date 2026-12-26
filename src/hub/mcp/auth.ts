@@ -13,6 +13,13 @@ export type HubMcpScope = typeof HUB_MCP_SCOPES[number];
 export const HUB_MCP_APP_IDLE = 30 * 24 * 60 * 60_000;
 export const HUB_MCP_ACCESS_TTL = 60 * 60_000;
 const REQUEST_TTL = 10 * 60_000, CODE_TTL = 60_000;
+const CLIENT_LIMIT = 1024, UNCONSENTED_LIMIT = 4096;
+const CLIENT_IDLE = 30 * 24 * 60 * 60_000, REGISTRATION_GRACE = 60 * 60_000;
+// An ended app still pins its registration for history, but no longer takes a slot.
+const NO_APP = "NOT EXISTS (SELECT 1 FROM hub_mcp_apps WHERE client_id=c.id)";
+const UNREFERENCED = `${NO_APP} AND NOT EXISTS (SELECT 1 FROM hub_mcp_authorizations WHERE client_id=c.id)`;
+const LAST_USE = "max(c.created_at, coalesce(c.last_used_at, c.created_at))";
+
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -103,12 +110,34 @@ export class HubMcpAuth {
     const row = this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_clients WHERE id=?").get(id) as ClientRow | undefined);
     if (!row) throw new HubMcpOAuthError("invalid_client"); return row;
   }
+  // Called after expired requests are removed, in the transaction that adds the
+  // registration or request. A second request for the same client takes no new slot.
+  private checkClientLimit(db: import("better-sqlite3").Database, now: number, client?: string) {
+    const row = db.prepare(`SELECT count(*) AS n FROM (
+      SELECT client_id FROM hub_mcp_apps WHERE state='active' AND seen_at>?
+      UNION SELECT client_id FROM hub_mcp_authorizations
+    ) WHERE client_id<>?`).get(now - HUB_MCP_APP_IDLE, client ?? "") as { n: number };
+    if (row.n >= CLIENT_LIMIT) throw new HubMcpOAuthError("temporarily_unavailable");
+  }
   register(input: unknown) {
     const value = parse(registration, input, "invalid_client_metadata"), now = this.now(), id = secret();
     if (!value.grant_types.includes("authorization_code")) throw new HubMcpOAuthError("invalid_client_metadata");
     this.core.atomic(db => {
-      if ((db.prepare("SELECT count(*) AS n FROM hub_mcp_clients").get() as {n:number}).n >= 1024) throw new HubMcpOAuthError("temporarily_unavailable");
-      db.prepare("INSERT INTO hub_mcp_clients VALUES(?,?,?,?)").run(id, value.client_name, JSON.stringify(value.redirect_uris), now);
+      db.prepare("DELETE FROM hub_mcp_authorizations WHERE expires_at<=?").run(now);
+      this.checkClientLimit(db, now);
+      db.prepare(`DELETE FROM hub_mcp_clients AS c WHERE ${LAST_USE}<=? AND ${UNREFERENCED}`).run(now - CLIENT_IDLE);
+
+      // Registration is public. Bound unconsented rows separately, including
+      // those awaiting consent, but never evict a request or a recently used client.
+      const idle = db.prepare(`SELECT count(*) AS n FROM hub_mcp_clients c WHERE ${NO_APP}`).get() as { n: number };
+      if (idle.n >= UNCONSENTED_LIMIT) {
+        const removed = db.prepare(`DELETE FROM hub_mcp_clients WHERE id=(
+          SELECT c.id FROM hub_mcp_clients c WHERE ${LAST_USE}<? AND ${UNREFERENCED}
+          ORDER BY c.created_at, c.rowid LIMIT 1
+        )`).run(now - REGISTRATION_GRACE);
+        if (!removed.changes) throw new HubMcpOAuthError("temporarily_unavailable");
+      }
+      db.prepare("INSERT INTO hub_mcp_clients(id,name,redirect_uris,created_at) VALUES(?,?,?,?)").run(id, value.client_name, JSON.stringify(value.redirect_uris), now);
     });
     return { ...value, client_id: id, client_id_issued_at: Math.floor(now / 1000) };
   }
@@ -122,10 +151,12 @@ export class HubMcpAuth {
     const request = secret();
     this.core.atomic(db => {
       db.prepare("DELETE FROM hub_mcp_authorizations WHERE expires_at<=?").run(now);
+      this.checkClientLimit(db, now, client.id);
       if ((db.prepare("SELECT count(*) AS n FROM hub_mcp_authorizations").get() as {n:number}).n >= 1024
         || (db.prepare("SELECT count(*) AS n FROM hub_mcp_authorizations WHERE client_id=?").get(client.id) as {n:number}).n >= 32) throw new HubMcpOAuthError("temporarily_unavailable");
       db.prepare("INSERT INTO hub_mcp_authorizations(id_hash,client_id,redirect_uri,challenge,scopes,state,created_at,expires_at,resource,manifest) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(digest(request), client.id, value.redirect_uri, value.code_challenge, JSON.stringify(allowed), value.state ?? null, now, now + REQUEST_TTL,value.resource,agents);
+      db.prepare("UPDATE hub_mcp_clients SET last_used_at=max(coalesce(last_used_at,created_at),?) WHERE id=?").run(now, client.id);
     });
     return { request };
   }

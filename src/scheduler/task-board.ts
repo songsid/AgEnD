@@ -981,6 +981,7 @@ export class TaskBoard {
   private noticeProgress: (keys: readonly string[]) => ReadonlyMap<string, { state: string }> = () => new Map();
   /** Live metadata lookup for bound sub-topics (setSubTopicResolver); null when not wired. */
   private resolveSubTopic: SubTopicResolver = () => null;
+  private subTopicResolverWired = false;
   private pending: Array<{ code: string; uuid: string; actor: Actor; type: CardEventType | SignalType; data: Record<string, unknown>; audience?: CommentAudience }> = [];
   private projectsChanged = false;
   private notes: Note[] = [];
@@ -1621,7 +1622,7 @@ export class TaskBoard {
         parentId: card.parent ? code(card.parent) : null,
         title: card.title,
         status: card.status,
-        assignee: card.assignee,
+        assignee: !isFinished(card) && this.isGoneSubTopicAssignment(card) ? null : card.assignee,
         dispatcher: card.dispatcher,
         priority: card.priority,
         size: card.size,
@@ -1855,9 +1856,21 @@ export class TaskBoard {
     where.push(`status IN (${statuses.map(() => "?").join(", ")})`);
     params.push(...statuses);
     const from = `FROM tasks WHERE ${where.join(" AND ")}`;
-    const { n } = this.db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number };
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
     const order = `CASE kind WHEN 'main' THEN 0 ELSE 1 END, ${STATUS_ORDER}, ${PRIORITY_ORDER}, sort, id`;
+    if (filter.assignee && this.subTopicResolverWired) {
+      const matched = (this.db.prepare(`SELECT * ${from} ORDER BY ${order}`).all(...params) as Row[])
+        .map(toCard)
+        .filter((c) => !this.isGoneSubTopicAssignment(c));
+      let offset = 0;
+      if (filter.after !== undefined) {
+        const index = matched.findIndex((c) => c.uuid === filter.after);
+        if (index < 0) throw new TaskBoardError("invalid", "cursor is invalid for this list; restart with the same filters");
+        offset = index + 1;
+      }
+      return { cards: matched.slice(offset, offset + limit), total: matched.length };
+    }
+    const { n } = this.db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number };
     let offset = 0;
     if (filter.after !== undefined) {
       const ids = this.db.prepare(`SELECT id ${from} ORDER BY ${order}`).all(...params) as { id: string }[];
@@ -1884,13 +1897,21 @@ export class TaskBoard {
    */
   /** Who holds a live card (open, in progress, blocked, waiting for the person): the instances, and any other name. */
   liveAssignees(): string[] {
-    return (this.db.prepare("SELECT DISTINCT assignee FROM tasks WHERE assignee IS NOT NULL AND status IN ('open', 'claimed', 'blocked', 'review') ORDER BY assignee").all() as Row[])
-      .map((r) => r.assignee as string);
+    if (!this.subTopicResolverWired) {
+      return (this.db.prepare("SELECT DISTINCT assignee FROM tasks WHERE assignee IS NOT NULL AND status IN ('open', 'claimed', 'blocked', 'review') ORDER BY assignee").all() as Row[])
+        .map((r) => r.assignee as string);
+    }
+    const names = new Set<string>();
+    for (const row of this.db.prepare("SELECT * FROM tasks WHERE assignee IS NOT NULL AND status IN ('open', 'claimed', 'blocked', 'review') ORDER BY assignee").all() as Row[]) {
+      const card = toCard(row);
+      if (card.assignee && !this.isGoneSubTopicAssignment(card)) names.add(card.assignee);
+    }
+    return [...names].sort();
   }
 
   myWork(name: string): MyWork {
     const mine = (this.db.prepare(`SELECT * FROM tasks WHERE assignee = ? AND status IN ('open', 'claimed', 'blocked', 'review') ORDER BY ${STATUS_ORDER}, ${PRIORITY_ORDER}, sort`)
-      .all(name) as Row[]).map(toCard);
+      .all(name) as Row[]).map(toCard).filter((c) => !this.isGoneSubTopicAssignment(c));
     const coordinating = mine.filter((c) => c.kind === "main" && this.activeSubs(c.uuid).length > 0);
     const work = mine.filter((c) => !coordinating.includes(c));
     const unassigned = coordinating.length
@@ -1921,7 +1942,7 @@ export class TaskBoard {
   }
 
   /** #2434: whether `actor` confirms `card` (finishes it from review): the person their cards, an agent's its dispatcher. */
-  confirms(card: Card, actor: Actor): boolean { return confirms(card, actor); }
+  confirms(card: Card, actor: Actor): boolean { return this.actorConfirms(card, actor); }
 
   /** #2434: the cards an instance handed out that wait in review for its confirmation (its `task mine`). */
   toConfirm(name: string): Card[] {
@@ -2037,7 +2058,7 @@ export class TaskBoard {
     const byPriority = (a: Card, b: Card) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3) || a.sort - b.sort;
     const openUnassigned = live.filter((c) => c.assignee === null && c.status === "open");
     for (const name of new Set(names)) {
-      const mine = live.filter((c) => c.assignee === name);
+      const mine = live.filter((c) => this.isAssignee(c, name));
       const coordinating = mine.filter((c) => c.kind === "main" && (subs.get(c.uuid)?.total ?? 0) > 0);
       const work = mine.filter((c) => !coordinating.includes(c));
       const theirs = new Set(coordinating.map((c) => c.uuid));
@@ -2256,7 +2277,7 @@ export class TaskBoard {
       if (patch.assignee !== undefined) {
         const next = normalizeAssignee(patch.assignee);
         if (next !== card.assignee) {
-          if (ai && !(card.assignee === null || card.assignee === actor.name || card.createdBy === actor.name)) {
+          if (ai && !(card.assignee === null || this.isAssignee(card, actor.name) || card.createdBy === actor.name)) {
             throw new TaskBoardError("forbidden", `${card.code} belongs to ${card.assignee}; you cannot reassign it`);
           }
           this.assign(card, next, actor);
@@ -2710,7 +2731,7 @@ export class TaskBoard {
         touched = true;
       }
       if (params.assignee !== undefined && params.assignee !== card.assignee) {
-        if (held && !(card.assignee === null || card.assignee === actor.name || card.createdBy === actor.name)) {
+        if (held && !(card.assignee === null || this.isAssignee(card, actor.name) || card.createdBy === actor.name)) {
           throw new TaskBoardError("forbidden", `${card.code} belongs to ${card.assignee}; you cannot reassign it`);
         }
         this.assign(card, params.assignee, actor);
@@ -2722,8 +2743,8 @@ export class TaskBoard {
           if (derived && !held) throw new Error(`Task "${card.code}" has sub tasks; its status follows them`);
           if (derived) this.checkDerivedMove(card, actor, to, "");
           else {
-            if (card.status === "review" && to === "done" && !confirms(card, actor)) throw new Error(`Task "${card.code}" is waiting for ${confirmerOf(card)}'s confirmation`);
-            if (to === "done" && card.status !== "review" && requiresReview(card) && !confirms(card, actor)) to = "review";
+            if (card.status === "review" && to === "done" && !this.actorConfirms(card, actor)) throw new Error(`Task "${card.code}" is waiting for ${confirmerOf(card)}'s confirmation`);
+            if (to === "done" && card.status !== "review" && requiresReview(card) && !this.actorConfirms(card, actor)) to = "review";
             if (held && to !== card.status) this.checkManualMove(card, actor, to, "");
           }
           // #2757 review: a derived main task too; a card off the board (not held) keeps the tool's old, unchecked finish.
@@ -2755,7 +2776,7 @@ export class TaskBoard {
    * move, and a card someone else confirms, stay as asked.
    */
   private ownReview(card: Card, actor: Actor, to: CardStatus, reason = "", check = true): CardStatus {
-    if (to !== "review" || isPerson(actor) || card.status === "review" || !confirms(card, actor)) return to;
+    if (to !== "review" || isPerson(actor) || card.status === "review" || !this.actorConfirms(card, actor)) return to;
     // #2757 review: finished as done is, whichever way it came (a derived main task's review checks less).
     if (check) this.checkFinish(card, true, reason);
     this.say("own_review", [card.code], `${card.code} waits for nobody else's confirmation (you confirm it): done, not review`);
@@ -2788,7 +2809,7 @@ export class TaskBoard {
   private checkManualMove(card: Card, actor: Actor, to: CardStatus, reason: string, opts: { comment?: string; finishing?: boolean } = {}): void {
     const ai = !isPerson(actor);
     const from = card.status;
-    const own = card.assignee === actor.name;
+    const own = this.isAssignee(card, actor.name);
     const startsWork = ai && !opts.finishing && this.isOnBoard(card);
     if (card.kind === "sub" && to !== "cancelled") {
       const main = card.parent ? this.byUuid(card.parent) : undefined;
@@ -2816,7 +2837,7 @@ export class TaskBoard {
             this.checkAnswer(card, opts.comment);
           } else if (startsWork) this.checkOneAtATime(card, actor);
         } else if (from === "review") {
-          if (ai && !own && confirms(card, actor)) {
+          if (ai && !own && this.actorConfirms(card, actor)) {
             // #2434: an agent's card sent back by the instance that confirms it, as the person sends theirs back.
             if (!reason) throw new TaskBoardError("invalid", "sending work back needs a reason", "sendback_reason");
             this.entry(card, "reject", actor, reason);
@@ -2859,7 +2880,7 @@ export class TaskBoard {
       case "done": {
         if (ai) {
           if (from === "review") {
-            if (!confirms(card, actor)) {
+            if (!this.actorConfirms(card, actor)) {
               throw new TaskBoardError("forbidden", personReviews(card) ? `${card.code} is waiting for the person's confirmation: only they finish it`
                 : `${card.code} is waiting for ${confirmerOf(card)}'s confirmation: only they finish it`);
             }
@@ -2867,7 +2888,7 @@ export class TaskBoard {
           } else {
             if (from !== "claimed") throw new TaskBoardError("invalid", `only a card in progress can be done (${card.code} is ${from})`);
             if (!own) throw notOwner();
-            if (requiresReview(card) && !confirms(card, actor)) {
+            if (requiresReview(card) && !this.actorConfirms(card, actor)) {
               throw new TaskBoardError("needs_review", personReviews(card) ? `${card.code} needs the person's confirmation; move it to review`
                 : `${card.code} needs ${confirmerOf(card)}'s confirmation; move it to review`);
             }
@@ -2908,7 +2929,7 @@ export class TaskBoard {
   private checkDerivedMove(card: Card, actor: Actor, to: CardStatus, reason: string, opts: { comment?: string } = {}): void {
     const ai = !isPerson(actor);
     const from = card.status;
-    const own = card.assignee === actor.name;
+    const own = this.isAssignee(card, actor.name);
     const notOwner = () => new TaskBoardError("forbidden", `${card.code} belongs to ${card.assignee ?? "nobody"}`);
     if (to === "cancelled") {
       if (ai && card.createdBy !== actor.name) throw new TaskBoardError("forbidden", "an instance can cancel only the main tasks it opened");
@@ -2932,7 +2953,7 @@ export class TaskBoard {
     }
     if (ai) {
       // #2080: a main task in review by itself (its sub tasks done) is finished by the instance that confirms it.
-      if (from === "review" && to === "done" && confirms(card, actor)) {
+      if (from === "review" && to === "done" && this.actorConfirms(card, actor)) {
         if (reason) this.entry(card, "approve", actor, reason);
         this.checkFinish(card, ai, reason);
         return;
@@ -2974,7 +2995,7 @@ export class TaskBoard {
   }
 
   private canEdit(card: Card, actor: Actor): boolean {
-    return card.assignee === null || card.assignee === actor.name || card.createdBy === actor.name || isDispatcher(card, actor);
+    return card.assignee === null || this.isAssignee(card, actor.name) || card.createdBy === actor.name || isDispatcher(card, actor);
   }
 
   /** Its dispatcher answering a blocked card says what was decided: the assignee reads it. */
@@ -3081,6 +3102,7 @@ export class TaskBoard {
   /** Wires live sub-topic metadata lookup for CardView, `task get`, and `task mine`. */
   setSubTopicResolver(read: SubTopicResolver): void {
     this.resolveSubTopic = read;
+    this.subTopicResolverWired = true;
   }
 
   /** Live metadata for a sub-topic instance name, or null when deleted, unwired, or its key mismatches `expectedKey`. */
@@ -3092,6 +3114,55 @@ export class TaskBoard {
       if (!subTopicKeyMatches(expectedKey, info.key)) return null;
       return info;
     } catch { return null; }
+  }
+
+  /**
+   * True iff `card` is still assigned to its bound sub-topic name while the live
+   * sub-topic resolver reports that binding as gone (deleted or name reused with
+   * a different key). Holding the assignment prevents a later sub-topic that
+   * reuses the same name from seeing or acting on the old card as its own.
+   */
+  private isGoneSubTopicAssignment(card: Card): boolean {
+    if (!this.subTopicResolverWired || !card.subTopic || card.assignee !== card.subTopic) return false;
+    return this.subTopicInfo(card.subTopic, card.subTopicKey) === null;
+  }
+
+  private isAssignee(card: Card, name: string): boolean {
+    return card.assignee === name && !this.isGoneSubTopicAssignment(card);
+  }
+
+  private actorConfirms(card: Card, actor: Actor): boolean {
+    if (!isPerson(actor) && !personReviews(card) && card.dispatcher?.kind !== "instance" && this.isGoneSubTopicAssignment(card)) {
+      return false;
+    }
+    return confirms(card, actor);
+  }
+
+  /**
+   * Clears stale `assignee` on unfinished cards bound to a deleted sub-topic
+   * (matching its immutable key when known) so a later sub-topic reusing the
+   * same name never inherits the old card.
+   */
+  releaseSubTopic(subTopic: string, key?: string | null): number {
+    const name = normalizeAssignee(subTopic);
+    if (!name) return 0;
+    return this.tx(() => {
+      const rows = this.db.prepare(
+        "SELECT * FROM tasks WHERE status NOT IN ('done', 'cancelled') AND sub_topic = ? AND assignee = ?",
+      ).all(name, name) as Row[];
+      const system: Actor = { kind: "system", name: "system" };
+      let cleared = 0;
+      for (const row of rows) {
+        const card = toCard(row);
+        if (!subTopicKeyMatches(card.subTopicKey, key ?? null)) continue;
+        this.assign(card, null, system);
+        card.version++;
+        card.updatedAt = this.nowIso();
+        this.save(card);
+        cleared++;
+      }
+      return cleared;
+    });
   }
 
   /** Other unfinished cards assigned to or bound to `subTopic` (key-matched when `subTopicKey` is known). */
@@ -3179,7 +3250,7 @@ export class TaskBoard {
   /** The board cards an instance works on itself right now (main tasks that follow their sub tasks aside). */
   inProgress(name: string): Card[] {
     return (this.db.prepare("SELECT * FROM tasks WHERE assignee = ? AND status = 'claimed' ORDER BY sort").all(name) as Row[]).map(toCard)
-      .filter((c) => this.isOnBoard(c) && !(c.kind === "main" && this.activeSubs(c.uuid).length));
+      .filter((c) => !this.isGoneSubTopicAssignment(c) && this.isOnBoard(c) && !(c.kind === "main" && this.activeSubs(c.uuid).length));
   }
 
   private personOnly(actor: Actor, what: string): void {
@@ -3740,7 +3811,7 @@ export class TaskBoard {
     const card = this.byUuid(wake.uuid);
     if (!card) return null;
     const handedOut = card.dispatcher?.kind === "instance" && card.dispatcher.name === wake.instance;
-    const own = card.assignee === wake.instance;
+    const own = this.isAssignee(card, wake.instance);
     const waiting = this.unmetDeps(card).length > 0;
     // The words a reason quotes are the comment's as it stands now (an edit made since is what is told), and a comment that was deleted is not told.
     const quoted = (id: number | undefined): { text: string; gone: boolean } | null => {

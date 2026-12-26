@@ -31,3 +31,17 @@ export const HUB_MCP_AUTH_MIGRATION = Object.freeze({
     CREATE INDEX hub_mcp_tokens_app ON hub_mcp_tokens(app_id);`);
   },
 });
+
+export const HUB_MCP_CLIENT_USAGE_MIGRATION = Object.freeze({
+  component: "s3-mcp-client-usage", version: 1,
+  up(db: Database.Database): void {
+    db.exec(`CREATE INDEX IF NOT EXISTS hub_mcp_apps_client ON hub_mcp_apps(client_id);
+      CREATE INDEX IF NOT EXISTS hub_mcp_requests_client ON hub_mcp_authorizations(client_id);`);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('hub_mcp_clients') WHERE name='last_used_at'").get()) {
+      db.exec(`ALTER TABLE hub_mcp_clients ADD COLUMN last_used_at INTEGER;
+        UPDATE hub_mcp_clients SET last_used_at = (
+          SELECT max(created_at) FROM hub_mcp_authorizations WHERE client_id=hub_mcp_clients.id
+        );`);
+    }
+  },
+});

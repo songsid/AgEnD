@@ -9986,7 +9986,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     return { subTopicsToRestart: running.filter(s => s.guard.state === "restart-required").map(s => s.name),
       // With a selected MCP tool missing the base guard still runs: the CLI's own tools are limited.
-      subTopicsNotCovered: running.filter(s => s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") };
+      // A failed guard also leaves the CLI with its normal permissions, so list it as not covered too.
+      subTopicsNotCovered: running.filter(s => (s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") || s.guard.state === "failed") };
   }
 
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
@@ -21282,8 +21283,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       event: (instance, kind, data) => {
         this.eventLog?.insert(instance, kind, data);
         if (this.updateTrial || this.updateTrialLeaving) return;
-        if (kind === "sub_topic_deleted") void this.discordChildren?.forget(instance);
-        else this.syncChild(instance, data.conclusion === true);
+        if (kind === "sub_topic_deleted") {
+          void this.discordChildren?.forget(instance);
+          try {
+            this.scheduler?.db.board.releaseSubTopic(instance, typeof data.key === "string" ? data.key : null);
+          } catch (err) {
+            this.logger.warn({ instance, err }, "Failed to release deleted sub-topic card assignments");
+          }
+        } else this.syncChild(instance, data.conclusion === true);
       },
       needsYouChanged: () => this.needsYou?.poke(),
       logger: this.logger,
@@ -31330,8 +31337,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * #3292: a sign-in is in use when a host agent is starting or running on it (as launched), a ClassicBot room is bound
-   * to it (or the rooms cannot be read — none when there is no classicBot.yaml), or a sign-in for it is running. Codex
+   * #3292: a sign-in is in use when a host agent is starting or running on it (as launched), a ClassicBot room (except
+   * isolated named agy rooms) is bound to it (or the rooms cannot be read — none when there is no classicBot.yaml), or a sign-in for it is running. Codex
    * refresh tokens are single-use: a refresh beside a live user could spend the one it holds; and use keeps it alive.
    */
   private keepAliveInUse(backend: string, profile: string | null): boolean { return this.keepAliveUsers(backend, profile) !== null; }
@@ -31371,7 +31378,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (rooms.kind === "unknown") return "other";
     for (const b of rooms.kind === "ok" ? rooms.bindings : []) {
       const cli = b.backend ?? defaultBackend;
-      if (cli === backend && same(profileName(classicProfile(b.backend_options, defaults?.backend_options, cli)))) return "other";
+      if (cli !== backend || !same(profileName(classicProfile(b.backend_options, defaults?.backend_options, cli)))) continue;
+      // M-5625: a configured room may be stopped. Named agy rooms start through the same credential
+      // lease as agents and renew their own agy-home copy (#5741). Keep a legacy launch without
+      // that home fenced, and still check for an interactive sign-in below.
+      if (backend !== "antigravity" || profile === null) return "other";
+      if (agents.some(name => this.isClassicInstance(name) && !hasActiveAntigravityAgentHome(this.getInstanceDir(name)))) return "other";
     }
     if ((this.loginController?.signingIn(backend, profile) ?? false) || (profile !== null && (this.profileSignInsInstance?.signingIn(backend, profile) ?? false))) return "other";   // #3212: the dashboard's structured sign-in of a named account counts too
     return agents.length ? agents : null;
@@ -31430,7 +31442,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // agy home links to the shared token, but agy's own renewal renames a new file over that link, so a running agent
     // renews its own copy and the shared token (the one the usage panel reads, and the next start links to) lapsed. Its
     // refresh token is not single-use (AGEND-119), so a run beside them takes nothing from them. A start or a sign-in
-    // under way, or a ClassicBot room ("other"), still leaves it alone; Codex and Claude are unchanged.
+    // under way, or an unisolated room ("other"), still leaves it alone; Codex and Claude are unchanged.
     const users = this.keepAliveUsers(backend, profile);
     if (users !== null && !(backend === "antigravity" && Array.isArray(users))) return "in_use";
     const claim = this.loginWindow.tryClaim("keepalive", backend);

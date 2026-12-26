@@ -1074,12 +1074,13 @@ export function QuickPeekDrawer({ cardId, cardSummary, allCards, boardOff = [], 
  * On-demand attachment loader for Zone 1 / Home waiting cards that carry files
  * (GET /ui/tasks/board returns attachmentCount only). Deduplicates by
  * (attachmentCount, version, updatedAt) so unrelated board ticks do not trigger
- * redundant fetches; guards unmount/races via per-card seq; prunes cache when a
- * card leaves the visible ask list or its attachmentCount drops to 0.
+ * redundant fetches; guards unmount/races via unique per-request tokens; prunes
+ * inactive card keys and caches when a card leaves the visible ask list or its
+ * attachmentCount drops to 0.
  */
 export function useAskFiles(asks) {
   const [askFiles, setAskFiles] = useState(() => ({}));
-  const askFilesSeq = useRef(new Map());
+  const askFilesToken = useRef(new Map());
   const askFilesKey = useRef(new Map());
   const mounted = useRef(true);
 
@@ -1087,7 +1088,8 @@ export function useAskFiles(asks) {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      for (const [id, n] of askFilesSeq.current) askFilesSeq.current.set(id, n + 1);
+      askFilesToken.current.clear();
+      askFilesKey.current.clear();
     };
   }, []);
 
@@ -1101,12 +1103,12 @@ export function useAskFiles(asks) {
       const reqKey = `${c.attachmentCount}|${c.version ?? ""}|${c.updatedAt ?? ""}`;
       if (askFilesKey.current.get(c.id) === reqKey) continue;
       askFilesKey.current.set(c.id, reqKey);
-      const mine = (askFilesSeq.current.get(c.id) || 0) + 1;
-      askFilesSeq.current.set(c.id, mine);
+      const mine = Symbol("askFiles");
+      askFilesToken.current.set(c.id, mine);
       const cardId = c.id;
       boardApi.card(cardId).then(
         (d) => {
-          if (!mounted.current || askFilesSeq.current.get(cardId) !== mine) return;
+          if (!mounted.current || askFilesToken.current.get(cardId) !== mine) return;
           const next = Array.isArray(d && d.attachments) ? d.attachments : [];
           setAskFiles((cur) => {
             const prev = cur[cardId];
@@ -1117,15 +1119,15 @@ export function useAskFiles(asks) {
           });
         },
         () => {
-          if (askFilesSeq.current.get(cardId) === mine) askFilesKey.current.delete(cardId);
+          if (mounted.current && askFilesToken.current.get(cardId) === mine) askFilesKey.current.delete(cardId);
         },
       );
     }
     for (const id of [...askFilesKey.current.keys()]) {
-      if (!activeIds.has(id)) {
-        askFilesKey.current.delete(id);
-        askFilesSeq.current.set(id, (askFilesSeq.current.get(id) || 0) + 1);
-      }
+      if (!activeIds.has(id)) askFilesKey.current.delete(id);
+    }
+    for (const id of [...askFilesToken.current.keys()]) {
+      if (!activeIds.has(id)) askFilesToken.current.delete(id);
     }
     setAskFiles((cur) => {
       let dirty = false;

@@ -22,7 +22,7 @@ import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
-  activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicKeyOf, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS, SUB_TOPIC_IDLE_REMIND_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_MIN_ARCHIVE_MS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
@@ -781,7 +781,8 @@ export class SubTopicController {
     try {
       await this.host.remove(name, discard, stillGranted, ...(discard ? [expected ?? ""] : []));
       this.pendingDeletes.delete(name);
-      this.host.event(name, "sub_topic_deleted", { parent: config.parent, title: r.title });
+      const key = subTopicKeyOf(r);
+      this.host.event(name, "sub_topic_deleted", { parent: config.parent, title: r.title, ...(key ? { key } : {}) });
       this.host.needsYouChanged();
       return { ok: true };
     } catch (err) {
