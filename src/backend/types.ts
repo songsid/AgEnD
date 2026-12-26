@@ -431,6 +431,8 @@ export interface RemoteQuestionCard {
   typed: string | null;
   /** The card's width in columns (its dividers'): how long a typed-answer row clipped at the edge is. */
   rowWidth: number;
+  /** Horizontal option strip (e.g. OpenCode `Allow once   Always allow   Reject`): walk with Left/Right, not Up/Down. */
+  horizontal?: true;
   /**
    * #2910 D4: Esc is not offered — on this dialog it is not a harmless skip (Claude's trust screen exits the CLI); its
    * own options say every choice there is (selection-card.ts).
@@ -560,6 +562,11 @@ export interface RuntimeDialog {
    * window taller and reads it again; "keep": it is on screen in full, and the window stays as it is until it closes.
    */
   tallWindow?: "grow" | "keep";
+  /**
+   * M-5670: read the live card from a styled pane capture (`capture-pane -p -e`) when selection is shown only by ANSI
+   * SGR highlight (e.g. OpenCode's horizontal buttons). Called by the daemon only while this dialog is active.
+   */
+  remoteCardStyled?(styledPane: string): RemoteCard | null;
   /** Optional static presentation category; only structural predicates qualify. */
   interactionKind?: InteractionKind;
   /**
