@@ -106,6 +106,13 @@ export class HubTestQuestions {
     return now - t.created_at >= HUB_TEST_SLOW_MS ? { state: "failed", reason: "slow", at: t.created_at + HUB_TEST_SLOW_MS } : { state: "testing" };
   }
 
+  /** An automatic test that needs to hear of a sharing policy: it waits for one, or may be about to end for want of one. Whatever the last result shows. */
+  waitsForPolicy(db: Database.Database, exposureId: string): boolean {
+    if (!this.automatic(db)) return false;
+    const last = latest(db, exposureId);
+    return !!last?.automatic && open(last, this.core.now()) || !!db.prepare("SELECT 1 FROM hub_test_first WHERE exposure_id=? AND owed=?").get(exposureId, AFTER_POLICY);
+  }
+
   // ── Starting one ────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** The owner's own request, from the Hub page or from their Fleet. */
@@ -119,7 +126,8 @@ export class HubTestQuestions {
       if (last && now - last.created_at < HUB_TEST_INTERVAL_MS) throw new HubTestRefusal("limited");
       const current = this.deps.link(row.fleet_id!), at = current?.current() ? current : undefined;
       if (at && !at.features.has(HUB_TEST_QUESTION_CAPABILITY)) throw new HubProtocolError("incompatible");
-      this.insert(db, tx, row, { automatic: false, requestId: ctx.requestId, person, offline: !at });
+      // Not connected, and a test is still open: that one goes on once the Fleet is back, so it stays the one there is.
+      if (at || !last || !open(last, now) || last.exposure_revision !== row.revision) this.insert(db, tx, row, { automatic: false, requestId: ctx.requestId, person, offline: !at });
       const after = this.view(db, row)!;
       effect?.(db, tx, after);
       return { view: after, link: at };
@@ -136,23 +144,23 @@ export class HubTestQuestions {
 
   /**
    * After this Fleet's shared agents arrived, or its link came up: each agent shared here for the first time is owed one
-   * automatic test. It is owed no longer once one was sent. A test that ended for want of a sharing policy leaves one owed
-   * for when that policy is saved (`ready`), and for nothing else that happens to the shared agents. Not owed at all:
+   * automatic test. It is owed no longer once one was sent. A test that ended for want of a sharing policy leaves one that
+   * waits for that policy (policyReady), and for nothing else that happens to the shared agents. Not owed at all:
    * agents shared before this version, from a Fleet that can't take a test, or while automatic tests are off. Their owner
    * has the button.
    */
-  shared(link: HubLinkContext, ready?: string): void {
+  shared(link: HubLinkContext): void {
     if (!link.current()) return;
     const capable = link.features.has(HUB_TEST_QUESTION_CAPABILITY), owner = personKeyString(link.owner);
     const started = this.core.atomic((db, tx) => {
       const automatic = capable && this.automatic(db);
       const rows = db.prepare(`SELECT e.*, f.owed AS owed FROM hub_exposures e LEFT JOIN hub_test_first f ON f.exposure_id=e.id
-        WHERE e.fleet_id=? AND e.owner=? AND ${exposureSharedSql("e")} AND (f.owed IS NULL OR f.owed=? OR f.owed=? AND e.id=?)`).all(link.fleetId, owner, OWED, AFTER_POLICY, ready ?? null) as (ExposureRow & { owed: number | null })[];
+        WHERE e.fleet_id=? AND e.owner=? AND ${exposureSharedSql("e")} AND (f.owed IS NULL OR f.owed=?)`).all(link.fleetId, owner, OWED) as (ExposureRow & { owed: number | null })[];
       let n = 0;
       for (const { owed, ...row } of rows) {
         if (owed === null) db.prepare("INSERT INTO hub_test_first VALUES(?,?)").run(row.id, automatic ? OWED : NOT_OWED);
         const last = latest(db, row.id);
-        if (!automatic || ready && ready !== row.id || exposureOf(row).state !== "published" || last && open(last, this.core.now())) continue;
+        if (!automatic || exposureOf(row).state !== "published" || last && open(last, this.core.now())) continue;
         this.insert(db, tx, row, { automatic: true, requestId: randomUUID() });
         this.owe(db, row.id, NOT_OWED);
         n++;
@@ -162,11 +170,15 @@ export class HubTestQuestions {
     if (started) this.deps.wake(link);
   }
   private owe(db: Database.Database, exposureId: string, owed: number): void { db.prepare("UPDATE hub_test_first SET owed=? WHERE exposure_id=?").run(owed, exposureId); }
-  /** This agent has a sharing policy on its owner's Fleet now: the first test, if it waits for that, runs. */
+  private due(db: Database.Database, exposureId: string): void { db.prepare("UPDATE hub_test_first SET owed=? WHERE exposure_id=? AND owed=?").run(OWED, exposureId, AFTER_POLICY); }
+  /** This agent (the link's own) has a sharing policy now: its first test, if it waits for that, runs, or runs once sharing is resumed. */
   policyReady(link: HubLinkContext, exposureId: string): void {
-    this.core.atomic(db => this.testable(db, exposureId, personKeyString(link.owner)));
-    const waiting = this.core.atomic(db => { const last = latest(db, exposureId); return !!last && open(last, this.core.now()); });
-    if (waiting) this.policySaved.add(exposureId); else this.shared(link, exposureId);
+    const waiting = this.core.atomic(db => {
+      const last = latest(db, exposureId), wait = !!last && open(last, this.core.now());
+      if (!wait) this.due(db, exposureId);
+      return wait;
+    });
+    if (waiting) this.policySaved.add(exposureId); else this.shared(link);
   }
 
   private insert(db: Database.Database, tx: HubTx, row: ExposureRow, input: { automatic: boolean; requestId: string; person?: PersonKey; offline?: boolean }): void {
@@ -262,12 +274,14 @@ export class HubTestQuestions {
       const reason = r.reasonCode ?? (r.stage === "queued" ? t.reason_code : null);
       db.prepare("UPDATE hub_test_questions SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?").run(r.stage, r.sequence, reason, now, t.id);
       if (TERMINAL.has(r.stage)) this.audit(tx, t, "agent-test.ended", { kind: "member", fleetId: link.fleetId }, r.reasonCode ?? r.stage);
-      const saved = TERMINAL.has(r.stage) && this.policySaved.delete(t.exposure_id);
-      if (r.reasonCode !== TEST_NO_POLICY) return false;
+      if (!TERMINAL.has(r.stage)) return false;
+      const saved = this.policySaved.delete(t.exposure_id);
+      if (r.reasonCode !== TEST_NO_POLICY) { if (saved) this.owe(db, t.exposure_id, NOT_OWED); return false; }   // one more would only say the same
       if (t.automatic) this.owe(db, t.exposure_id, AFTER_POLICY);
-      return saved ? t.exposure_id : false;
+      if (saved) this.due(db, t.exposure_id);
+      return saved;
     });
-    if (again) this.shared(link, again);
+    if (again) this.shared(link);
     return r;
   }
 

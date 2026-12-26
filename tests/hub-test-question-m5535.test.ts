@@ -195,6 +195,41 @@ describe("why a test didn't work", () => {
     expect(o.questions()).toHaveLength(2); await w.rig.close();
   });
 
+  it("the Fleet is told which agents wait for a policy, whatever their last result shows", async () => {
+    const w = await shared(), q = w.questions()[0]!;
+    const waits = async () => ((await w.rig.http.owner!({ op: "view", input: {} } as never, w.link)).result as any).value.exposures[0].testAfterPolicy;
+    expect(await waits(), "its result may be on its way").toBe(true);
+    w.advance(11 * 60_000); expect(await w.shown()).toMatchObject({ reason: "slow" }); expect(await waits()).toBe(true);
+    await w.receipt(q, "failed", "test-no-policy"); expect(await waits()).toBe(true);
+    // Off the link, its owner presses the button: that one says "offline" and is never sent.
+    (w.link as unknown as { alive: boolean }).alive = false;
+    expect((await w.press()).json.test).toMatchObject({ state: "failed", reason: "offline" });
+    await w.reconnect();
+    expect(await w.shown()).toMatchObject({ reason: "offline" }); expect(await waits()).toBe(true); expect(w.questions()).toHaveLength(1);
+    await saved(w); await saved(w); await w.settle();
+    expect(w.questions(), "one more, and only the automatic one").toHaveLength(2);
+    expect(w.rig.db.prepare("SELECT automatic, stage FROM hub_test_questions ORDER BY created_at, rowid").all()).toEqual([{ automatic: 1, stage: "failed" }, { automatic: 0, stage: "failed" }, { automatic: 1, stage: "queued" }]);
+    await w.answer(w.questions()[1]!); expect(await waits()).toBeUndefined();
+  });
+
+  it("pressed while the Fleet is away and a test is still open: that test stays, and goes on when the Fleet is back", async () => {
+    const w = await shared(), q = w.questions()[0]!; w.advance(2 * 60_000);
+    (w.link as unknown as { alive: boolean }).alive = false;
+    expect((await w.press()).json.test).toMatchObject({ state: "failed", reason: "offline" });
+    await w.reconnect(); await both(w, { state: "testing" });
+    expect(new Set(w.questions().map(x => x.identity.messageId))).toEqual(new Set([q.identity.messageId]));
+    await w.receipt(q, "failed", "test-no-policy"); await saved(w); await w.settle();
+    expect(new Set(w.questions().map(x => x.identity.messageId)).size).toBe(2);
+  });
+
+  it("a policy saved while sharing is paused: the test runs once sharing is resumed", async () => {
+    const w = await shared(); await w.receipt(w.questions()[0]!, "failed", "test-no-policy");
+    const pause = async (paused: 0 | 1) => { w.rig.db.prepare("UPDATE hub_exposures SET sharing_paused=?, sharing_epoch=sharing_epoch+1").run(paused); await w.reconnect(); };   // either one reconnects the Fleet
+    await pause(1); await saved(w); await w.settle(); expect(w.questions()).toHaveLength(1);
+    await pause(0); expect(w.questions()).toHaveLength(2);
+    await w.reconnect(); expect(new Set(w.questions().map(x => x.identity.messageId)).size, "and only once").toBe(2);
+  });
+
   it("a policy saved while the no-policy result is still on its way isn't missed", async () => {
     const w = await shared(), q = w.questions()[0]!;
     await w.rig.http.owner!({ op: "test", input: { exposureId: w.agent.id, after: "policy" }, operationId: randomUUID() } as never, w.link);

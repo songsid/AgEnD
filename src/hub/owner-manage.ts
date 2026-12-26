@@ -399,12 +399,12 @@ export class HubOwnerManage {
     const fleet = this.d.core.deps.store.read().fleets.find(f => f.id === link.fleetId);
     const kept = !!fleet && !!db.prepare(`SELECT 1 FROM hub_stopped_ask_lists WHERE exposure_id=? AND owner=? AND fleet_id=? AND generation=? AND expires_at>?`)
       .get(row.id, row.owner, link.fleetId, fleet.generation, now);
-    const test = link.features.has(HUB_TEST_QUESTION_CAPABILITY) ? this.d.tests?.view(db, row) : undefined;
+    const tests = link.features.has(HUB_TEST_QUESTION_CAPABILITY) ? this.d.tests : undefined, test = tests?.view(db, row);
     const findable = roomDiscoverySupported(db) ? roomDiscoveryView(db, e) : null;
     return { id: row.id, revision: row.revision, displayName: row.display_name, state: e.state, sharingEpoch: row.sharing_epoch ?? 0,
       grantCount: counts.n, earliestExpiry: counts.soonest, quotaVisible: this.d.quota.visible(row.id, db),
       findable: findable ? { on: findable.findable, available: findable.available, revision: findable.revision } : { on: false, available: false, revision: 0 },
-      previousList: kept, ...(test ? { test } : {}) };
+      previousList: kept, ...(test ? { test } : {}), ...(tests?.waitsForPolicy(db, row.id) ? { testAfterPolicy: true as const } : {}) };
   }
   private grantPage(db: Database.Database, row: ExposureRow, after: { id: string } | null, budget?: number) {
     const now = this.d.core.now();

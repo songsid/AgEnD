@@ -990,14 +990,12 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const testLater = () => options.log("info", "Hub test question awaits the next connection");
       /** #5946: a policy saved while the Hub couldn't be told: each new link asks which first tests still wait for one that is here now. */
       const testsAfterPolicy = async (l: HubMemberLink): Promise<void> => {
-        if (!l.features.has(HUB_TEST_QUESTION_CAPABILITY) || !exposures.list().some(row => row.committed?.exposure.state === "published" && !sharingGate.sharingPolicyMissing(row.committed.exposure.id))) return;
+        if (!l.features.has(HUB_TEST_QUESTION_CAPABILITY) || !exposures.list().some(row => row.committed && !sharingGate.sharingPolicyMissing(row.committed.exposure.id))) return;
         let cursor: string | undefined;
         do {
           const page = await owner.call("view", cursor ? { cursor } : {});
-          for (const { id, test } of page.exposures) {
+          for (const { id, testAfterPolicy: waits } of page.exposures) {
             if (!l.current() || !live()) return;
-            // Testing: it may be about to end for want of the policy, on evidence still on its way to the Hub.
-            const waits = test?.state === "testing" || test?.state === "failed" && test.reason === "policy" && test.runs;
             if (waits && !sharingGate.sharingPolicyMissing(id)) await testAfterPolicy(id).catch(testLater);
           }
           cursor = page.cursor;

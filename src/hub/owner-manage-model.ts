@@ -91,7 +91,9 @@ export const ownerSummarySchema = z.strictObject({ id: uuid, revision: epoch, di
   grantCount: z.number().int().min(0), earliestExpiry: epoch.nullable(), quotaVisible: z.boolean(),
   findable: z.strictObject({ on: z.boolean(), available: z.boolean(), revision: epoch }), previousList: z.boolean(),
   /** #5946: its last test question, only to a Fleet with test-question-v1. */
-  test: hubTestViewSchema.optional() });
+  test: hubTestViewSchema.optional(),
+  /** #5946: its automatic test is to be told (after "policy") when the agent has a sharing policy. */
+  testAfterPolicy: z.literal(true).optional() });
 export const ownerGrantSchema = z.strictObject({ id: uuid, revision: epoch, expiresAt: epoch, expired: z.boolean(), approvedAt: epoch,
   subject: z.union([
     z.strictObject({ kind: z.literal("person"), person, name, login: name }),

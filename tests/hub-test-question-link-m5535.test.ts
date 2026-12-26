@@ -70,6 +70,19 @@ it("a policy saved while the Hub can't be reached: the test runs once when the l
   await again(); await new Promise(resolve => setTimeout(resolve, 200)); expect(w.inputs).toHaveLength(1);
 }, 60_000);
 
+it("the Hub can't be reached, the owner tests it there, then saves the policy: back on the link the first test runs once, theirs never", async () => {
+  const w = await world(); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true });
+  let n = w.links.length; await w.hub.down(); await vi.waitFor(() => expect(w.links.slice(n)).toContain("offline"), 10_000);
+  w.hub.db.prepare("UPDATE hub_test_questions SET created_at=created_at-60000").run();      // a minute later
+  const id = w.hub.db.prepare("SELECT id FROM hub_exposures").pluck().get();
+  await vi.waitFor(async () => expect((await w.hub.olivia("POST", `/hub/v1/exposures/${id}/test`, {})).test).toMatchObject({ state: "failed", reason: "offline" }), 5_000);
+  w.policy(1); n = w.links.length; await w.hub.up(); await vi.waitFor(() => expect(w.links.slice(n)).toContain("online"), 20_000);
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), 10_000);
+  await w.answer(); await w.both({ state: "answered", at: expect.any(Number) });
+  expect(w.inputs).toHaveLength(1);
+  expect(w.hub.db.prepare("SELECT automatic, stage FROM hub_test_questions ORDER BY created_at, rowid").all()).toEqual([{ automatic: 1, stage: "failed" }, { automatic: 0, stage: "failed" }, { automatic: 1, stage: "answered" }]);
+}, 60_000);
+
 it("a policy that asks the owner about each question: waits for that approval, then goes on; declined is not an answer", async () => {
   const w = await world(); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true }); w.policy(3);
   await w.both({ state: "approval" });
