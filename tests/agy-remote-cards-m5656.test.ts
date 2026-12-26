@@ -22,7 +22,8 @@ import type { RemoteCard } from "../src/backend/types.js";
 const fixtures = join(import.meta.dirname, "fixtures");
 const readFixture = (rel: string) => readFileSync(join(fixtures, rel), "utf8");
 const backend = () => new AntigravityBackend("/nonexistent-agy-5656", "/nonexistent-home", "/nonexistent-agend");
-const runtimeMatches = (pane: string) => backend().getRuntimeDialogs().filter(d => (Daemon as any).dialogMatches(d, pane));
+const sharedRuntimeDialogs = backend().getRuntimeDialogs();
+const runtimeMatches = (pane: string) => sharedRuntimeDialogs.filter(d => (Daemon as any).dialogMatches(d, pane));
 
 function makeSimIo(initial: string, onKey: (pane: string, key: RemoteCardKey) => string) {
   let pane = initial;
