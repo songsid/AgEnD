@@ -9,7 +9,7 @@
   </picture>
 </p>
 
-AgEnD 2.3's last release is 2.3.5; the current stable line is 2.4 ([What's new in 2.4](whats-new-2.5.md)). This page is for people coming from 2.2.x (2.2.5 and 2.2.6 in particular). It starts with what to do when you upgrade, then lists the command changes, then the new features grouped by area. Already on 2.3.4 or a 2.3.5 beta? Start with [New in 2.3.5](#new-in-235). On 2.3.3? Read [New in 2.3.4](#new-in-234) too. On 2.3.1 or 2.3.2? Read [New in 2.3.2](#new-in-232) as well; 2.3.3's changes are in the [CHANGELOG](CHANGELOG.md). For what 2.2 added, see [What's new in 2.2](https://songsid.github.io/AgEnD/docs/whats-new-2-2/).
+AgEnD 2.3's last release is 2.3.5; the current stable line is 2.5 ([What's new in 2.5](whats-new-2.5.md)). This page is for people coming from 2.2.x (2.2.5 and 2.2.6 in particular). It starts with what to do when you upgrade, then lists the command changes, then the new features grouped by area. Already on 2.3.4 or a 2.3.5 beta? Start with [New in 2.3.5](#new-in-235). On 2.3.3? Read [New in 2.3.4](#new-in-234) too. On 2.3.1 or 2.3.2? Read [New in 2.3.2](#new-in-232) as well; 2.3.3's changes are in the [CHANGELOG](CHANGELOG.md). For what 2.2 added, see [What's new in 2.2](https://songsid.github.io/AgEnD/docs/whats-new-2-2/).
 
 ## New in 2.3.5
 
