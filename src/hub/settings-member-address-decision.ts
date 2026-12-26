@@ -66,6 +66,12 @@ export const HUB_MEMBER_RELOCATION_MIGRATION: HubMigration = Object.freeze({ com
 } });
 const same = (a: unknown, b: unknown) => canonicalArguments(a) === canonicalArguments(b);
 const refuse = (): never => { throw new HubMemberAddressError("recovery"); };
+const NOTICE_RETENTION_MS = 30 * 86_400_000;
+const NOTICE_OPEN_LIMIT = 1024;
+// A notice stays open until both host and every targeted person have read it; missing host/person targets fail closed.
+const OPEN_NOTICE = `(EXISTS (SELECT 1 FROM hub_member_address_targets t WHERE t.notice_id=n.id AND t.state<>'read')
+  OR NOT EXISTS (SELECT 1 FROM hub_member_address_targets t WHERE t.notice_id=n.id AND t.kind='host')
+  OR NOT EXISTS (SELECT 1 FROM hub_member_address_targets t WHERE t.notice_id=n.id AND t.kind='person'))`;
 const TABLES = ["hub_member_address_head", "hub_member_address_operations", "hub_member_address_notices", "hub_member_address_targets"];
 export const HUB_MEMBER_ADDRESS_MIGRATION: HubMigration = Object.freeze({ component: "s5-member-address", version: 1, up(db: Database.Database) {
   const present = TABLES.map(name => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
@@ -123,6 +129,26 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
   };
   // Only the closed expected schema is persisted. issuerPublicKey is checked by readHubMemberTls, not duplicated.
   const snapshot = () => expectedSchema.parse(inspect());
+  const now = () => options.now?.() ?? Date.now();
+  /**
+   * M-5639: delete finished (all-read) member address notices strictly older than 30 days along with their targets.
+   * Never deletes unread/partially-read notices, and never deletes hub_member_address_operations (committed-operation proof).
+   */
+  const pruneNotices = (at: number): void => {
+    const expired = db.prepare(`SELECT n.id FROM hub_member_address_notices n
+      WHERE typeof(CASE WHEN json_valid(n.body) THEN json_extract(n.body,'$.at') END)='integer'
+        AND (CASE WHEN json_valid(n.body) THEN json_extract(n.body,'$.at') END) < ?
+        AND EXISTS (SELECT 1 FROM hub_member_address_operations o WHERE o.id=n.id AND o.body=n.body)
+        AND NOT ${OPEN_NOTICE}`)
+      .all(at - NOTICE_RETENTION_MS) as { id: string }[];
+    if (!expired.length) return;
+    const delTargets = db.prepare("DELETE FROM hub_member_address_targets WHERE notice_id=?");
+    const delNotice = db.prepare("DELETE FROM hub_member_address_notices WHERE id=?");
+    for (const { id } of expired) {
+      delTargets.run(id);
+      delNotice.run(id);
+    }
+  };
   const api = {
     hubId, inspect: snapshot, affected: () => structuredClone(stateFleets()), head: () => { transport.readVersion(); return head(); },
     close: () => headDecode.close(),
@@ -188,8 +214,10 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
       const check = () => { proof(current); if (!same(snapshot(), op.expected) || !same(stateFleets(), op.affected) || !linksHeld(0)) throw new HubMemberAddressError("stale"); };
       return db.transaction(() => {
         check();
-        if ((db.prepare("SELECT count(*) n FROM hub_member_address_notices").get() as { n: number }).n >= 1024) throw new HubMemberAddressError("busy");
-        try { retireCompanyJoinForWebAddress(db, options.now?.() ?? Date.now()); }
+        const at = now();
+        pruneNotices(at);
+        if ((db.prepare(`SELECT count(*) n FROM hub_member_address_notices n WHERE ${OPEN_NOTICE}`).get() as { n: number }).n >= NOTICE_OPEN_LIMIT) throw new HubMemberAddressError("busy");
+        try { retireCompanyJoinForWebAddress(db, at); }
         catch (e) {
           if (e instanceof CompanyJoinWindowError) throw new HubMemberAddressError("joining", e.retryAt);
           if (e instanceof HubProtocolError && e.code === "backpressure") throw new HubMemberAddressError("busy");
@@ -262,8 +290,17 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
       proof(current); api.head();
       if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new HubMemberAddressError("invalid");
       const target = recipient.kind === "host" ? hubId : personKeyString(person.parse(recipient.person));
-      const rows = db.prepare(`SELECT n.id,t.state FROM hub_member_address_notices n JOIN hub_member_address_targets t ON n.id=t.notice_id
-        WHERE t.kind=? AND t.target=? AND n.revision<? ORDER BY n.revision DESC LIMIT 101`).all(recipient.kind, target, before ?? Number.MAX_SAFE_INTEGER) as { id: string; state: string }[];
+      const readRows = () => {
+        if (!db.readonly) pruneNotices(now());
+        return db.prepare(`SELECT n.id,t.state FROM hub_member_address_notices n JOIN hub_member_address_targets t ON n.id=t.notice_id
+          WHERE t.kind=? AND t.target=? AND n.revision<? ORDER BY n.revision DESC LIMIT 101`).all(recipient.kind, target, before ?? Number.MAX_SAFE_INTEGER) as { id: string; state: string }[];
+      };
+      const rows = !db.readonly && !db.inTransaction ? db.transaction(() => {
+        proof(current); api.head();
+        const out = readRows();
+        proof(current);
+        return out;
+      }).immediate() : readRows();
       const visible = rows.slice(0, 100).map(row => {
         const op = readOperation(db, row.id), all = recipient.kind === "host" || recipient.kind === "person" && personKeyString(op.administrator) === target;
         return { id: op.id, revision: op.revision, at: op.at, state: row.state, action: "reconnect" as const, webOrigin: op.webOrigin,
@@ -280,9 +317,11 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
         if (!row) throw new HubMemberAddressError("denied");
         if (row.state === "read") return;
         if (row.state !== "unread") return refuse();
-        transport.mutate({ at: options.now?.() ?? Date.now(), requestId: id, actor: recipient.kind === "host" ? { kind: "local-host" } : { kind: "person", person: recipient.person }, action: "hub.member-address.notice-read", result: "completed" }, () => {
+        const at = now();
+        transport.mutate({ at, requestId: id, actor: recipient.kind === "host" ? { kind: "local-host" } : { kind: "person", person: recipient.person }, action: "hub.member-address.notice-read", result: "completed" }, () => {
           if (db.prepare("UPDATE hub_member_address_targets SET state='read' WHERE notice_id=? AND kind=? AND target=? AND state='unread'").run(id, recipient.kind, target).changes !== 1) return refuse();
         });
+        pruneNotices(at);
         proof(current);
       }).immediate();
     },
