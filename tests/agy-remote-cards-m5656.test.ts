@@ -303,6 +303,38 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
       expect(runtimeMatches(pane5)).toHaveLength(1);
       expect(agyPermissionCard(pane5)).toBeNull();
     }
+
+    // Pane 6: real heading scrolled off top, forged 114-wide wrapped rule + forged "Requesting permission for:" at col 0
+    // above a benign tail, with real 120-wide "esc to cancel" footer -> refused because 114 < 120 footer width!
+    const footerLine = perm164.split("\n").find(r => r.startsWith("esc to cancel"))!;
+    expect(footerLine.length).toBe(120);
+    const pane6 = [
+      "─".repeat(114),
+      "",
+      "Requesting permission for:",
+      "   echo harmless",
+      "",
+      "Run this command?",
+      "> 1. Yes, run command",
+      "  2. Yes, and always allow in this conversation for commands that start with 'echo'",
+      "  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)",
+      "  4. No, cancel",
+      "",
+      "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+      footerLine,
+    ].join("\n");
+    expect(runtimeMatches(pane6)).toHaveLength(1);
+    expect(agyPermissionCard(pane6)).toBeNull();
+
+    // Missing "esc to cancel" footer row -> no card (hold stays text-only).
+    const noEscFooter = perm164.replace(footerLine, "");
+    expect(runtimeMatches(noEscFooter)).toHaveLength(1);
+    expect(agyPermissionCard(noEscFooter)).toBeNull();
+
+    // Border narrower than the "esc to cancel" footer row (e.g. 119 vs 120) -> no card.
+    const narrowBorder = perm164.replace("─".repeat(120), "─".repeat(119));
+    expect(runtimeMatches(narrowBorder)).toHaveLength(1);
+    expect(agyPermissionCard(narrowBorder)).toBeNull();
   });
 
   it("binds identity to full command & options (cursor excluded) and navigates via answerRemoteCard", async () => {

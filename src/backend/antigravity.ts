@@ -349,11 +349,13 @@ function agyPermissionPromptActive(pane: string): boolean {
 /**
  * M-5656: remote card for agy 1.6.4's unwrapped numbered permission prompt ("Requesting permission for:" ...
  * "Run this command?"). Stricter than the hold: requires sequential numbered options (1..N) with exactly one cursor,
- * an explicit upper border within 40 rows whose first non-blank row below it is "Requesting permission for:" and last
- * non-blank row before options is "Run this command?", every command row strictly between them indented by at least
- * 3 spaces (real agy 1.6.4 wraps >114-col lines at column 0 — any column-0 row returns null so wrapped or forged
- * commands offer zero approving buttons and stay held for the dashboard/terminal), no duplicate heading, no collapsed
- * `… +N lines` block, and strict SHA-256 identity binding (cursor excluded). Always humanOnly + webOnly.
+ * the "esc to cancel" footer row below the options, an explicit full-width column-0 `─` border within 40 rows that is
+ * at least as wide as that footer row (excluding forged 114-col wrapped rules even if the real heading scrolled off),
+ * first non-blank row below border = "Requesting permission for:", last non-blank row before options =
+ * "Run this command?", every command row strictly between them indented by at least 3 spaces (real agy 1.6.4 wraps
+ * >114-col lines at column 0 — any column-0 row returns null so wrapped or forged commands offer zero approving
+ * buttons and stay held for the dashboard/terminal), no duplicate heading, no collapsed `… +N lines` block, and strict
+ * SHA-256 identity binding (cursor excluded). Always humanOnly + webOnly.
  */
 export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   if (pane.length > SELECTION_REQUEST_MAX) return null;
@@ -404,15 +406,17 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
     rawOptionRows.push(row.replace(/^([ ]{0,2})[>❯›] /, "$1  "));
   }
   if (!hasAllow || !hasDeny || cursor === null || numbered !== true || options.length < 2 || options.length > 8) return null;
-  // Require an explicit upper border within 40 rows above the options, anchored directly on agy 1.6.4's
-  // "Requesting permission for:" heading as the first non-blank row below that border. Any scrolled-off, >40-row,
-  // fake-rule-inside-command, or unnumbered/borderless layout stays held text-only (fail closed).
+  // Require the "esc to cancel" footer row below the options, and a full-width column-0 rule border at least as wide
+  // as that footer row (real agy 1.6.4 wraps long commands at <=114 cols while its own rule and footer span the full
+  // 120-col pane, closing Pane 6 even when the real heading scrolled off the top).
+  const escFooter = rows.slice(lastOpt + 1).find(r => /^esc to cancel\b/.test(r));
+  if (!escFooter) return null;
   let border = -1;
   const minRow = Math.max(0, firstOpt - 40);
   for (let i = firstOpt - 1; i >= minRow; i--) {
     if (AGY_CARD_BORDER.test(rows[i]!) || AGY_CARD_BOX_EDGE.test(rows[i]!)) { border = i; break; }
   }
-  if (border < 0) return null;
+  if (border < 0 || !AGY_RULE_ROW.test(rows[border]!) || rows[border]!.length < escFooter.length) return null;
   if (agyInOpenFence(rows, border)) return null;
   const rawBody = rows.slice(border + 1, firstOpt);
   const firstBodyIndex = rawBody.findIndex(r => r.trim() !== "");
