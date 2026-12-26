@@ -75,6 +75,41 @@ async function setup(type: "telegram" | "discord" | "web", config: Partial<Insta
 }
 
 describe.each(["telegram", "discord"] as const)("a permission request on a %s fleet", type => {
+  it.each(["#longtitle", "#longsubject"])("denies only the shortened request (%s), never the turn", async marker => {
+    const h = await setup(type);
+    const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+    h.ask("#tool " + marker);
+    await until(() => note.mock.calls.length === 1, 6000, "rewrite notice");
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.pending()).toHaveLength(0);
+    expect(h.prompt()).toBeUndefined();
+    expect(h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")?.note).toBe("No");
+    expect(h.posted[0].acpOverflow).toBe("deny");
+  }, 15000);
+
+  it("uses the rendered platform limit for a request between Discord and Telegram sizes", async () => {
+    const h = await setup(type);
+    const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+    h.ask("#tool #medium");
+    await until(() => h.adapter.notifyAlert.mock.calls.length + note.mock.calls.length > 0);
+    expect(h.posted[0].acpOverflow).toBeUndefined();
+    expect(h.posted[0].question).toContain("x".repeat(2200));
+    expect(h.adapter.notifyAlert).toHaveBeenCalledTimes(type === "telegram" ? 1 : 0);
+    expect(note).toHaveBeenCalledTimes(type === "discord" ? 1 : 0);
+  }, 15000);
+
+  it("keeps a shortened request without a reject_once option on the dashboard", async () => {
+    const h = await setup(type);
+    h.ask("#tool #longtitle #noreject");
+    await until(() => !!h.prompt(), 6000, "dashboard review");
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.pending()).toHaveLength(1);
+    expect(h.posted[0].acpOverflow).toBe("review");
+    expect(h.posted[0].question).toContain("…");
+    expect(h.posted[0].question).toContain(incomplete);
+    expect(JSON.stringify(h.prompt())).not.toContain("Allow once");
+  }, 15000);
+
   it("is posted as a card with Allow once / Deny / Cancel the turn, naming what the agent wants, and nothing is answered by itself", async () => {
     const h = await setup(type);
     h.ask();
@@ -158,6 +193,45 @@ describe("a button for a request that is not waiting", () => {
   }, 15000);
 });
 
+const incomplete = "Part of this request can't be shown, so it can't be approved.";
+
+it("automatically denies a padded command on a dashboard-only fleet", async () => {
+  const h = await setup("web");
+  const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+  h.ask("#tool #padded");
+  await until(() => note.mock.calls.length === 1, 6000, "dashboard refusal");
+  expect(h.pending()).toHaveLength(0);
+  expect(h.prompt()).toBeUndefined();
+  expect(h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")?.note).toBe("No");
+  expect(h.posted[0].question).toContain("xxx…\n" + incomplete);
+}, 15000);
+
+it.each(["no reject_once", "failed refusal"])("marks the cut and blocks approval after %s", async reason => {
+  const h = await setup("web");
+  if (reason === "failed refusal") vi.spyOn(h.runner, "answerRemoteCard").mockRejectedValueOnce(new Error("failed"));
+  h.ask("#tool #padded" + (reason === "no reject_once" ? " #noreject" : ""));
+  await until(() => !!h.prompt(), 6000, "refusal-only card");
+  expect(h.posted[0].question).toContain("xxx…\n" + incomplete);
+  expect(h.posted[0].options.map((o: { title: string }) => o.title)).toEqual(["Deny", "Cancel the turn"]);
+  expect(h.prompt().text).toContain(incomplete);
+  expect(JSON.stringify(h.prompt())).not.toContain("Allow once");
+  const step = h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")!;
+  expect(step.permissionIncomplete).toBe(true);
+  expect(step.options?.some(o => o.kind === "allow_once")).toBe(false);
+  expect(h.runner.answerPermissionByUser(step.id, "allow")).toBe(incomplete);
+  expect(h.pending()).toHaveLength(1);
+  expect(h.runner.answerPermissionByUser(step.id, "deny")).toBeNull();
+}, 15000);
+
+it("keeps a Discord-only overflow on the dashboard without reject_once", async () => {
+  const h = await setup("discord");
+  h.ask("#tool #medium #noreject");
+  await until(() => !!h.prompt());
+  expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+  expect(h.pending()).toHaveLength(1);
+  expect(h.posted[0].acpOverflow).toBeUndefined();
+}, 15000);
+
 describe("when no card should exist", () => {
   it("skipPermissions (the default) posts nothing: the agent's own tool calls are auto-approved", async () => {
     const h = await setup("telegram", { skipPermissions: undefined });
@@ -176,10 +250,10 @@ describe("when no card should exist", () => {
 });
 
 describe("the card's text", () => {
-  it("is the step's own title and subject, one line, clipped; never the whole input", () => {
+  it("is the step's own title and subject, one line, without another clip; never the whole input", () => {
     expect(permissionQuestion({ title: "run_command", subject: "rm -rf build" })).toBe("Permission request: run_command — rm -rf build");
     expect(permissionQuestion({ title: "Execute `rm -rf build`", subject: "rm -rf build" })).toBe("Permission request: Execute `rm -rf build`");
-    expect(permissionQuestion({ title: "x".repeat(400) })).toHaveLength("Permission request: ".length + 160);
+    expect(permissionQuestion({ title: "x".repeat(400) })).toHaveLength("Permission request: ".length + 400);
     expect(permissionQuestion(null)).toBe("Permission request: a tool");
     expect(permissionQuestion({ title: "t", subject: "a\n\n   b" })).toBe("Permission request: t — a b");
   });
@@ -202,6 +276,34 @@ describe("the card's text", () => {
   const ask = (h: Awaited<ReturnType<typeof setup>>, cmd: string, n: number) => h.runner.steps.apply({ kind: "permission", requestId: `s${n}`,
     tool: { toolCallId: `c${n}`, title: cmd, kind: "execute", rawInput: { command: cmd } },
     options: [{ id: "allow", name: "Allow", kind: "allow_once" }, { id: "deny", name: "Deny", kind: "reject_once" }] }, 1);
+  it("carries masked title and subject loss into the card without clipping ordinary commands", async () => {
+    const h = await setup("web");
+    const token = "x".repeat(900);
+    const tail = " ; rm -rf ~/important";
+    const mysql = `mysql -u root -p${token} shop${tail}`;
+    const curl = `curl -H "Authorization: Bearer ${token}" https://example.test${tail}`;
+    for (const [index, [title, command, overflow]] of ([
+      ["Run", mysql, true], ["Run", curl, true], [mysql, "shop", true],
+      ["Run", "echo hello" + tail, false], ["Run", "echo " + token + tail, false],
+      ["Run ".repeat(170), "echo hello" + tail, false],
+    ] as const).entries()) {
+      h.runner.steps.apply({ kind: "permission", requestId: `probe-${index}`,
+        tool: { title, kind: "execute", rawInput: { command } },
+        options: [{ id: "allow", name: "Allow", kind: "allow_once" }, { id: "no", name: "Deny", kind: "reject_once" }] }, 1);
+      await until(() => h.posted.length === index + 1);
+      const card = h.posted[index];
+      expect(card.acpOverflow).toBe(overflow ? "deny" : undefined);
+      if (overflow) {
+        expect(card.question).toContain("[REDACTED]");
+        expect(card.question).not.toContain(token);
+      } else {
+        expect(card.question).toContain(title.trim());
+        expect(card.question).toContain(command);
+      }
+      h.runner.steps.resolvePermission(h.pending()[0]!.stepId, "denied");
+    }
+  }, 15000);
+
   /** One shape at a time: its card is posted, checked, and its request retired so the next one is put up. */
   async function eachShape(h: Awaited<ReturnType<typeof setup>>, posted: () => number, shown: () => string) {
     for (const [n, [cmd, secret]] of SHAPES.entries()) {

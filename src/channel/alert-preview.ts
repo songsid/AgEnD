@@ -3,6 +3,15 @@ import { t } from "../locale.js";
 export const DISCORD_MAX_LENGTH = 2000;
 export const TELEGRAM_MAX_LENGTH = 4096;
 
+export function chatLimit(platform: string): number {
+  return platform === "discord" ? DISCORD_MAX_LENGTH : platform === "telegram" ? TELEGRAM_MAX_LENGTH : Infinity;
+}
+
+// Match the full, unshortened option. A "No," prefix alone says nothing about the action.
+export function isRefusalTitle(title: string): boolean {
+  return /^(?:no|no, cancel|no, deny|no, deny access|cancel|deny|decline|reject|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i.test(title.trim());
+}
+
 /** A button prompt must fit one message. Keep both ends because a command
  * can start with a harmless-looking prefix and end with another action. */
 export function alertPreview(text: string, limit: number, approval = false): string {
