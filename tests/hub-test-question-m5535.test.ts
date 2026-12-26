@@ -51,6 +51,8 @@ async function world(o: { features?: readonly string[]; before?: (rig: NonNullab
 }
 type World = Awaited<ReturnType<typeof world>>;
 const shared = async (o: Parameters<typeof world>[0] = {}) => { const w = await world(o); await w.publish(w.agent); await w.settle(); return w; };
+/** The Fleet says that this agent has a sharing policy now. */
+const saved = (w: World, exposureId = w.agent.id) => w.rig.http.owner!({ op: "test", input: { exposureId, after: "policy" }, operationId: randomUUID() } as never, w.link);
 const both = async (w: World, view: unknown) => { expect(await w.shown()).toEqual(view); expect(await w.onFleet()).toEqual(view); };
 
 describe("the first share", () => {
@@ -92,6 +94,22 @@ describe("the first share", () => {
     await w.publish(w.exposure(w.agent.id, { state: "withdrawn" }) as never); await w.settle();
     await w.publish(w.exposure(w.agent.id, { revision: 2 })); await w.settle();
     expect(w.questions().filter(q => q.identity.exposureId === w.agent.id)).toHaveLength(1);
+  });
+
+  it("a second agent shared while the first one's question is still leaving: both arrive, once, on the same link", async () => {
+    const w = await world(), second = w.exposure(), go = w.rig.holdSends();
+    await w.publish(w.agent); await w.settle();
+    await w.publish(w.agent, second); await w.settle();
+    expect(w.questions()).toEqual([]);
+    go(); await w.settle();
+    expect(w.questions().map(q => q.identity.exposureId)).toEqual([w.agent.id, second.id]);
+  });
+
+  it("the Fleet comes back on a new link while a question is still leaving on the old one: it goes out on the new one", async () => {
+    const w = await world(), go = w.rig.holdSends();
+    await w.publish(w.agent); await w.settle(); await w.reconnect();
+    go(); await w.settle();
+    expect(w.rig.sent.filter(s => s.frame.type === "question").map(s => s.frame.linkEpoch)).toEqual([1, 2]);
   });
 
   it("isn't asked of agents that were shared before this version: they get the button only", async () => {
@@ -150,6 +168,31 @@ describe("why a test didn't work", () => {
     // Saving the policy again later asks nothing.
     await w.rig.http.owner!({ op: "test", input: { exposureId: w.agent.id, after: "policy" }, operationId: randomUUID() } as never, w.link); await w.settle();
     expect(w.questions()).toHaveLength(2);
+  });
+
+  it("waits for the policy alone: another agent shared, a new list or a new link asks nothing again and leaves its reason", async () => {
+    const w = await shared(), q = w.questions()[0]!, second = w.exposure(), at = w.now();
+    await w.receipt(q, "queued"); await w.receipt(q, "failed", "test-no-policy"); w.advance(5 * 60_000);
+    const first = () => w.questions().filter(x => x.identity.exposureId === w.agent.id), shows = async () => (await w.rig.call(w.o1, "GET", "/hub/v1/exposures")).json.mine.find((e: { id: string }) => e.id === w.agent.id).test;
+    await w.publish(w.agent); await w.settle();
+    await w.publish(w.agent, second); await w.settle();
+    await w.reconnect(); await w.publish(w.agent, second); await w.settle();
+    expect(first()).toHaveLength(1);
+    expect(await shows()).toEqual({ state: "failed", reason: "policy", at, runs: true });
+    await saved(w); await saved(w, second.id); await w.settle();
+    expect(first()).toHaveLength(2);
+    await w.receipt(first()[1]!, "failed", "test-agent-stopped"); await saved(w); await w.publish(w.agent, second); await w.settle();
+    expect(first(), "one save, one more test").toHaveLength(2);
+  });
+
+  it("the owner tests it themselves meanwhile: answered, a policy saved later asks nothing; ended for the policy again, it still runs once", async () => {
+    const w = await shared(); await w.receipt(w.questions()[0]!, "failed", "test-no-policy"); w.advance(60_000);
+    await w.press(); await w.settle(); await saved(w);                    // saved while their own test is still open
+    await w.receipt(w.questions()[1]!, "failed", "test-no-policy"); await w.settle();
+    expect(w.questions()).toHaveLength(3);
+    const o = await shared(); await o.receipt(o.questions()[0]!, "failed", "test-no-policy"); o.advance(60_000);
+    await o.press(); await o.settle(); await o.answer(o.questions()[1]!); await saved(o); await o.settle();
+    expect(o.questions()).toHaveLength(2); await w.rig.close();
   });
 
   it("a policy saved while the no-policy result is still on its way isn't missed", async () => {

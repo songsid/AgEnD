@@ -124,9 +124,9 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   const issuer = { keyId: issuerKeyId(keys.publicKey), sign: (e: Parameters<typeof signAsker>[0]) => signAsker(e, keys.privateKey) };
   let enabled = true;
   const sent: { fleetId: string; frame: HubServerFrame }[] = [];
-  let transportOn = true, sendFails = false;
+  let transportOn = true, sendFails = false, sendHeld: Promise<void> | null = null;
   const transport = { start: async () => {}, close: async () => {},
-    send: async (fleetId: string, frame: HubServerFrame) => { if (sendFails) throw new Error("not ready"); sent.push({ fleetId, frame }); } };
+    send: async (fleetId: string, frame: HubServerFrame) => { if (sendFails) throw new Error("not ready"); if (sendHeld) await sendHeld; sent.push({ fleetId, frame }); } };
   const pairing = new HubPairingService({ store, directory, enabled: () => enabled,
     identity: { hubId, memberOrigin: "https://127.0.0.1:9", webOrigin, spkiSha256: "a".repeat(64), issuerPublicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString() },
     fenceFleet: () => {}, now: opts.now });
@@ -193,6 +193,8 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
     setAuditFails: (v: boolean, action?: string) => { auditFails = v; auditFailAction = action; },
     setTransport: (v: boolean) => { transportOn = v; },
     setSendFails: (v: boolean) => { sendFails = v; },
+    /** Every send waits until the returned function is called. */
+    holdSends: () => { let go!: () => void; sendHeld = new Promise(resolve => { go = resolve; }); return () => { sendHeld = null; go(); }; },
     disable: () => { enabled = false; },
     close: async () => { await http.close(); await new Promise<void>((resolve) => server.close(() => resolve())); db.close(); },
   };

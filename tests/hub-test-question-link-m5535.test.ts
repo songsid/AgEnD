@@ -39,7 +39,7 @@ async function world(running = () => true) {
   const share = () => api!.publish({ agent: "notes", dataViewId: "agent", tools: [], expectedRevision: 0 });
   const policy = (level: 1 | 3) => { const v = api!.sharingPolicy!("notes")!; api!.saveSharingPolicy!({ agent: "notes", exposureId: v.exposureId, consentId: v.consentId, expectedVersion: v.policy?.version ?? 0, level, text: "Answer questions about the project." }, { platform: "web", id: "owner" }, () => {}); };
   const answer = (text = "Yes.") => reports({ caller: "notes", correlationId: inputs.at(-1)!.correlationId, text });
-  return { hub, inputs, share, policy, answer, both, onHub, get owner() { return owner!; }, get inbox() { return inbox!; }, attention: () => attention!() };
+  return { hub, inputs, links, share, policy, answer, both, onHub, get owner() { return owner!; }, get inbox() { return inbox!; }, attention: () => attention!() };
 }
 
 it("shared without a policy, then with one: ends with that reason, then runs by itself, and both pages say it was answered", async () => {
@@ -59,6 +59,16 @@ it("shared without a policy, then with one: ends with that reason, then runs by 
   // Its owner can't ask again within the minute, from the Fleet either.
   await expect(w.owner.write("test", { exposureId: w.hub.db.prepare("SELECT id FROM hub_exposures").pluck().get() }, randomUUID())).rejects.toMatchObject({ code: "limited" });
 }, 30_000);
+
+it("a policy saved while the Hub can't be reached: the test runs once when the link is back, and never for a link alone", async () => {
+  const w = await world(), noPolicy = { state: "failed", reason: "policy", at: expect.any(Number), runs: true }; w.share(); await w.both(noPolicy);
+  const again = async (meanwhile = () => {}) => { const n = w.links.length; await w.hub.down(); await vi.waitFor(() => expect(w.links.slice(n)).toContain("offline"), 10_000); meanwhile(); const m = w.links.length; await w.hub.up(); await vi.waitFor(() => expect(w.links.slice(m)).toContain("online"), 20_000); };
+  await again(); await w.both(noPolicy); expect(w.inputs).toEqual([]);
+  await again(() => w.policy(1));
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), 10_000);
+  await w.answer(); await w.both({ state: "answered", at: expect.any(Number) });
+  await again(); await new Promise(resolve => setTimeout(resolve, 200)); expect(w.inputs).toHaveLength(1);
+}, 60_000);
 
 it("a policy that asks the owner about each question: waits for that approval, then goes on; declined is not an answer", async () => {
   const w = await world(); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true }); w.policy(3);

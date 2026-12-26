@@ -986,6 +986,23 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const intro = new HubMemberAgentIntro({current:roomCurrent,lapsed:shareLapsed,exposures:()=>exposures.list().flatMap(row=>{const e=row.committed?.exposure;const agent=(options.catalogAgents?.()??[]).find(a=>a.instance===row.agent);const consent=row.committed&&db.prepare("SELECT agent,token FROM hub_representative_consents WHERE consent_id=?").get(row.committed.consentId) as {agent:string;token:string}|undefined;return e&&e.state==="published"&&agent&&consent?.agent===row.agent&&options.representative.agentToken(row.agent)===consent.token?[{agent:row.agent,id:e.id,revision:e.revision,description:agent.description}]:[];})});
       options.attachAgentIntro?.(intro);
       teardown.add("agent introductions",()=>{intro.close();options.attachAgentIntro?.(null);});
+      const testAfterPolicy = (exposureId: string) => owner.call("test", { exposureId, after: "policy" }, randomUUID());
+      const testLater = () => options.log("info", "Hub test question awaits the next connection");
+      /** #5946: a policy saved while the Hub couldn't be told: each new link asks which first tests still wait for one that is here now. */
+      const testsAfterPolicy = async (l: HubMemberLink): Promise<void> => {
+        if (!l.features.has(HUB_TEST_QUESTION_CAPABILITY) || !exposures.list().some(row => row.committed?.exposure.state === "published" && !sharingGate.sharingPolicyMissing(row.committed.exposure.id))) return;
+        let cursor: string | undefined;
+        do {
+          const page = await owner.call("view", cursor ? { cursor } : {});
+          for (const { id, test } of page.exposures) {
+            if (!l.current() || !live()) return;
+            // Testing: it may be about to end for want of the policy, on evidence still on its way to the Hub.
+            const waits = test?.state === "testing" || test?.state === "failed" && test.reason === "policy" && test.runs;
+            if (waits && !sharingGate.sharingPolicyMissing(id)) await testAfterPolicy(id).catch(testLater);
+          }
+          cursor = page.cursor;
+        } while (cursor);
+      };
       const api = exposureMods.api.createHubMemberExposureApi({
         // M-4353: every question held for this share's policy goes on now: one-to-one by the pump, room asks on the link they came by.
         policySaved: (exposureId) => {
@@ -994,8 +1011,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           for (const r of room.releasePolicyWaits()) if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "room", messageId: r.messageId, exposureId: r.exposureId, waiting: false })
             .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
           // #5946: the agent's first test question may have ended for want of this policy. The Hub knows, and asks it now.
-          if (online?.features.has(HUB_TEST_QUESTION_CAPABILITY)) void owner.call("test", { exposureId, after: "policy" }, randomUUID())
-            .catch(() => options.log("info", "Hub test question awaits the next connection"));
+          if (online?.features.has(HUB_TEST_QUESTION_CAPABILITY)) void testAfterPolicy(exposureId).catch(testLater);
           return waiting;
         },
         store: exposures,
@@ -1053,6 +1069,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             quota.start(l);
             terminalHold = false; reportLink("online");
             intro.connected(l); owner.connected(l);
+            void testsAfterPolicy(l).catch(testLater);
             updates?.connected(l);
             startRooms(l);
             // Questions admitted while offline (or before a restart, with no input yet) go out on this link.

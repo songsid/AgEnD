@@ -64,10 +64,12 @@ export async function pairedHub(opts: { ports: { next(): Promise<number>; close(
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
     issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey) } };
   const http = createHubHttp(deps, sql); cleanup.push(() => http.close());
-  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1", ...(opts.owner ? [HUB_FLEET_UPDATE_CAPABILITY] : [])], ...(opts.owner ? { ownerManageV1: true, memberConnected: true } : {}) }).filter(c => c !== opts.without?.hub),
+  const make = () => new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1", ...(opts.owner ? [HUB_FLEET_UPDATE_CAPABILITY] : [])], ...(opts.owner ? { ownerManageV1: true, memberConnected: true } : {}) }).filter(c => c !== opts.without?.hub),
     headerFeatures: HUB_HEADER_FEATURES.filter(c => c !== opts.without?.hub),
     current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link), owner: (request, link) => http.owner!(request, link), connected: link => http.memberConnected?.(link), ready: link => http.memberReady?.(link) });
-  cleanup.push(() => server.close()); await server.start();
+  server = make(); cleanup.push(() => server.close()); await server.start();
+  /** The Hub goes away, and `up` brings it back on the same address: every Fleet connects again by itself. */
+  const down = () => server.close(), up = async () => { server = make(); await server.start(); };
   const web = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end(); } });
   await new Promise<void>(resolve => web.listen(0, "127.0.0.1", resolve)); cleanup.push(() => new Promise<void>(resolve => { web.close(() => resolve()); web.closeAllConnections(); }));
   const base = `http://127.0.0.1:${(web.address() as { port: number }).port}`;
@@ -89,7 +91,7 @@ export async function pairedHub(opts: { ports: { next(): Promise<number>; close(
   await olivia("POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint: pending.fingerprint });
   await admin("POST", `/hub/v1/admin/pairings/${pending.pairingId}/approve`, { fingerprint: pending.fingerprint });
   await claimHubPairing({ home: memberHome, hubId: identity.hubId, approvedFingerprint: pending.fingerprint, expectedProfileDigest: null, current: () => enabled });
-  return { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, people, http, current: () => enabled, admin, olivia, alex, bea, carol };
+  return { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, people, http, down, up, current: () => enabled, admin, olivia, alex, bea, carol };
 }
 export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; receipt?: ConstructorParameters<typeof HubRoomPostAdapter>[0]["receipt"]; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
   const { root } = opts, hub = await pairedHub(opts);

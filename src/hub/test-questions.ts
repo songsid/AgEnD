@@ -34,7 +34,7 @@ export const HUB_TEST_QUESTIONS_MIGRATION = Object.freeze({ component: "s3-test-
       answer_id TEXT, answer_digest TEXT, answered_at INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
     CREATE INDEX hub_test_questions_agent ON hub_test_questions(exposure_id, created_at);
     CREATE INDEX hub_test_questions_queue ON hub_test_questions(fleet_id) WHERE stage='queued';
-    CREATE TABLE hub_test_first (exposure_id TEXT PRIMARY KEY, owed INTEGER NOT NULL CHECK(owed IN (0,1)));
+    CREATE TABLE hub_test_first (exposure_id TEXT PRIMARY KEY, owed INTEGER NOT NULL CHECK(owed IN (0,1,2)));
     CREATE TABLE hub_test_settings (singleton INTEGER PRIMARY KEY CHECK(singleton=1), automatic INTEGER NOT NULL CHECK(automatic IN (0,1)),
       revision INTEGER NOT NULL CHECK(revision>=1), set_at INTEGER NOT NULL);
     INSERT INTO hub_test_first SELECT id, 0 FROM hub_exposures;`);   // agents shared before this version: never an automatic test
@@ -46,6 +46,8 @@ const KEEP_MS = 7 * 24 * 60 * 60_000;
 const RANK: Record<string, number> = { queued: 1, delivered: 2, consumed: 3, answered: 4 };
 const APPROVAL = "sharing-owner-decision";
 const OFFLINE = "fleet-offline";
+/** hub_test_first.owed, an agent's automatic test: none, one as soon as it can go out, or one once its sharing policy is saved. */
+const NOT_OWED = 0, OWED = 1, AFTER_POLICY = 2;
 const DIGEST = messageContentDigest("question", HUB_TEST_QUESTION_TEXT);
 
 export interface TestRow {
@@ -75,6 +77,8 @@ type Effect = (db: Database.Database, tx: HubTx, view: HubTestView) => void;
 
 export class HubTestQuestions {
   private readonly flushing = new Set<string>();
+  /** Fleets woken while their flush was under way: that pass may not have seen what they were woken for. */
+  private readonly woken = new Set<string>();
   /** Agents whose owner has just saved a sharing policy: the no-policy result of a test may still be on its way. */
   private readonly policySaved = new Set<string>();
   constructor(private readonly core: HubCore, private readonly policy: HubPolicyService, private readonly deps: HubTestDeps) {}
@@ -132,34 +136,36 @@ export class HubTestQuestions {
 
   /**
    * After this Fleet's shared agents arrived, or its link came up: each agent shared here for the first time is owed one
-   * automatic test. It is owed no longer once one was sent; only a test that ended for want of a sharing policy leaves it
-   * owed. Not owed at all: agents shared before this version, from a Fleet that can't take a test, or while automatic
-   * tests are off. Their owner has the button.
+   * automatic test. It is owed no longer once one was sent. A test that ended for want of a sharing policy leaves one owed
+   * for when that policy is saved (`ready`), and for nothing else that happens to the shared agents. Not owed at all:
+   * agents shared before this version, from a Fleet that can't take a test, or while automatic tests are off. Their owner
+   * has the button.
    */
-  shared(link: HubLinkContext, only?: string): void {
+  shared(link: HubLinkContext, ready?: string): void {
     if (!link.current()) return;
     const capable = link.features.has(HUB_TEST_QUESTION_CAPABILITY), owner = personKeyString(link.owner);
     const started = this.core.atomic((db, tx) => {
       const automatic = capable && this.automatic(db);
       const rows = db.prepare(`SELECT e.*, f.owed AS owed FROM hub_exposures e LEFT JOIN hub_test_first f ON f.exposure_id=e.id
-        WHERE e.fleet_id=? AND e.owner=? AND ${exposureSharedSql("e")} AND (f.owed IS NULL OR f.owed=1)`).all(link.fleetId, owner) as (ExposureRow & { owed: number | null })[];
+        WHERE e.fleet_id=? AND e.owner=? AND ${exposureSharedSql("e")} AND (f.owed IS NULL OR f.owed=? OR f.owed=? AND e.id=?)`).all(link.fleetId, owner, OWED, AFTER_POLICY, ready ?? null) as (ExposureRow & { owed: number | null })[];
       let n = 0;
       for (const { owed, ...row } of rows) {
-        if (owed === null) db.prepare("INSERT INTO hub_test_first VALUES(?,?)").run(row.id, automatic ? 1 : 0);
+        if (owed === null) db.prepare("INSERT INTO hub_test_first VALUES(?,?)").run(row.id, automatic ? OWED : NOT_OWED);
         const last = latest(db, row.id);
-        if (!automatic || only && only !== row.id || exposureOf(row).state !== "published" || last && open(last, this.core.now())) continue;
+        if (!automatic || ready && ready !== row.id || exposureOf(row).state !== "published" || last && open(last, this.core.now())) continue;
         this.insert(db, tx, row, { automatic: true, requestId: randomUUID() });
-        db.prepare("UPDATE hub_test_first SET owed=0 WHERE exposure_id=?").run(row.id);
+        this.owe(db, row.id, NOT_OWED);
         n++;
       }
       return n;
     });
     if (started) this.deps.wake(link);
   }
-  /** The owner has saved this agent's sharing policy on their Fleet: the first test, if it is still owed, runs now. */
+  private owe(db: Database.Database, exposureId: string, owed: number): void { db.prepare("UPDATE hub_test_first SET owed=? WHERE exposure_id=?").run(owed, exposureId); }
+  /** This agent has a sharing policy on its owner's Fleet now: the first test, if it waits for that, runs. */
   policyReady(link: HubLinkContext, exposureId: string): void {
     this.core.atomic(db => this.testable(db, exposureId, personKeyString(link.owner)));
-    const waiting = this.core.atomic(db => { const last = latest(db, exposureId); return !!last?.automatic && open(last, this.core.now()); });
+    const waiting = this.core.atomic(db => { const last = latest(db, exposureId); return !!last && open(last, this.core.now()); });
     if (waiting) this.policySaved.add(exposureId); else this.shared(link, exposureId);
   }
 
@@ -176,38 +182,46 @@ export class HubTestQuestions {
 
   // ── On the link ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** As HubRoomsService.flush. Resolves false when a send was refused: the caller may try again shortly. */
+  /**
+   * Sends what is queued for this Fleet. Resolves false when a send was refused: the caller may try again shortly. Woken
+   * again meanwhile (another test started, or the Fleet is on a new link), it goes over the queue once more before it ends.
+   */
   async flush(fleetId: string): Promise<boolean> {
-    if (this.flushing.has(fleetId)) return true;
+    if (this.flushing.has(fleetId)) { this.woken.add(fleetId); return true; }
     this.flushing.add(fleetId);
     try {
-      const link = this.deps.link(fleetId);
-      if (!link?.current() || !link.features.has(HUB_TEST_QUESTION_CAPABILITY)) return !!link?.current();
-      const pending = this.core.atomic(db => db.prepare("SELECT * FROM hub_test_questions WHERE fleet_id=? AND stage='queued' AND sent_epoch<>? ORDER BY created_at")
-        .all(fleetId, link.linkEpoch) as TestRow[]);
-      for (const first of pending) {
-        if (!link.current()) return false;
-        let permit: HubOperationPermit | undefined;
-        try { permit = await this.policy.operation(this.core.atomic(db => readTestQuestion(db, first.id)!), link); }
-        catch (e) { if (!(e instanceof HubProtocolError && (e.code === "revoked" || e.code === "denied"))) return false; }
-        const now = this.core.now();
-        const frame = this.core.atomic((db, tx): HubServerFrame | null => {
-          const t = readTest(db, first.id), msg = readTestQuestion(db, first.id);
-          if (!t || !msg || t.stage !== "queued" || t.sent_epoch === link.linkEpoch || !link.current()) return null;
-          const facts = permit ? messageFacts(db, msg, now, permit) : { ok: false as const, reason: "revoked" as const };
-          if (!facts.ok) { this.end(db, tx, t, facts.reason === "expired" ? "failed" : "cancelled", facts.reason, now); return null; }
-          const identity = this.core.deps.issuer.sign({ v: 1, issuer: this.core.deps.config.hubId, issuerKeyId: this.core.deps.issuer.keyId, messageId: t.id,
-            asker: personFromString(t.owner), owner: personFromString(t.owner), destinationFleetId: fleetId, exposureId: t.exposure_id, roomId: t.id,
-            grantId: t.id, grantRevision: t.exposure_revision, exposureRevision: t.exposure_revision, revocationVersion: this.core.revocationVersion(),
-            contentDigest: t.content_digest, issuedAt: now, expiresAt: now + ENVELOPE_MS, nonce: randomBytes(32).toString("hex") });
-          return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { text: HUB_TEST_QUESTION_TEXT, identity } };
-        });
-        if (!frame) continue;
-        try { permit!.assertCurrent(); if (!link.current()) return false; await this.deps.send(fleetId, frame); } catch { return false; }
-        this.core.atomic(db => { db.prepare("UPDATE hub_test_questions SET sent_epoch=? WHERE id=? AND stage='queued'").run(link.linkEpoch, first.id); });
-      }
-      return true;
-    } finally { this.flushing.delete(fleetId); }
+      let sent: boolean;
+      do { this.woken.delete(fleetId); sent = await this.send(fleetId); } while (this.woken.has(fleetId));
+      return sent;
+    } finally { this.flushing.delete(fleetId); this.woken.delete(fleetId); }
+  }
+  private async send(fleetId: string): Promise<boolean> {
+    const link = this.deps.link(fleetId);
+    if (!link?.current() || !link.features.has(HUB_TEST_QUESTION_CAPABILITY)) return !!link?.current();
+    const pending = this.core.atomic(db => db.prepare("SELECT * FROM hub_test_questions WHERE fleet_id=? AND stage='queued' AND sent_epoch<>? ORDER BY created_at")
+      .all(fleetId, link.linkEpoch) as TestRow[]);
+    for (const first of pending) {
+      if (!link.current()) return false;
+      let permit: HubOperationPermit | undefined;
+      try { permit = await this.policy.operation(this.core.atomic(db => readTestQuestion(db, first.id)!), link); }
+      catch (e) { if (!(e instanceof HubProtocolError && (e.code === "revoked" || e.code === "denied"))) return false; }
+      const now = this.core.now();
+      const frame = this.core.atomic((db, tx): HubServerFrame | null => {
+        const t = readTest(db, first.id), msg = readTestQuestion(db, first.id);
+        if (!t || !msg || t.stage !== "queued" || t.sent_epoch === link.linkEpoch || !link.current()) return null;
+        const facts = permit ? messageFacts(db, msg, now, permit) : { ok: false as const, reason: "revoked" as const };
+        if (!facts.ok) { this.end(db, tx, t, facts.reason === "expired" ? "failed" : "cancelled", facts.reason, now); return null; }
+        const identity = this.core.deps.issuer.sign({ v: 1, issuer: this.core.deps.config.hubId, issuerKeyId: this.core.deps.issuer.keyId, messageId: t.id,
+          asker: personFromString(t.owner), owner: personFromString(t.owner), destinationFleetId: fleetId, exposureId: t.exposure_id, roomId: t.id,
+          grantId: t.id, grantRevision: t.exposure_revision, exposureRevision: t.exposure_revision, revocationVersion: this.core.revocationVersion(),
+          contentDigest: t.content_digest, issuedAt: now, expiresAt: now + ENVELOPE_MS, nonce: randomBytes(32).toString("hex") });
+        return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { text: HUB_TEST_QUESTION_TEXT, identity } };
+      });
+      if (!frame) continue;
+      try { permit!.assertCurrent(); if (!link.current()) return false; await this.deps.send(fleetId, frame); } catch { return false; }
+      this.core.atomic(db => { db.prepare("UPDATE hub_test_questions SET sent_epoch=? WHERE id=? AND stage='queued'").run(link.linkEpoch, first.id); });
+    }
+    return true;
   }
   private end(db: Database.Database, tx: HubTx, t: TestRow, stage: "failed" | "cancelled", reason: string, now: number): void {
     db.prepare("UPDATE hub_test_questions SET stage=?, reason_code=?, stage_at=? WHERE id=?").run(stage, reason, now, t.id);
@@ -249,8 +263,8 @@ export class HubTestQuestions {
       db.prepare("UPDATE hub_test_questions SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?").run(r.stage, r.sequence, reason, now, t.id);
       if (TERMINAL.has(r.stage)) this.audit(tx, t, "agent-test.ended", { kind: "member", fleetId: link.fleetId }, r.reasonCode ?? r.stage);
       const saved = TERMINAL.has(r.stage) && this.policySaved.delete(t.exposure_id);
-      if (r.reasonCode !== TEST_NO_POLICY || !t.automatic) return false;
-      db.prepare("UPDATE hub_test_first SET owed=1 WHERE exposure_id=?").run(t.exposure_id);
+      if (r.reasonCode !== TEST_NO_POLICY) return false;
+      if (t.automatic) this.owe(db, t.exposure_id, AFTER_POLICY);
       return saved ? t.exposure_id : false;
     });
     if (again) this.shared(link, again);
@@ -279,6 +293,7 @@ export class HubTestQuestions {
       const facts = messageFacts(db, readTestQuestion(db, t.id)!, now, permit);
       if (!facts.ok) throw new HubProtocolError(facts.reason);
       db.prepare("UPDATE hub_test_questions SET answer_id=?, answer_digest=?, stage='answered', reason_code=NULL, stage_at=?, answered_at=? WHERE id=?").run(a.answerId, a.contentDigest, now, now, t.id);
+      this.policySaved.delete(t.exposure_id); this.owe(db, t.exposure_id, NOT_OWED);   // answered, whoever asked: nothing is left to find out when a policy is saved
       this.audit(tx, t, "agent-test.answered", { kind: "member", fleetId: link.fleetId });
       return settled(readTest(db, t.id)!);
     }, permit);
@@ -291,7 +306,7 @@ export class HubTestQuestions {
     return { automatic: row ? row.automatic === 1 : true, revision: row?.revision ?? 0 };
   }
   private owed(db: Database.Database, exposureId: string): boolean {
-    return this.automatic(db) && !!db.prepare("SELECT 1 FROM hub_test_first WHERE exposure_id=? AND owed=1").get(exposureId);
+    return this.automatic(db) && !!db.prepare("SELECT 1 FROM hub_test_first WHERE exposure_id=? AND owed<>?").get(exposureId, NOT_OWED);
   }
   private automatic(db: Database.Database): boolean { return this.setting(db).automatic; }
   async settings(ctx: HubRequestContext): Promise<{ automatic: boolean; revision: number }> {
