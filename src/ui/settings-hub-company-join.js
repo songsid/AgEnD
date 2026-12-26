@@ -373,7 +373,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
         : kind.kind === "pairing" ? j1("otherPairing")
         : probing ? j1("probing")
         : probe?.ok && probe.address === kind.address ? html`${jn("found", probe.hubName || host)}${kind.code ? ` ${jc("included")}` : ""}`
-        : !form.address.trim() ? html`${jc("hint")}<span class="hub-join-example" dir="ltr">hub.example.com <span>ABCD-EFGH</span></span>` : null}</p>
+        : !form.address.trim() ? html`${jc("hint")}<span class="hub-join-example" dir="ltr">${jc("exampleHost")} <span>${jc("exampleCode")}</span></span>` : null}</p>
       ${probe?.pilotTrusted && probe.address === kind.address ? html`<p class="note">${pt("trusted")}</p>` : null}
       ${trustCandidate ? html`<${PilotTrustPrompt} trust=${trustCandidate} host=${host} busy=${busy || probing} onTrust=${e => start(e, trustCandidate)} onCancel=${() => { probeSeq.current++; setProbe(null); setForm(f => ({ ...f, address: "" })); }} />` : null}
       ${/* M-5075: the name everybody on the Hub sees is asked for once the Hub is found, not behind a Rename. */ form.label || probe?.ok && probe.address === kind.address ? html`<label class="field" for="hubCompanyFleetName"><span>${jn("label")}</span><input id="hubCompanyFleetName" value=${form.label} maxlength="120" autocomplete="off" placeholder=${probe?.suggestedLabel || hj("defaultFleet")} aria-describedby="hubCompanyFleetNameHint" onInput=${e => setForm(f => ({ ...f, label: e.target.value }))} />

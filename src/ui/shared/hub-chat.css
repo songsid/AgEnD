@@ -170,7 +170,7 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 /* Reserve the secondary label before shrinking the title. Only names may
    ellipsize. Long room counts wrap, and an empty label takes no gap. */
 .hub-room-page .hub-chat-title.one-line .s { flex: none; max-inline-size: 55%; }
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line { flex-direction: column; align-items: stretch; gap: 0; }
   .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line .s { max-inline-size: none; }
   .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line strong { white-space: normal; overflow-wrap: anywhere; }

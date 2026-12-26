@@ -9,6 +9,7 @@ import { classifyHubInput } from "./hub-join-one-strings.js";
 
 register("joinCode", {
   en: {
+    exampleHost: "hub.example.com", exampleCode: "ABCD-EFGH",
     hint: "Enter the Hub address, or paste what your Hub administrator sent you. A join code goes after the address with a space:",
     codeOnly: "That is a join code. Put the Hub address before it, with a space: hub.example.com {0}",
     included: "Join code included.",
@@ -19,6 +20,7 @@ register("joinCode", {
     foreignBusy: "This attempt is still in progress in another browser tab or session. Finish it there, or wait for it to end ({0} left).",
   },
   "zh-TW": {
+    exampleHost: "hub.example.com", exampleCode: "ABCD-EFGH",
     hint: "輸入 Hub 位址，或貼上 Hub 管理員給你的內容。加入碼接在位址後面、中間空一格：",
     codeOnly: "這是加入碼。請在前面加上 Hub 位址，中間空一格：hub.example.com {0}",
     included: "已帶入加入碼。",

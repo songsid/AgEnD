@@ -423,6 +423,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-admin-col .chip-btn { position: relative; }
   .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
   /* S-299: each source in "Who can do what" is a full tap target. */
+  .hub-perm-table summary { min-width: var(--tap); min-height: var(--tap); }
   .hub-perm-sources { gap: 0; }
   .hub-perm-sources a { display: inline-flex; align-items: center; min-height: var(--tap); }
 }
