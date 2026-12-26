@@ -62,7 +62,7 @@ describe("box: only the input box moves", () => {
     await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
-    const up = { from: "translateY(0px)", steps: 25, wait: 100, ms: 350 };
+    const up = { from: "translateY(0px)", steps: 25, wait: 110, ms: 350 };
     expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 25, wait: 0, ms: 350 }]);
   });
   it("the next time it goes straight to where this phone's keyboard was", async () => {

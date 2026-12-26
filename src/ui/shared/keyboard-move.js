@@ -56,9 +56,9 @@ export const keepsPage = (field) => kbMoveStore.get().mode === "native" || !!lif
 
 const GAP_PX = 8;                                    // between the message box and the keyboard; the filter row has its own padding
 // How an iPhone's keyboard comes, measured frame by frame in the user's screen recordings (iOS 27, 60 frames a second; five
-// openings, and the same in a native app): it starts about 100 ms after the field took the focus and then follows a critically
+// openings, and the same in a native app): it starts 80 to 110 ms after the focus ring is seen, which is up to a frame after the tap, and then follows a critically
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.
-export const WAIT_MS = 100, OMEGA = 24, SPRING_MS = 350, FIX_MS = 120;
+export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, FIX_MS = 120;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
 export function way(px, keyboard, up, steps = 24) {

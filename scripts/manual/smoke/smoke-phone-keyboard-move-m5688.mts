@@ -1,7 +1,7 @@
 // M-5688 (the user, iPhone: the page moves after the keyboard, not with it): Settings → Look → Phone keyboard, a trial.
 // A real browser on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents), a phone (390×844,
 // touch). The keyboard is drawn by the test and only imitates iOS: it
-// moves as the user's recordings showed: it starts 100 ms after the focus, on one spring curve, and the visual viewport says so
+// moves as the user's recordings showed: it starts 110 ms after the tap, on one spring curve, and the visual viewport says so
 // 88 ms after that. Every frame is read: where each message is, the box, the keyboard.
 //   1-choice  — the choice is made in Settings and kept after a reload.
 //   2-box     — "Only the input box moves": a chat just opened has its box in place, though the app focuses it; no message moves on any frame, opening, typing a draft of three lines, adding a
@@ -31,8 +31,10 @@ const INIT = `(() => {
     // (1 + 24 t)·e^(−24 t) of its height still to go, t in seconds.
     const left = Array.from({ length: 36 }, (_, i) => i === 35 ? 0 : (1 + 0.24 * i) * Math.exp(-0.24 * i));
     kb.style.transform = up ? "translateY(0)" : "translateY(100%)";
-    kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 100 : 0, fill: "backwards" });
-    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 188 : 100);
+    // Its start is a time, not "the next frame": on a slow computer that comes late, and the box seemed to be ahead.
+    const from = performance.now(), run = kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 110 : 0, fill: "backwards" });
+    requestAnimationFrame(() => { run.startTime = document.timeline.currentTime - (performance.now() - from); });
+    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 198 : 100);
   };
   // As on a phone: a tap on a text field brings it, also on one that has the focus already; a focus the page sets itself does not.
   // Where the finger went down counts: the box may have moved from under it by the click.
@@ -78,6 +80,9 @@ try {
       // 1-choice
       need(await mounted(page, 30000), "Settings mounted"); await page.waitForSelector("#phone-keyboard", { timeout: 20000 });
       need(await page.locator("#phone-keyboard").inputValue() === "push", "1-choice: as ever unless chosen");
+      // The first opening of all, as ever: how long a cold browser takes for a frame, to compare the others with (no check).
+      await chat(); const cold = await during(() => page.locator("#msgIn").tap());
+      console.log(`${caseName(c)}: the very first opening, as ever: longest time between two frames ${Math.max(...cold.seen.map((r: any, i: number) => i ? r.ms - cold.seen[i - 1].ms : 0))} ms`);
       await pick("box"); await page.locator("#phone-keyboard").scrollIntoViewIfNeeded(); await shot("1-choice"); await page.reload(); await page.waitForSelector("#phone-keyboard");
       need(await page.locator("#phone-keyboard").inputValue() === "box", "1-choice: kept after a reload");
       // 2-box
@@ -86,11 +91,11 @@ try {
       const quiet: any = await call("__read"); need(quiet.kb === 844 && quiet.input[1] > 780, `2-box: a chat just opened has its box in its own place (${JSON.stringify([quiet.field, quiet.input, quiet.kb])})`);
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
       still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP + 8) <= 1, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
-      // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place. Two timers draw them: a frame apart at most.
+      // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place.
       const glued = (d: any, what: string) => {
         const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
         console.log(`${caseName(c)}: ${what}, longest time between two frames ${Math.max(...d.seen.map((r: any, i: number) => i ? r.ms - d.seen[i - 1].ms : 0))} ms, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
-        need(most <= 60 && Math.abs(off.at(-1)!) <= 1, `${what}: the box goes with the keyboard's edge, a frame off at most (${most} px)`);
+        need(most <= 20 && Math.abs(off.at(-1)!) <= 1, `${what}: the box goes with the keyboard's edge, 20 px off at most while it moves (${most} px)`);
       };
       glued(up, "2-box opening");
       const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
