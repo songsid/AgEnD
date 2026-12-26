@@ -1,5 +1,5 @@
 /**
- * What the page gate watches besides the pages' looks: CSP reports, and whether its fixed answers were asked for. No
+ * What the page gate watches besides the pages' looks: CSP reports, an expected 404, and whether its fixed answers were asked for. No
  * fixture and no browser is imported here, so tests run it against stand-ins.
  */
 
@@ -31,6 +31,21 @@ export async function cspControl(ctx: { newPage(): Promise<any> }, base: string,
   await page.close();
   const seen = reports.some((x) => x.startsWith(CSP_CONTROL.path));
   for (let i = reports.length - 1; i >= 0; i--) if (reports[i]!.startsWith(CSP_CONTROL.path)) reports.splice(i, 1);
+  return seen;
+}
+
+/**
+ * One address a page is expected to get a 404 from: it asks there whether something is installed. Takes the browser's
+ * lines about exactly that address with exactly that status out of `errors`, from index `from` on (what this page added),
+ * and says whether there was one. Any other line, address or status stays an error.
+ */
+export function takeExpected404(errors: string[], from: number, url: string): boolean {
+  let seen = false;
+  for (let i = errors.length - 1; i >= from; i--) {
+    const at = errors[i]!.lastIndexOf(" @ "), where = errors[i]!.slice(at + 3).split("?")[0];
+    if (at < 0 || where !== url || !/\bstatus of 404\b/.test(errors[i]!.slice(0, at))) continue;
+    errors.splice(i, 1); seen = true;
+  }
   return seen;
 }
 

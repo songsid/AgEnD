@@ -33,7 +33,7 @@ export function pickPages<P extends string>(all: readonly P[], spec: string | un
 }
 /** Whether a run has measured everything: only then may it write the list, or say that a listed gap is gone. */
 export function isComplete(run: { full: boolean; filtered: boolean; error: boolean; failed: readonly string[] }): boolean {
-  return run.full && !run.filtered && !run.error && !run.failed.some((f) => /:(ready|measured|self-test|answers|csp-watch)$/.test(f));
+  return run.full && !run.filtered && !run.error && !run.failed.some((f) => /:(ready|measured|self-test|answers|csp-watch|expected404)$/.test(f));
 }
 /** The list as written: kinds in the given order, places sorted, so a change is one readable line. */
 export function sorted(known: Known, kinds: readonly string[]): Known {

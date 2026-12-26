@@ -9,6 +9,7 @@
  *   :contrast   text, and an empty field's placeholder, is at least 4.5:1 against what is painted behind it (3:1 when large);
  *   :tap        phone only: every control is at least --tap (44px) in both directions;
  *   :focus      every control the Tab key reaches shows that it has focus;
+ *   :expected404  a page that names one address it expects a 404 from did get it (that line alone is no error);
  *   :measured   there was text to judge and something to Tab to, and the walk reached the last Tab stop;
  *   :no-errors  no page error, no CSP report from any document of the case, the sign-in page included (per case);
  *   :csp-watch  that watch works: a control document's own violation is reported, in both contexts (per case);
@@ -28,7 +29,7 @@ import { join } from "node:path";
 import { caseName, freshPage, matrix, shotPath, VIEWPORTS, type Fixture, type MatrixCase } from "./index.mts";
 import { contrastMeasure, focusEnd, focusStart, focusStep, pageMeasure } from "./ui-gate-page.mts";
 import { beyond, isComplete, lower, pickPages, sorted, stale, total, widen, type Counts, type Known } from "./ui-gate-ratchet.mts";
-import { CSP_CONTROL, cspControl, fixAnswers, watchCsp, type FixedAnswer } from "./page-gate-watch.mts";
+import { CSP_CONTROL, cspControl, fixAnswers, takeExpected404, watchCsp, type FixedAnswer } from "./page-gate-watch.mts";
 import { GATE_KINDS } from "./gate-pages.mts";
 
 export interface GatePage {
@@ -40,6 +41,8 @@ export interface GatePage {
   /** Boxes on this page that scroll sideways on purpose, and a surface that is dragged to look around (pageMeasure). */
   scrolls?: string;
   pans?: string;
+  /** One address (a path) this page asks and expects a 404 from. That is no page error here; a case without it fails. */
+  expected404?: string;
   /** Only on this device: the other one has no such page. */
   only?: MatrixCase["device"];
   /** Opened without a session (the sign-in page). */
@@ -93,7 +96,8 @@ async function focusWalk(page: any, root: string): Promise<{ hidden: Counts; rea
 /**
  * The measures, on boxes with known answers drawn into a real page (styles through the CSSOM: the page's CSP refuses
  * inline ones). Flagged: a box cut off at the edge, and a box that scrolls sideways without being named for it; 3:1 text, and dark text faded by opacity; a 30px button; a button whose
- * focus outline is taken away. Not flagged: a box named as scrolling on purpose, and what lies on a panning surface; text that is readable, large 3.5:1 text, disabled text; a 44px button; a
+ * focus outline is taken away, a drawn (SVG) node without a ring, and a link that appears during the walk without one.
+ * Not flagged: their two counterparts, whose ring is on the node's shape or on the new link itself; a box named as scrolling on purpose, and what lies on a panning surface; text that is readable, large 3.5:1 text, disabled text; a 44px button; a
  * button with the normal ring, and one that only changes its border.
  */
 async function selfTest(page: any, check: (name: string, ok: boolean, detail?: unknown) => void): Promise<void> {
@@ -109,13 +113,24 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
     add("button", "small", { ...btn, height: "30px" }, "a"); add("button", "ring", btn, "b"); add("button", "ringless", { ...btn, outline: "none" }, "c");
     const edge = add("button", "edge", { ...btn, outline: "none" }, "d"); edge.style.setProperty("border", "2px solid rgb(120,120,120)");
     edge.addEventListener("focus", () => edge.style.setProperty("border-color", "rgb(0,0,200)")); edge.addEventListener("blur", () => edge.style.setProperty("border-color", "rgb(120,120,120)"));
+    // Two drawn nodes: the first shows focus on the shape inside it, the second not at all.
+    const svg = (tag, attrs, parent) => { const el = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); parent.appendChild(el); return el; };
+    const art = svg("svg", { width: "120", height: "44" }, box);
+    for (const [cls, ringed] of [["drawn", true], ["undrawn", false]]) {
+      const node = svg("g", { class: "gate-" + cls, tabindex: "0" }, art), shape = svg("rect", { width: "50", height: "40", x: ringed ? "2" : "60", y: "2", fill: "none", stroke: "rgb(120,120,120)" }, node);
+      node.style.setProperty("outline", "none", "important");
+      if (ringed) { node.addEventListener("focus", () => shape.setAttribute("stroke", "rgb(0,0,200)")); node.addEventListener("blur", () => shape.setAttribute("stroke", "rgb(120,120,120)")); }
+    }
+    // Two links that are only there once the button before them has focus.
+    const opener = add("button", "opener", btn, "e");
+    opener.addEventListener("focus", () => { for (const [cls, css] of [["late", {}], ["latebare", { outline: "none" }]]) { const link = add("a", cls, { ...btn, display: "inline-block", ...css }, "f"); link.href = "#"; } }, { once: true });
     document.body.appendChild(box);
   })()`);
   const root = "#ui-gate-core", m = await page.evaluate(pageMeasure(root, { scrolls: ".gate-named", pans: ".gate-pan" })) as any, k = await page.evaluate(contrastMeasure(root)) as any, f = await focusWalk(page, root);
   await page.evaluate(`document.getElementById("ui-gate-core")?.remove()`);
   const names = (places: string[]) => [...new Set(places.map((p) => /gate-([a-z]+)(?=[^>]*$)/.exec(p)?.[1]).filter(Boolean))].sort();
-  const got = { overflow: names((m.overAll as string[]).map(placeOf)), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
-  const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["ringless"], reached: true };
+  const got = { overflow: names((m.overAll as string[]).map(placeOf)), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 9 };   // five buttons, two drawn nodes, two late links; a scrolling box may be a stop too
+  const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["latebare", "ringless", "undrawn"], reached: true };
   check("gate:self-test", JSON.stringify(got) === JSON.stringify(want), { got, want });
 }
 
@@ -154,7 +169,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
       fm.webPrefs.write("operator", new Map<string, unknown>([["theme", c.theme], ["lang", c.lang]]));
       for (const name of pages) {
         if (o.pages[name].only && o.pages[name].only !== c.device) continue;
-        const s = o.pages[name], tag = `${cn}:${name}`, page = s.signedOut ? signedOut : signedIn.page;
+        const s = o.pages[name], tag = `${cn}:${name}`, page = s.signedOut ? signedOut : signedIn.page, errorsBefore = signedIn.errors.length;
         try {
           await page.goto(fx.base + s.path);
           await s.act?.(page, c);
@@ -187,6 +202,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
         // Nothing measured is not a pass: a page with no text or nothing to Tab to means the measure looked at the wrong
         // thing, and one with more Tab stops than the walk takes was measured in part.
         check(`${tag}:measured`, k.judged > 0 && f.reached > 0 && f.reached < MAX_TABS, { text: k.judged, unknown: k.unknown, reached: f.reached });
+        if (s.expected404) check(`${tag}:expected404`, takeExpected404(signedIn.errors, errorsBefore, fx.base + s.expected404), `no 404 from ${s.expected404}`);
         r[`${tag}:numbers`] = { text: k.judged, overPicture: k.unknown, tabStops: f.reached };
       }
       await o.afterCase?.(c, check);
