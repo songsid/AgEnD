@@ -296,6 +296,7 @@ describe("kept apart from the chats", () => {
 describe("the administrator's switch", () => {
   it("turns off only the automatic test; the owners' own tests stay", async () => {
     const w = await world(), admin = await w.rig.signIn("admin"), path = "/hub/v1/admin/agent-tests";
+    expect((await w.rig.call(admin, "GET", "/hub/v1/session")).json.features, "the page shows the switch by this").toContain("agent-tests-v1");
     expect((await w.rig.call(admin, "GET", path)).json).toEqual({ automatic: true, revision: 0 });
     expect((await w.rig.call(w.o1, "GET", path)).status).toBe(403);
     expect((await w.rig.call(w.o1, "PUT", path, { automatic: false, ifRevision: 0 })).status).toBe(403);
