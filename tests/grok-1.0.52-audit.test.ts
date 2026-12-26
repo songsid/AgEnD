@@ -133,7 +133,7 @@ describe("grok quit: a double Ctrl+Q (#1792)", () => {
       sendKeys: vi.fn(async () => true),
       sendSpecialKey: vi.fn(async (key: string) => { presses.push({ key, at: performance.now() }); return true; }),
       getPaneStatus: vi.fn(async () => ({ alive: true })),
-      capturePane: vi.fn(async () => ""),
+      capturePane: vi.fn(async () => readFileSync(join(process.cwd(), "tests/fixtures/grok-1.0.52-audit/1.0.52-120/02-ready.pane.txt"), "utf8")),   // M-5706: idle
     };
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const d = new Daemon("grok-quit", {

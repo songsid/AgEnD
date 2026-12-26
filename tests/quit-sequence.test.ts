@@ -20,6 +20,7 @@ function setup(opts?: {
   enter?: boolean;
   alive?: boolean;
   pane?: string;
+  atPane?: boolean;
   backendName?: string;
   quitCommand?: string | null;
 }) {
@@ -27,15 +28,18 @@ function setup(opts?: {
   dirs.push(dir);
   writeFileSync(join(dir, "window-id"), "@1");
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  // M-5706: an idle prompt that shows what is typed; `pane` is the screen after Enter, or all along with `atPane`.
+  let shows = opts?.atPane ? opts.pane ?? "" : "earlier output\n› ";
   const tmux = {
-    sendKeys: vi.fn(async () => opts?.sendKeys ?? true),
-    sendSpecialKey: vi.fn(async () => opts?.enter ?? true),
+    sendKeys: vi.fn(async (text: string) => { shows = `earlier output\n› ${text}`; return opts?.sendKeys ?? true; }),
+    sendSpecialKey: vi.fn(async () => { shows = opts?.pane ?? ""; return opts?.enter ?? true; }),
     getPaneStatus: vi.fn(async () => ({ alive: opts?.alive ?? true })),
-    capturePane: vi.fn(async () => opts?.pane ?? ""),
+    capturePane: vi.fn(async () => shows),
   };
   const backend = {
     binaryName: opts?.backendName ?? "codex",
     getQuitCommand: () => opts?.quitCommand === undefined ? "/quit" : opts.quitCommand,
+    getReadyPattern: () => /^›/m,
   };
   const d = new Daemon("quit-test", {
     working_directory: "/tmp",
@@ -92,7 +96,7 @@ describe("codex-exited-without-relaunch (#1030)", () => {
   });
 
   it("warns when the pane is dead on the resume screen and the daemon is still active", async () => {
-    const { d, logger } = setup({ alive: false, pane: RESUME_SCREEN });
+    const { d, logger } = setup({ alive: false, pane: RESUME_SCREEN, atPane: true });
     await d.checkQuitRelaunch({ reason: "pause-x", caller: "pause", generation: d.spawnGeneration, quitAt: Date.now() });
     const warnCall = logger.warn.mock.calls.find(c => String(c[1]).includes("codex-exited-without-relaunch"));
     expect(warnCall).toBeDefined();
@@ -100,17 +104,17 @@ describe("codex-exited-without-relaunch (#1030)", () => {
   });
 
   it("warns on a dead pane even without the screen, stays silent when live and clean", async () => {
-    const wedged = setup({ alive: false, pane: "some crash text" });
+    const wedged = setup({ alive: false, pane: "some crash text", atPane: true });
     await wedged.d.checkQuitRelaunch({ reason: "r", caller: "c", generation: wedged.d.spawnGeneration, quitAt: 1 });
     expect(wedged.logger.warn.mock.calls.some(c => String(c[1]).includes("codex-exited-without-relaunch"))).toBe(true);
 
-    const healthy = setup({ alive: true, pane: "composer ready > " });
+    const healthy = setup({ alive: true, pane: "composer ready > ", atPane: true });
     await healthy.d.checkQuitRelaunch({ reason: "r", caller: "c", generation: healthy.d.spawnGeneration, quitAt: 1 });
     expect(healthy.logger.warn).not.toHaveBeenCalled();
   });
 
   it("stays silent when paused or relaunched since the quit", async () => {
-    const { d, logger } = setup({ alive: false, pane: RESUME_SCREEN });
+    const { d, logger } = setup({ alive: false, pane: RESUME_SCREEN, atPane: true });
     d.pauseWakeState = "paused";
     await d.checkQuitRelaunch({ reason: "r", caller: "c", generation: d.spawnGeneration, quitAt: 1 });
     expect(logger.warn).not.toHaveBeenCalled();
@@ -131,7 +135,7 @@ describe("codex-exited-without-relaunch (#1030)", () => {
   });
 
   it("TOCTOU: no warn when a relaunch lands while pane reads are pending", async () => {
-    const { d, logger, tmux } = setup({ alive: false, pane: RESUME_SCREEN });
+    const { d, logger, tmux } = setup({ alive: false, pane: RESUME_SCREEN, atPane: true });
     let releaseStatus!: (v: { alive: boolean }) => void;
     tmux.getPaneStatus.mockImplementation(() => new Promise(r => { releaseStatus = r; }));
     d.armQuitRelaunchWatch("pause-x", "pause", 60_000);
