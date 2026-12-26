@@ -32,7 +32,7 @@ import type { ReplyButtonsController } from "../reply-buttons-controller.js";
 import type { SessionAuthorizationRequests } from "../web-session-authorization.js";
 import type { FleetConfig } from "../types.js";
 import { t } from "../locale.js";
-import { REMOTE_CARD_TEXT_MAX } from "../remote-card-prompt.js";
+import { REMOTE_CARD_TEXT_MAX, type RemoteCardChatStep } from "../remote-card-prompt.js";
 import { renderPlaceRefs, stripPlaceRefs, webRoute, webTextLinks } from "../topic-link.js";
 import { promptOutcome, promptTime, settlePrompt, type PromptEnd } from "./settle.js";
 import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOptions, PrivateSentMessage } from "./spec.js";
@@ -180,15 +180,17 @@ export abstract class PromptMechanism {
       deadline: createdAt + lifetime,
       durableKind: opts.durable?.kind,
       selection: opts.selection,
+      ...(opts.chat ? { chat: { ...opts.chat, step: "answers" as const, shownAt: performance.now() } } : {}),
     };
     entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
 
     try {
-      const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
+      const chat = opts.chat?.view("answers") ?? opts;
+      const choices = chat.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
-      const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, chat.message, opts.threadId ? { threadId: opts.threadId } : undefined);
       const posting: Promise<PrivateSentMessage> = opts.deliver ? opts.deliver(choices) : opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
@@ -314,6 +316,8 @@ export abstract class PromptMechanism {
       selectionExpired?: string;
     },
     authorize?: (userId: string, entry: NonceButtonEntry, action: string) => boolean | string,
+    /** M-5654: an authorized press on a live prompt that answers nothing yet. True leaves the prompt open and its nonce unclaimed. */
+    hold?: (entry: NonceButtonEntry, action: string) => boolean,
   ): { entry: NonceButtonEntry; action: string } | "consumed" | null {
     if (!data.callbackData.startsWith(prefix)) return null;
     const match = data.callbackData.match(actionRe);
@@ -424,6 +428,8 @@ export abstract class PromptMechanism {
       return "consumed";
     }
 
+    if (!fromWeb && hold?.(pending, match[2])) return "consumed";
+
     if (pending.durableKind) {
       const platform = pending.adapter.type;
       if (fromWeb || !data.userId || (platform !== "telegram" && platform !== "discord")) {
@@ -465,6 +471,37 @@ export abstract class PromptMechanism {
     // The dashboard's copy goes now; the outcome line follows from retireNonceButtons.
     this.webPromptGone(pending);
     return { entry: pending, action: match[2] };
+  }
+
+  /**
+   * M-5654: show another step of a prompt's chat message (its confirm step, or its answers again). Nothing is answered
+   * and the prompt stays open. When the step could not be shown, the presser is told and the old step stands, so a
+   * confirm press is never taken for words the person may not have seen.
+   */
+  protected async showChatStep(entry: NonceButtonEntry, step: RemoteCardChatStep, data: AdapterCallbackData): Promise<void> {
+    const chat = entry.chat;
+    if (!chat || chat.moving) return;
+    chat.moving = true;
+    try {
+      if (!entry.adapter.editAlert || !entry.messageId) throw new Error("adapter cannot edit an alert");
+      const view = chat.view(step);
+      const shown = this.renderPlaces(entry.adapterId, view.message, entry.threadId ? { threadId: entry.threadId } : undefined);
+      await entry.adapter.editAlert(entry.chatId, entry.messageId, {
+        type: "interactive_prompt", instanceName: entry.instanceName, message: shown.text,
+        choices: view.choices.map(c => ({ id: `${entry.prefix}${entry.nonce}:${c.action}`, label: c.label })),
+      }, shown.opts);
+      chat.step = step;
+      chat.shownAt = performance.now();
+    } catch (err) {
+      this.logger.warn({ err: (err as Error)?.message, instanceName: entry.instanceName, prefix: entry.prefix }, "Could not show a prompt's next step");
+      data.ack?.(t("card.step_failed"));
+    } finally {
+      chat.moving = false;
+    }
+    // The prompt ended meanwhile (answered on the dashboard, expired, gone from the screen): this edit may have landed
+    // over its outcome, so the outcome goes on again.
+    if (entry.end) await settlePrompt(entry, promptOutcome(entry.end))?.catch(() => this.logger.debug(
+      { instanceName: entry.instanceName, prefix: entry.prefix }, "Failed to put a prompt's outcome back"));
   }
 
   protected recordPromptDecision(entry: NonceButtonEntry, name?: string): void {

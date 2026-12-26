@@ -8,6 +8,7 @@ import type { HumanOrigin } from "../human-delivery-receipts.js";
 import type { RequestContactSnapshotV1 } from "../request-contact-types.js";
 import type { SessionOomRetry } from "../session-oom-stop.js";
 import type { LoginCodeOwner } from "../web-login.js";
+import type { RemoteCardChatStep } from "../remote-card-prompt.js";
 
 export interface NonceButtonEntry {
   selection?: {
@@ -111,7 +112,14 @@ export interface NonceButtonEntry {
     dashboardAudience?: (actor: import("../contact-auth-types.js").ContactPerson | null) => boolean;
     /** #3731: an ACP agent's permission request (`RemoteQuestionCard.acpPermission`): listed in Needs you as a permission, not a question. */
     acpPermission?: true };
+  /** M-5654: the prompt's message in chat can show another step (a confirm step) without answering it. */
+  chat?: { view(step: RemoteCardChatStep): ChatPromptView; step: RemoteCardChatStep; shownAt: number;
+    move(at: { step: RemoteCardChatStep; shownAt: number }, action: string, now: number): RemoteCardChatStep | "words" | "ignore" | null;
+    /** An edit is on its way: presses wait for it. */
+    moving?: boolean };
 }
+
+export interface ChatPromptView { message: string; choices: Array<{ action: string; label: string }> }
 
 
 export interface AdapterCallbackData {
@@ -166,6 +174,8 @@ export interface PostNonceButtonPromptOptions {
   /** A private delivery whose body remains useful after its controls end. */
   keepBodyOnEnd?: true;
   deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
+  /** M-5654: what the chat message shows, when that differs from the dashboard's `message` and `choices`. */
+  chat?: Pick<NonNullable<NonceButtonEntry["chat"]>, "view" | "move">;
   extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
   timeoutMs?: number;
   /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */

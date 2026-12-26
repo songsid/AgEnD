@@ -559,7 +559,7 @@ import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchCl
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
 import { compactionFromMessage, compactionText, webCompactionOf } from "./compaction-divider.js";
-import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt } from "./remote-card-prompt.js";
+import { remoteCardAction, remoteCardChatMove, remoteCardChatView, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt } from "./remote-card-prompt.js";
 import { recentChatContext } from "./log-tail.js";
 import { describeSignalSource, recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
 import { handleAgentRequest, ToolNotPermittedError, type AgentEndpointContext } from "./agent-endpoint.js";
@@ -1246,7 +1246,7 @@ interface BackendMenuPlace extends SelectionMenuMessage {
   target?: BackendMenuTarget;
 }
 /** #2675: a card a CLI shows in place of its composer (kiro V3's Question / MCP input), posted with its answers. */
-const REMOTE_CARD_CALLBACK_RE = promptCallbackPattern(REMOTE_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(opt-\d{1,2}|sub-all|sub-\d{1,2}|back|skip|decline|cancel|text|handoff)$/);
+const REMOTE_CARD_CALLBACK_RE = promptCallbackPattern(REMOTE_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(opt-\d{1,2}|sub-all|sub-\d{1,2}|back|skip|decline|cancel|text|handoff|yes-\d{1,2}|options|words)$/);
 /** A posted card's buttons stay this long; the card itself waits in the pane for as long as it takes. */
 const REMOTE_CARD_TIMEOUT_MS = 12 * 60 * 60_000;
 /** A reply already taken as a card's answer is remembered this long, so another bot's copy of it is dropped (#2675). */
@@ -29734,14 +29734,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // displayed option titles for the chat outcome too, so selecting an option cannot re-disclose its secret.
     const shown = card.kind === "question" && requiresAdmin && place.adapter.type !== "web" ? {
       ...card, title: redactSecrets(card.title), question: redactSecrets(card.question),
-      options: card.options.map(o => ({ ...o, title: redactSecrets(o.title), description: o.description === null ? null : redactSecrets(o.description) })),
+      options: card.options.map(o => ({ ...o, title: redactSecrets(o.title), description: o.description === null ? null : redactSecrets(o.description),
+        ...(o.confirmation ? { confirmation: { title: redactSecrets(o.confirmation.title), message: redactSecrets(o.confirmation.message), confirmLabel: redactSecrets(o.confirmation.confirmLabel) } } : {}),
+        ...(o.usageCredits ? { usageCredits: { ...o.usageCredits, model: redactSecrets(o.usageCredits.model) } } : {}) })),
     } : card;
     const handed = shown.kind === "question" && shown.policyRecourse && this.scheduler?.db.liveness
       ? policyHandoffStatus(this.livenessCards(), this.scheduler.db.liveness, instanceName, shown.identity, key => this.deliveryOutbox?.isOpen ? this.deliveryOutbox.noticeStateByKey(key) : null) : null;
     const prompt = remoteCardPrompt(instanceName, shown, this.shownInstanceName(instanceName), !!handed && handed.total > 0 && handed.done === handed.total);
     const nonce = await this.postNonceButtonPrompt({
       prefix: REMOTE_CARD_CALLBACK_PREFIX, alertType: "interactive_prompt", instanceName, ...place,
-      message: prompt.message, choices: prompt.choices, webInput: prompt.webInput, ...(prompt.view ? { view: prompt.view } : {}),
+      message: prompt.message, choices: prompt.choices, webInput: prompt.webInput,
+      chat: { view: step => remoteCardChatView(prompt, step), move: (at, action, now) => remoteCardChatMove(prompt, at, action, now) }, ...(prompt.view ? { view: prompt.view } : {}),
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],
         ...(sub ? { dashboardAudience } : {}),
@@ -29795,8 +29798,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       data.ack?.(promptReason("unknown"));
       return true;
     }
+    // M-5654: in chat a choice with a confirmation takes a second tap. The first passes
+    // every check an answer does, but claims nothing.
+    const held: Array<{ entry: NonceButtonEntry; move: NonNullable<ReturnType<typeof remoteCardChatMove>> }> = [];
     const claimed = this.consumeNonceCallback(REMOTE_CARD_CALLBACK_PREFIX, REMOTE_CARD_CALLBACK_RE, data, callbackAdapterId, receivingAdapter,
-      undefined, (userId, entry) => this.mayAnswerRemoteCard(userId, entry));
+      undefined, (userId, entry) => this.mayAnswerRemoteCard(userId, entry), (entry, action) => {
+        const move = entry.chat?.moving ? "ignore" : entry.chat?.move(entry.chat, action, performance.now()) ?? null;
+        if (move !== null) held.push({ entry, move });
+        return move !== null;
+      });
+    for (const { entry, move } of held) {
+      if (move === "words") data.ack?.(t("card.words_how"));
+      else if (move !== "ignore") await this.showChatStep(entry, move, data);
+      return true;
+    }
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     if (claimed.action === "handoff") {
@@ -29829,7 +29844,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       data.ack?.(text);
       return true;
     }
-    const action = remoteCardAction(claimed.action, this.webPromptTexts.get(data));
+    const action = remoteCardAction(claimed.action.replace(/^yes-/, "opt-"), this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
     await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked });
     return true;

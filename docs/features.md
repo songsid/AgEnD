@@ -816,6 +816,8 @@ When the agent asks a question, or an MCP server asks for input, kiro V3 replace
 
 AgEnD types the answer one checked step at a time. If the card changed or a key did not take, it stops and says so. Messages wait while the card is open and are delivered once it closes. Only kiro V3 shows these cards; legacy and tui (V2) never do.
 
+Other CLIs' questions reach the chat in the same way. In Discord and Telegram, a choice that can spend usage credits or continue a conversation on another account takes two taps: the first shows what happens, the second confirms it.
+
 ### Session check and title after launch (`/session-id`, `/title`, #2681)
 
 After a kiro TUI or V3 launch, AgEnD types two commands:
