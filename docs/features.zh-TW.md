@@ -1355,7 +1355,7 @@ instances:
 
 - 用 `defaults.warm_cap` 設定（數字，預設 `0` 代表不限制）。
 - 執行中的 instance 數量超過上限時，**最久沒有活動的閒置 instance** 會被自動暫停（LRU 淘汰），騰出空間。
-- `general` instance（以及任何正在工作的 instance）絕不會被淘汰，只有閒置且不是 general 的 instance 才會列入候選。正在等人回答的 instance 也不列入。
+- `general` instance（以及任何正在工作的 instance）絕不會被淘汰，只有閒置且不是 general 的 instance 才會列入候選。正在等人回答的 instance 也不列入。如果其他 instance 都在忙或也在等人回答，fleet 會暫時超過 `warm_cap`，直到其中一個做完工作。
 - 它和 `auto_pause_after` 互補：後者是在*某個 instance 自己*閒置夠久之後才暫停它；`warm_cap` 則是在全 fleet 的常駐數量一超出預算時，立刻暫停*閒置最久*的那個，即使還沒有任何 instance 達到自己的閒置門檻。
 - 因淘汰而暫停的 instance，喚醒方式和其他暫停的 instance 一樣，見[自動暫停與喚醒](#自動暫停與喚醒-auto-pause--wake)。
 

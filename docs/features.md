@@ -1397,7 +1397,7 @@ Fleet-wide cap on how many instances may be simultaneously **warm** (resident �
 
 - Configure with `defaults.warm_cap` (number, default `0` = unlimited).
 - When the count of running instances exceeds the cap, the **least-recently-active idle instance** is auto-paused (LRU eviction) to make room.
-- `general` instances (and anything running) are never evicted — only idle, non-general instances are candidates. An instance waiting for a person's answer isn't one.
+- `general` instances (and anything running) are never evicted — only idle, non-general instances are candidates. An instance waiting for a person's answer isn't one. If every other instance is busy or also waiting for an answer, the fleet stays over `warm_cap` until one of them finishes its work.
 - Complements `auto_pause_after`: that pauses an instance after *it* has been idle long enough; `warm_cap` pauses the *oldest idle* instance the moment the fleet-wide resident count goes over budget, even if no single instance has hit its own idle threshold yet.
 - Paused-by-eviction instances wake the same way as any other paused instance — see [Auto-Pause & Wake](#auto-pause--wake).
 
