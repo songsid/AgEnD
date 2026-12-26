@@ -7,7 +7,7 @@
  */
 import type { RemoteCard, RemoteInputCard, RemoteQuestionCard } from "./backend/types.js";
 
-export type RemoteCardKey = "Up" | "Down" | "Enter" | "Escape" | "Space" | "q";
+export type RemoteCardKey = "Up" | "Down" | "Left" | "Right" | "Enter" | "Escape" | "Space" | "q";
 
 export interface RemoteCardIo {
   /** Run `fn` holding the pane write lock. */
@@ -216,9 +216,11 @@ export async function answerRemoteCard(
       if (!ours(card) || card.kind !== "question" || card.page !== page || card.cursor === null) return false;
       const from = card.cursor;
       if (from === target) return true;
-      const key = from < target ? "Down" : "Up";
+      const key: RemoteCardKey = card.horizontal
+        ? (from < target ? "Right" : "Left")
+        : (from < target ? "Down" : "Up");
       if (!await press(c => onRow(c, page, from), key)) return false;
-      const next = from + (key === "Down" ? 1 : -1);
+      const next = from + (from < target ? 1 : -1);
       if (await waitFor(c => c !== null && onRow(c, page, next) && c.identity === identity) === false) return false;
     }
     return false;
