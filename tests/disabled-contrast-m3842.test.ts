@@ -1,8 +1,9 @@
 /**
- * M-3842: disabled buttons stay readable. The capture checks on #4497 found them nearly unreadable on dark (opacity 0.45).
- * The shared `.btn:disabled` now draws off buttons with muted text (`--text-3` mixed 75% into `--bg`), no fill and a dashed
- * edge. This checks the rule's shape, and that its text reaches 3:1 on the page (`--bg`) and on a card (`--surface`) in
- * every theme block and palette tokens.css defines.
+ * M-3842 / M-5666: disabled buttons stay readable. The capture checks on #4497 found them nearly unreadable on dark
+ * (opacity 0.45), and #5996 found the 75% mix into --bg too pale in light mode (down to 2.93:1 on --surface-2).
+ * The shared `.btn:disabled` now draws off buttons with plain `--text-3`, no fill and a dashed edge. This checks the
+ * rule's shape, and that its text reaches WCAG AA (4.5:1) on the page (`--bg`), on a card (`--surface`) and on raised
+ * rows (`--surface-2`) in every theme block and palette tokens.css defines.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -32,7 +33,7 @@ describe("M-3842: disabled buttons", () => {
   it("one shared rule: no opacity; muted text from the theme, no fill, a dashed edge; a ghost button keeps no edge", () => {
     const rule = APP.match(/\n\.btn:disabled \{([^}]*)\}/)?.[1] ?? "";
     expect(rule).toContain("opacity: 1");
-    expect(rule).toContain("color: color-mix(in srgb, var(--text-3) 75%, var(--bg))");
+    expect(rule).toContain("color: var(--text-3)");
     expect(rule).toContain("background: transparent");
     expect(rule).toContain("border-style: dashed");
     // M-4819: the off button keeps the outline edge colour, dashed.
@@ -47,17 +48,18 @@ describe("M-3842: disabled buttons", () => {
     expect(APP).toMatch(/\.rb-btn\.chosen, \.rb-btn\.chosen:disabled \{[^}]*border-style: solid;/);          // the chosen answer keeps its solid green edge
     expect(APP).toMatch(/\n\.rb-row\.poll \.rb-btn:disabled:not\(\.chosen\) \{ color: var\(--text-2\); \}/);   // a closed poll's tallies stay readable
   });
-  it("its text reaches 3:1 on the page and on a card, in every theme and palette", () => {
+  it("its text reaches WCAG AA (4.5:1) on the page, on a card, and on --surface-2 in every theme and palette", () => {
     const all = themes();
     expect(all.length).toBeGreaterThanOrEqual(10);                                        // dark, light ×2, four palettes × tones
     for (const { name, t } of all) {
-      const off = mix(hex(t["text-3"]!), hex(t.bg!));
-      expect(contrast(off, hex(t.bg!)), `${name} on --bg`).toBeGreaterThanOrEqual(3);
-      expect(contrast(off, hex(t.surface!)), `${name} on --surface`).toBeGreaterThanOrEqual(3);
+      const off = hex(t["text-3"]!);
+      expect(contrast(off, hex(t.bg!)), `${name} on --bg`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(off, hex(t.surface!)), `${name} on --surface`).toBeGreaterThanOrEqual(4.5);
+      if (t["surface-2"]) expect(contrast(off, hex(t["surface-2"]!)), `${name} on --surface-2`).toBeGreaterThanOrEqual(4.5);
       // a closed poll's choices (--text-2, nothing faded) on the page and a card
-      expect(contrast(hex(t["text-2"]!), hex(t.bg!)), `${name} poll on --bg`).toBeGreaterThanOrEqual(3);
-      expect(contrast(hex(t["text-2"]!), hex(t.surface!)), `${name} poll on --surface`).toBeGreaterThanOrEqual(3);
-      if (t["surface-2"]) expect(contrast(hex(t["text-3"]!), hex(t["surface-2"]!)), `${name} Send's icon on --surface-2`).toBeGreaterThanOrEqual(3);
+      expect(contrast(hex(t["text-2"]!), hex(t.bg!)), `${name} poll on --bg`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(hex(t["text-2"]!), hex(t.surface!)), `${name} poll on --surface`).toBeGreaterThanOrEqual(4.5);
+      if (t["surface-2"]) expect(contrast(hex(t["text-3"]!), hex(t["surface-2"]!)), `${name} Send's icon on --surface-2`).toBeGreaterThanOrEqual(4.5);
     }
   });
   it("M-4819: an outline button's edge (--border-strong 60% into the page) reaches about 2:1, well above --border", () => {
@@ -81,8 +83,8 @@ describe("M-3842: disabled buttons", () => {
   });
   it("the style guide states the rule", () => {
     const guide = readFileSync(join(process.cwd(), "docs", "design", "ui-style-guide.md"), "utf8");
-    expect(guide).toContain("**Disabled controls** (M-3842)");
-    expect(guide).toContain("at least 3:1 against the page and a card");
+    expect(guide).toContain("**Disabled controls** (M-3842, M-5666)");
+    expect(guide).toContain("at least 4.5:1 against the page, a card and `--surface-2`");
     expect(guide).toContain("**Outline button edge** (M-4819)");
     expect(guide).toContain("identified by its label, which meets 4.5:1");
   });
