@@ -22,7 +22,10 @@ describe("#1490 restart outcomes and stopped systemd rollback", () => {
     expect(w.version()).toBe("2.2.0"); expect(existsSync(w.preimage.dir)).toBe(true); expect(existsSync(w.olderBackup)).toBe(true);
     expect(w.calls).not.toContain("restore-package"); expect(w.calls).not.toContain("systemctl --user stop private");
   });
-  it.each([true, false])("respects a stop during restart and prints the right start command (user=%s)", user => {
+  const starting = { JOB_TYPE: "start", JOB_ID: "41" };
+  const stopping = { JOB_TYPE: "stop", JOB_ID: "42" };
+  const stopped = { ...stopping, JOB_RESULT: "done" };
+  function cleanExit(rows: object[], status = 0) {
     const w = world();
     const restart = w.deps.restart;
     w.deps.restart = () => {
@@ -30,14 +33,54 @@ describe("#1490 restart outcomes and stopped systemd rollback", () => {
       Object.assign(w.state, { active: "inactive", sub: "dead" });
       return result;
     };
+    w.deps.run = (cmd, args) => {
+      if (cmd !== "journalctl") return w.run(cmd, args);
+      w.calls.push([cmd, ...args].join(" "));
+      return w.result(status, rows.map(row => JSON.stringify(row)).join("\n"));
+    };
+    return w;
+  }
+  it.each(process.getuid ? [true, false] : [false])("respects a stop during restart and prints the right start command (user=%s)", user => {
+    const w = cleanExit([{ JOB_TYPE: "restart", JOB_RESULT: "done", JOB_ID: "41" },
+      starting, ...(user ? [stopping] : []), stopped]);
     const start = user ? "systemctl --user start private" : "systemctl start private";
     expect(activateService({ ...manager(w), user }, w.verified, w.deps)).toMatchObject({
       ok: false, stopped: true, message: expect.stringContaining(start),
     });
+    const query = w.calls.find(c => c.startsWith("journalctl "))!;
+    expect(query).toContain("--boot=0");
+    expect(query).toMatch(/--since=@\d+\.\d{3}/);
+    expect(query).toContain(user ? `_UID=${process.getuid!()} _SYSTEMD_USER_UNIT=init.scope USER_UNIT=private.service` : "_PID=1 UNIT=private.service");
+    expect(w.calls.indexOf(query)).toBeLessThan(w.calls.indexOf(start.replace(" start ", " stop ")));
     expect(w.version()).toBe("2.1.12");
     expect(readFileSync(w.unitPath, "utf8")).toBe(w.oldUnit);
     expect(w.calls.filter(c => c.includes(" start "))).toEqual([]);
     expect(w.state).toMatchObject({ active: "inactive", sub: "dead", pid: 0, job: 0 });
+  });
+  it.each([
+    { name: "clean exit", rows: [starting] },
+    { name: "unavailable journal", rows: [starting, stopped], status: 1 },
+    { name: "old stop", rows: [stopped, starting] },
+    { name: "restart's own job", rows: [starting, { ...stopped, JOB_ID: "41" }] },
+    { name: "stop timed out", rows: [starting, { ...stopped, JOB_RESULT: "timeout" }] },
+    { name: "start failed", rows: [starting, { ...starting, JOB_RESULT: "failed" }, stopped] },
+    { name: "unknown job", rows: [starting, { ...stopped, JOB_ID: null }] },
+  ])("restores and restarts on $name", ({ rows, status }) => {
+    const w = cleanExit(rows, status);
+    expect(activateService(manager(w), w.verified, w.deps)).toMatchObject({
+      ok: false, message: expect.stringContaining("previous service is running"),
+    });
+    expect(w.version()).toBe("2.1.12");
+    expect(w.calls).toContain("systemctl --user start private");
+  });
+  it("checks ownership again after the journal read before touching the service", () => {
+    const w = cleanExit([starting, stopped]);
+    w.setHook(() => {
+      if (w.calls.some(c => c.startsWith("journalctl "))) Object.assign(w.state, { active: "active", sub: "running", pid: 999 });
+    });
+    expect(activateService(manager(w), w.verified, w.deps)).toMatchObject({ ok: false, stopped: false });
+    expect(w.calls).not.toContain("systemctl --user stop private");
+    expect(w.calls).not.toContain("restore-package");
   });
   it("a stop still in progress cannot authorize package replacement", () => {
     const w = world();
