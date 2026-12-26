@@ -132,7 +132,7 @@ describe("M-5657: the fleet's own items in chat", () => {
     expect(r.hub.webItems()).toHaveLength(10);
     for (const w of [r.dc, r.tg]) {
       expect(lines(w.shown.text)).toHaveLength(10);
-      for (const part of ["AI account needs connecting: Codex", "KEEP-DETAIL", "CONFIG-DETAIL", "Hub: an access request waits", "Hub not running: SERVER-DETAIL",
+      for (const part of ["AI account needs connecting: Codex", "KEEP-DETAIL", "CONFIG-DETAIL", "Hub: an access request is waiting", "Hub not running: SERVER-DETAIL",
         "Hub connection not ready: MEMBER-DETAIL", "RUNTIME-DETAIL", "TMUX-DETAIL", "COMPAT-DETAIL", "Host health: Urgent · CPU"]) expect(w.shown.text).toContain(part);
       expect(w.shown.text).not.toContain("needs.");
       expect(w.shown.text).not.toContain("dash.example");
@@ -210,6 +210,14 @@ describe("M-5657: the fleet's own items in chat", () => {
     r.state.host = [{ ...hostAlert(80), detail: "Warning · CPU" }]; r.hub.poke(); await r.advance(30_000);
     expect(r.dc.shown.text).toContain("Warning · CPU");
   });
+});
+
+it("M-5657: the new chat lines in zh-TW", async () => {
+  setLocale("zh-TW");
+  const r = rig();
+  r.state.global = true; r.state.host = [{ ...hostAlert(99), detail: "緊急 · CPU" }];
+  r.hub.start(); await r.advance(0);
+  for (const part of ["需要連接 AI 帳號：Codex", "Hub：有一則開通申請在等你回覆。請開啟儀表板（/web）→ Hub。", "Hub 未在執行：SERVER-DETAIL", "主機狀態：緊急 · CPU"]) expect(r.tg.shown.text).toContain(part);
 });
 
 describe("M-5657: buttons and replies on them", () => {

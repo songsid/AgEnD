@@ -127,7 +127,7 @@ describe("Needs you: a kept sign-in", () => {
     // The chat line names which sign-in and why (the chat shows no detail line); one chosen at install names its CLI.
     const dataDir = mkdtempSync(join(tmpdir(), "agend-signin-needs-you-"));
     try {
-      const hub = new NeedsYouHub({ dataDir, mono: () => 0, t: (k: string) => (k === "needs.reason.backend_signin" ? "Backend sign-in needed" : k) } as never);
+      const hub = new NeedsYouHub({ dataDir, mono: () => 0, t: (k: string, ...a: string[]) => (k === "needs.reason.backend_signin" ? "Backend sign-in needed" : k === "needs.reason_line" ? a.join(": ") : k) } as never);
       expect((hub as any).lineTitle(items[0])).toBe("Backend sign-in needed: Claude Code · work: this sign-in ends by 2026-11-18");
       const plain = deriveNeedsYou(inputs({ backendSignIns: [{ backend: "codex", since: 1, browser: true }] }))[0]!;
       expect((hub as any).lineTitle(plain)).toBe("Backend sign-in needed: Codex");
