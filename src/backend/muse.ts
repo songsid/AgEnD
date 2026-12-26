@@ -2,11 +2,11 @@ import { EFFORT_CAPABILITIES } from "./effort-metadata.js";
 import { promisify } from "node:util";
 import { execFile } from "../child-process.js";
 import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, connectorsOnlyStatus, museListedServers, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, chmodSync, lstatSync, readlinkSync, symlinkSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type InputDraft, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type InputDraft, type InputUnavailableTransient, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
 import { quotaLine } from "../quota-notice.js";
 
@@ -1146,6 +1146,463 @@ export function museAskIdentity(pane: string): string | null {
 }
 
 /**
+ * M-5670: strict remoteCard readers for Muse's held approval prompts (command, file access, network access, tool action)
+ * and `Local work is still active` quit menu, plus reusable `museApprovalBodyOmitted` for M-5662.
+ *
+ * Security invariants (#6005 / #6007 / #6018 / M-5670):
+ * - Full-pane-width top & bottom `────` separators (`sepWidth >= 40` and `>= maxRowWidth`) + live `museStatusFooter`.
+ * - Single exact heading anchored at top of block (4 real-captured headers only; excludes staged "Approval request ·",
+ *   uncaptured memory-write, login menu, and synthetic-only host-trust prompt).
+ * - Zero column-0 (or <2-space indented) non-blank rows inside the body; duplicate heading anywhere above options -> null.
+ * - Omitted command rows (`… N command rows omitted` / `ctrl+o view full`) -> fail closed (null, text-only hold).
+ * - `humanOnly: true`, `webOnly: true` (= requiresAdmin: admin-only buttons in chat + redaction), `noSkip: true`.
+ * - Standing workspace/session/always allow choices are never offered from chat (only one-time allow + `(esc)` refusal).
+ * - `MUSE_LOCAL_WORK_QUIT` offers Stay only (`submitKey: "Escape"`); "Exit anyway" stays terminal-only.
+ */
+const MUSE_CARD_MIN_SEP_WIDTH = 40;
+const MUSE_CARD_APPROVAL_HEADERS = new Set([
+  "Would you like to run the following command?",
+  "Would you like to allow this file access?",
+  "Would you like to allow this network access?",
+  "Would you like to allow this tool action?",
+]);
+const MUSE_ANY_APPROVAL_HEADING = /Would you like to (?:run the following command|allow this (?:file access|network access|tool action|memory write))\?|Approval request · /;
+const MUSE_OMITTED_BODY_ROW = /^[ \t]*… \d+ .* omitted\b|\bctrl\+o view full\b/i;
+const MUSE_CARD_CURSOR_OPT = /^([❯›⟩]) (\d+)\. (\S.*)$/;
+const MUSE_CARD_PLAIN_OPT = /^  (\d+)\. (\S.*)$/;
+const MUSE_CARD_ONCE_ALLOW = /^(?:Yes, proceed \(y\)|Allow this stage once \(y\))$/;
+const MUSE_CARD_ESC_REFUSAL = /^(?:No, and tell Muse Code what to do differently \(esc\)|Abort the entire command \(esc\))$/;
+const MUSE_QUIT_OPT1_ROW = /^  (?:([❯›⟩]) |  )1\. Exit anyway$/;
+const MUSE_QUIT_OPT2_ROW = /^  (?:([❯›⟩]) |  )2\. Stay$/;
+const MUSE_QUIT_HEADING_ANY = /Local work is still active/;
+
+function museMaxRowWidth(screen: readonly string[]): number {
+  let max = 0;
+  for (const row of screen) {
+    const len = row.trimEnd().length;
+    if (len > max) max = len;
+  }
+  return max;
+}
+
+/**
+ * M-5670 / M-5662 reusable detector: returns true when a live Muse approval prompt has omitted body rows
+ * (`… N command rows omitted` / `ctrl+o view full command`), meaning the terminal itself hides part of the command.
+ */
+export function museApprovalBodyOmitted(pane: string): boolean {
+  if (pane.length > 256_000) return false;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return false;
+  if (museFreeComposerLayout(screen, MUSE_BUSY) || museInputBox(pane, MUSE_BUSY) !== null) return false;
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0) return false;
+  let headIdx = -1;
+  for (let i = top + 1; i < bottom; i++) {
+    if (!screen[i]!.trim()) continue;
+    headIdx = i;
+    break;
+  }
+  if (headIdx < 0 || !MUSE_CARD_APPROVAL_HEADERS.has(screen[headIdx]!.trimEnd())) return false;
+  for (let i = headIdx + 1; i < bottom; i++) {
+    if (MUSE_OMITTED_BODY_ROW.test(screen[i]!)) return true;
+  }
+  return false;
+}
+
+/** M-5670: strict remoteCard reader for Muse's 4 real-captured approval prompts (command, file, network, tool action). */
+export function readMuseApprovalCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000) return null;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return null;
+  if (museFreeComposerLayout(screen, MUSE_BUSY) || museInputBox(pane, MUSE_BUSY) !== null) return null;
+
+  const sepWidth = screen[bottom]!.trimEnd().length;
+  if (sepWidth < MUSE_CARD_MIN_SEP_WIDTH || sepWidth < museMaxRowWidth(screen)) return null;
+
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0 || screen[top]!.trimEnd().length !== sepWidth) return null;
+
+  // Heading: first non-blank row inside (top, bottom) MUST be at column 0 and one of the 4 captured approval headers.
+  let headIdx = -1;
+  for (let i = top + 1; i < bottom; i++) {
+    if (screen[i]!.trim()) { headIdx = i; break; }
+  }
+  if (headIdx < 0) return null;
+  const heading = screen[headIdx]!.trimEnd();
+  if (!MUSE_CARD_APPROVAL_HEADERS.has(heading)) return null;
+
+  // Footer: last non-blank row before `bottom` MUST be exact `Change approval defaults in /permissions` at column 0.
+  let footerIdx = -1;
+  for (let i = bottom - 1; i > headIdx; i--) {
+    if (screen[i]!.trim()) { footerIdx = i; break; }
+  }
+  if (footerIdx < 0 || screen[footerIdx]!.trimEnd() !== "Change approval defaults in /permissions") return null;
+
+  // Options: contiguous single-line numbered rows `1..k` directly above `footerIdx`, with exactly one cursor at col 0.
+  const parsedOpts: Array<{ idx: number; n: number; title: string; selected: boolean }> = [];
+  let optScan = footerIdx - 1;
+  while (optScan > headIdx && !screen[optScan]!.trim()) optScan--;
+  while (optScan > headIdx) {
+    const row = screen[optScan]!.trimEnd();
+    const cur = MUSE_CARD_CURSOR_OPT.exec(row);
+    const plain = cur ? null : MUSE_CARD_PLAIN_OPT.exec(row);
+    if (!cur && !plain) break;
+    const n = Number(cur ? cur[2] : plain![1]);
+    const title = (cur ? cur[3] : plain![2])!.trim();
+    parsedOpts.unshift({ idx: optScan, n, title, selected: cur !== null });
+    optScan--;
+  }
+  if (parsedOpts.length < 2 || parsedOpts.length > 4) return null;
+  let cursor = -1;
+  for (let i = 0; i < parsedOpts.length; i++) {
+    if (parsedOpts[i]!.n !== i + 1) return null;
+    if (parsedOpts[i]!.selected) {
+      if (cursor >= 0) return null;
+      cursor = i;
+    }
+  }
+  if (cursor < 0) return null;
+  const firstOptIdx = parsedOpts[0]!.idx;
+
+  // Last option must be one of Muse's known `(esc)` refusal choices.
+  if (!MUSE_CARD_ESC_REFUSAL.test(parsedOpts[parsedOpts.length - 1]!.title)) return null;
+
+  // Reject duplicate headings anywhere above the options (forged heading in scrollback or command body).
+  let headingCount = 0;
+  for (let i = 0; i < firstOptIdx; i++) {
+    if (MUSE_ANY_APPROVAL_HEADING.test(screen[i]!)) headingCount++;
+  }
+  if (headingCount !== 1) return null;
+
+  // Validate body rows strictly between `headIdx + 1` and `firstOptIdx - 1`:
+  // - At least one non-blank body row.
+  // - Zero column-0 (or <2-space indented) non-blank rows.
+  // - Zero omitted-row markers (`… N command rows omitted` / `ctrl+o view full`).
+  // - Zero forged footer or cursor option lines.
+  const rawBodyLines: string[] = [];
+  for (let i = headIdx + 1; i < firstOptIdx; i++) {
+    const row = screen[i]!.trimEnd();
+    if (!row.trim()) continue;
+    if (MUSE_OMITTED_BODY_ROW.test(row)) return null;
+    if (!/^ {2,}\S/.test(row)) return null;
+    if (/Change approval defaults in \/permissions/.test(row)) return null;
+    if (MUSE_CARD_CURSOR_OPT.test(row)) return null;
+    rawBodyLines.push(row);
+  }
+  if (rawBodyLines.length === 0) return null;
+
+  // Standing workspace/session/always allow choices stay in the terminal: offer only one-time allow + (esc) refusal.
+  // Keep `row: i` (real pane row index) and real pane `cursor` so walking from a preselected standing option (e.g.
+  // network access cursor=1) reaches row 0 accurately via Up+Enter.
+  const options: RemoteCardOption[] = [];
+  for (let i = 0; i < parsedOpts.length; i++) {
+    const o = parsedOpts[i]!;
+    if (MUSE_CARD_ONCE_ALLOW.test(o.title)) {
+      options.push({ n: options.length + 1, title: o.title, recommended: false, description: null, row: i });
+    } else if (MUSE_CARD_ESC_REFUSAL.test(o.title)) {
+      options.push({ n: options.length + 1, title: o.title, recommended: false, description: null, submitKey: "Escape" });
+    }
+  }
+  if (options.length < 2) return null;
+
+  const question = [heading, ...rawBodyLines.map(r => r.slice(2))].join("\n");
+  const identity = `muse-approval:${createHash("sha256").update(
+    JSON.stringify([heading, ...rawBodyLines, ...parsedOpts.map(o => o.title)]),
+  ).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Muse",
+    question,
+    approval: true,
+    page: "options",
+    options,
+    freeText: false,
+    cursor,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
+
+/**
+ * M-5670: strict remoteCard reader for Muse's `Local work is still active` quit menu.
+ * Per M-5670 ruling, chat offers only `Stay` (`submitKey: "Escape"`); "Exit anyway" stays terminal-only.
+ */
+export function readMuseLocalWorkQuitCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000 || !museLocalWorkQuitActive(pane)) return null;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return null;
+  if (museFreeComposerLayout(screen, MUSE_BUSY)) return null;
+
+  const sepWidth = screen[bottom]!.trimEnd().length;
+  if (sepWidth < MUSE_CARD_MIN_SEP_WIDTH || sepWidth < museMaxRowWidth(screen)) return null;
+
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0 || screen[top]!.trimEnd().length !== sepWidth) return null;
+
+  // Inside (top, bottom): optional empty `❯`, then exact `  Local work is still active`.
+  let scan = top + 1;
+  while (scan < bottom && !screen[scan]!.trim()) scan++;
+  if (scan < bottom && screen[scan]!.trimEnd() === "❯") {
+    scan++;
+    while (scan < bottom && !screen[scan]!.trim()) scan++;
+  }
+  if (scan >= bottom || screen[scan]!.trimEnd() !== "  Local work is still active") return null;
+  const headIdx = scan;
+
+  // Last non-blank row before `bottom` must be exact `  Enter to confirm · Esc to cancel`.
+  let hintIdx = -1;
+  for (let i = bottom - 1; i > headIdx; i--) {
+    if (screen[i]!.trim()) { hintIdx = i; break; }
+  }
+  if (hintIdx < 0 || screen[hintIdx]!.trimEnd() !== "  Enter to confirm · Esc to cancel") return null;
+
+  // Two contiguous option rows directly above `hintIdx`: `1. Exit anyway` and `2. Stay`, with exactly one cursor.
+  let opt2Idx = hintIdx - 1;
+  while (opt2Idx > headIdx && !screen[opt2Idx]!.trim()) opt2Idx--;
+  const opt1Idx = opt2Idx - 1;
+  if (opt1Idx <= headIdx) return null;
+  const m1 = MUSE_QUIT_OPT1_ROW.exec(screen[opt1Idx]!.trimEnd());
+  const m2 = MUSE_QUIT_OPT2_ROW.exec(screen[opt2Idx]!.trimEnd());
+  if (!m1 || !m2) return null;
+  if ((m1[1] ? 1 : 0) + (m2[1] ? 1 : 0) !== 1) return null;
+
+  // Reject duplicate heading anywhere above the options.
+  let headingCount = 0;
+  for (let i = 0; i < opt1Idx; i++) {
+    if (MUSE_QUIT_HEADING_ANY.test(screen[i]!)) headingCount++;
+  }
+  if (headingCount !== 1) return null;
+
+  // Every non-blank body row between heading and option 1 must be at least 2-space indented (zero col-0 rows).
+  const bodyLines: string[] = [];
+  for (let i = headIdx + 1; i < opt1Idx; i++) {
+    const row = screen[i]!.trimEnd();
+    if (!row.trim()) continue;
+    if (!/^ {2,}\S/.test(row)) return null;
+    bodyLines.push(row);
+  }
+  if (bodyLines.length === 0) return null;
+
+  const question = ["Local work is still active", ...bodyLines.map(r => r.slice(2))].join("\n");
+  const identity = `muse-quit:${createHash("sha256").update(JSON.stringify(["Local work is still active", ...bodyLines])).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Muse",
+    question,
+    page: "options",
+    options: [{ n: 1, title: "Stay", recommended: true, description: null, submitKey: "Escape" }],
+    freeText: false,
+    cursor: null,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
+
+/**
+ * M-5697: Muse 1.5.5 startup/resume loading spinners (`◇ Preparing workspace`, `◈ Restoring conversation`,
+ * `◈ Validating session data`, …). Muse prints its `Muse Code 1.5.5` splash banner *during* these phases, long before
+ * opening the session or falling back to the resume picker. Active only while no live `❯` composer is on screen.
+ */
+export const MUSE_STARTUP_LOADING = /^[ \t]*[◇◈◆][ \t]+(?:Initializing runtime|Restoring conversation|Validating session data|Restoring permissions|Preparing workspace|Reading session log|Starting fresh session)[ \t]*$/m;
+const MUSE_STARTUP_LOADING_LINE = /^[ \t]*[◇◈◆][ \t]+(?:Initializing runtime|Restoring conversation|Validating session data|Restoring permissions|Preparing workspace|Reading session log|Starting fresh session)[ \t]*$/;
+
+export function museStartupLoadingActive(pane: string): boolean {
+  if (museInputBox(pane, MUSE_BUSY) !== null) return false;
+  const rows = stripSgr(pane).replace(/\r/g, "").split("\n").map(r => r.trimEnd()).filter(r => r.trim());
+  if (rows.length === 0) return false;
+  return rows.slice(-4).some(r => MUSE_STARTUP_LOADING_LINE.test(r));
+}
+
+/**
+ * M-5697: Muse 1.5.5's full-screen alternate-buffer `"Resume a previous session"` picker (captured live in
+ * tests/fixtures/muse-1.5.5-m5697/). Shown when `muse resume <id>` cannot acquire `.session.lock` (e.g. held by
+ * another window or a dying `muse serve` host) or when invoked with no id.
+ *
+ * Structural anchors (immune to transcript quotes):
+ *  - No live `❯` composer on screen.
+ *  - Top header `  Resume a previous session` followed within 3 non-blank rows by `  Filter: [Cwd] All  Sort: [Updated] Created`.
+ *  - Bottom footer carrying `<n> / <m> · <p>%  enter resume  esc exit|clear  ctrl+c exit` and `ctrl+o ... view  ctrl+t transcript`.
+ */
+export const MUSE_RESUME_PICKER = /^[ \t]*Resume a previous session[ \t]*$/m;
+const MUSE_RESUME_PICKER_HEAD = /^ {2}Resume a previous session$/;
+const MUSE_RESUME_PICKER_BAR = /^ {2}Filter: \[?Cwd\]? \[?All\]? {2}Sort: \[?Updated\]? \[?Created\]?$/;
+const MUSE_RESUME_PICKER_FOOTER1 = /^[ \t]*(\d+) \/ (\d+) · \d+%[ \t]+enter resume[ \t]+esc (?:exit|clear)[ \t]+ctrl\+c exit\b/;
+const MUSE_RESUME_PICKER_FOOTER2 = /^[ \t]*ctrl\+o (?:comfortable|dense) view[ \t]+ctrl\+t transcript\b/;
+const MUSE_RESUME_PICKER_EMPTY_MSG = /^[ \t]*(?:No selectable sessions found\.|No saved sessions found\.|No sessions for this workspace\.|No sessions match this search\.)/;
+
+function museResumePickerState(pane: string): { empty: boolean; identity: string } | null {
+  if (museInputBox(pane, MUSE_BUSY) !== null) return null;
+  const rawRows = stripSgr(pane).replace(/\r/g, "").split("\n").map(r => r.trimEnd());
+  while (rawRows.length && !rawRows[rawRows.length - 1]!.trim()) rawRows.pop();
+  if (museFreeComposerLayout(rawRows, MUSE_BUSY)) return null;
+  const nonBlank = rawRows.filter(r => r.trim());
+  if (nonBlank.length < 4) return null;
+
+  const headIdx = nonBlank.slice(0, 4).findIndex(r => MUSE_RESUME_PICKER_HEAD.test(r));
+  if (headIdx < 0) return null;
+  const barRel = nonBlank.slice(headIdx + 1, headIdx + 4).findIndex(r => MUSE_RESUME_PICKER_BAR.test(r));
+  if (barRel < 0) return null;
+
+  const tail = nonBlank.slice(-5);
+  const f1 = tail.find(r => MUSE_RESUME_PICKER_FOOTER1.test(r));
+  const f2 = tail.find(r => MUSE_RESUME_PICKER_FOOTER2.test(r));
+  if (!f1 || !f2) return null;
+
+  const countMatch = MUSE_RESUME_PICKER_FOOTER1.exec(f1)!;
+  const totalSelectable = Number(countMatch[2]);
+  const empty = totalSelectable === 0 || nonBlank.some(r => MUSE_RESUME_PICKER_EMPTY_MSG.test(r));
+  const excluded = nonBlank.find(r => /session(?:s)? open elsewhere (?:was|were) excluded/i.test(r)) ?? "";
+  const alreadyOpen = nonBlank.find(r => /already open in another window/i.test(r)) ?? "";
+  const identity = `muse-resume-picker:${empty ? "empty" : "populated"}:${createHash("sha256").update(
+    JSON.stringify([nonBlank[headIdx], nonBlank[headIdx + 1 + barRel], excluded, alreadyOpen, totalSelectable]),
+  ).digest("hex").slice(0, 16)}`;
+  return { empty, identity };
+}
+
+export function museResumePickerActive(pane: string): boolean {
+  return museResumePickerState(pane) !== null;
+}
+
+export function museResumePickerEmpty(pane: string): boolean {
+  return museResumePickerState(pane)?.empty === true;
+}
+
+export function museResumePickerIdentity(pane: string): string | null {
+  return museResumePickerState(pane)?.identity ?? null;
+}
+
+const MUSE_RESUME_PICKER_EMPTY_DIALOG: RuntimeDialog = {
+  pattern: MUSE_RESUME_PICKER,
+  isActive: museResumePickerEmpty,
+  requestIdentity: museResumePickerIdentity,
+  keys: [],
+  holdOnly: true,
+  blocksDelivery: true,
+  inputBlocked: true,
+  humanOnly: true,
+  description: "Muse's resume list has no conversation to pick; restart this agent",
+};
+
+const MUSE_RESUME_PICKER_DIALOG: RuntimeDialog = {
+  pattern: MUSE_RESUME_PICKER,
+  isActive: pane => museResumePickerActive(pane) && !museResumePickerEmpty(pane),
+  requestIdentity: museResumePickerIdentity,
+  keys: [],
+  holdOnly: true,
+  blocksDelivery: true,
+  inputBlocked: true,
+  humanOnly: true,
+  description: "Muse's resume list; pick a conversation in its pane",
+};
+
+const execFileAsync = promisify(execFile);
+
+/** Locate `<sessionsRoot>/<YYYY>/<MM>/<DD>/<sessionId>/.session.lock` if present on disk. */
+export function museSessionLockPath(sessionId: string, sessionsRoot = join(homedir(), ".local", "share", "muse", "sessions")): string | null {
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  try {
+    for (const dir of museSessionDirs(sessionsRoot)) {
+      if (basename(dir) === sessionId) {
+        const lockPath = join(dir, ".session.lock");
+        if (existsSync(lockPath)) return lockPath;
+      }
+    }
+  } catch { /* unreadable */ }
+  return null;
+}
+
+/** Non-blocking flock(1) probe: true iff another process currently holds an advisory lock on `lockPath`. */
+export async function isMuseSessionLockHeld(lockPath: string): Promise<boolean> {
+  if (!existsSync(lockPath)) return false;
+  try {
+    await execFileAsync("flock", ["-n", lockPath, "true"], { timeout: 1_500 });
+    return false;
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    // flock exits 1 when the lock is currently held; ENOENT/other errors fail safe (unknown -> false).
+    return code === 1;
+  }
+}
+
+/**
+ * M-5697: locate any detached `muse serve` session-host process owned by THIS exact AgEnD instance.
+ * Safety invariant: requires BOTH exact NUL-delimited env markers (`AGEND_INSTANCE_NAME` AND `XDG_CONFIG_HOME`
+ * matching this instance's isolated muse-xdg dir) plus a `muse` `serve` cmdline. Never matches a human's terminal
+ * window or another AgEnD instance.
+ */
+export function findOwnedMuseServePids(
+  instanceName: string,
+  isolatedXdgConfigHome: string,
+  procRoot = "/proc",
+): number[] {
+  if (!instanceName || !isolatedXdgConfigHome) return [];
+  const wantInstance = `AGEND_INSTANCE_NAME=${instanceName}`;
+  const wantXdg = `XDG_CONFIG_HOME=${isolatedXdgConfigHome}`;
+  const matched: number[] = [];
+  let entries: string[];
+  try { entries = readdirSync(procRoot); } catch { return matched; }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    try {
+      const cmdRaw = readFileSync(join(procRoot, entry, "cmdline"), "utf-8");
+      const argv = cmdRaw.split("\0").filter(Boolean);
+      if (argv.length < 2) continue;
+      if (!basename(argv[0]!).toLowerCase().includes("muse")) continue;
+      if (!argv.slice(1).includes("serve")) continue;
+      const envEntries = readFileSync(join(procRoot, entry, "environ"), "utf-8").split("\0");
+      if (envEntries.includes(wantInstance) && envEntries.includes(wantXdg)) matched.push(pid);
+    } catch { /* process exited or unreadable (different UID) */ }
+  }
+  return matched;
+}
+
+/** Poll boundedly for a session lock to clear (never signals external processes, never drops session-id). */
+export async function waitForMuseSessionLockRelease(
+  lockPath: string,
+  opts?: { timeoutMs?: number; pollMs?: number; isHeld?: (p: string) => Promise<boolean> },
+): Promise<"free" | "held" | "absent"> {
+  if (!existsSync(lockPath)) return "absent";
+  const isHeld = opts?.isHeld ?? isMuseSessionLockHeld;
+  const timeoutMs = opts?.timeoutMs ?? 5_000;
+  const pollMs = opts?.pollMs ?? 250;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (!existsSync(lockPath)) return "absent";
+    if (!(await isHeld(lockPath))) return "free";
+    const left = deadline - Date.now();
+    if (left <= 0) return "held";
+    await new Promise(r => setTimeout(r, Math.min(pollMs, left)));
+  }
+}
+
+/**
  * Meta Muse Code — the `muse` CLI (v1.3.0 verified).
  *
  * Everything below was confirmed against live sessions on 2026-09-22 rather
@@ -1174,6 +1631,8 @@ export class MuseBackend implements CliBackend {
   // Cached from buildCommand/writeConfig so getSessionId() (which takes no
   // args) can match sessions against this instance's workspace.
   private workingDirectory?: string;
+  /** Cached instance name for owned-host identification during afterStop() (M-5697). */
+  private lastInstanceName?: string;
   /** Owner-bound faint-placeholder debug; constructing another MuseBackend must not replace this. */
   private placeholderDebug?: MusePlaceholderDebug;
 
@@ -1191,6 +1650,7 @@ export class MuseBackend implements CliBackend {
   buildCommand(config: CliBackendConfig): string {
     this.launchedSessionId = null;
     this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
     this.launchResumes = false;
 
     // `muse` on PATH is a launcher script that checks for a new release, may
@@ -1202,7 +1662,11 @@ export class MuseBackend implements CliBackend {
     // Muse has one user-level settings.json and loads every MCP server in it.
     // Point only this Muse process at its instance-scoped copy; otherwise two
     // fleet instances both see both socket-bearing MCP tools.
-    let cmd = `XDG_CONFIG_HOME=${shellQuote(this.isolatedXdgConfigHome())} MUSE_UPDATE_INTERVAL_SECONDS=31536000 ${this.binaryPath}`;
+    // M-5697: keep Muse's session host in-process (`MUSE_EXPERIMENTAL_TUI_SESSION_PROCESS=off`)
+    // instead of spawning a detached `setsid()` `muse serve` process outside the tmux pane's PGID,
+    // which otherwise survived SIGKILL and kept `.session.lock` held across restarts (verified on
+    // Muse 1.5.5: `tui_msp_client` stays active with zero warnings, and lock releases immediately).
+    let cmd = `XDG_CONFIG_HOME=${shellQuote(this.isolatedXdgConfigHome())} MUSE_UPDATE_INTERVAL_SECONDS=31536000 MUSE_EXPERIMENTAL_TUI_SESSION_PROCESS=off ${this.binaryPath}`;
 
     // The daemon may prepare a localhost-only usage relay before spawning Muse.
     // If relay preparation fails this remains unset and Muse connects directly;
@@ -1348,6 +1812,7 @@ export class MuseBackend implements CliBackend {
 
   writeConfig(config: CliBackendConfig): void {
     this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
 
     // Muse reads every MCP entry in its single XDG settings.json; namespacing
     // keys inside a shared file still exposes all sibling instances' tools to
@@ -1443,11 +1908,64 @@ export class MuseBackend implements CliBackend {
     return museLoginScreenActive(pane);
   }
 
+  /**
+   * M-5697: before launching `muse resume <sid>`, wait boundedly if `.session.lock` is momentarily held by a dying
+   * session host from a rapid restart or upgrade. Never kills external/human processes and never drops `session-id`.
+   */
+  async prepareLaunch(config: CliBackendConfig): Promise<void> {
+    this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
+    if (config.skipResume) return;
+    const sid = this.storedSessionId();
+    if (!sid) return;
+    const lockPath = museSessionLockPath(sid);
+    if (!lockPath) return;
+    await waitForMuseSessionLockRelease(lockPath, { timeoutMs: 5_000, pollMs: 250 });
+  }
+
+  /**
+   * M-5697: after the tmux window exits, cleanly stop any detached `muse serve` session host owned by THIS exact
+   * instance (proven by both `AGEND_INSTANCE_NAME` and isolated `XDG_CONFIG_HOME`) and wait boundedly for its
+   * `.session.lock` to release so an immediate restart never races it. Never touches a human's Muse window.
+   */
+  async afterStop(): Promise<void> {
+    const ownedPids = this.lastInstanceName
+      ? findOwnedMuseServePids(this.lastInstanceName, this.isolatedXdgConfigHome())
+      : [];
+    for (const pid of ownedPids) {
+      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+    }
+    if (ownedPids.length > 0) {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const stillAlive = ownedPids.some(pid => {
+          try { process.kill(pid, 0); return true; } catch { return false; }
+        });
+        if (!stillAlive) break;
+        await new Promise(r => setTimeout(r, 200));
+      }
+    }
+    const sid = this.storedSessionId();
+    const lockPath = sid ? museSessionLockPath(sid) : null;
+    if (lockPath) {
+      await waitForMuseSessionLockRelease(lockPath, { timeoutMs: ownedPids.length > 0 ? 5_000 : 3_000, pollMs: 200 });
+    }
+  }
+
   getReadyPattern(): RegExp {
-    // The ready screen carries the `Muse Code <version>` header and an empty
-    // `❯` input row. Both survive scrollback, which is fine — this pattern only
-    // has to say "the TUI is up"; getBusyPattern() is what says "not now".
-    return /❯|Muse Code \d/m;
+    // M-5697: require the `❯` prompt row, NOT `Muse Code <version>` — Muse 1.5.5 prints the splash banner during
+    // loading spinners (`Restoring conversation` / `Validating session data` / `Preparing workspace`), before opening
+    // the session or falling back to the resume picker.
+    return /^[ \t]*❯/m;
+  }
+
+  /** M-5697: Muse startup/resume loading spinners while no live `❯` composer is on screen. */
+  getInputUnavailableTransients(): InputUnavailableTransient[] {
+    return [{
+      pattern: MUSE_STARTUP_LOADING,
+      description: "Muse startup/resume loading in progress",
+      isActive: museStartupLoadingActive,
+    }];
   }
 
   /**
@@ -1555,6 +2073,8 @@ export class MuseBackend implements CliBackend {
 
   getStartupDialogs(): StartupDialog[] {
     return [
+      MUSE_RESUME_PICKER_EMPTY_DIALOG,
+      MUSE_RESUME_PICKER_DIALOG,
       // Workspace trust. `--trust-workspace` normally prevents this from ever
       // appearing; it is still handled because an instance configured with
       // skip_permissions: false gets neither flag and would otherwise hang
@@ -1603,6 +2123,8 @@ export class MuseBackend implements CliBackend {
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
       MUSE_LOGIN_MENU,
+      MUSE_RESUME_PICKER_EMPTY_DIALOG,
+      MUSE_RESUME_PICKER_DIALOG,
       {
         // #1715: never answered here. Enter would take the preselected allow
         // option, so the human must choose. The prompt replaces the input
@@ -1610,9 +2132,11 @@ export class MuseBackend implements CliBackend {
         pattern: MUSE_APPROVAL_PROMPT,
         isActive: museApprovalPromptActive,
         requestIdentity: museApprovalRequestIdentity,
+        remoteCard: readMuseApprovalCard,
         interactionKind: "permission",
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse approval prompt — waiting for a human choice, never auto-approving",
@@ -1646,10 +2170,13 @@ export class MuseBackend implements CliBackend {
       {
         // #1716: never answered here. A delivery's Enter would pick
         // "Exit anyway"; the stop flow cancels it (Escape, then SIGTERM).
+        // M-5670: chat offers Stay only (Escape); "Exit anyway" stays terminal-only.
         pattern: MUSE_LOCAL_WORK_QUIT,
         isActive: museLocalWorkQuitActive,
+        remoteCard: readMuseLocalWorkQuitCard,
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse \"Local work is still active\" quit menu — holding, never answering with Enter",
@@ -1660,9 +2187,11 @@ export class MuseBackend implements CliBackend {
         pattern: MUSE_ASK,
         isActive: pane => museAskActive(pane) && !museApprovalPromptActive(pane),
         requestIdentity: museAskIdentity,
+        remoteCard: readMuseApprovalCard,
         interactionKind: "permission",
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse is asking for permission — waiting for a person",

@@ -106,7 +106,7 @@ const isOption = (action: string) => /^(?:opt|sub)-\d+$/.test(action);
 function pageOf(prompt: RemoteCardPrompt, action: string): number {
   return Math.floor(Math.max(0, prompt.choices.filter(c => isOption(c.action)).findIndex(c => c.action === action)) / REMOTE_CARD_PAGE_OPTIONS) + 1;
 }
-const pageCount = (prompt: RemoteCardPrompt) => Math.max(1, Math.ceil(prompt.choices.filter(c => isOption(c.action)).length / REMOTE_CARD_PAGE_OPTIONS));
+export const remoteCardPageCount = (prompt: RemoteCardPrompt) => Math.max(1, Math.ceil(prompt.choices.filter(c => isOption(c.action)).length / REMOTE_CARD_PAGE_OPTIONS));
 
 /**
  * The card as its chat message shows it at `step`. The dashboard has the choices' hints and confirmations beside its
@@ -122,7 +122,7 @@ export function remoteCardChatView(prompt: RemoteCardPrompt, step: RemoteCardCha
       choices: [{ action: step.confirm.replace("opt-", "yes-"), label: clip(confirmation.confirmLabel) }, { action: "options", label: t("card.back") }],
     };
   }
-  const pages = pageCount(prompt), from = (step.page - 1) * REMOTE_CARD_PAGE_OPTIONS, to = from + REMOTE_CARD_PAGE_OPTIONS;
+  const pages = remoteCardPageCount(prompt), from = (step.page - 1) * REMOTE_CARD_PAGE_OPTIONS, to = from + REMOTE_CARD_PAGE_OPTIONS;
   const options = prompt.choices.filter(c => isOption(c.action));
   const first = prompt.choices.findIndex(c => isOption(c.action));
   const before = first < 0 ? [] : prompt.choices.slice(0, first), after = prompt.choices.filter((c, i) => i >= Math.max(first, 0) && !isOption(c.action));
@@ -149,7 +149,7 @@ export function remoteCardChatMove(prompt: RemoteCardPrompt, at: { step: RemoteC
   if (action === "words") return prompt.webInput ? "words" : "ignore";
   if (action === "options") return { page: "confirm" in at.step ? pageOf(prompt, at.step.confirm) : at.step.page };
   const page = /^page-(\d{1,2})$/.exec(action);
-  if (page) return Number(page[1]) >= 1 && Number(page[1]) <= pageCount(prompt) ? { page: Number(page[1]) } : "ignore";
+  if (page) return Number(page[1]) >= 1 && Number(page[1]) <= remoteCardPageCount(prompt) ? { page: Number(page[1]) } : "ignore";
   const yes = /^yes-(\d{1,2})$/.exec(action), option = yes ? `opt-${yes[1]}` : action;
   if (!prompt.choices.find(c => c.action === option)?.confirmation) return yes ? "ignore" : null;
   if (yes && "confirm" in at.step && at.step.confirm === option) return now - at.shownAt >= CONFIRM_GUARD_MS ? null : "ignore";

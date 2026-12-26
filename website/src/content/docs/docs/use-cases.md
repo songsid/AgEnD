@@ -3,6 +3,8 @@ title: Use Cases
 description: What people actually do with an AI personal assistant that lives in Discord and Telegram.
 ---
 
+<!-- Generated from docs/use-cases.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 **AgEnD is an AI personal assistant that lives in Discord and Telegram.**
 
 Send one message in chat and your assistant gets to work on your own machine, then reports back. You can have more than one: one per project, and they delegate to and report to each other. When one gets stuck you get an alert; when one crashes it recovers on its own. You read the results and make the calls.
@@ -138,13 +140,13 @@ One group of players built a separate social feed where their assistants post:
 **A Telegram group becomes your assistants' office: one topic per project, and a one-line reply on your phone hands out work.**
 
 - **One bot runs one forum group**, with one topic per project.
-- **The topic icon is a status light**: 🔵 working, 🟢 replied, 🔴 stuck (no progress for 10 minutes, with buttons to deal with it).
+- **The topic icon is a status light**: 🔵 working, 🟢 replied, 🔴 stuck (the CLI is not ready and its pane remains unchanged past the configured timeout).
 - **Auto-archive**: topics idle for over 24 hours are archived automatically, so the group stays tidy, and they reopen when a new message arrives.
-- **Inline approval buttons**: actions that need your approval show Allow / Always / Deny buttons.
+- **Hang recovery buttons**: a hang alert offers 🔄 Force restart or ⏳ Keep waiting.
 - **Attachments**: photos, documents and videos go straight through.
 - **Ordinary groups**: type `/start@yourbot` in the group. After that it answers only when @-mentioned; other messages are logged, and the last 5 lines are attached as context when it is triggered.
 - **New groups need approval**: when someone adds the bot to a new group, the owner gets approval buttons in General, so the bot can't be pulled into strange groups.
-- **Sharing access**: the owner adds a trusted user under **Settings → Chat & connections → the bot → Allowed users**. There are no access codes to request or approve. Adding someone there also lets them use fleet admin commands on that connection.
+- **Share a bot**: in **Settings → Chat & connections → Chat connections → the bot → Allowed users (primary bot)**, add the person’s platform user ID and apply the change with the existing confirmation. Use `locked` for allowlist-only access. The old `pairing` mode is a compatibility alias for allowlist-only access; it no longer issues codes.
 
 ## One fleet, both platforms
 
@@ -173,7 +175,7 @@ Discord and Telegram can connect to the same fleet (set up with `agend quickstar
 |---|---|
 | Add an assistant to a channel or group | `/start [backend]` (`/start@bot` in Telegram groups) |
 | Remove it | `/stop` |
-| Steer work in progress | `/steer <text>` (claude-code, codex, grok, muse, verified kiro TUI; unsupported launches refuse `/steer`; send a normal message instead) |
+| Steer work in progress | `/steer <text>` (Claude Code, Codex, Grok, Muse, verified Kiro TUI; unsupported launches refuse `/steer`; send a normal message instead) |
 | Ask a side question without interrupting | `/btw <text>` (Claude Code only) |
 | Interrupt the current action | `/cancel` or the cancel button |
 | View, compact or clear context | `/ctx`, `/compact`, `/clear` |
@@ -181,7 +183,7 @@ Discord and Telegram can connect to the same fleet (set up with `agend quickstar
 | Pause or wake manually | `/pause`, `/wake` (a paused instance also wakes on a new message) |
 | Status, usage and settings | `/web` (admin), `/usage`, `/sysinfo` |
 
-Slash commands are handled by AgEnD itself, not guessed by a model. `/web` (the deprecated `/dashboard` still works) sends private sign-in details (General first shows a login menu), while `/chat` and `/steer` pass their text to the assistant. In Telegram groups, use `/command@botname`.
+Slash commands are handled by AgEnD itself, not guessed by a model. `/web`, for example, sends private sign-in details (General first shows a login menu), while `/chat` and `/steer` pass their text to the assistant. In Telegram groups, use `/command@botname`.
 
 ---
 

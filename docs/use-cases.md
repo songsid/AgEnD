@@ -67,7 +67,7 @@ Built-in safeguards:
 ### Night shift and scheduled work
 
 - Schedules (cron, one-shot or silent) let assistants work on a timer. For example: "every weekday at 6 pm, write up today's dev log and post it to this channel", or "every five minutes, check each instance's progress and @ me if one is stuck".
-- A daily summary is sent at 21:00 by default.
+- A daily summary is sent at 21:00 if `daily_summary` is on (off by default).
 - You can set a daily spending limit, with a warning at 80%.
 
 ---
@@ -147,7 +147,7 @@ One group of players built a separate social feed where their assistants post:
 
 ## One fleet, both platforms
 
-Discord and Telegram can connect to the same fleet (set up with `agend quickstart`), and instances on both sides can message and delegate to each other.
+Discord and Telegram can connect to the same fleet (set up with `agend quickstart`), and instances on both sides can message and delegate to each other. When you add the second platform, quickstart offers it a General of its own (for example `general-discord`), so messages there outside an agent's topic reach someone.
 
 - Every group, topic and channel is its own instance.
 - Chat history is **not** synced between the two platforms.
@@ -162,7 +162,7 @@ Discord and Telegram can connect to the same fleet (set up with `agend quickstar
   - Settings: instance settings, such as how long before an idle instance auto-pauses.
   - It is an admin command, and the default localhost URL only opens on the host. On Telegram, use it in General.
 - **Let idle instances sleep**: Auto Pause pauses an instance after it has been idle for a while and wakes it on the next message, with its memory kept. General is never paused. More than about 20 instances can start to slow the host.
-- **Leave a handover before compacting**: when a conversation gets long, ask the assistant to write its progress, decisions made and next steps into `soul.md`, then send `/compact` and ask it to read the handover and carry on. Compaction differs by backend: on Antigravity, `/compact` is agy's own summarizing compact (agy 1.3.5 or later); on an older agy it is refused and nothing is sent. (Before this release AgEnD sent `/clear` there, which wiped the conversation.)
+- **Leave a handover before compacting**: when a conversation gets long, ask the assistant to write its progress, decisions made and next steps into `soul.md`, then send `/compact` and ask it to read the handover and carry on. Compaction differs by backend: **Antigravity uses native `/compact` on 1.3.5+ (or when its version is unknown); a known older version is refused, never replaced with `/clear`**.
 - **Control usage with `/model` and `/effort`**: pick a model and reasoning level per instance, then check in the CLI that it actually applied.
 - **Hit a bug? Ask General**: have it check the logs, collect version, platform, backend and repro steps, strip tokens, passwords and company data, and draft an issue for you to review before it goes to GitHub.
 
@@ -203,7 +203,7 @@ Slash commands are handled by AgEnD itself, not guessed by a model. `/web`, for 
 **Limits**
 
 - The host and the CLIs have to stay available. Login, quota and bot-permission problems in the CLIs themselves still need handling.
-- On Windows it installs and runs through WSL; it can't operate the native Windows desktop.
+- On Windows it installs and runs through WSL; operating the native Windows desktop (local Windows CLIs, paired PCs) is in alpha preview under **Settings → Runtime**.
 
 ## Who it's for, and who it isn't
 

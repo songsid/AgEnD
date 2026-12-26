@@ -151,14 +151,14 @@ export function tokenLabel(n: number): string {
 }
 
 /**
- * What a permission card asks, in one line: the request's title and the one argument that says what it would touch, both as its step
- * already shows them (`AcpStepStore.permissionText`: masked with the steps' own masking and bounded). The CLI's raw tool data is never read here.
+ * Use only the step store's safe text. The fleet measures the rendered
+ * question with its surrounding chat text, just like a terminal card.
  */
-export function permissionQuestion(text: { title: string; subject?: string } | null): string {
-  const clip = (value: string, max: number): string => { const one = value.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
-  const title = clip(text?.title ?? "", 160) || "a tool";
-  const subject = text?.subject ? clip(text.subject, 240) : "";
-  return `Permission request: ${title}${subject && !title.includes(subject) ? ` — ${subject}` : ""}`;
+export function permissionQuestion(text: { title: string; subject?: string; clipped?: boolean } | null): string {
+  const title = text?.title.replace(/\s+/g, " ").trim() || "a tool";
+  const subject = text?.subject?.replace(/\s+/g, " ").trim();
+  const notice = text?.clipped ? "\n" + t("card.permission_incomplete") : "";
+  return `Permission request: ${title}${subject && !title.includes(subject) ? ` — ${subject}` : ""}${notice}`;
 }
 
 /**
@@ -1321,12 +1321,16 @@ export class AcpRunner extends EventEmitter {
     const choices = new Map<number, "allow" | "deny" | "cancel">();
     const options: RemoteCardOption[] = [];
     const add = (title: string, decision: "allow" | "deny" | "cancel"): void => { choices.set(options.length + 1, decision); options.push({ n: options.length + 1, title, recommended: false, description: null }); };
-    if (p.options.some(o => o.kind === "allow_once")) add("Allow once", "allow");
+    const summary = this.steps.permissionText(p.stepId);
+    if (summary && !summary.clipped && p.options.some(o => o.kind === "allow_once")) add("Allow once", "allow");
     add("Deny", "deny");
     add("Cancel the turn", "cancel");
+    const rejects = p.options.filter(o => o.kind === "reject_once");
+    const canDeny = rejects.length === 1 && p.options.filter(o => o.id === rejects[0]!.id).length === 1;
     this.permissionCards.set(identity, { stepId: p.stepId, choices });
     this.emit("remote_card", { name: this.name, card: {
-      kind: "question", identity, title: "Permission", question: permissionQuestion(this.steps.permissionText(p.stepId)), page: "options", options, freeText: false,
+      kind: "question", identity, title: "Permission", question: permissionQuestion(summary), acpCanDeny: canDeny,
+      ...(summary?.clipped ? { acpOverflow: canDeny ? "deny" as const : "review" as const } : {}), page: "options", options, freeText: false,
       cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, acpPermission: true,
     } satisfies RemoteQuestionCard });
   }
@@ -1361,6 +1365,8 @@ export class AcpRunner extends EventEmitter {
     const pending = this.steps.pendingPermissions().find(p => p.stepId === stepId);
     if (!pending) return "no such permission request is waiting";
     if (pending.generation !== this.spawnGeneration || this.adapter.health().process !== "running") return "the agent process that asked has ended; the request is no longer waiting";
+    // A direct dashboard POST must obey the same restriction as the card.
+    if (decision === "allow" && this.steps.permissionText(stepId)?.clipped !== false) return t("card.permission_incomplete");
     const requestId = pending.requestId;
     if (decision === "cancel") {
       this.steps.cancelAllPermissions("cancelled");
@@ -1368,9 +1374,9 @@ export class AcpRunner extends EventEmitter {
       return null;
     }
     const option = pending.options.find(o => o.kind === (decision === "allow" ? "allow_once" : "reject_once"));
-    if (!option) {
+    if (!option || pending.options.some(o => o !== option && o.id === option.id)) {
       if (decision === "deny") {
-        // No refuse option offered: refusing is cancelling this request.
+        // Never send an ambiguous id that could also mean approval. Cancel this request instead.
         if (this.adapter.answerPermission(requestId, { cancelled: true })) { this.steps.resolvePermission(pending.stepId, "denied"); return null; }
       }
       return `the agent offered no "${decision}" option for this request`;
