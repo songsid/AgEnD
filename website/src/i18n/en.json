@@ -17,7 +17,7 @@
     "cta": "Get Started",
     "github": "GitHub",
     "badges": "macOS · Linux · Windows (WSL) · MIT License",
-    "whatsNew": "What's new in 2.4 →"
+    "whatsNew": "What's new in 2.5 →"
   },
   "terminal": {
     "cmd": "$ agend start",
@@ -268,7 +268,7 @@
       },
       {
         "q": "Does it need a server?",
-        "a": "No. Supports macOS 11+ with launchd, or glibc 2.28+ Linux with systemd, including WSL with systemd. Requires tmux. Alpine/musl, non-systemd Linux and native Windows are unsupported."
+        "a": "No. Supports macOS 11+ with launchd, or glibc 2.28+ Linux with systemd, including WSL with systemd. tmux comes with AgEnD. Alpine/musl, non-systemd Linux and native Windows are unsupported."
       },
       {
         "q": "How do agents collaborate?",

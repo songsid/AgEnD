@@ -23,6 +23,20 @@ agend update
 
 Pick a different target with `--beta`, `--alpha`, `--stable`, `--version 2.1.2`, or force a reinstall you already have with `--force`. Run from a fleet agent's session requires `--yes`; otherwise the command is refused.
 
+An update starts right away and may interrupt work in progress; on the web you can still choose **Update when idle**. To try trial updates instead, set `AGEND_UPDATE_TX=1`: the update first starts the new version with no agents running and keeps it only once it proves healthy; otherwise AgEnD puts the previous version and its data back. For 7 days afterwards, **Settings → Advanced → Version and update** offers **Go back** to the version before it. A Fleet started by hand, a macOS service install, and a Fleet with request-based contact approvals on keep the default way.
+
+If an update was interrupted, see what happened and what to do next:
+
+```bash
+agend update --resolve
+```
+
+Preview which compatibility update rules in a local file would apply, without installing anything:
+
+```bash
+agend update --forced-check <table.json>
+```
+
 Re-read `fleet.yaml` without restarting the fleet process:
 
 ```bash
@@ -64,7 +78,7 @@ Restart a specific instance immediately (no idle wait — may interrupt a busy t
 agend restart <name>
 ```
 
-`agend fleet restart` still works until 2.4, by running `agend restart`.
+`agend fleet restart` is deprecated. It still works, by running `agend restart`.
 
 See what is running (`agend status` is the same command):
 
@@ -108,7 +122,7 @@ agend ls
 
 `--json` for structured output, `--names-only` for one name per line.
 
-Attach to an instance's tmux window — accepts the real name, the display label shown by `agend ls` (including CJK/emoji labels), or a fuzzy prefix; shows a menu with no argument:
+Attach to an instance's tmux window (an agent that runs over ACP has none) — accepts the real name, the display label shown by `agend ls` (including CJK/emoji labels), or a fuzzy prefix; shows a menu with no argument:
 
 ```bash
 agend attach <name>
@@ -304,6 +318,14 @@ agend import config.tar.gz
 
 `--full` includes all instance data, not just config.
 
+Back up each agent's current conversation together with Fleet settings, sign-ins and secrets:
+
+```bash
+agend export --restore [path]
+```
+
+Stop the Fleet and its CLIs first. The backup isn't encrypted, so keep it private. It leaves out older conversations, caches, logs and your workspaces; back up workspaces separately. Restore it with `agend import <file>` on the same computer with the same paths, before AgEnD or the CLIs have any data there. Existing files are never replaced.
+
 After a kiro instance moved from classic to the TUI, its frozen classic copy is archived. To restore it (stop the instance first):
 
 ```bash
@@ -311,6 +333,18 @@ agend kiro restore-classic --instance <name> --archive '<path from the archive n
 ```
 
 It never overwrites existing data and doesn't move the instance back to classic. See the [CLI reference](https://github.com/songsid/AgEnD/blob/main/docs/cli.md#restore-a-frozen-kiro-classic-archive).
+
+## Agent secrets
+
+Secrets you give an agent in the dashboard are stored encrypted, outside its workspace. The agent uses them from its own session:
+
+```bash
+agend secret list
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` passes saved fields to one command as environment variables. When you save a secret, choose its level: **Secret**, which the agent can read with `get`, or **Top secret**, which the agent can use with `exec` but not read. These commands work only inside a local agent session.
 
 ## Shell completion
 
@@ -346,6 +380,7 @@ These run in the chat app. On **Discord** they work in any fleet-topic channel. 
 | `/model` | Switch backend model | 🔒 admin |
 | `/effort` | Adjust AI reasoning effort | 🔒 admin |
 | `/backend` | Move instance to another CLI backend | 🔒 admin |
+| `/subtopic` | Start a sub-topic from the agent's Discord text channel (**Web echo** must be on) | 🔒 admin |
 | `/pause` | Pause an instance | 🔒 admin |
 | `/wake` | Wake a paused instance | 🔒 admin |
 | `/restart` | Restart every instance in place | 🔒 admin |
@@ -367,3 +402,4 @@ Everything else — creating instances, deleting them, handing out tasks — you
 | `GROQ_API_KEY` | Groq key for voice transcription. Optional. |
 | `AGEND_TMUX_SESSION` | tmux session name. Default `agend`. |
 | `AGEND_HOME` | Data directory. Default `~/.agend`. |
+| `AGEND_UPDATE_TX` | `1` turns on trial updates and **Go back**. Unset, updates start right away. |

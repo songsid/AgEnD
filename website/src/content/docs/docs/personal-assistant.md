@@ -50,11 +50,11 @@ A queued result means the Fleet saved the message. It does not confirm that the 
 
 ## 5. Send files and post from the assistant
 
-From the assistant side, over the helper connection, Muse can send a message with files to an agent (up to five files, 25 MiB in total), which starts a turn there. Agents on a remote computer or a Windows runtime can't receive files: a send with files to them is refused. It can also post directly: to an agent's web chat (`web:<agent>`, dashboard only), an agent topic (`topic:<agent>`), General (`general`), or a ClassicBot room (`room:<instance>`). `general` reaches General only when the Fleet has exactly one General agent; with two, the send is refused. The last three go to the Discord or Telegram chat and need web echo on there — rooms use their own echo setting. A direct post appears in the chat without starting an agent turn.
+From the assistant side, over the helper connection, Muse can send a message with files to an agent (up to five files, 25 MiB in total), and the agent starts working on a reply. Agents on a remote computer or a Windows runtime can't receive files: a send with files to them is refused. It can also post directly: to an agent's web chat (`web:<agent>`, dashboard only), an agent topic (`topic:<agent>`), General (`general`), or a ClassicBot room (`room:<instance>`). `general` reaches General only when the Fleet has exactly one General agent; with two, the send is refused. The last three go to the Discord or Telegram chat and need web echo on there — rooms use their own echo setting. A direct post appears in the chat without making the agent reply.
 
 Everything from the assistant shows as sent by you via Muse; channel copies carry a `[via assistant]` tag. The assistant's messages carry no human approval: they can never approve actions.
 
-Sends are one at a time. If the outcome is uncertain, check the destination before sending again — a retry with identical input returns the recorded outcome, while a changed payload is refused.
+Sends are one at a time. If the outcome is uncertain, check the destination before sending again — a retry with identical input returns the recorded outcome, while a changed request is refused.
 
 ## Limits
 
@@ -74,7 +74,7 @@ Revoke the old token in **Settings → Access & security → Personal assistant*
 No. Assistant messages can never approve actions.
 
 **Do direct posts wake the agent?**
-No. A post appears in the chat; only a `send_message` starts a turn.
+No. A post appears in the chat, and only a `send_message` makes the agent reply.
 
 **Which chats can the assistant post to?**
 A `web:` post appears in the agent's web chat on the dashboard. A `topic:`, `general`, or `room:` post goes to the Discord or Telegram chat — the agent's topic, General, or the room's channel — and needs web echo on (rooms use their own echo setting). No other destinations.

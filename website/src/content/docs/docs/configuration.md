@@ -52,6 +52,7 @@ The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/m
 | `web.verified_authority.quick_link` | `true` | Lets a browser you have verified act with your account over the temporary public link `/web` opens (each browser still confirmed in your DM). `false` turns it off |
 | `web.search.retention_days` | `90` in 2.3.0; unset (`0`) from 2.3.1 | From 2.3.1, unset and `0` = no age limit (300,000-row cap still applies); 1–3650 age-prunes. 2.3.0 default is 90 days |
 | `web.experimental.canvas_worker` | — | Ignored: Canvas Worker effects were removed (#2793). A saved value still loads. The built-in ambient effects are not affected |
+| `web.chat_copy` | `true` | `false` stops administrators' browsers keeping an encrypted copy of recent chats, for everyone |
 | `web.echo_to_channel` | `true` | `false` stops copying web chat messages into the instance's Telegram or Discord topic |
 
 See the [web dashboard guide](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.md) for signing in, sessions and the public link.
@@ -112,7 +113,7 @@ Every `instances.<name>` field can be set here. These are defaults-only:
 | `reply_overdue_minutes` | — | — | Obsolete: the asker is no longer told. Still accepted; ignored |
 | `reply_obligation_ttl_hours` | number | `24` | Hours after which an unanswered request expires |
 | `retention_days` | number | `30` | How long finished deliveries and done Task Board tasks are kept |
-| `dashboard` | object | — | Which dashboard features an agent may use: `appearance`, `task_board`, `web_settings`. `false` switches one off. New fleets get `task_board: false` |
+| `dashboard` | object | — | Which dashboard features an agent may use: `appearance`, `task_board`, `web_settings`. `false` switches one off. A new fleet says nothing about the task board, so it is on |
 | `office_access` / `office_pack_access` | boolean | `false` | An agent's Office tools (`office_view`, `office_set`) and its skin-pack tools. Set here or per instance; outside `dashboard`, so older versions accept the file. See [Office](/AgEnD/docs/office/#agents-in-the-office) |
 | `reply_triggers` | boolean | `false` | In ClassicBot collab rooms, a native reply to the bot's message also triggers it (an @mention always does). ClassicBot defaults and each room can override |
 | `progress_min_elapsed` | number | `30` | Seconds before the live-progress line starts showing elapsed time |
@@ -131,6 +132,13 @@ Every `instances.<name>` field can be set here. These are defaults-only:
 | `scheduler.retry_count` / `.retry_interval_ms` | number | `3` / `30000` | Retries of a failed scheduled delivery |
 | `webhooks` | WebhookConfig[] | — | Outbound notifications |
 
+These two can be set here or on one instance:
+
+| Field | Type | Default | What it does |
+|---|---|---|---|
+| `cpu_priority` | `low` \| `normal` | `low` | `low` lets AgEnD go first when all processor cores are busy; with free cores it makes no difference. `normal` gives agents the same priority as AgEnD. Takes effect when an agent starts |
+| `resume_interrupted_work` | boolean | `true` | After an update or a restart, asks agents that were cut off while working to check what is done and continue. Agents that run over ACP aren't asked. `false` turns it off |
+
 ### instances
 
 ```yaml
@@ -146,6 +154,7 @@ instances:
 |---|---|---|---|
 | `working_directory` | string | auto-created | Absolute path to the project |
 | `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
+| `cli_adapter` | `tmux` \| `acp` | `tmux` | How the agent runs its CLI. `tmux` runs it in a terminal and works with every backend. `acp` runs it over the CLI's Agent Client Protocol with no terminal, for `grok` 1.0.77 or later and `antigravity` 1.5.8 or later. Set it per agent or under `defaults`. An agent with any other value stays stopped, with an error naming the setting and the value; the rest of the fleet starts as usual, and `agend validate` reports it. A Windows runtime agent refuses this setting |
 | `model` | string | — | Model override; format follows the backend |
 | `model_failover` | string[] | — | Models to fall back to, in order, on a rate limit |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts (OpenCode 2: `low`/`medium`/`high`/`xhigh` for Gemini 4 Neon and Hydrogen on Google AI Plan, applies on restart). Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |
@@ -159,7 +168,7 @@ instances:
 | `tool_progress` | `off` \| `standard` \| `verbose` | `off` | Tool activity shown in the channel. `verbose` adds truncated command previews |
 | `cross_instance_visibility` | `full` \| `summary` \| `hidden` | `full` | How much of a bot-to-bot message is posted in this instance's topic and web chat. Delivery is never affected. Also `/visibility` |
 | `status_emojis` | object | — | This instance's own status reactions, over the channel's |
-| `auto_pause_after` | number | `0` (off) | Minutes idle before pausing |
+| `auto_pause_after` | number | `120` (new fleets); `0` disables | Minutes idle before pausing |
 | `backend_options` | object | — | Per-backend settings, keyed by backend name. See [Credential profiles](#credential-profiles) |
 | `terminal.enabled` | boolean | `true` | `false` pins the window to 80x24 |
 | `terminal.columns` / `.rows` | number | `120` / `36` | Terminal size |
@@ -192,7 +201,7 @@ instances:
 | `worker` | the default | Talk to people and peers, read the fleet, do the work, and schedule for itself |
 | `coordinator` | `tool_set: coordinator` | Worker, plus the verbs that run the fleet: create, delete, restart instances, teams, and schedules for other instances |
 | `full` | `tool_set: full` | Every tool |
-| `standard` / `minimal` | set by hand | 30 tools / 9 tools |
+| `standard` / `minimal` | set by hand | `worker` without downloading attachments, delegating tasks, requesting information, listing teams, models or deployments, or checking out and releasing repos / messages, downloading attachments, reading decisions (not posting them), and viewing emoji and stickers |
 
 `general` is assigned to General instances and cannot be set by hand: writing it fails validation.
 
@@ -291,6 +300,7 @@ What a switch does to the conversation depends on the backend:
 - **Claude Code** keeps it: AgEnD copies the session into the new profile during the restart, and the old profile keeps its own copy. If the copy can't be made, it starts fresh as Kiro does, and says why.
 - **Kiro** starts a new one, because kiro keeps conversations beside the login. AgEnD hands the new session the recent messages instead.
 - **Codex** shares its conversation stores across profiles; only the login changes.
+- **Antigravity** keeps it: each agent stores its conversations in its own `agy-home/conversations/` folder and only the sign-in changes.
 
 For Kiro, only the login is duplicated: the large runtimes kiro downloads link back to the shared copy, so a second profile costs megabytes. A new Kiro profile starts without `knowledge_bases` and shell history; copy them across by hand if you want them in both.
 

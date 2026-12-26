@@ -23,6 +23,20 @@ agend update
 
 要指定別的目標，用 `--beta`、`--alpha`、`--stable`、`--version 2.1.2`，或用 `--force` 重裝你已經有的版本。從 fleet agent 的 session 內執行時需要加 `--yes`，否則會被拒絕。
 
+更新預設會立即開始，可能中斷進行中的工作。在網頁上仍可選擇「閒置時更新」。若想改用試運行更新，請設定 `AGEND_UPDATE_TX=1`：更新會先在不執行任何 Agent 的情況下啟動新版，確認運作正常才保留。如果不正常，AgEnD 會把前一版和它的資料放回去。更新後 7 天內，「設定 → 進階 → 版本與更新」會提供「退回」，回到更新前的版本。手動啟動的 Fleet、macOS 服務安裝，以及已開啟「依請求核准聯絡」的 Fleet，會維持預設的更新方式。
+
+更新中斷時，查看發生了什麼事、接下來該怎麼做：
+
+```bash
+agend update --resolve
+```
+
+預覽本機檔案中的哪些相容性更新規則適用，不會安裝任何項目：
+
+```bash
+agend update --forced-check <table.json>
+```
+
 重讀 `fleet.yaml`，不重啟 fleet 程序：
 
 ```bash
@@ -64,7 +78,7 @@ agend restart
 agend restart <name>
 ```
 
-`agend fleet restart` 在 2.4 之前仍可用，它會改執行 `agend restart`。
+`agend fleet restart` 已不建議使用。它仍然可用，會改執行 `agend restart`。
 
 看目前在跑什麼（`agend status` 是同一個指令）：
 
@@ -108,7 +122,7 @@ agend ls
 
 `--json` 給結構化輸出，`--names-only` 一行一個名字。
 
-接進某個 instance 的 tmux window — 接受真實名稱、`agend ls` 顯示的顯示標籤（含中文／emoji 標籤），或模糊前綴；不給參數就出選單：
+接進某個 instance 的 tmux window（以 ACP 執行的 Agent 沒有） — 接受真實名稱、`agend ls` 顯示的顯示標籤（含中文／emoji 標籤），或模糊前綴；不給參數就出選單：
 
 ```bash
 agend attach <name>
@@ -304,6 +318,14 @@ agend import config.tar.gz
 
 `--full` 會連所有 instance 資料一起帶走，不只設定。
 
+備份每個 Agent 目前的對話，連同 Fleet 設定、登入資訊和機密：
+
+```bash
+agend export --restore [path]
+```
+
+請先停止 Fleet 和各個 CLI。備份沒有加密，請妥善保管。備份不含舊的對話、快取、日誌和工作資料夾，工作資料夾請另行備份。要還原時，在同一台電腦沿用原路徑，趁 AgEnD 和各個 CLI 都還沒有資料時，執行 `agend import <file>`。匯入不會覆寫現有檔案。
+
 kiro instance 從經典引擎搬到 TUI 後，凍結的經典副本會被封存。要還原它（先停止 instance）：
 
 ```bash
@@ -311,6 +333,18 @@ agend kiro restore-classic --instance <名稱> --archive '<封存通知中的路
 ```
 
 它不會覆寫既有資料，也不會把 instance 搬回經典引擎。請見 [CLI 參考](https://github.com/songsid/AgEnD/blob/main/docs/cli.zh-TW.md#還原凍結的-kiro-classic-備份)。
+
+## Agent 的機密
+
+你在儀表板交給 Agent 的機密會加密存放在它的工作區之外。Agent 在自己的工作階段裡使用：
+
+```bash
+agend secret list
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` 會把已儲存的欄位當成環境變數交給一個指令。儲存機密時要選等級：「機密」（Agent 可以用 `get` 讀取）或「極機密」（Agent 只能用 `exec` 使用、不能讀取）。這些指令只能在這台電腦上的 Agent 工作階段裡執行。
 
 ## Shell 補全
 
@@ -346,6 +380,7 @@ zsh 需要先初始化補全系統。如果 `~/.zshrc` 裡還沒有 `autoload -U
 | `/model` | 切換後端模型 | 🔒 管理員 |
 | `/effort` | 調整 AI 推理強度 | 🔒 管理員 |
 | `/backend` | 將 instance 移至另一個 CLI 後端 | 🔒 管理員 |
+| `/subtopic` | 在 Agent 的 Discord 文字頻道開子主題（要先開啟「Web 同步」） | 🔒 管理員 |
 | `/pause` | 暫停 instance | 🔒 管理員 |
 | `/wake` | 喚醒暫停中的 instance | 🔒 管理員 |
 | `/restart` | 就地重啟所有 instance | 🔒 管理員 |
@@ -367,3 +402,4 @@ zsh 需要先初始化補全系統。如果 `~/.zshrc` 裡還沒有 `autoload -U
 | `GROQ_API_KEY` | 語音轉文字用的 Groq key。選用。 |
 | `AGEND_TMUX_SESSION` | tmux session 名稱。預設 `agend`。 |
 | `AGEND_HOME` | 資料目錄。預設 `~/.agend`。 |
+| `AGEND_UPDATE_TX` | 設為 `1` 會開啟試運行更新和「退回」。沒設定時，更新會立即開始。 |
