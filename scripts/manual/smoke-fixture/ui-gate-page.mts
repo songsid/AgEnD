@@ -4,18 +4,24 @@
  * Used by the Hub gate (the whole document) and the Core gate (one page's own part of it, `root`).
  */
 
-/** Overflow, one height per button kind, and controls smaller than --tap, inside `root` (a selector; default: the document). */
-export const pageMeasure = (root?: string): string => `(() => {
+/**
+ * Overflow, one height per button kind, and controls smaller than --tap, inside `root` (a selector; default: the document).
+ * `scrolls`: boxes of the page that scroll sideways on purpose (a selector) — allowed only while the box itself fits the
+ * window and its last part can be scrolled into view. `pans`: a surface a person drags to look around (it hides what is
+ * outside it) — what lies inside it isn't judged for overflow; the surface itself must fit the window.
+ */
+export const pageMeasure = (root?: string, on: { scrolls?: string; pans?: string } = {}): string => `(() => {
   const root = ${root ? `document.querySelector(${JSON.stringify(root)})` : "document.body"};
   if (!root) return { missing: true };
   const vis = (el) => { const s = getComputedStyle(el), b = el.getBoundingClientRect(); return s.visibility !== "hidden" && s.display !== "none" && b.width > 0 && b.height > 0 && !el.closest("[hidden], details:not([open]) > :not(summary)"); };
   const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
   const path = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(name(e)); return p.join(" > "); };
-  const W = document.documentElement.clientWidth, over = [];
+  const W = document.documentElement.clientWidth, over = [], scrolls = ${JSON.stringify(on.scrolls ?? null)}, pans = ${JSON.stringify(on.pans ?? null)};
+  const inPan = (el) => !!pans && !!el.parentElement && !!el.parentElement.closest(pans);
   for (const el of root.querySelectorAll("*")) {
     if (!vis(el)) continue;
     const b = el.getBoundingClientRect();
-    if (b.right <= W + 1) continue;
+    if (b.right <= W + 1 || inPan(el)) continue;
     let held = false;
     // The nearest box that doesn't show overflow decides (Fable #3424 F1): held only when it scrolls and fits the window;
     // a hidden box — even one inside a scroller — cuts the content off.
@@ -25,8 +31,15 @@ export const pageMeasure = (root?: string): string => `(() => {
   // A box that scrolls sideways: its content is wider than the box. Code, pre and tables may scroll on purpose.
   for (const el of root.querySelectorAll("*")) {
     const o = getComputedStyle(el).overflowX;
-    if ((o !== "auto" && o !== "scroll") || el.scrollWidth <= el.clientWidth + 1 || !vis(el)) continue;
+    if ((o !== "auto" && o !== "scroll") || el.scrollWidth <= el.clientWidth + 1 || !vis(el) || inPan(el)) continue;
     if (el.matches("pre, code, table, .codeblock, .table-wrap") || el.closest("pre, .codeblock, .table-wrap")) continue;
+    if (scrolls && el.matches(scrolls)) {
+      const box = el.getBoundingClientRect(), keep = el.scrollLeft;
+      el.scrollTo({ left: el.scrollWidth, behavior: "instant" });
+      const parts = [...el.children].filter(vis), end = parts.length ? Math.max(...parts.map((p) => p.getBoundingClientRect().right)) : box.right;
+      el.scrollTo({ left: keep, behavior: "instant" });
+      if (box.left >= -1 && box.right <= W + 1 && end <= box.right + 1) continue;
+    }
     // S-297: Administration's tab row scrolls sideways on a phone on purpose (six tabs do not fit 390 px). Allowed only for
     // that row, and only while the row itself fits the window and, scrolled to its end, shows its last tab whole.
     if (el.matches(".hub-admin-tabs")) {

@@ -34,6 +34,9 @@ export interface GatePage {
   /** On screen once the page has its content (not its loading state). */
   ready: string;
   path: string;
+  /** Boxes on this page that scroll sideways on purpose, and a surface that is dragged to look around (pageMeasure). */
+  scrolls?: string;
+  pans?: string;
   /** Opened without a session (the sign-in page). */
   signedOut?: true;
   /** After the page opened: what a person does to get to what is measured (open a dialog, type a search). */
@@ -96,8 +99,8 @@ async function focusWalk(page: any, root: string): Promise<{ hidden: Counts; rea
 
 /**
  * The measures, on boxes with known answers drawn into a real page (styles through the CSSOM: the page's CSP refuses
- * inline ones). Flagged: a box cut off at the edge; 3:1 text, and dark text faded by opacity; a 30px button; a button whose
- * focus outline is taken away. Not flagged: text that is readable, large 3.5:1 text, disabled text; a 44px button; a
+ * inline ones). Flagged: a box cut off at the edge, and a box that scrolls sideways without being named for it; 3:1 text, and dark text faded by opacity; a 30px button; a button whose
+ * focus outline is taken away. Not flagged: a box named as scrolling on purpose, and what lies on a panning surface; text that is readable, large 3.5:1 text, disabled text; a 44px button; a
  * button with the normal ring, and one that only changes its border.
  */
 async function selfTest(page: any, check: (name: string, ok: boolean, detail?: unknown) => void): Promise<void> {
@@ -107,6 +110,7 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
     const ink = { background: "rgb(255,255,255)", "font-size": "14px", "font-weight": "400", width: "200px", height: "20px" }, btn = { width: "60px", height: "44px", "min-height": "0", "min-width": "0", padding: "0", color: "rgb(0,0,0)", background: "rgb(255,255,255)", transition: "none" };
     for (const [k, v] of [["position", "fixed"], ["left", "0"], ["top", "0"], ["z-index", "99"], ["background", "rgb(255,255,255)"]]) box.style.setProperty(k, v);
     add("div", "wide", { width: "3000px", height: "10px" });
+    for (const [cls, flow] of [["slides", "auto"], ["named", "auto"], ["pan", "hidden"]]) { const b = add("div", cls, { width: "200px", height: "16px", "overflow-x": flow, "overflow-y": "hidden" }), inner = document.createElement("div"); inner.className = "gate-in" + cls; inner.style.setProperty("width", "3000px"); inner.style.setProperty("height", "4px"); b.appendChild(inner); }
     add("p", "pale", { ...ink, color: "rgb(148,148,148)" }, "pale"); add("p", "faded", { ...ink, color: "rgb(0,0,0)", opacity: "0.4" }, "faded"); add("p", "dark", { ...ink, color: "rgb(90,90,90)" }, "dark");
     add("p", "large", { ...ink, color: "rgb(135,135,135)", "font-size": "26px" }, "large"); add("button", "off", { ...btn, color: "rgb(200,200,200)" }, "off").disabled = true;
     add("button", "small", { ...btn, height: "30px" }, "a"); add("button", "ring", btn, "b"); add("button", "ringless", { ...btn, outline: "none" }, "c");
@@ -114,11 +118,11 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
     edge.addEventListener("focus", () => edge.style.setProperty("border-color", "rgb(0,0,200)")); edge.addEventListener("blur", () => edge.style.setProperty("border-color", "rgb(120,120,120)"));
     document.body.appendChild(box);
   })()`);
-  const root = "#ui-gate-core", m = await page.evaluate(pageMeasure(root)) as any, k = await page.evaluate(contrastMeasure(root)) as any, f = await focusWalk(page, root);
+  const root = "#ui-gate-core", m = await page.evaluate(pageMeasure(root, { scrolls: ".gate-named", pans: ".gate-pan" })) as any, k = await page.evaluate(contrastMeasure(root)) as any, f = await focusWalk(page, root);
   await page.evaluate(`document.getElementById("ui-gate-core")?.remove()`);
   const names = (places: string[]) => [...new Set(places.map((p) => /gate-([a-z]+)(?=[^>]*$)/.exec(p)?.[1]).filter(Boolean))].sort();
-  const got = { overflow: names(m.over), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached };
-  const want = { overflow: ["wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["ringless"], reached: 4 };
+  const got = { overflow: names(m.over), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
+  const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["ringless"], reached: true };
   check("gate:self-test", JSON.stringify(got) === JSON.stringify(want), { got, want });
 }
 
@@ -163,7 +167,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
         if (!selfTested) { await selfTest(page, check); selfTested = true; }
         const lang = await page.evaluate(`document.documentElement.lang`) as string;
         check(`${tag}:ready`, lang.toLowerCase().startsWith(c.lang === "zh-TW" ? "zh" : "en"), { lang });
-        const m = await page.evaluate(pageMeasure(s.root)) as any, k = await page.evaluate(contrastMeasure(s.root)) as any;
+        const m = await page.evaluate(pageMeasure(s.root, s)) as any, k = await page.evaluate(contrastMeasure(s.root)) as any;
         if (m.missing || k.missing) { check(`${tag}:ready`, false, `no ${s.root}`); continue; }
         const f = await focusWalk(page, s.root);
         const places = (counts: Counts, prefix: string): Counts => Object.fromEntries(Object.entries(counts).map(([p, n]) => [`${prefix} ${name} ${p}`, n]));
