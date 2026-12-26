@@ -29,7 +29,7 @@ import { UpdateLine } from "./app-update.js";
 import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
-import { createLift, initKbMove, keepsPage, kbMoveStore, liftOf } from "./keyboard-move.js";
+import { createLift, initKbMove, keepsPage, kbMoveStore, liftOf, tapsField } from "./keyboard-move.js";
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SIDEBAR_W, SidebarResize as CoreSidebarResize, clampSidebarWidth, closeDialog, closeDrawer,
@@ -1501,7 +1501,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // then (app.css's max-height: 500px), whatever that page height says.
     // M-5688: "still": while a field is typed in, the page keeps its whole size (this browser's choice: keyboard-move.js); what
     // the fit works out below is then only where the keyboard is, for the lifted box.
-    let still = false; const lift = createLift();
+    // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
+    // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
+    let still = false, coming = 0, tapOn = null; const lift = createLift();
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
@@ -1546,7 +1548,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const up = typingNow ? liftOf(document.activeElement) : null;
       // M-5688: no reading yet, the keyboard on its way: the box goes where this phone's keyboard was last.
       let seen = Math.round(viewHeight(typingNow));
-      if (up && now() < followUntil && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
+      if (up && now() < coming && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
       const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
@@ -1588,8 +1590,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       el.style.setProperty("height", `${shellH}px`);
       el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
-      if (still && typingNow) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
-      if (up) lift.raise(up, fitH, tallest - fitH); else lift.drop();
+      const covered = typingNow && tallest - fitH > KEYBOARD_MIN_PX;       // a keyboard is there, or on its way
+      if (still && covered) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
+      if (up && covered) lift.raise(up, fitH, tallest - fitH, now() < coming); else lift.drop();
       if (!(still && kbMoveStore.get().mode === "native")) unpan(top);
     };
     const follow = () => {
@@ -1651,7 +1654,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) tapAt = now(); };
+    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } };
     const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
@@ -1659,15 +1662,41 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const queue = tapQueue; tapQueue = [];
       for (const run of queue) run();
     };
-    const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    // M-5688: the tap's click on a box that has the focus and no keyboard: its keyboard comes, with no focus event to say so.
+    const wake = (e) => {
+      const field = document.activeElement;
+      if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
+      coming = now() + FOLLOW_MS; follow(); check();
+    };
+    const clicked = (e) => { wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
     const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
+    // M-5688: the tap that brings the keyboard to a field that will be lifted. Left to the browser, the press focuses the field,
+    // the box moves from under the finger, and the caret is then set where the finger is: outside the box, so typing went
+    // nowhere (WebKit). And iOS scrolls the page to where the field was. So the press is taken here: the same focus, asked for
+    // without a scroll, the caret where the draft had it. A field that has the focus already (the app focuses a chat's box) is
+    // focused anew, which is not leaving it.
+    let taking = false;
+    const pressed = (e) => {
+      const field = e?.target;
+      if (!coarse() || !isTextEntry(field) || !liftOf(field) || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
+      e.preventDefault?.();
+      const had = document.activeElement === field;
+      taking = true;
+      try { if (had) field.blur(); } finally { taking = false; }
+      field.focus({ preventScroll: true });
+      if (!had) try { const n = String(field.value ?? "").length; field.setSelectionRange?.(n, n); } catch { /* a field with no caret to set */ }
+    };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
+      if (taking) return;
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
-      if (toText) { if (tapQueue.length) flushTap(); focusTaken(e); return; }
+      if (toText) {
+        if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn)) coming = now() + FOLLOW_MS;
+        if (tapQueue.length) flushTap(); focusTaken(e); return;
+      }
       if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
         tapQueue.push(() => focusTaken(e));
         if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
@@ -1687,7 +1716,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
-      } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
+      } else if (leaving) { coming = 0; focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
       // M-5688: a field takes the focus where the page stays: the window opens first here too, so the box is lifted now, before
       // iOS looks for it.
       if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
@@ -1705,7 +1734,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
-      turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
@@ -1730,6 +1759,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("pointerup", tapped, true);
     document.addEventListener("pointercancel", untapped, true);
     document.addEventListener("keydown", untapped, true);
+    document.addEventListener("mousedown", pressed, true);
     document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true);
     document.addEventListener("compositionend", end, true);
@@ -1737,7 +1767,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
       document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", resync);
       window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
-      document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
+      document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true); document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);

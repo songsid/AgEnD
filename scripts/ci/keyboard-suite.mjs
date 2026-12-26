@@ -151,7 +151,7 @@ export const CASES = [
       "a composition open when the app was left, never ended: back with the box focused, the whole screen",
     ] },
     smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
-    revert: { file: SHELL, from: "turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
+    revert: { file: SHELL, from: "coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
   { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],

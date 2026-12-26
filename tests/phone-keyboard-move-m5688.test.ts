@@ -40,7 +40,9 @@ async function phone(mode: string | null) {
   const look = () => { heights.push(el.style.height || null); };
   const field = (sel: string) => {
     const f = q(sel);
-    return { el: f, focus: async () => { f.focus(); fire(f, "focusin"); look(); }, leave: async () => { f.blur(); fire(f, "focusout"); look(); } };
+    const T = { pointerType: "touch" }, tap = () => { fire(f, "pointerdown", T); fire(f, "pointerup", T); };
+    // A finger's tap focuses the field between its pointerup and its click; `byPage`: the app focuses it, with no tap.
+    return { el: f, focus: async () => { tap(); f.focus(); fire(f, "focusin"); fire(f, "click"); look(); }, byPage: async () => { f.focus(); fire(f, "focusin"); look(); }, again: async () => { tap(); fire(f, "click"); look(); }, leave: async () => { f.blur(); fire(f, "focusout"); look(); } };
   };
   const lifted = (sel = "#cbox") => ({ on: q(sel).getAttribute("data-kb-lifted") !== null, by: q(sel).style["--kb-lift"] || null });
   const state = () => { look(); return { height: el.style.height || null, kbOpen: el.classList.contains("kb-open"), still: el.getAttribute("data-kb-still") !== null }; };
@@ -76,7 +78,39 @@ describe("box: only the input box moves", () => {
   });
   it("no keyboard comes (a hardware one): the box goes back to its own place", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.wait(1500);
-    expect(p.lifted().by).toBe("0px");
+    expect([p.lifted(), p.q("#dock").style.height || null, p.state().still]).toEqual([{ on: false, by: null }, null, false]);
+  });
+  it("a chat that focuses its box as it opens (no tap, no keyboard on a phone): nothing moves; the tap that follows brings both", async () => {
+    for (const mode of ["box", "chat"] as const) {
+      const at = mode === "box" ? "#cbox" : "#dock", p = await phone(mode), f = p.field("#box"); await f.byPage(); await p.wait(60);
+      expect([p.lifted(at).on, p.slides.length, p.q("#dock").style.height || null, p.state().still], mode).toEqual([false, 0, null, false]);
+      await p.wait(900); expect([p.lifted(at).on, p.slides.length], mode).toEqual([false, 0]);
+      await f.again(); expect(p.lifted(at), `${mode}: at the tap, though no focus event came`).toEqual({ on: true, by: "337px" });
+      await p.view(500); await p.wait(850); expect(p.lifted(at).by).toBe("318px");
+      const n = p.slides.length; await f.again(); await p.wait(60); expect([p.lifted(at).by, p.slides.length], "a tap to place the caret, the keyboard up: nothing").toEqual(["318px", n]);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+  it("the press itself is taken: focused without a scroll of the page, the caret in the box; a box that had the focus is not left", async () => {
+    const p = await phone("box"), f = p.field("#box"), T = { pointerType: "touch" }, el = f.el; el.value = "half"; const said: string[] = [], focus = el.focus.bind(el), blur = el.blur.bind(el);
+    el.focus = (o: any) => { said.push(`focus ${JSON.stringify(o)}`); focus(); fire(el, "focusin"); }; el.blur = () => { said.push("blur"); blur(); fire(el, "focusout"); };
+    el.setSelectionRange = (a: number, b: number) => { said.push(`caret ${a} ${b}`); };
+    const press = () => { fire(el, "pointerdown", T); fire(el, "pointerup", T); const kept = fire(el, "mousedown", { button: 0 }); fire(el, "click"); return kept; };
+    expect([press(), said.splice(0), p.lifted()]).toEqual([false, ['focus {"preventScroll":true}', "caret 4 4"], { on: true, by: "337px" }]);
+    await p.view(500); await p.wait(850); expect([press(), said.splice(0)], "the keyboard is up: the browser's own press, its caret").toEqual([true, []]);
+    await f.leave(); await p.view(844); await p.wait(950); await f.byPage(); await p.wait(900); expect(p.lifted().on).toBe(false);
+    expect([press(), said.splice(0), p.lifted()], "focused by the page before").toEqual([false, ["blur", 'focus {"preventScroll":true}'], { on: true, by: "318px" }]);
+  });
+  it("as ever and native: the press is the browser's", async () => {
+    for (const mode of [null, "native"]) {
+      const p = await phone(mode), el = p.field("#box").el, T = { pointerType: "touch" };
+      fire(el, "pointerdown", T); fire(el, "pointerup", T); expect(fire(el, "mousedown", { button: 0 }), String(mode)).toBe(true);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+  it("a keyboard that comes without a tap on the box (Reply in a message's menu): the box follows once its reading comes, without the wait", async () => {
+    const p = await phone("box"), f = p.field("#box"); await f.byPage(); await p.wait(60); expect(p.lifted().on).toBe(false);
+    await p.view(500); expect(p.lifted()).toEqual({ on: true, by: "318px" }); expect(p.slides.length).toBe(1);
   });
   it("the box stays the same one: the draft, the focus, and Send under the finger", async () => {
     const p = await phone("box"), f = p.field("#box"), T = { pointerType: "touch" }; f.el.value = "half a sentence";

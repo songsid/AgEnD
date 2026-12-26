@@ -3,7 +3,7 @@
 //   push   — as ever: the shell is the visible view, so the page moves up (app-shell.js fit; docs/dev/iphone-keyboard-suite.md).
 //   box    — only the input box moves: the real one (.composer-box, the sidebar's .v-filter) is lifted by a transform, so its
 //            draft, files, quote, Send and IME stay what they are; the page is never resized. No page is told where the
-//            keyboard is while it moves, so the box follows its measured movement (toGo, below) from the focus on, to the
+//            keyboard is while it moves, so the box follows its measured movement (toGo, below) from the tap on, to the
 //            height this phone's keyboard had last; iOS's own reading, a little later, corrects it if it must.
 //   chat   — as box, and the chat goes with it, as in the native app the user showed: the messages keep their distance to the
 //            box (a chat with room left under it moves only as far as it must). Other fields as box.
@@ -45,6 +45,11 @@ export function liftOf(field) {
   if (dock) return mode === "chat" ? { host: dock, anchor: box, gap: GAP_PX, hold: null, thread: dock.parentNode?.querySelector?.(".scroller") ?? null, latest: dock.parentNode?.querySelector?.(".jump-dock") ?? null } : { host: box, anchor: box, gap: GAP_PX, hold: dock, thread: null };
   const row = field.closest(".sidebar") ? field.closest(".v-filter") : null;
   return row ? { host: row, anchor: row, gap: 0, hold: null, thread: null } : null;
+}
+/** Whether a tap on `target` is one on `field`'s own row: the one that brings the keyboard up. */
+export function tapsField(field, target) {
+  const row = field?.closest?.(".dock") ?? field?.closest?.(".v-filter");
+  return !!row && !!target && (row === target || row.contains?.(target) === true);
 }
 /** Whether the page keeps its size while `field` is typed in. */
 export const keepsPage = (field) => kbMoveStore.get().mode === "native" || !!liftOf(field);
@@ -88,12 +93,15 @@ export function createLift() {
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   return {
-    /** `view`: how much of the page, from its top, is above the keyboard; `keyboard`: the keyboard's own height. */
-    raise(next, view, keyboard) {
+    /**
+     * `view`: how much of the page, from its top, is above the keyboard; `keyboard`: the keyboard's own height. `tapped`: known
+     * from the tap, before the keyboard starts; else only its reading told (it is on its way already: no wait).
+     */
+    raise(next, view, keyboard, tapped) {
       const first = next.host !== on?.host;
       if (first) {
         stop(); if (on) free();
-        on = next; px = 0; chat = 0; opened = clock();
+        on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS);
         if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
       }
       // Its own place: read once, before it is lifted; again only on a page of another height (the phone was turned).

@@ -4,11 +4,11 @@
 // moves as the user's recordings showed: it starts 100 ms after the focus, on one spring curve, and the visual viewport says so
 // 88 ms after that. Every frame is read: where each message is, the box, the keyboard.
 //   1-choice  — the choice is made in Settings and kept after a reload.
-//   2-box     — "Only the input box moves": no message moves on any frame, opening, typing a draft of three lines, adding a
+//   2-box     — "Only the input box moves": a chat just opened has its box in place, though the app focuses it; no message moves on any frame, opening, typing a draft of three lines, adding a
 //               file, closing; the box ends 8 px above the keyboard and stays there.
 //   3-filter  — the sidebar's filter row the same: on the keyboard, no row of the list moves.
 //   4-chat    — "The chat moves with the keyboard": the messages keep their distance to the box on every frame, the header stays;
-//               in a chat with two messages, with room under them, only the box moves.
+//               in a chat with one short message, with room under it, only the box moves.
 //   5-native  — "The phone moves the page": the app moves and resizes nothing.
 //   6-push    — as ever, the control: there the messages do move, so the readings above can see it.
 // PW_ENGINE=webkit runs it in WebKit (Safari's engine), as CI's keyboard-suite job does. A real iPhone is the last word.
@@ -34,8 +34,10 @@ const INIT = `(() => {
     kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 100 : 0, fill: "backwards" });
     clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 188 : 100);
   };
-  document.addEventListener("focusin", (e) => { if (text(e.target)) keyboard(true); }, true);
-  document.addEventListener("focusout", (e) => { if (text(e.target) && !text(e.relatedTarget)) keyboard(false); }, true);
+  // As on a phone: a tap on a text field brings it, also on one that has the focus already; a focus the page sets itself does not.
+  let there = false;
+  document.addEventListener("click", (e) => { if (!there && text(document.activeElement) && document.activeElement.closest(".dock, .v-filter")?.contains(e.target)) { there = true; keyboard(true); } }, true);
+  document.addEventListener("focusout", (e) => { if (there && text(e.target) && !text(e.relatedTarget)) { there = false; keyboard(false); } }, true);
   let seen = [], on = false, from = 0;
   const px = (v) => Math.round(v * 2) / 2, box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [px(r.top), px(r.bottom)]; };
   const read = () => {
@@ -48,7 +50,7 @@ const INIT = `(() => {
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49133), instances: 12 }), name = fx.instances[1]!.name;
-const short = fx.instances[2]!.name; await seedChat(fx, [name], 12); await seedChat(fx, [short], 2);
+const short = fx.instances[2]!.name; await seedChat(fx, [name], 12); await seedChat(fx, [short], 1);
 const cases = matrix(process.env.MATRIX ?? "phone-light-en,phone-dark-zh-TW").filter((c) => c.device === "phone");
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [], CHAT = `/ui/chat/${encodeURIComponent(name)}`;
 try {
@@ -76,6 +78,8 @@ try {
       need(await page.locator("#phone-keyboard").inputValue() === "box", "1-choice: kept after a reload");
       // 2-box
       await chat(); await shot("2-box-0-before");
+      // The app focuses the box as the chat opens; no tap, no keyboard: it must not be lifted.
+      const quiet: any = await call("__read"); need(quiet.kb === 844 && quiet.input[1] > 780, `2-box: a chat just opened has its box in its own place (${JSON.stringify([quiet.field, quiet.input, quiet.kb])})`);
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
       still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && up.last.input[1] === TOP - 8, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
       // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place. Two timers draw them: a frame apart at most.
@@ -86,9 +90,9 @@ try {
       };
       glued(up, "2-box opening");
       const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
-      const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again");
+      const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again"); glued(again, "2-box opening again");
       const typed = await during(() => page.keyboard.type("one\ntwo\nthree")); await shot("2-box-2-draft");
-      still(typed, "2-box typing"); need(typed.last.input[1] === TOP - 8 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input])})`);
+      still(typed, "2-box typing"); need(typed.last.input[1] === TOP - 8 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
       const file = await during(() => page.locator('.dock input[type="file"]').first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") })); await shot("2-box-3-file");
       still(file, "2-box adding a file"); need(await page.locator(".composer-box .pending-files").count() === 1 && file.last.input[1] === TOP - 8, `2-box: the file is in the box above the keyboard (${JSON.stringify(file.last.input)})`);
       await leave(); await page.waitForTimeout(900); need(await page.locator("#msgIn").inputValue() === "one\ntwo\nthree" && await page.locator(".composer-box .pending-files").count() === 1, "2-box: draft and file still there with the keyboard gone");
@@ -106,7 +110,7 @@ try {
       need(covered, "4-chat: the messages go under the header, not over it");
       const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows]) === JSON.stringify([go.before.input, go.before.rows]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
-      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, two messages: both between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
+      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, a short chat: its message is between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
       // 5-native
       await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "5-native opening"); still(await during(leave), "5-native closing");
       // 6-push
