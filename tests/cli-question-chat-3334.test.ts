@@ -108,6 +108,7 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     const h = fleet(type);
     const raw = clipped ? pane.replace("\n touch perm-probe.txt", "\n echo " + "arg ".repeat(1300)) : pane;
     const daemon = Object.create(Daemon.prototype);
+    daemon.logger = { info: vi.fn() };
     // Exercise the runtime marker independently of the shell-header marker.
     const dialog = { interactionKind: "dangerous_command", remoteCard: (text: string) =>
       ({ ...selectionCard(text, "Claude Code")!, approval: undefined }) };
