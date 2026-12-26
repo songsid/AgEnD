@@ -5863,17 +5863,18 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .agent-test, #hub-admin-agent-tests { overflow-wrap: anywhere; text-wrap: pretty; }
 :lang(zh) .agent-test, :lang(zh) #hub-admin-agent-tests { word-break: keep-all; }
 /* M-5666: apply the same #5996 wrapping rule across all Hub page texts (external-agent card, Recent questions, owner,
-   admin, sign-in, launcher and Settings → Hub) while keeping monospace code blocks on normal wrapping. */
-:is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
-  :is(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]):not(code, pre, kbd) {
+   admin, sign-in, launcher and Settings → Hub) at zero specificity (:where) so page-specific exceptions (such as
+   hub-owner.css's .hub-self-update-card and .hub-fleet-detail) keep winning, while monospace code resets to normal. */
+:where(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
+  :where(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]) {
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-:lang(zh) :is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
-  :is(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]):not(code, pre, kbd) {
+:where(:lang(zh)) :where(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
+  :where(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]) {
   word-break: keep-all;
 }
-:is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state) :is(code, pre, kbd) {
+:where(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state) :where(code, pre, kbd) {
   word-break: normal;
   text-wrap: wrap;
 }

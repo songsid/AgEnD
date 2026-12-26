@@ -11,18 +11,21 @@ const APP = readFileSync(join(SHARED, "app.css"), "utf8");
 const BOARD = readFileSync(join(SHARED, "task-board.css"), "utf8");
 
 describe("M-5666: Hub page wrapping and disabled button contrast", () => {
-  it("applies the #5996 wrapping rule across every Hub page container and resets monospace code blocks", () => {
+  it("applies the #5996 wrapping rule across every Hub page container at zero specificity (:where) and resets monospace code blocks", () => {
     const containers = [".hub-page-body", ".hub-body", ".hub-signin-card", ".hub-launch", ".hub-exposures", ".hub-state"];
-    const group = `:is(${containers.join(", ")})`;
+    const group = `:where(${containers.join(", ")})`;
+    const escaped = group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     expect(APP).toContain(group);
+    // Zero specificity (:where throughout, no :is/:not/:lang outside :where) ensures page-specific exceptions in
+    // hub-owner.css (such as .hub-self-update-card and .hub-fleet-detail) always outrank the shared Hub default.
     expect(APP).toMatch(new RegExp(
-      `${group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:is\\([^)]*\\):not\\(code, pre, kbd\\)\\s*\\{[^}]*overflow-wrap:\\s*anywhere;[^}]*text-wrap:\\s*pretty;`,
+      `\\n${escaped}\\s*:where\\([^)]*\\)\\s*\\{[^}]*overflow-wrap:\\s*anywhere;[^}]*text-wrap:\\s*pretty;`,
     ));
     expect(APP).toMatch(new RegExp(
-      `:lang\\(zh\\)\\s*${group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:is\\([^)]*\\):not\\(code, pre, kbd\\)\\s*\\{[^}]*word-break:\\s*keep-all;`,
+      `\\n:where\\(:lang\\(zh\\)\\)\\s*${escaped}\\s*:where\\([^)]*\\)\\s*\\{[^}]*word-break:\\s*keep-all;`,
     ));
     expect(APP).toMatch(new RegExp(
-      `${group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:is\\(code, pre, kbd\\)\\s*\\{[^}]*word-break:\\s*normal;[^}]*text-wrap:\\s*wrap;`,
+      `\\n${escaped}\\s*:where\\(code, pre, kbd\\)\\s*\\{[^}]*word-break:\\s*normal;[^}]*text-wrap:\\s*wrap;`,
     ));
   });
 
