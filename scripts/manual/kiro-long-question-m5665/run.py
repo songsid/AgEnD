@@ -11,8 +11,12 @@ so that check reads "ok". 3.3.0 and 3.14.0 unpack none and ran unedited.
 
 Per version, in one session: a 36-row pane (AgEnD's default) with 25 sub-options, then with 25 options (does the card
 fit, and can it be read?); the same pane made 120 rows; then 45 options. drive.mts picks the button by its title.
+
+MODE=window (M-5671): watch.mts runs the daemon's own scan on the 36-row window instead, which must make it taller, answer,
+and put it back: 25 options, 45 options, 25 cancelled in the terminal, and 70, which no window fits (a person is told).
+Before kiro starts, the same scan must make a window with a recorded screen taller, or the run stops there.
 """
-import json, os, re, shlex, sqlite3, subprocess, sys, threading, time
+import json, os, re, shlex, shutil, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 assert os.geteuid() != 0, "run as the ordinary user (unshare -cn)"
 assert not [r for r in Path("/proc/net/route").read_text().splitlines()[1:] if r.split() and r.split()[0] != "lo"], "needs unshare -cn"
@@ -20,7 +24,8 @@ A = Path(os.environ["AUDIT_DIR"]); TREE = Path(os.environ["TREE"]); HERE = Path(
 assert not str(A).startswith("/tmp")
 RUN = A / time.strftime("run-%H%M%S"); RUN.mkdir(parents=True)
 Path("/proc/self/coredump_filter").write_text("0")
-END = time.monotonic() + 300
+MODE = os.environ.get("MODE", "pages"); CASES = 4 if MODE == "window" else 5
+END = time.monotonic() + (420 if MODE == "window" else 300)
 results = []; lock = threading.Lock()
 
 def options(prefix, count): return [{"title": f"{prefix} {n:02d}"} for n in range(1, count + 1)]
@@ -107,18 +112,81 @@ class Kiro:
         self.note(f"{label}: want “{want}” → {'PASS' if ok else 'FAIL'}; kiro shows {kept[-2:]}")
         self.cmd({"kind": "COMPLETE_TURN", "stopReason": "end_turn"}); time.sleep(1.5)
     def rows(self, n): self.t("resize-window", "-t", "k", "-x", "120", "-y", str(n)); time.sleep(1.5)
+    def self_check(self):
+        screen = HERE.parents[2] / "tests/fixtures/kiro-long-question-5665/3.14.0-options-25-rows-36.pane.txt"
+        self.t("new-session", "-d", "-s", "check", "-x", "120", "-y", "36", f"cat {shlex.quote(str(screen))}; sleep 60")
+        self.watch("check"); ok = bool(self.event(0, "window", 15, rows=36) and self.event(0, "window", 15, rows=120))
+        self.stop_watch(); self.t("kill-session", "-t", "check"); time.sleep(1); self.note(f"self-check on a recorded screen: {'ok' if ok else 'FAILED'}")
+        return ok
+    def stop_watch(self):
+        w, self.w = getattr(self, "w", None), None
+        if not w: return
+        w.stdin.close()
+        try: w.wait(10)
+        except subprocess.TimeoutExpired: w.kill()
+    def watch(self, name="k"):
+        win = self.t("display-message", "-p", "-t", name, "#{window_id}").stdout.strip()
+        self.t("set-window-option", "-t", name, "window-size", "latest")
+        # AGEND_TMUX_BIN: the tmux of this rig; a checkout has no bundled one.
+        env = {**self.env, "AGEND_TMUX_BIN": shutil.which("tmux"), "HOME": str(self.home), "AGEND_HOME": str(self.dir / "agend")}
+        self.w = subprocess.Popen(["node", "--import", "tsx", str(HERE / "watch.mts"), name, win, str(self.dir / "agend"), self.bin], cwd=TREE, env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=open(self.dir / "watch.err", "w"), text=True)
+        self.events = []; out = self.w.stdout
+        def pump():
+            for line in out:
+                try: e = json.loads(line)
+                except ValueError: continue
+                self.events.append(e); self.note(f"daemon: {json.dumps(e, ensure_ascii=False)}")
+        threading.Thread(target=pump, daemon=True).start()
+    def event(self, since, name, secs, **want):
+        end = min(time.monotonic() + secs, END)
+        while time.monotonic() < end:
+            for e in self.events[since:]:
+                if e["event"] == name and all(e.get(k) == v for k, v in want.items()): return e
+            time.sleep(0.2)
+        return None
+    def window_case(self, label, count, title):
+        n = len(self.events); self.w.stdin.write((title or "-") + "\n"); self.w.stdin.flush()
+        if not self.ask(label, "Which host, please?", options("host", count)): self.note(f"{label}: no question on screen"); return
+        checks = {"grew": bool(self.event(n, "window", 20, rows=120))}
+        if count == 70:
+            checks["a person is told"] = bool(self.event(n, "reported to a person", 100)); self.save(f"{label}-tall"); self.keys("Escape")
+        else:
+            card = self.event(n, "card", 25); self.save(f"{label}-tall")
+            checks["the whole question"] = bool(card) and card["options"] == count and card["last"] == f"host {count}"
+            if title:
+                checks["answered"] = bool(self.event(n, "answered", 30, outcome="answered")); time.sleep(0.8)
+                shown = [l for l in self.t("capture-pane", "-p", "-S", "-400", "-t", "k").stdout.splitlines() if l.strip() == f"› {title}"]
+                checks["kiro shows the answer"] = bool(shown)
+            else: self.keys("Escape")
+        time.sleep(0.8); self.save(f"{label}-after"); self.cmd({"kind": "COMPLETE_TURN", "stopReason": "end_turn"})
+        last = lambda: [e["rows"] for e in self.events if e["event"] == "window"][-1:]
+        end = time.monotonic() + 25
+        while time.monotonic() < end and last() != [36]: time.sleep(0.2)
+        checks["back to 36 rows"] = last() == [36]
+        time.sleep(1); self.save(f"{label}-back"); ok = all(checks.values())
+        with lock: results.append({"version": self.v, "case": label, "ok": ok, "checks": checks})
+        self.note(f"{label}: {'PASS' if ok else 'FAIL'} {checks}")
     def close(self):
         try:
             if self.ipc: self.t("send-keys", "-t", "k", "-l", "/quit"); time.sleep(0.4); self.keys("Enter"); self.wait(r"KIRO-EXITED", 10)
             for s in ("k", "seed"):
                 if "KIRO-EXITED" not in self.pane(s): self.keys("C-c", name=s); time.sleep(1)
         finally:
+            if getattr(self, "w", None):
+                self.stop_watch()
             self.t("kill-server")
             if self.ipc: self.ipc.stdin.close(); self.ipc.wait(5)
     def run(self):
         try:
+            if MODE == "window" and not self.self_check(): return
             self.prepare()
             if not self.start(): self.note("kiro did not reach its composer: no case ran"); return
+            if MODE == "window":
+                self.watch()
+                if not self.event(0, "window", 30, rows=36): self.note("the daemon's scan did not start: no case ran"); return
+                for case in (("opts25", 25, "host 23"), ("opts45", 45, "host 45"), ("cancelled", 25, None), ("opts70", 70, None)): self.window_case(*case)
+                return
             subs = [{"title": "Everything"}, {"title": "Choose parts", "subOptions": options("part", 25)}]
             if self.ask("sub25-36rows", "Which parts?", subs):
                 self.drive("open the sub-options", "Choose parts"); time.sleep(0.8); self.save("sub25-36rows-page")
@@ -141,4 +209,4 @@ for r in runs: r.start()
 for r in runs: r.join()
 (RUN / "result.json").write_text(json.dumps(results, indent=1, ensure_ascii=False))
 print(f"evidence: {RUN}\ncases: {len(results)}, passed: {sum(r['ok'] for r in results)}")
-sys.exit(0 if results and all(r["ok"] for r in results) and len(results) == 5 * len(runs) else 1)
+sys.exit(0 if results and all(r["ok"] for r in results) and len(results) == CASES * len(runs) else 1)

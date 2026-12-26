@@ -558,6 +558,11 @@ export interface RuntimeDialog {
    */
   remoteCard?(pane: string): RemoteCard | null;
   /**
+   * M-5671: this dialog can be taller than the window. "grow": its top is off the screen, so the daemon makes the
+   * window taller and reads it again; "keep": it is on screen in full, and the window stays as it is until it closes.
+   */
+  tallWindow?: "grow" | "keep";
+  /**
    * M-5670: read the live card from a styled pane capture (`capture-pane -p -e`) when selection is shown only by ANSI
    * SGR highlight (e.g. OpenCode's horizontal buttons). Called by the daemon only while this dialog is active.
    */
