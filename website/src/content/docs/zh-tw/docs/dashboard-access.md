@@ -2,6 +2,8 @@
 title: 儀表板的存取與日常操作
 ---
 
+<!-- Generated from docs/dashboard-access.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 ## 在裝置上登入
 
 在 AgEnD 電腦執行 `agend web` 開啟儀表板。在 WSL 請輸入終端機顯示的裝置登入碼。若要在其他瀏覽器登入，`agend web --code` 可產生限用一次、五分鐘內有效的裝置登入碼。已連接聊天平台時，可在 General 使用 `/web`；只使用網頁的 Fleet 可從本機登入，或使用已設定的驗證器。
@@ -33,4 +35,4 @@ title: 儀表板的存取與日常操作
 
 管理員可向上捲到聊天頂端，載入已封存的訊息。訪客只能查看最近的訊息，不過「信任」訪客在「檢視」裡看得到 Claude Code 之前的對話。訪客也會在側欄和聊天標題列看到每個 Agent 的 CLI、模型、推理強度和 context（只能看、不能修改），可以自己選主題和語言，唯讀訪客則會看到說明文字，不會出現輸入框。封存的按鈕與投票保留結果供查閱。管理員可在「設定 → 網頁儀表板」查看封存聊天檔案的容量，達到上限時會先移除最舊的附件。
 
-[2.5 更新重點](../whats-new/) · [2.4 更新重點](../whats-new-2-4/) · [2.4.0 發行說明](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.zh-TW.md) · [安裝與入門](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.zh-TW.md)
+[2.5 更新重點](../whats-new/) · [2.4 更新重點](../whats-new-2-4/) · [2.4.0 發行說明](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/release-notes/2.4.0.zh-TW.md) · [安裝與入門](https://github.com/songsid/AgEnD/blob/v2.5.0/README.zh-TW.md)
