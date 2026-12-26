@@ -811,10 +811,12 @@ After that, it reads the program's own bottom rows: vi's ruler and modes, less's
 ### Questions and MCP input in the chat (kiro V3, #2675)
 
 When the agent asks a question, or an MCP server asks for input, kiro V3 replaces its input box with a card. AgEnD posts that card to the instance's channel and web chat, and you answer it there:
-- **A question** gets one button per option, its sub-option choices and **Skip**. To answer in your own words, reply to the post, or use the web chat's answer box.
+- **A question** gets one button per option, its sub-option choices and **Skip**. To answer in your own words, reply to the post, or use the web chat's answer box. In Discord and Telegram, a list of more than 20 options comes in pages.
 - **An MCP input request** can be declined or cancelled from the chat. Its fields and sign-in links stay at the terminal.
 
 AgEnD types the answer one checked step at a time. If the card changed or a key did not take, it stops and says so. Messages wait while the card is open and are delivered once it closes. Only kiro V3 shows these cards; legacy and tui (V2) never do.
+
+Other CLIs' questions reach the chat in the same way. In Discord and Telegram, a choice that can spend usage credits or continue a conversation on another account takes two taps: the first shows what happens, the second confirms it.
 
 ### Session check and title after launch (`/session-id`, `/title`, #2681)
 

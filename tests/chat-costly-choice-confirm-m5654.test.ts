@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeUsageCreditsPrompt } from "../src/backend/claude-usage-credits.js";
+import { claudeAccountOwnerCard } from "../src/backend/claude-code.js";
 import type { RemoteQuestionCard } from "../src/backend/types.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
@@ -91,6 +92,21 @@ describe.each(["discord", "telegram"] as const)("M-5654 a choice that spends usa
     expect(answer).toHaveBeenCalledTimes(1);
     expect(answer).toHaveBeenCalledWith(CREDITS().identity, { kind: "option", n: 2 });
     expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringContaining("✅ alice answered: Continue with Fable 5.2"), "worker-topic");
+  });
+});
+
+describe("M-5654 Claude's account question", () => {
+  it.each([["1. Exit Claude Code", "Exit Claude Code? The agent stops until someone starts it again.", 1],
+    ["2. Copy to", "Its history becomes visible to that account", 2]] as const)("%s takes a second tap", async (button, says, n) => {
+    const card = claudeAccountOwnerCard(readFileSync(new URL("./fixtures/claude-2.1.339-account-m4238/dialog.pane.txt", import.meta.url), "utf8"))!;
+    const { fm, answer, posted, shown, press } = setup();
+    await fm.postRemoteCard("worker", card);
+    await press(posted().choices.find(c => c.label.startsWith(button))!.id);
+    expect(answer).not.toHaveBeenCalled();
+    expect(shown().message).toContain(says);
+    clock += 5_000;
+    await press(shown().choices[0]!.id);
+    expect(answer).toHaveBeenCalledWith(card.identity, { kind: "option", n });
   });
 });
 
