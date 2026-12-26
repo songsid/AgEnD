@@ -18,7 +18,7 @@ const spec = /const PAGES: Record<FleetPage, GatePage> = \{([\s\S]*?)\n\};/.exec
 describe("the Fleet gate", () => {
   it("runs with the other UI gate smokes in CI", () => {
     expect(discover().map((s: { file: string }) => s.file)).toContain(SMOKE);
-    for (const page of FLEET_PAGES) expect(spec, page).toMatch(new RegExp(`^  "?${page}"?: \\{ root, ready: `, "m"));
+    for (const page of FLEET_PAGES) expect(spec, page).toMatch(new RegExp(`^  "?${page}"?: \\{ root, .*ready: `, "m"));
   });
   it("opens every tab of the Fleet panel: a new tab needs a page here", () => {
     expect(FLEET_TABS.length).toBeGreaterThan(0);

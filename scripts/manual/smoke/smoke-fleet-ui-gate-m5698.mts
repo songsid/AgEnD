@@ -111,12 +111,12 @@ const asked = fixAnswers(fx, [{ is: (p) => p === "/ui/api/contact-authorizations
 const root = ".panel.p-fleet";
 const PAGES: Record<FleetPage, GatePage> = {
   tasks: { root, ready: ".p-fleet .tb-home .tb-project", path: "/ui/fleet" },
-  "task-board": { root, ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
+  "task-board": { root, scrolls: ".tb-scroll", ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
   schedules: { root, ready: ".p-fleet .row-item.sched", path: "/ui/fleet/schedules" },
   teams: { root, ready: ".p-fleet .row-item .team-edit", path: "/ui/fleet/teams" },
-  org: { root, ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
+  org: { root, pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
   cache: { root, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
-  usage: { root, ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
+  usage: { root, scrolls: ".us-scroll", ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
   authorizations: { root, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations" },
   "host-health": { root, ready: ".p-fleet .host-chart svg", path: "/ui/fleet/host-health" },
 };
