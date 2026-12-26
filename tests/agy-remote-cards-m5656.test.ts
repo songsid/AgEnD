@@ -43,19 +43,21 @@ describe("M-5656: agyTrustCard (trustHoldDialog)", () => {
   const trust131 = readFixture("agy-1.3.1-trust-dialog.pane.txt");
   const trust135 = readFixture("agy-1.3.5-audit/trust-dialog.pane.txt");
   const trust157 = readFixture("agy-onboarding-1.5.7/trust.pane.txt");
+  const trust164OnNo = readFixture("agy-1.6.4-m5656/trust-on-no.pane.txt");
 
   it.each([
-    ["agy-1.3.1", trust131, "/work/agy-audit/proj"],
-    ["agy-1.3.5", trust135, "/work/agy-audit/proj"],
-    ["agy-1.5.7", trust157, "/fixture/agy-workspace"],
-  ])("parses real fixture %s with workspace path, real options, and humanOnly/webOnly/noSkip", (_name, pane, expectedPath) => {
+    ["agy-1.3.1", trust131, "/work/agy-audit/proj", 0],
+    ["agy-1.3.5", trust135, "/work/agy-audit/proj", 0],
+    ["agy-1.5.7", trust157, "/fixture/agy-workspace", 0],
+    ["agy-1.6.4 (cursor on No)", trust164OnNo, "/work", 1],
+  ])("parses real fixture %s with workspace path, real options, and humanOnly/webOnly/noSkip", (_name, pane, expectedPath, expectedCursor) => {
     const card = agyTrustCard(pane)!;
     expect(card).not.toBeNull();
     expect(card).toMatchObject({
       kind: "question",
       title: "Antigravity",
       page: "options",
-      cursor: 0,
+      cursor: expectedCursor,
       freeText: false,
       noSkip: true,
       webOnly: true,
@@ -127,6 +129,7 @@ describe("M-5656: agyTrustCard (trustHoldDialog)", () => {
 describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
   const allowOnce = readFixture("agy-1.5.32-audit/permission-allow-once.pane.txt");
   const allowUntilExit = readFixture("agy-1.6.2-audit/allow-until-exit.pane.txt");
+  const perm164 = readFixture("agy-1.6.4-m5656/permission-command.pane.txt");
   const cmdPrompt = [
     "Run this command?",
     "git status --short",
@@ -137,6 +140,32 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     "  No, deny",
     "  ↑/↓ Navigate · enter Confirm",
   ].join("\n");
+
+  it("parses real agy 1.6.4 numbered command permission capture with all 4 choices and esc-to-cancel footer", () => {
+    const card = agyPermissionCard(perm164)!;
+    expect(card).not.toBeNull();
+    expect(card).toMatchObject({
+      kind: "question",
+      title: "Antigravity",
+      cursor: 0,
+      noSkip: true,
+      webOnly: true,
+      humanOnly: true,
+    });
+    expect(card.question).toContain("Requesting permission for:");
+    expect(card.question).toContain("touch /tmp/m5656-should-not-run && echo ran");
+    expect(card.question).toContain("Run this command?");
+    expect(card.options.map(o => [o.n, o.title])).toEqual([
+      [1, "Yes, run command"],
+      [2, "Yes, and always allow in this conversation for commands that start with 'touch'"],
+      [3, "Yes, and always allow for commands that start with 'touch' (Persist to settings.json)"],
+      [4, "No, cancel"],
+    ]);
+    const hits = runtimeMatches(perm164);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ holdOnly: true, humanOnly: true, interactionKind: "permission", keys: [] });
+    expect(hits[0]!.remoteCard?.(perm164)).toEqual(card);
+  });
 
   it("parses allow-once, allow-until-exit, and command approval fixtures with real choices and humanOnly", () => {
     const c1 = agyPermissionCard(allowOnce)!;
@@ -212,7 +241,9 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     const truncatedOption = allowOnce.replace("Yes, allow for this task", "Yes, allow for…");
     const noQuestion = ["> Yes, allow once", "  No, deny", "  ↑/↓ Navigate · enter Confirm"].join("\n");
     const fenced = "```\n" + allowOnce;
-    for (const bad of [noCursor, twoCursors, collapsed, truncatedOption, noQuestion, fenced]) {
+    const mixedNum = perm164.replace("  4. No, cancel", "  No, cancel");
+    const badSeq = perm164.replace("  4. No, cancel", "  5. No, cancel");
+    for (const bad of [noCursor, twoCursors, collapsed, truncatedOption, noQuestion, fenced, mixedNum, badSeq]) {
       expect(agyPermissionCard(bad)).toBeNull();
     }
   });

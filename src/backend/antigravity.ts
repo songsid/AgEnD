@@ -326,10 +326,10 @@ export function agyModelResolveCard(pane: string): RemoteQuestionCard | null {
 // copy inside a code fence is ignored. AgEnD sends no key.
 // M-5154: agy 1.6.2 adds "Yes, allow until Exit", a session-long allow. It is its own row so a once-allow
 // match cannot treat it as "Yes, allow …". The screen is still held. That row is never a key.
-const AGY_PERMISSION_SESSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?Yes, allow until\b/;
-const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow (?!until\b)|Yes, and always allow |Yes, grant permission|Yes, approve)/;
-const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
-const AGY_PERMISSION_OPTION_ROW = /^ {0,2}(?:([>❯›]) )?((?:Yes, allow |Yes, allow until\b|Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline)[^\n]*)$/;
+const AGY_PERMISSION_SESSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:\d{1,2}\. )?Yes, allow until\b/;
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:\d{1,2}\. )?(?:Yes, allow (?!until\b)|Yes, run |Yes, and always allow |Yes, grant permission|Yes, approve)/;
+const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:\d{1,2}\. )?(?:No, and always deny |No, deny|No, decline|No, cancel)/;
+const AGY_PERMISSION_OPTION_ROW = /^ {0,2}(?:([>❯›]) )?(?:(\d{1,2})\. )?((?:Yes, allow |Yes, allow until\b|Yes, run |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline|No, cancel)[^\n]*)$/;
 const AGY_PERMISSION_TAIL_ROWS = 12;
 function agyPermissionPromptActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n");
@@ -341,15 +341,17 @@ function agyPermissionPromptActive(pane: string): boolean {
   // A composer or more transcript under the options means this is a quote, not the live approval.
   const after = rows.slice(deny + 1).filter(row => row.trim() !== "");
   const hint = (row: string) => /Navigate|Confirm|·/.test(row);
-  const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim());
+  const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim())
+    || /^esc to cancel\b/.test(row.trim()) || /^[ \t]{20,}\S/.test(row);
   if (after.length > 2 || !after.every((row, i) => (i === after.length - 1 ? footer(row) : hint(row)))) return false;
   return !agyInOpenFence(rows, allow);
 }
 /**
- * M-5656: remote card for agy's permission prompts (allow once, allow until exit, always allow, deny, etc.).
- * Stricter than the hold: requires a contiguous block of recognized option rows with exactly one cursor, non-empty
- * unclipped request context above it, and strict SHA-256 identity binding (cursor excluded so Up/Down walks cleanly).
- * Always humanOnly + webOnly; never auto-answered.
+ * M-5656: remote card for agy's permission prompts (real 1.6.4 numbered layout and 1.5.32/1.6.2 unnumbered layout:
+ * allow once, run command, allow until exit, always allow, deny, cancel, etc.).
+ * Stricter than the hold: requires a contiguous block of recognized option rows with exactly one cursor, consistent
+ * numbering (either sequential 1..N or all unnumbered), non-empty unclipped request context above it, and strict
+ * SHA-256 identity binding (cursor excluded so Up/Down walks cleanly). Always humanOnly + webOnly; never auto-answered.
  */
 export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   if (pane.length > SELECTION_REQUEST_MAX) return null;
@@ -361,22 +363,43 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   const lastOpt = nonBlank.find(i => AGY_PERMISSION_OPTION_ROW.test(rows[i]!));
   if (lastOpt === undefined) return null;
   let firstOpt = lastOpt;
-  while (firstOpt > 0 && AGY_PERMISSION_OPTION_ROW.test(rows[firstOpt - 1]!)) firstOpt--;
+  while (firstOpt > 0) {
+    const prev = rows[firstOpt - 1]!;
+    if (AGY_PERMISSION_OPTION_ROW.test(prev)) { firstOpt--; continue; }
+    // Allow an indented wrapped continuation line between recognized option rows.
+    if (/^ {5,}\S/.test(prev) && firstOpt > 1 && AGY_PERMISSION_OPTION_ROW.test(rows[firstOpt - 2]!)) { firstOpt--; continue; }
+    break;
+  }
   const options: RemoteCardOption[] = [];
+  const rawOptionRows: string[] = [];
   let cursor: number | null = null;
   let hasAllow = false, hasDeny = false;
+  let numbered: boolean | null = null;
   for (let i = firstOpt; i <= lastOpt; i++) {
-    const m = AGY_PERMISSION_OPTION_ROW.exec(rows[i]!);
-    if (!m) return null; // Blank or unknown row inside the option block: fail closed.
-    const label = m[2]!.trimEnd();
+    const row = rows[i]!;
+    const m = AGY_PERMISSION_OPTION_ROW.exec(row);
+    if (!m) {
+      if (options.length > 0 && /^ {5,}\S/.test(row) && !row.includes("…")) {
+        options[options.length - 1]!.title += ` ${row.trim()}`;
+        rawOptionRows.push(row);
+        continue;
+      }
+      return null; // Blank or unknown row inside the option block: fail closed.
+    }
+    const isNum = m[2] !== undefined;
+    if (numbered === null) numbered = isNum;
+    else if (numbered !== isNum) return null; // Mixed numbered/unnumbered: fail closed.
+    if (isNum && Number(m[2]) !== options.length + 1) return null; // Non-sequential numbering: fail closed.
+    const label = m[3]!.trimEnd();
     if (!label || label.includes("…")) return null;
     if (m[1]) {
       if (cursor !== null) return null; // Doubled cursor: fail closed.
       cursor = options.length;
     }
-    if (AGY_PERMISSION_ALLOW_ROW.test(rows[i]!) || AGY_PERMISSION_SESSION_ALLOW_ROW.test(rows[i]!)) hasAllow = true;
-    if (AGY_PERMISSION_DENY_ROW.test(rows[i]!)) hasDeny = true;
+    if (AGY_PERMISSION_ALLOW_ROW.test(row) || AGY_PERMISSION_SESSION_ALLOW_ROW.test(row)) hasAllow = true;
+    if (AGY_PERMISSION_DENY_ROW.test(row)) hasDeny = true;
     options.push({ n: options.length + 1, title: label, recommended: false, description: null });
+    rawOptionRows.push(row.replace(/^([ ]{0,2})[>❯›] /, "$1  "));
   }
   if (!hasAllow || !hasDeny || cursor === null || options.length < 2 || options.length > 8) return null;
   // Collect the request/question rows directly above the option block.
@@ -398,7 +421,7 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   if (agyInOpenFence(rows, Math.max(0, bodyStart))) return null;
   const question = rawBody.map(r => r.trim()).filter(Boolean).join("\n");
   if (!question) return null;
-  const identity = `agy-permission:${createHash("sha256").update(JSON.stringify(["agy-permission", ...rawBody, ...options.map(o => o.title)])).digest("hex")}`;
+  const identity = `agy-permission:${createHash("sha256").update(JSON.stringify(["agy-permission", ...rawBody, ...rawOptionRows])).digest("hex")}`;
   return {
     kind: "question", identity, title: "Antigravity", question, page: "options",
     options, freeText: false, cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
@@ -1602,7 +1625,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
   private permissionHoldDialog(): RuntimeDialog {
     return {
       // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
-      pattern: /Yes, allow |Yes, allow until |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
+      pattern: /Yes, allow |Yes, allow until |Yes, run |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline|No, cancel/,
       isActive: agyPermissionPromptActive,
       requestIdentity: pane => agyPermissionCard(pane)?.identity ?? null,
       interactionKind: "permission",
