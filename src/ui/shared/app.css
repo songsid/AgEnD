@@ -37,9 +37,9 @@ a { color: inherit; text-decoration: none; }
 .btn:hover:not(:disabled) { background: var(--surface); }
 /* M-4819: an outline button's edge is --border-strong mixed 60% into the page (about 2:1 on the page in every theme and
    palette); --border alone (1.1–1.5:1) left it nearly invisible, worst in dark. An off button keeps that colour, dashed. */
-/* M-3842 (style guide §4, disabled controls): an off button stays readable (text ≥ 3:1 on the page and on a card, in every
-   theme and palette) and reads as off: no fill, muted text, a dashed edge. Never opacity, which washed it out on dark. */
-.btn:disabled { opacity: 1; cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; border-color: color-mix(in srgb, var(--border-strong) 60%, var(--bg)); border-style: dashed; }
+/* M-3842 / M-5666 (style guide §4, disabled controls): an off button stays readable (plain --text-3, ≥ 4.5:1 on --bg,
+   --surface and --surface-2 in every theme and palette) and reads as off: no fill, muted text, a dashed edge. Never opacity. */
+.btn:disabled { opacity: 1; cursor: default; color: var(--text-3); background: transparent; border-color: color-mix(in srgb, var(--border-strong) 60%, var(--bg)); border-style: dashed; }
 .btn-primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
 .btn-primary:hover:not(:disabled) { background: var(--accent-fill); opacity: 0.88; }
 .btn-danger { background: var(--danger-fill); color: var(--on-danger); border-color: transparent; }
@@ -630,7 +630,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .setup-finish-words p { margin: 0; color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .setup-finish-actions { display: flex; align-self: center; justify-content: flex-end; gap: var(--s-2); }
 /* While it waits: the dashboard's own look of a button that is off (.btn:disabled), also under the pointer that has just pressed it. */
-.setup-finish .btn-primary[aria-disabled="true"], .setup-finish .btn-primary[aria-disabled="true"]:hover { opacity: 1; cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, var(--bg)); }
+.setup-finish .btn-primary[aria-disabled="true"], .setup-finish .btn-primary[aria-disabled="true"]:hover { opacity: 1; cursor: default; color: var(--text-3); background: transparent; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, var(--bg)); }
 @container (max-width: 44rem) {
   .setup-finish-row { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 11rem; padding-block: var(--s-3); }
   .setup-finish-actions { grid-column: 1 / -1; }
@@ -1678,7 +1678,7 @@ img.amb-p { object-fit: contain; }
 .btn-send { width: 36px; padding: 0; }
 .btn-send:disabled { background: var(--surface-2); color: var(--text-3); border-color: transparent; border-style: solid; }   /* M-3842: an empty composer's Send is a quiet filled circle a step off the composer, its icon ≥ 3:1 */
 /* M-4170: the composer's Attach, held or off, is dimmed as the shared off button is (.btn:disabled), and takes no hover. */
-.composer > .icon-btn:disabled, .composer > .icon-btn:disabled:hover { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; cursor: default; }
+.composer > .icon-btn:disabled, .composer > .icon-btn:disabled:hover { color: var(--text-3); background: transparent; cursor: default; }
 .btn-send .send-label { display: none; }
 /* A narrow phone: Stop reply beside Send leaves the message box no room — the label is for screen readers there. */
 @media (max-width: 479px) { .btn-stop .stop-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; } }
@@ -4090,7 +4090,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .tb-link { color: var(--accent); font-size: var(--fs-xs); line-height: var(--lh-xs); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .tb-link:hover { text-decoration: underline; }
 .tb-select { min-height: 30px; padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: var(--fs-xs); max-width: 100%; }
-.tb-select:disabled { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); border-style: dashed; border-color: color-mix(in srgb, var(--border-strong) 60%, var(--bg)); background: transparent; cursor: default; }
+.tb-select:disabled { color: var(--text-3); border-style: dashed; border-color: color-mix(in srgb, var(--border-strong) 60%, var(--bg)); background: transparent; cursor: default; }
 .tb-check input:disabled { cursor: default; }
 .tb-check { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .tb-check input { width: auto; min-height: 0; margin: 0; }
@@ -5862,6 +5862,21 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* No short word alone on a last line, and no Chinese word split over two. */
 .agent-test, #hub-admin-agent-tests { overflow-wrap: anywhere; text-wrap: pretty; }
 :lang(zh) .agent-test, :lang(zh) #hub-admin-agent-tests { word-break: keep-all; }
+/* M-5666: apply the same #5996 wrapping rule across all Hub page texts (external-agent card, Recent questions, owner,
+   admin, sign-in, launcher and Settings → Hub) while keeping monospace code blocks on normal wrapping. */
+:is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
+  :is(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]):not(code, pre, kbd) {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+:lang(zh) :is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state)
+  :is(p, .note, small, li, dd, dt, h1, h2, h3, h4, .empty-hint, .empty-title, .s-page-lead, .s-info, .field > span, label > span, legend, figcaption, summary, [role="alert"], [role="status"]):not(code, pre, kbd) {
+  word-break: keep-all;
+}
+:is(.hub-page-body, .hub-body, .hub-signin-card, .hub-launch, .hub-exposures, .hub-state) :is(code, pre, kbd) {
+  word-break: normal;
+  text-wrap: wrap;
+}
 .agent-test-text { flex: 1 1 18em; min-width: 0; }
 .agent-test-failed { color: var(--warn); font-weight: 600; }
 .agent-test-refused { display: block; }
@@ -5900,7 +5915,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-results .shared-agent-meta, .shared-agent-picked .shared-agent-meta { overflow-wrap: anywhere; }
 .shared-agent-picked .chip-btn { font-size: var(--fs-md); line-height: 1; min-width: 30px; min-height: 30px; }
 /* S-333: while a change is held, × is off like Apply and Discard (the shared off text colour; no hover, no fill). */
-.shared-agent-picked .chip-btn:disabled { cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; }
+.shared-agent-picked .chip-btn:disabled { cursor: default; color: var(--text-3); background: transparent; }
 .shared-agent-add-form > .hub-paste-open, .shared-agent-add-form > .hub-paste { justify-self: start; }
 .shared-agent-unconfirmed-note { margin: 0; }
 /* Leader #4894: Apply and Discard stay one pair on a phone (the card's full-width primary rule is for its own actions). */

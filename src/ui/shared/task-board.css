@@ -65,7 +65,7 @@
 /* While columns are out of sight the toolbar says so: "‹ ›" at its end (a button with nothing to reach stays readable without opacity, M-3842). */
 .tb-scroll-nav { margin-left: auto; }
 .tb-scroll-btn { display: inline-flex; align-items: center; justify-content: center; }
-.tb-scroll-btn[aria-disabled="true"] { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; cursor: default; }
+.tb-scroll-btn[aria-disabled="true"] { color: var(--text-3); background: transparent; cursor: default; }
 .tb-view-bar .menu-list { left: 0; right: auto; max-width: calc(100vw - 16px); max-height: min(70vh, 520px); overflow-y: auto; transform: translateX(var(--menu-shift, 0px)); }
 .tb-view-bar .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
 .tb-view-bar .menu-list.menu-compact { max-height: 180px; }
