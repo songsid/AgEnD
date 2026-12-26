@@ -132,7 +132,7 @@ it("bounds a non-progressing deadline including a held snapshot callback", async
 });
 it("bounds even an endless advancing peer history without terminal input or tool dispatch", async () => {
   const f = fixture(), row = f.queued(); let n = 0;
-  const journal = { ...f.journal, observeRevocationVersion: () => {}, knownMessages: () => ({ messages: [], nextAfterMessageId: null }), acknowledge: () => {} } as unknown as HubMemberJournal;
+  const journal = { ...f.journal, observeRevocationVersion: () => {}, replayCursor: () => 0, knownMessages: () => ({ messages: [], nextAfterMessageId: null }), acknowledge: () => {} } as unknown as HubMemberJournal;
   const link = fakeLink(async frame => { n++; return { v: 1, type: "reconcile", requestId: frame.requestId, linkEpoch: 1,
     payload: { receipts: [{ ...row.receipt, sequence: n }], nextReceiptSequence: n, more: true } }; });
   await expect(createHubMemberHandshake({ journal, publishSnapshot: async () => {}, now: () => 0 })(link)).rejects.toThrow("backpressure");
@@ -178,4 +178,22 @@ it("the final barrier refuses evidence that appears after the last empty outstan
   });
   await expect(createHubMemberHandshake({ journal: f.journal, publishSnapshot: async () => {} })(fakeLink())).rejects.toThrow("stale");
   expect(read({}).receipts).toHaveLength(1);
+});
+
+it("reconnect starts after the pruned prefix and still validates the next outstanding receipt", async () => {
+  const f = fixture(), a = f.queued(), b = f.queued();
+  f.journal.acknowledge(a.receipt);
+  f.db.prepare("DELETE FROM hub_member_messages WHERE message_id=?").run(a.receipt.messageId);
+  f.db.prepare("UPDATE hub_member_meta SET pruned_through=?").run(a.receipt.sequence);
+  const journal = new HubMemberJournal(f.db, f.options);
+  const link = fakeLink(async frame => {
+    if (frame.type !== "reconcile") throw Error("unexpected resend");
+    expect(frame.payload.afterReceiptSequence).toBe(a.receipt.sequence);
+    return { ...frame, payload: { receipts: [b.receipt], nextReceiptSequence: b.receipt.sequence, more: false } };
+  });
+  await createHubMemberHandshake({ journal, publishSnapshot: async () => {} })(link);
+  expect(journal.unackedReceipts().receipts).toEqual([]);
+  expect(() => journal.acknowledge(a.receipt)).toThrow("conflict");
+  f.db.exec("UPDATE hub_member_meta SET pruned_through=receipt_sequence+1");
+  await expect(createHubMemberHandshake({ journal, publishSnapshot: async () => {} })(link)).rejects.toThrow("uncertain");
 });
