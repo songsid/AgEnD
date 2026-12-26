@@ -31,6 +31,19 @@ const matches = (pattern: RegExp | null | undefined, text: string): boolean => {
 const dialogShows = (dialog: RuntimeDialog, pane: string): boolean =>
   dialog.isActive ? dialog.isActive(pane) : matches(dialog.pattern, pane);
 
+/** Rows at the bottom of the pane in which a list of answers counts, however much of its own the CLI draws below it. */
+const ANSWER_ROWS = 24;
+const ANSWER = /^[ \t│┃|]*(?:([❯›⟩>])[ \t]*)?(\d{1,2})[.)][ \t]+\S/;
+/**
+ * A cursor on one of several numbered answers: a prompt, also one of a later version that no reader knows. Wider than
+ * unrecognisedPromptShape on purpose (Muse draws four rows of input box below a question): a quoted list read as a
+ * prompt only costs the quit command.
+ */
+function answerList(pane: string): boolean {
+  const answers = filledRows(pane).slice(-ANSWER_ROWS).flatMap((row) => { const m = ANSWER.exec(row); return m ? [{ cursor: !!m[1], n: Number(m[2]) }] : []; });
+  return answers.some((a) => a.cursor && answers.some((b) => !b.cursor && Math.abs(b.n - a.n) === 1));
+}
+
 /** The CLI's own input box, by its most specific reader; without one, its ready marker at the bottom of the pane. */
 function composerShows(backend: QuitScreenBackend, pane: string): boolean {
   if (backend.idleComposerReady && !backend.idleComposerReady(pane)) return false;
@@ -50,7 +63,7 @@ function composerShows(backend: QuitScreenBackend, pane: string): boolean {
 export function quitScreen(backend: QuitScreenBackend, dialogs: readonly RuntimeDialog[], pane: string): QuitScreen {
   if (pane.trim() === "") return "unknown";
   // A prompt first, whatever else is on screen: some CLIs keep their empty input box drawn below a question.
-  if (dialogs.some((dialog) => dialogShows(dialog, pane)) || backend.signInScreenActive?.(pane) || unrecognisedPromptShape(pane)) return "prompt";
+  if (dialogs.some((dialog) => dialogShows(dialog, pane)) || backend.signInScreenActive?.(pane) || unrecognisedPromptShape(pane) || answerList(pane)) return "prompt";
   if (matches(backend.getBusyPattern?.(), pane) || (!backend.getBusyPattern && INTERRUPTIBLE.test(filledRows(pane).slice(-TAIL_ROWS).join("\n")))) return "busy";
   return composerShows(backend, pane) ? "idle" : "unknown";
 }
@@ -78,6 +91,6 @@ function composerText(backend: QuitScreenBackend, pane: string): string | null {
  */
 export function quitCommandTyped(backend: QuitScreenBackend, dialogs: readonly RuntimeDialog[], before: string, after: string, command: string): "typed" | "prompt" | "absent" {
   const shape = unrecognisedPromptShape(after);
-  if (dialogs.some((dialog) => dialogShows(dialog, after)) || (shape && shape.kind !== "hints")) return "prompt";
+  if (dialogs.some((dialog) => dialogShows(dialog, after)) || (shape && shape.kind !== "hints") || answerList(after)) return "prompt";
   return composerText(backend, after) === command || commandRows(after, command) > commandRows(before, command) ? "typed" : "absent";
 }
