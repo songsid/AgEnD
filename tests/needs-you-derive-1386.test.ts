@@ -110,14 +110,14 @@ describe("§5.1 links", () => {
 
 describe("§5.1 the live message text", () => {
   const t = (k: string, ...a: Array<string | number>) => `${k}${a.length ? `(${a.join(",")})` : ""}`;
-  it("at most 10 lines, then '… and N more'; Acknowledge for the newest 5 shown deliveries", () => {
-    const deliveries = Array.from({ length: 12 }, (_, i) => ({ deliveryId: `d${i}`, state: "failed" as const, source: "s", target: `t${i}`, kind: "k", finishedAt: i * 1000 }));
+  it("as many lines as fit, then '… and N more'; every delivery shown gets its Acknowledge (M-5659)", () => {
+    const deliveries = Array.from({ length: 30 }, (_, i) => ({ deliveryId: `d${i}`, state: "failed" as const, source: "s", target: `t${i}`, kind: "k", finishedAt: i * 1000 }));
     const items = deriveNeedsYou(inputs({ deliveries }));
     const { text, ackable } = renderLiveMessage(items.map(item => ({ item, title: "T" })), 100_000, t);
-    expect(text.split("\n")).toHaveLength(1 + 10 + 1);
-    expect(text).toContain("needs.live_more(2)");
-    expect(ackable).toHaveLength(5);
-    expect(ackable.map(a => a.deliveryId)).toEqual(["d9", "d8", "d7", "d6", "d5"]);   // newest of the 10 shown
+    expect(text.split("\n")).toHaveLength(1 + 25 + 1);
+    expect(text).toContain("needs.live_more(5)");
+    expect(ackable).toHaveLength(25);
+    expect(ackable.map(a => a.deliveryId)).toEqual(deliveries.slice(0, 25).map(d => d.deliveryId));   // the lines' own order
   });
   it("nothing waiting: the empty text", () => {
     expect(renderLiveMessage([], 0, t)).toEqual({ text: "needs.live_empty", ackable: [] });

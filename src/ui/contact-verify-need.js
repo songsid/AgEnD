@@ -30,7 +30,7 @@ export const isContactVerify = (item) => item?.type === "contact" && item.reason
 /** How many requests the line stands for: what Needs you's counts add for it (#4447 capture check). */
 export const contactVerifyCount = (item) => Math.max(1, Math.floor(Number(item?.contactVerify?.count) || 1));
 
-export function ContactVerifyNeed({ item }) {
+export function ContactVerifyNeed({ item, footer = null }) {
   const count = contactVerifyCount(item);
   const title = verifyNeedTitle(count);
   return html`<section class="n-group n-contact-verify" aria-label=${title}>
@@ -40,6 +40,7 @@ export function ContactVerifyNeed({ item }) {
         <div class="n-title"><strong>${title}</strong></div>
         <p class="n-detail">${verifyNeedBody()}</p>
         <${AuthorizeChip} />
+        ${footer}
       </div>
     </article>
   </section>`;

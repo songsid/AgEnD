@@ -25,6 +25,7 @@ import {
   LOGIN_CONFIRM_CALLBACK_PREFIX,
   LOGIN_TOKEN_RESEND_PREFIX,
   MODEL_SELECT_CALLBACK_PREFIX,
+  NEEDS_CARD_CALLBACK_PREFIX,
   OFFICE_PACK_CALLBACK_PREFIX,
   OOM_RETRY_CALLBACK_PREFIX,
   REMOTE_CARD_CALLBACK_PREFIX,
@@ -603,6 +604,7 @@ import { isFleetStartCommandLine, readProcessCommandLine, captureProcessFleetLea
 import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
+import { NeedsYouActions } from "./needs-you-actions.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
@@ -3740,9 +3742,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
-  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string; text?: string }> {
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null, from: "web" | "chat" = "web"): Promise<{ status: number; code: string; text?: string }> {
     let text: string;
-    try { text = this.saveHubPolicyFallback(agent, id, level, actor); }
+    try { text = this.saveHubPolicyFallback(agent, id, level, actor, from); }
     catch (err) {
       const code = (err as Error)?.message;
       if (code === "verification-required" || code === "forbidden") return { status: 403, code };
@@ -6294,7 +6296,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** Pause reason/time read from the marker, per paused instance; dropped on any attention change of it, and at most
    *  NEEDS_PAUSE_TTL_MS old — so a recompute does not re-read the file every time (#1386 §4.3). */
-  private readonly needsPauseCache = new Map<string, { reason: string | null; pausedAt: number | null; readAt: number }>();
+  private readonly needsPauseCache = new Map<string, { reconnectProfile?: string | null; reason: string | null; pausedAt: number | null; readAt: number }>();
   /** M-4863 (#5607): quota-paused instances whose automatic or explicit resume failed (cleared on wake or unpause). */
   private readonly quotaResumeFailed = new Map<string, number>();
   /** #2675: the nonce of each instance's posted card. */
@@ -10169,7 +10171,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Returns the saved outcome's text (M-4353: how many questions were waiting), as the card press shows it. */
-  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): string {
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null, from: "web" | "chat" = "web"): string {
     const person = verifiedActor();
     if (!person) throw Error("verification-required");
     if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
@@ -10190,7 +10192,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     assertCurrent();
     const { waiting } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
-      level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+      level: choice.level, text: choice.text}, from === "chat" && (person.platform === "discord" || person.platform === "telegram") ? {platform: person.platform, id: person.userId}
+      : {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
     const text = hubPolicySavedText(waiting);
     const nonce = this.hubPolicyCards.get(agent);
     if (nonce) this.retireHubPolicyOffer(nonce, text);
@@ -10308,17 +10311,72 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       && this.fleetAdminGate(actor.userId, actor.adapterId) === "ok";
   }
 
+  /** The person the platform vouches for behind this very press (its own event, on this message), or null. Read again for each check. */
+  private pressActor(data: AdapterCallbackData, adapterId: string, adapter: ChannelAdapter | undefined): ContactPerson | null {
+    if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
+      || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
+    const origin = data.humanOrigin;
+    if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
+      || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
+    return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
+  }
+
+  /** M-5659: the decisions of the chat's Needs you list that need a card (needs-you-actions.ts). */
+  private readonly needsYouActions = new NeedsYouActions({
+    t: (key, ...args) => t(key, ...args),
+    now: () => Date.now(),
+    current: (id, adapterId) => this.shuttingDown ? undefined : this.needsYou?.currentItem(id, adapterId),
+    instanceName: instance => this.needsYouInstanceName(instance),
+    post: async (card, place) => {
+      const adapter = this.adapters.get(place.adapterId);
+      if (!adapter || this.shuttingDown) return null;
+      try {
+        const { to } = card;
+        return await this.postNonceButtonPromptOrThrow({ prefix: NEEDS_CARD_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: card.instance, adapter, adapterId: place.adapterId,
+          // A direct message has no topic: its press comes from the private chat alone.
+          chatId: to ?? place.chatId, ...(to === undefined && place.threadId !== undefined ? { threadId: place.threadId } : {}),
+          message: card.message, choices: card.choices, timeoutMs: card.timeoutMs, expiredText: t("needs.action_expired"),
+          extra: { needsAction: card.card, ...(to !== undefined ? { requesterUserId: to } : {}) },
+          ...(to !== undefined ? { deliver: async choices => {
+            if (!adapter.sendDirect) throw new Error("DM unavailable");
+            const text = adapter.type === "discord" ? ["```", card.message, "```"].join("\n") : card.message;
+            return withinBudget(adapter.sendDirect(to, text, { choices, disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 10_000);
+          } } : {}) });
+      } catch (err) { this.logger.warn({ err: (err as Error).message, kind: card.card.kind }, "Could not post a Needs you card"); return null; }
+    },
+    retire: (nonce, text) => {
+      const entry = this.pendingNonceButtons.get(nonce);
+      if (!entry || entry.prefix !== NEEDS_CARD_CALLBACK_PREFIX) return;
+      this.pendingNonceButtons.delete(nonce); clearTimeout(entry.timer);
+      void this.retireNonceButtons(entry, entry.messageId ?? "", text);
+    },
+    retryHub: id => this.retryHubHeld(id).code,
+    closeHub: async (id, actor) => (await this.closeHubHeld(id, actor)).code,
+    savePolicy: (agent, id, level, actor) => this.saveHubPolicyChoice(agent, id, level, actor, "chat"),
+    resolveWork: (child, action, id, stillAdmitted) => this.subTopicsCtl?.resolvePendingDelete(child, action, id, stillAdmitted) ?? Promise.resolve({ error: "unavailable" }),
+    log: (message, extra) => this.logger.warn(extra, `Needs you: ${message}`),
+  });
+  /** M-5659: a press on a Needs you card: a Fleet administrator of the bot that posted it, vouched for by the platform. */
+  protected async handleNeedsCardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    if (!data.callbackData.startsWith(NEEDS_CARD_CALLBACK_PREFIX)) return false;
+    const actor = (): ContactPerson | null => {
+      const person = this.shuttingDown ? null : this.pressActor(data, adapterId, adapter);
+      return person && this.isHubPolicyAdmin(person) ? person : null;
+    };
+    if (!actor()) { data.ack?.(promptReason("verified-admin")); return true; }
+    const claimed = this.consumeNonceCallback(NEEDS_CARD_CALLBACK_PREFIX, promptCallbackPattern(NEEDS_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(close|cancel|level-[123]|keep|commit|discard)$/), data, adapterId, adapter,
+      undefined, (_user, entry) => !!entry.messageId && !!entry.needsAction && actor() !== null);
+    if (claimed === null) return false;
+    if (claimed === "consumed") return true;
+    const { entry, action } = claimed;
+    const text = await this.needsYouActions.decide(entry.needsAction!, entry.nonce ?? "", action, adapterId, actor);
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    return true;
+  }
+
   protected async handleHubPolicyCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
     if (!data.callbackData.startsWith(HUB_POLICY_CALLBACK_PREFIX)) return false;
-    const actor = (): ContactPerson | null => {
-      if (this.webPromptClicks.has(data)) return this.policyWebActors.get(data)?.() ?? null;
-      if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
-        || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
-      const origin = data.humanOrigin;
-      if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
-        || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
-      return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
-    };
+    const actor = (): ContactPerson | null => this.webPromptClicks.has(data) ? this.policyWebActors.get(data)?.() ?? null : this.pressActor(data, adapterId, adapter);
     const person = actor();
     const current = () => {
       const latest = actor();
@@ -10664,6 +10722,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         reason: "contact_restricted_suggestion" as const, instance: room.instanceName,
         since: service.host.store.suggestionRaisedAt(room.instanceName), detail: "", contactSuggestion: { instance: room.instanceName } }))];
   }
+  /** M-5659: where General's card for a held request is (it carries the buttons), when that same bot posted it: the list links to it. */
+  private contactCardAt(ticket: ContactTicket): Pick<WebNeedsItem & { promptAt?: import("./needs-you.js").NeedsYouItem["promptAt"] }, "promptAt"> {
+    const owner = this.getAdapterForInstance(ticket.target)?.id;
+    const card = [...(this.pendingNonceButtons?.values() ?? [])].find(e => e.prefix === CONTACT_TICKET_PREFIX && e.contactTicketId === ticket.id && !e.generalName && e.messageId && e.adapterId === owner);
+    return card ? { promptAt: { adapterId: card.adapterId, chatId: card.chatId, ...(card.threadId !== undefined ? { threadId: card.threadId } : {}), messageId: card.messageId! } } : {};
+  }
   /**
    * The chat's contact items. M-3381 (the user, beta.14): the restricted-mode suggestions are ONE low-key line per world —
    * "N existing ClassicBot rooms can switch to restricted mode", saying where to act (the dashboard's Needs you, or a
@@ -10674,7 +10738,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const store = this.contactService().host.store;
     const pending: WebNeedsItem[] = store.pending().map(ticket => ({ id: `contact:${ticket.id}`, type: "contact",
       reason: "contact_request", instance: ticket.target, owner: this.getAdapterForInstance(ticket.target)?.id,
-      since: Date.parse(ticket.createdAt), detail: "", contactTicket: { id: ticket.id, source: ticket.source, target: ticket.target } }));
+      since: Date.parse(ticket.createdAt), detail: "", contactTicket: { id: ticket.id, source: ticket.source, target: ticket.target }, ...this.contactCardAt(ticket) }));
     const byWorld = new Map<string, { count: number; since: number }>();
     for (const room of rooms) {
       if (store.suggestionDismissed(room.instanceName)) continue;
@@ -27366,6 +27430,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const p = this.instancePresentation(name);
       const wait = p.interaction ? this.interactionWaitKey(name) : null;
       let pauseReason: string | null = null, pausedAt: number | null = null;
+      let reconnectProfile: string | null | undefined;
       if (this.lifecycle.isPaused(name)) {
         const now = performance.now();
         let cached = this.needsPauseCache.get(name);
@@ -27373,10 +27438,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const dir = this.getInstanceDir(name);
           // M-4314: a sign-in pause for a login the agent has since left is not listed (and is lifted).
           this.liftSignInPauseAfterLoginChange(name);
-          cached = { reason: readPauseReason(dir), pausedAt: readPausedAt(dir), readAt: now };
+          const reason = readPauseReason(dir);
+          const login = reason === "stale_auth" ? readPausedLogin(dir) : null;
+          cached = { reason, pausedAt: readPausedAt(dir), readAt: now,
+            reconnectProfile: login?.backend === "codex" && login.reconnect ? login.profile : undefined };
           this.needsPauseCache.set(name, cached);
         }
-        ({ reason: pauseReason, pausedAt } = cached);
+        ({ reason: pauseReason, pausedAt, reconnectProfile } = cached);
       } else {
         this.needsPauseCache.delete(name);
       }
@@ -27384,9 +27452,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
       // M-4314: any paused agent's CLI has quit, so the record is that gone CLI's, on the login it had then (a sign-in
       // pause lifted by a login change leaves it behind); the next wake starts a new CLI that reads the current login.
-      const signInLost = pauseReason ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
-      const signInLostItem = signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null;
-      const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
+      const daemon = this.daemons.get(name);
+      const staleAuth = pauseReason ? null : daemon?.staleAuthIssue?.() ?? null;
+      // M-5675: a changed login needs a restart only. Offer Connect only for the
+      // rejected login, never a replacement profile or the host for a remote pane.
+      const launched = staleAuth?.reconnect ? daemon?.getConfigSnapshot?.() : undefined;
+      if (launched) reconnectProfile = this.launchCredentialProfile(launched, "codex");
+      const codexLost = reconnectProfile !== undefined && reconnectProfile === this.credentialProfileOf(name, "codex")
+        && this.backendNameForInstance(name) === "codex" && !isWindowsInstance(this.fleetConfig?.instances[name])
+        ? { since: staleAuth?.since ?? pausedAt ?? 0 } : null;
+      const signInLost = pauseReason ? null : daemon?.claudeSignInLostIssue?.() ?? null;
+      const signInLostItem = codexLost ?? (signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null);
+      const signInTarget = pauseReason === "auth" || signInLostItem ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -27399,7 +27476,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         backendMissing: this.missingBinaryHold(name),
         pauseReason, pausedAt,
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
-        staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
+        staleAuth,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: signInTarget,
         signInLost: signInLostItem ? { since: signInLostItem.since, detail: (() => {
@@ -27456,6 +27533,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return Promise.race([hub.stop(), new Promise<void>(resolve => setTimeout(resolve, 5_000).unref?.())]);
   }
 
+  private needsYouInstanceName(instance: string): string {
+    return resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[instance], profile: profileIdentities(this.dataDir).get(instance) }).display_name || instance;
+  }
   private startNeedsYou(): void {
     if (this.needsYou) return;
     const ownerOf = (instance: string): string | undefined => {
@@ -27487,7 +27567,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return target ? { chatId: target.chatId, ...(target.opts.threadId !== undefined ? { threadId: String(target.opts.threadId) } : {}) } : null;
       },
       // The name the web page shows for the instance (its View alias, else its own name), never the raw id alone.
-      instanceName: instance => resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[instance], profile: profileIdentities(this.dataDir).get(instance) }).display_name || instance,
+      instanceName: instance => this.needsYouInstanceName(instance),
       instanceTopic: instance => {
         const topic = this.fleetConfig?.instances[instance]?.topic_id;
         if (topic != null) return String(topic);
@@ -27535,6 +27615,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...issue, detail: configIssueText(issue, t),
       })),
       taskAction: action => this.taskActionFromChat(action),
+      itemAction: (verb, itemId, place) => this.needsYouActions.press(verb, itemId, place),
+      itemsChanged: items => this.needsYouActions.reconcile(items),
       settings: () => ({
         liveMessage: this.fleetConfig?.needs_you?.live_message !== false,
         dm: this.fleetConfig?.needs_you?.dm === true,
@@ -35137,7 +35219,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(profile ? { credentialStoreHome: credentialProfileStoreHome(getAgendHome(), backend, profile) } : {}) },
       refreshVendorCatalog: opts.refreshVendorCatalog === true,
     };
-    const bounded = this.runBackendProbeWorker(`global:${key}`, input).then(probed => {
+    const bounded = this.runBackendProbeWorker(`global:${key}`, input, profile).then(probed => {
       if (!probed || Array.isArray(probed) || this.shuttingDown || epoch !== this.cliEnvProbeEpoch) return null;
       try { return this.persistCliEnvProbeResult(backend, probed, profile); }
       catch (err) { this.logger.warn({ backend, profile, err }, "CLI env cache write failed"); return null; }
@@ -35159,10 +35241,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.webModelCatalogs.clear();
   }
 
-  private runBackendProbeWorker(key: string, input: BackendProbeInput): Promise<BackendProbeResult | null> {
+  private runBackendProbeWorker(key: string, input: BackendProbeInput, profile: string | null = null): Promise<BackendProbeResult | null> {
     if (this.shuttingDown) return Promise.resolve(null);
     this.cliEnvProbePool.reopen();
-    return this.cliEnvProbePool.run(key, () => this.startCliEnvProbeWorker(input), {
+    return this.cliEnvProbePool.run(key, () => {
+      // M-5675: debug models can exchange a single-use refresh token. Check at
+      // admission, since an agent can start while this probe waits in the pool.
+      if (input.backend !== "codex" || input.mode !== "env" || !input.refreshVendorCatalog) {
+        return this.startCliEnvProbeWorker(input);
+      }
+      const hold = this.acquireKeepAliveRun("codex", profile);
+      if (typeof hold === "string") {
+        // Preserve the caller's cached catalog without claiming a fresh read.
+        return { promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} };
+      }
+      try {
+        const handle = this.startCliEnvProbeWorker({ ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir } });
+        // The response deadline may elapse before the worker actually exits.
+        void handle.stopped.then(hold.release, () => { /* no proof of exit */ });
+        return handle;
+      } catch (err) {
+        hold.release();
+        throw err;
+      }
+    }, {
       deadlineMs: CLI_ENV_PROBE_DEADLINE_MS,
       onTimeout: () => this.logger.warn({ backend: input.backend, deadlineMs: CLI_ENV_PROBE_DEADLINE_MS },
         "CLI env live probe exceeded its deadline — serving the cached model list"),
@@ -36685,7 +36787,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     const work = this.runBackendProbeWorker(binding.scoped && !binding.profile ? `instance:${backend}:${binding.config.instanceDir}` : `global:${backend}${binding.profile ? `@${binding.profile}` : ""}`, {
       mode: "env", backend, instanceDir: binding.config.instanceDir, config: binding.config, refreshVendorCatalog: true,
-    }).then(result => {
+    }, binding.profile).then(result => {
       if (!current()) return { models: [], refreshed: false };
       // Raw failure/empty discovery never masquerades as a successful refresh of the retained catalog.
       if (!result || Array.isArray(result) || (!Array.isArray(result.models) || !result.models.length || result.catalogRefreshFailed)) return { models: this.modelCatalogFor(backend, instance, selection), refreshed: false };

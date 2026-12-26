@@ -107,6 +107,21 @@ describe("M-5654 Claude's account question", () => {
   });
 });
 
+describe("M-5660 Claude's upgrade choice", () => {
+  it("takes a second tap", async () => {
+    const card = CREDITS();
+    card.options.push({ n: 3, title: "Upgrade to Max or Ultra", recommended: false, description: null, row: 2, role: "upgrade" });
+    const { fm, answer, shown, press, labelled } = setup();
+    await fm.postRemoteCard("worker", card);
+    await press(labelled("3. Upgrade to Max or Ultra"));
+    expect(answer).not.toHaveBeenCalled();
+    expect(shown().message).toContain("A bigger plan costs more");
+    clock += 5_000;
+    await press(labelled("Go to upgrade"));
+    expect(answer).toHaveBeenCalledWith(card.identity, { kind: "option", n: 3 });
+  });
+});
+
 describe.each([["discord", 2000], ["telegram", 4096]] as const)("M-5654 an approval too long for one message, in %s", (platform, limit) => {
   const confirmation = { title: "Sure?", message: "This matters.", confirmLabel: "Do it" };
   const approval = (over: Partial<RemoteQuestionCard> = {}) => question({

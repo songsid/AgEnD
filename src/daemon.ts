@@ -2065,7 +2065,7 @@ export class Daemon extends EventEmitter {
   static readonly SIGNIN_HELD_SWEEP_MS = 10 * 60_000;
   private signInHeldSweep: ReturnType<typeof setInterval> | null = null;
 
-  private staleAuth: { generation: number; since: number } | null = null;
+  private staleAuth: { generation: number; since: number; reconnect?: true } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
   /**
@@ -2932,8 +2932,8 @@ export class Daemon extends EventEmitter {
   }
 
   /** Attention remains active for General/busy agents too, until a new launch takes ownership. */
-  staleAuthIssue(): { since: number } | null {
-    return this.staleAuth?.generation === this.spawnGeneration ? { since: this.staleAuth.since } : null;
+  staleAuthIssue(): { since: number; reconnect?: true } | null {
+    return this.staleAuth?.generation === this.spawnGeneration ? { since: this.staleAuth.since, ...(this.staleAuth.reconnect ? { reconnect: true as const } : {}) } : null;
   }
 
   /**
@@ -6350,7 +6350,9 @@ export class Daemon extends EventEmitter {
       return;
     }
     if (ep.type === "stale_auth") {
-      this.staleAuth = { generation: this.spawnGeneration, since: now };
+      // A rejected refresh token needs a profile action. A changed login still just needs a fresh process.
+      const reconnect = ep.pattern.exec(pane)?.groups?.reconnect;
+      this.staleAuth = { generation: this.spawnGeneration, since: now, ...(reconnect ? { reconnect: true } : {}) };
       this.authFailureUnresolved = true;
     }
     // #2795: auth text on the pane proves nothing about the credentials (22 of 22 such matches on the main host were

@@ -37,6 +37,8 @@ describe("company join UI", () => {
   it("opening Settings or a prefilled link never starts a join", async () => {
     fetcher(() => ({ ok: true, operation: null })); const p = await mount(fleet.CompanyJoinSettings);
     expect(p.root.textContent).toContain("Enter the Hub address, or paste what your Hub administrator sent you."); expect(p.root.querySelector("#hubCompanyAddress")).not.toBeNull(); expect(button(p, "Sign in with organization account")).toBeTruthy();
+    expect(p.root.querySelector("#hubCompanyLine .hub-join-example").textContent).toBe("hub.example.com ABCD-EFGH");
+    expect(p.root.querySelector(".hub-join-example span").textContent).toBe("ABCD-EFGH");
     expect(calls.every(c => !c.init.method || c.init.method === "GET")).toBe(true);
   });
   it("M-2921: one input — Start waits for the Hub's read-only probe; the line names the Hub, and the Fleet's name is asked for right there (M-5075)", async () => {
