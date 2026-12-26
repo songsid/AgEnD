@@ -615,7 +615,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         enrollment: { prepare: (resource, ctx) => groups.prepareEnrollment(resource, ctx),
           prepareManual: (resource, approvedBy, ctx) => groups.prepareManualEnrollment(resource, approvedBy, ctx),
           atomic: work => db.transaction(() => work(db)).immediate() },
-        quick: { enqueue: pairingNotices.enqueue, committed: pairingNotices.committed },
+        quick: { enqueue: pairingNotices.enqueue, committed: pairingNotices.committed, prepareCapacity: pairingNotices.prepareCapacity },
         automaticReservations: { count: owner => companyJoin.records.reservations(owner), retained: () => companyJoin.retained() },
       });
       const groupControl = createHubGroupAdminControl({ db, audit, directory, administrator: settings.administrator,

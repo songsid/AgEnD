@@ -45,7 +45,7 @@ export class HubPairingService {
     enrollment?: { prepare: HubGroupAuthorization["prepareEnrollment"]; prepareManual?: HubGroupAuthorization["prepareManualEnrollment"];
       atomic<T>(work: (database: Database.Database) => T): T };
     /** Required durable outbox. Delivery begins only after the credential transaction has committed. */
-    quick?: { enqueue(database: Database.Database, notice: HubQuickPairingNotice, state: HubTransportState): void; committed(): void };
+    quick?: { enqueue(database: Database.Database, notice: HubQuickPairingNotice, state: HubTransportState): void; committed(): void; prepareCapacity?(): Promise<void> };
     /** New company joins reserve against the SAME personal slots and global automatic headroom. */
     automaticReservations?: { count(owner: PersonKey): number; retained(): number } }) {}
   private now(): number { return this.options.now?.() ?? Date.now(); }
@@ -307,6 +307,9 @@ export class HubPairingService {
         else if (error instanceof HubGroupPolicyError) enrollmentRefusal = new HubProtocolError("unavailable");
         else throw error;
       }
+    }
+    if (selected?.automatic && this.options.quick?.prepareCapacity) {
+      await this.options.quick.prepareCapacity();
     }
     this.check();
     const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID()), result: "denied" as "allowed" | "denied" };

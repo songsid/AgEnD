@@ -42,7 +42,7 @@ function fixture() {
   const resources = createHubGroupResources({ db, policy, audit: { appendInTransaction: append }, current, now: clock });
   const prepare = vi.fn(groups.prepareEnrollment), atomic = vi.fn();
   const service = new HubPairingService({ store, directory, enabled: current, now: clock, fenceFleet: vi.fn(),
-    quick: { enqueue, committed },
+    quick: { enqueue, committed, prepareCapacity: notices.prepareCapacity },
     enrollment: { prepare, atomic: work => { atomic(); return db.transaction(() => work(db)).immediate(); } },
     identity: { hubId: randomUUID(), memberOrigin: "https://hub.example.test:9443", webOrigin: "https://hub.example.test:8443", spkiSha256: "a".repeat(64), issuerPublicKey: "public" } });
   const ctx: HubRequestContext = { requestId: randomUUID(), isCurrent: () => true, current: async () => ({kind:"directory" as const,person:owner,sessionId:"owner-session"}), requirePerson: async () => owner,
@@ -347,4 +347,108 @@ it("blocks only at 1,024 unread joins and keeps the oldest unread notice in the 
   expect(list.at(-1)?.id).toBe(first!.id);
   expect(list[0]?.label).toBe("Next");
   expect(w.db.prepare("SELECT id FROM hub_pairing_notices").all()).toHaveLength(1025);
+});
+
+it("M-5640 (#5987): a recipient who can no longer review (gone/disabled) stops counting toward the 1,024 cap and follows the 30-day rule", async () => {
+  const w = fixture();
+  w.enable(3);
+  const old = await w.approved();
+  await w.service.claim(old.input);
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const admin = session(w, w.administrator, "admin-browser");
+  const [first] = await w.notices.forSession(owner);
+
+  // Fill to the 1,024 cap with copies targeting both owner and administrator.
+  const copy = w.db.prepare(`INSERT INTO hub_pairing_notices SELECT ?,?,generation,owner,initiating_session,
+    json_set(body,'$.id',?,'$.fleetId',?) FROM hub_pairing_notices WHERE id=?`);
+  const targets = w.db.prepare("INSERT INTO hub_pairing_notice_targets SELECT ?,kind,target,state FROM hub_pairing_notice_targets WHERE notice_id=?");
+  const id = randomUUID();
+  for (let i = 1; i < 1024; i++) {
+    const next = i === 1 ? id : randomUUID(), fleet = randomUUID();
+    copy.run(next, fleet, next, fleet, first!.id);
+    targets.run(next, first!.id);
+  }
+
+  // Case A: owner reviews `id`, administrator leaves the directory ("gone") -> stops counting toward cap!
+  await w.notices.reviewSession(owner, id);
+  w.eligible.mockImplementation(async (person: PersonKey) => (
+    person.objectId === w.administrator.objectId
+      ? { eligible: false as const, reason: "gone" as const }
+      : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
+  ));
+  await w.notices.prepareCapacity();
+  // Now 1,023 unread remain (owner still unreviewed on the other 1,023!), so a 1,025th join succeeds!
+  const state = w.store.read(), fleet = state.fleets.find((f) => f.id !== old.fleetId)!;
+  w.db.transaction(() => w.notices.enqueue(w.db, {
+    fleetId: fleet.id, generation: fleet.generation + 1, owner: w.owner, label: "AfterGoneAdmin", at: 100, initiatingSessionId: "original",
+  }, { ...state, fleets: state.fleets.map((f) => f.id === fleet.id ? { ...f, generation: f.generation + 1 } : f) })).immediate();
+  // Still at 1,024 unread now because owner has not reviewed the other 1,023 + new notice: a 1,026th join is still blocked!
+  expect(() => w.db.transaction(() => w.notices.enqueue(w.db, {
+    fleetId: fleet.id, generation: fleet.generation + 2, owner: w.owner, label: "BlockedAgain", at: 100, initiatingSessionId: "original",
+  }, { ...state, fleets: state.fleets.map((f) => f.id === fleet.id ? { ...f, generation: f.generation + 2 } : f) })).immediate()).toThrow("backpressure");
+
+  // Case B: owner becomes "disabled" on `first` (which also had an offline active fleet `old.fleetId`!).
+  // Admin reviews `first`, then owner becomes disabled -> `first` stops counting and prunes after 30 days without being held forever by owner's fleet.
+  await w.notices.reviewSession(admin, first!.id);
+  w.eligible.mockImplementation(async (person: PersonKey) => (
+    person.objectId === w.owner.objectId || person.objectId === w.administrator.objectId
+      ? { eligible: false as const, reason: person.objectId === w.owner.objectId ? "disabled" as const : "gone" as const }
+      : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
+  ));
+  await w.notices.reconcileRecipients();
+
+  // At exactly 30 days, `first` is still retained in the DB.
+  w.advance(thirtyDays);
+  await w.notices.reconcileRecipients();
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });
+
+  // Past 30 days, `first` (both recipients retired/reviewed) is pruned even though `old.fleetId` never ACKed owner's review.
+  w.advance(1);
+  await w.notices.reconcileRecipients();
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toBeUndefined();
+});
+
+it("M-5640 (#5987): directory unavailability or thrown errors fail closed, while re-enabled users restore their unread target before 30 days", async () => {
+  const w = fixture();
+  w.enable();
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const [first] = await w.notices.forSession(owner);
+  await w.notices.reviewSession(owner, first!.id);
+
+  // Administrator lookup returns "unavailable" -> must fail closed (never retire the recipient or prune past 30 days).
+  w.eligible.mockImplementation(async (person: PersonKey) => (
+    person.objectId === w.administrator.objectId
+      ? { eligible: false as const, reason: "unavailable" as const }
+      : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
+  ));
+  w.advance(thirtyDays + 1);
+  await w.notices.reconcileRecipients();
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });
+
+  // Thrown error from directory -> also fails closed.
+  w.eligible.mockRejectedValueOnce(new Error("directory timeout"));
+  await w.notices.reconcileRecipients();
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });
+
+  // Disabled recipient who is later re-enabled within 30 days sees and can review their notice again.
+  const w2 = fixture();
+  w2.enable();
+  await quick(w2);
+  const owner2 = session(w2, w2.owner, "owner2");
+  const admin2 = session(w2, w2.administrator, "admin2");
+  const [n2] = await w2.notices.forSession(owner2);
+  await w2.notices.reviewSession(owner2, n2!.id);
+  w2.eligible.mockImplementation(async (person: PersonKey) => (
+    person.objectId === w2.administrator.objectId
+      ? { eligible: false as const, reason: "disabled" as const }
+      : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
+  ));
+  await w2.notices.reconcileRecipients();
+  expect(w2.db.prepare("SELECT state FROM hub_pairing_notice_targets WHERE notice_id=? AND kind='person' AND target=?").get(n2!.id, `example/${w2.administrator.objectId}`)).toEqual({ state: "failed" });
+  const list2 = await w2.notices.forSession(admin2);
+  expect(list2).toEqual([n2]);
+  expect(w2.db.prepare("SELECT state FROM hub_pairing_notice_targets WHERE notice_id=? AND kind='person' AND target=?").get(n2!.id, `example/${w2.administrator.objectId}`)).toEqual({ state: "queued" });
+  expect(w2.audit.verifyChain()).toMatchObject({ ok: true });
 });

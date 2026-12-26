@@ -9986,7 +9986,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     return { subTopicsToRestart: running.filter(s => s.guard.state === "restart-required").map(s => s.name),
       // With a selected MCP tool missing the base guard still runs: the CLI's own tools are limited.
-      subTopicsNotCovered: running.filter(s => s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") };
+      // A failed guard also leaves the CLI with its normal permissions, so list it as not covered too.
+      subTopicsNotCovered: running.filter(s => (s.guard.state === "not-covered" && s.guard.reason !== "missing-selected-mcp") || s.guard.state === "failed") };
   }
 
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
@@ -21282,8 +21283,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       event: (instance, kind, data) => {
         this.eventLog?.insert(instance, kind, data);
         if (this.updateTrial || this.updateTrialLeaving) return;
-        if (kind === "sub_topic_deleted") void this.discordChildren?.forget(instance);
-        else this.syncChild(instance, data.conclusion === true);
+        if (kind === "sub_topic_deleted") {
+          void this.discordChildren?.forget(instance);
+          this.scheduler?.db.board.releaseSubTopic(instance, typeof data.key === "string" ? data.key : null);
+        } else this.syncChild(instance, data.conclusion === true);
       },
       needsYouChanged: () => this.needsYou?.poke(),
       logger: this.logger,

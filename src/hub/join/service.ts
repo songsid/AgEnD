@@ -615,6 +615,10 @@ export class HubCompanyJoin {
       this.retireApproval(expected);
       throw new HubProtocolError("denied");
     }
+    if (this.options.notices.prepareCapacity) {
+      await this.options.notices.prepareCapacity();
+      if (!live()) revoked();
+    }
     const credential = randomBytes(32).toString("hex"), issuedHash = sha256(credential);
     let replaced = false, consumedCode: EnrolmentCode | null = null;
     const finalCode = () => { if (consumedCode) this.codes.assertConsumed(consumedCode, { requestId: b.requestId, fleetId: b.fleetId, owner }); };
