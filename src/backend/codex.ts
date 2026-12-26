@@ -20,6 +20,7 @@ import {
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
+import { codexLocation, reserveCodexProcess } from "../codex-holders.js";
 import { CODEX_HUMAN_REVIEWER } from "../windows-cli-providers.js";
 import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, codexListedServers, codexServerKey, connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { promisify } from "node:util";
@@ -1493,8 +1494,8 @@ export class CodexPaneDetectors {
         // Require the exact decorated live error immediately above the last composer, including hard wraps.
         pattern: new RegExp(
           String.raw`^■[ \t]+(?:Your\s+access\s+token\s+could\s+not\s+be\s+refreshed\s+because\s+you\s+have\s+since\s+logged\s+out\s+or\s+signed\s+in\s+to\s+another\s+account\.\s+Please\s+sign\s+in\s+again\.`
-          + String.raw`|Your\s+access\s+token\s+could\s+not\s+be\s+refreshed\s+because\s+your\s+refresh\s+token\s+(?:has\s+already\s+been|was\s+already)\s+used\.\s+Please\s+(?:log\s+out\s+and\s+)?sign\s+(?:back\s+)?in(?:\s+again)?\.`
-          + String.raw`|refresh_token_reused|(?:unexpected\s+status\s+401\b[^›>■•]{0,160}?)?\{[^›>■•]{0,400}?["']code["']\s*:\s*["']refresh_token_reused["'][^›>■•]{0,200}\})[ \t]*\r?$`
+          + String.raw`|(?<reconnect>Your\s+access\s+token\s+could\s+not\s+be\s+refreshed\s+because\s+your\s+refresh\s+token\s+(?:was\s+revoked|(?:has\s+already\s+been|was\s+already)\s+used)\.\s+Please\s+(?:log\s+out\s+and\s+)?sign\s+(?:back\s+)?in(?:\s+again)?\.`
+          + String.raw`|refresh_token_(?:reused|invalidated)|(?:unexpected\s+status\s+401\b[^›>■•]{0,160}?)?\{[^›>■•]{0,400}?["']code["']\s*:\s*["']refresh_token_(?:reused|invalidated)["'][^›>■•]{0,200}\}))[ \t]*\r?$`
           + String.raw`(?=\n(?:[ \t]*\n)*[›>][^\n]*(?:\n(?![•■⚠›>])[^\n]*)*(?![\s\S]))`,
           "mu",
         ),
@@ -1502,7 +1503,7 @@ export class CodexPaneDetectors {
         action: "pause",
         historyUntilLiveComposer: true,
         message: "Codex cannot refresh the running process's sign-in — restart this agent",
-        notice: () => t("inst.codex_stale_auth"),
+        notice: match => match?.groups?.reconnect ? t("needs.reason.backend_signin") : t("inst.codex_stale_auth"),
       },
       {
         // Same false-positive boundary as rate limits: `authentication` is a
@@ -1511,7 +1512,7 @@ export class CodexPaneDetectors {
         // credential. A reuse error already handled (or baselined as history)
         // above must not fall through to the shared login check.
         pattern: new RegExp(
-          String.raw`^\s*(?!■?[^›>■•]{0,640}?["']code["']\s*:\s*["']refresh_token_reused["'])(?:unexpected\s+status\s+401\b|(?:${CODEX_STATUS_GLYPH}|Error:|API Error:)\s*[\s\S]{0,240}?(?:["'](?:status|code)["']\s*:\s*401\b|\b(?:invalid_api_key|authentication_error)\b|\b401\s+Unauthorized\b|\bauthentication (?:failed|error)\b|\binvalid api key\b))`,
+          String.raw`^\s*(?!■?[^›>■•]{0,640}?["']code["']\s*:\s*["']refresh_token_(?:reused|invalidated)["'])(?:unexpected\s+status\s+401\b|(?:${CODEX_STATUS_GLYPH}|Error:|API Error:)\s*[\s\S]{0,240}?(?:["'](?:status|code)["']\s*:\s*401\b|\b(?:invalid_api_key|authentication_error)\b|\b401\s+Unauthorized\b|\bauthentication (?:failed|error)\b|\binvalid api key\b))`,
           "im",
         ),
         type: "auth_error",
@@ -3062,11 +3063,25 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
    */
   async refreshModelCatalog(config?: CliBackendConfig): Promise<void> {
     const home = this.discoveryHome(config);
-    await execFileAsync(this.binaryPath, ["debug", "models"], {
-      env: { ...process.env, CODEX_HOME: home },
-      timeout: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
-      maxBuffer: CODEX_MODELS_CACHE_MAX_BYTES * 2,
-    });
+    // Worker termination can outlive the caller and leave the CLI running.
+    // Publish its own keeper receipt before spawn so even a new Fleet sees it.
+    const receipt = config?.codexCatalogDataDir
+      ? reserveCodexProcess(config.codexCatalogDataDir, codexLocation(home), true) : undefined;
+    let child: import("node:child_process").ChildProcess | undefined;
+    try {
+      const run = execFileAsync(this.binaryPath, ["debug", "models"], {
+        env: { ...process.env, CODEX_HOME: home },
+        timeout: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
+        maxBuffer: CODEX_MODELS_CACHE_MAX_BYTES * 2,
+      });
+      child = run.child;
+      try { receipt?.started(child.pid); }
+      finally { await run; }
+    } finally {
+      // A failed kill is not proof that the child exited. Leave its receipt
+      // for the normal holder sweep in that case or if this isolate dies.
+      if (!child?.pid || child.exitCode != null || child.signalCode != null) receipt?.exited();
+    }
   }
 
   async probeCLIEnv(config?: CliBackendConfig): Promise<{ version?: string; models: ModelOption[]; currentModel?: string }> {

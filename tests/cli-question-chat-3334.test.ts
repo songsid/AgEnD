@@ -218,6 +218,21 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     } else expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
   });
 
+  it("checks later pages for overflow before offering approval on the first page", async () => {
+    const h = fleet(type);
+    const card = permission();
+    // Two refusals mean no unique safe choice. Only the final page overflows.
+    card.options = Array.from({ length: 22 }, (_, i) => ({
+      n: i + 1, title: i < 20 ? "Allow once" : "No, cancel", recommended: false,
+      description: i === 21 ? "details ".repeat(650) : null,
+    }));
+    h.fm.lifecycle.daemons.get("worker")!.currentRemoteCardIdentity = () => card.identity;
+    await h.fm.postRemoteCard("worker", card);
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.currentPrompt().actions).toHaveLength(22);
+    expect(h.answer).not.toHaveBeenCalled();
+  });
+
   it("recognises complete refusal labels from the agy fixtures without accepting a No prefix", async () => {
     const h = fleet(type);
     const titles = [

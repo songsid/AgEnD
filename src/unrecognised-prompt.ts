@@ -8,9 +8,13 @@
  */
 
 export interface PromptShape {
-  /** "numbered": a cursor glyph on a numbered option, with a neighbouring option; "yes-no": a [y/n]-style question. */
-  kind: "numbered" | "yes-no";
-  /** Numbered options seen (0 for yes-no). */
+  /**
+   * "numbered": a cursor glyph on a numbered option, with a neighbouring option; "yes-no": a [y/n]-style question;
+   * "hints" (M-5671): only a menu's key hints ("esc to cancel · ↑↓ to navigate · ↵ to submit") prove it, for one whose
+   * cursor is off the screen or whose options are spaced apart.
+   */
+  kind: "numbered" | "yes-no" | "hints";
+  /** Numbered options seen (0 for the others). */
   options: number;
   /** The prompt's question/title line, sanitised and bounded (see questionLine); null when there is none. */
   question: string | null;
@@ -31,6 +35,10 @@ const OPTION = /^[ \t]*(?:[❯›⟩>][ \t]*)?(\d{1,2})[.)][ \t]+\S/;
 const YES_NO = /[[(][ \t]*[yY][ \t]*\/[ \t]*[nN][ \t]*[\])][ \t]*[:?]?[ \t]*$/;
 /** A rule or border row (box drawing, block elements, dashes): the top of a dialog. */
 const RULE = /^[ \t]*[─━═╌┄▔▁_\-=]{8,}[ \t]*$/;
+/** A menu's key hints as the last row: the arrows, what they do, and a key that leaves or confirms. */
+const MENU_HINTS = /^(?=.*(?:↑\/?↓|↓\/?↑))(?=.*\b(?:navigate|select|choose|move)\b)(?=.*(?:\besc\b|\benter\b|↵))/i;
+/** Rows above the hints that make up a "hints" prompt's identity. */
+const HINTS_BLOCK_ROWS = 8;
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 /** One short line for a notice: escapes and control characters out, whitespace collapsed, at most QUESTION_MAX. */
@@ -48,7 +56,8 @@ export function unrecognisedPromptShape(pane: string): PromptShape | null {
   const after = (row: number) => filled.filter(i => i > row).length;
 
   // A cursor on a numbered option, with its neighbours: the contiguous run of option rows around it.
-  for (let k = filled.length - 1; k >= 0; k--) {
+  let list = false;
+  for (let k = filled.length - 1; k >= 0 && !list; k--) {
     const at = filled[k]!;
     const cursor = CURSOR_OPTION.exec(rows[at]!);
     if (!cursor) continue;
@@ -57,7 +66,7 @@ export function unrecognisedPromptShape(pane: string): PromptShape | null {
     while (last + 1 < rows.length && OPTION.test(rows[last + 1]!)) last++;
     const numbers = rows.slice(first, last + 1).map(r => Number(OPTION.exec(r)![1]));
     const consecutive = numbers.every((n, i) => i === 0 || n === numbers[i - 1]! + 1);
-    if (numbers.length < 2 || !consecutive || after(last) > FOOTER_ROWS) return null;
+    if (numbers.length < 2 || !consecutive || after(last) > FOOTER_ROWS) { list = true; break; }
     // The question: the top of the dialog — the first row under a rule/border, else the topmost filled row — within
     // QUESTION_ROWS above the options.
     let top = -1;
@@ -71,10 +80,14 @@ export function unrecognisedPromptShape(pane: string): PromptShape | null {
   }
 
   // A [y/n] question at the bottom.
-  for (let k = filled.length - 1; k >= 0 && filled.length - 1 - k <= FOOTER_ROWS; k--) {
+  for (let k = filled.length - 1; !list && k >= 0 && filled.length - 1 - k <= FOOTER_ROWS; k--) {
     const at = filled[k]!;
     if (!YES_NO.test(rows[at]!)) continue;
     return { kind: "yes-no", options: 0, question: questionLine(rows[at]!) || null, block: rows[at]!.trim() };
+  }
+
+  if (filled.length > 1 && MENU_HINTS.test(rows[filled.at(-1)!]!.trim())) {
+    return { kind: "hints", options: 0, question: null, block: filled.slice(-HINTS_BLOCK_ROWS).map(i => rows[i]!).join("\n") };
   }
   return null;
 }

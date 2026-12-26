@@ -3,7 +3,7 @@
 // to the ordinary Apply: the app's runner (settings-apply.js) posts the apply and watches its job, with the same
 // progress, deadline and restart recovery as every other change.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
-import { t, lang } from "/assets/app-i18n.js";
+import { t, lang, register } from "/assets/app-i18n.js";
 import { hostText } from "/assets/setup-host-text.js";
 import { useTypedText } from "/assets/text-undo.js";
 import { useLease } from "/assets/app-ctx.js";
@@ -17,6 +17,27 @@ import { adminUserIdError, adminUserIdPattern, botHandle, TokenEnvNote, TokenFie
 import { DiscordServerPicker } from "./settings-discord.js";
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
+register("wizardExisting", {
+  en: {
+    keptLabel: "Kept settings",
+    keptBody: "{0} keeps its working directory, CLI, and settings.",
+    changedLabel: "Changed chat connection",
+    changedBody: "Only {0}'s chat connection moves to the new bot you set up next (if {0} uses another bot now, it moves to the new one).",
+  },
+  "zh-TW": {
+    keptLabel: "保留的設定",
+    keptBody: "{0} 的工作目錄、CLI 和設定都會保留。",
+    changedLabel: "變更的聊天連線",
+    changedBody: "只有 {0} 的聊天連線會改接到這次新增的機器人（如果 {0} 目前連到其他機器人，會移到新機器人）。",
+  },
+});
+function ExistingAgentNote({ name }) {
+  const sep = lang() === "zh-TW" ? "：" : ": ";
+  return html`<dl class="wz-existing-note">
+    <div><dt>${t("wizardExisting.keptLabel")}${sep}</dt><dd>${t("wizardExisting.keptBody", name)}</dd></div>
+    <div><dt>${t("wizardExisting.changedLabel")}${sep}</dt><dd>${t("wizardExisting.changedBody", name)}</dd></div>
+  </dl>`;
+}
 const STEPS = 4;
 // #2726: the host's words (English) or code, in the page's language.
 const said = (text) => hostText(text, lang());
@@ -153,7 +174,7 @@ export function SetupWizard({ ctx, onClose }) {
     body = w.agent === "existing" ? html`${which}
       <div class="field"><label for="wz-agent">${tn("wizardAgentPick")}</label>
         <${Select} id="wz-agent" value=${w.existing_name} onChange=${set("existing_name")} options=${agents.map((a) => a.name)} />
-        <p class="note">${tn("wizardAgentExistingNote")}</p></div>` : html`${which}<div class="field"><label for="wz-be">${tn("wizardBackend")}</label>
+        <${ExistingAgentNote} name=${w.existing_name || agents[0]?.name || ""} /></div>` : html`${which}<div class="field"><label for="wz-be">${tn("wizardBackend")}</label>
         <${Select} id="wz-be" value=${w.backend} onChange=${set("backend")} options=${(w.env.backends && w.env.backends.length ? w.env.backends : BACKENDS).map((b) => ({ value: b, label: cliLabel(b) }))} />
         <p class="note">${w.env.backends && w.env.backends.length ? tn("wizardBackendFound", w.env.backends.map(cliLabel).join(", ")) : tn("wizardBackendNone")}</p></div>
       <div class="field"><label for="wz-wd">${tn("wizardDir")}</label><input id="wz-wd" type="text" placeholder="/home/you/projects/app" aria-describedby="wz-wd-note" value=${dirText} onInput=${(e) => setDir(onDirText(e.target.value))} />
@@ -184,7 +205,7 @@ export function SetupWizard({ ctx, onClose }) {
       <pre class="s-yaml">${toYaml({ channels: [w.plan.channel], instances: { [w.plan.instance.name]: { working_directory: w.plan.instance.working_directory, backend: w.plan.instance.backend, channel_id: w.plan.instance.channel_id,
         ...(w.plan.instance.topic && w.plan.instance.topic.to != null ? { topic_id: w.plan.instance.topic.to } : {}),
         ...(w.plan.instance.general ? { general_topic: true, ...(w.plan.instance.general.topic_id != null ? { topic_id: w.plan.instance.general.topic_id } : {}) } : {}) } } })}</pre>
-      ${w.plan.instance && w.plan.instance.existing ? html`<p class="note">${tn("wizardAgentExistingNote")}</p>` : null}
+      ${w.plan.instance && w.plan.instance.existing ? html`<${ExistingAgentNote} name=${w.plan.instance.name} />` : null}
       ${w.plan.instance && w.plan.instance.topic ? html`<p class="feedback warning">${w.plan.instance.topic.to == null
         ? tn("wizardTopicNotCarried", w.plan.instance.topic.from) : tn("wizardTopicGeneral")}</p>` : null}
       <${Drawer} title=${tn("advancedSection")}><${TokenEnvNote} name=${w.plan.token_env} /></${Drawer}>

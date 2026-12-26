@@ -33,8 +33,9 @@ const HUB_ICONS: Record<string, { file: string | null; type: string }> = {
   "/manifest.webmanifest": { file: null, type: "application/manifest+json" },
   "/sw.js": { file: null, type: "text/javascript; charset=utf-8" },
 };
-/** The Hub's icons are bundled and fixed: their version names the set, so a browser that cached the dashboard's refetches. */
-const HUB_ICON_VERSION = "hub-1";
+/** Bundled URLs are immutable for a year. Bump each version when its artwork changes. */
+export const DEFAULT_ICON_VERSION = "default-2";
+const HUB_ICON_VERSION = "hub-2";
 const bodies = new Map<string, Buffer>();
 
 /** The fleet's app icon store (set once the fleet knows its state dir); none: the bundled icons only. */
@@ -43,9 +44,9 @@ export function useAppIconStore(s: Pick<AppIconStore, "current" | "file"> | null
   store = s;
 }
 
-/** What icon URLs carry, so a browser fetches a new icon when it changes: the custom icon's version, else "default". */
+/** Use the custom version while an upload is active, including in the manifest. */
 export function appIconVersion(): string {
-  try { return store?.current()?.version ?? "default"; } catch { return "default"; }
+  try { return store?.current()?.version ?? DEFAULT_ICON_VERSION; } catch { return DEFAULT_ICON_VERSION; }
 }
 
 /**
@@ -108,7 +109,7 @@ export function appManifest(flavor: IconFlavor = "fleet"): string {
 export function withAppIconLinks(html: string, flavor: IconFlavor = "fleet"): string {
   const version = flavor === "hub" ? HUB_ICON_VERSION : appIconVersion();
   const v = encodeURIComponent(version);
-  const custom = flavor === "fleet" && version !== "default";
+  const custom = flavor === "fleet" && version !== DEFAULT_ICON_VERSION;
   const links = [
     custom ? `<link rel="icon" href="/favicon.ico?v=${v}" sizes="32x32 48x48">` : `<link rel="icon" href="/favicon.ico?v=${v}" sizes="16x16 32x32 64x64">`,
     ...(custom ? [] : [`<link rel="icon" href="/favicon.svg?v=${v}" type="image/svg+xml" sizes="any">`]),
@@ -150,7 +151,7 @@ export function handleWebIconRequest(req: IncomingMessage, res: ServerResponse, 
   try {
     let body: Buffer | null = null;
     if (icon.file === null) body = Buffer.from(path === "/sw.js" ? SERVICE_WORKER : appManifest());
-    else if (icon.custom && version !== "default") body = store?.file(icon.custom, version) ?? null;
+    else if (icon.custom && version !== DEFAULT_ICON_VERSION) body = store?.file(icon.custom, version) ?? null;
     body ??= icon.file === null ? null : bundled(icon.file);
     if (!body) throw new Error("no icon");
     res.writeHead(200, { "Content-Type": icon.type, "Content-Length": String(body.length), "Cache-Control": cache });

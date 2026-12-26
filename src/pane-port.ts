@@ -30,6 +30,11 @@ export interface Pane {
   setRemainOnExit(): Promise<void>;
   getPaneStatus(): Promise<PaneStatus | null>;
   getWindowGeometry(): Promise<PaneSize & { mode: string }>;
+  /**
+   * M-5671: make the window this many rows for a while; null puts the configured size back. False: the window did not
+   * take it (a person's own terminal is attached and sizes it). Optional: a pane without it keeps its size.
+   */
+  setTemporaryRows?(rows: number | null): Promise<boolean>;
   getPaneInputMode(): Promise<"raw" | "cooked" | "unknown">;
   /** M-2267: a tmux pane in copy-mode would take the Enter. Optional: a native pane has no tmux mode (absent = not in one). */
   paneInMode?(timeoutMs?: number): Promise<boolean | null>;
@@ -48,6 +53,8 @@ export interface Pane {
   /** M-3175: the pane process's pid (its shell). Optional: a native pane has none (a codex switch there is then never typed). */
   getPanePid?(): Promise<number | null>;
   capturePane(timeoutMs?: number): Promise<string>;
+  /** M-5670: capture visible pane with SGR color attributes (`capture-pane -p -e`) for color-highlighted dialogs. */
+  capturePaneStyled?(timeoutMs?: number): Promise<string>;
   capturePaneWithHistory(lines?: number, timeoutMs?: number): Promise<string>;
   capturePaneJoined(lines?: number): Promise<string>;
   getWindowId(): string;

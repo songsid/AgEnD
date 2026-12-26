@@ -1,0 +1,90 @@
+[
+ {
+  "version": "3.3.0",
+  "case": "opts25",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "answered": true,
+   "kiro shows the answer": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts25",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "answered": true,
+   "kiro shows the answer": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts45",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "answered": true,
+   "kiro shows the answer": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts45",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "answered": true,
+   "kiro shows the answer": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.3.0",
+  "case": "cancelled",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.14.0",
+  "case": "cancelled",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "the whole question": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts70",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "a person is told": true,
+   "back to 36 rows": true
+  }
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts70",
+  "ok": true,
+  "checks": {
+   "grew": true,
+   "a person is told": true,
+   "back to 36 rows": true
+  }
+ }
+]

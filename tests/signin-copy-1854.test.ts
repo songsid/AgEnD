@@ -14,7 +14,7 @@ const HTML = readFileSync(join(process.cwd(), "src", "ui", "signin.html"), "utf8
 const COPY = {
   en: {
     lead: "Enter the 6-digit code from your authenticator app, or an 8-character device sign-in code, to sign in.",
-    hint: "Paste an 8-character device sign-in code",
+    hint: "Enter a 6-digit authenticator code or paste an 8-character device sign-in code",
     nobot: "No chat bot?",
     nobot_body: "Ask the operator to run agend web --code on the AgEnD computer.",
     refused: "The code is invalid or no longer works. Send /web in General, then press a sign-in button for a new code.",
@@ -22,7 +22,7 @@ const COPY = {
   },
   "zh-TW": {
     lead: "填入驗證器 App 的 6 位數驗證碼，或 8 字元的裝置登入碼，即可登入。",
-    hint: "也可以貼上 8 字元裝置登入碼",
+    hint: "可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼",
     nobot: "沒有聊天 bot？",
     nobot_body: "請管理員在 AgEnD 電腦執行 agend web --code。",
     refused: "裝置登入碼無效或已失效。請在 General 傳 /web，再按登入按鈕取新碼。",

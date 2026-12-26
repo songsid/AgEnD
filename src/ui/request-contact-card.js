@@ -163,7 +163,7 @@ const verifiedListeners = new Set();
 function announceVerified(self) { for (const hear of [...verifiedListeners]) if (hear !== self) { try { hear(); } catch { /* one card's read never stops the others' */ } } }
 
 /** One card. `onChange(card)`: the server's fresh card after a decision or a re-read. */
-export function RequestContactCard({ card, onChange, focus = false, openHref = null }) {
+export function RequestContactCard({ card, onChange, focus = false, openHref = null, footer = null }) {
   const [busy, setBusy] = useState(false);
   const [grantOpen, setGrantOpen] = useState(false);
   const [granted, setGranted] = useState(false);
@@ -282,6 +282,7 @@ export function RequestContactCard({ card, onChange, focus = false, openHref = n
         source=${card.sourceLabel} target=${card.targetLabel} verb=${tk.verb}
         title=${ca(people.length === 1 ? "grantSetOneTitle" : "allowPeopleTitle")}
         onClose=${() => setGrantOpen(false)} onSave=${saveRule} />` : null}
+      ${footer}
     </div>
   </article>`;
 }

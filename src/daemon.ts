@@ -93,7 +93,7 @@ import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js
 import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
-import type { CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
+import type { CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RemoteCard, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
 import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError } from "./backend/types.js";
 import type { ChannelAdapter, InboundMessage } from "./channel/types.js";
 import { getTmuxSession } from "./config.js";
@@ -782,6 +782,8 @@ interface CodexSwitchBefore { rollout: { path: string; offset: number } | null; 
 const DIALOG_PARKED_NOTIFY_MS = 60_000;
 /** #5906: one AgEnD never answers (`holdOnly`) has nothing to wait for: reported after this long, once it is no repaint. */
 const DIALOG_HELD_NOTIFY_MS = 10_000;
+/** M-5671: the window's rows while a question that does not fit is open: the most a person can configure (terminal.rows). */
+const TALL_WINDOW_ROWS = 120;
 /** #5906: a reported dialog still on screen is said again this long after the report, then each time after the last one. */
 const DIALOG_REMINDER_MS = [15 * 60_000, 60 * 60_000];
 /** #5906 (leader 12-24): a prompt no table knows is a reading of the screen's shape, which can be wrong: this many reminders at most. */
@@ -1727,6 +1729,8 @@ export class Daemon extends EventEmitter {
    * neither clear, restart nor confirm (#1695 r4).
    */
   private unrecognisedPromptReadAt = -Infinity;
+  /** M-5671: this window was made taller for a question that did not fit; `clearReads` scans in a row no longer show it. */
+  private tallWindow: { tmux: Pane; spawn: number; clearReads: number } | null = null;
   /**
    * #1691: the catch-all for that prompt, as a hold-only runtime dialog — so the delivery hold, awaiting_input, the
    * Needs-you item and the single parked report are the existing ones. Never answered (hold-only, no keys).
@@ -2065,7 +2069,7 @@ export class Daemon extends EventEmitter {
   static readonly SIGNIN_HELD_SWEEP_MS = 10 * 60_000;
   private signInHeldSweep: ReturnType<typeof setInterval> | null = null;
 
-  private staleAuth: { generation: number; since: number } | null = null;
+  private staleAuth: { generation: number; since: number; reconnect?: true } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
   /**
@@ -2932,8 +2936,8 @@ export class Daemon extends EventEmitter {
   }
 
   /** Attention remains active for General/busy agents too, until a new launch takes ownership. */
-  staleAuthIssue(): { since: number } | null {
-    return this.staleAuth?.generation === this.spawnGeneration ? { since: this.staleAuth.since } : null;
+  staleAuthIssue(): { since: number; reconnect?: true } | null {
+    return this.staleAuth?.generation === this.spawnGeneration ? { since: this.staleAuth.since, ...(this.staleAuth.reconnect ? { reconnect: true as const } : {}) } : null;
   }
 
   /**
@@ -5960,8 +5964,15 @@ export class Daemon extends EventEmitter {
         // backoff): unless it is the one backing off, the screen that was being answered is gone, and the next dialog is
         // a new one.
         if (!answersBackedOff && this.dialogAnswers) { this.dialogAnswers = null; this.retireParkedNotice("answer"); }
-        this.trackDialogParked(blockingSeen, pane);
-        this.trackRemoteCard(blockingSeen, pane, captureMono);
+        const remoteCard = await this.readDialogRemoteCard(blockingSeen, pane);
+        if (stale()) return;
+        this.trackDialogParked(blockingSeen, pane, remoteCard);
+        this.trackRemoteCard(blockingSeen, pane, captureMono, remoteCard);
+        if (this.tallWindow || blockingSeen?.tallWindow === "grow") {
+          endScan();
+          await this.fitWindow(blockingSeen);
+          if (stale()) return;
+        }
         if (!blockingSeen && this.pendingDialogNotice) {
           endScan();
           await this.paneWriteLock.tryRun(() => this.deliverPendingDialogNotice());
@@ -6348,7 +6359,9 @@ export class Daemon extends EventEmitter {
       return;
     }
     if (ep.type === "stale_auth") {
-      this.staleAuth = { generation: this.spawnGeneration, since: now };
+      // A rejected refresh token needs a profile action. A changed login still just needs a fresh process.
+      const reconnect = ep.pattern.exec(pane)?.groups?.reconnect;
+      this.staleAuth = { generation: this.spawnGeneration, since: now, ...(reconnect ? { reconnect: true } : {}) };
       this.authFailureUnresolved = true;
     }
     // #2795: auth text on the pane proves nothing about the credentials (22 of 22 such matches on the main host were
@@ -11645,6 +11658,10 @@ export class Daemon extends EventEmitter {
     if ((this.backend?.getRuntimeDialogs?.() ?? []).some(dialog => Daemon.dialogMatches(dialog, pane))) return null;
     if (LOGIN_FLOWS[this.config.backend ?? "claude-code"]?.loginScreenActive?.(pane)) return null;
     if (this.cliComposerShowing(pane, shape)) return null;
+    if (shape.kind === "hints") {   // the weakest shape: not while the CLI's own input row is anywhere on screen
+      const ready = this.backend?.getReadyPattern?.() ?? null;
+      if (ready) { ready.lastIndex = 0; if (ready.test(pane)) return null; }
+    }
     return shape;
   }
 
@@ -12042,8 +12059,9 @@ export class Daemon extends EventEmitter {
       if (dialog.verifyAfterKeys && dialog.autoResolutionKey
         && this.hasAutoDialogClaim(dialog, pane)
         && dialogs.some(other => other !== dialog && Daemon.dialogMatches(other, pane))) continue;
-      this.trackDialogParked(dialog, pane);
-      this.trackRemoteCard(dialog, pane, probeMono);
+      const remoteCard = await this.readDialogRemoteCard(dialog, pane);
+      this.trackDialogParked(dialog, pane, remoteCard);
+      this.trackRemoteCard(dialog, pane, probeMono, remoteCard);
       return { state: "dialog", dialog };
     }
     this.trackDialogParked(null);
@@ -12310,10 +12328,18 @@ export class Daemon extends EventEmitter {
    * (performance.now): a read that started before the newest one used here finishes late and says nothing about now —
    * it may neither retire a newer card nor bring an older one back (#2677 review).
    */
-  private trackRemoteCard(dialog: RuntimeDialog | null, pane: string, readAt: number): void {
+  private async readDialogRemoteCard(dialog: RuntimeDialog | null, pane: string): Promise<RemoteCard | null> {
+    if (!dialog) return null;
+    if (dialog.remoteCard) return dialog.remoteCard(pane);
+    if (!dialog.remoteCardStyled || !this.tmux?.capturePaneStyled) return null;
+    const styled = await this.tmux.capturePaneStyled().catch(() => null);
+    return styled === null ? null : dialog.remoteCardStyled(styled);
+  }
+
+  private trackRemoteCard(dialog: RuntimeDialog | null, pane: string, readAt: number, preReadCard?: RemoteCard | null): void {
     if (readAt < this.remoteCardReadAt) return;
     this.remoteCardReadAt = readAt;
-    const card = dialog?.remoteCard?.(pane) ?? null;
+    const card = preReadCard !== undefined ? preReadCard : (dialog?.remoteCard?.(pane) ?? null);
     const shown = this.remoteCardShown;
     if (shown && shown.identity !== card?.identity) {
       this.remoteCardShown = null;
@@ -12326,6 +12352,31 @@ export class Daemon extends EventEmitter {
     this.logger.info({ kind: card.kind }, "A card a person can answer from the chat is on screen — posting it");
     const approval = dialog?.interactionKind === "permission" || dialog?.interactionKind === "dangerous_command";
     this.emit("remote_card", { name: this.name, card: approval && card.kind === "question" ? { ...card, approval: true } : card });
+  }
+
+  /**
+   * M-5671: a dialog taller than the window can't be read, so nobody would be asked. The window is made taller while it
+   * is open (the next scan reads it in full) and goes back to its configured size once two scans no longer show it. A
+   * window that would not grow is left alone for that question: the held dialog is reported to a person as any other.
+   */
+  private async fitWindow(dialog: RuntimeDialog | null): Promise<void> {
+    const tmux = this.tmux;
+    if (!tmux?.setTemporaryRows) return;
+    if (this.tallWindow && (this.tallWindow.tmux !== tmux || this.tallWindow.spawn !== this.spawnGeneration)) this.tallWindow = null;   // a new window has its own size
+    let fits = false;
+    const resize = (rows: number | null) => this.paneWriteLock.tryRun(async () => { fits = await tmux.setTemporaryRows!(rows).catch(() => false); });
+    if (dialog?.tallWindow) {
+      if (this.tallWindow) { this.tallWindow.clearReads = 0; return; }
+      if (dialog.tallWindow !== "grow") return;
+      if (!await resize(TALL_WINDOW_ROWS)) return;   // something is being typed: the next scan tries again
+      this.tallWindow = { tmux, spawn: this.spawnGeneration, clearReads: 0 };
+      this.logger.info({ dialog: dialog.description, rows: TALL_WINDOW_ROWS, grown: fits }, "A question is taller than the window — making the window taller while it is open");
+      return;
+    }
+    if (!this.tallWindow || ++this.tallWindow.clearReads < 2) return;
+    if (!await resize(null)) return;
+    this.tallWindow = null;
+    this.logger.info({ resized: fits }, "The long question is gone — putting the window back to its configured size");
   }
 
   /** #2675: the card's post was used up without answering it (refused, stopped part-way): post it again once it holds still. */
@@ -12341,23 +12392,37 @@ export class Daemon extends EventEmitter {
    */
   async answerRemoteCard(identity: string, action: RemoteCardAction): Promise<RemoteCardOutcome> {
     const tmux = this.tmux;
-    const readers = this.runtimeDialogs().filter(dialog => dialog.remoteCard);
+    const readers = this.runtimeDialogs().filter(dialog => dialog.remoteCard || dialog.remoteCardStyled);
     if (!tmux || readers.length === 0) return { outcome: "stale" };
     if (this.remoteCardAnswering) return { outcome: "refused", reason: "another answer to this card is being keyed in" };
     this.remoteCardAnswering = true;
+    const captureStyled = readers.some(dialog => dialog.remoteCardStyled) && tmux.capturePaneStyled
+      ? () => tmux.capturePaneStyled!()
+      : null;
+    const stripSgr = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
     let answerScreen: string | null = null;
     try {
       const outcome = await answerRemoteCard({
         locked: fn => this.paneWriteLock.run(fn),
         // An unreadable screen (a failed capture, another spawn's pane) is unknown — never "the card closed".
-        read: async () => answerScreen = this.tmux === tmux ? await tmux.capturePane().catch(() => null) : null,
+        read: async () => {
+          if (this.tmux !== tmux) { answerScreen = null; return null; }
+          if (captureStyled) {
+            const styled = await captureStyled().catch(() => null);
+            answerScreen = styled === null ? null : stripSgr(styled);
+            return styled;
+          }
+          return answerScreen = await tmux.capturePane().catch(() => null);
+        },
         key: key => this.tmux !== tmux || answerScreen === null ? Promise.resolve(false) : (key === "Space" || key === "q") ? (this.nativePaneLifecycle ? tmux.sendKeys(key === "q" ? "q" : " ", { kind: "dialog", screen: answerScreen }) : tmux.sendKeys(key === "q" ? "q" : " ")) : (this.nativePaneLifecycle ? tmux.sendSpecialKey(key, undefined, { kind: "dialog", screen: answerScreen }) : tmux.sendSpecialKey(key)),
         paste: text => this.tmux !== tmux || answerScreen === null ? Promise.resolve(false) : this.nativePaneLifecycle ? tmux.pasteBuffer(text, { proof: { kind: "dialog", screen: answerScreen } }) : tmux.pasteBuffer(text),
         sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => performance.now(),
-      }, pane => {
+      }, captured => {
         for (const dialog of readers) {
-          const card = dialog.remoteCard!(pane);
+          const card = dialog.remoteCardStyled
+            ? dialog.remoteCardStyled(captured)
+            : dialog.remoteCard!(captureStyled ? stripSgr(captured) : captured);
           if (card) return card;
         }
         return null;
@@ -12473,7 +12538,7 @@ export class Daemon extends EventEmitter {
   }
 
   /** `pane`: the capture the caller already holds — M-2269 keeps the dialog's text from it for the Log (no new capture). */
-  private trackDialogParked(dialog: RuntimeDialog | null, pane = ""): void {
+  private trackDialogParked(dialog: RuntimeDialog | null, pane = "", preReadCard?: RemoteCard | null): void {
     if (!dialog) {
       if (this.dialogParkedSince !== 0) this.logger.info({ dialog: this.dialogParkedKey }, "Blocking dialog is gone from the pane");
       this.dialogParkedSince = 0;
@@ -12525,7 +12590,8 @@ export class Daemon extends EventEmitter {
     // AgEnD's own switch dialog is its to answer. A hold with a card to answer is already in the chat: it keeps the minute.
     const now = performance.now();
     if (!dialog.holdOnly || this.ownSwitch) this.dialogHeldSince = null; else this.dialogHeldSince ??= now;
-    const held = this.dialogHeldSince !== null && now - this.dialogHeldSince >= DIALOG_HELD_NOTIFY_MS && !dialog.remoteCard?.(pane);
+    const hasCard = preReadCard !== undefined ? preReadCard !== null : !!dialog.remoteCard?.(pane);
+    const held = this.dialogHeldSince !== null && now - this.dialogHeldSince >= DIALOG_HELD_NOTIFY_MS && !hasCard;
     const question = unrecognised ? null : dialogQuestion(dialog.pattern, pane);
     const report = { name: this.name, description: dialog.description, holdOnly: dialog.holdOnly === true,
       ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),

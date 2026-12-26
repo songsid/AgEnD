@@ -402,7 +402,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
         reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
     }
-    if (inst.staleAuth || inst.pauseReason === "stale_auth") {
+    if (!inst.signInLost && (inst.staleAuth || inst.pauseReason === "stale_auth")) {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
     }
@@ -738,6 +738,8 @@ export function renderSignature(items: readonly NeedsYouItem[], nowMs: number): 
     i.lane ?? null,
     i.hubProposal ?? null,
     i.hubRetry ?? false, i.hubClose ?? false,
+    // M-5659: the decision a chat card is for: other choices, or another review of the worktree, render (and mint) again.
+    i.hubPolicy?.choiceId ?? null, i.subTopicPending?.id ?? null,
     i.runtimeUpdate ?? false,
     i.hostAlert ?? null,
     i.quotaGroup ? [
@@ -768,14 +770,33 @@ export interface LiveLine {
   name?: string;
 }
 
-export const LIVE_MAX_LINES = 10;
-export const LIVE_MAX_ACKS = 5;
-/** Task cards that get buttons on one render (Confirm and Send back, or Answer): the oldest shown. */
-export const LIVE_MAX_TASKS = 3;
+/** Discord takes 2,000 characters a message; the list stays inside that on every platform. */
+export const LIVE_MAX_CHARS = 1_900;
+/** Discord shows at most 25 buttons on one message. */
+export const LIVE_MAX_BUTTONS = 25;
+
+/** What the live message's buttons do. The first four act on the item itself; the rest are needs-you-actions.ts's. */
+export type ChatVerb = "ack" | "confirm" | "back" | "answer" | "retry" | "close" | "policy" | "work";
 
 /**
- * The live message for one world: header, at most LIVE_MAX_LINES lines (then "… and N more"), and which delivery
- * items get an Acknowledge button (the newest LIVE_MAX_ACKS of those shown). `t` localizes.
+ * A held Hub question's short name in chat: one agent can have several, and chat never shows the question itself. The same
+ * on its line, its buttons and its card, whatever else is held; made from the item's id, and tells nothing about it.
+ */
+export const hubHoldRef = (item: Pick<NeedsYouItem, "id">): string => createHash("sha256").update(item.id).digest("hex").slice(0, 6).toUpperCase();
+
+/** The buttons an item gets on the live message, in order (M-5659); none when there is nothing to answer from the chat. */
+export function chatVerbs(item: NeedsYouItem): ChatVerb[] {
+  if (item.quotaGroup || item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing") return ["ack"];
+  // A fleet-wide card's question is not shown in chat, so neither is Answer.
+  if (item.type === "task") return !item.card || item.reason === "task_stalled" || (item.fleetWide && item.reason === "task_blocked") ? [] : item.reason === "task_review" ? ["confirm", "back"] : ["answer"];
+  if (item.subTopicPending) return ["work"];
+  if (item.hubPolicy) return item.hubPolicy.choiceId && item.hubPolicy.choices?.length ? ["policy"] : [];
+  return [...(item.hubRetry ? ["retry" as const] : []), ...(item.hubClose ? ["close" as const] : [])];
+}
+
+/**
+ * The live message for one world: header, then as many lines as fit the platform's text and buttons (then "… and N
+ * more"). Every line shown has all its buttons (M-5659: no line lost them to a cap of its own). `t` localizes.
  */
 export function renderLiveMessage(
   lines: readonly LiveLine[],
@@ -783,19 +804,21 @@ export function renderLiveMessage(
   t: (key: string, ...args: Array<string | number>) => string,
   /** #2352: a lane's message says it lists what waits here (`needs.live_header_lane`). */
   header = "needs.live_header",
+  maxChars = LIVE_MAX_CHARS,
 ): { text: string; ackable: NeedsYouItem[] } {
   if (lines.length === 0) return { text: t("needs.live_empty"), ackable: [] };
-  const shown = lines.slice(0, LIVE_MAX_LINES);
-  const body = shown.map(l => {
-    const age = digestAge(l.item, nowMs);
+  const body: string[] = [], ackable: NeedsYouItem[] = [];
+  let chars = t(header, lines.length).length, buttons = 0, shown = 0;
+  for (const l of lines) {
     const who = l.name ?? l.item.instance;
-    const head = `• ${l.item.instance ? `${who} — ` : ""}${l.title} (${age})`;
-    return l.link ? `${head} · ${l.link}` : head;
-  });
-  if (lines.length > shown.length) body.push(t("needs.live_more", lines.length - shown.length));
-  const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed" || l.item.reason === "mcp_missing").map(l => l.item)
-    .sort((a, b) => (b.newestSince ?? b.since) - (a.newestSince ?? a.since)).slice(0, LIVE_MAX_ACKS);
-  const quota = shown.filter(l => !!l.item.quotaGroup).map(l => l.item).slice(0, LIVE_MAX_ACKS);
-  const tasks = shown.filter(l => l.item.type === "task" && l.item.card).map(l => l.item).slice(0, LIVE_MAX_TASKS);
-  return { text: [t(header, lines.length), ...body].join("\n"), ackable: [...ackable, ...quota, ...tasks] };
+    const head = `• ${l.item.instance ? `${who} — ` : ""}${l.title} (${digestAge(l.item, nowMs)})`;
+    const line = l.link ? `${head} · ${l.link}` : head;
+    const verbs = chatVerbs(l.item).length, left = lines.length - shown - 1;
+    // The line that counts the rest must fit after this one, unless this is the last.
+    if (buttons + verbs > LIVE_MAX_BUTTONS || chars + 1 + line.length + (left ? 1 + t("needs.live_more", left).length : 0) > maxChars) break;
+    body.push(line); chars += 1 + line.length; buttons += verbs; shown++;
+    if (verbs) ackable.push(l.item);
+  }
+  if (lines.length > shown) body.push(t("needs.live_more", lines.length - shown));
+  return { text: [t(header, lines.length), ...body].join("\n"), ackable };
 }
