@@ -6,7 +6,7 @@ AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with
 
 ## Choose the agents and who may ask
 
-1. On your Fleet, open **Settings → Hub → Shared agents** and turn on **Share** for the agent. Confirm on the card at the top of the page, or on the card in General when the page names Discord or Telegram. A ClassicBot room's agent uses the same memory for its room and Hub answers.
+1. On your Fleet, open **Settings → Hub → Shared agents** and turn on **Share** for the agent. Confirm on the card at the top of the page, or on the card in General when the page names Discord or Telegram. A ClassicBot room's agent uses the same memory for its room and Hub answers. Agents that run over ACP or in the Windows Runtime can't be shared.
 2. A newly shared agent reads **Shared · nobody may ask yet**: nobody can ask until you allow them. Choose **Details**, then **Allow someone to ask…**.
 3. Choose **People**, **Teams** or **AD groups** and search. Choose **Access lasts** (1, 7, 30 or 90 days, with 7 selected initially), **Add** each one, then **Done**. Only a Hub administrator can add or extend an AD group. Each person's conversation is private. Membership in an allowed AD group is checked again when someone uses the agent.
 4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. Each Apply takes at most one AD group that includes nested groups; the others stay in the bar for the next Apply. If only part of a change applies, the list shows what's in place now; apply the rest again.
@@ -17,6 +17,10 @@ Changes are made in the name of the Fleet's Hub owner, named above the list. Any
 ## Change who may ask on the Hub
 
 You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.
+
+## Requests for access
+
+Someone who can't ask your agents yet can select your name on the Hub to open your page, choose **Ask for access** and describe what they need (up to 1,000 characters). The request appears under **Access requests** in the Hub's **Settings → Notifications**. Choose **Allow…**, tick the agents they may ask under **Choose agents**, pick how long (1, 7, 30 or 90 days), then **Allow**. Or choose **Decline**. They're told either way. After a decline they can ask again in 24 hours, and each person can have up to five open requests.
 
 ## Add several people
 
@@ -44,7 +48,7 @@ In **Administration → Let members connect Fleets → Edit the allowed list**, 
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 
-Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
+Under **Connected Fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner. To stop one shared agent, open the Fleet's menu, choose **Shared agents**, then **Stop sharing** beside the agent.
 
 <img src="/AgEnD/assets/hub-sharing/allowed.en.png" width="860" height="1081" alt="People picker for the allowed list, with the candidate matches shown before anyone is added." loading="lazy">
 
