@@ -1652,8 +1652,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       focusTaken(e);
     };
     const focusTaken = (e) => {
-      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the page's
-      // main area). The keyboard is still going then: the full height set a moment ago stays.
+      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the tapped
+      // button). The keyboard is still going then: the full height set a moment ago stays.
       const still = leaving && e?.type === "focusin" && !isTextEntry(e.target) && now() < followUntil;
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
       if (still) leaving = true;
