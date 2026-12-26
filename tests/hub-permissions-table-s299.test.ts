@@ -417,7 +417,7 @@ it("keeps matches across an empty batch, orders by name and finishes with no mor
   const details = p.root.querySelector("details")!;
   details.open = true; fire(details, "toggle"); await settle(20);
   expect(details.textContent).toContain("Checked 20 of 42 people");
-  expect(details.textContent).toContain("More people remain to check.");
+  expect(details.textContent).toContain("No one has confirmed access yet. Some people haven't been checked.");
   expect(details.querySelector("button").textContent).toBe("Check more");
   fire(details.querySelector("button"), "click"); await settle(20);
   expect(details.textContent).toContain("Checked 40 of 42 people");
