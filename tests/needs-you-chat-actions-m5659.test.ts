@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { hubPolicyFallback } from "../src/hub/member/policy-offer.js";
@@ -347,6 +348,21 @@ describe("the list itself", () => {
     expect(line).toContain("look");
     expect(line).not.toMatch(/@everyone|<@/);
     expect(line.split("\n").filter(l => l.startsWith("•"))).toHaveLength(1);
+  });
+
+  it("on Discord the whole list has mentions off, posted or edited, with buttons or without; other alerts are as before", async () => {
+    const send = vi.fn(async (_message: Record<string, unknown>) => ({ id: "m" })), edit = vi.fn(async (_message: Record<string, unknown>) => ({ id: "m" }));
+    const discord = Object.assign(Object.create(DiscordAdapter.prototype), { botAuthored: new Set(), rememberBotMessage() {},
+      _fetchTextChannel: async () => ({ send, messages: { fetch: async () => ({ edit }) } }) }) as DiscordAdapter;
+    const message = "• @everyone — waits", choices = [{ id: "needs-ack:x:ack", label: "x" }], off = expect.objectContaining({ allowedMentions: { parse: [] } });
+    await discord.notifyAlert("g", { type: "needs_you", instanceName: "", message, choices });
+    await discord.editAlert("g", "m", { type: "needs_you", instanceName: "", message, choices });
+    expect(send).toHaveBeenCalledExactlyOnceWith(off); expect(edit).toHaveBeenCalledExactlyOnceWith(off);
+    const plain = vi.spyOn(discord, "sendText").mockResolvedValue({ messageId: "m", chatId: "g" });
+    await discord.notifyAlert("g", { type: "needs_you", instanceName: "", message }, { threadId: "t" });
+    expect(plain).toHaveBeenCalledExactlyOnceWith("g", message, { threadId: "t", allowedMentions: { parse: [] } });
+    await discord.notifyAlert("g", { type: "hang", instanceName: "", message, choices });
+    expect(send.mock.calls.at(-1)![0]).not.toHaveProperty("allowedMentions");
   });
 
   it("every line it shows that can be answered here has its buttons", () => {

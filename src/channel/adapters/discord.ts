@@ -2398,7 +2398,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       const msg = await channel.send({
         // Policy fields reject embedded fences; the block displays their literal text.
         content: alert.literalText ? ["```", alert.message, "```"].join("\n") : stripPlaceRefs(alert.message),
-        ...(alert.literalText ? { allowedMentions: { parse: [] } } : {}),
+        // The Needs you list carries names and titles people chose: it never pings anybody.
+        ...(alert.literalText || alert.type === "needs_you" ? { allowedMentions: { parse: [] } } : {}),
         components: buttonRows(alert.choices),
       });
       // The address this adapter's own callbacks report for these buttons
@@ -2409,7 +2410,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // (guildId is then "" in both places).
       return { messageId: msg.id, chatId: this.guildId, threadId: channelId };
     }
-    return this.sendText(chatId, alert.message, opts);
+    return this.sendText(chatId, alert.message, alert.type === "needs_you" ? { ...opts, allowedMentions: { parse: [] } } : opts);
   }
 
   /**
@@ -2432,6 +2433,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     await msg.edit({
       content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH),
       components: buttonRows(alert.choices ?? []),
+      ...(alert.type === "needs_you" ? { allowedMentions: { parse: [] } } : {}),
     });
   }
 
