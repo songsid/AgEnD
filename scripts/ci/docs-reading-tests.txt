@@ -24,3 +24,4 @@ tests/zh-tw-glossary-m3666.test.ts
 tests/zh-clock-m3730.test.ts
 tests/update-docs-s239.test.ts
 tests/ui-strings-m5220.test.ts
+tests/site-docs-generated.test.ts
