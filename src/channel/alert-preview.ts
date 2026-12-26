@@ -9,7 +9,7 @@ export function chatLimit(platform: string): number {
 
 // Match the full, unshortened option. A "No," prefix alone says nothing about the action.
 export function isRefusalTitle(title: string): boolean {
-  return /^(?:no|no, cancel|no, deny|no, deny access|cancel|deny|decline|reject|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i.test(title.trim());
+  return /^(?:no|no, cancel|no, deny|no, deny access|cancel|deny|decline|reject|no, reject \(type to add feedback\)|no, and tell (?:Codex|Muse Code) what to do differently \(esc\)|abort the entire command \(esc\)|否|拒絕|取消)$/i.test(title.trim());
 }
 
 /** A button prompt must fit one message. Keep both ends because a command
