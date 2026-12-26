@@ -23,6 +23,7 @@ import { settingsSummary, summaryLine, summaryMessage } from "../../settings-sum
 import { groupGrantName } from "../group-grant-name.js";
 import { validPeopleQuery } from "../people-query.js";
 import { GRANT_RESOLVE_MAX } from "../directory/types.js";
+import { HUB_TEST_QUESTION_CAPABILITY } from "../test-question-model.js";
 import type { SettingsSummaryPresentation } from "../../settings-summary.js";
 
 export type HubOwnerState = "unavailable" | "hub-too-old" | "ready";
@@ -57,6 +58,8 @@ export class HubMemberOwnerManage {
     if (write !== (operationId !== undefined)) throw new HubOwnerRefusal("invalid", false);
     const parsed = ownerRequestSchema.safeParse({ op, input, ...(write ? { operationId } : {}) });
     if (!parsed.success) throw new HubOwnerRefusal("invalid", false);
+    // #5946: an older Hub's strict reader would end the link over an operation it doesn't know.
+    if (op === "test" && !link.features.has(HUB_TEST_QUESTION_CAPABILITY)) throw new HubOwnerRefusal("unsupported", false);
     const request: HubOwnerRequest = parsed.data;
     let frame;
     try {
@@ -130,7 +133,7 @@ export interface HubMemberOwnerApi {
   groupRealm(): string | null;
   read<O extends "view" | "detail" | "grants" | "search" | "grant-preview" | "previous-view" | "activity" | "rooms">(op: O, input: unknown): Promise<HubOwnerValue<O>>;
   /** A narrowing or own-agent write that runs at once (G2 leaves it out of the held change). */
-  write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
+  write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove" | "test">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
   /**
    * The held change's confirmation summary, from the request and the names `labels` resolved (no Hub call here). A team
    * grant or an extend without its resolved name refuses (`conflict`): the summary never shows a short id or free text.

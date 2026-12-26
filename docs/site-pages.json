@@ -1,0 +1,20 @@
+{
+  "repository": "songsid/AgEnD",
+  "githubRef": "v2.5.0",
+  "pages": [
+    { "source": "dashboard-access" },
+    { "source": "fleet-operations" },
+    { "source": "windows-runtime" }
+  ],
+  "linkTo": {
+    "whats-new-2.5": "whats-new",
+    "whats-new-2.4": "whats-new-2-4",
+    "whats-new-2.3": "whats-new-2-3"
+  },
+  "handWritten": [
+    "assistant-setup", "claude-credentials", "cli", "configuration", "docker", "features", "getting-started",
+    "hub-ai-apps", "hub-group-permissions", "hub-join", "hub-orca-bridge", "hub-rooms", "hub-sharing",
+    "learning-path", "office", "personal-assistant", "settings-guide", "use-cases", "web-guide",
+    "whats-new", "whats-new-2-2", "whats-new-2-3", "whats-new-2-4"
+  ]
+}

@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+/**
+ * Builds the website's guide pages from docs/ (M-5541), so each guide is written once.
+ *
+ *   node scripts/build-site-docs.mjs            writes the site pages
+ *   node scripts/build-site-docs.mjs --check    writes nothing; lists the pages that differ and exits 1
+ *   ... --root <dir>                            works on that copy of the repository (the tests use it)
+ *
+ * docs/site-pages.json says which docs/ pages are site pages. For each one, in English and in zh-TW:
+ *
+ *   docs/<source>.md         ->  website/src/content/docs/docs/<slug>.md
+ *   docs/<source>.zh-TW.md   ->  website/src/content/docs/zh-tw/docs/<slug>.md
+ *
+ * The page's text is copied as it is. Five things change, and nothing else:
+ *   1. the first heading becomes the page's title (front matter), with the description from the list if it has one;
+ *   2. the link to the other language under that heading goes: the site has its own language switch;
+ *   3. a line says the page is generated and names the file to edit;
+ *   4. a picture under website/public/ is addressed as the site serves it, a PNG with its real width and height;
+ *   5. a link to another docs/ page that is on the site goes to that site page, and so does a link written as a
+ *      site page's full address (for a page that has no file in docs/); a link to any other file in the repository
+ *      goes to GitHub at the list's `githubRef`.
+ * Code blocks and inline code are left alone.
+ *
+ * The generated pages are committed. tests/site-docs-generated.test.ts fails when one differs from what this makes,
+ * so edit docs/, run this, and commit both.
+ *
+ * Exit 0 when done or in step, 1 when --check finds a difference, 2 when a page can't be built (the reason is printed).
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The site's base path (website/astro.config.mjs `base`); the test checks the two agree. */
+export const SITE_BASE = "/AgEnD";
+/** Where the site is served (astro.config.mjs `site` + `base`): a docs/ page names a site-only page by this address. */
+export const SITE_URL = "https://songsid.github.io/AgEnD";
+export const LIST_PATH = "docs/site-pages.json";
+const LANGUAGES = [
+  { lang: "en", suffix: "", dir: "website/src/content/docs/docs" },
+  { lang: "zh-TW", suffix: ".zh-TW", dir: "website/src/content/docs/zh-tw/docs" },
+];
+const NAME = /^[a-z0-9][a-z0-9.-]*$/;
+
+export class SiteDocsError extends Error {}
+const fail = (message) => { throw new SiteDocsError(message); };
+
+/** The list, checked: a wrong shape stops here with what is wrong. */
+export function readList(root) {
+  const path = join(root, LIST_PATH);
+  let list;
+  try { list = JSON.parse(readFileSync(path, "utf8")); } catch (err) { fail(`${LIST_PATH}: ${err.message}`); }
+  const strings = (value, what) => {
+    if (!Array.isArray(value) || value.some(v => typeof v !== "string" || !NAME.test(v))) fail(`${LIST_PATH}: ${what} must be a list of page names`);
+    return value;
+  };
+  if (typeof list.repository !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(list.repository)) fail(`${LIST_PATH}: repository must be "owner/name"`);
+  if (typeof list.githubRef !== "string" || !/^[\w./-]+$/.test(list.githubRef)) fail(`${LIST_PATH}: githubRef must be a tag or branch name`);
+  if (!Array.isArray(list.pages)) fail(`${LIST_PATH}: pages must be a list`);
+  const pages = list.pages.map((page, i) => {
+    if (!page || typeof page.source !== "string" || !NAME.test(page.source)) fail(`${LIST_PATH}: pages[${i}].source must be a docs/ page name without .md`);
+    const slug = page.slug ?? page.source;
+    if (typeof slug !== "string" || !NAME.test(slug) || slug.includes(".")) fail(`${LIST_PATH}: pages[${i}].slug must be a site page name without a dot`);
+    const description = page.description ?? null;
+    if (description !== null && (typeof description.en !== "string" || typeof description["zh-TW"] !== "string")) fail(`${LIST_PATH}: pages[${i}].description needs "en" and "zh-TW"`);
+    return { source: page.source, slug, description };
+  });
+  const handWritten = strings(list.handWritten ?? [], "handWritten");
+  const linkTo = list.linkTo ?? {};
+  for (const [from, to] of Object.entries(linkTo)) if (!NAME.test(from) || typeof to !== "string" || !NAME.test(to)) fail(`${LIST_PATH}: linkTo["${from}"] must name a site page`);
+  const slugs = [...pages.map(p => p.slug), ...handWritten];
+  const twice = slugs.find((s, i) => slugs.indexOf(s) !== i);
+  if (twice) fail(`${LIST_PATH}: the site page "${twice}" is listed twice`);
+  for (const [from, to] of Object.entries(linkTo)) if (!slugs.includes(to)) fail(`${LIST_PATH}: linkTo["${from}"] names "${to}", which is not a site page`);
+  return { repository: list.repository, githubRef: list.githubRef, pages, handWritten, linkTo };
+}
+
+/** A YAML value for one line of text: plain when that is safe, quoted otherwise. */
+function yamlLine(text) {
+  const plain = /^\p{L}/u.test(text) && text === text.trim() && !/: | #|:$|[\\\n]/.test(text) && !/^(true|false|null|yes|no|on|off)$/i.test(text);
+  return plain ? text : JSON.stringify(text);
+}
+
+function pngSize(file) {
+  const head = readFileSync(file).subarray(0, 24);
+  if (head.length < 24 || head.readUInt32BE(0) !== 0x89504e47 || head.toString("latin1", 12, 16) !== "IHDR") fail(`${file} is not a PNG`);
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
+
+const attr = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+/** One docs/ page as its site page. `where` names the source in messages. */
+export function renderPage(root, list, page, language) {
+  const where = `docs/${page.source}${language.suffix}.md`;
+  const file = join(root, where);
+  if (!existsSync(file)) fail(`${where} is missing: every site page needs both languages`);
+  const lines = readFileSync(file, "utf8").replace(/\r\n/g, "\n").split("\n");
+  const heading = /^# (.+)$/.exec(lines[0] ?? "");
+  if (!heading) fail(`${where}: the first line must be the page's "# Title"`);
+  let at = 1;
+  while (at < lines.length && lines[at].trim() === "") at++;
+  // The link to the other language, alone on its line.
+  if (/^\[[^\]]+\]\([\w.-]+\.md\)$/.test((lines[at] ?? "").trim()) && lines[at].includes(`(${page.source}`)) {
+    at++;
+    while (at < lines.length && lines[at].trim() === "") at++;
+  }
+
+  const sitePage = (name) => list.pages.find(p => p.source === name)?.slug ?? list.linkTo[name] ?? (list.handWritten.includes(name) ? name : null);
+  const slugs = new Set([...list.pages.map(p => p.slug), ...list.handWritten]);
+  const link = (target) => {
+    if (target.startsWith(`${SITE_URL}/`)) {
+      const own = /^(?:zh-tw\/)?docs\/([a-z0-9-]+)\/?(#.*)?$/.exec(target.slice(SITE_URL.length + 1));
+      if (!own) return target;
+      if (!slugs.has(own[1])) fail(`${where}: the link "${target}" names a site page that isn't in ${LIST_PATH}`);
+      return `../${own[1]}/${own[2] ?? ""}`;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#") || target.startsWith("/")) return target;
+    const hash = target.indexOf("#"), path = hash < 0 ? target : target.slice(0, hash), fragment = hash < 0 ? "" : target.slice(hash);
+    const repoPath = posix.normalize(posix.join("docs", path));
+    if (repoPath.startsWith("..")) fail(`${where}: the link "${target}" leaves the repository`);
+    const doc = /^docs\/([^/]+?)(\.zh-TW)?\.md$/.exec(repoPath), slug = doc ? sitePage(doc[1]) : null;
+    if (slug) return `../${slug}/${fragment}`;
+    if (!existsSync(join(root, repoPath))) fail(`${where}: the link "${target}" points at ${repoPath}, which doesn't exist`);
+    return `https://github.com/${list.repository}/blob/${list.githubRef}/${repoPath}${fragment}`;
+  };
+  const picture = (alt, target) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return `![${alt}](${target})`;
+    const repoPath = posix.normalize(posix.join("docs", target));
+    if (!repoPath.startsWith("website/public/")) fail(`${where}: the picture "${target}" must be under website/public/, where the site serves it from`);
+    if (!existsSync(join(root, repoPath))) fail(`${where}: the picture ${repoPath} doesn't exist`);
+    const served = `${SITE_BASE}/${repoPath.slice("website/public/".length)}`;
+    if (!repoPath.endsWith(".png")) return `![${alt}](${served})`;
+    const { width, height } = pngSize(join(root, repoPath));
+    return `<img src="${served}" width="${width}" height="${height}" alt="${attr(alt)}" loading="lazy">`;
+  };
+  const prose = (text) => text
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_all, alt, target) => picture(alt, target))
+    .replace(/(^|[^!])\[([^\]]*)\]\(([^)\s]+)\)/g, (_all, before, label, target) => `${before}[${label}](${link(target)})`);
+
+  const body = [];
+  let fence = null;
+  for (const line of lines.slice(at)) {
+    const mark = /^\s*(```+|~~~+)/.exec(line);
+    if (mark && (fence === null || line.trim().startsWith(fence))) { fence = fence === null ? mark[1] : null; body.push(line); continue; }
+    if (fence !== null) { body.push(line); continue; }
+    // Inline code is kept as written; everything around it is prose.
+    body.push(line.split(/(`+[^`]*`+)/).map((part, i) => i % 2 ? part : prose(part)).join(""));
+  }
+  if (fence !== null) fail(`${where}: a code block is never closed`);
+  while (body.length && body[body.length - 1].trim() === "") body.pop();
+
+  const description = page.description?.[language.lang];
+  return [
+    "---",
+    `title: ${yamlLine(heading[1].trim())}`,
+    ...(description ? [`description: ${yamlLine(description)}`] : []),
+    "---",
+    "",
+    `<!-- Generated from ${where} by scripts/build-site-docs.mjs. Edit that file, then run the script. -->`,
+    "",
+    ...body,
+    "",
+  ].join("\n");
+}
+
+/** Every generated page: its path in the repository and its text. */
+export function sitePages(root) {
+  const list = readList(root), out = new Map();
+  for (const page of list.pages) for (const language of LANGUAGES) out.set(`${language.dir}/${page.slug}.md`, renderPage(root, list, page, language));
+  return out;
+}
+
+/** The paths whose committed text is not what sitePages() makes. */
+export function outOfStep(root) {
+  return [...sitePages(root)].filter(([path, text]) => !existsSync(join(root, path)) || readFileSync(join(root, path), "utf8") !== text).map(([path]) => path);
+}
+
+function main(args) {
+  let root = join(dirname(fileURLToPath(import.meta.url)), ".."), check = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--check") check = true;
+    else if (args[i] === "--root" && args[i + 1]) root = args[++i];
+    else { console.error("usage: node scripts/build-site-docs.mjs [--check] [--root <dir>]"); return 2; }
+  }
+  try {
+    if (check) {
+      const differ = outOfStep(root);
+      for (const path of differ) console.error(`out of step with docs/: ${path}`);
+      if (differ.length) console.error("Run: node scripts/build-site-docs.mjs");
+      return differ.length ? 1 : 0;
+    }
+    const pages = sitePages(root);
+    for (const [path, text] of pages) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text, "utf8"); }
+    console.log(`Wrote ${pages.size} site pages from docs/`);
+    return 0;
+  } catch (err) {
+    if (!(err instanceof SiteDocsError)) throw err;
+    console.error(err.message);
+    return 2;
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));

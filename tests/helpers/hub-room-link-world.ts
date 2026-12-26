@@ -19,7 +19,7 @@ import { signAsker, personKeyString } from "../../src/hub/identity.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../../src/hub/attachments/store.js";
 import { hubLinkCapabilities } from "../../src/hub/compose/server.js";
-import { HUB_HEADER_FEATURES } from "../../src/hub/protocol.js";
+import { HUB_FLEET_UPDATE_CAPABILITY, HUB_HEADER_FEATURES } from "../../src/hub/protocol.js";
 import { memberLinkCapabilities } from "../../src/hub/compose/member.js";
 import { HubMemberFiles } from "../../src/hub/member/attachments.js";
 import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink } from "../../src/hub/member/room-ask.js";
@@ -28,7 +28,8 @@ import type { HubRepresentativeDelivery } from "../../src/hub/representative.js"
 import type { HubDirectory, HubTx, PersonKey } from "../../src/hub/types.js";
 
 export const sha256 = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
-export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; receipt?: ConstructorParameters<typeof HubRoomPostAdapter>[0]["receipt"]; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
+/** A real Hub (pages, database, its private TLS link) with a Fleet of Olivia's paired to it and not connected yet. `owner`: it also offers Settings → Hub on that Fleet. */
+export async function pairedHub(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; without?: { hub?: string }; owner?: true }) {
   const { root } = opts, cleanup: (() => Promise<void> | void)[] = [];
   const close = async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); };
   const hubHome = join(root, "hub-home"), memberHome = join(root, "member-home");
@@ -63,10 +64,12 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
     issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey) } };
   const http = createHubHttp(deps, sql); cleanup.push(() => http.close());
-  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] }).filter(c => c !== opts.without?.hub),
+  const make = () => new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1", ...(opts.owner ? [HUB_FLEET_UPDATE_CAPABILITY] : [])], ...(opts.owner ? { ownerManageV1: true, memberConnected: true } : {}) }).filter(c => c !== opts.without?.hub),
     headerFeatures: HUB_HEADER_FEATURES.filter(c => c !== opts.without?.hub),
-    current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link), connected: link => http.memberConnected?.(link), ready: link => http.memberReady?.(link) });
-  cleanup.push(() => server.close()); await server.start();
+    current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link), owner: (request, link) => http.owner!(request, link), connected: link => http.memberConnected?.(link), ready: link => http.memberReady?.(link) });
+  server = make(); cleanup.push(() => server.close()); await server.start();
+  /** The Hub goes away, and `up` brings it back on the same address: every Fleet connects again by itself. */
+  const down = () => server.close(), up = async () => { server = make(); await server.start(); };
   const web = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end(); } });
   await new Promise<void>(resolve => web.listen(0, "127.0.0.1", resolve)); cleanup.push(() => new Promise<void>(resolve => { web.close(() => resolve()); web.closeAllConnections(); }));
   const base = `http://127.0.0.1:${(web.address() as { port: number }).port}`;
@@ -88,18 +91,22 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   await olivia("POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint: pending.fingerprint });
   await admin("POST", `/hub/v1/admin/pairings/${pending.pairingId}/approve`, { fingerprint: pending.fingerprint });
   await claimHubPairing({ home: memberHome, hubId: identity.hubId, approvedFingerprint: pending.fingerprint, expectedProfileDigest: null, current: () => enabled });
-
+  return { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, people, http, down, up, current: () => enabled, admin, olivia, alex, bea, carol };
+}
+export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; receipt?: ConstructorParameters<typeof HubRoomPostAdapter>[0]["receipt"]; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
+  const { root } = opts, hub = await pairedHub(opts);
+  const { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, people, admin, olivia, alex, bea, carol } = hub, enabled = hub.current;
   const exposureId = randomUUID(), asks = new Database(":memory:"); cleanup.push(() => { asks.close(); }); migrateRoomAsks(asks);
   const files = new HubMemberFiles({ stateDir: opts.stateDir, inboxDir: () => opts.inboxDir, scratchDir: () => join(root, "scratch") });
-  const adapter = new HubRoomAskAdapter({ db: asks, bindingKey: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, locale: "en",
+  const adapter = new HubRoomAskAdapter({ db: asks, bindingKey: "scratch-binding", encryptionKey: randomBytes(32), current: enabled, locale: "en",
     localExposure: id => id === exposureId ? { agent: opts.agent, consentId: "scratch-consent", revision: 1, token: "life-1" } : null,
     files, deliver: opts.deliver });
   cleanup.push(() => adapter.close());
   const postDb = new Database(":memory:"); cleanup.push(() => { postDb.close(); });
-  const posts = new HubRoomPostAdapter({ db: postDb, binding: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, files, ...(opts.receipt ? { receipt: opts.receipt } : {}),
+  const posts = new HubRoomPostAdapter({ db: postDb, binding: "scratch-binding", encryptionKey: randomBytes(32), current: enabled, files, ...(opts.receipt ? { receipt: opts.receipt } : {}),
     local: agent => agent === opts.agent ? { exposureId, revision: 1, consentId: "scratch-consent", token: "life-1" } : null });
   let source: RoomAskLink | null = null, postLink: RoomPostLink | null = null, features: ReadonlySet<string> = new Set();
-  const member = new HubMemberClient({ home: memberHome, hubId: identity.hubId, memberOrigin, current: () => enabled, hold: () => {}, random: () => 0,
+  const member = new HubMemberClient({ home: memberHome, hubId: identity.hubId, memberOrigin, current: enabled, hold: () => {}, random: () => 0,
     capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }).filter(c => c !== opts.without?.fleet), headerFeatures: HUB_HEADER_FEATURES.filter(c => c !== opts.without?.fleet),
     reconcile: async l => {
       features = l.features;

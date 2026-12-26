@@ -1,4 +1,5 @@
 /** Durable member outbox boundary (P1: the representative adapter). No ordinary daemon or terminal API is imported here. */
+import { isTestIdentity } from "./test-question-model.js";
 import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -290,6 +291,11 @@ export class HubMemberJournal {
     const row = this.row(messageId);
     if (!row || row.stage !== "queued" || row.inputIntent) throw new HubProtocolError("uncertain");
     return this.decrypt(row).question;
+  }
+  /** #5946: whether this is the Hub's own test question: its signed identity says so, for as long as the row is kept. */
+  isTest(messageId: string): boolean {
+    const row = this.row(messageId);
+    try { return !!row && isTestIdentity(this.decrypt(row).question.identity); } catch { return false; }
   }
   /** A terminal admission refusal records no input or outbox entry; existing committed evidence wins. */
   rejectAdmission(question: HubQuestion, stage: "rejected" | "failed", current: () => boolean): HubReceipt {

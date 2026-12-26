@@ -134,3 +134,22 @@ it.each(["en", "zh-TW"] as const)("posts the approval cue in %s even without a k
     setLocale(before);
   }
 });
+
+it("a prompt's next step is cut like its first post, with the gap marked; another alert's edit is left as it was", async () => {
+  const edit = vi.fn(async (_body: { content: string }) => undefined);
+  const d = Object.assign(Object.create(DiscordAdapter.prototype), {
+    guildId: "guild", _fetchTextChannel: async () => ({ messages: { fetch: async () => ({ edit }) } }),
+  }) as DiscordAdapter;
+  const editText = vi.fn(async (_chat: number, _message: number, _text: string) => undefined);
+  const t = Object.assign(Object.create(TelegramAdapter.prototype), { editText }) as TelegramAdapter;
+  await d.editAlert("guild", "7", { ...prompt(4701), clippedApproval: true });
+  await t.editAlert("-100123", "7", { ...prompt(4701), clippedApproval: true });
+  for (const [text, limit] of [[edit.mock.calls[0]![0].content, 2000], [editText.mock.calls[0]![2], 4096]] as const) {
+    expect(text.length).toBeLessThanOrEqual(limit);
+    expect(text).toContain(head);
+    expect(text).toContain(tail);
+    expect(text).toContain("To approve, read the full prompt on the dashboard");
+  }
+  await t.editAlert("-100123", "7", { ...prompt(4701), type: "cancel" });
+  expect(editText.mock.calls[1]![2]).toBe(prompt(4701).message);
+});

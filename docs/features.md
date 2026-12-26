@@ -816,6 +816,8 @@ When the agent asks a question, or an MCP server asks for input, kiro V3 replace
 
 AgEnD types the answer one checked step at a time. If the card changed or a key did not take, it stops and says so. Messages wait while the card is open and are delivered once it closes. Only kiro V3 shows these cards; legacy and tui (V2) never do.
 
+Other CLIs' questions reach the chat in the same way. In Discord and Telegram, a choice that can spend usage credits or continue a conversation on another account takes two taps: the first shows what happens, the second confirms it.
+
 ### Session check and title after launch (`/session-id`, `/title`, #2681)
 
 After a kiro TUI or V3 launch, AgEnD types two commands:
@@ -1509,7 +1511,7 @@ The fleet runs on one event loop, so anything slow there holds up everything els
 
 ## "Needs you" inbox (#1386 / #1398)
 
-A single live **Needs you** message in each world's General topic surfaces attention items for that world's instances — delivery acknowledgements, hang alerts, permission prompts, and, with `needs_you.task_board: true`, task board cards waiting for you (#2246 step 3). Each General shows only its own world's instances (owner-scoped); the `/ui` web feed shows items fleet-wide. Every item is one tap from where it is acted on: the instance's own thread or the message's existing buttons. The only new interaction is **Acknowledge** for delivery items that have no button today. Items resolved on any surface disappear everywhere. In `/ui`, **Needs you** (`/ui/needs`) is a panel with a sidebar badge and optional desktop notifications (#1408 step 4). Design: [docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md).
+A single live **Needs you** message in each world's General topic surfaces attention items for that world's instances — delivery acknowledgements, hang alerts, permission prompts, and, with `needs_you.task_board: true`, task board cards waiting for you (#2246 step 3). Each General shows its own world's instances (owner-scoped) and, when that bot has fleet admins, what concerns the whole fleet: this computer's health, the configuration file, the Hub connection, AI account sign-ins, a card nobody is assigned, and agents that run through the Windows Runtime. The `/ui` web feed shows items fleet-wide. Every item is one tap from where it is acted on: the instance's own thread or the message's existing buttons. The only new interaction is **Acknowledge** for delivery items that have no button today. Items resolved on any surface disappear everywhere. In `/ui`, **Needs you** (`/ui/needs`) is a panel with a sidebar badge and optional desktop notifications (#1408 step 4). Design: [docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md).
 
 ## Global search (#2293)
 

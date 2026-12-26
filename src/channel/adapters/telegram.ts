@@ -1812,8 +1812,10 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
    */
   async editAlert(chatId: string, messageId: string, alert: AlertData, opts?: SendOpts): Promise<void> {
     const keyboard = buildTelegramAlertKeyboard(alert.choices ?? [], alert.type);
-    const message = stripPlaceRefs(alert.message);
-    const links = plainTextLinks(message, opts);
+    const text = stripPlaceRefs(alert.message);
+    // A prompt's next step is cut as its first post is.
+    const message = alert.type === "interactive_prompt" ? alertPreview(text, TELEGRAM_MAX_LENGTH, alert.clippedApproval) : text;
+    const links = message === text ? plainTextLinks(message, opts) : undefined;
     await this.editText(Number(chatId), Number(messageId), message, {
       reply_markup: keyboard,
       ...(links ? { entities: links, link_preview_options: { is_disabled: true } } : {}),

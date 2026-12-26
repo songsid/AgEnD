@@ -66,6 +66,12 @@ export interface NeedsYouItem {
    * lead. Its world owns the item; absent: the item sits in its assignee's world's General, as every other item.
    */
   lane?: string;
+  /**
+   * M-5657: about the fleet as a whole (its computer, its Hub connection, a sign-in, a card nobody is assigned) or an
+   * agent without a chat of its own: no world owns it, and every world with fleet admins lists it. Set by the hub, never
+   * sent to the web (which lists everything).
+   */
+  fleetWide?: true;
   configIssue?: ConfigIssue;
   contactTicket?: { id: string; source: string; target: string };
   contactSuggestion?: { instance: string };
@@ -155,7 +161,7 @@ export type NeedsYouReason =
 export interface HubHoldInput {
   side: "server" | "member"; code: string; detail: string; since: number;
 }
-export interface RuntimeUpdateAttentionInput { key: string; detail: string; since: number; owner?: string }
+export interface RuntimeUpdateAttentionInput { key: string; detail: string; since: number }
 
 /** M-2457 §6: a tmux server (instance null: the whole fleet) or an old window (that instance) held, with why. */
 export interface TmuxHoldInput { instance: string | null; key: string; detail: string; since: number }
@@ -279,7 +285,7 @@ export interface TaskInput {
 export interface BackendSignInInput { backend: string; since: number; browser: boolean }
 
 /** #3292: one sign-in keep-alive wants the person: which sign-in, why (`kind`), the line to show, and whether the dashboard can sign it in. */
-export interface SignInKeepAliveInput { backend: string; profile: string | null; kind: string; detail: string; since: number; owner?: string; signIn: boolean }
+export interface SignInKeepAliveInput { backend: string; profile: string | null; kind: string; detail: string; since: number; signIn: boolean }
 
 /** A Telegram message queued while AgEnD was offline, too old to auto-inject. */
 export interface MissedOfflineInput {
@@ -300,7 +306,7 @@ export interface NeedsYouInputs {
   tasks?: TaskInput[];
   backendSignIns?: BackendSignInInput[];
   signInKeepAlive?: SignInKeepAliveInput[];
-  configIssues?: Array<ConfigIssue & { detail: string; owner?: string }>;
+  configIssues?: Array<ConfigIssue & { detail: string }>;
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
@@ -323,6 +329,7 @@ const PROMPT_REASON: Record<string, NeedsYouReason> = {
   "oom-retry:": "exited",
   "interactive-assist:": "assist",
   "card-answer:": "question",   // #2675: a card the CLI shows in place of its composer, posted with its answers
+  "hub-policy:": "hub_policy_setup",
 };
 
 const INTERACTION_REASON: Record<string, NeedsYouReason> = {
@@ -475,12 +482,12 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // #3292: a kept sign-in that needs signing in again, did not renew, keeps failing, or is about to end anyway.
   for (const k of inputs.signInKeepAlive ?? []) items.push({
     id: `keepalive:${k.kind}:${k.backend}:${k.profile ?? ""}:${k.since}`, type: "backend", instance: "", reason: "backend_signin",
-    detail: oneLine(k.detail, 320), since: k.since, keepAlive: true, ...(k.owner ? { owner: k.owner } : {}),
+    detail: oneLine(k.detail, 320), since: k.since, keepAlive: true,
     ...(k.signIn ? { signIn: { backend: k.backend, ...(k.profile ? { profile: k.profile } : {}) } } : {}),
   });
 
   for (const issue of inputs.configIssues ?? []) items.push({
-    id: `config:${issue.file}:${issue.since}`, type: "config", instance: "", owner: issue.owner,
+    id: `config:${issue.file}:${issue.since}`, type: "config", instance: "",
     reason: issue.mode === "fallback" ? "config_fallback" : "config_invalid", detail: issue.detail, since: issue.since,
     configIssue: { file: issue.file, line: issue.line, column: issue.column, reason: issue.reason, mode: issue.mode, time: issue.time, since: issue.since },
   });
@@ -496,7 +503,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     reason: hold.side === "member" ? "hub_member_unavailable" : "hub_unavailable", detail: hold.detail, since: hold.since,
   });
   for (const update of inputs.runtimeUpdates ?? []) items.push({
-    id: `runtime-update:${update.key}`, type: "runtime", instance: "", owner: update.owner,
+    id: `runtime-update:${update.key}`, type: "runtime", instance: "",
     reason: "dialog", detail: oneLine(update.detail, 320), since: update.since, runtimeUpdate: true,
   });
 
@@ -563,7 +570,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   for (const item of items) {
     // #2352: a laned card belongs to its lane's world (the admins where its buttons are); the rest to their instance's.
     const home = item.lane ?? item.instance;
-    if (!home) continue;                                            // a card nobody is assigned: the web's only
+    if (!home) continue;                                            // the fleet's own item (M-5657), or its explicit owner's
     const owner = inputs.ownerOf(home);
     if (owner !== undefined) item.owner = owner;
   }
@@ -678,17 +685,24 @@ export function formatQuotaResetTime(resetsAt: number, nowMs: number): string {
   return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
 }
 
-/** §5.0: the items a world's chat surfaces show — only those whose instance it owns. */
-export function itemsForWorld(items: readonly NeedsYouItem[], world: string): NeedsYouItem[] {
-  return items.filter(item => item.owner === world);
+/** M-5657: this world's item, or one of the fleet as a whole where the world may show those (`fleetWide`). */
+const shownIn = (item: NeedsYouItem, world: string, fleetWide: boolean): boolean =>
+  item.owner === undefined ? fleetWide && item.fleetWide === true : item.owner === world;
+
+/**
+ * §5.0: the items a world's chat surfaces show — those whose instance it owns, and with `fleetWide` (a world that has
+ * fleet admins, M-5657) the fleet's own items. An item with neither is the web's only.
+ */
+export function itemsForWorld(items: readonly NeedsYouItem[], world: string, fleetWide = false): NeedsYouItem[] {
+  return items.filter(item => shownIn(item, world, fleetWide));
 }
 
 /**
  * #2352: one live message's items — a world's General (`lane` null: everything of the world without a lane) or one
  * lane's channel (that lane's cards only).
  */
-export function itemsForLane(items: readonly NeedsYouItem[], world: string, lane: string | null): NeedsYouItem[] {
-  return items.filter(item => item.owner === world && (item.lane ?? null) === lane);
+export function itemsForLane(items: readonly NeedsYouItem[], world: string, lane: string | null, fleetWide = false): NeedsYouItem[] {
+  return items.filter(item => shownIn(item, world, fleetWide) && (item.lane ?? null) === lane);
 }
 
 /** #2352: the lanes a world's items name now. */
@@ -779,7 +793,7 @@ export function renderLiveMessage(
     return l.link ? `${head} · ${l.link}` : head;
   });
   if (lines.length > shown.length) body.push(t("needs.live_more", lines.length - shown.length));
-  const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed").map(l => l.item)
+  const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed" || l.item.reason === "mcp_missing").map(l => l.item)
     .sort((a, b) => (b.newestSince ?? b.since) - (a.newestSince ?? a.since)).slice(0, LIVE_MAX_ACKS);
   const quota = shown.filter(l => !!l.item.quotaGroup).map(l => l.item).slice(0, LIVE_MAX_ACKS);
   const tasks = shown.filter(l => l.item.type === "task" && l.item.card).map(l => l.item).slice(0, LIVE_MAX_TASKS);

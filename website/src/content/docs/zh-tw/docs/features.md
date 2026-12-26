@@ -16,13 +16,19 @@ description: Fleet 跑起來之後會做的事。
 General：→ 交給 infra-agent
 ```
 
-Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。
+Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。Grok 和 Antigravity 的 Agent 也可以用 ACP 執行，不用終端機。
+
+**首次使用雙 Agent 試跑。** 全新安裝時，General 會主動提一次：從你已登入的 CLI 或模型挑兩個 Agent 跑同一個小任務，並排比較後留一個。它會先說明兩個都會用到你的額度，回報並排結果，經你確認才刪掉落選的。拒絕就不再問，之後想試隨時開口。
 
 ## Web 儀表板
 
 開啟輸入框下方的「專注」，就能隱藏工具步驟和 Agent 之間的往來。這個瀏覽器的所有對話和分頁都會沿用這項選擇。按「顯示全部」就能再看到隱藏的內容。
 
-已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，再將內容貼入遮罩欄位。Agent 在對話中收到名稱和路徑。這台電腦的使用者和共用該資料夾的其他 Agent 都能讀取檔案。
+已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，把內容貼進遮罩欄位（可以是多行），再選「機密」（Agent 可以讀取）或「極機密」（Agent 只能使用、不能讀取）。AgEnD 會加密機密，並存放在 Agent 工作區之外。Agent 用 `agend secret exec` 使用已儲存的內容，極機密無法透過 `agend secret get` 讀取。只有儲存它的人能在之後允許 Agent 讀取。刪除 Agent 會移除它已儲存的機密，替換 Agent 則會保留。原有的機密會移轉成「機密」。如果退回舊版，需要重新輸入。
+
+**子主題。** 在網頁聊天的訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」，就能把對話分出一個子聊天。子主題是這個 Agent 的副本，有自己的 worktree 和分支，從最近的訊息和你的說明開始，封存時會為原本的 Agent 寫一份結論。Agent 也可以提議，要等你按「開始」才會開。見[子主題](/AgEnD/zh-tw/docs/web-guide/#子主題)。
+
+**常用訊息。** 在 Agent 或團隊的設定中儲存常傳的訊息，輕點一下就能傳送：網頁聊天在輸入框上方，Telegram 是輸入框下方的按鈕，Discord 則輸入 `/q`。見[常用訊息](/AgEnD/zh-tw/docs/web-guide/#常用訊息)。
 
 「high（預設）」表示這個 Agent 沒有指定推理強度，CLI 回報目前使用 high。你指定的強度會優先顯示。支援推理強度的 Agent 在你未指定、CLI 也未回報時會顯示「auto」。
 
@@ -32,13 +38,13 @@ Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。
 
 Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表板。它是一個有側邊欄的 app：
 
-- **聊天**（`/ui`）— 從瀏覽器跟任何 instance 說話。它和那個 instance 的 Telegram 或 Discord topic 是**同一段對話**：你送出的訊息會在 topic 裡顯示成 `🌐 <你的名字>: …`，agent 的回覆兩邊都看得到。可以傳檔案和圖片、按 **Stop** 停止，還有打勾顯示每則訊息走到哪一步。用 ↩ 或 R 回覆指定訊息；從網頁送出的回覆，在 Discord 和 Telegram 上也會是原生回覆。完全沒有聊天平台的 fleet 也能只靠儀表板運作。
+- **聊天**（`/ui`）— 從瀏覽器跟任何 instance 說話。它和那個 instance 的 Telegram 或 Discord topic 是**同一段對話**：你送出的訊息會在 topic 裡顯示成 `🌐 <你的名字>: …`，agent 的回覆兩邊都看得到。可以傳檔案和圖片、按「停止回覆」，還有打勾顯示每則訊息走到哪一步。用 ↩ 或 R 回覆指定訊息；從網頁送出的回覆，在 Discord 和 Telegram 上也會是原生回覆。完全沒有聊天平台的 fleet 也能只靠儀表板運作。
 - **Fleet**（`/ui/fleet`）— **任務**看板（專案、主任務與子任務，附留言、依賴關係和歷史紀錄）、排程和 team，一張 General、team 與 instance 加上即時狀態的**組織圖**（組織圖也有**辦公室**檢視，把 fleet 畫成像素風辦公室），以及 prompt cache 的**快取**分析、**用量**、**授權**和**主機狀態**。標題列的**文件**會開啟這個網站。
 - **搜尋**（Ctrl+K，或 ⌘K）— 搜尋聊天訊息、agent 之間的訊息和任務，依 agent 分組。在聊天裡按 Ctrl+F 只搜那一個 agent。登入的管理員什麼都搜得到；受信任的訪客能搜尋它看得到的聊天。從 2.3.1 起索引預設不限天數（`web.search.retention_days` 未設定或 0；上限 30 萬筆；2.3.0 仍保留 90 天）。
 - **等你處理**（`/ui/needs`）— 所有 bot 等你處理的事集中在一個清單：權限詢問、卡住通知、登入、無法確認送達的訊息。在任何地方處理掉，每個清單都會消失。開啟 `needs_you.task_board` 後，等你處理的任務看板卡片也會加入這個清單。
 - **檢視**（`/view`）— 每個 agent 的即時終端畫面、名單、AI 訂閱用量，以及每個 agent 的個人資料和頭像。
 - **紀錄** — 每個 instance 一份：Claude Code、Codex、Antigravity 和 Grok 會顯示從 agent 的 transcript 讀出的每則 prompt、回覆和工具呼叫，加上當機、重啟等 fleet 事件；其他後端只顯示 fleet 事件。預設關閉；fleet 管理員在**設定 → 網頁儀表板**（`web.log_tab`）打開。
-- **設定**（`/settings`）— agent、Runtime、AI 帳號與金鑰、Agent 預設值、通知、聊天、網頁儀表板、存取與安全、Hub 和進階，先暫存再一起套用。Bot token 在這裡輸入，存檔前會先向平台確認是哪個 bot。在 **網頁儀表板** 下可以找到 App 圖示（「加入主畫面」時顯示的圖）。
+- **設定**（`/settings`）— agent、Runtime、AI 帳號與金鑰、Agent 共用設定、通知、聊天、網頁儀表板、存取與安全、Hub 和進階，先暫存再一起套用。Bot token 在這裡輸入，存檔前會先向平台確認是哪個 bot。在 **網頁儀表板** 下可以找到 App 圖示（「加入主畫面」時顯示的圖）。
 
 冷啟動或完整重啟時，儀表板會在所有 agent 啟動完成前就打開，並顯示每個 agent 的啟動進度。
 
@@ -62,19 +68,21 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 
 建立和替換 instance 需要允許它的工具權限組：`coordinator` 和 `full`（以及 General instance 自己的權限組）可以 `create_instance`、`start_instance`；`coordinator`、`full` 和 General instance 自己的權限組能 `replace_instance`。一般的 worker 可以把工作交給同儕，但不能生出同儕。見[工具權限組](/AgEnD/zh-tw/docs/configuration/#工具權限組)。
 
+Agent 可以刪除或替換自己，以及自己用 `create_instance` 或 `deploy_template` 建立的 Agent。General 可以刪除或替換其他 Agent。誰建立了哪個 Agent 由 AgEnD 自己記在 fleet.yaml 裡，無法從設定修改。Agent 自己的 worktree 有尚未提交的變更時，`delete_instance` 會被拒絕，直到它提交變更，或加上 `discard_changes: true`。
+
 `create_instance` 吃 `branch` 參數，會把新 agent 放進自己的 git worktree。
 
 ## 聯絡核准
 
-在「受限模式」的 ClassicBot 房間裡，不是 Fleet 管理員的人要求 Agent 把工作轉交給另一個 Agent 時，什麼都不會送出，要等目標 Agent 的管理員按「核准這一次」或「拒絕」。用 `/start` 建立房間時會選模式，只有 Fleet 管理員能選「自由模式」；既有的房間保留原本的模式。「長期允許」讓同一個人同類的申請在 1、7 或 30 天內不用再逐次核准。每個 Agent 的「權限」分頁顯示房間模式、核准人、長期允許與紀錄，「Fleet → 授權」列出所有申請。工具防護目前只涵蓋 Claude Code，其他 AI 工具維持原本的權限。較新的「依請求核准聯絡」設定在 2.4.0 鎖定，還不能開啟。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)。
+在「受限模式」的 ClassicBot 房間裡，不是 Fleet 管理員的人要求 Agent 把工作轉交給另一個 Agent 時，什麼都不會送出，要等目標 Agent 的管理員按「核准這一次」或「拒絕」。用 `/start` 建立房間時會選模式，只有 Fleet 管理員能選「自由模式」。既有的房間保留原本的模式。「長期允許」讓同一個人同類的申請在 1、7 或 30 天內不用再逐次核准。每個 Agent 的「權限」分頁顯示房間模式、核准人、長期允許與紀錄，「Fleet → 授權」列出所有申請。工具防護目前只涵蓋 Claude Code（Linux x64 上的 2.1.295、2.1.327 和 2.1.354 到 2.1.358），其他 AI 工具維持原本的權限。較新的「依請求核准聯絡」設定目前鎖定，還不能開啟。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new-2-4/)。
 
 ## 任務板
 
-「Fleet → 任務」放主任務與它的子任務。卡片會開成一整頁，看板可以在「看板」與「清單」之間切換。卡片上的留言會叫醒負責的 Agent，`@Agent` 會叫醒被提到的 Agent；兩個開關都在「設定 → Agent 共用設定 → 進階」，預設開啟，而且每次叫醒仍遵守聯絡規則。Agent 可以把成果以 Markdown 或檔案附在卡片上；完成超過設定天數的卡會移到「封存」。留言可以回覆成討論串，也看得到 Agent 有沒有收到；看板會標出給你的新消息，主任務會顯示子任務的 Agent 在做什麼。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)。
+「Fleet → 任務」放主任務與它的子任務。卡片會開成一整頁，看板可以在「看板」與「清單」之間切換。卡片上的留言會叫醒負責的 Agent，`@Agent` 會叫醒被提到的 Agent。兩個開關都在「設定 → Agent 共用設定 → 進階」，預設開啟，而且每次叫醒仍遵守聯絡規則。Agent 可以把成果以 Markdown 或檔案附在卡片上。完成超過設定天數的卡會移到「封存」。留言可以回覆成討論串，也看得到 Agent 有沒有收到。看板會標出給你的新消息，主任務會顯示子任務的 Agent 在做什麼。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new-2-4/)。
 
 ## AgEnD Hub（實驗性）
 
-Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓成員跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。即使有[加入碼](/AgEnD/zh-tw/docs/hub-join/)，每個人仍須用自己的組織帳號登入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
+Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓成員跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。即使有[加入碼](/AgEnD/zh-tw/docs/hub-join/)，每個人仍須用自己的組織帳號登入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new-2-4/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
 
 ## 按鈕、投票與貼圖
 
@@ -95,6 +103,8 @@ Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動�
 **卡住偵測。** Instance 在一個回合中途畫面停住 10 分鐘（`hang_detector.timeout_minutes`），就會發一則帶兩個按鈕的通知：**強制重啟**，或**繼續等**。它也會出現在**等你處理**。
 
 **換掉 instance。** Session 陷入迴圈或 context 被污染時，`replace_instance` 會原子性地換掉它：收集交接內容、停掉舊的、用同樣的設定和同一個 topic 建新的、把交接內容送過去。
+
+**被中斷的工作。** 更新或重啟約兩分鐘後，AgEnD 會請工作到一半被中斷的 Agent 先檢查哪些已經做完，再繼續工作。只有確定還在同一個對話裡的 Agent 才會收到，以 ACP 執行的 Agent 一律不會收到。當時在回答 Hub 提問、訪客或受限房間的 Agent 不會收到，你自己停止的也不會。要關閉，請設定 `resume_interrupted_work: false`。
 
 **升級之後**，每個既有的 instance 在收到下一則訊息前會先收到一則簡短的「新功能」通知，列出跟 agent 有關的變更，讓接續的 session 知道哪些工具已經變了。
 
@@ -149,7 +159,7 @@ instances:
 
 ## 閒置的 instance
 
-`auto_pause_after` 會在 instance 閒置滿指定分鐘數後暫停它。tmux 視窗保留、CLI 掛起，來訊息時約 30 秒醒來。正在產生回應的 instance 永遠不會被暫停。
+`auto_pause_after` 會在 instance 閒置滿指定分鐘數後暫停它。tmux 視窗會保留，CLI 會結束。收到訊息時，它約 30 秒就會重新啟動並接續原本的對話。正在產生回應的 instance 永遠不會被暫停。
 
 `warm_cap` 限制同時常駐的 instance 數量。超過時，**最久沒動作的閒置** instance 會被暫停讓位 — 即使它自己的閒置計時還沒到。General instance 永遠不會被踢。
 
@@ -159,7 +169,7 @@ defaults:
   warm_cap: 15
 ```
 
-兩個都預設關閉（`0`），要自己設。
+`warm_cap` 預設關閉（`0`），要自己設。新的 Fleet 一開始就有 `auto_pause_after: 120`，舊的 Fleet 沒有這個設定時就是關閉。
 
 ## 排程工作
 
@@ -176,13 +186,13 @@ Agent：→ create_schedule(cron: "0 9 * * *", …)
 
 ## 從手機操作
 
-**取消。** 訊息送到 agent 後，topic 或頻道裡會出現一個 🛑 Cancel 按鈕，按下就中斷生成；30 秒後它也會顯示 agent 已經做了多久。`/cancel` 效果一樣。Web 聊天則有 **Stop**。
+**取消。** 訊息送到 agent 後，topic 或頻道裡會出現一個 🛑 Cancel 按鈕，按下就中斷生成；30 秒後它也會顯示 agent 已經做了多久。`/cancel` 效果一樣。Web 聊天則有「停止回覆」。
 
 **插話。** `/steer <訊息>` 直接插進 agent 目前的回合，不用等它做完（Claude Code、Codex、Grok、Muse 與經驗證的 Kiro TUI 版本；不支援的啟動模式會拒絕 `/steer`，請另送一般訊息）；`/btw <訊息>` 問個旁支問題而不打斷它（Claude Code）。
 
 **送達狀態。** 你的訊息上的反應會顯示它走到哪一步。Discord：👀 已接收、⏳ 排隊中、✅ 已送達、❌ 失敗。Telegram 能用的反應比較少，所以送達前都是 👀，失敗是 👎。兩邊都能用 `status_emojis` 自訂。
 
-**權限詢問**會變成按鈕 — 不用打開終端機就能同意或拒絕一次工具呼叫。
+**權限詢問**會變成按鈕 — 不用打開終端機就能同意或拒絕一次工具呼叫。OpenCode 1 的詢問要到 Agent 的「檢視」回答。
 
 **語音訊息**在有設 `GROQ_API_KEY` 時會用 Groq Whisper 轉成文字。
 
@@ -218,11 +228,13 @@ teams:
 
 **HTML 匯出** — `agend export-chat` 把一段日期範圍（`--from`、`--to`）內的 fleet 活動寫成一個獨立的 HTML 檔。
 
+**備份** — `agend export --restore` 備份每個 Agent 目前的對話，包含 Fleet 設定、登入資訊和機密，不含舊對話和快取。
+
 ## 更新
 
 `agend update`（或在聊天裡 `/update`）會安裝你目前頻道上的最新版 — stable、`--beta` 或 `--alpha` — 然後重啟 fleet。見 [Beta 與 Alpha 更新頻道](https://github.com/songsid/AgEnD/blob/main/docs/features.zh-TW.md#beta-與-alpha-更新頻道-beta-and-alpha-update-channels)。
 
-有新版時，General 會貼一張更新卡片：「立即更新」、「閒置時更新」、「今晚」或「先不要」（隱藏 7 天）。輸入 `/update` 會列出選項；直接輸入 `/update now` 或在網頁按「立即更新」則只顯示進度，只有 Fleet 管理員的選擇才算數。網頁上的更新橫幅也是同一張卡片，可以用「選個時間」挑今晚、明天早上或自選日期時間；「設定 → 版本與更新」也會顯示它，以及這台機器能做到什麼（「這台機器的更新」）、「這些時段不更新」和固定版本。每次從網頁、聊天或 Hub 更新前，AgEnD 會先確認這份安裝能安全更新：它就是 npm 會更新的那份安裝、PATH 上的 `agend` 是同一個檔案、可以寫入而且空間足夠、新版能在這台的 Node 上執行、連得到更新來源，而且沒有其他 Fleet 或更新共用它。任何一項不符，更新就停下並說明原因，不做任何變更。要回到舊版，請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)的「回退到 2.3.5」。
+有新版時，General 會貼一張更新卡片：「立即更新」、「閒置時更新」、「今晚」或「先不要」（隱藏 7 天）。輸入 `/update` 會列出選項。直接輸入 `/update now` 或在網頁按「立即更新」則只顯示進度，只有 Fleet 管理員的選擇才算數。網頁上的更新橫幅也是同一張卡片，可以用「選個時間」挑今晚、明天早上或自選日期時間。「設定 → 版本與更新」也會顯示它，以及這台機器能做到什麼（「這台機器的更新」）、「這些時段不更新」和固定版本。每次從網頁、聊天或 Hub 更新前，AgEnD 會先確認這份安裝能安全更新：它就是 npm 會更新的那份安裝、PATH 上的 `agend` 是同一個檔案、可以寫入而且空間足夠、新版能在這台的 Node 上執行、連得到更新來源，而且沒有其他 Fleet 或更新共用它。任何一項不符，更新就停下並說明原因，不做任何變更。要回到 2.4，請見[回到 2.4](/AgEnD/zh-tw/docs/whats-new/#回到-24)。
 
 ## 後端
 
@@ -237,7 +249,7 @@ teams:
 | OpenCode（1.x） | 原有的 OpenCode 1.x 後端 |
 | OpenCode 2 | 獨立的主機後端（`opencode2`），另外安裝於 `~/.opencode/agend-v2`，保留原本的 1.x |
 
-每個後端都會透過自己的管道收到完整的 fleet 指示（system prompt 檔、`AGENTS.md`、它的 agent 設定）；MCP server 的 `instructions` 欄位只帶一份精簡的約定。見 [Fleet context 注入機制](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md#fleet-context-注入機制)。
+每個後端都會透過自己的管道收到完整的 fleet 指示（system prompt 檔、`AGENTS.md`、它的 agent 設定）。MCP server 的 `instructions` 欄位只帶一份精簡的約定。AgEnD 加給 Claude Code、Codex 和 Antigravity Agent 的說明更精簡了，安全、回覆和核准規則不變。在 Antigravity 上，長說明比較不會碰到規則檔被截斷的上限。見 [Fleet context 注入機制](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md#fleet-context-注入機制)。
 
 ## 擴充
 
@@ -248,7 +260,7 @@ teams:
 
 ## 限制
 
-- 只支援 macOS 和 Linux。Windows 請用 WSL — [Windows 安裝程式](/AgEnD/zh-tw/install-windows/)會幫你裝好
+- AgEnD 在 macOS 和 Linux 上執行。Windows 請用 WSL：[Windows 安裝程式](/AgEnD/zh-tw/install-windows/)會幫你裝好。實驗性的 [Windows Runtime](/AgEnD/zh-tw/docs/windows-runtime/) 也能讓 Agent 使用 Windows 上的 CLI
 - 全域 `enabledPlugins` 裡有官方 Telegram 外掛會造成 409 polling 衝突
 - Agent 預設跳過權限確認在跑，除非你替 instance 設 `skipPermissions: false`。把它指向你在乎的東西之前，先讀安全性說明
 

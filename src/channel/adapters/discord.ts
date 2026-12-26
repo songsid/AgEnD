@@ -108,6 +108,19 @@ function isDiscordNotHere(err: unknown): boolean {
   const message = String((err as { message?: unknown } | null)?.message ?? "");
   return (err as { code?: unknown } | null)?.code === undefined && /is not a text channel|Cannot send to Discord channel/.test(message);
 }
+
+/** A button prompt's text as one Discord message. */
+function promptBody(alert: AlertData): { content: string; allowedMentions?: { parse: [] } } {
+  const text = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
+  // Keep the warning visible even if the cut crosses a spoiler or a code block.
+  // Break embedded fences before budgeting the two outer fences and newlines.
+  if (!alert.literalText && text.length <= DISCORD_MAX_LENGTH) return { content: text };
+  return {
+    content: ["```", alertPreview(text.replace(/``(?=`)/g, "``\u200b"), DISCORD_MAX_LENGTH - 8, alert.clippedApproval), "```"].join("\n"),
+    allowedMentions: { parse: [] },
+  };
+}
+
 const GATEWAY_WATCHDOG_INTERVAL_MS = 30_000;
 const GATEWAY_STALE_MIN_MS = 180_000;
 const GATEWAY_RECONNECT_WAIT_MS = 30_000;
@@ -2395,16 +2408,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       const channelId = opts?.threadId ?? chatId;
       const channel = await this._fetchTextChannel(channelId);
 
-      const text = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
-      // Keep the warning visible even if the cut crosses a spoiler or a code block.
-      // Break embedded fences before budgeting the two outer fences and newlines.
-      const literal = alert.literalText || text.length > DISCORD_MAX_LENGTH;
-      const content = literal
-        ? ["```", alertPreview(text.replace(/``(?=`)/g, "``\u200b"), DISCORD_MAX_LENGTH - 8, alert.clippedApproval), "```"].join("\n")
-        : text;
       const msg = await channel.send({
-        content,
-        ...(literal ? { allowedMentions: { parse: [] } } : {}),
+        ...promptBody(alert),
         components: buttonRows(alert.choices),
       });
       // The address this adapter's own callbacks report for these buttons
@@ -2436,7 +2441,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(opts?.threadId ?? chatId);
     const msg = await channel.messages.fetch(messageId);
     await msg.edit({
-      content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH),
+      // A prompt's next step reads as its first post does: a cut is marked, never silent.
+      ...(alert.type === "interactive_prompt" ? promptBody(alert) : { content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH) }),
       components: buttonRows(alert.choices ?? []),
     });
   }

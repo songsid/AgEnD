@@ -1,6 +1,6 @@
 /** Window-local diagnostics only. Never store URLs, parameters, identities or transaction contents. */
 const routes = new Set(`
-  admin/assistant admin/assistant/usage admin/company-join admin/company-join/invitations admin/dashboard
+  admin/agent-tests admin/assistant admin/assistant/usage admin/company-join admin/company-join/invitations admin/dashboard
   admin/email admin/email/test admin/enrolment-codes admin/fleet-updates admin/overview admin/pairings
   admin/people-index admin/people-index/refresh admin/people/check admin/people/known admin/people/permissions
   admin/preview-shares admin/recommended-version admin/recommended-version/preview admin/rooms admin/rooms/creators
@@ -23,7 +23,7 @@ const dynamic = `
   admin/fleets/*/revoke admin/fleets/*/exposures admin/exposures/*/freeze admin/rooms/* admin/rooms/*/join
   security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop fleets/*/revoke
   notices/*/ack notices/*/review roles/notices/*/ack agent-messages/* grants/*/extend grants/*
-  exposures/*/grant-subjects/search exposures/*/activity exposures/*/rooms exposures/*/sharing teams/*
+  exposures/*/grant-subjects/search exposures/*/activity exposures/*/rooms exposures/*/sharing exposures/*/test teams/*
   agent-requests/* agent-requests/*/accept agent-requests/*/decline invitations/*/accept invitations/*/decline
   rooms/*/own-agent-candidates rooms/candidates/group/* rooms/*/agent-requests rooms/*/agent-requests/*
   rooms/*/invitations rooms/*/invitations/* rooms/* rooms/*/members rooms/*/members/* rooms/*/read

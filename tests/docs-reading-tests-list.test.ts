@@ -30,6 +30,9 @@ function readsDocs(source: string): boolean {
   if (/website\/\$\{path\}/.test(source) && /src\/content\/docs/.test(source)) return true;
   if (/join\(\s*import\.meta\.dirname,\s*['"]\.\.['"],\s*file\)/.test(source) && /['"]docs\//.test(source)) return true;
   if (/src\/content\/notes/.test(source) && /readFileSync|readdirSync/.test(source)) return true;
+  // M-5541: a site page named by its path and read here, however the path is put together (#6004's CI found
+  // muse-door-real-path-m4320 this way). A scratch repository's own files (r.commit) don't count.
+  if (/['"`]website\/src\/content\/docs/.test(source) && /readFileSync|readdirSync/.test(source) && !/\br\.commit\(/.test(source)) return true;
   return false;
 }
 

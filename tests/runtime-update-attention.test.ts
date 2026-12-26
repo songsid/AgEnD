@@ -18,12 +18,12 @@ function fleet() {
   const fm=new FleetManager(root) as any;fleets.push(fm);fm.fleetConfig={defaults:{},instances:{}};return fm;
 }
 it.each(["en","zh-TW"] as const)("a failed target is one stable, display-only owner notice (%s)",locale=>{
-  setLocale(locale);const m=machine(), inputs=runtimeUpdateAttention([m],t,"world"), items=deriveNeedsYou({...base,runtimeUpdates:inputs});
-  expect(items).toHaveLength(1);expect(items[0]).toMatchObject({type:"runtime",instance:"",owner:"world",reason:"dialog",runtimeUpdate:true,since:5});
-  expect(items[0].detail).toContain("Fake desktop");expect(items[0].detail).toContain(target.version);expect(items[0].detail).toContain("aaaaaaaa");
+  setLocale(locale);const m=machine(), inputs=runtimeUpdateAttention([m],t), items=deriveNeedsYou({...base,runtimeUpdates:inputs});
+  expect(items).toHaveLength(1);expect(items[0]).toMatchObject({type:"runtime",instance:"",reason:"dialog",runtimeUpdate:true,since:5});
+  expect(items[0].owner).toBeUndefined();expect(items[0].detail).toContain("Fake desktop");expect(items[0].detail).toContain(target.version);expect(items[0].detail).toContain("aaaaaaaa");
   expect(items[0].detail).not.toContain("runtime.update.");expect(items[0].actions).toBeUndefined();expect(items[0].nonce).toBeUndefined();
   const changed=machine();changed.updateReport!.reportedAt=50;
-  expect(deriveNeedsYou({...base,runtimeUpdates:runtimeUpdateAttention([changed],t,"world")})[0].id).toBe(items[0].id);
+  expect(deriveNeedsYou({...base,runtimeUpdates:runtimeUpdateAttention([changed],t)})[0].id).toBe(items[0].id);
   expect(renderSignature([{...items[0],runtimeUpdate:undefined}],100)).not.toBe(renderSignature(items,100));
   for(const status of [{state:"current"},{state:"pending",target},{state:"manual",reason:"shared"}] as const){m.updateReport!.status=status;expect(runtimeUpdateAttention([m],t)).toEqual([]);}
   m.updateReport!.status={state:"failed",target};m.status="revoked";expect(runtimeUpdateAttention([m],t)).toEqual([]);

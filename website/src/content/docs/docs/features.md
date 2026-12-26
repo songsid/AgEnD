@@ -16,13 +16,19 @@ You: get the deploy script working on the staging box
 General: → delegating to infra-agent
 ```
 
-Instances run in tmux, so closing your terminal changes nothing.
+Instances run in tmux, so closing your terminal changes nothing. Grok and Antigravity agents can also run over ACP, with no terminal.
+
+**First-run trial.** On a new install, General may once offer to run the same small task on two agents side by side, picked from your signed-in CLIs or models, and keep one. It says first that both will use your quota, reports a side-by-side summary, and deletes the other only after you confirm. Saying no drops the offer for good; you can still ask for it later.
 
 ## The web dashboard
 
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
 
-For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose **Secret**, which the agent can read, or **Top secret**, which it can use but not read. AgEnD stores secrets encrypted outside the agent's workspace. Agents use saved values with `agend secret exec`, and a top secret can't be read through `agend secret get`; only the person who saved it can later let the agent read it. Deleting an agent removes its saved secrets, and replacing it keeps them. Existing secrets move to the encrypted store as **Secret**; if you go back to an older version, enter them again.
+
+**Sub-topics.** Branch a web chat conversation into a child chat with **Branch into a sub-topic** on a message or **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch, starts from the recent messages and your brief, and writes a conclusion for the parent agent when you archive it. An agent can propose one, but only your **Start** opens it. See [Sub-topics](/AgEnD/docs/web-guide/#sub-topics).
+
+**Quick replies.** Save messages you send often in an agent's or team's settings and send one with a tap: above the message box in the web chat, as buttons under the message box in Telegram, or with `/q` in Discord. See [Quick replies](/AgEnD/docs/web-guide/#quick-replies).
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
@@ -32,13 +38,13 @@ Under **Settings → Access & security → Personal assistant** on the local das
 
 The fleet serves a dashboard on `127.0.0.1`, on `health_port` (default 19280). It is one app with a sidebar:
 
-- **Chat** (`/ui`) — talk to any instance from the browser. It is the same conversation as its Telegram or Discord topic: what you send is echoed there as `🌐 <your name>: …`, and the agent's replies show in both. Files and images, **Stop**, and ticks showing how far each message got all work. Reply to a message with ↩ or R; a reply sent from the web is a native reply on Discord and Telegram too. A fleet with no chat platform at all can be run from the dashboard alone.
+- **Chat** (`/ui`) — talk to any instance from the browser. It is the same conversation as its Telegram or Discord topic: what you send is echoed there as `🌐 <your name>: …`, and the agent's replies show in both. Files and images, **Stop reply**, and ticks showing how far each message got all work. Reply to a message with ↩ or R; a reply sent from the web is a native reply on Discord and Telegram too. A fleet with no chat platform at all can be run from the dashboard alone.
 - **Fleet** (`/ui/fleet`) — the **Tasks** board (projects, main tasks and subtasks, with comments, dependencies and history), schedules and teams, an **Org chart** of General, teams and instances with their live state, which also has an **Office** view (the fleet drawn as a pixel-art office), and prompt-cache **Cache** analysis, **Usage**, **Authorizations** and **Host health**. **Docs** in its header opens this site.
 - **Search** (Ctrl+K, or ⌘K) — finds chat messages, messages between agents and tasks, grouped by agent. In a chat, Ctrl+F searches only that agent. Signed-in admins search everything; trusted guests search the chats they can see. From 2.3.1 the index has no age limit by default (`web.search.retention_days` unset or 0; 300,000-row cap; 2.3.0 keeps 90 days).
 - **Needs you** (`/ui/needs`) — everything waiting on you, from every bot, in one list: permission prompts, hang alerts, sign-ins, deliveries that could not be confirmed. Something handled anywhere leaves every list. Task Board cards that wait on you join it when `needs_you.task_board` is on.
 - **View** (`/view`) — every agent's live terminal, the roster, AI subscription usage, and each agent's profile and avatar.
 - **Log** — per instance: on Claude Code, Codex, Antigravity and Grok, each prompt, reply and tool call, read from the agent's transcript, plus fleet events such as crashes and restarts; other backends show the fleet events only. Off by default; a fleet admin turns it on in **Settings → Web dashboard** (`web.log_tab`).
-- **Settings** (`/settings`) — agents, runtimes, AI accounts & keys, agent defaults, notifications, chat, web dashboard, access & security, hub and advanced, staged and applied together. Bot tokens are entered here and checked with the platform before anything is saved. Under **Web dashboard** you also find the app icon (what **Add to Home Screen** shows).
+- **Settings** (`/settings`) — agents, runtimes, AI accounts & keys, shared agent settings, notifications, chat, web dashboard, access & security, hub and advanced, staged and applied together. Bot tokens are entered here and checked with the platform before anything is saved. Under **Web dashboard** you also find the app icon (what **Add to Home Screen** shows).
 
 On a cold start or a full restart the dashboard opens before every agent has started, and shows each agent's progress.
 
@@ -62,19 +68,21 @@ Three tools do most of the work:
 
 Starting and replacing instances needs a tool profile that allows it: `coordinator` and `full` (and the General instance's own profile) can `create_instance` and `start_instance`, and `coordinator`, `full` and the General instance's own profile can `replace_instance`. An ordinary worker can hand work to a peer and cannot spawn one. See [Tool profiles](/AgEnD/docs/configuration/#tool-profiles).
 
+An agent may delete or replace itself or an agent it created with `create_instance` or `deploy_template`; General can delete or replace other agents. AgEnD records who created each agent in fleet.yaml itself, and Settings can't change it. `delete_instance` is refused while the agent's own worktree has uncommitted changes, until it commits them or passes `discard_changes: true`.
+
 `create_instance` takes a `branch`, which puts the new agent in its own git worktree.
 
 ## Contact approvals
 
-In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admin asks an agent to pass work to another agent, nothing is sent until the target agent's admin presses **Approve once** or **Decline**. `/start` asks for the mode when you create a room, and only fleet admins can pick **Free**; existing rooms keep theirs. A standing grant lets the same person's requests of the same kind through for 1, 7 or 30 days. Each agent's **Permissions** tab shows its room mode, approvers, grants and history, and **Fleet → Authorizations** lists every request. The tool guard covers Claude Code only; other AI tools keep their normal permissions. The newer **Request-based contact approvals** setting is locked in 2.4.0 and can't be turned on yet. See [What's new in 2.4](/AgEnD/docs/whats-new/#contact-approvals-and-permissions).
+In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admin asks an agent to pass work to another agent, nothing is sent until the target agent's admin presses **Approve once** or **Decline**. `/start` asks for the mode when you create a room, and only fleet admins can pick **Free**; existing rooms keep theirs. A standing grant lets the same person's requests of the same kind through for 1, 7 or 30 days. Each agent's **Permissions** tab shows its room mode, approvers, grants and history, and **Fleet → Authorizations** lists every request. The tool guard covers Claude Code only (2.1.295, 2.1.327 and 2.1.354 to 2.1.358, on Linux x64); other AI tools keep their normal permissions. The newer **Request-based contact approvals** setting is locked and can't be turned on yet. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#contact-approvals-and-permissions).
 
 ## The task board
 
-**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](/AgEnD/docs/whats-new/#task-board).
+**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#task-board).
 
 ## AgEnD Hub (experimental)
 
-The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
+The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
 
 ## Buttons, polls and stickers
 
@@ -95,6 +103,8 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 **Hang detection.** When an instance's screen stops changing in the middle of a turn for 10 minutes (`hang_detector.timeout_minutes`), you get a notification with two buttons: **Force restart**, or **Keep waiting**. It is also listed in **Needs you**.
 
 **Instance replacement.** When a session is stuck in a loop or its context is polluted, `replace_instance` swaps it atomically: collect handover context, stop the old one, create a new one with the same config and the same topic, deliver the handover.
+
+**Interrupted work.** About two minutes after an update or a restart, AgEnD asks agents that were cut off while working to check what is already done and continue. It asks only an agent that it knows is still in the same conversation, and never one that runs over ACP. Agents that were answering a Hub question, a guest or a restricted room aren't asked, and neither are agents you stopped. Set `resume_interrupted_work: false` to turn it off.
 
 **After an upgrade**, each existing instance gets one short what's-new notice before its next message, listing the agent-facing changes, so a resumed session knows about tools that changed under it.
 
@@ -149,7 +159,7 @@ Scheduled triggers defer themselves when the 5-hour rate limit is over 85% used.
 
 ## Idle instances
 
-`auto_pause_after` pauses an instance after it has been idle that many minutes. The tmux window stays, the CLI is suspended, and a message wakes it in about 30 seconds. An instance that is actively generating is never paused.
+`auto_pause_after` pauses an instance after it has been idle that many minutes. The tmux window stays and the CLI exits. A message starts it again with its conversation, in about 30 seconds. An instance that is actively generating is never paused.
 
 `warm_cap` caps how many instances are resident at once. When the count goes over, the least-recently-active **idle** instance is paused to make room — even if none has hit its own idle timer yet. General instances are never evicted.
 
@@ -159,7 +169,7 @@ defaults:
   warm_cap: 15
 ```
 
-Both are off (`0`) unless you set them.
+`warm_cap` is off (`0`) unless you set it. New Fleets start with `auto_pause_after: 120`; in an older Fleet without the key it is off.
 
 ## Scheduled work
 
@@ -176,13 +186,13 @@ Manage them from the terminal with [`agend schedule`](/AgEnD/docs/cli/#schedules
 
 ## From your phone
 
-**Cancel.** When a message is delivered to an agent, a 🛑 Cancel button is posted in its topic or channel. It interrupts the generation and, after 30 seconds, also shows how long the agent has been working. `/cancel` does the same. The web chat has **Stop**.
+**Cancel.** When a message is delivered to an agent, a 🛑 Cancel button is posted in its topic or channel. It interrupts the generation and, after 30 seconds, also shows how long the agent has been working. `/cancel` does the same. The web chat has **Stop reply**.
 
 **Steer.** `/steer <message>` interjects into the agent's current turn instead of waiting for it to finish (Claude Code, Codex, Grok, Muse and verified Kiro TUI versions; unsupported launches refuse `/steer`; send a normal message instead); `/btw <message>` asks a side question without interrupting (Claude Code).
 
 **Delivery status.** A reaction on your message shows where it got to. On Discord: 👀 received, ⏳ queued, ✅ delivered, ❌ failed. Telegram accepts fewer reactions, so it shows 👀 until delivery and 👎 if it fails. Both are configurable with `status_emojis`.
 
-**Permission prompts** arrive as inline buttons — approve or deny a tool call without opening a terminal.
+**Permission prompts** arrive as inline buttons — approve or deny a tool call without opening a terminal. For OpenCode 1, answer in the agent's **View**.
 
 **Voice messages** are transcribed with Groq Whisper when `GROQ_API_KEY` is set.
 
@@ -218,11 +228,13 @@ A **template** deploys several instances in one command, optionally registering 
 
 **HTML export** — `agend export-chat` writes the fleet's activity over a date range (`--from`, `--to`) as one self-contained HTML file.
 
+**Backup** — `agend export --restore` backs up each agent's current conversation, with Fleet settings, sign-ins and secrets. It leaves out older conversations and caches.
+
 ## Updating
 
 `agend update` (or `/update` in chat) installs the newest version on the channel you are on — stable, `--beta` or `--alpha` — and restarts the fleet. See [Beta and alpha update channels](https://github.com/songsid/AgEnD/blob/main/docs/features.md#beta-and-alpha-update-channels).
 
-When a new version is out, General posts one update card: **Update now**, **Update when idle**, **Tonight** or **Not now** (which hides it for 7 days). Bare `/update` shows the choices. With `/update now` or **Update now** on the web, only progress is shown, and only a fleet admin's choice counts. On the web the update banner is the same card, with **Pick a time** for tonight, tomorrow morning or a day and time; Settings → Version and update shows it too, with what this machine can do (**Updates on this machine**), times not to update and a pinned version. Before every update, from the web, the chat or the Hub, AgEnD checks that this install can be updated safely: that it is the install npm updates, that `agend` on the PATH is the same file, that it can write there and has room, that the new version runs on this Node, that the update source answers, and that no other fleet or update shares it. If a check fails, the update stops, says why and changes nothing. To go back, see [Roll back to 2.3.5](/AgEnD/docs/whats-new/#roll-back-to-235).
+When a new version is out, General posts one update card: **Update now**, **Update when idle**, **Tonight** or **Not now** (which hides it for 7 days). Bare `/update` shows the choices. With `/update now` or **Update now** on the web, only progress is shown, and only a fleet admin's choice counts. On the web the update banner is the same card, with **Pick a time** for tonight, tomorrow morning or a day and time; Settings → Version and update shows it too, with what this machine can do (**Updates on this machine**), times not to update and a pinned version. Before every update, from the web, the chat or the Hub, AgEnD checks that this install can be updated safely: that it is the install npm updates, that `agend` on the PATH is the same file, that it can write there and has room, that the new version runs on this Node, that the update source answers, and that no other fleet or update shares it. If a check fails, the update stops, says why and changes nothing. To go back to 2.4, see [Going back to 2.4](/AgEnD/docs/whats-new/#going-back-to-24).
 
 ## Backends
 
@@ -237,7 +249,7 @@ When a new version is out, General posts one update card: **Update now**, **Upda
 | OpenCode (1.x) | Existing OpenCode 1.x backend |
 | OpenCode 2 | Separate host backend (`opencode2`); installs into `~/.opencode/agend-v2` without replacing 1.x |
 
-Every backend gets the full fleet instructions through its own route (a system-prompt file, `AGENTS.md`, its agent config); the MCP server's `instructions` field carries only a compact contract. See [Fleet instructions and session context](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#fleet-instructions-and-session-context).
+Every backend gets the full fleet instructions through its own route (a system-prompt file, `AGENTS.md`, its agent config); the MCP server's `instructions` field carries only a compact contract. The text AgEnD adds for Claude Code, Codex and Antigravity agents is shorter, with the same safety, reply and approval rules; on Antigravity, long instructions are less likely to reach the point where it cuts a rules file off. See [Fleet instructions and session context](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#fleet-instructions-and-session-context).
 
 ## Extending
 
@@ -248,7 +260,7 @@ Every backend gets the full fleet instructions through its own route (a system-p
 
 ## Limits
 
-- macOS and Linux only. On Windows, use WSL — the [Windows installer](/AgEnD/install-windows/) sets it up
+- AgEnD runs on macOS and Linux. On Windows, use WSL: the [Windows installer](/AgEnD/install-windows/) sets it up. The experimental [Windows Runtime](/AgEnD/docs/windows-runtime/) also runs agents on Windows CLIs
 - The official Telegram plugin in a global `enabledPlugins` causes 409 polling conflicts
 - Agents run with permission checks skipped unless you set `skipPermissions: false` for an instance. Read the security notes before pointing one at something you care about
 
