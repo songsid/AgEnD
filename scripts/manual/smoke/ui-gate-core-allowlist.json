@@ -1,1 +1,32 @@
-{ "overflow": {}, "contrast": {}, "tap": {}, "focus": {} }
+{
+ "overflow": {
+  "phone log div.log-head > span.log-label > span.log-subject.mono": 2
+ },
+ "contrast": {
+  "dark search div#search-opt-0.search-row.on > div.search-row-top > span.search-badge.chat": 1,
+  "dark windows-agent form.windows-agent-composer > div.windows-agent-input > textarea::placeholder": 1,
+  "light chat div.aw-items > div.aw-item.aw-badge-item > span.aw-badge.aw-tone-ok": 1,
+  "light windows-agent form.windows-agent-composer > div.windows-agent-input > textarea::placeholder": 1
+ },
+ "tap": {
+  "phone chat div.chat-meta > span.chat-meta-right > button.focus-switch": 1,
+  "phone chat div.codeblock > div.cb-head > button.chip-btn": 2,
+  "phone chat div.msg.agent > div.msg-tools > button.chip-btn.icon-only": 2,
+  "phone chat div.panel-sub > span.cli-badge > button.cli-badge-btn": 1,
+  "phone chat div.work-line > div.chat-meta > button.chat-meta-left.chat-meta-model": 1,
+  "phone chat span.chat-meta-right > span.webauth-row > button.webauth-why": 1,
+  "phone details ul.tw-lines > li > button.tw-line": 2,
+  "phone log div.panel.p-log > div.log-bar > button.chip-btn": 2,
+  "phone log div.panel.p-log > div.log-bar > button.chip-btn.on": 1,
+  "phone log ol.log-list > li.log-item.k-tool > button.link-btn.log-toggle": 2,
+  "phone needs section.n-group > h2.n-group-head > a": 1,
+  "phone search div.search-box > div.search-head > button.icon-btn": 1,
+  "phone search div.search-box > div.search-head > input.search-input": 1,
+  "phone signin form#form > details.help > summary": 1,
+  "phone windows-agent div.windows-agent-bar > div.windows-agent-btns > button.icon-btn": 1
+ },
+ "focus": {
+  "desk search div.search-box > div.search-head > input.search-input": 1,
+  "phone search div.search-box > div.search-head > input.search-input": 1
+ }
+}
