@@ -28,11 +28,11 @@ async function phone(mode: string | null) {
   shell.shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
   startRouter(pg.window); applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }, { name: "web-two", status: "running", backend: "claude-code" }] });
   await pg.mount(h(shell.Shell, { panels: new Map(["chat", "view", "fleet", "settings", "needs"].map(k => [k, Stub])), onNewInstance() {} })); await settle(3);
-  const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<{ from: string; to: string; steps: number; wait: number; ms: number }> = [];
+  const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<{ from: string; to: string; steps: number; wait: number; ms: number }> = [], runs: Array<{ startTime: number | null }> = [];
   const place = (el: any, bottom: number, height: number) => {
     // As a browser: the box with the transform it has (app.css), where the lift put it.
     el.getBoundingClientRect = () => { let b = bottom; for (let n = el; n; n = n.parentNode) b -= parseFloat(n.style?.["--kb-lift"]) || 0; return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
-    el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration }); setTimeout(() => run.onfinish?.(), 0); return run; };
+    el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any, startTime: null as number | null }; runs.push(run); slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration }); setTimeout(() => run.onfinish?.(), 0); return run; };
   };
   place(q("#dock"), 844, 104); place(q("#scroller"), 740, 640); place(q("#latest"), 740, 0); q("#thread").getBoundingClientRect = () => ({ bottom: 740 });
   place(q("#cbox"), 810, 60);
@@ -46,7 +46,7 @@ async function phone(mode: string | null) {
   };
   const lifted = (sel = "#cbox") => ({ on: q(sel).getAttribute("data-kb-lifted") !== null, by: q(sel).style["--kb-lift"] || null });
   const state = () => { look(); return { height: el.style.height || null, kbOpen: el.classList.contains("kb-open"), still: el.getAttribute("data-kb-still") !== null }; };
-  return { pg, q, view, field, lifted, state, slides, scrolls, heights, place, shell, move, wait: (ms: number) => new Promise(r => setTimeout(r, ms)) };
+  return { pg, q, view, field, lifted, state, slides, runs, scrolls, heights, place, shell, move, wait: (ms: number) => new Promise(r => setTimeout(r, ms)) };
 }
 const STILL = { height: "844px", kbOpen: false, still: true };
 
@@ -70,6 +70,16 @@ describe("box: only the input box moves", () => {
     await f.focus(); await p.view(500); await p.wait(850); await f.leave(); await p.view(844); await p.wait(900);
     const n = p.slides.length; await f.focus(); expect(p.lifted().by).toBe("318px"); await settle(); await p.view(500); await p.wait(60);
     expect(p.slides.slice(n).map((x) => x.to), "one way, nothing left to correct").toEqual(["translateY(-318px)"]);
+  });
+  it("one start for the whole opening: when the real height comes, the box goes on from where the keyboard is (it jumped 25 px ahead)", async () => {
+    const p = await phone("chat"), f = p.field("#box"), doc = (globalThis as any).document, had = Object.getOwnPropertyDescriptor(doc, "timeline"), line = { currentTime: 5000 };
+    Object.defineProperty(doc, "timeline", { configurable: true, value: line });
+    try {
+      await f.focus(); await p.wait(60); const first = p.runs.map((r) => r.startTime); expect(first).toHaveLength(3); expect(typeof first[0]).toBe("number");
+      line.currentTime = 5031; await p.view(500); await p.wait(30);   // the page's clock and the animations' are not read at one moment
+      expect(p.runs.slice(3).map((r) => r.startTime), "box, Latest button and messages: all from the opening's own start").toEqual([first[0], first[0], first[0]]); expect(new Set(first).size).toBe(1);
+      await p.wait(850); await f.leave(); await p.wait(60); expect(p.runs.at(-1)!.startTime, "the way back has its own").toBe(5031);
+    } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
   });
   it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.view(500); await p.wait(850); const n = p.slides.length;

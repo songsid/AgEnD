@@ -28,6 +28,8 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
   mcr.microsoft.com/playwright:v1.64.0-noble node scripts/ci/keyboard-suite.mjs --smokes
 ```
 
+`smoke-phone-keyboard-move-m5688` also measures, on every frame, how far the lifted box is from the keyboard's edge while both move. A shared CI runner draws its frames unevenly, so CI allows 120 px there. It checks closely what doesn't depend on speed: where everything ends, that the page keeps its size, and that no message moves or is hidden. Before you push a change to the movement, run this smoke yourself with `KB_TIGHT=1`, which allows 20 px. Neither run says how it looks on a real iPhone.
+
 ## The cases
 
 | Case | Card / PR | What the person saw |

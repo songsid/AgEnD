@@ -66,7 +66,7 @@ export function way(px, keyboard, up, steps = 24) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0;
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const r of runs.splice(0)) r.cancel?.(); };
@@ -77,7 +77,11 @@ export function createLift() {
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
     const go = () => {
       // One start for all, set outright: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
-      frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime, start = typeof line === "number" ? line - gone : null;
+      // And one for the whole opening: worked out anew when the real height came, it was some ms off (the two clocks are read
+      // at different moments) and the box jumped 25 px ahead of the keyboard.
+      frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
+      const start = since && began != null ? began : typeof line === "number" ? line - gone : null;
+      if (since) began = start;
       for (const [el, places] of ways) {
         const mine = el.animate(places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` })), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
@@ -102,7 +106,7 @@ export function createLift() {
       const first = next.host !== on?.host;
       if (first) {
         stop(); if (on) free();
-        on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS);
+        on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS); began = null;
         if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
       }
       // Its own place: read once, before it is lifted; again only on a page of another height (the phone was turned).
