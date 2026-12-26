@@ -6734,7 +6734,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 416,
+     "line": 417,
      "symbol": "agyPermissionCard"
     },
     {
@@ -6742,7 +6742,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 434,
+     "line": 433,
      "symbol": "AGY_FEEDBACK_SURVEY_TITLE"
     },
     {
@@ -6750,7 +6750,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 475,
+     "line": 474,
      "symbol": "AGY_AUTO_MODE_COMPOSER"
     },
     {
@@ -6758,7 +6758,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 506,
+     "line": 505,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6766,7 +6766,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 507,
+     "line": 506,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6774,7 +6774,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 508,
+     "line": 507,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6782,7 +6782,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 509,
+     "line": 508,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6790,7 +6790,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 512,
+     "line": 511,
      "symbol": "AGY_COLLAPSED_PASTE"
     },
     {
@@ -6798,7 +6798,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 538,
+     "line": 537,
      "symbol": "AGY_QUOTA_MENU_LEGEND"
     },
     {
@@ -6806,7 +6806,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 539,
+     "line": 538,
      "symbol": "AGY_QUOTA_MENU_TITLE"
     },
     {
@@ -6814,7 +6814,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 540,
+     "line": 539,
      "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
     },
     {
@@ -6822,7 +6822,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 540,
+     "line": 539,
      "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
     },
     {
@@ -6830,7 +6830,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 540,
+     "line": 539,
      "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
     },
     {
@@ -6838,7 +6838,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 540,
+     "line": 539,
      "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
     },
     {
@@ -6846,7 +6846,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 541,
+     "line": 540,
      "symbol": "AGY_QUOTA_MENU_NOT_NOW"
     },
     {
@@ -6854,7 +6854,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 583,
+     "line": 582,
      "symbol": "agyQuotaLimitReset.menuMatches"
     },
     {
@@ -6862,7 +6862,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 584,
+     "line": 583,
      "symbol": "agyQuotaLimitReset.warnMatches"
     },
     {
@@ -6870,7 +6870,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 584,
+     "line": 583,
      "symbol": "agyQuotaLimitReset.warnMatches"
     },
     {
@@ -6878,7 +6878,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 778,
+     "line": 777,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -6886,7 +6886,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 781,
+     "line": 780,
      "symbol": "agyTrustDialogState.yes"
     },
     {
@@ -6894,7 +6894,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 782,
+     "line": 781,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -6902,7 +6902,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 818,
+     "line": 817,
      "symbol": "agyTrustCard"
     },
     {
@@ -6910,7 +6910,7 @@
      "kind": "template",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 821,
+     "line": 820,
      "symbol": "agyTrustCard"
     },
     {
@@ -6918,7 +6918,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1506,
+     "line": 1505,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6926,7 +6926,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1512,
+     "line": 1511,
      "symbol": "AntigravityBackend.getErrorPatterns.notice.resets"
     },
     {
@@ -6934,7 +6934,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1530,
+     "line": 1529,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6942,7 +6942,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1531,
+     "line": 1530,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6950,7 +6950,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1531,
+     "line": 1530,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6958,7 +6958,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1537,
+     "line": 1536,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6966,7 +6966,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1537,
+     "line": 1536,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6974,7 +6974,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1537,
+     "line": 1536,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6982,7 +6982,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 1648,
+     "line": 1647,
      "symbol": "AntigravityBackend.getRuntimeDialogs.pattern"
     },
     {
