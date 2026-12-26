@@ -150,7 +150,7 @@ AgEnD 把每個工作變成聊天室裡的一個頻道。在手機上就找得�
 
 ## 同一個 fleet，同時接兩個平台
 
-Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定），兩邊的 instance 可以互相傳訊、委派。加上第二個平台時，quickstart 會詢問是否為該平台建立專屬的 General（例如 `general-discord`），讓那裡不在任何 agent 主題裡的訊息也有人接收。
+Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定），兩邊的 Agent 可以互相傳訊、委派。加上第二個平台時，quickstart 會詢問是否為該平台建立專屬的 General（例如 `general-discord`），讓那裡不在任何 agent 主題裡的訊息也有人接收。
 
 - 每個群組、topic、頻道都是各自獨立的 instance。
 - 兩邊的聊天紀錄**不會**自動同步。
