@@ -1,5 +1,5 @@
 /** Real pairing, transport floor, SQLite and group/audit libraries. Inert directory/session callbacks, no HTTP/native claim. */
-import { HubPairingNotices, HUB_PAIRING_NOTICES_MIGRATION } from "../src/hub/pairing-notices.js";
+import { HubPairingNotices, HUB_PAIRING_NOTICES_MIGRATION, PAIRING_NOTICE_RECONCILE_INTERVAL_MS } from "../src/hub/pairing-notices.js";
 import type { HubQuickPairingNotice } from "../src/hub/pairing.js";
 import type { HubLinkContext } from "../src/hub/server.js";
 import Database from "better-sqlite3";
@@ -26,7 +26,7 @@ function fixture() {
   const audit = createHubAudit({ db, contentKey: randomBytes(32), now: clock });
   const append = vi.fn((...args: Parameters<typeof audit.appendInTransaction>) => audit.appendInTransaction(...args));
   const store = new HubTransportStore(db, { floor: { read: () => floor, raise: n => { floor = n; } }, appendAudit: (event, tx) => append(event, tx) }); store.initialize();
-  const eligible = vi.fn(async (person: PersonKey) => ({ eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }));
+  const eligible = vi.fn<HubDirectory["checkEligibility"]>(async (person: PersonKey) => ({ eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }));
   const read = vi.fn(async (person: PersonKey): Promise<PolicyGroupFacts> => ({ kind: "complete", person, groups: [group.objectId], observedAt: now }));
   const directory: HubDirectory = { realm: "example", groupPolicy: "ad-direct-guid", signIn: vi.fn(), checkEligibility: eligible, readPolicyGroups: read, close: vi.fn() };
   const send=vi.fn(async()=>{});
@@ -389,23 +389,60 @@ it("M-5640 (#5987): a recipient who can no longer review (gone/disabled) stops c
   }, { ...state, fleets: state.fleets.map((f) => f.id === fleet.id ? { ...f, generation: f.generation + 2 } : f) })).immediate()).toThrow("backpressure");
 
   // Case B: owner becomes "disabled" on `first` (which also had an offline active fleet `old.fleetId`!).
-  // Admin reviews `first`, then owner becomes disabled -> `first` stops counting and prunes after 30 days without being held forever by owner's fleet.
+  // Admin reviews `first`, then after the throttle interval owner becomes disabled -> `first` stops counting and prunes after 30 days without being held forever by owner's fleet.
   await w.notices.reviewSession(admin, first!.id);
   w.eligible.mockImplementation(async (person: PersonKey) => (
     person.objectId === w.owner.objectId || person.objectId === w.administrator.objectId
       ? { eligible: false as const, reason: person.objectId === w.owner.objectId ? "disabled" as const : "gone" as const }
       : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
   ));
+  w.advance(PAIRING_NOTICE_RECONCILE_INTERVAL_MS);
   await w.notices.reconcileRecipients();
 
-  // At exactly 30 days, `first` is still retained in the DB.
-  w.advance(thirtyDays);
+  // At exactly 30 days from join (at=100), `first` is still retained in the DB.
+  w.advance(thirtyDays - PAIRING_NOTICE_RECONCILE_INTERVAL_MS);
   await w.notices.reconcileRecipients();
   expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });
 
   // Past 30 days, `first` (both recipients retired/reviewed) is pruned even though `old.fleetId` never ACKed owner's review.
   w.advance(1);
   await w.notices.reconcileRecipients();
+  expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toBeUndefined();
+});
+
+it("M-5640 (#5987): forSession never awaits directory lookups for other people, and reconcileRecipients/prepareCapacity throttle repeats with a lazy eligible recipient", async () => {
+  const w = fixture();
+  w.enable();
+  await quick(w);
+  const owner = session(w, w.owner, "other-browser");
+  const [first] = await w.notices.forSession(owner);
+  await w.notices.reviewSession(owner, first!.id);
+
+  // Move past 30 days while administrator stays eligible in the directory and simply never reviews.
+  w.advance(thirtyDays + 1);
+  w.eligible.mockClear();
+
+  // Two forSession reads in a row make ZERO directory lookups for other people.
+  expect(await w.notices.forSession(owner)).toEqual([{ ...first, reviewed: true }]);
+  expect(await w.notices.forSession(owner)).toEqual([{ ...first, reviewed: true }]);
+  expect(w.eligible).not.toHaveBeenCalled();
+
+  // prepareCapacity runs one lookup round for the lazy eligible recipient; a second immediate call makes NO second round.
+  await w.notices.prepareCapacity();
+  expect(w.eligible).toHaveBeenCalledTimes(1);
+  await w.notices.prepareCapacity();
+  await w.notices.reconcileRecipients();
+  expect(w.eligible).toHaveBeenCalledTimes(1);
+
+  // After the reconcile interval elapses and administrator becomes "gone", the next check retires them and prunes the expired notice.
+  w.eligible.mockImplementation(async (person: PersonKey) => (
+    person.objectId === w.administrator.objectId
+      ? { eligible: false as const, reason: "gone" as const }
+      : { eligible: true as const, person: { key: person, login: "morgan", dn: "CN=Morgan,DC=example,DC=test", groups: [] } }
+  ));
+  w.advance(PAIRING_NOTICE_RECONCILE_INTERVAL_MS);
+  await w.notices.prepareCapacity();
+  expect(w.eligible).toHaveBeenCalledTimes(2);
   expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toBeUndefined();
 });
 
@@ -427,7 +464,8 @@ it("M-5640 (#5987): directory unavailability or thrown errors fail closed, while
   await w.notices.reconcileRecipients();
   expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });
 
-  // Thrown error from directory -> also fails closed.
+  // Thrown error from directory (after interval) -> also fails closed.
+  w.advance(PAIRING_NOTICE_RECONCILE_INTERVAL_MS);
   w.eligible.mockRejectedValueOnce(new Error("directory timeout"));
   await w.notices.reconcileRecipients();
   expect(w.db.prepare("SELECT id FROM hub_pairing_notices WHERE id=?").get(first!.id)).toEqual({ id: first!.id });

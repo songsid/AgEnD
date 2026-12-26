@@ -176,9 +176,10 @@ describe("TaskBoard sub_topic schema, binding, agent tool sync, and waker protec
     liveTitle = "New sub1";
     db.board.bindSubTopic(PERSON, mNew.code, "dev-a-sub1", { parent: "dev-a", branch: "sub/dev-a/k-gen2", key: "k-gen2" });
 
-    // Reused sub-topic must NOT see mOld as its own in myWork / task mine / listCards({ assignee }) / inProgress.
+    // Reused sub-topic must NOT see mOld as its own in myWork / workOf / task mine / listCards({ assignee }) / inProgress.
     const work = db.board.myWork("dev-a-sub1");
     expect([...work.doing, ...work.ready, ...work.blocked, ...work.review].map((c) => c.code)).toEqual([mNew.code]);
+    expect(db.board.workOf(["dev-a-sub1"]).get("dev-a-sub1")?.map((c) => c.code)).toEqual([mNew.code]);
     const mineText = boardToolAction(db, "dev-a-sub1", { action: "mine" })!;
     expect(mineText).toContain(mNew.code);
     expect(mineText).not.toContain(mOld.code);

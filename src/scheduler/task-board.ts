@@ -2058,7 +2058,7 @@ export class TaskBoard {
     const byPriority = (a: Card, b: Card) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3) || a.sort - b.sort;
     const openUnassigned = live.filter((c) => c.assignee === null && c.status === "open");
     for (const name of new Set(names)) {
-      const mine = live.filter((c) => c.assignee === name);
+      const mine = live.filter((c) => this.isAssignee(c, name));
       const coordinating = mine.filter((c) => c.kind === "main" && (subs.get(c.uuid)?.total ?? 0) > 0);
       const work = mine.filter((c) => !coordinating.includes(c));
       const theirs = new Set(coordinating.map((c) => c.uuid));

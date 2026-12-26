@@ -28,6 +28,7 @@ export const PAIRING_NOTICE_RECOVERY_MS = 60_000;
 export const PAIRING_NOTICE_IDLE_SWEEP_MIN_MS = 1_000;
 export const PAIRING_NOTICE_IDLE_SWEEP_MAX_MS = 30_000;
 export const PAIRING_NOTICE_FLUSH_BATCH = 32;
+export const PAIRING_NOTICE_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
 
 // A session ACK proves delivery only. Every distinct eligible person targeted at join time
 // must review the notice (targets positively confirmed ineligible by the directory are marked
@@ -66,6 +67,8 @@ export class HubPairingNotices {
   private idleSweepDelayMs = PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
   private idleSweep: MapIterator<[string, HubLinkContext]> | undefined;
   private pendingBatch: string[] = [];
+  private lastReconciledAt: number | null = null;
+  private reconciling: Promise<number> | null = null;
   constructor(private readonly options: {
     db: Database.Database; store: HubTransportStore; administrator: PersonKey; directory: HubDirectory;
     directoryReads?: Pick<import("./directory/admission.js").HubDirectoryReads, "withDirectoryRead">;
@@ -115,39 +118,56 @@ export class HubPairingNotices {
     }).immediate();
   }
   /**
-   * Re-check unreviewed person recipients against the directory and retire any who are positively
-   * confirmed ineligible ("gone" or "disabled", or from another realm) so they stop counting toward
-   * the 1,024 cap and follow the 30-day rule. Directory unavailability or errors fail closed.
+   * Re-check unreviewed person recipients against the directory at most once per
+   * `PAIRING_NOTICE_RECONCILE_INTERVAL_MS` (single-flight) and retire any positively confirmed
+   * ineligible ("gone" or "disabled", or from another realm) so they stop counting toward the
+   * 1,024 cap and follow the 30-day rule. Directory unavailability or errors fail closed.
    */
   async reconcileRecipients(opts: { skip?: ReadonlySet<string> } = {}): Promise<number> {
     this.check();
-    const candidates = this.options.db.prepare(`SELECT DISTINCT t.target FROM hub_pairing_notice_targets t
+    // Always prune already-retired expired notices synchronously even within the directory throttle window.
+    this.options.db.transaction(() => { this.check(); this.prune(); }).immediate();
+    if (this.reconciling) return this.reconciling;
+    const now = this.now();
+    if (this.lastReconciledAt !== null && now - this.lastReconciledAt < PAIRING_NOTICE_RECONCILE_INTERVAL_MS) {
+      return 0;
+    }
+    const candidates = (this.options.db.prepare(`SELECT DISTINCT t.target FROM hub_pairing_notice_targets t
       WHERE t.kind='person' AND t.state='queued' AND NOT EXISTS
         (SELECT 1 FROM hub_pairing_notice_reviews r WHERE r.notice_id=t.notice_id AND r.kind='person' AND r.target=t.target)`)
-      .all() as { target: string }[];
-    let retired = 0;
-    for (const { target } of candidates) {
-      if (opts.skip?.has(target)) continue;
-      this.check();
-      const parsed = parsePersonTarget(target);
-      if (!parsed || parsed.realm !== this.options.directory.realm) {
-        if (this.markRecipientIneligible(target) > 0) retired++;
-        continue;
+      .all() as { target: string }[]).filter(({ target }) => !opts.skip?.has(target));
+    if (candidates.length === 0) return 0;
+    this.lastReconciledAt = now;
+    const run = (async () => {
+      let retired = 0;
+      for (const { target } of candidates) {
+        this.check();
+        const parsed = parsePersonTarget(target);
+        if (!parsed || parsed.realm !== this.options.directory.realm) {
+          if (this.markRecipientIneligible(target) > 0) retired++;
+          continue;
+        }
+        let eligible;
+        try {
+          const read = () => this.options.directory.checkEligibility(parsed);
+          eligible = await (this.options.directoryReads ? this.options.directoryReads.withDirectoryRead(parsed, read) : read());
+        } catch {
+          continue; // Fail closed on transient directory errors.
+        }
+        this.check();
+        if (!eligible.eligible && (eligible.reason === "gone" || eligible.reason === "disabled")) {
+          if (this.markRecipientIneligible(target) > 0) retired++;
+        }
       }
-      let eligible;
-      try {
-        const read = () => this.options.directory.checkEligibility(parsed);
-        eligible = await (this.options.directoryReads ? this.options.directoryReads.withDirectoryRead(parsed, read) : read());
-      } catch {
-        continue; // Fail closed on transient directory errors.
-      }
-      this.check();
-      if (!eligible.eligible && (eligible.reason === "gone" || eligible.reason === "disabled")) {
-        if (this.markRecipientIneligible(target) > 0) retired++;
-      }
+      this.options.db.transaction(() => { this.check(); this.prune(); }).immediate();
+      return retired;
+    })();
+    this.reconciling = run;
+    try {
+      return await run;
+    } finally {
+      if (this.reconciling === run) this.reconciling = null;
     }
-    this.options.db.transaction(() => { this.check(); this.prune(); }).immediate();
-    return retired;
   }
   /** Async pre-enqueue check: reconciles ineligible recipients only when at capacity or holding expired unread notices. */
   prepareCapacity = async (): Promise<void> => {
@@ -226,14 +246,6 @@ export class HubPairingNotices {
     const who = await ctx.requirePerson(), actor = await ctx.current(); this.check();
     if (ctx.isCurrent?.() !== true || actor.kind !== "directory" || personKeyString(actor.person) !== personKeyString(who)) throw new HubProtocolError("revoked");
     const person = personKeyString(who);
-    const needsReconcile = !!this.options.db.prepare(
-      `SELECT 1 FROM hub_pairing_notices n WHERE json_extract(n.body,'$.at') < ? AND ${unread} LIMIT 1`,
-    ).get(this.now() - retentionMs)
-      || (this.options.db.prepare(`SELECT count(*) n FROM hub_pairing_notices n WHERE ${unread}`).get() as { n: number }).n >= 1024;
-    if (needsReconcile) {
-      await this.reconcileRecipients({ skip: new Set([person]) });
-      if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-    }
     return this.options.db.transaction(() => {
       this.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
       // The caller just proved directory eligibility: restore any prior failed target state for them.
@@ -294,7 +306,8 @@ export class HubPairingNotices {
       `SELECT 1 FROM hub_pairing_notices n WHERE n.id=? AND json_extract(n.body,'$.at') < ? AND ${unread}`,
     ).get(noticeId, this.now() - retentionMs);
     if (stillHeld) {
-      await this.reconcileRecipients({ skip: new Set([person]) });
+      // Throttled and non-blocking so a slow directory never stalls reviewSession.
+      void this.reconcileRecipients({ skip: new Set([person]) }).catch(() => undefined);
     }
     if (changed) this.committed();
   }
@@ -582,5 +595,7 @@ export class HubPairingNotices {
     this.links.clear();
     this.sentAt.clear();
     this.idleSweep = undefined;
+    this.lastReconciledAt = null;
+    this.reconciling = null;
   }
 }

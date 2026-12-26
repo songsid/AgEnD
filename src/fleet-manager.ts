@@ -21285,7 +21285,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (this.updateTrial || this.updateTrialLeaving) return;
         if (kind === "sub_topic_deleted") {
           void this.discordChildren?.forget(instance);
-          this.scheduler?.db.board.releaseSubTopic(instance, typeof data.key === "string" ? data.key : null);
+          try {
+            this.scheduler?.db.board.releaseSubTopic(instance, typeof data.key === "string" ? data.key : null);
+          } catch (err) {
+            this.logger.warn({ instance, err }, "Failed to release deleted sub-topic card assignments");
+          }
         } else this.syncChild(instance, data.conclusion === true);
       },
       needsYouChanged: () => this.needsYou?.poke(),
