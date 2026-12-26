@@ -1,3 +1,4 @@
+import { HUB_PREVIEW_SHARES_MIGRATION } from "../preview-share-schema.js";
 import { GATEWAY_MIGRATION, GATEWAY_RULES_MIGRATION } from "../gateway/schema.js";
 import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
 import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
@@ -260,7 +261,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   GATEWAY_RULES_MIGRATION,   // M-4795: two nullable/defaulted columns on hub_external_agents
   HUB_ROOM_UNANSWERED_MIGRATION,   // S-679: two new tables and an index, filled from the questions already ended
   HUB_ROOM_RESPONSE_MIGRATION,   // S-699: one new table, filled from the answers there are
-  Object.freeze({ component: "preview-share-links", version: 1, up(db: Database.Database) {   // #5914: the longest a link may last, 30 days until an administrator changes it
-    db.exec("ALTER TABLE hub_preview_share_settings ADD COLUMN max_minutes INTEGER NOT NULL DEFAULT 43200 CHECK(max_minutes IN (15,60,480,1440,4320,10080,43200))");
-  } }),
+  HUB_PREVIEW_SHARES_MIGRATION,   // #5914: preview links kept in the database, and the longest one may last
 ]);

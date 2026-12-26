@@ -810,14 +810,10 @@ export class HubRoomsService {
       if (exposure.state !== "published" || !row?.answer_ref || row.room_id !== roomId ||
           row.asker !== personKeyString(asker) || db.prepare("SELECT 1 FROM hub_mcp_direct_questions WHERE message_id=?").get(id) || row.deleted_at != null || row.answer_deleted_at != null || row.deleted_answer)
         throw new HubProtocolError("not-found");
-      const content = [row.question_ref, row.answer_ref];
-      if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
+      if ([row.question_ref, row.answer_ref].some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
       const result = previewSharePage(db, this.core.deps, roomId, id, row.answer_ref, "answer", page);
-      const kept = grant.subject.kind === "group" ? db.prepare("SELECT observed_at FROM hub_people_groups WHERE person=? AND nested=?")
-        .pluck().get(personKeyString(asker), grant.subject.includeNested ? grant.subject.group.objectId : "") : Infinity;
-      if (typeof kept !== "number") throw new HubProtocolError("revoked");
-      return { ...result, place: exposure.displayName, title: result.title || exposure.displayName, exposure: exposure.id, grant: grant.id, posts: [id], content,
-        expiresAt: Math.min(grant.expiresAt, kept + HUB_ELIGIBILITY_STALE_MS) };
+      // The link ends with the grant at the latest. Whether the grant still holds is asked on every open.
+      return { html: result.html, title: result.title || exposure.displayName, place: exposure.displayName, exposure: exposure.id, question: id, answer: id, until: grant.expiresAt };
     };
   }
 

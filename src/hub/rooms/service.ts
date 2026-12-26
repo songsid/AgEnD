@@ -1633,11 +1633,10 @@ export class HubGroupRooms {
       const exposure = readExposure(db, answer.author_id);
       if (ask.author_kind !== "person" || ask.author_subject !== me || db.prepare("SELECT 1 FROM hub_mcp_room_posts WHERE post_id=?").get(ask.id) || ask.deleted_at != null || !exposure || exposureOf(exposure).state !== "published")
         throw new HubProtocolError("not-found");
-      const content = [ask.content_ref, answer.content_ref];
-      if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
+      if ([ask.content_ref, answer.content_ref].some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
       const result = previewSharePage(db, this.core.deps, roomId, answer.id, answer.content_ref, "question", page);
-      return { ...result, place: this.room(db, roomId).name, title: result.title || exposure.display_name, exposure: exposure.id, grant: undefined,
-        posts: [ask.id, answer.id], content, expiresAt: Infinity };
+      return { html: result.html, title: result.title || exposure.display_name, place: this.room(db, roomId).name, exposure: exposure.id,
+        question: ask.id, answer: answer.id, until: Infinity };
     };
   }
 

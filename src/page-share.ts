@@ -129,8 +129,11 @@ export function pageWrapperForFrame(path: string, title: string): string {
 /** As the preview listener's /frame (web-preview.ts). */
 export const PAGE_SHARE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), display-capture=(), fullscreen=()";
 
-export const PAGE_ENDED = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>AgEnD shared page</title></head>`
-  + `<body><p>This shared page has ended.</p><p lang="zh-TW">這個分享的頁面已結束。</p></body></html>`;
+const plainPage = (en: string, zh: string): string => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>AgEnD shared page</title></head>`
+  + `<body><p>${en}</p><p lang="zh-TW">${zh}</p></body></html>`;
+export const PAGE_ENDED = plainPage("This shared page has ended.", "這個分享的頁面已結束。");
+/** #5914, the Hub's links: it can't tell now whether the page may be shown. The link stays. */
+export const PAGE_LATER = plainPage("This shared page can't be opened right now. Try again later.", "目前無法開啟這個分享的頁面，請稍後再試。");
 
 /**
  * The open page shares and their snapshots. Each ends at its deadline (monotonic; a timer tells `changed` then, and

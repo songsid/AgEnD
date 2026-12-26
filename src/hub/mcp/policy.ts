@@ -49,7 +49,7 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
   private readonly searches=new Map<string,{at:number;used:number}>();
   constructor(
     protected readonly core: HubCore,
-    private readonly endAll: (reason: "feature-disabled" | "not-allowed") => void,
+    private readonly narrowed: (reason: "feature-disabled" | "not-allowed") => void | Promise<void>,
     private readonly feature: keyof typeof audiencePolicies,
   ) {}
   private row():Row { return this.core.atomic(db=>{
@@ -110,7 +110,12 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       db.prepare(`UPDATE ${audiencePolicies[this.feature].table} SET revision=revision+1,enabled=?,everyone=?,subjects=? WHERE singleton=1`)
         .run(Number(value.enabled),Number(value.everyone),JSON.stringify(value.subjects));
       // A page from before the limit doesn't send it: the limit stays as it is.
-      if(value.maxMinutes!==undefined)db.prepare("UPDATE hub_preview_share_settings SET max_minutes=? WHERE singleton=1").run(value.maxMinutes);
+      if(value.maxMinutes!==undefined) {
+        db.prepare("UPDATE hub_preview_share_settings SET max_minutes=? WHERE singleton=1").run(value.maxMinutes);
+        const longest=value.maxMinutes*60_000;   // #5914: from when the link was made, for the links there are too
+        db.prepare("UPDATE hub_preview_shares SET expires_at=created_at+@longest WHERE expires_at>created_at+@longest").run({longest});
+      }
+      if(this.feature==="previewShares" && !value.enabled)db.exec("DELETE FROM hub_preview_shares");
       if(this.feature==="apps" && (!value.enabled || value.gateway!==undefined)) {
         const enabled=value.enabled && value.gateway===true;
         db.prepare("UPDATE hub_gateway_settings SET enabled=?").run(Number(enabled));
@@ -127,14 +132,15 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       const narrows=before.enabled===1&&(
         !value.enabled||(!value.everyone&&(before.everyone===1||previous.some(s=>!kept.has(`${s.kind}:${s.id}`))))
       );
-      if(narrows && this.feature === "apps")this.endAll(value.enabled?"not-allowed":"feature-disabled");
+      if(narrows && this.feature === "apps")void this.narrowed(value.enabled?"not-allowed":"feature-disabled");
       this.core.audit(tx,{requestId:ctx.requestId,actor:auditActor,action:audiencePolicies[this.feature].action,result:"completed"});
       return narrows;
     });
-    if (narrows && this.feature === "previewShares") this.endAll(value.enabled ? "not-allowed" : "feature-disabled");
+    // #5914: only the links of people who may no longer share end. Saved is saved: a check that fails now is made again later.
+    if (narrows && this.feature === "previewShares") try { await this.narrowed(value.enabled ? "not-allowed" : "feature-disabled"); } catch { /* asked on every open too */ }
     return this.read();
   }
-  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit & { factsUntil: number }> {
+  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit> {
     const { value: before, unchanged } = stamped(this.core, () => this.row());
     const rules=JSON.parse(before.subjects) as z.infer<typeof subject>[], key=personKeyString(who);
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
@@ -163,7 +169,7 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       allowed=facts.kind==="complete" && aiAppSources(settings,rules,key,member,facts.groups).outcome==="allow";
       if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
-    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent, factsUntil};
+    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
   }
 }
 

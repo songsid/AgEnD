@@ -15,6 +15,7 @@ register("hubPreviewShare", {
     longest: "Longest time a link can last",
     longestHint: "Choosing a shorter time also shortens current links that would last longer.",
     counts: "Each person can have up to {0} live links. This Hub can have up to {1}, and {2} MB of pages in all.",
+    ownCopy: "A link keeps its own copy of the page until it ends, even after the reply has passed the Hub's retention time.",
     d3: "3 days", d7: "7 days", d30: "30 days",
     ends: "Expires {0}.", mine: "See your shared links",
     reach: "Anyone who can reach the Hub's preview address can open this page without signing in.",
@@ -25,6 +26,8 @@ register("hubPreviewShare", {
     denied: "You don't have permission to share this page. Ask a Hub administrator for access.",
     signin: "Sign in to the Hub again to share this page.",
     duration: "The Hub couldn't use this duration. Choose a shorter time and try again.",
+    too_many: "You already have {0} live links. Stop one you no longer need, then share this page.",
+    full: "This Hub has reached its limit for shared pages. Try again later, or ask a Hub administrator to stop links that are no longer needed.",
     empty: "This page is empty. Choose a page with content.",
     busy: "Sharing is temporarily unavailable. Try again later.",
     offline: "Couldn't reach the Hub. Check your connection and try again.",
@@ -38,6 +41,7 @@ register("hubPreviewShare", {
     longest: "連結最長可以維持多久",
     longestHint: "選擇較短的時間時，目前會超過這個時間的連結也會一起縮短。",
     counts: "每個人最多可以有 {0} 個有效連結。這個 Hub 最多 {1} 個，頁面總共最多 {2} MB。",
+    ownCopy: "連結會保留自己的一份頁面，直到連結結束為止。就算回覆已經超過 Hub 的保存期限也一樣。",
     d3: "3 天", d7: "7 天", d30: "30 天",
     ends: "{0} 到期。", mine: "查看你的分享連結",
     reach: "只要能連到 Hub 的預覽位址，不用登入就能開啟這個頁面。",
@@ -48,6 +52,8 @@ register("hubPreviewShare", {
     denied: "你沒有分享這個頁面的權限。請向 Hub 管理員申請權限。",
     signin: "請重新登入 Hub 再分享這個頁面。",
     duration: "Hub 無法使用這個分享時間。請選擇較短的時間再試一次。",
+    too_many: "你已經有 {0} 個有效的分享連結。請先停止一個不再需要的連結，再分享這個頁面。",
+    full: "這個 Hub 的分享頁面已達上限。請稍後再試，或請 Hub 管理員停止不再需要的連結。",
     empty: "這個頁面是空的。請選擇有內容的頁面。",
     busy: "目前暫時無法分享。請稍後再試。",
     offline: "無法連上 Hub。請檢查網路連線再試一次。",
@@ -65,7 +71,7 @@ const policy = {
   extra: (draft, setDraft, disabled) => html`<label class="field"><span>${words("longest")}</span>
     <select class="input" value=${draft.maxMinutes} disabled=${disabled} onChange=${(e) => { const maxMinutes = Number(e.target.value); setDraft((old) => ({ ...old, maxMinutes })); }}>
       ${DURATIONS.map(([key, minutes, say]) => html`<option value=${minutes}>${say(key)}</option>`)}</select></label>
-    <p class="note">${words("longestHint")}</p><p class="note">${words("counts", ...COUNTS)}</p>`,
+    <p class="note">${words("longestHint")}</p><p class="note">${words("counts", ...COUNTS)}</p><p class="note">${words("ownCopy")}</p>`,
 };
 const COUNTS = [20, 200, 512];   // HUB_PREVIEW_SHARE_LIMITS
 
@@ -96,8 +102,9 @@ export function PreviewSharingAdmin({ client }) {
 
 function shareRefusal(code) {
   switch (code) {
-    case "too_many": case "too_large": return tp(`e_${code}`);
-    case "invalid": case "duration": case "empty": return words(code);
+    case "too_large": return tp("e_too_large");
+    case "too_many": return words(code, COUNTS[0]);
+    case "full": case "invalid": case "duration": case "empty": return words(code);
     case "not-found": case "expired": return words("gone");
     case "denied": case "revoked": return words("denied");
     case "unauthenticated": case "signed-out": case "csrf": return words("signin");
