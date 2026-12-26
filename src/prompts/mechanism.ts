@@ -730,6 +730,7 @@ export abstract class PromptMechanism {
       return { kind: "status", status: "settings", platform, instance: entry.instanceName, nonce, expiresAt: entry.deadline, since: entry.createdAt ?? 0 };
     }
     if (!entry.web) return undefined;
+    if (entry.remoteCard?.dashboardAudience && !entry.remoteCard.dashboardAudience(actor)) return undefined;
     if (entry.policySave || entry.remoteCard?.humanOnly || entry.adapterId !== "web") {
       if (!actor) return undefined;
       if (entry.policySave) {
@@ -777,7 +778,7 @@ export abstract class PromptMechanism {
     if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     const entry = this.visibleWebPrompt(instance, nonce);
     if (!entry?.web) return { status: 409, error: promptReason("unknown"), reason: "unknown" };
-    if (entry.settingsWebAnswer) {
+    if (entry.settingsWebAnswer || entry.remoteCard?.dashboardAudience) {
       const read = readViewer, viewer = read?.();
       if (!viewer?.actor || this.projectWebPrompt(entry, viewer)?.kind !== "answer") {
         return { status: 409, error: promptReason("unknown"), reason: "unknown" };
