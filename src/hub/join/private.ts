@@ -1,5 +1,5 @@
 /** Flush the file and every private ancestor through home before trust, remote push or ACK. Retry repeats required flushes. */
-import { closeSync, constants, fsyncSync, lstatSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, lstatSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileSync } from "../../atomic-write.js";
 import { ensurePrivateDirectory, privatePath } from "../private-files.js";
@@ -49,4 +49,15 @@ export function writeJoinPrivate(home: string, suffix: string, value: string, cu
   const path = privatePath(home, suffix);
   atomicWriteFileSync(path, value, { mode: 0o600, beforeRename: () => { if (!current()) throw Error("Join operation changed"); } });
   syncJoinPrivate(home, suffix);
+}
+export function syncJoinDirectory(home: string, suffix: string): void {
+  const dir = openSync(privatePath(home, suffix, true), constants.O_RDONLY | constants.O_NOFOLLOW);
+  try { fsyncSync(dir); } finally { closeSync(dir); }
+}
+export function deleteJoinPrivate(home: string, suffix: string, current: () => boolean, syncDir = true): void {
+  if (!current()) throw Error("Join operation changed");
+  const path = privatePath(home, suffix);
+  flushedForRead.delete(join(home, suffix));
+  unlinkSync(path);
+  if (syncDir) syncJoinDirectory(home, dirname(suffix));
 }

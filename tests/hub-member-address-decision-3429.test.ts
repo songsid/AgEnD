@@ -240,3 +240,140 @@ it("M3932 slice2 member close clears the scalar slot and owning lookup is isolat
   const owning=r.decision.lookup(op.id)!;owning.revision=999;expect(r.decision.head().revision).toBe(op.revision);
   const parse=vi.spyOn(JSON,"parse");try{r.decision.close();r.decision.head();expect(parse.mock.calls.filter(([v])=>v===raw)).toHaveLength(1);}finally{parse.mockRestore();}
 });
+
+describe("M-5639: member address notices open-only 1,024 limit and 30-day retention", () => {
+  const thirtyDays = 30 * 86_400_000;
+
+  it("allows a new member address change when 1,024 all-read notices exist (within 30 days) and keeps committed-operation proofs", async () => {
+    const r = await rig();
+    const seed = r.operation();
+    const insertOp = r.db.prepare("INSERT INTO hub_member_address_operations VALUES(?,?)");
+    const insertNotice = r.db.prepare("INSERT INTO hub_member_address_notices VALUES(?,?,?)");
+    const insertTarget = r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)");
+    const seededIds: string[] = [];
+    r.db.transaction(() => {
+      for (let i = 1; i <= 1024; i++) {
+        const id = randomUUID();
+        seededIds.push(id);
+        const op = { ...seed, id, revision: i + 10, expected: { ...seed.expected, revision: i + 9 }, at: r.clock.now };
+        const body = canonicalArguments(op);
+        insertOp.run(id, body);
+        insertNotice.run(id, op.revision, body);
+        insertTarget.run(id, "host", r.identity.hubId, "read");
+        insertTarget.run(id, "person", personKeyString(r.admin), "read");
+      }
+    }).immediate();
+
+    const fresh = r.operation();
+    r.decision.commit(fresh, () => true);
+    expect(r.decision.head()).toEqual({ operationId: fresh.id, revision: 1 });
+    expect(r.decision.lookup(fresh.id)).toEqual(fresh);
+    expect(r.decision.lookup(seededIds[0]!)).toMatchObject({ id: seededIds[0] });
+    // Recent (<30d) all-read notices remain kept alongside the new one.
+    expect(r.db.prepare("SELECT count(*) n FROM hub_member_address_notices").get()).toEqual({ n: 1025 });
+  });
+
+  it("blocks at 1,024 open notices (including partial reads and targetless rows) and unblocks once every recipient reads one", async () => {
+    const r = await rig();
+    const seed = r.operation();
+    const insertOp = r.db.prepare("INSERT INTO hub_member_address_operations VALUES(?,?)");
+    const insertNotice = r.db.prepare("INSERT INTO hub_member_address_notices VALUES(?,?,?)");
+    const insertTarget = r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)");
+    let firstId = "";
+    r.db.transaction(() => {
+      for (let i = 1; i <= 1024; i++) {
+        const id = randomUUID();
+        if (i === 1) firstId = id;
+        const op = { ...seed, id, revision: i + 10, expected: { ...seed.expected, revision: i + 9 }, at: r.clock.now };
+        const body = canonicalArguments(op);
+        insertOp.run(id, body);
+        insertNotice.run(id, op.revision, body);
+        // Notice #1024 intentionally has no targets (corrupt): fails closed as open too.
+        if (i < 1024) {
+          insertTarget.run(id, "host", r.identity.hubId, "unread");
+          insertTarget.run(id, "person", personKeyString(r.alice), "unread");
+        }
+      }
+    }).immediate();
+
+    expect(() => r.decision.commit(r.operation(), () => true)).toThrowError(expect.objectContaining({ code: "busy" }));
+    // Partial read (alice only; host still unread) still counts as open.
+    r.decision.acknowledge(firstId, { kind: "person", person: r.alice }, () => true);
+    expect(() => r.decision.commit(r.operation(), () => true)).toThrowError(expect.objectContaining({ code: "busy" }));
+    // Once host also acknowledges, notice #1 is finished -> open count is 1,023 -> commit succeeds.
+    r.decision.acknowledge(firstId, { kind: "host" }, () => true);
+    const committed = r.operation();
+    r.decision.commit(committed, () => true);
+    expect(r.decision.head()).toEqual({ operationId: committed.id, revision: 1 });
+  });
+
+  it("prunes all-read notices strictly past 30 days while keeping partial reads, exact 30-day boundary, and committed-operation proofs", async () => {
+    const r = await rig();
+    const op1 = r.operation();
+    r.decision.commit(op1, () => true);
+
+    // Partial read before 30 days: alice reads, admin/bob/host stay unread.
+    r.decision.acknowledge(op1.id, { kind: "person", person: r.alice }, () => true);
+    r.clock.now = op1.at + thirtyDays + 1;
+
+    // Past 30 days, still unread by admin/bob/host -> MUST NOT be pruned.
+    expect(r.decision.notices({ kind: "host" }, () => true).rows).toHaveLength(1);
+    r.decision.acknowledge(op1.id, { kind: "person", person: r.admin }, () => true);
+    r.decision.acknowledge(op1.id, { kind: "person", person: r.bob }, () => true);
+    expect(r.decision.notices({ kind: "host" }, () => true).rows).toHaveLength(1);
+
+    // Failed audit on the final acknowledge rolls back both the read update and pruning.
+    r.audit.mockImplementationOnce(() => { throw Error("audit failed"); });
+    expect(() => r.decision.acknowledge(op1.id, { kind: "host" }, () => true)).toThrow("audit failed");
+    expect(r.decision.notices({ kind: "host" }, () => true).rows[0]).toMatchObject({ id: op1.id, state: "unread" });
+
+    // Final acknowledge succeeds -> notice + targets deleted atomically, but committed-operation proof stays intact!
+    r.decision.acknowledge(op1.id, { kind: "host" }, () => true);
+    expect(r.db.prepare("SELECT * FROM hub_member_address_notices WHERE id=?").all(op1.id)).toEqual([]);
+    expect(r.db.prepare("SELECT * FROM hub_member_address_targets WHERE notice_id=?").all(op1.id)).toEqual([]);
+    expect(r.decision.lookup(op1.id)).toEqual(op1);
+    expect(r.decision.head()).toEqual({ operationId: op1.id, revision: 1 });
+    expect(() => r.decision.assertOperation(op1.id)).not.toThrow();
+
+    // Exact 30-day boundary check on a second notice: kept at 30d, pruned at 30d + 1ms.
+    const op2 = { ...r.operation(), at: r.clock.now };
+    r.decision.commit(op2, () => true);
+    r.decision.acknowledge(op2.id, { kind: "person", person: r.admin }, () => true);
+    r.decision.acknowledge(op2.id, { kind: "host" }, () => true);
+
+    r.clock.now = op2.at + thirtyDays;
+    expect(r.decision.notices({ kind: "host" }, () => true).rows).toMatchObject([{ id: op2.id, state: "read" }]);
+    r.clock.now = op2.at + thirtyDays + 1;
+    expect(r.decision.notices({ kind: "host" }, () => true).rows).toEqual([]);
+    expect(r.db.prepare("SELECT * FROM hub_member_address_notices WHERE id=?").all(op2.id)).toEqual([]);
+    expect(r.decision.lookup(op2.id)).toEqual(op2);
+    expect(r.decision.head()).toEqual({ operationId: op2.id, revision: 2 });
+
+    // Fail-closed retention: malformed JSON body, operation-proof mismatch, and missing person target are never pruned.
+    const corruptJsonId = randomUUID();
+    const mismatchId = randomUUID();
+    const missingPersonId = randomUUID();
+    const oldOp = { ...r.operation(), id: mismatchId, revision: 901, expected: { ...r.operation().expected, revision: 900 }, at: op1.at };
+    const missingOp = { ...r.operation(), id: missingPersonId, revision: 902, expected: { ...r.operation().expected, revision: 901 }, at: op1.at };
+    r.db.transaction(() => {
+      r.db.prepare("INSERT INTO hub_member_address_notices VALUES(?,?,?)").run(corruptJsonId, 900, "{bad-json");
+      r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)").run(corruptJsonId, "host", r.identity.hubId, "read");
+      r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)").run(corruptJsonId, "person", personKeyString(r.admin), "read");
+
+      r.db.prepare("INSERT INTO hub_member_address_operations VALUES(?,?)").run(mismatchId, canonicalArguments({ ...oldOp, at: r.clock.now }));
+      r.db.prepare("INSERT INTO hub_member_address_notices VALUES(?,?,?)").run(mismatchId, 901, canonicalArguments(oldOp));
+      r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)").run(mismatchId, "host", r.identity.hubId, "read");
+      r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)").run(mismatchId, "person", personKeyString(r.admin), "read");
+
+      r.db.prepare("INSERT INTO hub_member_address_operations VALUES(?,?)").run(missingPersonId, canonicalArguments(missingOp));
+      r.db.prepare("INSERT INTO hub_member_address_notices VALUES(?,?,?)").run(missingPersonId, 902, canonicalArguments(missingOp));
+      r.db.prepare("INSERT INTO hub_member_address_targets VALUES(?,?,?,?)").run(missingPersonId, "host", r.identity.hubId, "read");
+    }).immediate();
+    // Trigger prune via commit; none of the three corrupt/incomplete rows may be deleted or crash pruning.
+    const op3 = { ...r.operation(), at: r.clock.now };
+    r.decision.commit(op3, () => true);
+    for (const id of [corruptJsonId, mismatchId, missingPersonId]) {
+      expect(r.db.prepare("SELECT id FROM hub_member_address_notices WHERE id=?").get(id)).toEqual({ id });
+    }
+  });
+});
