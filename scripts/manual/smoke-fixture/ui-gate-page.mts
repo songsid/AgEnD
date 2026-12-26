@@ -115,7 +115,7 @@ export const contrastMeasure = (root: string): string => `(() => {
     if (el.closest(":disabled, [aria-disabled=true], svg, option, script, style") || !vis(el)) continue;
     const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join("").trim();
     if (own) judge(el, getComputedStyle(el), own, "");
-    if (el.matches("input[placeholder], textarea[placeholder]") && !el.value) judge(el, getComputedStyle(el, "::placeholder"), el.placeholder, "::placeholder");
+    if (el.matches("input[placeholder], textarea[placeholder]") && !el.value && el.placeholder.trim()) judge(el, getComputedStyle(el, "::placeholder"), el.placeholder, "::placeholder");
   }
   return { low, detail, judged, unknown };
 })()`;
