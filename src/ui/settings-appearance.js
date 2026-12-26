@@ -380,7 +380,7 @@ function AppIconCard() {
     ${picked && picked.low ? html`<p class="sub s-app-icon-low">${tn("appIconLow")}</p>` : null}
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}
     ${canWrite ? html`<div class="s-css-actions">
-      <input ref=${file} type="file" class="sr-only" id="s-app-icon-file" accept="image/png,image/jpeg,image/webp" onChange=${choose} />
+      <input ref=${file} type="file" hidden id="s-app-icon-file" accept="image/png,image/jpeg,image/webp" onChange=${choose} />
       ${picked ? html`
         <button type="button" class="btn btn-primary" disabled=${busy} onClick=${use}><${Icon} name="check" size=${16} />${tn("appIconUse")}</button>
         <button type="button" class="btn" disabled=${busy} onClick=${() => setPicked(null)}>${tn("appIconCancel")}</button>`
