@@ -6,7 +6,9 @@
     { "source": "fleet-operations" },
     { "source": "hub-group-permissions", "description": { "en": "Decide by Active Directory group what members may do on the AgEnD Hub (preview, off by default).", "zh-TW": "依 Active Directory 群組決定成員在 AgEnD Hub 上可以做什麼（預覽版，預設關閉）。" } },
     { "source": "hub-join", "description": { "en": "Set up a Hub, let members connect their Fleet with organization sign-in, and recover from address or certificate changes.", "zh-TW": "在主機建立 Hub，讓成員用組織帳號連接 Fleet，並處理憑證或位址變更。" } },
+    { "source": "hub-rooms" },
     { "source": "hub-sharing" },
+    { "source": "settings-guide", "description": { "en": "Find each dashboard setting, its built-in default and who can change it.", "zh-TW": "依照儀表板分頁順序，查找設定的位置、預設值與所需權限。" } },
     { "source": "use-cases", "description": { "en": "What people actually do with an AI personal assistant that lives in Discord and Telegram.", "zh-TW": "住在 Discord 和 Telegram 裡的 AI 個人助理，實際上被拿來做什麼。" } },
     { "source": "windows-runtime" }
   ],
@@ -17,8 +19,8 @@
   },
   "handWritten": [
     "assistant-setup", "claude-credentials", "cli", "configuration", "docker", "features", "getting-started",
-    "hub-ai-apps", "hub-orca-bridge", "hub-rooms",
-    "learning-path", "office", "personal-assistant", "settings-guide", "web-guide",
+    "hub-ai-apps", "hub-orca-bridge",
+    "learning-path", "office", "personal-assistant", "web-guide",
     "whats-new", "whats-new-2-2", "whats-new-2-3", "whats-new-2-4"
   ]
 }

@@ -1,4 +1,6 @@
-# Settings guide for 2.4
+# Settings guide for 2.5
+
+[繁體中文](settings-guide.zh-TW.md)
 
 Open **Settings** in the dashboard sidebar. To find a field without knowing its tab, press **/** in Settings and type its label or configuration key. **You** contains personal and device preferences. **Fleet** contains settings that affect other people and agents. Guests have no Fleet Settings page.
 
@@ -8,7 +10,7 @@ Edit a field or choose **Done** in its dialog, then read the pending-change bar.
 
 **What moved since 2.3.5?** Old tab addresses redirect to the corresponding Settings view.
 
-| Where you looked in 2.3.5 | Where to go in 2.4 |
+| Where you looked in 2.3.5 | Where to go in 2.4 and later |
 | --- | --- |
 | Device preferences for theme | Look. Language and names stay in Preferences. |
 | Agents for backend sign-ins and keys | AI accounts & keys. An individual agent's account selection stays in Agents. |
@@ -24,6 +26,7 @@ Choose how the dashboard addresses you and displays your list. The signed-in ope
 - **Name** starts with the account identity or `web-user`. Enter a display name or use the account name again. **Names** puts the nickname first by default; choose **Real name first** to identify the instance by its configured name.
 - **Language** selects English or Traditional Chinese for the dashboard; the initial language follows the detected locale. The reply language lives in Shared agent settings.
 - **Sidebar agent list** starts compact on desktop and detailed on phones. In compact mode choose the display or instance name. **Allow HTML previews** is initially off.
+- **Keep recent chats in this browser** is on for administrators. It keeps the text of the last 50 messages of 10 chats, encrypted, for at most 7 days, so a chat you open again shows at once. **Delete now** removes the copy.
 - **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
 
 ![Preferences tab in the example Fleet](../website/public/assets/settings-guide/preferences.en.png)
@@ -35,6 +38,7 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 - **Theme** follows the system until you choose Light or Dark. **Colours → Choose** previews Default, Clear Sky, Meadow, Night Violet and Mint. Apply or cancel the palette on this device. **Settings content width** applies immediately; choose 1000, **1200** (default) or 1440 px.
 - **Identity cards** start at Medium; choose Small or Large, or override an individual card's size. **Identity colours** can appear on the name, left bar and ring; all three start on. Turning off colours keeps your choices.
 - **Show agents' themes, effects and widgets** starts on. **Effects: follow the system's reduced-motion setting** starts off on this device.
+- **Show CLI icons on avatars** and **Show CLI icons in the compact list** choose where CLI icons appear.
 - **Your sidebar widget** accepts a personal widget definition. **Custom CSS** starts without a personal sheet. Add assets, save and try a revision, then keep it within 15 seconds or it reverts. Select an earlier version, disable it everywhere, or switch it off only on this device. **Mods** lets the operator inspect, import, enable or remove an optional modification; review what it changes first. **Restore defaults** lists the appearance choices it will reset before applying them.
 
 ![Look tab in the example Fleet](../website/public/assets/settings-guide/look.en.png)
@@ -48,9 +52,13 @@ Find an agent to change its settings or lifecycle. Fleet administrators can crea
 - **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
 - In **Settings → Basic info**, edit display name, description and tags. Non-Windows agents also have an instructions card. Edit instructions there. **Export** saves a portable template. **Load template** previews the fields it will fill. New agents have no custom instructions or tags unless configured.
 - **Runtime & model** selects the execution computer, available CLI/backend and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. The account picker appears for non-Windows agents on backends that support named accounts. An unset account follows the Fleet default. Leave the model unset to inherit the configured shared model when a non-Windows agent uses the Fleet default backend. Otherwise an unset model uses the CLI default. Changing the execution computer keeps its conversation history separate.
+- **Execution mode**, for a Grok or Antigravity agent, is **Terminal (tmux)** by default. **ACP (no terminal)** runs it over the CLI's Agent Client Protocol: it has no View tab and can't answer Hub questions. Switching starts a new conversation.
 - **Workspace** selects where files are read and written, and holds auto-pause, stuck timeout, agent mode, tool set, the delivered-reply guard and lightweight mode. **Channels** manages the chat binding, General topic, tool progress, bot-to-bot visibility and status emojis. The fallback model is under **Runtime & model**. **Advanced** has dashboard access and log level. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
+- **Quick replies** holds the messages shown above the agent's message box; teams have their own list. A list holds 3 by default, and an administrator can set **Quick replies per list** from 1 to 10 for every agent and team. Lowering it keeps the replies already saved. **Read soul.md after a compaction**, under **Tools & modes**, is off by default and suggested for General and the board leader: after the conversation is compacted, AgEnD tells the agent to read its soul.md before it continues. For an Antigravity agent, the page warns when its instructions go past the first 24,000 bytes Antigravity reads from each rules file, or when several Antigravity agents share one working directory. When the agent's own worktree has uncommitted changes, **Delete** says how many; deleting discards them, and the branch and its commits stay.
 
 ![Agents tab in the example Fleet](../website/public/assets/settings-guide/agents.en.png)
+
+![Tools & modes in an agent's settings, with the switch Read soul.md after a compaction.](../website/public/assets/settings-guide/agents-soul.en.png)
 
 ## Runtime
 
@@ -71,12 +79,17 @@ Fleet administrators use the host's account cards and the separate rows for pair
 - **Connect / Reconnect** opens the available provider flow. **Add account** creates a named profile for a supported CLI. Select **Fleet default**, switch an agent's account, or use **Move agents here**. **Disconnect** signs out; **Remove** deletes an unused named profile. Read the affected agents and ClassicBot rooms first.
 - **Keep connection alive** is off until selected per account. Optional **Backup renewal** for Claude is also off. Installation and account options depend on the backend and machine. An absent CLI may offer **Install**; an older one may offer **Update**. Claude's npm install can offer **Switch to native install** and then a separate cleanup. OpenCode 2 (`opencode2`) installs and updates its checked version in `~/.opencode/agend-v2` on the host without changing your OpenCode 1.x command (host-only, no dashboard sign-in; configure your provider in OpenCode 2).
 - **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](fleet-operations.md)
+- **Old Claude conversation copies** lists copies for which the current account has a newer one. Choose **Review copies**, then **Clean up**; you can **Restore** a copy for 7 days.
+- **Default Claude Code usage sign-in**: connect a **usage sign-in** on the Default Claude Code connection to see your plan and model limits while agents keep using the setup-token. When a Claude usage sign-in's access token can't be renewed, the account card, sign-in dialog and sidebar all prompt you to sign in again.
+- **Antigravity account switches**: moving an Antigravity agent to another account keeps its conversation, as Codex does, because each agent stores its conversations under its own `agy-home/conversations/` folder and only the sign-in changes. External tools that read Antigravity conversations, such as usage reporters, should read each agent's `agy-home/conversations/` folder.
+- **View usage** on an account opens AI subscription usage at that account, and there the account's ⓘ has **Manage this account** to come back here. AI subscription usage also lists signed-in accounts on this computer that no agent uses, including for an administrator over the fixed link; a temporary link shows only accounts in use. Checking usage doesn't spend model quota. To renew a Claude usage sign-in, choose **Renew usage sign-in**, or ↻ in the account row in the full view when it is due (its tooltip warns about quota); in compact view, ↻ only checks usage. An account's usage details show when AgEnD requested usage, last reached the service and recorded the numbers, and count down when you need to wait. For Antigravity, Grok and Muse, ⓘ shows which agents used the most tokens on this computer, with Antigravity's model pools listed separately.
+- **Token use per agent**: at the bottom of AI subscription usage, press **By agent →** to open **Fleet → Usage**. It lists each agent's tokens for today, 7 days, this month or dates you choose.
 
 ![AI accounts & keys tab in the example Fleet](../website/public/assets/settings-guide/accounts.en.png)
 
 ## AgEnD connectors
 
-On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list. Importing from AI tools keeps repeated URL keys out of plain text, can move keys passed to `mcp-remote` on the command line into AgEnD secrets, and can update an existing connector on re-import while keeping its agents. The preview notes skipped settings and warns when TLS certificate checks (`NODE_TLS_REJECT_UNAUTHORIZED`) are off, and failed imports list every field that needs fixing without logging secret values.
 
 ## Shared agent settings
 
@@ -129,12 +142,6 @@ Manage Fleet-wide dashboard features, storage and branding. Fleet administrators
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
 
-Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
-
-For two-way messaging, run `node dist/connect/assistant-daemon.js https://YOUR_HOST PRIVATE_DIRECTORY` with the token on standard input. Only one assistant can subscribe at a time. Revoke the old token before switching. A `pending` event means a message is stored locally. Your assistant needs an integration to read it. The MCP connector alone does not wake the assistant.
-
-For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
-
 Searching Settings for **Preview address** opens **Public & sharing**. If a fixed hostname is missing, the page focuses the prerequisite. On **Guests**, check the current chat permission and the result after saving. Guests can use chat only when guest sign-in is enabled.
 
 Review who can sign in and how they may act. The overview distinguishes a verified identity from an administrator role. The current administrator can tighten access immediately. Loosening access is checked on Apply; the owner's authenticator or a host-only rule may add a confirmation.
@@ -143,9 +150,15 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 - **Sign-in & authority**: owner verification starts unset. Enroll an authenticator before enabling outside access on a web-only Fleet; initial setup and lost-authenticator recovery use the AgEnD computer. Each administrator manages their own authenticator and optional code requirement for remote changes. A verified owner of a web-only Fleet can approve a new device using its eight-character code.
 - **Sign-in notices** default to Topic. The optional device QR code starts off. Local administrator sessions default to 48 hours total and 48 hours idle. Public sessions default to 8 hours and 30 minutes idle; longer values require a fixed hostname and sessions cannot outlive the link or account limits.
 - **Web authority** starts on, **Only this computer** off, named- and temporary-link authority on, valid for up to 48 hours. You can revoke other devices' authorization. **Browser terminal** starts on for 10 minutes.
-- **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
+- **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. **Add a person** can also add someone who hasn't written yet: **Add by Discord ID** looks up a member of this Fleet's Discord server by user ID or @username, with no channel access needed, and **Add by Telegram invite link** creates a 24-hour link they open in a private chat with your bot, after which you choose their agents and send a sign-in code. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
 - **Public & sharing**: offering temporary links starts on; no link opens until requested. A quick link defaults to 120 minutes using HTTP/2. Fixed hostname, preview address and connector credential start unset; fixed-address origin port defaults to 19282. Auto-open after restart starts off. Set or clear the connector credential and test the preview address where offered. Office links and shared preview pages are read-only; stop an active share to revoke it.
-- **Request-based contact approvals** cannot be enabled in 2.4.0. [Dashboard access](dashboard-access.md)
+- **Request-based contact approvals** can't be turned on yet. [Dashboard access](dashboard-access.md)
+- **Personal assistant**: no token exists until you create one in **Personal assistant**. A token is bound to the administrator who created it, and its messages show in that agent's chat as sent by you via Muse. The address is this dashboard's origin plus `/mcp/fleet`; in Muse, add the address and token as a custom connector (Muse's owner-registered `api_hosts`; moving the address means registering a new connection). Tokens work only on this computer's local dashboard or your named link. Short replies come straight back; longer work is handed off and read back later. Revoking stops a token at once; removing the connector in Muse leaves the token valid, so revoke it here too.
+  Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
+
+  For two-way messaging, run `node dist/connect/assistant-daemon.js https://YOUR_HOST PRIVATE_DIRECTORY` with the token on standard input. Only one assistant can subscribe at a time. Revoke the old token before switching. A `pending` event means a message is stored locally. Your assistant needs an integration to read it. The MCP connector alone does not wake the assistant. Full walkthrough: [Connect Muse to your AgEnD personal assistant](https://songsid.github.io/AgEnD/docs/personal-assistant/).
+
+  For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
 
 ![Access & security tab in the example Fleet](../website/public/assets/settings-guide/access.en.png)
 
@@ -153,7 +166,7 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 
 The Hub is experimental and off by default. Use this tab to connect a Fleet, or to host a Hub on the AgEnD computer. Fleet administration and Hub administration are separate roles.
 
-- **Allow this fleet to connect to a Hub** starts off. Enter the Hub address and sign in with your organization account, or open the manual pairing controls. A successful connection enables membership. Trusting a self-signed Hub certificate is a separate testing option, off in stable releases. A connected Fleet can open the Hub, pause/resume, reconnect or disconnect as appropriate.
+- **Allow this Fleet to use a Hub** starts off. Enter the Hub address and sign in with your organization account, or open the manual pairing controls. A successful connection enables membership. Trusting a self-signed Hub certificate is a separate testing option, off in stable releases. A connected Fleet can open the Hub, pause/resume, reconnect or disconnect as appropriate.
 - After joining, share each agent with its own **Share** switch, then choose who may ask. Allowing the Hub to request Fleet updates starts off. [Share agents](hub-sharing.md)
 - **Set up a Hub** on the host asks for web and Fleet connection addresses, directory settings, and the first administrator. On an existing host, the available cards manage directory sign-in, starting/stopping the Hub, addresses, the browser certificate, HTML preview and record retention. Directory and address changes use the host computer. HTML preview needs a separate port; the setup wizard suggests 30 days for question/answer content and 90 days for events. Without a saved policy, the built-in fallbacks are 7 and 30 days respectively. Group permissions opens the separate Hub administrator page. The wizard initially selects a generated certificate, loopback listeners on ports 19443 and 19444, and Active Directory with the host trust store and a 5000 ms directory timeout. [Join a Hub](hub-join.md) · [Hub rooms](hub-rooms.md)
 
@@ -163,7 +176,7 @@ The Hub is experimental and off by default. Use this tab to connect a Fleet, or 
 
 Check for an update or inspect configuration. Fleet administrators can change update policy and edit supported settings. The example installation's version number is fixture data.
 
-- **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. The default updater doesn't offer Go back. For up to seven days after a trial update, **Settings → Advanced → Version and update** offers **Go back** to the previous version. Settings explains when it isn't offered: Fleets started by hand, macOS service installs, and Fleets with **Request-based contact approvals** on. [Fleet operations](fleet-operations.md)
+- **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. By default an update starts right away, as in 2.4.x, and may interrupt work in progress; **Update when idle** avoids that. Administrators can turn on **Automatic compatibility updates** (off by default) for serious Claude Code compatibility issues and unsupported Codex versions; a version pin pauses them. Trial updates and **Go back** are an opt-in: with `AGEND_UPDATE_TX=1` set, an update first runs as a trial, and for 7 days afterwards **Go back** returns to the version before it. Settings explains when it isn't offered: Fleets started by hand, macOS service installs, and Fleets with **Request-based contact approvals** on. [Fleet operations](fleet-operations.md)
 - **Configuration editor** starts read-only. Choose YAML or JSON, copy or download the file, or choose Edit. **Apply** stages an edit; **Save** writes it. Staged raw changes lock overlapping forms and the setup wizard until saved or discarded.
 - **Effective settings (read only)** shows the value and its source. Defaults include an empty host allowlist, open View, preview enabled, preview port derived from the dashboard port, no fixed preview origin, preview on public links and usage enabled. Search has no age limit and caps at 300,000 rows. Provider key management is off. Upload limits are 50 MB per file and 100 MB total. Archived messages have no default age limit and share 5 GB of attachments. The browser terminal binds to loopback without a tunnel.
 
