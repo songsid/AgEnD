@@ -32,7 +32,8 @@ async function phone({ narrow = true, width = 390, height = 844 } = {}) {
   const el = () => pg.root.querySelector(".shell") as any, box = pg.root.querySelector("#box") as any;
   // A browser says so when a field loses the focus; the mini DOM's blur() alone does not.
   const blur = box.blur.bind(box); box.blur = () => { blur(); fire(box, "focusout"); };
-  const type = async (px: number) => { box.focus(); fire(box, "focusin"); await view(px); };
+  // Typing for a while: the 800 ms in which the shell follows the view after the box got the focus are over.
+  const type = async (px: number) => { box.focus(); fire(box, "focusin"); await view(px); await new Promise(r => setTimeout(r, 850)); };
   const seen = () => ({ open: el().classList.contains("sb-open"), kb: el().classList.contains("kb-open"), height: el().style.height || null, view: el().style["--view-h"] || null, left: el().getAttribute("data-kb-left") });
   return { pg, shell, box, view, type, seen, focused: () => (pg.root.ownerDocument ?? document).activeElement === box, wait: (ms: number) => new Promise(r => setTimeout(r, ms)) };
 }
@@ -82,11 +83,11 @@ describe("opening the drawer with the keyboard up", () => {
   });
   it("the drawer's own filter: leaving it gives the height back at once too", async () => {
     const p = await phone(); p.shell.openDrawer(); await settle();
-    const filter = p.pg.root.querySelector(".v-filter-box input") as any; filter.focus(); fire(filter, "focusin"); await p.view(480);
+    const filter = p.pg.root.querySelector(".v-filter-box input") as any; filter.focus(); fire(filter, "focusin"); await p.view(480); await p.wait(850);
     expect(p.seen()).toEqual({ open: true, kb: true, height: "480px", view: "480px", left: null });
     p.shell.openDrawer(); await settle(); expect(p.seen().kb, "opening an open drawer takes no focus away").toBe(true);
-    filter.blur(); fire(filter, "focusout"); await settle();
-    expect(p.seen()).toEqual(WHOLE);
+    filter.blur(); fire(filter, "focusout"); expect([p.seen().view, p.seen().left], "at once").toEqual(["844px", "tall"]);
+    await settle(); expect(p.seen()).toEqual(WHOLE);
   });
 });
 
