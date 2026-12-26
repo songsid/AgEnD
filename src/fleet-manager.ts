@@ -5101,9 +5101,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           attachExposures: api => this.attachHubMemberExposures(api),
           attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
           ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
-          ownerQuestionPing: agent => {
-            this.postFleetSecurityNotice(t("hub_owner.waiting", agent));
-          },
+          ownerQuestionPing: () => this.postFleetSecurityNotice(this.needsYouNotice(t("hub_owner.waiting"))),
           attachAttention: (read, retry, close) => this.attachHubExecutionAttention(read, retry, close),
           updates: { idle: () => this.hubUpdateIdle(), busy: () => !!this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !!this.updateCard?.blocksAdmission(),
             canInstall: () => this.hubUpdateCanInstall(), launch: (row, control, pressed) => this.launchHubUpdate(row, control, pressed),
@@ -7286,6 +7284,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
+  /** General can have non-admin readers. Leave private sign-in delivery to /web. */
+  private needsYouNotice(text: string): string {
+    return this.isWebOnlyFleet() ? text : `${text} ${t("card.web_signin_hint")}`;
+  }
+
+  private pingPrivateDialog(instanceName: string): void {
+    const owner = this.getInstanceAdapterId(instanceName);
+    const general = Object.keys(this.fleetConfig?.instances ?? {}).find(name =>
+      this.fleetConfig?.instances[name]?.general_topic && this.getInstanceAdapterId(name) === owner)
+      ?? this.primaryGeneralInstance();
+    // Never fall through to a Classic room or another notice target.
+    if (general && this.instanceNoticeRoute(general) === "topic") {
+      this.notifyInstanceTopic(general, this.needsYouNotice(t("card.private_waiting")));
+    }
+  }
+
   /** Who an authenticator action is named after in its Notice. */
   private adminName(actor: { adapter_id: string; user_id: string }): string {
     return actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId
@@ -29737,6 +29751,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     if (nonce) {
       this.remoteCardPosts.set(instanceName, nonce);
+      if (privateDashboard) {
+        try { this.pingPrivateDialog(instanceName); }
+        catch { this.logger.warn("Could not notify General of a private dashboard dialog"); }
+      }
       if (owner) void this.notifySubTopicCard(instanceName, nonce, owner).catch(() =>
         this.logger.warn({ instanceName }, "Could not post the sub-topic prompt notice"));
     }
