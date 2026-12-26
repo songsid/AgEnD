@@ -7344,6 +7344,9 @@ export class Daemon extends EventEmitter {
       // Always kill window — remain-on-exit keeps dead panes around after CLI exits
       const stoppedWindowId = this.tmux.getWindowId();
       await this.tmux.killWindow();
+      await this.backend?.afterStop?.().catch(err => {
+        this.logger.debug({ err }, "Backend afterStop cleanup failed");
+      });
       // The control client is shared across the fleet and outlives this daemon, so
       // a registration left behind here is re-resolved on every reconnect forever.
       if (stoppedWindowId) this.controlClient?.unregisterWindow(stoppedWindowId);
@@ -17912,9 +17915,14 @@ export class Daemon extends EventEmitter {
         // scan parked on the old limit text.
         const codexReady = this.backend!.binaryName !== "codex"
           || this.isCodexLivePaneSnapshot(pane);
+        // M-5697: Muse prints `Muse Code <version>` during loading spinners before opening the session or showing
+        // its resume picker. Startup readiness requires the live `❯` composer, not just a splash or scrollback line.
+        const museReady = this.backend!.binaryName !== "muse"
+          || !this.backend!.readInputRow
+          || this.backend!.readInputRow(pane) !== null;
         const nativeComposerReady = !this.nativePaneLifecycle || (this.backend?.readInputRow
           ? this.backend.readInputRow(pane) !== null : this.backend?.isDeliveryInputReadyPane?.(pane) === true);
-        if (readyPatternMatches && codexReady && nativeComposerReady) {
+        if (readyPatternMatches && codexReady && museReady && nativeComposerReady) {
           cleanReadyPolls++;
           if (cleanReadyPolls >= 2 || remaining() <= 0) {
             // A real ready prompt (with no fatal dialog on screen — those are
