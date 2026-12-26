@@ -347,10 +347,11 @@ function agyPermissionPromptActive(pane: string): boolean {
   return !agyInOpenFence(rows, allow);
 }
 /**
- * M-5656: remote card for agy's permission prompts (real 1.6.4 numbered layout and 1.5.32/1.6.2 unnumbered layout:
+ * M-5656: remote card for agy's permission prompts (real 1.6.4 numbered layout and bordered unnumbered layouts:
  * allow once, run command, allow until exit, always allow, deny, cancel, etc.).
  * Stricter than the hold: requires a contiguous block of recognized option rows with exactly one cursor, consistent
- * numbering (either sequential 1..N or all unnumbered), non-empty unclipped request context above it, and strict
+ * numbering (either sequential 1..N or all unnumbered), an explicit upper rule/box edge within 40 rows (so a scrolled-off
+ * or >40-row request stays terminal-only rather than dropping top lines), no collapsed `… +N lines` block, and strict
  * SHA-256 identity binding (cursor excluded so Up/Down walks cleanly). Always humanOnly + webOnly; never auto-answered.
  */
 export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
@@ -402,23 +403,21 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
     rawOptionRows.push(row.replace(/^([ ]{0,2})[>❯›] /, "$1  "));
   }
   if (!hasAllow || !hasDeny || cursor === null || options.length < 2 || options.length > 8) return null;
-  // Collect the request/question rows directly above the option block.
-  const rawBody: string[] = [];
-  let bodyTextSeen = false;
-  for (let i = firstOpt - 1, blanks = 0; i >= 0 && rawBody.length < 40; i--) {
-    const r = rows[i]!;
-    if (AGY_CARD_BORDER.test(r) || AGY_CARD_BOX_EDGE.test(r)) break;
-    if (r.trim() === "") { if (bodyTextSeen && ++blanks >= 2) break; if (bodyTextSeen) rawBody.push(""); continue; }
-    blanks = 0;
-    bodyTextSeen = true;
-    rawBody.push(r);
+  // Require an explicit upper border (rule or box edge) within 40 rows above the options; never stop early on
+  // double blank lines or accept a top-of-capture/40-row cut-off that could hide earlier lines of a command.
+  let border = -1;
+  const minRow = Math.max(0, firstOpt - 40);
+  for (let i = firstOpt - 1; i >= minRow; i--) {
+    if (AGY_CARD_BORDER.test(rows[i]!) || AGY_CARD_BOX_EDGE.test(rows[i]!)) { border = i; break; }
   }
-  while (rawBody.length > 0 && rawBody.at(-1) === "") rawBody.pop();
-  rawBody.reverse();
-  if (rawBody.length === 0) return null;
-  if (rawBody.some(r => AGY_COLLAPSED_LINES.test(r))) return null;
-  const bodyStart = firstOpt - rawBody.length;
-  if (agyInOpenFence(rows, Math.max(0, bodyStart))) return null;
+  if (border < 0) return null;
+  // If a permission heading sits above the border we hit, the border may be inside the command text: fail closed.
+  for (let i = Math.max(0, border - 60); i < border; i++) {
+    if (/^[ \t]*Requesting permission for:[ \t]*$/.test(rows[i]!)) return null;
+  }
+  if (agyInOpenFence(rows, border)) return null;
+  const rawBody = rows.slice(border + 1, firstOpt);
+  if (rawBody.length === 0 || rawBody.some(r => AGY_COLLAPSED_LINES.test(r))) return null;
   const question = rawBody.map(r => r.trim()).filter(Boolean).join("\n");
   if (!question) return null;
   const identity = `agy-permission:${createHash("sha256").update(JSON.stringify(["agy-permission", ...rawBody, ...rawOptionRows])).digest("hex")}`;
