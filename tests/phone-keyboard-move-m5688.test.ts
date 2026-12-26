@@ -163,22 +163,23 @@ describe("chat: the messages go with the box", () => {
     g.ResizeObserver = class { on = new Set<any>(); constructor(public run: () => void) { eyes.push(this); } observe(el: any) { this.on.add(el); } unobserve(el: any) { this.on.delete(el); } disconnect() { this.on.clear(); } };
     try {
       const p = await phone("chat"), f = p.field("#box"); let end = 300;                 // 440 px free under the last message
+      const mine = () => eyes.filter((e) => e.on.has(p.q("#scroller")));                   // the sidebar watches sizes of its own
       const list = () => { const el = p.q(".thread"); el.getBoundingClientRect = () => ({ bottom: end - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) }); return el; };
-      const grown = async (to: number) => { end = to; for (const e of eyes) if (e.on.size) e.run(); await settle(); };
+      const grown = async (to: number) => { end = to; for (const e of mine()) e.run(); await settle(); };
       const first = list(); await f.focus(); await p.view(500); await p.wait(850);
       expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "0px"]);
-      expect(eyes.filter((e) => e.on.size).map((e) => [...e.on]), "the scroller and the list").toEqual([[p.q("#scroller"), first]]);
+      expect(mine().map((e) => [e.on.size, e.on.has(first)]), "one watch: the scroller and the list").toEqual([[2, true]]);
       const n = p.slides.length; await grown(650); expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), p.slides.length], "90 px free now: 228 px, at once").toEqual(["318px", "318px", "228px", n]);
       await grown(740); expect(by(p, "#scroller"), "no room left: with the box").toBe("318px");
       await grown(500); expect(by(p, "#scroller"), "a message taken away").toBe("78px");
       const next = g.document.createElement("div"); next.setAttribute("class", "thread"); first.replaceWith(next); list(); await grown(720);
-      expect([by(p, "#scroller"), eyes.filter((e) => e.on.size).map((e) => [...e.on][1] === next)], "another list in its place").toEqual(["298px", [true]]);
-      await f.leave(); expect([eyes.some((e) => e.on.size), by(p, "#scroller")], "the keyboard gone").toEqual([false, null]);
+      expect([by(p, "#scroller"), mine().map((e) => [e.on.size, e.on.has(next)])], "another list in its place").toEqual(["298px", [[2, true]]]);
+      await f.leave(); expect([mine().length, by(p, "#scroller")], "the keyboard gone").toEqual([0, null]);
     } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
   });
   it("a reply that comes in while the keyboard is still rising: the messages take the new way, from the opening's own start", async () => {
     const g = globalThis as any, had = g.ResizeObserver; let run = () => {};
-    g.ResizeObserver = class { constructor(r: () => void) { run = r; } observe() {} disconnect() {} };
+    g.ResizeObserver = class { constructor(public r: () => void) {} observe(el: any) { if (el.getAttribute?.("id") === "scroller") run = this.r; } unobserve() {} disconnect() {} };
     try {
       const p = await phone("chat"); let end = 300; p.q("#thread").getBoundingClientRect = () => ({ bottom: end - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) });
       await p.field("#box").focus(); await p.wait(60); const n = p.slides.length; expect(by(p, "#scroller")).toBe("0px");
