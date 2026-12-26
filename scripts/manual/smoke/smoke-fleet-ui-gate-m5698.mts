@@ -118,7 +118,8 @@ const PAGES: Record<FleetPage, GatePage> = {
   org: { root, scrolls: ".oc-tools", pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
   cache: { root, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
   usage: { root, scrolls: ".us-scroll", ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
-  authorizations: { root, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations" },
+  // The fixture has no requests from outside agents: the page asks, gets a 404, and shows no section for them.
+  authorizations: { root, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations", expected404: "/ui/api/request-contact-authorizations" },
   "host-health": { root, ready: ".p-fleet .host-chart svg", path: "/ui/fleet/host-health" },
 };
 
