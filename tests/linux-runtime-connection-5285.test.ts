@@ -142,6 +142,8 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       }), { mode: 0o600 });
       const waitReady = () => vi.waitFor(() => {
         expect(linux.inventory(machineId)?.accounts.map(a => a.status)).toEqual(["ready", "ready"]);
+        // The worker publishes inventory before it finishes turn.sync on this generation.
+        expect(linux.dispatch!.canCheck(machineId, linux.list()[0].generation)).toBe(true);
       }, { timeout: 5000 });
       chat = await scratchChat(dir, linux, machineId);
       const updated = join(releases, "2.1.10");
