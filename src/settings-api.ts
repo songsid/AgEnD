@@ -3038,6 +3038,7 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
   if (m(`/${id}/pause`) && method === "POST") return write(1024, (body, op) => api.write("sharing", { exposureId, revision: body.revision, sharingEpoch: body.sharingEpoch, paused: true }, op));
   if (m(`/${id}/intro`) && method === "PUT") return write(16 * 1024, (body, op) => api.write("intro", { exposureId, revision: body.revision, text: body.text }, op));
   if (m(`/${id}/quota`) && method === "PUT") return write(1024, (body, op) => api.write("quota", { exposureId, revision: body.revision, visible: body.visible }, op));
+  if (m(`/${id}/test`) && method === "POST") return write(1024, (_b, op) => api.write("test", { exposureId }, op));   // #5946
   if (m(`/${id}/room-discovery`) && method === "PUT") return write(1024, (body, op) => api.write("room-discovery", { exposureId, exposureRevision: body.exposureRevision, ifRevision: body.ifRevision, findable: body.findable }, op));
   if ((r = m(`/${id}/rooms/(${id})`)) && method === "DELETE") { const roomId = r[1]!; return write(1024, (_b, op) => api.write("room-remove", { exposureId, roomId }, op)); }
   json(res, 405, { error: "method_not_allowed" }); return true;

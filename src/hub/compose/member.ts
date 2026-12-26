@@ -9,6 +9,7 @@ import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
 import { recordPolicyWait, readSharingPolicy, sharingAnswerOnly } from "../member/sharing-policy.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
+import { HUB_TEST_QUESTION_CAPABILITY } from "../test-question-model.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
 import { HubDirectRooms } from "../member/direct-rooms.js";
@@ -779,7 +780,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       }
       const ownerInbox: OwnerQuestionInbox = {
         list: () => live() ? pendingOwnerQuestions().map(({ key, details }) => ({
-          id: key.id, since: key.since, agent: details.agent, asker: details.asker, text: details.text,
+          id: key.id, since: key.since, agent: details.agent, asker: details.asker, text: details.text, ...("test" in details && details.test ? { test: true as const } : {}),
         })) : [],
         decide(id, decision, assertAdmin) {
           if (!live()) return false;
@@ -992,6 +993,9 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           sharingAttentionChanged(); service.pump();
           for (const r of room.releasePolicyWaits()) if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "room", messageId: r.messageId, exposureId: r.exposureId, waiting: false })
             .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
+          // #5946: the agent's first test question may have ended for want of this policy. The Hub knows, and asks it now.
+          if (online?.features.has(HUB_TEST_QUESTION_CAPABILITY)) void owner.call("test", { exposureId, after: "policy" }, randomUUID())
+            .catch(() => options.log("info", "Hub test question awaits the next connection"));
           return waiting;
         },
         store: exposures,
