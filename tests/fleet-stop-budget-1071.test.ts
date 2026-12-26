@@ -97,6 +97,7 @@ describe("managed systemd grace", () => {
   it.each(["", "300", "5min junk", "-1s", "NaN", "1e6s", "5minutes", "5 min"])("rejects unproven loaded value %s", input => { expect(systemdStopTimeoutMs(input)).toBeNull(); });
 });
 
+const KIRO_IDLE = readFileSync("tests/fixtures/kiro-2.34.0-takeover-2682/legacy-idle.pane.txt", "utf8");
 it("real stopAll + real busy-Kiro stop takes three batches, within the rendered outer grace", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
   const root = scratch(); const fm = new FleetManager(root), log = pino({ level: "silent" }) as Logger;
@@ -107,11 +108,13 @@ it("real stopAll + real busy-Kiro stop takes three batches, within the rendered 
     const backend = new KiroBackend(dir, TEST_KIRO_COMPAT);
     vi.spyOn(backend, "cleanup").mockImplementation(() => {});
     const daemon = new Daemon(name, { backend: "kiro-cli", working_directory: dir, log_level: "error", restart_policy: { max_retries: 1, backoff: "exponential", reset_after: 300 } }, dir, false, backend, undefined, log);
-    (daemon as any).tmux = { getWindowId: () => `@${i}`, getPaneStatus: vi.fn(async () => ({ alive: true })),
-      sendKeys: vi.fn(async (key: string) => { keyCalls.push({ name, key }); return true; }), sendSpecialKey: vi.fn(async () => true), killWindow: vi.fn(async () => {}) };
+    // M-5706: keys go only onto a screen that shows they are safe: a turn, then (once it ended) the idle prompt, which shows the command.
+    let screen = "22% λ !> summarize the file\n\n⠹ Thinking...\n";
+    (daemon as any).tmux = { getWindowId: () => `@${i}`, getPaneStatus: vi.fn(async () => ({ alive: true })), capturePane: vi.fn(async () => screen),
+      sendKeys: vi.fn(async (key: string) => { keyCalls.push({ name, key }); screen = `${screen.trimEnd()} ${key}`; return true; }), sendSpecialKey: vi.fn(async () => true), killWindow: vi.fn(async () => {}) };
     vi.spyOn(daemon as any, "checkpointSessionId").mockResolvedValue(undefined);
     vi.spyOn(daemon as any, "paneReadinessForDelivery").mockResolvedValue("busy");
-    vi.spyOn(daemon as any, "waitForPaneReadyForDelivery").mockImplementation(async () => { await new Promise(r => setTimeout(r, 15_000)); return true; });
+    vi.spyOn(daemon as any, "waitForPaneReadyForDelivery").mockImplementation(async () => { await new Promise(r => setTimeout(r, 15_000)); screen = KIRO_IDLE; return true; });
     vi.spyOn(daemon as any, "killProcessTree").mockImplementation(async (signal: unknown) => { kills.push({ name, signal: String(signal) }); });
     (fm as any).daemons.set(name, daemon);
   }
