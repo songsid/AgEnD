@@ -353,3 +353,108 @@ it("refuses an app whose scopes change during the policy await, before stamping 
   });
   await expect(w.auth.authenticate(tokens.access_token)).rejects.toMatchObject({ error: "invalid_grant" });
 });
+
+function seedClients(count: number, created: number) {
+  const insert = rig!.db.prepare("INSERT INTO hub_mcp_clients(id,name,redirect_uris,created_at) VALUES(?,?,?,?)");
+  rig!.db.transaction(() => {
+    for (let i=0; i<count; i++) insert.run(String(i).padStart(43,"0"),"Example",JSON.stringify([uri]),created);
+  })();
+}
+const clientCount = () => (rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_clients").get() as {n:number}).n;
+const hasClient = (id: string) => !!rig!.db.prepare("SELECT 1 FROM hub_mcp_clients WHERE id=?").get(id);
+
+it("admits a connector after 1,024 unused registrations and prunes only at 30 days since last use", async () => {
+  const w = await world();
+  seedClients(1023,w.now());
+  const spare = w.auth.register(registration);
+  w.advance(HUB_MCP_APP_IDLE - 1);
+  w.auth.cancel(w.begin().request);
+  w.begin({client_id:spare.client_id});
+  w.auth.register(registration);
+  expect(clientCount()).toBe(1026);
+  w.advance(1);
+  w.auth.register(registration);
+  expect(clientCount()).toBe(4);
+  expect(hasClient(w.client.client_id)).toBe(true);
+  expect(hasClient(spare.client_id)).toBe(true);
+  w.advance(HUB_MCP_APP_IDLE - 1);
+  w.auth.register(registration);
+  expect(hasClient(w.client.client_id)).toBe(false);
+  expect(hasClient(spare.client_id)).toBe(false);
+});
+
+it("at 4,096 refuses during the grace hour, then evicts only the oldest eligible client", async () => {
+  const w = await world();
+  w.advance(1);
+  seedClients(4094,w.now());
+  w.advance(1);
+  const newer = w.auth.register(registration);
+  w.advance(3_600_000 - 2);
+  expect(()=>w.auth.register(registration)).toThrow("temporarily_unavailable");
+  w.advance(1);
+  const next = w.auth.register(registration);
+  expect(clientCount()).toBe(4096);
+  expect(hasClient(w.client.client_id)).toBe(false);
+  expect(hasClient(newer.client_id)).toBe(true);
+  expect(w.begin({client_id:next.client_id}).request).toBeTruthy();
+  expect(()=>w.auth.register(registration)).toThrow("temporarily_unavailable");
+});
+
+it("protects a pending request under pressure and keeps the grace period after cancellation", async () => {
+  const w = await world();
+  seedClients(4095,w.now());
+  w.advance(3_600_001);
+  const pending = w.begin();
+  w.auth.register(registration);
+  expect(hasClient(w.client.client_id)).toBe(true);
+  expect(w.auth.cancel(pending.request)).toContain("access_denied");
+  w.auth.register(registration);
+  expect(hasClient(w.client.client_id)).toBe(true);
+});
+
+it("keeps an old registration with a grant and no issued token, then with live tokens and after disconnect", async () => {
+  const w = await world();
+  w.advance(HUB_MCP_APP_IDLE + 1);
+  const {code} = await w.approve();
+  // Model a grant made before last-use tracking.
+  rig!.db.prepare("UPDATE hub_mcp_clients SET last_used_at=NULL").run();
+  w.auth.register(registration);
+  const tokens = await w.exchange(code);
+  w.auth.register(registration);
+  expect((await w.auth.authenticate(tokens.access_token)).scopes).toContain("rooms:read");
+  w.auth.revoke({client_id:w.client.client_id,token:tokens.refresh_token});
+  w.advance(HUB_MCP_APP_IDLE);
+  w.auth.register(registration);
+  expect(hasClient(w.client.client_id)).toBe(true);
+  expect(rig!.db.pragma("foreign_key_check")).toEqual([]);
+});
+
+it("counts distinct clients with live grants and pending requests at both admission points", async () => {
+  const w = await world();
+  await w.connected();
+  seedClients(1024,w.now());
+  const spare = "0".repeat(43);
+  rig!.db.prepare(`INSERT INTO hub_mcp_authorizations
+    (id_hash,client_id,redirect_uri,challenge,scopes,created_at,expires_at)
+    SELECT id,id,'','','[]',?,? FROM hub_mcp_clients WHERE id NOT IN (?,?)`)
+    .run(w.now(),w.now()+600_000,w.client.client_id,spare);
+  expect(()=>w.auth.register(registration)).toThrow("temporarily_unavailable");
+  expect(()=>w.begin({client_id:spare})).toThrow("temporarily_unavailable");
+  expect(w.begin().request).toBeTruthy();
+  w.advance(600_000);
+  expect(w.auth.register(registration).client_id).toBeTruthy();
+  expect(w.begin({client_id:spare}).request).toBeTruthy();
+});
+
+it("backfills the latest authorization on upgrade without changing client issue dates", async () => {
+  const { HUB_MCP_AUTH_MIGRATION, HUB_MCP_CLIENT_USAGE_MIGRATION } = await import("../src/hub/mcp/auth-schema.js");
+  const db = new Database(":memory:");
+  try {
+    HUB_MCP_AUTH_MIGRATION.up(db);
+    db.exec(`INSERT INTO hub_mcp_clients VALUES('client','Example','[]',1);
+      INSERT INTO hub_mcp_authorizations VALUES('first','client','','','[]',NULL,2,4),('second','client','','','[]',NULL,3,5);`);
+    HUB_MCP_CLIENT_USAGE_MIGRATION.up(db);
+    HUB_MCP_CLIENT_USAGE_MIGRATION.up(db);
+    expect(db.prepare("SELECT created_at,last_used_at FROM hub_mcp_clients").get()).toEqual({created_at:1,last_used_at:3});
+  } finally { db.close(); }
+});
