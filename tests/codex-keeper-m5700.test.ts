@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.mocked(detachedProcessExited).mockReturnValue(false);
   vi.spyOn(process, "kill").mockImplementation((id, signal) => {
     if (signal !== 0 || (Math.abs(id) !== pid && Math.abs(id) !== process.pid)) throw Error("unexpected probe");
-    if (id === pid ? alive : group) return true;
+    if (id > 0 ? alive : group) return true;
     throw Object.assign(Error("gone"), { code: "ESRCH" });
   });
 });
@@ -92,4 +92,15 @@ it.each(["exit", "close", "error"])("clears the keeper watcher on %s", async eve
   child.emit(event, 0);
   expect(await wait).toBe(event === "error" ? null : 0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("hands a pending owner to the child and retains it on an uncertain process check", () => {
+  const keeper = reserveCodexProcess(root, "work", true, "app-server");
+  keeper.started(pid);
+  vi.mocked(process.kill).mockImplementation(id => {
+    throw Object.assign(Error("unavailable"), { code: id === pid ? "EPERM" : "ESRCH" });
+  });
+  expect(codexProcessHeld(root, "work", true)).toBe(true);
+  keeper.exited();
+  expect(codexProcessHeld(root, "work", true)).toBe(false);
 });
