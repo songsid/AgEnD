@@ -76,10 +76,11 @@ export function createLift() {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
     const go = () => {
-      frame = 0; const gone = since ? clock() - since : 0;             // one time for all: they go together
+      // One start for all, set outright: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
+      frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime, start = typeof line === "number" ? line - gone : null;
       for (const [el, places] of ways) {
         const mine = el.animate(places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` })), { fill: "backwards", ...timing });
-        if (since) mine.currentTime = gone;
+        if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
         runs.push(mine); mine.onfinish = () => { runs = runs.filter((r) => r !== mine); };
       }
     };

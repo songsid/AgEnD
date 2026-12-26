@@ -89,7 +89,7 @@ try {
       // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place. Two timers draw them: a frame apart at most.
       const glued = (d: any, what: string) => {
         const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
-        console.log(`${caseName(c)}: ${what}, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
+        console.log(`${caseName(c)}: ${what}, longest time between two frames ${Math.max(...d.seen.map((r: any, i: number) => i ? r.ms - d.seen[i - 1].ms : 0))} ms, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
         need(most <= 60 && Math.abs(off.at(-1)!) <= 1, `${what}: the box goes with the keyboard's edge, a frame off at most (${most} px)`);
       };
       glued(up, "2-box opening");
