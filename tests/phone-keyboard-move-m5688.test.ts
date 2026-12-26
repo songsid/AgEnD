@@ -81,6 +81,15 @@ describe("box: only the input box moves", () => {
       await p.wait(850); await f.leave(); await p.wait(60); expect(p.runs.at(-1)!.startTime, "the way back has its own").toBe(5031);
     } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
   });
+  it("where the browser can, the movement under way is only given its new place: nothing is stopped or started again", async () => {
+    const p = await phone("chat"), f = p.field("#box"), said: string[] = [];
+    for (const id of ["#dock", "#latest", "#scroller"]) {
+      p.q(id).animate = (frames: any[]) => { said.push(`${id} starts for ${frames.at(-1).transform}`); return { cancel() { said.push(`${id} stopped`); }, onfinish: null, startTime: null, effect: { setKeyframes(next: any[]) { said.push(`${id} goes on to ${next.at(-1).transform}, ${next.length} steps`); } } }; };
+    }
+    await f.focus(); await p.wait(60); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} starts for translateY(-337px)`));
+    await p.view(500); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} goes on to translateY(-318px), 25 steps`));
+    expect([p.q("#dock").style["--kb-lift"], p.q("#scroller").style["--kb-lift"]]).toEqual(["318px", "318px"]);
+  });
   it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.view(500); await p.wait(850); const n = p.slides.length;
     for (const [px, top] of [[494, 0], [500, 6], [456, 0], [500, 0]] as const) { await p.view(px, top); expect(p.lifted().by).toBe("318px"); }

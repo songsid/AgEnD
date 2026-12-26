@@ -69,7 +69,8 @@ export function createLift() {
   let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const r of runs.splice(0)) r.cancel?.(); };
+  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const { run } of runs.splice(0)) run.cancel?.(); };
+  const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
   // The style has the end place at once, the way there is drawn from the next frame on: iOS looks where the field is as it
   // takes the focus, and a field that will be in view needs no scroll of the page. `since`: the way began then, not now.
   const slide = (ways, timing, since = 0, soon = false) => {
@@ -83,9 +84,9 @@ export function createLift() {
       const start = since && began != null ? began : typeof line === "number" ? line - gone : null;
       if (since) began = start;
       for (const [el, places] of ways) {
-        const mine = el.animate(places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` })), { fill: "backwards", ...timing });
+        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
-        runs.push(mine); mine.onfinish = () => { runs = runs.filter((r) => r !== mine); };
+        runs.push({ el, run: mine }); mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); };
       }
     };
     if (soon) frame = requestAnimationFrame(go); else go();
@@ -99,7 +100,12 @@ export function createLift() {
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
-  const rise = (soon) => slide(all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
+  const rise = (soon) => {
+    const ways = all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
+    // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
+    if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
+    slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
+  };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.
   const chatWant = () => {
     const list = on.thread.querySelector(".thread");
