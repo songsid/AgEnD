@@ -50,6 +50,7 @@ describe("the store", () => {
     const touch = decodePng(store.file("apple-touch-icon.png")!, { maxSide: 4096 });
     expect([touch.width, touch.height]).toEqual([180, 180]);
     // iOS shows transparency as black: the touch icon is flattened on white, the manifest's keep their alpha.
+    expect(touch.data.every((value, i) => i % 4 !== 3 || value === 255)).toBe(true);
     expect([...touch.data.subarray(0, 4)]).toEqual([255, 255, 255, 255]);
     const i192 = decodePng(store.file("icon-192.png")!, { maxSide: 4096 });
     expect([i192.width, i192.data[3], i192.data[(96 * 192 + 96) * 4]]).toEqual([192, 0, 220]);
@@ -126,7 +127,7 @@ describe("the icon and manifest routes", () => {
       const r = await icon(path);
       expect([r.status, r.headers["Content-Type"], r.body.equals(bundled(file)), r.headers["Cache-Control"]], path).toEqual([200, type, true, "no-cache"]);
     }
-    expect((await icon("/icon-192.png?v=default")).headers["Cache-Control"]).toBe("public, max-age=31536000, immutable");
+    expect((await icon("/icon-192.png?v=default-2")).headers["Cache-Control"]).toBe("public, max-age=31536000, immutable");
     expect((await icon("/icon-192.png?v=0123456789abcdef")).headers["Cache-Control"]).toBe("no-cache");
     expect([decodePng(bundled("icon-512.png"), { maxSide: 4096 }).width, decodePng(bundled("icon-192.png"), { maxSide: 4096 }).width]).toEqual([512, 192]);
   });
@@ -142,7 +143,7 @@ describe("the icon and manifest routes", () => {
       expect([got.status, got.body.equals(store.file(name)!), got.headers["Cache-Control"]], name).toEqual([200, true, "public, max-age=31536000, immutable"]);
     }
     expect((await icon("/favicon.svg")).body.equals(bundled("favicon.svg"))).toBe(true);
-    expect((await icon("/icon-192.png?v=default")).headers["Cache-Control"]).toBe("no-cache");
+    expect((await icon("/icon-192.png?v=default-2")).headers["Cache-Control"]).toBe("no-cache");
     const head = await icon("/icon-512.png", "HEAD");
     expect([head.status, head.body.length, Number(head.headers["Content-Length"])]).toEqual([200, 0, store.file("icon-512.png")!.length]);
     expect((await icon("/icon-512.png", "POST")).status).toBe(405);
@@ -154,7 +155,7 @@ describe("the icon and manifest routes", () => {
     const m = await icon("/manifest.webmanifest");
     expect([m.status, m.headers["Content-Type"]]).toEqual([200, "application/manifest+json"]);
     expect(JSON.parse(m.body.toString())).toEqual({ id: "/", name: "AgEnD", short_name: "AgEnD", start_url: "/", scope: "/", display: "standalone", background_color: "#212121", theme_color: "#212121",
-      icons: [{ src: "/icon-192.png?v=default", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png?v=default", sizes: "512x512", type: "image/png" }] });
+      icons: [{ src: "/icon-192.png?v=default-2", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png?v=default-2", sizes: "512x512", type: "image/png" }] });
     const r = await store.set(sourcePng(), "p");
     if (!r.ok) throw new Error("set failed");
     expect(JSON.parse(appManifest()).icons.map((i: { src: string }) => i.src)).toEqual([`/icon-192.png?v=${r.state.version}`, `/icon-512.png?v=${r.state.version}`]);
@@ -164,7 +165,7 @@ describe("the icon and manifest routes", () => {
     expect((await icon("/icon-192.png")).body.equals(bundled("icon-192.png"))).toBe(true);
     useAppIconStore({ current: () => { throw new Error("disk"); }, file: () => null });
     expect((await icon("/favicon.ico")).status).toBe(200);
-    expect(withAppIconLinks("<!--app-icon-->x<!--/app-icon-->\n")).toContain("/favicon.ico?v=default");
+    expect(withAppIconLinks("<!--app-icon-->x<!--/app-icon-->\n")).toContain("/favicon.ico?v=default-2");
   });
 
   it("the public link may read every icon route (and, M-3278, /ui/app-icon for its admin session)", async () => {
@@ -183,10 +184,10 @@ describe("the pages' icon links", () => {
     for (const name of ["app.html", "signin.html"]) {
       const html = withAppIconLinks(page(name));
       expect(html, name).not.toContain("<!--app-icon-->");
-      expect(html).toContain('<link rel="icon" href="/favicon.ico?v=default" sizes="16x16 32x32 64x64">');
-      expect(html).toContain('<link rel="icon" href="/favicon.svg?v=default" type="image/svg+xml" sizes="any">');
-      expect(html).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=default" sizes="180x180">');
-      expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest?v=default">');
+      expect(html).toContain('<link rel="icon" href="/favicon.ico?v=default-2" sizes="16x16 32x32 64x64">');
+      expect(html).toContain('<link rel="icon" href="/favicon.svg?v=default-2" type="image/svg+xml" sizes="any">');
+      expect(html).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=default-2" sizes="180x180">');
+      expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest?v=default-2">');
       expect(html).toContain('<meta name="theme-color" content="#212121">');
       expect(html.match(/rel="icon"/g)).toHaveLength(2);
     }
@@ -240,7 +241,7 @@ describe("who may change it (/ui/app-icon)", () => {
     expect(store.current()!.by).toBe("person:discord:1");
     expect((await viaWeb("GET", "/ui/app-icon", { store })).body).toMatchObject({ custom: true, version: store.current()!.version });
     const del = await viaWeb("DELETE", "/ui/app-icon", { store });
-    expect([del.status, del.body]).toEqual([200, { custom: false, version: "default", updatedAt: null }]);
+    expect([del.status, del.body]).toEqual([200, { custom: false, version: "default-2", updatedAt: null }]);
     expect(store.current()).toBeNull();
   });
 

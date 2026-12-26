@@ -1156,6 +1156,7 @@ export function museAskIdentity(pane: string): string | null {
  * - Zero column-0 (or <2-space indented) non-blank rows inside the body; duplicate heading anywhere above options -> null.
  * - Omitted command rows (`… N command rows omitted` / `ctrl+o view full`) -> fail closed (null, text-only hold).
  * - `humanOnly: true`, `webOnly: true` (= requiresAdmin: admin-only buttons in chat + redaction), `noSkip: true`.
+ * - Standing workspace/session/always allow choices are never offered from chat (only one-time allow + `(esc)` refusal).
  * - `MUSE_LOCAL_WORK_QUIT` offers Stay only (`submitKey: "Escape"`); "Exit anyway" stays terminal-only.
  */
 const MUSE_CARD_MIN_SEP_WIDTH = 40;
@@ -1169,6 +1170,7 @@ const MUSE_ANY_APPROVAL_HEADING = /Would you like to (?:run the following comman
 const MUSE_OMITTED_BODY_ROW = /^[ \t]*… \d+ .* omitted\b|\bctrl\+o view full\b/i;
 const MUSE_CARD_CURSOR_OPT = /^([❯›⟩]) (\d+)\. (\S.*)$/;
 const MUSE_CARD_PLAIN_OPT = /^  (\d+)\. (\S.*)$/;
+const MUSE_CARD_ONCE_ALLOW = /^(?:Yes, proceed \(y\)|Allow this stage once \(y\))$/;
 const MUSE_CARD_ESC_REFUSAL = /^(?:No, and tell Muse Code what to do differently \(esc\)|Abort the entire command \(esc\))$/;
 const MUSE_QUIT_OPT1_ROW = /^  (?:([❯›⟩]) |  )1\. Exit anyway$/;
 const MUSE_QUIT_OPT2_ROW = /^  (?:([❯›⟩]) |  )2\. Stay$/;
@@ -1299,17 +1301,23 @@ export function readMuseApprovalCard(pane: string): RemoteQuestionCard | null {
   }
   if (rawBodyLines.length === 0) return null;
 
-  const options: RemoteCardOption[] = parsedOpts.map((o, i) => ({
-    n: o.n,
-    title: o.title,
-    recommended: false,
-    description: null,
-    ...(MUSE_CARD_ESC_REFUSAL.test(o.title) ? { submitKey: "Escape" as const } : { row: i }),
-  }));
+  // Standing workspace/session/always allow choices stay in the terminal: offer only one-time allow + (esc) refusal.
+  // Keep `row: i` (real pane row index) and real pane `cursor` so walking from a preselected standing option (e.g.
+  // network access cursor=1) reaches row 0 accurately via Up+Enter.
+  const options: RemoteCardOption[] = [];
+  for (let i = 0; i < parsedOpts.length; i++) {
+    const o = parsedOpts[i]!;
+    if (MUSE_CARD_ONCE_ALLOW.test(o.title)) {
+      options.push({ n: options.length + 1, title: o.title, recommended: false, description: null, row: i });
+    } else if (MUSE_CARD_ESC_REFUSAL.test(o.title)) {
+      options.push({ n: options.length + 1, title: o.title, recommended: false, description: null, submitKey: "Escape" });
+    }
+  }
+  if (options.length < 2) return null;
 
   const question = [heading, ...rawBodyLines.map(r => r.slice(2))].join("\n");
   const identity = `muse-approval:${createHash("sha256").update(
-    JSON.stringify([heading, ...rawBodyLines, ...options.map(o => o.title)]),
+    JSON.stringify([heading, ...rawBodyLines, ...parsedOpts.map(o => o.title)]),
   ).digest("hex")}`;
 
   return {

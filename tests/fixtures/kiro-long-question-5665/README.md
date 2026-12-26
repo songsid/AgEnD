@@ -13,4 +13,4 @@ Real screens of kiro-cli 3.3.0 and 3.14.0, 120 columns, from one run of `scripts
 
 The "• Cancelled" row in the older part of a screen is the mock agent's own turn ending; it follows every answered question there, as in `../kiro-remote-card-2675/e2e-2.34.0.txt`. A question that is really cancelled shows no `› <answer>` row.
 
-**Known limit:** a list that doesn't fit the window (about 15 options or more in 36 rows) can't be read, so it gets no buttons.
+**Known limit:** a list that doesn't fit the window (about 15 options or more in 36 rows) can't be read. AgEnD makes the window taller for it: see `../kiro-question-window-5671`.

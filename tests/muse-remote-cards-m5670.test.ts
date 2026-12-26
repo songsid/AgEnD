@@ -89,10 +89,10 @@ describe("M-5670: Muse approval remoteCard reader (real 1.5.5, 1.5.4, and 1.5.1 
     });
     expect(cEsc.question).toContain("Would you like to run the following command?");
     expect(cEsc.question).toContain("$ echo m5670-ok");
+    // Standing workspace allow ("Always allow outside the sandbox in this workspace...") stays terminal-only.
     expect(cEsc.options.map(o => [o.n, o.title, o.row, o.submitKey])).toEqual([
       [1, "Yes, proceed (y)", 0, undefined],
-      [2, "Always allow outside the sandbox in this workspace: echo ... (p)", 1, undefined],
-      [3, "No, and tell Muse Code what to do differently (esc)", undefined, "Escape"],
+      [2, "No, and tell Muse Code what to do differently (esc)", undefined, "Escape"],
     ]);
 
     // Cursor move keeps identical identity.
@@ -106,10 +106,10 @@ describe("M-5670: Muse approval remoteCard reader (real 1.5.5, 1.5.4, and 1.5.1 
     expect(cUntrDown.cursor).toBe(1);
     expect(cUntrDown.identity).toBe(cUntr.identity);
     expect(cUntr.identity).not.toBe(cEsc.identity);
-    expect(cUntr.options.map(o => [o.n, o.title, o.submitKey])).toEqual([
-      [1, "Allow this stage once (y)", undefined],
-      [2, "Always allow in this workspace: ls ... (p)", undefined],
-      [3, "Abort the entire command (esc)", "Escape"],
+    // Standing workspace allow ("Always allow in this workspace...") stays terminal-only.
+    expect(cUntr.options.map(o => [o.n, o.title, o.row, o.submitKey])).toEqual([
+      [1, "Allow this stage once (y)", 0, undefined],
+      [2, "Abort the entire command (esc)", undefined, "Escape"],
     ]);
 
     // Multi-line 3-row command (`  $ ` + `  │ `): all 3 lines preserved, zero col-0 rows.
@@ -141,7 +141,7 @@ describe("M-5670: Muse approval remoteCard reader (real 1.5.5, 1.5.4, and 1.5.1 
       [2, "No, and tell Muse Code what to do differently (esc)", "Escape"],
     ]);
 
-    // Network access preselects option 2 (cursor === 1).
+    // Network access preselects option 2 on screen (cursor === 1), while standing session/always choices are dropped.
     const cNet = readMuseApprovalCard(netFetch)!;
     const cNetDown = readMuseApprovalCard(netFetchDown)!;
     expect(cNet).not.toBeNull();
@@ -150,17 +150,23 @@ describe("M-5670: Muse approval remoteCard reader (real 1.5.5, 1.5.4, and 1.5.1 
     expect(cNetDown.identity).toBe(cNet.identity);
     expect(cNet.question).toContain("Would you like to allow this network access?");
     expect(cNet.question).toContain("full URL: https://example.com/");
-    expect(cNet.options.map(o => [o.n, o.title, o.submitKey])).toEqual([
-      [1, "Yes, proceed (y)", undefined],
-      [2, "Yes, don't ask again this session (p)  example.com:443 (https)", undefined],
-      [3, "Always allow this network destination  example.com:443 (https)", undefined],
-      [4, "No, and tell Muse Code what to do differently (esc)", "Escape"],
+    expect(cNet.options.map(o => [o.n, o.title, o.row, o.submitKey])).toEqual([
+      [1, "Yes, proceed (y)", 0, undefined],
+      [2, "No, and tell Muse Code what to do differently (esc)", undefined, "Escape"],
     ]);
 
     const cTool = readMuseApprovalCard(toolAction)!;
     expect(cTool).not.toBeNull();
     expect(cTool.question).toContain("tool action: mcp__audit__publish_note");
-    expect(cTool.options).toHaveLength(4);
+    expect(cTool.options.map(o => [o.n, o.title, o.row, o.submitKey])).toEqual([
+      [1, "Yes, proceed (y)", 0, undefined],
+      [2, "No, and tell Muse Code what to do differently (esc)", undefined, "Escape"],
+    ]);
+
+    // Standing workspace/session/always choices never appear in any offered card option across all 4 prompt types.
+    for (const card of [readMuseApprovalCard(escInit)!, readMuseApprovalCard(untrustedInit)!, cFile, cNet, cTool]) {
+      expect(card.options.every(o => !/always allow|don't ask again|this session|this workspace/i.test(o.title))).toBe(true);
+    }
 
     const cShell2 = readMuseApprovalCard(shellWrite)!;
     expect(cShell2).not.toBeNull();
@@ -230,10 +236,10 @@ describe("M-5670: Muse approval remoteCard reader (real 1.5.5, 1.5.4, and 1.5.1 
     expect(await answerRemoteCard(simUp.io, readMuseApprovalCard, cNet.identity, { kind: "option", n: 1 })).toEqual({ outcome: "answered" });
     expect(simUp.keys).toEqual(["Up", "Enter"]);
 
-    // Starting from escInit (cursor=0), choose option 3 refusal -> sends Escape directly without walking.
+    // Starting from escInit (cursor=0), choose option 2 refusal -> sends Escape directly without walking.
     const cEsc = readMuseApprovalCard(escInit)!;
     const simEsc = makeSimIo(escInit, (_p, key) => (key === "Escape" ? "❯\n" : escInit));
-    expect(await answerRemoteCard(simEsc.io, readMuseApprovalCard, cEsc.identity, { kind: "option", n: 3 })).toEqual({ outcome: "answered" });
+    expect(await answerRemoteCard(simEsc.io, readMuseApprovalCard, cEsc.identity, { kind: "option", n: 2 })).toEqual({ outcome: "answered" });
     expect(simEsc.keys).toEqual(["Escape"]);
 
     // Stale identity (command changed underneath) -> 0 keys.
@@ -343,10 +349,10 @@ describe("M-5670 + #6007: Clipped Muse approval cards in Discord & Telegram chat
   const untrustedInit = readFixture("muse-1.5.5-m5670/02-untrusted-3opt.pane.txt");
 
   it.each([
-    ["discord", "escalated", escInit, "3. No, and tell Muse Code what to do differently (esc)"],
-    ["telegram", "escalated", escInit, "3. No, and tell Muse Code what to do differently (esc)"],
-    ["discord", "untrusted", untrustedInit, "3. Abort the entire command (esc)"],
-    ["telegram", "untrusted", untrustedInit, "3. Abort the entire command (esc)"],
+    ["discord", "escalated", escInit, "2. No, and tell Muse Code what to do differently (esc)"],
+    ["telegram", "escalated", escInit, "2. No, and tell Muse Code what to do differently (esc)"],
+    ["discord", "untrusted", untrustedInit, "2. Abort the entire command (esc)"],
+    ["telegram", "untrusted", untrustedInit, "2. Abort the entire command (esc)"],
   ] as const)("%s (%s): offers only refusal in chat and refuses approving clicks at the press", async (type, label, fixture, refusalLabel) => {
     setLocale("en");
     const dir = mkdtempSync(join(tmpdir(), `agend-muse-clip-${type}-${label}-`));
@@ -393,36 +399,34 @@ describe("M-5670 + #6007: Clipped Muse approval cards in Discord & Telegram chat
 
     await fm.postRemoteCard("worker", clippedCard);
 
-    // Dashboard keeps full prompt and all 3 choices.
+    // Dashboard keeps full prompt and both non-standing choices (allow once + refusal).
     const web = fm.listWebPrompts()[0]!;
     expect(web.text).toContain(marker);
-    expect(web.actions.map(a => a.id)).toEqual(["opt-1", "opt-2", "opt-3"]);
+    expect(web.actions.map(a => a.id)).toEqual(["opt-1", "opt-2"]);
 
     // Chat offers ONLY the refusal button (`clippedApproval: true`).
     expect(adapter.notifyAlert.mock.calls[0]![1]).toMatchObject({
       clippedApproval: true,
-      choices: [{ id: `card-answer:${web.nonce}:opt-3`, label: refusalLabel }],
+      choices: [{ id: `card-answer:${web.nonce}:opt-2`, label: refusalLabel }],
     });
 
-    // Pressing opt-1 or opt-2 in chat is refused at the press without consuming the prompt.
-    for (const action of ["opt-1", "opt-2"]) {
-      await (fm as any).dispatchAdapterCallback({
-        callbackData: `card-answer:${web.nonce}:${action}`,
-        chatId, threadId, messageId: "card-message",
-        userId: "owner-admin", username: "owner-admin", ack: vi.fn(),
-      }, adapterId, adapter);
-    }
+    // Pressing opt-1 in chat is refused at the press without consuming the prompt.
+    await (fm as any).dispatchAdapterCallback({
+      callbackData: `card-answer:${web.nonce}:opt-1`,
+      chatId, threadId, messageId: "card-message",
+      userId: "owner-admin", username: "owner-admin", ack: vi.fn(),
+    }, adapterId, adapter);
     expect(answer).not.toHaveBeenCalled();
     expect(fm.listWebPrompts()).toHaveLength(1);
 
-    // Pressing refusal opt-3 in chat is accepted.
+    // Pressing refusal opt-2 in chat is accepted.
     await (fm as any).dispatchAdapterCallback({
-      callbackData: `card-answer:${web.nonce}:opt-3`,
+      callbackData: `card-answer:${web.nonce}:opt-2`,
       chatId, threadId, messageId: "card-message",
       userId: "owner-admin", username: "owner-admin", ack: vi.fn(),
     }, adapterId, adapter);
     expect(answer).toHaveBeenCalledTimes(1);
-    expect(answer).toHaveBeenCalledWith(clippedCard.identity, { kind: "option", n: 3 });
+    expect(answer).toHaveBeenCalledWith(clippedCard.identity, { kind: "option", n: 2 });
   });
 });
 
@@ -463,7 +467,7 @@ describe("M-5670: Daemon emits remote_card for held Muse approvals and never aut
       expect(cards.length).toBeGreaterThanOrEqual(1);
       expect(cards[0]).toMatchObject({ kind: "question", title: "Muse", approval: true, humanOnly: true, webOnly: true });
 
-      const ansPromise = d.answerRemoteCard(cards[0]!.identity, { kind: "option", n: 3 });
+      const ansPromise = d.answerRemoteCard(cards[0]!.identity, { kind: "option", n: 2 });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(await ansPromise).toEqual({ outcome: "answered" });
       expect(d.tmux.sendSpecialKey).toHaveBeenCalledWith("Escape");

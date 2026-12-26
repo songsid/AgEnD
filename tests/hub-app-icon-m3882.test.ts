@@ -32,11 +32,11 @@ describe("M-3882: the Hub's own app icon", () => {
     const fleet = JSON.parse(appManifest());
     expect([fleet.name, fleet.short_name, fleet.icons.length]).toEqual(["AgEnD", "AgEnD", 2]);
   });
-  it("the Hub listener serves the Hub's files at the dashboard's paths, versioned hub-1; the dashboard still serves its own", () => {
+  it("the Hub listener serves the Hub's files at the dashboard's paths, versioned hub-2; the dashboard still serves its own", () => {
     const pairs: Array<[string, string, string]> = [["/favicon.svg", "hub-favicon.svg", "favicon.svg"], ["/favicon.ico", "hub-favicon.ico", "favicon.ico"],
       ["/apple-touch-icon.png", "hub-apple-touch-icon.png", "apple-touch-icon.png"], ["/icon-192.png", "hub-icon-192.png", "icon-192.png"], ["/icon-512.png", "hub-icon-512.png", "icon-512.png"]];
     for (const [path, hubFile, fleetFile] of pairs) {
-      const h = get(`${path}?v=hub-1`, "hub"), f = get(path);
+      const h = get(`${path}?v=hub-2`, "hub"), f = get(path);
       expect([h.handled, h.status], path).toEqual([true, 200]);
       expect(h.body.equals(file(hubFile)), `${path} is the Hub's`).toBe(true);
       expect(h.headers["Cache-Control"]).toBe("public, max-age=31536000, immutable");
@@ -44,7 +44,7 @@ describe("M-3882: the Hub's own app icon", () => {
       expect(h.body.equals(f.body), `${path} differs`).toBe(false);
     }
     for (const n of [192, 512]) {
-      const m = get(`/icon-maskable-${n}.png?v=hub-1`, "hub");
+      const m = get(`/icon-maskable-${n}.png?v=hub-2`, "hub");
       expect([m.status, size(m.body)]).toEqual([200, [n, n]]);
       expect(get(`/icon-maskable-${n}.png`).handled, "the dashboard has no maskable pair").toBe(false);
     }
@@ -67,13 +67,13 @@ describe("M-3882: the Hub's own app icon", () => {
     expect(hub).toMatch(/<g fill="#e5eaf0" fill-rule="evenodd">/);                     // the same Ag, light
     expect(hub).toMatch(/<circle cx="51" cy="7.5"/);                                    // the badge
   });
-  it("the Hub's page links hub-1 icons (with the SVG) even when the fleet has a custom app icon; the dashboard's links follow its own", () => {
+  it("the Hub's page links hub-2 icons (with the SVG) even when the fleet has a custom app icon; the dashboard's links follow its own", () => {
     useAppIconStore({ current: () => ({ version: "abc" }) as any, file: () => null });
     try {
       const page = "<head><!--app-icon--><!--/app-icon-->\n</head>";
       const hub = withAppIconLinks(page, "hub"), fleet = withAppIconLinks(page);
-      expect(hub).toContain('href="/favicon.svg?v=hub-1"');
-      expect(hub).toContain('href="/manifest.webmanifest?v=hub-1"');
+      expect(hub).toContain('href="/favicon.svg?v=hub-2"');
+      expect(hub).toContain('href="/manifest.webmanifest?v=hub-2"');
       expect(fleet).toContain("v=abc");
       expect(fleet).not.toContain("favicon.svg");                                       // a custom fleet icon drops the bundled SVG, as before
     } finally { useAppIconStore(null); }

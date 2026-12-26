@@ -450,8 +450,14 @@ export interface RemoteQuestionCard {
    * the agent over the protocol, so the card's closing line and its expiry say that instead of pointing at the pane / View.
    */
   acpPermission?: true;
+  /** Only a unique reject_once may be automated, including overflow found at chat render time. */
+  acpCanDeny?: boolean;
+  /** The step store could not preserve the full permission preview. */
+  acpOverflow?: "deny" | "review";
   /** A command or permission decision. Chat must not offer approval from a partial preview. */
   approval?: true;
+  /** A CLI-owned selection may change trust or policy. Restrict previews without automatically keying it. */
+  reviewInFull?: true;
   /** Safety decisions require a signed-in human; script-token prompt clicks cannot answer them. */
   humanOnly?: true;
   /** M-3757: the usage-credits prompt's models, for the compact card (the agent is named where the card is posted). */
@@ -557,6 +563,11 @@ export interface RuntimeDialog {
    * carry one; the daemon answers it on a verified cursor, one key at a time, never with `keys`.
    */
   remoteCard?(pane: string): RemoteCard | null;
+  /**
+   * M-5671: this dialog can be taller than the window. "grow": its top is off the screen, so the daemon makes the
+   * window taller and reads it again; "keep": it is on screen in full, and the window stays as it is until it closes.
+   */
+  tallWindow?: "grow" | "keep";
   /**
    * M-5670: read the live card from a styled pane capture (`capture-pane -p -e`) when selection is shown only by ANSI
    * SGR highlight (e.g. OpenCode's horizontal buttons). Called by the daemon only while this dialog is active.
