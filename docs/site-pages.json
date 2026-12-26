@@ -20,5 +20,11 @@
     "hub-ai-apps", "hub-orca-bridge",
     "learning-path", "office", "personal-assistant", "web-guide",
     "whats-new-2-2"
-  ]
+  ],
+  "anchors": {
+    "features": {
+      "en": { "task-board": "the-task-board" },
+      "zh-TW": { "任務看板-task-board": "任務板" }
+    }
+  }
 }

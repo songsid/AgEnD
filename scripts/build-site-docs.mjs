@@ -18,7 +18,9 @@
  *   4. a picture under website/public/ is addressed as the site serves it, a PNG with its real width and height;
  *   5. a link to another docs/ page that is on the site goes to that site page, and so does a link written as a
  *      site page's full address (for a page that has no file in docs/); a link to any other file in the repository
- *      goes to GitHub at the list's `githubRef`.
+ *      goes to GitHub at the list's `githubRef`. A link to a section of a site page (`page.md#section`) must name a
+ *      section that site page has. A page written by hand may call it something else than docs/ does: the list's
+ *      `anchors` then gives the site's name for the docs/ one, for each language.
  *   6. a picture written as HTML is addressed as the site serves it too, and must also be under website/public/:
  *      `<img src="…">` keeps everything but its address; a `<picture>` whose `<source>` is the dark-scheme variant
  *      (the form GitHub shows in either scheme) becomes the site's pair, one `<img>` for each scheme.
@@ -74,7 +76,42 @@ export function readList(root) {
   const twice = slugs.find((s, i) => slugs.indexOf(s) !== i);
   if (twice) fail(`${LIST_PATH}: the site page "${twice}" is listed twice`);
   for (const [from, to] of Object.entries(linkTo)) if (!slugs.includes(to)) fail(`${LIST_PATH}: linkTo["${from}"] names "${to}", which is not a site page`);
-  return { repository: list.repository, githubRef: list.githubRef, pages, handWritten, linkTo };
+  const anchors = list.anchors ?? {};
+  const names = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!names(anchors)) fail(`${LIST_PATH}: anchors must name hand-written site pages`);
+  for (const [page, byLanguage] of Object.entries(anchors)) {
+    if (!handWritten.includes(page)) fail(`${LIST_PATH}: anchors["${page}"] must name a hand-written site page`);
+    if (!names(byLanguage) || Object.keys(byLanguage).some(lang => !LANGUAGES.some(l => l.lang === lang))) fail(`${LIST_PATH}: anchors["${page}"] takes "en" and "zh-TW"`);
+    for (const [lang, map] of Object.entries(byLanguage)) {
+      if (!names(map) || Object.values(map).some(to => typeof to !== "string" || to === "")) fail(`${LIST_PATH}: anchors["${page}"]["${lang}"] must give a site section's name for each docs/ section`);
+    }
+  }
+  return { repository: list.repository, githubRef: list.githubRef, pages, handWritten, linkTo, anchors };
+}
+
+/**
+ * The section names a Markdown page has: one for each heading, made the way GitHub and the site both make them
+ * (lower case, punctuation dropped, spaces to hyphens, a number added to a repeated one), and any `id="…"` written out.
+ * `from` skips the lines before it: a generated page's first heading is its title, not a section.
+ */
+function sections(file, from = 0) {
+  const out = new Set(), seen = new Map();
+  let fence = null;
+  for (const line of readFileSync(file, "utf8").replace(/\r\n/g, "\n").split("\n").slice(from)) {
+    const mark = /^\s*(```+|~~~+)/.exec(line);
+    if (mark && (fence === null || line.trim().startsWith(fence))) { fence = fence === null ? mark[1] : null; continue; }
+    if (fence !== null) continue;
+    const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      const name = heading[1].replace(/\s+#+$/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+      const times = seen.get(name) ?? 0;
+      seen.set(name, times + 1);
+      out.add(times ? `${name}-${times}` : name);
+    }
+    for (const id of line.matchAll(/\bid="([^"]+)"/g)) out.add(id[1]);
+  }
+  return out;
 }
 
 /** A YAML value for one line of text: plain when that is safe, quoted otherwise. */
@@ -109,19 +146,35 @@ export function renderPage(root, list, page, language) {
 
   const sitePage = (name) => list.pages.find(p => p.source === name)?.slug ?? list.linkTo[name] ?? (list.handWritten.includes(name) ? name : null);
   const slugs = new Set([...list.pages.map(p => p.slug), ...list.handWritten]);
+  /**
+   * The `#section` of a link to the site page `slug`, checked against that page. `fromDocs`: the link was written to
+   * the docs/ file, so the name is docs/'s and a hand-written site page may have its own for it.
+   */
+  const section = (slug, fragment, target, fromDocs) => {
+    if (fragment.length < 2) return fragment;
+    let name = fragment.slice(1);
+    try { name = decodeURIComponent(name); } catch { /* as written */ }
+    const made = list.pages.find(p => p.slug === slug);
+    const file = made ? `docs/${made.source}${language.suffix}.md` : `${language.dir}/${slug}.md`;
+    if (!existsSync(join(root, file))) fail(`${where}: the link "${target}" names a section of ${file}, which doesn't exist`);
+    const mapped = made || !fromDocs ? null : list.anchors[slug]?.[language.lang]?.[name] ?? null;
+    if (sections(join(root, file), made ? 1 : 0).has(mapped ?? name)) return mapped === null ? fragment : `#${mapped}`;
+    fail(`${where}: the link "${target}" names the section "#${mapped ?? name}", which ${file} doesn't have`
+      + (made ? "" : `; when the site page calls that section something else, give its name under "anchors" in ${LIST_PATH}`));
+  };
   const link = (target) => {
     if (target.startsWith(`${SITE_URL}/`)) {
       const own = /^(?:zh-tw\/)?docs\/([a-z0-9-]+)\/?(#.*)?$/.exec(target.slice(SITE_URL.length + 1));
       if (!own) return target;
       if (!slugs.has(own[1])) fail(`${where}: the link "${target}" names a site page that isn't in ${LIST_PATH}`);
-      return `../${own[1]}/${own[2] ?? ""}`;
+      return `../${own[1]}/${section(own[1], own[2] ?? "", target, false)}`;
     }
     if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#") || target.startsWith("/")) return target;
     const hash = target.indexOf("#"), path = hash < 0 ? target : target.slice(0, hash), fragment = hash < 0 ? "" : target.slice(hash);
     const repoPath = posix.normalize(posix.join("docs", path));
     if (repoPath.startsWith("..")) fail(`${where}: the link "${target}" leaves the repository`);
     const doc = /^docs\/([^/]+?)(\.zh-TW)?\.md$/.exec(repoPath), slug = doc ? sitePage(doc[1]) : null;
-    if (slug) return `../${slug}/${fragment}`;
+    if (slug) return `../${slug}/${section(slug, fragment, target, true)}`;
     if (!existsSync(join(root, repoPath))) fail(`${where}: the link "${target}" points at ${repoPath}, which doesn't exist`);
     return `https://github.com/${list.repository}/blob/${list.githubRef}/${repoPath}${fragment}`;
   };
@@ -166,9 +219,10 @@ export function renderPage(root, list, page, language) {
       i += 3;
       continue;
     }
-    if (/<\/?(?:picture|source)\b/.test(line)) fail(`${where}: <picture> and <source> are read only as the four-line light and dark pair`);
     // Inline code is kept as written; everything around it is prose.
-    body.push(line.split(/(`+[^`]*`+)/).map((part, i) => i % 2 ? part : prose(part)).join(""));
+    const parts = line.split(/(`+[^`]*`+)/);
+    if (parts.some((part, n) => n % 2 === 0 && /<\/?(?:picture|source)\b/.test(part))) fail(`${where}: <picture> and <source> are read only as the four-line light and dark pair`);
+    body.push(parts.map((part, n) => n % 2 ? part : prose(part)).join(""));
   }
   if (fence !== null) fail(`${where}: a code block is never closed`);
   while (body.length && body[body.length - 1].trim() === "") body.pop();

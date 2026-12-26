@@ -80,8 +80,11 @@ describe("the script, on a small repository of its own", () => {
       handWritten: ["start"], linkTo: {}, ...listed }));
     put("docs/guide.md", guide);
     put("docs/guide.zh-TW.md", "# 指南\n\n[English](guide.md)\n\n內文。\n");
-    put("docs/notes-1.2.md", "# Notes\n\nText.\n");
-    put("docs/notes-1.2.zh-TW.md", "# 筆記\n\n內文。\n");
+    put("docs/notes-1.2.md", "# Notes\n\n## Part\n\nText.\n");
+    put("docs/notes-1.2.zh-TW.md", "# 筆記\n\n## 部分\n\n內文。\n");
+    // A page written by hand for the site, with section names of its own.
+    put("docs/start.md", "# Start\n\n## First steps\n"); put("docs/start.zh-TW.md", "# 開始\n\n## 第一步 (First steps)\n");
+    put(`${EN}/start.md`, "---\ntitle: Start\n---\n\n## The first steps\n\n## Same name\n"); put(`${ZH}/start.md`, "---\ntitle: 開始\n---\n\n## 起步\n\n## Same name\n");
     put("docs/other.md", "# Other\n");
     put("README.md", "# Readme\n");
     put("website/public/assets/guide/shot.en.png", png(640, 480));
@@ -165,6 +168,55 @@ describe("the script, on a small repository of its own", () => {
     ]);
   });
 
+  it("leaves <picture> and <source> written as inline code alone", () => {
+    const r = repo("# Tags\n\nWrite `<picture>` with a `<source media=\"…\">` and an `<img src=\"x.webp\">`, then `</picture>`.\n");
+    const built = run("--root", r.root);
+    expect(built.stderr).toBe(""); expect(built.status).toBe(0);
+    expect(r.read(`${EN}/guide.md`)).toContain("\nWrite `<picture>` with a `<source media=\"…\">` and an `<img src=\"x.webp\">`, then `</picture>`.\n");
+  });
+
+  describe("a link to a section of a site page", () => {
+    const ANCHORS = { anchors: { start: { en: { "first-steps": "the-first-steps" }, "zh-TW": { "第一步-first-steps": "起步" } } } };
+    const zhGuide = (link: string) => `# 指南\n\n[English](guide.md)\n\n見[開始](${link})。\n`;
+
+    it("takes the site page's own name for the section, in each language, when the list gives one", () => {
+      const r = repo("# G\n\nSee [start](start.md#first-steps) and [same](start.md#same-name).\n", ANCHORS);
+      r.put("docs/guide.zh-TW.md", zhGuide("start.zh-TW.md#第一步-first-steps"));
+      const built = run("--root", r.root);
+      expect(built.stderr).toBe(""); expect(built.status).toBe(0);
+      expect(r.read(`${EN}/guide.md`)).toContain("See [start](../start/#the-first-steps) and [same](../start/#same-name).");
+      expect(r.read(`${ZH}/guide.md`)).toContain("見[開始](../start/#起步)。");
+    });
+
+    it("keeps a section of a generated page and of a full site address as written, once it is there", () => {
+      const r = repo("# G\n\nSee [part](notes-1.2.md#part) and [steps](https://songsid.github.io/AgEnD/docs/start/#the-first-steps).\n");
+      expect(run("--root", r.root).status).toBe(0);
+      expect(r.read(`${EN}/guide.md`)).toContain("See [part](../notes/#part) and [steps](../start/#the-first-steps).");
+    });
+
+    it.each([
+      ["a docs/ section the hand-written site page doesn't have, with no name given for it", "# G\n\n[x](start.md#first-steps)\n", {}, 'names the section "#first-steps", which website/src/content/docs/docs/start.md doesn\'t have; when the site page calls that section something else'],
+      ["a name in the list that the site page doesn't have either", "# G\n\n[x](start.md#first-steps)\n", { anchors: { start: { en: { "first-steps": "gone" } } } }, 'names the section "#gone"'],
+      ["a section a generated page doesn't have", "# G\n\n[x](notes-1.2.md#nowhere)\n", {}, 'names the section "#nowhere", which docs/notes-1.2.md doesn\'t have'],
+      ["a generated page's title used as a section", "# G\n\n[x](notes-1.2.md#notes)\n", {}, 'names the section "#notes"'],
+      ["a full site address with a section that isn't there", "# G\n\n[x](https://songsid.github.io/AgEnD/docs/start/#first-steps)\n", ANCHORS, 'names the section "#first-steps"'],
+      ["section names given for a page that isn't written by hand", "# G\n", { anchors: { notes: { en: { part: "p" } } } }, 'anchors["notes"] must name a hand-written site page'],
+    ])("stops and says why for %s", (_name, guide, listed, why) => {
+      const r = repo(guide, listed);
+      const built = run("--root", r.root);
+      expect(built.status).toBe(2);
+      expect(built.stderr).toContain(why);
+      expect(() => r.read(`${EN}/guide.md`)).toThrow();
+    });
+
+    it("the two Task board links on the 2.4 page land on the features page's section, in each language", () => {
+      for (const [dir, fragment, heading] of [[EN, "the-task-board", "## The task board"], [ZH, "任務板", "## 任務板"]] as const) {
+        expect(readFileSync(join(ROOT, dir, "whats-new-2-4.md"), "utf8"), dir).toContain(`](../features/#${fragment})`);
+        expect(readFileSync(join(ROOT, dir, "features.md"), "utf8").split("\n"), dir).toContain(heading);
+      }
+    });
+  });
+
   it("--check passes right after a build, and fails once a docs/ page or a site page is edited", () => {
     const r = repo(GUIDE);
     expect(run("--root", r.root).status).toBe(0);
@@ -196,6 +248,7 @@ describe("the script, on a small repository of its own", () => {
     ["a <picture> whose dark file isn't there", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="../website/public/assets/guide/none.webp">\n  <img src="../website/public/assets/guide/hero.webp" alt="x">\n</picture>\n'), "doesn't exist"],
     ["a <picture> that points outside the repository's files", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="https://example.com/d.webp">\n  <img src="../website/public/assets/guide/hero.webp" alt="x">\n</picture>\n'), "must be paths in the repository"],
     ["a <picture> in another shape", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture><img src="../website/public/assets/guide/hero.webp" alt="x"></picture>\n'), "four-line light and dark pair"],
+    ["a <source> in the text of a line that also has inline code", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\nType `<picture>` here. <source srcset="x.webp">\n'), "four-line light and dark pair"],
     ["a site address that isn't a listed page", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n[x](https://songsid.github.io/AgEnD/docs/nowhere/)\n"), "isn't in docs/site-pages.json"],
     ["a code block left open", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n```\nopen\n"), "never closed"],
     ["one site page listed twice", (r: ReturnType<typeof repo>) => r.put("docs/site-pages.json", JSON.stringify({ repository: "a/b", githubRef: "v1", pages: [{ source: "guide" }], handWritten: ["guide"] })), "listed twice"],
