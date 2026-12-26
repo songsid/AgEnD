@@ -76,10 +76,10 @@ export function createLift() {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
     const go = () => {
-      frame = 0;
+      frame = 0; const gone = since ? clock() - since : 0;             // one time for all: they go together
       for (const [el, places] of ways) {
         const mine = el.animate(places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` })), { fill: "backwards", ...timing });
-        if (since) mine.currentTime = clock() - since;
+        if (since) mine.currentTime = gone;
         runs.push(mine); mine.onfinish = () => { runs = runs.filter((r) => r !== mine); };
       }
     };

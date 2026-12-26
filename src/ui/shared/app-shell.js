@@ -1654,7 +1654,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } };
+    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } took = false; };
     const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
@@ -1668,7 +1668,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
       coming = now() + FOLLOW_MS; follow(); check();
     };
-    const clicked = (e) => { wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
@@ -1678,11 +1678,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // nowhere (WebKit). And iOS scrolls the page to where the field was. So the press is taken here: the same focus, asked for
     // without a scroll, the caret where the draft had it. A field that has the focus already (the app focuses a chat's box) is
     // focused anew, which is not leaving it.
-    let taking = false;
+    // Its click then lands on what is behind the box, where a helper clears the selection and focuses the box again
+    // (composer-focus.js): no caret either. That click has done its work here and goes no further.
+    let taking = false, took = false;
     const pressed = (e) => {
       const field = e?.target;
       if (!coarse() || !isTextEntry(field) || !liftOf(field) || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
-      e.preventDefault?.();
+      e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
       try { if (had) field.blur(); } finally { taking = false; }

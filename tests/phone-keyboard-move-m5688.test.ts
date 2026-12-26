@@ -95,16 +95,18 @@ describe("box: only the input box moves", () => {
     const p = await phone("box"), f = p.field("#box"), T = { pointerType: "touch" }, el = f.el; el.value = "half"; const said: string[] = [], focus = el.focus.bind(el), blur = el.blur.bind(el);
     el.focus = (o: any) => { said.push(`focus ${JSON.stringify(o)}`); focus(); fire(el, "focusin"); }; el.blur = () => { said.push("blur"); blur(); fire(el, "focusout"); };
     el.setSelectionRange = (a: number, b: number) => { said.push(`caret ${a} ${b}`); };
-    const press = () => { fire(el, "pointerdown", T); fire(el, "pointerup", T); const kept = fire(el, "mousedown", { button: 0 }); fire(el, "click"); return kept; };
+    const press = () => { fire(el, "pointerdown", T); fire(el, "pointerup", T); const own = !fire(el, "mousedown", { button: 0 }).defaultPrevented; fire(p.q("#dock"), "click"); return own; };
+    let behind = 0; p.q("#dock").addEventListener("click", () => { behind++; });
     expect([press(), said.splice(0), p.lifted()]).toEqual([false, ['focus {"preventScroll":true}', "caret 4 4"], { on: true, by: "337px" }]);
-    await p.view(500); await p.wait(850); expect([press(), said.splice(0)], "the keyboard is up: the browser's own press, its caret").toEqual([true, []]);
-    await f.leave(); await p.view(844); await p.wait(950); await f.byPage(); await p.wait(900); expect(p.lifted().on).toBe(false);
+    expect(behind, "its click, on what is behind the moved box, goes no further: there the caret would be cleared").toBe(0);
+    await p.view(500); await p.wait(850); expect([press(), said.splice(0)], "the keyboard is up: the browser's own press, its caret").toEqual([true, []]); expect(behind, "and its own click").toBe(1);
+    await f.leave(); await p.view(844); await p.wait(950); await f.byPage(); await p.wait(900); expect(p.lifted().on).toBe(false); said.splice(0);
     expect([press(), said.splice(0), p.lifted()], "focused by the page before").toEqual([false, ["blur", 'focus {"preventScroll":true}'], { on: true, by: "318px" }]);
   });
   it("as ever and native: the press is the browser's", async () => {
     for (const mode of [null, "native"]) {
       const p = await phone(mode), el = p.field("#box").el, T = { pointerType: "touch" };
-      fire(el, "pointerdown", T); fire(el, "pointerup", T); expect(fire(el, "mousedown", { button: 0 }), String(mode)).toBe(true);
+      fire(el, "pointerdown", T); fire(el, "pointerup", T); expect(fire(el, "mousedown", { button: 0 }).defaultPrevented, String(mode)).toBe(false);
       await p.pg.unmount(); p.pg.restore(); mounted.pop();
     }
   });

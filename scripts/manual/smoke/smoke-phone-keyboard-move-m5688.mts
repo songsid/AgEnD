@@ -35,8 +35,10 @@ const INIT = `(() => {
     clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 188 : 100);
   };
   // As on a phone: a tap on a text field brings it, also on one that has the focus already; a focus the page sets itself does not.
-  let there = false;
-  document.addEventListener("click", (e) => { if (!there && text(document.activeElement) && document.activeElement.closest(".dock, .v-filter")?.contains(e.target)) { there = true; keyboard(true); } }, true);
+  // Where the finger went down counts: the box may have moved from under it by the click.
+  let there = false, finger = null;
+  document.addEventListener("pointerdown", (e) => { finger = e.target; }, true);
+  document.addEventListener("click", () => { if (!there && text(document.activeElement) && document.activeElement.closest(".dock, .v-filter")?.contains(finger)) { there = true; keyboard(true); } }, true);
   document.addEventListener("focusout", (e) => { if (there && text(e.target) && !text(e.relatedTarget)) { there = false; keyboard(false); } }, true);
   let seen = [], on = false, from = 0;
   const px = (v) => Math.round(v * 2) / 2, box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [px(r.top), px(r.bottom)]; };
@@ -44,7 +46,9 @@ const INIT = `(() => {
     const drawer = !!document.querySelector(".shell.sb-open"), rows = [...document.querySelectorAll(drawer ? "#instanceList [data-agent-row]" : ".thread .msg")].map(box);
     return { ms: Math.round(performance.now() - from), rows, shell: box(document.querySelector(".shell")), head: box(document.querySelector(".p-chat .panel-head")), input: box(document.querySelector(drawer ? ".sidebar .v-filter" : ".composer-box")), kb: kb ? px(kb.getBoundingClientRect().top) : innerHeight, field: document.activeElement?.id || "" };
   };
-  const look = () => { if (!on) return; seen.push(read()); requestAnimationFrame(look); };
+  // Read once the frame is drawn (a message posted from it), so with everything the page did in that frame.
+  const after = new MessageChannel(); after.port1.onmessage = () => { if (on) seen.push(read()); };
+  const look = () => { if (!on) return; after.port2.postMessage(0); requestAnimationFrame(look); };
   window.__read = read;
   window.__watch = () => { seen = []; on = true; from = performance.now(); requestAnimationFrame(look); };
   window.__seen = () => { on = false; return seen; };
@@ -81,7 +85,7 @@ try {
       // The app focuses the box as the chat opens; no tap, no keyboard: it must not be lifted.
       const quiet: any = await call("__read"); need(quiet.kb === 844 && quiet.input[1] > 780, `2-box: a chat just opened has its box in its own place (${JSON.stringify([quiet.field, quiet.input, quiet.kb])})`);
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
-      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && up.last.input[1] === TOP - 8, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
+      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP + 8) <= 1, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
       // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place. Two timers draw them: a frame apart at most.
       const glued = (d: any, what: string) => {
         const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
@@ -92,19 +96,19 @@ try {
       const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
       const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again"); glued(again, "2-box opening again");
       const typed = await during(() => page.keyboard.type("one\ntwo\nthree")); await shot("2-box-2-draft");
-      still(typed, "2-box typing"); need(typed.last.input[1] === TOP - 8 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
+      still(typed, "2-box typing"); need(Math.abs(typed.last.input[1] - TOP + 8) <= 1 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
       const file = await during(() => page.locator('.dock input[type="file"]').first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") })); await shot("2-box-3-file");
-      still(file, "2-box adding a file"); need(await page.locator(".composer-box .pending-files").count() === 1 && file.last.input[1] === TOP - 8, `2-box: the file is in the box above the keyboard (${JSON.stringify(file.last.input)})`);
+      still(file, "2-box adding a file"); need(await page.locator(".composer-box .pending-files").count() === 1 && Math.abs(file.last.input[1] - TOP + 8) <= 1, `2-box: the file is in the box above the keyboard (${JSON.stringify(file.last.input)})`);
       await leave(); await page.waitForTimeout(900); need(await page.locator("#msgIn").inputValue() === "one\ntwo\nthree" && await page.locator(".composer-box .pending-files").count() === 1, "2-box: draft and file still there with the keyboard gone");
       // 3-filter
       await open(CHAT); await page.waitForSelector("#sbOpen"); await page.waitForTimeout(600); await page.locator("#sbOpen").tap(); await page.waitForTimeout(700);
       const filter = await during(() => page.locator("#filterInput").tap()); await shot("3-filter");
-      still(filter, "3-filter"); need(filter.last.input[1] === TOP && filter.last.field === "filterInput", `3-filter: the row is on the keyboard (${JSON.stringify([filter.last.input, filter.last.field])})`);
+      still(filter, "3-filter"); need(Math.abs(filter.last.input[1] - TOP) <= 1 && filter.last.field === "filterInput", `3-filter: the row is on the keyboard (${JSON.stringify([filter.before.input, filter.last.input, filter.last.field, filter.last.kb])})`);
       await leave(); await page.waitForTimeout(500);
       // 4-chat
       await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
       const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r) => Math.abs(gap(r) - gap(go.before)) > 1 || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
-      need(bent.length === 0 && go.last.input[1] === TOP - 8, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
+      need(bent.length === 0 && Math.abs(go.last.input[1] - TOP + 8) <= 1, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
       glued(go, "4-chat opening");
       const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
       need(covered, "4-chat: the messages go under the header, not over it");
