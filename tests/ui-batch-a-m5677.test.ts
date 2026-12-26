@@ -90,35 +90,35 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
     const stops: string[] = [];
     (globalThis as { fetch?: unknown }).fetch = async (url: string, init: any = {}) => {
       const p = new URL(url, "http://127.0.0.1:19280").pathname;
-      if (p === "/api/settings/fleet") {
-        return {
-          ok: true, status: 200,
-          json: async () => ({
-            fleet: {
-              defaults: { backend: "claude-code", model: "sonnet" },
-              instances: {
-                "run-a": { backend: "claude-code" },
-                "stop-b": { backend: "claude-code" },
-              },
-            },
-            classic: { channels: {} },
-            schema: {},
-            live: {
-              "run-a": { status: "running", backend: "claude-code" },
-              "stop-b": { status: "stopped", backend: "claude-code" },
-            },
-          }),
-        };
-      }
-      if (p === "/stop/run-a" && init.method === "POST") {
-        stops.push(p);
-        return { ok: true, status: 200, json: async () => ({ ok: true }) };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
+      let body: any = {};
+      if (p === "/api/settings/schema") body = { provider_secrets: false, impacts: {}, order: ["now", "instance", "fleet"] };
+      else if (p === "/api/settings/fleet/raw") body = {
+        defaults: { backend: "claude-code", model: "sonnet" },
+        instances: {
+          "run-a": { backend: "claude-code" },
+          "stop-b": { backend: "claude-code" },
+        },
+        teams: {},
+        channels: [],
+      };
+      else if (p === "/api/fleet") body = {
+        version: "2.5.0-beta.13",
+        instances: [
+          { name: "run-a", status: "running", backend: "claude-code" },
+          { name: "stop-b", status: "stopped", backend: "claude-code" },
+        ],
+      };
+      else if (p === "/api/settings/classic") body = { defaults: {}, channels: {} };
+      else if (["/api/settings/connections", "/api/profiles", "/api/settings/pending"].includes(p)) body = [];
+      else if (p === "/ui/backend-login") body = { targets: [], login: null };
+      else if (p === "/stop/run-a" && init.method === "POST") { stops.push(p); body = { ok: true }; }
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
     };
     const { SettingsPanel } = await import("/ui/js/panel-settings.js") as any;
+    const nav = await import("/assets/app-nav.js") as any;
+    nav.startRouter(active.window);
     await active.mount(h(SettingsPanel, { route: { panel: "settings", section: "agents" }, navKey: `settings:agents|${lang}` }));
-    await settle(8);
+    await settle(10);
 
     const rows = active.root.querySelectorAll(".s-agent-row");
     const runRow = rows.find((r: any) => text(r.querySelector(".s-name")) === "run-a");
@@ -173,7 +173,7 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
 
     const row = active.root.querySelector('.s-account-row[data-account="default"]');
     const inlineButtons = row.querySelectorAll(".s-actions > button").map(text);
-    expect(inlineButtons).toEqual(["Sign in again", "Move agents here", "View usage"]);
+    expect(inlineButtons).toEqual(["Reconnect", "Move agents here", "View usage"]);
     expect(row.querySelector(".s-account-signout")).toBeNull();
     row.querySelector(".s-account-menu button[aria-haspopup='menu']").click();
     await settle(4);
@@ -197,8 +197,9 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
       return { ok: true, status: 200, json: async () => ({ teams: { "core-team": { members: ["alpha"] } } }) };
     };
     const { FleetPanel } = await import("/ui/js/panel-fleet.js") as any;
-    const { ConfirmHost } = await import("/assets/ui-confirm.js") as any;
-    await active.mount(h("div", {}, h(FleetPanel, { route: { panel: "fleet", tab: "teams" }, navKey: `fleet:teams|${lang}` }), h(ConfirmHost, {})));
+    const C = await import("/assets/ui-confirm.js") as any;
+    (globalThis as { confirm?: unknown }).confirm = undefined;
+    await active.mount(h(FleetPanel, { route: { panel: "fleet", tab: "teams" }, navKey: `fleet:teams|${lang}` }));
     await settle(6);
 
     const row = active.root.querySelector(".rows .row-item");
@@ -209,9 +210,9 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
     expect(delItem).toBeTruthy();
     delItem.click();
     await settle(4);
-    const dlg = active.document.querySelector("dialog") ?? active.root.querySelector("dialog");
-    expect(text(dlg)).toContain(lang === "en" ? "Delete team “core-team”?" : "確定刪除團隊「core-team」嗎？");
-    dlg.querySelector(".btn-danger, .danger").click();
+    const q = C.confirmStore.get().queue[0];
+    expect(q?.message).toBe(lang === "en" ? "Delete team “core-team”?" : "確定刪除團隊「core-team」嗎？");
+    C.answerConfirm(q.id, true);
     await settle(6);
     expect(deletes).toEqual(["/ui/teams/core-team"]);
   });
@@ -269,10 +270,10 @@ describe("M-5677 UI/UX batch A (items 28.1, 24.3, 13.2, 15.2, 26.3, 14.3, 14.2)"
       if (p === "/ui/runtimes") return { ok: true, status: 200, json: async () => ({ enabled: true, machines: [], linuxMachines: [] }) };
       return { ok: true, status: 200, json: async () => ({}) };
     };
-    const { RuntimePanel } = await import("/ui/js/panel-runtimes.js") as any;
+    const { RuntimesPanel } = await import("/ui/js/panel-runtimes.js") as any;
     const catalog = await import("/ui/js/runtime-catalog.js") as any;
     catalog.forgetRuntimeCatalog();
-    await active.mount(h(RuntimePanel, { navKey: `runtimes-env|${lang}` }));
+    await active.mount(h(RuntimesPanel, { navKey: `runtimes-env|${lang}` }));
     await settle(10);
 
     const sw = active.root.querySelector('[data-switch="windows_cli"]');

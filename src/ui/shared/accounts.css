@@ -122,5 +122,5 @@ button.s-account-used { display: inline-flex; align-items: center; gap: var(--s-
   .s-account-menu > .icon-btn, .s-account-menu .menu-item { min-height: var(--tap); min-width: var(--tap); }
 }
 .s-account-menu { flex: none; }
-.s-account-menu .menu-list { max-width: min(260px, calc(100vw - 24px)); transform: translateX(var(--menu-shift, 0px)); }
+.s-account-menu .menu-list { max-width: min(260px, calc(100vw - 24px)); }
 .s-account-menu .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }

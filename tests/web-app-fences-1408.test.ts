@@ -710,7 +710,13 @@ describe("#1465 review: a delete confirmed after its tab went sends nothing", ()
         nav.navigate(`/ui/fleet/${tab}`);
         await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab }, navKey: `fleet:${tab}|1|en` }));
         await settle(6);
-        [...p.root.querySelectorAll(".row-item .btn")].find((b: any) => b.textContent.includes("Delete"))!.click();
+        if (tab === "teams") {
+          p.root.querySelector(".row-item .team-menu button[aria-haspopup='menu']")!.click();
+          await settle(2);
+          p.root.querySelector(".row-item .team-delete")!.click();
+        } else {
+          [...p.root.querySelectorAll(".row-item .btn")].find((b: any) => b.textContent.includes("Delete"))!.click();
+        }
         await settle(2);
         const q = C.confirmStore.get().queue[0];
         expect(q, tab).toBeDefined();
