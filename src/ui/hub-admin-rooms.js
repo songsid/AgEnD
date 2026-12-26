@@ -9,7 +9,7 @@ import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { chatTime } from "/assets/chat-time.js";
 import { navigate } from "/assets/app-nav.js";
-import { EffectiveAccess } from "./hub-permissions-summary.js";
+import * as hubPermissionsSummary from "./hub-permissions-summary.js";
 import { hubClient } from "./hub-client.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha } from "./hub-admin-rooms-strings.js";
@@ -81,7 +81,8 @@ export function AdminRooms({ client = hubClient() } = {}) {
         onChange=${(e) => { const value = e.currentTarget.checked; setEveryone(value); void saveEveryone(value); }}
         /><span>${t("hubRoomCreation.everyone")}</span></label><p class="note" data-rooms-chat-note>${t("hubRoomCreation.chatNote")}</p>` : null}
       <p class="note">${ha("roleCreators")}</p>
-      <${EffectiveAccess} client=${client} ability="rooms" revision=${revision} />
+      ${typeof hubPermissionsSummary.EffectiveAccess === "function"
+        ? html`<${hubPermissionsSummary.EffectiveAccess} client=${client} ability="rooms" revision=${revision} />` : null}
       <${RoomPicker} client=${client} id="hubRoomCreators" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
         picked=${creators} onChange=${(next) => busy ? false : saveCreators(next)} />
       ${creators.length || everyone ? null : html`<p class="note">${ha("adminOnly")}</p>`}
