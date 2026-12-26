@@ -166,11 +166,11 @@ describe.each(["discord", "telegram"] as const)("Needs you in chat, on %s", plat
     vi.mocked(r.fm.contactSuggestions).mockRestore();
     const ticket = { id: "R12345678-a", source: "agent", target: "agent", state: "pending", createdAt: "2026-12-26T03:00:00Z" };
     vi.spyOn(r.fm, "contactService").mockReturnValue({ host: { store: { pending: () => [ticket], suggestionDismissed: () => false } } } as never);
-    r.fm.pendingNonceButtons.set("n", { nonce: "n", prefix: "contact-ticket:", contactTicketId: ticket.id, adapterId: r.adapterId, adapter: r.adapter, chatId: r.place.chat, threadId: r.place.topic, messageId: "4242", instanceName: "general", expiredText: "" });
+    r.fm.pendingNonceButtons.set("n", { nonce: "n", prefix: "contact-ticket:", contactTicketId: ticket.id, adapterId: r.adapterId, adapter: r.adapter, chatId: r.place.chat, threadId: r.place.topic, messageId: "424242", instanceName: "general", expiredText: "" });
     await r.start();
-    const link = platform === "discord" ? `https://discord.com/channels/${r.place.chat}/${r.place.topic}/4242` : `https://t.me/c/1234/${r.place.topic}/4242`;
+    const link = platform === "discord" ? `https://discord.com/channels/${r.place.chat}/${r.place.topic}/424242` : `https://t.me/c/1234/${r.place.topic}/424242`;
     expect(r.list()![1].text).toContain(link);
-    expect(JSON.stringify(r.fm.needsYouItems())).not.toContain("4242");   // the web's items keep no chat coordinates
+    expect(JSON.stringify(r.fm.needsYouItems())).not.toContain("424242");   // the web's items keep no chat coordinates
   });
 });
 
