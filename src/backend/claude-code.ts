@@ -2105,7 +2105,7 @@ export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
   const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
   const shownRows = prompt.options.flatMap((title, row) => cutRow2 && row === 1 ? [] : [{ title, row }]);
   return {
-    kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
+    kind: "question", approval: true, identity: prompt.identity, title: "Claude Code", question, page: "options",
     // `row` is the option's screen row (the cursor counts screen rows): with row 2 left out, No is button 2 on row 3.
     options: shownRows.map(({ title, row }, index) => ({ n: index + 1, title, recommended: false, description: null, ...(cutRow2 ? { row } : {}) })),
     freeText: false, cursor: prompt.cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,

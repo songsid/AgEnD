@@ -29750,6 +29750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(sub ? { dashboardAudience } : {}),
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
         ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
+        ...(card.kind === "question" && (card.approval || card.acpPermission) ? { approval: true as const } : {}),
         ...(card.kind === "question" && card.acpPermission ? { acpPermission: true as const } : {}) } },
     });
     if (nonce) {
@@ -29867,6 +29868,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (entry.chatId !== msg.chatId || entry.messageId !== msg.replyTo || entry.adapter.type !== msg.source) continue;
       if (msg.source === "discord" && entry.threadId !== msg.threadId) continue;
       if (!msg.userId || !this.mayAnswerRemoteCard(msg.userId, entry)) return false;   // not theirs to answer: it is just a message
+      if (entry.chatActions) return true; // A typed reply cannot approve a clipped command.
       const action = remoteCardAction("text", msg.text ?? "");
       if (!action) return false;
       this.pendingNonceButtons.delete(nonce);

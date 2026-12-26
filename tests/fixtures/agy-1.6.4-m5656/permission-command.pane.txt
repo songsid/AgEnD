@@ -1,0 +1,36 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      rig-model
+   ▄▀▀    ▀▀▄     /work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> PERMCHECK please run the tool
+
+● Ran (touch /tmp/m5656-should-not-run && echo ran) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   touch /tmp/m5656-should-not-run && echo ran
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'touch'
+  3. Yes, and always allow for commands that start with 'touch' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                                                   accept-edits · rig-model
+
+
+
+
+
+
+
+
+
+

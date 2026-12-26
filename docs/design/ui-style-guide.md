@@ -104,8 +104,8 @@ Do: `color: var(--text-3); padding: var(--s-3) var(--s-4);`
 
 Don't: `color: #888; padding: 13px;`
 
-**Disabled controls** (M-3842). WCAG exempts disabled controls from contrast, but AgEnD keeps them readable: an off
-button's text is at least 3:1 against the page and a card, in light and dark and every palette, and it reads as off by
+**Disabled controls** (M-3842, M-5666). WCAG exempts disabled controls from contrast, but AgEnD keeps them readable: an off
+button's text uses plain `--text-3` (at least 4.5:1 against the page, a card and `--surface-2`, in light and dark and every palette), and it reads as off by
 its shape, not by fading: no accent or danger fill, muted text, a dashed edge (a ghost button keeps no edge; the chat's
 round Send button is a quiet filled circle). It is one shared rule, `.btn:disabled` in `app.css`; don't dim a button with `opacity`, and don't restyle it per page.
 
