@@ -13,6 +13,8 @@ import { OpenCodeBackend } from "../src/backend/opencode.js";
 import { opencodePermissionBodyCapped } from "../src/backend/opencode-permission.js";
 import { OpenCode2Backend, openCode2PermissionCard } from "../src/backend/opencode2.js";
 import { Daemon } from "../src/daemon.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { setLocale } from "../src/locale.js";
 import { answerRemoteCard, type RemoteCardKey } from "../src/remote-card-answer.js";
 import type { RemoteCard } from "../src/backend/types.js";
 
@@ -88,6 +90,7 @@ describe("M-5670: OpenCode 2.5.1 remoteCardStyled reader (real 2.5.1 ANSI captur
     expect(cNorm).toMatchObject({
       kind: "question",
       title: "OpenCode 2",
+      approval: true,
       cursor: 0,
       horizontal: true,
       noSkip: true,
@@ -244,7 +247,18 @@ describe("M-5670: OpenCode 2.5.1 remoteCardStyled reader (real 2.5.1 ANSI captur
 });
 
 const dirs: string[] = [];
-afterEach(() => { vi.useRealTimers(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const ownedFleets: FleetManager[] = [];
+afterEach(() => {
+  for (const fm of ownedFleets.splice(0)) {
+    fm.retireRemoteCard("worker", null);
+    fm.stormWindow.shutdown();
+    fm.spawnGate.shutdown();
+  }
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 describe("M-5670: Daemon emits remote_card via capturePaneStyled for OpenCode 2 and keeps OpenCode 1 text-only", () => {
   it("OpenCode 2: emits remote_card with humanOnly + horizontal, sends 0 auto keys, and answers via capturePaneStyled", async () => {
@@ -367,5 +381,82 @@ describe("M-5670: Daemon emits remote_card via capturePaneStyled for OpenCode 2 
     } finally {
       d.freezeRuntimeMonitors?.();
     }
+  });
+
+  it.each(["discord", "telegram"] as const)("clipped OpenCode 2 permission card on %s offers only Reject and refuses Allow once at the press", async type => {
+    setLocale("en");
+    const dir = mkdtempSync(join(tmpdir(), `agend-oc2-clip-${type}-`));
+    dirs.push(dir);
+    vi.stubEnv("AGEND_HOME", dir);
+    const fm = new FleetManager(dir);
+    ownedFleets.push(fm);
+
+    const adapterId = `${type}-owner`;
+    const chatId = "owned-group";
+    const threadId = "worker-topic";
+    const channel = {
+      id: adapterId, type, mode: "topic", group_id: chatId, bot_token_env: "DUMMY_TOKEN",
+      access: { mode: "open", allowed_users: ["owner-admin"] },
+    };
+    const adapter = {
+      id: adapterId, type,
+      notifyAlert: vi.fn().mockResolvedValue({ messageId: "card-message", chatId, threadId }),
+      sendText: vi.fn().mockResolvedValue({ messageId: "outcome", chatId, threadId }),
+      editMessageRemoveButtons: vi.fn().mockResolvedValue(undefined),
+    } as any;
+    fm.fleetConfig = {
+      defaults: {},
+      channels: [channel],
+      instances: { worker: { topic_id: threadId, working_directory: dir } },
+    } as any;
+    fm.adapter = adapter;
+    fm.worlds.set(adapterId, {
+      id: adapterId, adapter, groupId: chatId, channelConfig: channel,
+      accessManager: { isAllowed: () => true },
+    } as any);
+    vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+
+    const answer = vi.fn().mockResolvedValue({ outcome: "answered" });
+    const repost = vi.fn();
+    fm.lifecycle.daemons.set("worker", { answerRemoteCard: answer, repostRemoteCard: repost } as any);
+
+    const baseCard = openCode2PermissionCard(readFixture("opencode2-2.5.1-m5670/01-normal-init.pane.ansi.txt"))!;
+    expect(baseCard.approval).toBe(true);
+    const marker = "hidden-middle-segment";
+    const clippedCard = {
+      ...baseCard,
+      question: `△ Permission required\n$ echo ${"word ".repeat(500)}${marker}${" end".repeat(650)}`,
+    };
+
+    await fm.postRemoteCard("worker", clippedCard);
+
+    // Dashboard keeps the full command and both choices (Allow once + Reject).
+    const web = fm.listWebPrompts()[0]!;
+    expect(web.text).toContain(marker);
+    expect(web.actions.map(a => a.id)).toEqual(["opt-1", "opt-2"]);
+
+    // Chat offers ONLY Reject (clippedApproval: true, Allow once omitted).
+    expect(adapter.notifyAlert.mock.calls[0]![1]).toMatchObject({
+      clippedApproval: true,
+      choices: [{ id: `card-answer:${web.nonce}:opt-2`, label: "2. Reject" }],
+    });
+
+    // Pressing Allow once (opt-1) from chat is refused at the press without consuming the prompt.
+    await (fm as any).dispatchAdapterCallback({
+      callbackData: `card-answer:${web.nonce}:opt-1`,
+      chatId, threadId, messageId: "card-message",
+      userId: "owner-admin", username: "owner-admin", ack: vi.fn(),
+    }, adapterId, adapter);
+    expect(answer).not.toHaveBeenCalled();
+    expect(fm.listWebPrompts()).toHaveLength(1);
+
+    // Pressing Reject (opt-2) from chat is accepted and answers the card.
+    await (fm as any).dispatchAdapterCallback({
+      callbackData: `card-answer:${web.nonce}:opt-2`,
+      chatId, threadId, messageId: "card-message",
+      userId: "owner-admin", username: "owner-admin", ack: vi.fn(),
+    }, adapterId, adapter);
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(answer).toHaveBeenCalledWith(clippedCard.identity, { kind: "option", n: 2 });
   });
 });

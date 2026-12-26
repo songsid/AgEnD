@@ -507,6 +507,7 @@ export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyled
     identity,
     title: spec.title,
     question,
+    approval: true,
     page: "options",
     options,
     freeText: false,
