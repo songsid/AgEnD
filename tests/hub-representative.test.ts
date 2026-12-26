@@ -1277,3 +1277,88 @@ describe("M-4399 PR3: a withdrawn 1:1 question still waiting on this Fleet", () 
     expect(f.rep.attentionItems()).toEqual([]);
   });
 });
+
+it("retires an acknowledged, released representative answer and its journal together after 30 days", async () => {
+  const f = fixture({ ownerDecision: true });
+  f.journal.bindPairing(f.profile, []);
+  f.publish();
+  const q = f.question(), id = q.identity.messageId;
+  await f.admission.admit(q);
+  await until(() => f.decisions.waiting().length === 1, "owner decision");
+  const item = f.decisions.waiting()[0]!;
+  expect(f.decisions.decide(item.id, item, "allow", () => {})).toBe(true);
+  f.rep.pump();
+  await until(() => f.handed.length === 1, "handed off");
+  const correlationId = f.deliveries[0]!.correlationId;
+  expect(await f.rep.report({ caller: "rep", correlationId, text: "Done." })).toMatchObject({ ok: true });
+  await until(() => f.journal.unackedReceipts().receipts.length === 0, "answer acknowledged");
+  const direct = new HubDirectRooms(f.db);
+  expect(direct.room(id)).toBe(q.identity.roomId);
+  const listed = `listed:${q.identity.exposureId}:${q.identity.roomId}`;
+  direct.remember(listed, q.identity.roomId, q.identity.exposureId, "token-1");
+  const expires = f.options.now() + 30 * 86_400_000;
+  f.setTime(expires - 1);
+  f.journal.recoverInterruptedInputs();
+  expect(f.state(id)?.state).toBe("released");
+  expect(f.stage(id)).toBe("answered");
+  f.setTime(expires);
+  // The same completed journal still cannot release live work, a pending decision or a mismatched handoff.
+  f.db.prepare("UPDATE hub_representative_questions SET state='held' WHERE message_id=?").run(id);
+  f.journal.recoverInterruptedInputs();
+  expect(f.stage(id)).toBe("answered");
+  f.db.prepare("UPDATE hub_representative_questions SET state='released' WHERE message_id=?").run(id);
+  f.db.prepare("UPDATE hub_owner_questions SET outcome='waiting' WHERE message_id=?").run(id);
+  f.journal.recoverInterruptedInputs();
+  expect(f.state(id)?.state).toBe("released");
+  f.db.prepare("UPDATE hub_owner_questions SET outcome='allow' WHERE message_id=?").run(id);
+  const digest = (f.db.prepare("SELECT digest FROM hub_representative_questions WHERE message_id=?").get(id) as { digest: string }).digest;
+  f.db.prepare("UPDATE hub_representative_questions SET digest=? WHERE message_id=?").run("0".repeat(64), id);
+  f.journal.recoverInterruptedInputs();
+  expect(f.stage(id)).toBe("answered");
+  f.db.prepare("UPDATE hub_representative_questions SET digest=? WHERE message_id=?").run(digest, id);
+  f.db.exec("CREATE TRIGGER refuse_cleanup BEFORE DELETE ON hub_member_messages BEGIN SELECT RAISE(ABORT,'injected'); END");
+  expect(() => f.journal.recoverInterruptedInputs()).toThrow("injected");
+  expect(f.state(id)?.state).toBe("released");
+  expect(direct.room(id)).toBe(q.identity.roomId);
+  expect(f.db.prepare("SELECT outcome FROM hub_owner_questions WHERE message_id=?").get(id)).toEqual({ outcome: "allow" });
+  f.db.exec("DROP TRIGGER refuse_cleanup");
+  f.journal.recoverInterruptedInputs();
+  expect(f.state(id)).toBeUndefined();
+  expect(f.journal.knownMessages().messages).toEqual([]);
+  expect(direct.room(id)).toBeUndefined();
+  expect(direct.room(listed)).toBe(q.identity.roomId);
+  expect(f.db.prepare("SELECT 1 FROM hub_owner_questions WHERE message_id=?").get(id)).toBeUndefined();
+});
+
+it("admits another question with 4096 acknowledged agent answers in the representative store", async () => {
+  const f = fixture();
+  f.journal.bindPairing(f.profile, []);
+  f.publish();
+  const q = f.question();
+  await f.admission.admit(q);
+  await until(() => f.handed.length === 1, "handed off");
+  const correlationId = f.deliveries[0]!.correlationId;
+  expect(await f.rep.report({ caller: "rep", correlationId, text: "Done." })).toMatchObject({ ok: true });
+  await until(() => f.journal.unackedReceipts().receipts.length === 0, "answer acknowledged");
+  // Replicate only the capacity metadata of this real handoff. These synthetic copies are never decrypted.
+  const copy = f.db.prepare(`INSERT INTO hub_member_messages
+    SELECT @id,json_set(value,'$.messageId',@id,'$.sequence',@seq,'$.ackedSequence',@seq,'$.deliveryId',@delivery)
+    FROM hub_member_messages WHERE message_id=@original`);
+  const handoff = f.db.prepare(`INSERT INTO hub_representative_questions
+    (source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at)
+    SELECT @source,@delivery,@id,digest,exposure_id,revision,consent_id,agent,token,state,at
+    FROM hub_representative_questions WHERE message_id=@original`);
+  f.db.transaction(() => {
+    const original = q.identity.messageId;
+    const { receipt_sequence } = f.db.prepare("SELECT receipt_sequence FROM hub_member_meta").get() as { receipt_sequence: number };
+    for (let i = 1; i < 4096; i++) {
+      const id = randomUUID(), delivery = randomUUID();
+      copy.run({ original, id, delivery, seq: receipt_sequence + i });
+      handoff.run({ original, id, delivery, source: `hub:${f.options.hubId}:${id}` });
+    }
+    f.db.exec("UPDATE hub_member_meta SET receipt_sequence=receipt_sequence+4095");
+  })();
+  expect(f.db.prepare("SELECT count(*) AS n FROM hub_representative_questions WHERE state='released'").get()).toEqual({ n: 4096 });
+  expect(f.db.prepare("SELECT count(*) AS n FROM hub_member_messages").get()).toEqual({ n: 4096 });
+  expect((await f.admission.admit(f.question())).stage).toBe("queued");
+});

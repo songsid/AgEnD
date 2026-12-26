@@ -152,7 +152,7 @@ it("v1 same-Fleet migration retains exact records across credential/web-address 
     expect(j.db.prepare("SELECT value FROM hub_member_messages").get()).toEqual(value);
     expect(j.value.prepare(q)).toEqual({ ...p, receipt });
     expect(j.db.prepare("SELECT committed,staged FROM hub_exposures").all()).toEqual(rows.map(row => ({ committed: JSON.stringify(row.committed), staged: null })));
-    expect(j.db.prepare("SELECT version FROM hub_schema WHERE component='s1-member-journal'").get()).toEqual({ version: 2 });
+    expect(j.db.prepare("SELECT version FROM hub_schema WHERE component='s1-member-journal'").get()).toEqual({ version: 3 });
     expect(existsSync(join(r.memberHome, memberSet(r.identity.hubId, profile).database))).toBe(false);
   } finally { j.db.close(); }
 });

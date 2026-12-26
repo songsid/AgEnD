@@ -7,7 +7,7 @@ import type { HubMemberLink } from "./client.js";
 import type { HubMemberJournal } from "./member-journal.js";
 import { receiptForPeer } from "./receipt-reason.js";
 import type { HubMemberFrame, HubServerFrame } from "./types.js";
-// The journal holds at most 4096 messages. Allow one receipt per row plus bounded history paging;
+// The journal holds at most 4096 open messages. Allow one receipt per row plus bounded history paging;
 // a peer with excessive history or a changing local journal must retry rather than hang startup.
 export const HUB_HANDSHAKE_LIMITS = Object.freeze({ exchanges: 8192, timeoutMs: 30_000 });
 export interface HubMemberHandshakeOptions {
@@ -45,7 +45,7 @@ export function createHubMemberHandshake(options: HubMemberHandshakeOptions): (l
     // Welcome is a durable lower bound, not an authorization lease or a fabricated scoped revoke.
     options.journal.observeRevocationVersion(version);
     await bounded(() => options.publishSnapshot(link));
-    let afterMessageId: string | undefined, afterReceiptSequence = 0;
+    let afterMessageId: string | undefined, afterReceiptSequence = options.journal.replayCursor();
     do {
       check(); const page = options.journal.knownMessages({ afterMessageId });
       for (;;) {
