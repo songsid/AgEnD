@@ -88,11 +88,13 @@ const PAGES: Record<CorePage, GatePage> = {
   notices: { root: ".panel.p-notices", ready: ".p-notices .n-item.notice", path: "/ui/notices" },
   search: { root: "dialog.search-dlg", ready: "dialog.search-dlg [role=option]", path: "/ui/needs", act: async (page, c) => {
     await page.waitForSelector(".p-needs .n-item", { timeout: 15_000 });
-    if (c.device === "phone") { await press(page, c, "#sbOpen"); await page.waitForTimeout(400); }
-    await press(page, c, ".side-search");
+    await press(page, c, c.device === "phone" ? ".p-needs .panel-head .sb-search" : ".side-search");
     await page.locator("dialog.search-dlg .search-input").fill("nginx");
   } },
-  details: { root: ".panel.p-details", ready: ".p-details .panel-body :is(.card, dl, section)", path: `/ui/fleet/agent/${encodeURIComponent(A)}` },
+  // On a phone an agent's details open on the list of their sections; the overview is one tap away.
+  details: { root: ".panel.p-details", ready: ".p-details .panel-body :is(.card, dl, section)", path: `/ui/fleet/agent/${encodeURIComponent(A)}`,
+    act: async (page, c) => { if (c.device === "phone") await press(page, c, ".p-details .s-nav-group a, .p-details .s-nav-group button"); } },
+  "details-list": { root: ".panel.p-details", ready: ".p-details .s-nav-group a, .p-details .s-nav-group button", path: `/ui/fleet/agent/${encodeURIComponent(A)}`, only: "phone" },
   log: { root: ".panel.p-log", ready: ".p-log .log-list > *", path: `/ui/log/${encodeURIComponent(A)}` },
   view: { root: ".panel.p-view", ready: ".p-view .v-pre:not(:empty)", path: `/view/${encodeURIComponent(A)}` },
   "windows-agent": { root: ".panel.p-windows-agent", ready: ".p-windows-agent .windows-agent-turn", path: `/ui/windows-agents/${WIN_ID}` },

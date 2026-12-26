@@ -14,9 +14,9 @@ const SMOKE = "scripts/manual/smoke/smoke-core-ui-gate-m5696.mts";
 const list = JSON.parse(readFileSync("scripts/manual/smoke/ui-gate-core-allowlist.json", "utf8")) as Known;
 
 describe("the Core gate", () => {
-  it("runs with the other UI gate smokes in CI, and opens all ten Core pages", () => {
+  it("runs with the other UI gate smokes in CI, and opens all ten Core pages, and the phone's list of an agent's details", () => {
     expect(discover().map((s: { file: string }) => s.file)).toContain(SMOKE);
-    expect(CORE_PAGES).toHaveLength(10);
+    expect(CORE_PAGES).toEqual(["signin", "chat", "needs", "notices", "search", "details", "details-list", "log", "view", "windows-agent", "setup-wizard"]);
     const spec = /const PAGES: Record<CorePage, GatePage> = \{([\s\S]*?)\n\};/.exec(readFileSync(SMOKE, "utf8"))![1]!;
     for (const page of CORE_PAGES) expect(spec, page).toMatch(new RegExp(`^  "?${page}"?: \\{ root: `, "m"));
   });

@@ -31,12 +31,14 @@ import { GATE_KINDS } from "./gate-pages.mts";
 export interface GatePage {
   /** The page's own part of the screen: only what is inside it is measured. */
   root: string;
-  /** On screen once the page has its content (not its loading state). */
+  /** One visible match once the page has its content (not its loading state). */
   ready: string;
   path: string;
   /** Boxes on this page that scroll sideways on purpose, and a surface that is dragged to look around (pageMeasure). */
   scrolls?: string;
   pans?: string;
+  /** Only on this device: the other one has no such page. */
+  only?: MatrixCase["device"];
   /** Opened without a session (the sign-in page). */
   signedOut?: true;
   /** After the page opened: what a person does to get to what is measured (open a dialog, type a search). */
@@ -155,11 +157,12 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
       const signedIn = await freshPage(fx, c, { account: "operator", beforeNavigate: quiet });
       fm.webPrefs.write("operator", new Map<string, unknown>([["theme", c.theme], ["lang", c.lang]]));
       for (const name of pages) {
+        if (o.pages[name].only && o.pages[name].only !== c.device) continue;
         const s = o.pages[name], tag = `${cn}:${name}`, page = s.signedOut ? signedOut : signedIn.page;
         try {
           await page.goto(fx.base + s.path);
           await s.act?.(page, c);
-          await page.waitForSelector(s.ready, { timeout: 15_000 });
+          await page.locator(s.ready).locator("visible=true").first().waitFor({ timeout: 15_000 });
         } catch (e) {
           await page.screenshot({ path: shotPath(smoke, cn, `${name}-not-ready`) }).catch(() => {});
           check(`${tag}:ready`, false, String(e).slice(0, 300)); continue;
