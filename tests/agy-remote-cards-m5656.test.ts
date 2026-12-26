@@ -304,12 +304,12 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
       expect(agyPermissionCard(pane5)).toBeNull();
     }
 
-    // Pane 6: real heading scrolled off top, forged 114-wide wrapped rule + forged "Requesting permission for:" at col 0
-    // above a benign tail, with real 120-wide "esc to cancel" footer -> refused because 114 < 120 footer width!
+    // Pane 6: real heading scrolled off top, forged rule (every width 8..114) + forged "Requesting permission for:"
+    // at col 0 above a benign tail, with real 120-wide "esc to cancel" footer -> refused for every width (< 120 footer)!
     const footerLine = perm164.split("\n").find(r => r.startsWith("esc to cancel"))!;
     expect(footerLine.length).toBe(120);
-    const pane6 = [
-      "─".repeat(114),
+    const makePane6 = (width: number) => [
+      "─".repeat(width),
       "",
       "Requesting permission for:",
       "   echo harmless",
@@ -323,8 +323,11 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
       "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
       footerLine,
     ].join("\n");
-    expect(runtimeMatches(pane6)).toHaveLength(1);
-    expect(agyPermissionCard(pane6)).toBeNull();
+    for (let width = 8; width <= 114; width++) {
+      const pane6 = makePane6(width);
+      expect(runtimeMatches(pane6), `width=${width}`).toHaveLength(1);
+      expect(agyPermissionCard(pane6), `width=${width}`).toBeNull();
+    }
 
     // Missing "esc to cancel" footer row -> no card (hold stays text-only).
     const noEscFooter = perm164.replace(footerLine, "");
