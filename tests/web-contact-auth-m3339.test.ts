@@ -528,9 +528,24 @@ describe("Needs you: contact items (references only; the details from the scoped
     fire(button(pg.root, "Switch this room"), "click"); await settle(6);
     expect([calls.filter((c) => c.method === "PUT").length, asked.length]).toEqual([0, 0]);
   });
-  it("wired: Needs you hands contact items to it", () => {
-    const src = readFileSync(join(process.cwd(), "src/ui/panel-needs.js"), "utf8");
-    expect(src).toMatch(/item\.type === "contact"\s*\n\s*\/\/[^\n]*\n\s*\? html`<\$\{ContactNeedsItem\} key=\$\{item\.id\} item=\$\{item\} \/>`/);
+  it("wired: Needs you hands contact items to it", async () => {
+    const calls = api({ "GET /ui/api/contact-authorizations/R12": () => ({ body: ticket() }) });
+    const pg = page({ url: "http://127.0.0.1:19280/ui/needs", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+    (await import("/assets/app-nav.js") as any).startRouter(pg.window);
+    const { appStore } = await import("/assets/app-store.js") as any;
+    const { NeedsPanel } = await import("/ui/js/panel-needs.js") as any;
+    appStore.set({
+      ready: true, needsLoaded: true, proposals: [],
+      instances: [{ name: "web-dev" }, { name: "classic-ops" }],
+      needs: [{ id: "contact:R12", type: "contact", reason: "contact_request", instance: "web-dev", since: 0, contactTicket: { id: "R12", source: "classic-ops", target: "web-dev" } }],
+    });
+    try {
+      await pg.mount(h(NeedsPanel, { navKey: "needs:contact-wire|en" }));
+      await settle(6);
+      expect(pg.root.querySelector('.contact-need[data-reason="contact_request"]')).not.toBeNull();
+      expect(text(pg.root.querySelector(".contact-need .n-title"))).toBe("classic-ops wants to contact web-dev");
+      expect(calls.some((c) => c.url === "/ui/api/contact-authorizations/R12")).toBe(true);
+    } finally { appStore.set({ needs: [] }); }
   });
 });
 
