@@ -29,6 +29,9 @@
 .hub-row > :not(.hub-row-text) { flex: none; }
 /* S-699: the line about unanswered questions sits close under its agent. It is a row of its own by the rules of .hub-fleet-version. */
 [data-hub-shared-agents] .hub-rows .s-row.hub-row { row-gap: var(--s-1); }
+/* #5946: an agent and its last test question are one box; the row itself stays the link. */
+.hub-agent-item { background: var(--surface-2); border-radius: var(--r-md); }
+.hub-agent-item > .agent-test { padding: 0 var(--s-3) var(--s-2); }
 .hub-row-link { color: var(--text); text-decoration: none; }
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -72,11 +75,11 @@
   .hub-fleet-update .btn, .hub-fleet-update-all .btn { min-width: var(--tap); min-height: var(--tap); }
 }
 /* M-5328: a Fleet's shared agents. On a phone the whole name has its own line (names often differ only at the end), then
-   the tag and Stop sharing. */
+   the tag and Stop sharing. The owner's own list (#5946) shows the whole name too, beside its tag. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .hub-fleet-agents .s-row.hub-row { flex-wrap: wrap; }
   .hub-fleet-agents .hub-row > .hub-row-text { flex: 1 1 100%; }
-  .hub-fleet-agents .hub-row-text strong { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .hub-fleet-agents .hub-row-text strong, .hub-agent-item .hub-row-text strong { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .hub-fleet-agents .hub-row > .btn { margin-inline-start: auto; }
 }
 /* §2.3: the older-Fleet banner — its words, and Close beside them (never on a line of its own). */
@@ -401,7 +404,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-admin-col .btn, .hub-admin-col .btn-sm, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
   .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: var(--tap); min-width: var(--tap); }
   .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"], .check, summary), .hub-admin-col .hub-team-editor :is(input, select) { min-height: var(--tap); }
-  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item { min-height: var(--tap); }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item, #hub-admin-agent-tests .check { min-height: var(--tap); }
   .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); margin-bottom: 0; }
   .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .hub-admin-col .chip-btn { position: relative; }

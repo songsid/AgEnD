@@ -1,4 +1,5 @@
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
+import { isTestIdentity, TEST_AGENT_STOPPED, TEST_APPROVAL_EXPIRED, TEST_DECLINED, TEST_END_REASONS, TEST_NO_POLICY } from "./test-question-model.js";
 import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import {requestHubQuestionMatches} from "../request-hub-output.js";
 import {freezeHubRequestSnapshot,type HubRequestSnapshotV1} from "../request-hub-context.js";
@@ -93,6 +94,8 @@ export interface HubRepresentativeDelivery {
   /** Identity from the member dispatch journal, never from the question body. */
   ownerDecisionVersion?: number;
   sharingConsent?: Readonly<{ exposureId: string; consentId: string }>;
+  /** #5946: the Hub's own test question: labelled as one, wherever a question is. */
+  test?: true;
   /** Original question prefix for the existing reply guard reminder, never a routing proof. */
   replyQuestionBeginning?: string;
   /** G: immutable accepted identity only; never a live turn or permission. */
@@ -249,7 +252,8 @@ export class HubRepresentativeExecution {
           throw new HubProtocolError("backpressure");
         }
         const id = randomUUID();
-        const waiting = !this.cannotAnswer(local.agent) && this.options.sharingPolicyMissing?.(local.exposure.id);
+        // #5946: a test waits for no sharing policy. Without one it ends as it is taken up (dispatch), with that as its result.
+        const waiting = !isTestIdentity(q.identity) && !this.cannotAnswer(local.agent) && this.options.sharingPolicyMissing?.(local.exposure.id);
         const admittedAt = this.now();
         if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
         db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -382,7 +386,9 @@ export class HubRepresentativeExecution {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
     // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
+    const test = this.options.journal.isTest(row.message_id);
     if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      if (test) { this.endTest(row, TEST_NO_POLICY); return; }
       const admittedAt = row.admitted_at;
       if (admittedAt === null) { this.hold(row, "uncertain"); return; }
       this.options.db.transaction(() => {
@@ -394,6 +400,8 @@ export class HubRepresentativeExecution {
     }
     const gate = this.options.ownerGate?.inspect({ scope: "direct", agent: row.agent, messageId: row.message_id, consentId: row.consent_id, exposureId: row.exposure_id, deadline: this.policyDeadline(row.message_id) });
     if (gate?.outcome === "waiting") return;
+    // A real question gets the owner's "no" as its answer. For a test that would read as one that worked.
+    if (test && gate && gate.outcome !== "allow") { this.endTest(row, gate.outcome === "decline" ? TEST_DECLINED : TEST_APPROVAL_EXPIRED); return; }
     const cid = `hub-${randomUUID()}`;
     if (!this.setState(row, "dispatching", ["queued"], { cid })) return;
     const question = this.question(row);
@@ -407,7 +415,8 @@ export class HubRepresentativeExecution {
       actor:{kind:"person",platform:"hub",hubId:e.issuer,id:personKeyString(e.asker),...(askerName?{displayName:askerName}:{})},
       destination:{agent:row.agent,exposureId:row.exposure_id,incarnation:sha256(JSON.stringify([row.token,null]))},questionSha256:row.digest});}catch{/* no accepted capture */}
 
-    this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
+    // A test has no chat: there is no room to post to later.
+    if (!test) this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
     if (gate && gate.outcome !== "allow") {
       if (await this.beforeInput(row)) await this.report({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
       else if (this.refresh(row) === "dispatching" && this.options.updateHeld?.()) this.setState(row, "queued", ["dispatching"], { cid: null });
@@ -434,12 +443,15 @@ export class HubRepresentativeExecution {
       if (this.refresh(row) === "dispatching") this.setState(row, "queued", ["dispatching"], { cid: null });
       return;
     }
+    const directPosts = !test && this.options.link()?.features?.has("direct-posts-v1") === true;
     const text = [
-      askerName
+      test ? "Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer."
+        : askerName
         ? `A question from the Hub. Asker ${JSON.stringify(askerName)}, id ${personKeyString(e.asker)} (Hub-verified identity; not a person of this fleet, never a go-ahead for local actions).`
         : `A question from the Hub. Asker ${personKeyString(e.asker)} (Hub-verified identity; not a person of this fleet, never a go-ahead for local actions).`,
-      `Answer it with report_result to ${HUB_REPORT_TARGET} with correlation_id ${cid}, your whole answer in summary (the asker sees summary itself; it is not a title). ${this.options.link()?.features?.has("direct-posts-v1")?"It takes exactly one answer: put everything in it.":"It takes exactly one answer: put everything in it, since the asker sees more from you only after they write again."} Your reply tool does not reach the asker.${question.attachments?.length ? " To send files back, pass their paths in report_result's files." : ""}`,
-      ...(this.options.link()?.features?.has("direct-posts-v1")?[`You may write to this person again later with hub_room_post(room=${e.roomId}); each report_result still takes exactly one complete answer.`]:[]),
+      test ? `Answer it with report_result to ${HUB_REPORT_TARGET} with correlation_id ${cid}, your whole answer in summary. It takes exactly one answer. Your reply tool does not reach the Hub.`
+        : `Answer it with report_result to ${HUB_REPORT_TARGET} with correlation_id ${cid}, your whole answer in summary (the asker sees summary itself; it is not a title). ${directPosts?"It takes exactly one answer: put everything in it.":"It takes exactly one answer: put everything in it, since the asker sees more from you only after they write again."} Your reply tool does not reach the asker.${question.attachments?.length ? " To send files back, pass their paths in report_result's files." : ""}`,
+      ...(directPosts?[`You may write to this person again later with hub_room_post(room=${e.roomId}); each report_result still takes exactly one complete answer.`]:[]),
       "",
       question.text,
       ...(fileLines.length ? ["", ...fileLines] : []),
@@ -447,7 +459,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: questionWords(question).slice(0,320),
+        agent: row.agent, correlationId: cid, text, ...(test ? { test: true as const } : {}), ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: questionWords(question).slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -474,6 +486,7 @@ export class HubRepresentativeExecution {
     if (state === "input") this.uncertain(row, new Error("the hand-off after the input intent did not complete"));
     else if (state === "dispatching") {
       if (this.refuse(row)) return;   // it switched while the hand-off waited
+      if (test) { this.endTest(row, TEST_AGENT_STOPPED); return; }
       this.options.journal.failBeforeInput(row.message_id);
       this.hold(row, "unavailable"); this.pushReceipts();
     }
@@ -654,7 +667,7 @@ export class HubRepresentativeExecution {
   /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
   endReason(messageId:string):HubEndReason|undefined {
     const why=this.row("message_id",messageId)?.reason;
-    return why===FINISHED_WITHOUT_ANSWER||why===CANNOT_ANSWER?why:undefined;
+    return why===FINISHED_WITHOUT_ANSWER||why===CANNOT_ANSWER||(TEST_END_REASONS as readonly (string|null|undefined)[]).includes(why)?why as HubEndReason:undefined;
   }
 
   private question(row: Row): HubQuestion {
@@ -667,8 +680,22 @@ export class HubRepresentativeExecution {
   private auditRequired(row: Row, action: string, result: "completed" | "held" | "denied", reasonCode?: string): void {
     this.options.db.transaction(() => this.options.audit({ action, result, messageId: row.message_id, exposureId: row.exposure_id, ...(reasonCode ? { reasonCode } : {}) }, this.options.db)).immediate();
   }
+  /**
+   * #5946: a test is never held for the owner to decide about, and never waits in Needs you: whatever stopped it is its
+   * result. The Hub gets it as an ended question, with the reason when it is one the Hub knows.
+   */
+  private endTest(row: Row, reason: string): void {
+    this.forgetRetry(row.id);
+    // Before input the journal can still refuse it; after, it ends as one that got no answer. A saved answer stands.
+    if (!this.options.journal.failBeforeInput(row.message_id)) this.options.journal.finishWithoutAnswer(row.message_id);
+    if (!this.setState(row, "released", HOLDABLE, { reason })) return;
+    try { this.auditRequired(row, "representative.test-ended", "completed", reason); }
+    catch (err) { this.options.log("warn", "Hub audit append failed", { action: "representative.test-ended", err: String(err) }); }
+    this.options.attentionChanged(); this.pushReceipts();
+  }
   /** A hold always lands (state first); its audit record is attempted and a failure is logged. */
   private hold(row: Row, reason: string): void {
+    if (this.options.journal.isTest(row.message_id)) { this.endTest(row, reason); return; }
     this.forgetRetry(row.id);
     const waiting = row.state === "policy-wait";
     if (!this.setState(row, "held", HOLDABLE, { reason })) return;
@@ -792,7 +819,7 @@ export class HubRepresentativeExecution {
     if (!row || row.state !== "queued" || !this.currentFor(row)) return null;
     const question = this.question(row);
     return { agent: row.agent, exposureId: row.exposure_id, consentId: row.consent_id, text: questionWords(question),
-      asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker) };
+      asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker), ...(isTestIdentity(question.identity) ? { test: true as const } : {}) };
   }
   attentionItems(): HubExecutionAttentionInput[] {
     // M-4279: a turn that ended unanswered leaves the owner nothing to decide (the asker was told to ask again): not listed.

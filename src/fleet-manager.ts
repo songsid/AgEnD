@@ -5800,7 +5800,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       correlation_id: input.correlationId,
       request_kind: "query",
       requires_reply: "true",
-      task_summary: "A question from the Hub",
+      task_summary: input.test ? "Test question from the Hub" : "A question from the Hub",
     };
     if (policy) ipcMeta.hub_sharing_policy = "answer-only";
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
@@ -27030,7 +27030,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ownerQuestionNeeds() {
     return (this.ownerQuestionInbox?.list() ?? []).map(item => ({
       id: "hub-owner:" + item.id, type: "hub", reason: "hub_owner_question", instance: item.agent, since: item.since,
-      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text) },
+      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text), ...(item.test ? { test: true } : {}) },
     }));
   }
   decideOwnerQuestion(id: string, decision: "allow" | "decline", currentActor: () => ContactPerson | null): boolean {

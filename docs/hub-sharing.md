@@ -14,6 +14,18 @@ AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with
 
 Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. If the Hub runs an older AgEnD, ask its administrator to update it. Until then, **Allow someone to ask…** opens the Hub's own page.
 
+## Check that sharing works
+
+The first time you share an agent on a Hub, the Hub asks it one short test question by itself. In the agent's chat it's labelled **Test question from the Hub**. The result is on the agent's row in **Settings → Hub**, and on the Hub under **My agents → Shared agents**: **Testing…**, then **Test answered** with the time, or what stopped it and what to do next.
+
+- The agent needs a sharing policy first. Without one, the result says so, and the test runs by itself once you set it.
+- If you approve each Hub question, the test waits for your approval like any other question.
+- Choose **Test this agent** to test it again, at most once a minute. A test uses one short turn of the agent's quota.
+- Agents you shared before the update aren't tested by themselves. They only get the button.
+- A test isn't a member's question. It doesn't appear in anyone's chat or in **Recent questions**, and it doesn't count as an unanswered question.
+
+If the result asks you to update your Fleet, update it before testing.
+
 ## Change who may ask on the Hub
 
 You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.
@@ -43,6 +55,8 @@ While it answers a Hub question, a shared agent can give a task to agents on its
 ## Administer access
 
 In **Administration → Let members connect Fleets → Edit the allowed list**, check the people, teams and AD groups allowed to chat, share or connect a Fleet. Review **What this change does** before saving. A person's applicable permissions combine; their highest applicable Fleet limit wins. An exclusion takes precedence. Owners still choose who may ask each agent.
+
+In **Administration → Features → Test newly shared agents**, you can turn off the automatic test for the whole Hub. Owners can still test their own agents.
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { epoch, hash, person, plain, uuid } from "./validation.js";
 import { validPeopleQuery } from "./people-query.js";
 import { resolveEntries } from "./people-entries.js";
+import { hubTestViewSchema } from "./test-question-model.js";
 
 export const HUB_OWNER_MANAGE_CAPABILITY = "owner-manage-v1";
 /** A reply's serialized bound: pages stop adding rows before the next would pass it (the frame limit is 256 KiB). */
@@ -61,6 +62,9 @@ const writes = {
   quota: z.strictObject({ exposureId: uuid, revision: epoch, visible: z.boolean() }),
   "room-discovery": z.strictObject({ exposureId: uuid, exposureRevision: revision, ifRevision: epoch, findable: z.boolean() }),
   "room-remove": z.strictObject({ exposureId: uuid, roomId: uuid }),
+  /** #5946 (only with test-question-v1): ask this agent one test question. after "policy": its owner has just saved a
+   * sharing policy, so the first test runs now if that is what it waited for; nothing otherwise. */
+  test: z.strictObject({ exposureId: uuid, after: z.literal("policy").optional() }),
 } as const;
 export type OwnerReadOp = keyof typeof reads;
 export type OwnerWriteOp = keyof typeof writes;
@@ -76,7 +80,7 @@ export const ownerRequestSchema = z.discriminatedUnion("op", [
   readRequest("view"), readRequest("detail"), readRequest("grants"), readRequest("search"), readRequest("grant-preview"),
   readRequest("previous-view"), readRequest("activity"), readRequest("rooms"),
   writeRequest("grant"), writeRequest("extend"), writeRequest("revoke"), writeRequest("sharing"), writeRequest("previous-use"),
-  writeRequest("intro"), writeRequest("quota"), writeRequest("room-discovery"), writeRequest("room-remove"),
+  writeRequest("intro"), writeRequest("quota"), writeRequest("room-discovery"), writeRequest("room-remove"), writeRequest("test"),
 ]);
 export type HubOwnerRequest = z.infer<typeof ownerRequestSchema>;
 
@@ -85,7 +89,11 @@ const name = plain(256);
 const exposureState = z.enum(["published", "paused", "frozen", "withdrawn"]);
 export const ownerSummarySchema = z.strictObject({ id: uuid, revision: epoch, displayName: name, state: exposureState, sharingEpoch: epoch,
   grantCount: z.number().int().min(0), earliestExpiry: epoch.nullable(), quotaVisible: z.boolean(),
-  findable: z.strictObject({ on: z.boolean(), available: z.boolean(), revision: epoch }), previousList: z.boolean() });
+  findable: z.strictObject({ on: z.boolean(), available: z.boolean(), revision: epoch }), previousList: z.boolean(),
+  /** #5946: its last test question, only to a Fleet with test-question-v1. */
+  test: hubTestViewSchema.optional(),
+  /** #5946: its automatic test is to be told (after "policy") when the agent has a sharing policy. */
+  testAfterPolicy: z.literal(true).optional() });
 export const ownerGrantSchema = z.strictObject({ id: uuid, revision: epoch, expiresAt: epoch, expired: z.boolean(), approvedAt: epoch,
   subject: z.union([
     z.strictObject({ kind: z.literal("person"), person, name, login: name }),
@@ -126,13 +134,14 @@ const values = {
   quota: z.strictObject({ visible: z.boolean() }),
   "room-discovery": z.strictObject({ on: z.boolean(), available: z.boolean(), revision: epoch }),
   "room-remove": z.strictObject({}),
+  test: z.strictObject({ test: hubTestViewSchema }),
 } as const;
 export const OWNER_ERROR_CODES = ["invalid", "not-found", "conflict", "denied", "stale", "unsupported", "limited", "unavailable", "owner-ineligible", "not-longer"] as const;
 export type OwnerErrorCode = typeof OWNER_ERROR_CODES[number];
 const ok = <O extends OwnerOp>(op: O) => z.strictObject({ ok: z.literal(true), op: z.literal(op), value: values[op] });
 export const ownerResultSchema = z.union([
   z.discriminatedUnion("op", [ok("view"), ok("detail"), ok("grants"), ok("search"), ok("grant-preview"), ok("previous-view"), ok("activity"), ok("rooms"),
-    ok("grant"), ok("extend"), ok("revoke"), ok("sharing"), ok("previous-use"), ok("intro"), ok("quota"), ok("room-discovery"), ok("room-remove")]),
+    ok("grant"), ok("extend"), ok("revoke"), ok("sharing"), ok("previous-use"), ok("intro"), ok("quota"), ok("room-discovery"), ok("room-remove"), ok("test")]),
   z.strictObject({ ok: z.literal(false), code: z.enum(OWNER_ERROR_CODES), retryable: z.boolean() }),
 ]);
 export type HubOwnerResult = z.infer<typeof ownerResultSchema>;

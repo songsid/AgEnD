@@ -2151,7 +2151,7 @@ function HubAdmin({ admin }) {
   const canRole = admin || s?.management?.some(p => ["roles.assign","audit.view"].includes(p));
   const canManage = admin || s?.management?.some(p => ["fleets.manage","join.manage"].includes(p));
   const overview = !overviewGone && s?.features?.includes("admin-dashboard-v1") && typeof hubClient()?.adminDashboard === "function";
-  const features = admin && (roomsLive() || assistantLive(s) || s?.features?.includes("mcp-apps-v1"));
+  const features = admin && (roomsLive() || assistantLive(s) || s?.features?.includes("mcp-apps-v1") || s?.features?.includes("agent-tests-v1"));
   const tabs = [admin && overview ? "overview" : null, canManage ? "people" : null, admin && teams ? "teams" : null, (roles && canRole) || (admin && groups) ? "permissions" : null,
     features ? "features" : null, admin && linksLive(s) ? "links" : null, admin ? "this-hub" : null].filter(Boolean);
   const view = adminView();
@@ -2217,6 +2217,7 @@ function HubAdminFeatures({ session: s }) {
       ${assistantLive(s) ? html`<${LazyAssistantAdmin} />` : null}
       ${s?.features?.includes("mcp-apps-v1") ? html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>` : null}
       ${s?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-preview-sharing.js")} name="PreviewSharingAdmin" props=${{ client: hubClient() }} />` : null}
+      ${s?.features?.includes("agent-tests-v1") ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-test-question.js")} name="AgentTestsAdmin" props=${{ client: hubClient() }} />` : null}
       ${/* #5877: ?view=ai-apps lands on the AI apps card */ adminView() === "ai-apps" ? html`<${ScrollToCard} selector="#hub-admin-ai-apps" />` : null}
     </div></div>`;
 }

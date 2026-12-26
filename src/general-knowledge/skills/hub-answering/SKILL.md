@@ -7,6 +7,8 @@ roles: [general, worker]
 ## When to use it
 
 - A message from `agend-hub` starts with "A question from the Hub" and gives a `correlation_id`.
+- A message from `agend-hub` starts with "Test question from the Hub": the Hub itself checks that you can answer. Send
+  one short sentence the same way. Nobody is waiting, and it needs no tools and no follow-up.
 - `report_result` to `agend-hub` came back "Not sent" or uncertain, and you need to know what to do next.
 - You see "You have not replied to this Hub question".
 

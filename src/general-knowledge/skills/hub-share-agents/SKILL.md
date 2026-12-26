@@ -29,6 +29,7 @@ The Hub is covered by three skills. This one is `hub-share-agents`; load another
 | needs attention, Recover this connection, queue, timed out, cancel | [Held, refused and queued connections](#held-refused-and-queued-connections) |
 | Shared agents, Share, Not shared, Details, Pause sharing, Resume sharing, Sharing stopped on the Hub, ClassicBot rooms | [Sharing agents](#sharing-agents) |
 | Allow someone to ask, AD group, name search, how long, Extend, Remove, Apply, Recent questions | [Who may ask](#who-may-ask) |
+| Test this agent, Testing…, Test answered, "Test question from the Hub" | [Sharing agents](#sharing-agents), "The test question" |
 | Hub **My agents → Shared agents**, Allow…, Extend…, Revoke…, Pause on the Hub | [Who may ask](#who-may-ask), "Who may ask on the Hub" |
 | sharing a ClassicBot room | [Sharing agents](#sharing-agents) |
 | intro, room history for an agent, questions waiting for a sharing policy | [Agent introductions](#agent-introductions) |
@@ -179,6 +180,23 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 - **Sharing stopped on the Hub** (已在 Hub 停止分享) marks an agent stopped on the Hub before sharing moved to the Fleet. The
   Hub no longer offers Stop sharing. The row shows the Share switch off with that line under it. Nobody can ask it, and
   what was asked stays readable.
+
+### The test question
+
+The first time an agent is shared on a Hub, the Hub asks it one fixed short question by itself, so the owner sees that
+sharing works. It arrives like a real Hub question, labelled **Test question from the Hub** (Hub 的測試提問), and is answered the
+same way. The result is on the agent's row in Fleet **Settings → Hub** and on the Hub under **My agents → Shared agents**.
+
+- **Testing…** (測試中…), then **Test answered** (已回答測試) with the time, or the reason with its next step: no sharing policy
+  yet (the test then runs by itself once one is set), waiting for the owner's approval in Needs you, "Don't answer" was
+  chosen, the agent isn't running, it can't take Hub questions (ACP or Windows Runtime), it finished without answering,
+  no answer after 10 minutes, or the Fleet isn't connected.
+- **Test this agent** (測試這個 Agent) asks again, at most once a minute per agent. A test uses one short turn of the
+  agent's quota. Agents shared before the update, and agents shared again, get only the button.
+- An older Fleet can't take a test: its row says to update the Fleet, with no button. An older Hub shows nothing.
+- It isn't a member's question: no chat, no **Recent questions** entry, and it doesn't count as unanswered.
+- A Hub administrator can turn the automatic test off for the whole Hub: **Administration → Features → Test newly shared
+  agents** (測試新分享的 Agent). The button stays.
 
 ## Who may ask
 

@@ -639,6 +639,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     decideAccess(id, input) { return call("POST", "/hub/v1/access-requests/" + encodeURIComponent(id), input); },
     personPage(target) { return call("POST", "/hub/v1/person", target); },
     catalog() { return call("GET", "/hub/v1/exposures"); },
+    /** #5946: ask one's own agent one test question; its result is on the catalog's row. */
+    testAgent(exposureId) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/test`, {}); },
+    agentTests() { return call("GET", "/hub/v1/admin/agent-tests"); },
+    saveAgentTests(input) { return call("PUT", "/hub/v1/admin/agent-tests", input); },
     /**
      * M-4225: who may ask an agent the signed-in owner already shared (f2d263d6 amended 12-07): allow, extend, revoke,
      * pause/resume, recent questions. Sharing itself stays in the Fleet's Settings → Hub; the Hub refuses what isn't yours.
@@ -1138,6 +1142,8 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     // page's operation id as its Idempotency-Key (G10), so a resend with the same key replays on the Hub. A lost answer
     // (no response, a 5xx, a body without a code) is "uncertain": the page reads the Hub again and says so.
     ownerRevoke(exposureId, grantId, revision, key) { return ownerWrite("DELETE", `${ownerPath(exposureId)}/grants/${encodeURIComponent(grantId)}`, { revision }, key); },
+    /** #5946: ask this agent one test question. Its result is on the owner's view. */
+    ownerTest(exposureId) { return ownerWrite("POST", `${ownerPath(exposureId)}/test`, {}, confirm.newKey("hub")); },
     ownerPause(exposureId, { revision, sharingEpoch }, key) { return ownerWrite("POST", `${ownerPath(exposureId)}/pause`, { revision, sharingEpoch }, key); },
     ownerIntro(exposureId, revision, text, key) { return ownerWrite("PUT", `${ownerPath(exposureId)}/intro`, { revision, text }, key); },
     ownerQuota(exposureId, revision, visible, key) { return ownerWrite("PUT", `${ownerPath(exposureId)}/quota`, { revision, visible: visible === true }, key); },

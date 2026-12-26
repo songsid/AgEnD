@@ -24,6 +24,7 @@ import { HubUpdateConsent } from "./settings-hub-updates.js";
 import { timeText } from "/assets/clock-text.js";
 import { HubOwnerDetail, OwnerRowPending, OwnerRowSharing, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
 import { ow } from "./settings-hub-owner-strings.js";
+import { AgentTest, useTestResults } from "./hub-test-question.js";
 
 const CONNECT_ERRORS = { address: "errAddress", code: "errCode", busy: "errBusy", unreachable: "errUnreachable", refused: "errRefused" };
 const HOLDS = new Set(["unknown_outcome", "expired", "unsaved", "refused", "revoked", "disconnected", "rejected"]);
@@ -338,6 +339,10 @@ function HubExposures({ client, pairing }) {
   // switch on is the ordinary confirmed publish at the row's revision, a new revision that lifts the stop on the Hub
   // (catalog.ts); a frozen revision's grants never carry (lapse-carry.ts), so the owner chooses who may ask again. Its
   // Details stay read-only (S-325), and its "ask only when needed" choice waits for that publish like an unshared row's.
+  // #5946: a row the Hub doesn't list yet was shared a moment ago: its first test is about to start.
+  const testOf = (row) => ownerDetail(row) ? ownerView.summaries.get(row.exposureId)?.test : null;
+  useTestResults(ownerView?.state === "ready" ? (rows || []).filter(row => row.state === "published" && !row.pending)
+    .map(row => ownerView.summaries.has(row.exposureId) ? ownerView.summaries.get(row.exposureId).test : { state: "none" }) : [], loadOwner);
   const stoppedOnHub = (row) => row.state === "published" && ownerView?.state === "ready" && ownerView.summaries.get(row.exposureId)?.state === "frozen";
   return html`<div class="hub-exposures">
     <h4>${hw("sharedTitle")}</h4>
@@ -395,6 +400,7 @@ function HubExposures({ client, pairing }) {
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
           aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button></span>
       </div>
+      ${testOf(row) ? html`<${AgentTest} test=${testOf(row)} name=${row.display} start=${typeof client.ownerTest === "function" ? () => client.ownerTest(row.exposureId) : undefined} changed=${loadOwner} />` : null}
       ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId} canAdd=${!cannotAnswer(row)}
         canGrantGroups=${ownerView.canGrantGroups === true} groupRealm=${ownerView.groupRealm ?? null} onChanged=${loadOwner} /></div>` : null}` : null}
       ${/* One way to allow someone per row (Lumen #4894): the Hub page link only where this page can't add people itself. */ ""}
