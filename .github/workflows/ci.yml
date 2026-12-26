@@ -136,6 +136,7 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
         with:
           # Full history + v* release tags for git-backed guards (e.g. M-4548 UI stale-tab import skew guard).
           fetch-depth: 0
@@ -318,6 +319,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
       - name: Skip the UI gate on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — UI gate skipped."
@@ -433,6 +435,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
         with:
           fetch-depth: 0
       - name: Does the change touch the keyboard's code?
@@ -486,6 +489,7 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Runtime profile privacy on owned NTFS scratch
@@ -699,6 +703,7 @@ jobs:
         node: ['22.14.0', '22', '24', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
       - name: Skip unless packaging changed
         if: needs.detect-changes.outputs.packaging != 'true'
         run: echo "Not a packaging change — skipping install smoke."
@@ -798,6 +803,7 @@ jobs:
       ROLLBACK_VERSION: '2.3.3'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
       - name: Skip unless packaging changed
         if: needs.detect-changes.outputs.packaging != 'true'
         run: echo "Not a packaging change — previous-release rollback proof not needed."

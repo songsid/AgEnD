@@ -1779,11 +1779,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   async notifyAlert(chatId: string, alert: AlertData, opts?: SendOpts): Promise<SentMessage> {
     const threadId = opts?.threadId;
     if (alert.choices && (alert.choices.length > 0 || alert.clippedApproval)) {
-      const keyboard = new InlineKeyboard();
-      for (const [index, choice] of alert.choices.entries()) {
-        if (alert.type === "login" && index > 0 && index % 2 === 0) keyboard.row();
-        keyboard.text(choice.label, choice.id);
-      }
+      const keyboard = buildTelegramAlertKeyboard(alert.choices, alert.type);
       const text = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
       const message = alertPreview(text, TELEGRAM_MAX_LENGTH, alert.clippedApproval);
       // The original offsets may now point into the warning or a different label.
@@ -1815,8 +1811,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
    * delete the cancel button.
    */
   async editAlert(chatId: string, messageId: string, alert: AlertData, opts?: SendOpts): Promise<void> {
-    const keyboard = new InlineKeyboard();
-    for (const choice of alert.choices ?? []) keyboard.text(choice.label, choice.id);
+    const keyboard = buildTelegramAlertKeyboard(alert.choices ?? [], alert.type);
     const message = stripPlaceRefs(alert.message);
     const links = plainTextLinks(message, opts);
     await this.editText(Number(chatId), Number(messageId), message, {
@@ -1964,6 +1959,75 @@ export function telegramPollKeyboard(poll: PollRender, now: number): Array<Array
   const status = poll.closed ? poll.status : `${poll.status} · ⏳ ${pollRemaining(poll.deadline - now)}`;
   const options = poll.closed ? poll.options.map(option => ({ ...option, id: POLL_STATUS_CALLBACK })) : poll.options;
   return [...telegramReplyKeyboard(options), [{ text: status, callback_data: POLL_STATUS_CALLBACK }]];
+}
+
+/** Telegram's hard limit per inline keyboard row is 8; cap alerts at 5 (matching Discord) and wrap by display width. */
+const TELEGRAM_ALERT_MAX_PER_ROW = 5;
+const TELEGRAM_ALERT_ROW_BUDGET = 32;
+const TELEGRAM_ALERT_BUTTON_PAD = 4;
+
+/** Approximate monospace/display column width of a button label (CJK/emoji = 2, ASCII = 1). */
+function telegramLabelWidth(label: string): number {
+  let width = 0;
+  for (const ch of label) {
+    const cp = ch.codePointAt(0) ?? 0;
+    width += cp >= 0x1100 && (
+      cp <= 0x115f || cp === 0x2329 || cp === 0x232a ||
+      (cp >= 0x2600 && cp <= 0x27bf) ||
+      (cp >= 0x2e80 && cp <= 0xa4cf) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      cp >= 0x1f000
+    ) ? 2 : 1;
+  }
+  return width;
+}
+
+/**
+ * M-5652: lay out alert buttons into Telegram inline-keyboard rows, preserving order and labels.
+ * - `login` pickers stay 2 per row (M-3360).
+ * - Other alerts pack buttons greedily by display width (max 5 per row, always <= Telegram's 8/row limit).
+ */
+export function telegramAlertKeyboardRows(
+  choices: ReadonlyArray<Choice>,
+  alertType?: AlertData["type"],
+): Array<Array<{ text: string; callback_data: string }>> {
+  if (choices.length === 0) return [];
+  if (alertType === "login") {
+    const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+    for (let i = 0; i < choices.length; i += 2) {
+      rows.push(choices.slice(i, i + 2).map((c) => ({ text: c.label, callback_data: c.id })));
+    }
+    return rows;
+  }
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+  let row: Array<{ text: string; callback_data: string }> = [];
+  let used = 0;
+  for (const choice of choices) {
+    const slot = telegramLabelWidth(choice.label) + TELEGRAM_ALERT_BUTTON_PAD;
+    if (row.length > 0 && (row.length >= TELEGRAM_ALERT_MAX_PER_ROW || used + slot > TELEGRAM_ALERT_ROW_BUDGET)) {
+      rows.push(row);
+      row = [];
+      used = 0;
+    }
+    row.push({ text: choice.label, callback_data: choice.id });
+    used += slot;
+  }
+  if (row.length > 0) rows.push(row);
+  return rows;
+}
+
+function buildTelegramAlertKeyboard(choices: ReadonlyArray<Choice>, alertType?: AlertData["type"]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const rows = telegramAlertKeyboardRows(choices, alertType);
+  for (const [index, row] of rows.entries()) {
+    if (index > 0) keyboard.row();
+    for (const button of row) keyboard.text(button.text, button.callback_data);
+  }
+  return keyboard;
 }
 
 /** Telegram's limit on callback_data. */
