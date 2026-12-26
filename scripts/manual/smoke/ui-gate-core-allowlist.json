@@ -3,7 +3,7 @@
   "phone log div.log-head > span.log-label > span.log-subject.mono": 2
  },
  "contrast": {
-  "dark search div#search-opt-0.search-row.on > div.search-row-top > span.search-badge.chat": 1,
+  "dark search div#search-opt.search-row.on > div.search-row-top > span.search-badge.chat": 1,
   "dark windows-agent form.windows-agent-composer > div.windows-agent-input > textarea::placeholder": 1,
   "light chat div.aw-items > div.aw-item.aw-badge-item > span.aw-badge.aw-tone-ok": 1,
   "light windows-agent form.windows-agent-composer > div.windows-agent-input > textarea::placeholder": 1

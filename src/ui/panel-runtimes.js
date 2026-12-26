@@ -66,7 +66,7 @@ register("machines", {
     switches:"What this fleet may use", switchesNote:"Turning one on asks a fleet admin to confirm, like other access settings. Turning one off needs no fleet admin; it applies as soon as you confirm here.",
     windowsCli:"Use this PC's Windows CLIs", windowsCliHelp:"Agents can run the CLIs installed on Windows on this PC, such as Codex or Claude Code, with your Windows sign-ins. Windows Node.js is required.",
     remoteRuntime:"Allow other Windows PCs to pair", remoteRuntimeHelp:"This computer stays your fleet. Another Windows PC runs only a small runner, not a fleet; once you approve it here, agents can use that PC's CLIs and files. That PC must reach this fleet at an HTTPS address, as the guide below explains.",
-    remoteRuntimeDocs:"Full guide", setByEnv:"Set by the environment ({0}={1}). To change it, remove it from AgEnD's environment and restart AgEnD.",
+    remoteRuntimeDocs:"Full guide", setByEnv:"Set by the environment ({0}={1}). To change it, remove it from AgEnD's environment and restart AgEnD.", envControlled:"Controlled by environment", envChangeSteps:"How to change",
     switchPending:"Waiting for a fleet admin to confirm. It turns on once they do.", switchFailed:"Could not change this setting: {0}", switchesUnavailable:"These switches can be changed only on this fleet's own dashboard.",
     windowsCliOffAsk:"Turn off this PC's Windows CLIs? A Windows agent turn in progress on this PC stops, and these agents stay stopped until you turn it on again.",
     remoteRuntimeOffAsk:"Stop accepting other Windows PCs? Paired PCs disconnect now and their agents stay stopped until you turn it on again. Approved PCs are kept.",
@@ -93,7 +93,7 @@ register("machines", {
     switches:"這個 Fleet 可以使用", switchesNote:"開啟時，和其他存取設定一樣需要 Fleet 管理員確認；關閉不需 Fleet 管理員確認，你在這裡確認後就會立即生效。",
     windowsCli:"使用這台電腦 Windows 上的 CLI", windowsCliHelp:"Agent 可以使用這台電腦 Windows 上安裝的 CLI（例如 Codex 或 Claude Code），沿用你在 Windows 的登入。需要 Windows Node.js。",
     remoteRuntime:"允許其他 Windows 電腦配對", remoteRuntimeHelp:"這台電腦仍是你的 Fleet。另一台 Windows 電腦只執行一個小執行程式，不是 Fleet；你在這裡核准後，Agent 就能使用那台電腦的 CLI 與檔案。那台電腦必須能用 HTTPS 位址連到這個 Fleet，做法見下方說明。",
-    remoteRuntimeDocs:"完整說明", setByEnv:"由環境變數設定（{0}={1}）。若要變更，請從 AgEnD 的環境移除它並重新啟動 AgEnD。",
+    remoteRuntimeDocs:"完整說明", setByEnv:"由環境變數設定（{0}={1}）。若要變更，請從 AgEnD 的環境移除它並重新啟動 AgEnD。", envControlled:"由環境設定控制", envChangeSteps:"如何變更",
     switchPending:"等待 Fleet 管理員確認，確認後就會開啟。", switchFailed:"無法變更此設定：{0}", switchesUnavailable:"這些開關只能在這個 Fleet 自己的儀表板上變更。",
     windowsCliOffAsk:"要關閉這台電腦的 Windows CLI 嗎？這台電腦上進行中的 Windows Agent 回合會停止，這些 Agent 會保持停止，直到你再次開啟。",
     remoteRuntimeOffAsk:"要停止接受其他 Windows 電腦嗎？已配對的電腦會立即中斷連線，它們的 Agent 會保持停止，直到你再次開啟。已核准的電腦會保留。",
@@ -262,7 +262,7 @@ function LocalPaneFolder({ lease, busy }) {
   </div>`;
 }
 
-function MachineCard({ machine, sameName, busy, action, openDiagnostics, probe, repairUpdate, lease, onChanged }) {
+function MachineCard({ machine, sameName, busy, refreshing, action, openDiagnostics, probe, repairUpdate, lease, onChanged }) {
   const [editing,setEditing] = useState(false), [name,setName] = useState(machine.name), [info,setInfo] = useState(false);
   const detection = useWindowsCliCatalogSnapshot(machine.isLocal ? "" : machine.id);
   const probing = machine.probing || detection.loading;
@@ -276,7 +276,7 @@ function MachineCard({ machine, sameName, busy, action, openDiagnostics, probe, 
     <header><span class="runtime-machine-icon"><${Icon} name="fleet" size=${22} /></span><div><h3>${machine.name}${revoked ? null : html`<span class="runtime-kind">${machineText(local ? "localBadge" : machine.enrolledVia ? "enrolledBadge" : "pairedBadge")}</span>`}${sameName ? html`<span class="tag runtime-same-name-tag">#${sameName.n}</span>` : null}</h3><p>${machine.platform === "win32" ? "Windows" : machine.platform || machineText("unknown")}${machine.hostname && machine.hostname !== machine.name ? ` · ${machine.hostname}` : ""} · ${machineText((clis.length) === 1 ? "cliCountOne" : "cliCount",clis.length)}</p>${sameName ? html`<p class="runtime-same-name-when">${machineText(status === "pending" ? "requestedAt" : "pairedAt",machineTime(status === "pending" ? machine.createdAt : machine.approvedAt || machine.createdAt),String(machine.id).slice(0,8))}</p>` : null}</div><span class=${`runtime-status is-${status}`}><span class="windows-cli-dot"></span>${machineText(["available","online","offline","pending","revoked"].includes(status) ? status : "unknown")}</span></header>
     ${sameName ? html`<p class="note lbar runtime-same-name">${machineText("sameName",machine.name)}</p>` : null}
     ${!local && !revoked && machine.runtimeCompatibility === "incompatible" ? html`<p class="runtime-reinstall" role="alert">${machineText("needsReinstall")}</p>` : null}
-    ${!local && !revoked && status !== "pending" ? html`<${RuntimeUpdateNotice} machine=${machine} onRepair=${() => repairUpdate(machine)} />` : null}
+    ${!local && !revoked && status !== "pending" ? html`<${RuntimeUpdateNotice} machine=${machine} onRepair=${() => repairUpdate(machine)} onRefresh=${onChanged} refreshing=${refreshing} />` : null}
     ${revoked ? null : html`<p class="runtime-inventory-time note">${machine.inventoryUpdatedAt ? machineText("inventoryAt",machineTime(machine.inventoryUpdatedAt)) : machineText("neverDetected")}</p>`}
     ${status === "pending" ? html`<div class="runtime-approval"><p>${machineText("fingerprintLabel")}<code class="runtime-pairing-fingerprint">${machine.pairingFingerprint || machineText("unknown")}</code></p><p class="note" role=${machine.pairingExpired ? "status" : undefined}>${machineText(machine.pairingExpired ? "pairingExpired" : "approvalHint")}</p></div>` : null}
     ${revoked ? html`<p class="note runtime-revoked-note" role="status">${machineText("revokedNote")}</p>` : clis.length ? html`<table class="runtime-cli-table" aria-label=${machineText("cli")}><thead><tr><th>${machineText("cli")}</th><th>${machineText("versionColumn")}</th><th>${machineText("signInColumn")}</th></tr></thead><tbody>${clis.map(cli=>html`<tr key=${cli.id}><td><span class="runtime-cli-product"><${CliProductMark} id=${cli.id} size=${21} /><strong>${cliLabel(cli.id)}</strong></span>${cli.supports?.execution === false ? html`<small>${machineText("detectionOnly")}</small>` : null}</td><td><span class="runtime-cli-version" title=${cli.version || ""}>${cli.version || "—"}</span>${paneVerificationTag(cli,machineText)}</td><td><span class=${`runtime-cli-auth ${cli.authenticated === true ? "is-signed-in" : ""}`}><span class="windows-cli-dot"></span>${machineText(cli.authenticated === true ? "signedIn" : cli.authenticated === false ? "signedOut" : "authShort")}</span>${cli.authenticated === true && identityText(cli.identity) ? html`<small class="runtime-account" data-account="default">${identityText(cli.identity)}</small>` : null}</td></tr>`)}</tbody></table>` : html`<p class="note runtime-no-clis">${machineText(local ? "noLocalClis" : "noClis")}</p>`}
@@ -370,10 +370,13 @@ function SwitchRow({ item, sw }) {
     <label class="runtime-switch-row" for=${item.id}>
       <input id=${item.id} class="s-ui-toggle" type="checkbox" role="switch" checked=${state?.on === true} aria-describedby=${`${item.id}Help`}
         disabled=${!state || !!state.environment || !!sw.busy} onChange=${e => { const want=e.target.checked; e.target.checked=!want; void sw.change(item,want); }} />
-      <span><strong>${machineText(item.label)}</strong><small id=${`${item.id}Help`}>${machineText(`${item.label}Help`)}</small></span>
+      <span>
+        <span class="runtime-switch-head"><strong>${machineText(item.label)}</strong>${state?.environment ? html`<span class="tag runtime-switch-env-tag">${machineText("envControlled")}</span>` : null}</span>
+        <small id=${`${item.id}Help`}>${machineText(`${item.label}Help`)}</small>
+      </span>
     </label>
     ${sw.pending === item.name ? html`<p class="note runtime-switch-pending" role="status">${machineText("switchPending")}</p>` : null}
-    ${state?.environment ? html`<p class="note runtime-switch-env">${machineText("setByEnv",item.env,state.environment === "on" ? "1" : "0")}</p>` : null}
+    ${state?.environment ? html`<details class="runtime-switch-env-details"><summary>${machineText("envChangeSteps")}</summary><p class="note runtime-switch-env">${machineText("setByEnv",item.env,state.environment === "on" ? "1" : "0")}</p></details>` : null}
   </div>`;
 }
 /**
@@ -785,7 +788,7 @@ export function RuntimesPanel({navKey}) {
   const computers = html`<section class="runtime-computers"><div class="runtime-computers-heading"><h3>${machineText("computersTitle")}</h3><div class="note">${state.data ? machineText((allMachines.length) === 1 ? "machineCountOne" : "machineCount",allMachines.length) : !state.error ? html`<${Skeleton} variant="inline" lines=${1} />` : "—"}</div></div>
     ${waiting.length ? html`<${TopNotice} cls="note lbar runtime-pending-banner" summary=${stripText(waiting.length === 1 ? "awaitingOne" : "awaitingMany", waiting.length)} actions=${html`<button type="button" class="btn btn-primary btn-sm runtime-pending-review" onClick=${review}>${machineText("awaitingReview")}</button>`}><span>${waiting.length === 1 ? machineText("awaitingOne") : machineText("awaitingMany",waiting.length)}</span></${TopNotice}>` : null}
     ${joinedNotices}
-    <section class="runtime-machines" ref=${machinesRef} aria-label=${machineText("machines")}>${!state.data && !state.error ? html`<${Skeleton} variant="cards" lines=${2} label=${machineText("loading")} />` : allMachines.map(machine=>html`<${MachineCard} key=${machine.isLocal ? "local" : machine.id} sameName=${sameNameInfo(allMachines,machine)} lease=${lease} onChanged=${state.refresh} machine=${machine} busy=${!!busy || !!machine.probing} action=${action} openDiagnostics=${openDiagnostics} probe=${probeTarget} repairUpdate=${setRepairMachine} />`)}</section>
+    <section class="runtime-machines" ref=${machinesRef} aria-label=${machineText("machines")}>${!state.data && !state.error ? html`<${Skeleton} variant="cards" lines=${2} label=${machineText("loading")} />` : allMachines.map(machine=>html`<${MachineCard} key=${machine.isLocal ? "local" : machine.id} sameName=${sameNameInfo(allMachines,machine)} lease=${lease} onChanged=${state.refresh} machine=${machine} busy=${!!busy || !!machine.probing} refreshing=${state.loading} action=${action} openDiagnostics=${openDiagnostics} probe=${probeTarget} repairUpdate=${setRepairMachine} />`)}</section>
     ${asking.length ? html`<${ApproveDialog} key=${asking[0].id} machine=${asking[0]} position=${ask.ids.indexOf(asking[0].id)+1} total=${ask.ids.length} sameName=${sameNameInfo(allMachines,asking[0])?.others.find(other=>other.status !== "pending")} busy=${!!busy} error=${error}
       onApprove=${()=>action(asking[0],"approve",{fingerprint:asking[0].pairingFingerprint})} onReject=${()=>action(asking[0],"reject")} onLater=${()=>setAsk(null)} />` : null}
     ${repairMachine ? html`<${Dialog} title=${runtimeUpdateText("repairTitle")} onClose=${() => setRepairMachine(null)}>

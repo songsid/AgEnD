@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bounded, promptAnchor, replyAnchor, replyResult, stepBody, stepInput, stepSubject, TEXT_MAX, type LogStep, type StepCat } from "../../log-steps.js";
+import { bounded, promptAnchor, replyAnchor, replyResult, stepBody, stepInput, stepSubject, SUBJECT_MAX, TEXT_MAX, type LogStep, type StepCat } from "../../log-steps.js";
 import type { AdapterEvent } from "../types.js";
 import { ACP_MCP_SERVER_NAME } from "./profiles.js";
+import { TELEGRAM_MAX_LENGTH } from "../../channel/alert-preview.js";
 import { toolNameOf } from "./translate.js";
 
 /** A thought can be long, and "the full thought" is the point of showing it: more room than an assistant reply. */
@@ -69,6 +70,27 @@ function idKey(id: string): string {
   return /^[A-Za-z0-9_.:-]{1,80}$/.test(id) && bounded(id, 80).text === id ? id : `h${createHash("sha256").update(id).digest("hex").slice(0, 16)}`;
 }
 
+export interface PermissionText {
+  title: string;
+  subject?: string;
+  clipped: boolean;
+}
+
+const PERMISSION_TITLE_MAX = 600;
+
+// Timeline previews are much shorter than chat cards. Keep a separate masked
+// copy only while the decision is pending. The fleet measures the final message
+// (including buttons and hints) against the actual destination's limit.
+function permissionField(value: string, timelineLimit: number) {
+  const one = oneLine(value);
+  const safe = bounded(one, TELEGRAM_MAX_LENGTH);
+  // A redaction can shrink a long prefix enough that bounded().cut is zero
+  // even when its input window discarded the tail. Never mistake that for
+  // a complete preview. Short, fully processed redactions remain ordinary.
+  const clipped = safe.cut > 0 || (one.length > timelineLimit && one.length > safe.text.length);
+  return { text: clipped ? safe.text + "…" : safe.text, clipped };
+}
+
 /** A step's answer slot for a permission request, as the page shows it. */
 export interface PermissionStepInfo {
   readonly requestId: string;
@@ -112,7 +134,7 @@ export class AcpStepStore {
   private lines = 0;
   private readonly listeners = new Set<() => void>();
   /** Waiting permission requests by their step id (the agent's own request ids repeat across its processes). */
-  private readonly permissions = new Map<string, PermissionStepInfo>();
+  private readonly permissions = new Map<string, PermissionStepInfo & { preview: PermissionText }>();
 
   /**
    * True while the instance skips permissions (`skipPermissions`, on unless false): the CLI was started with its own
@@ -247,17 +269,11 @@ export class AcpStepStore {
     return true;
   }
 
-  /** A permission step's outcome: its buttons are gone, `note` says what was chosen. */
-  /**
-   * What a waiting permission request's card says, read from its step: the title and subject the step already masked and bounded for the
-   * page (`stepBody`, `stepSubject`), never the CLI's raw tool data. Null when the step is not a permission request of this store.
-   */
-  permissionText(stepId: string): { title: string; subject?: string } | null {
-    const step = this.byId.get(stepId);
-    if (!step || step.kind !== "permission") return null;
-    return { title: step.body || step.tool || "", ...(step.subject ? { subject: step.subject } : {}) };
+  permissionText(stepId: string): PermissionText | null {
+    return this.permissions.get(stepId)?.preview ?? null;
   }
 
+  /** A permission step's outcome: its buttons are gone, `note` says what was chosen. */
   resolvePermission(stepId: string, note: string): void {
     const step = this.byId.get(stepId);
     this.permissions.delete(stepId);
@@ -441,14 +457,23 @@ export class AcpStepStore {
     const step: Mutable<LogStep> = { id: stepId, turn: this.turn, ts: this.now(), kind: "permission", status: "running", tool: toolLabel(toolNameOf(tool), tool.kind) };
     const cat = typeof tool.kind === "string" ? CAT[tool.kind] : undefined;
     if (cat) step.cat = cat;
-    const subject = stepSubject(subjectFromInput(tool.rawInput) ?? title);
+    const input = subjectFromInput(tool.rawInput) ?? title;
+    const subject = stepSubject(input);
     if (subject) step.subject = subject;
     if (tool.rawInput !== undefined) stepInput(step, tool.rawInput);
-    stepBody(step, title, 600);
+    stepBody(step, title, PERMISSION_TITLE_MAX);
+    const heading = permissionField(title, PERMISSION_TITLE_MAX);
+    const target = permissionField(input, SUBJECT_MAX);
+    const preview = { title: heading.text || step.tool || "", subject: target.text, clipped: heading.clipped || target.clipped };
     // Never offer a choice that changes the CLI's own stored policy: only the one-shot answers reach the page. The answer is sent with the
     // CLI's own option id from `permissions` below; the step's copy is only a label of it.
-    step.options = e.options.filter(o => o.kind === "allow_once" || o.kind === "reject_once").map(o => ({ id: idKey(o.id), name: label(o.name, 80) || o.kind, kind: o.kind as "allow_once" | "reject_once" }));
-    this.permissions.set(stepId, { requestId: e.requestId, stepId, options: e.options, tool: e.tool, generation });
+    if (preview.clipped) {
+      step.permissionIncomplete = true;
+      if (heading.clipped && step.body) step.body += "…";
+      if (target.clipped && step.subject) step.subject += "…";
+    }
+    step.options = e.options.filter(o => (!preview.clipped && o.kind === "allow_once") || o.kind === "reject_once").map(o => ({ id: idKey(o.id), name: label(o.name, 80) || o.kind, kind: o.kind as "allow_once" | "reject_once" }));
+    this.permissions.set(stepId, { preview, requestId: e.requestId, stepId, options: e.options, tool: e.tool, generation });
     this.put(step, false);
   }
 

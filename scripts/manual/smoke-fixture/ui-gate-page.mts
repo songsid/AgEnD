@@ -5,6 +5,12 @@
  */
 
 /**
+ * An element in a place name: its tag, id and first two classes. The class comes from the attribute (an SVG element's
+ * className is no string), and a counter at the end of an id ("toc-4") is left out: it changes with the page.
+ */
+const NAME = `(el) => { const id = el.id.replace(/[-_]\\d+$/, ""), cls = (el.getAttribute("class") || "").trim(); return el.tagName.toLowerCase() + (id ? "#" + id : "") + (cls ? "." + cls.split(/\\s+/).slice(0, 2).join(".") : ""); }`;
+
+/**
  * Overflow, one height per button kind, and controls smaller than --tap, inside `root` (a selector; default: the document).
  * `scrolls`: boxes of the page that scroll sideways on purpose (a selector) — allowed only while the box itself fits the
  * window and its last part can be scrolled into view. `pans`: a surface a person drags to look around (it hides what is
@@ -14,7 +20,7 @@ export const pageMeasure = (root?: string, on: { scrolls?: string; pans?: string
   const root = ${root ? `document.querySelector(${JSON.stringify(root)})` : "document.body"};
   if (!root) return { missing: true };
   const vis = (el) => { const s = getComputedStyle(el), b = el.getBoundingClientRect(); return s.visibility !== "hidden" && s.display !== "none" && b.width > 0 && b.height > 0 && !el.closest("[hidden], details:not([open]) > :not(summary)"); };
-  const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
+  const name = ${NAME};
   const path = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(name(e)); return p.join(" > "); };
   const W = document.documentElement.clientWidth, over = [], scrolls = ${JSON.stringify(on.scrolls ?? null)}, pans = ${JSON.stringify(on.pans ?? null)};
   const inPan = (el) => !!pans && !!el.parentElement && !!el.parentElement.closest(pans);
@@ -99,7 +105,7 @@ export const contrastMeasure = (root: string): string => `(() => {
     return layers.reverse().reduce((b, c) => over(c, b, c[3]), solid.slice(0, 3)); };
   const opacity = (el) => { let o = 1; for (let e = el; e; e = e.parentElement) o *= parseFloat(getComputedStyle(e).opacity); return o; };
   const vis = (el) => { const s = getComputedStyle(el), b = el.getBoundingClientRect(); return s.visibility !== "hidden" && s.display !== "none" && b.width > 1 && b.height > 1 && !el.closest("[hidden], [aria-hidden=true], details:not([open]) > :not(summary)"); };
-  const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
+  const name = ${NAME};
   const path = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(name(e)); return p.join(" > "); };
   const low = {}, detail = []; let judged = 0, unknown = 0;
   const judge = (el, style, text, mark) => {
@@ -123,11 +129,14 @@ export const contrastMeasure = (root: string): string => `(() => {
 /**
  * Keyboard focus, in three steps: focusStart() remembers how every control in `root` looks and puts the start of the Tab
  * order at the top of `root`; after each real Tab press focusStep() says where focus is and whether it can be seen; and
- * focusEnd() cleans up. Seen: the focused control, or a box around it (up to three levels: a field draws its ring on its
- * frame), has an outline, or another border, background, shadow, text colour or underline than it had without focus.
+ * focusEnd() cleans up. Seen: the focused control, something drawn in it (an SVG node's ring is on its shape) or a box
+ * around it (up to three levels: a field draws its ring on its frame) has an outline, or another border, background,
+ * shadow, stroke, fill, text colour or underline than it had without focus. What moves by itself, an endless animation,
+ * proves nothing. A control that wasn't there at the start (a card a focus opened) has no earlier look: only its own
+ * outline counts, whatever changed around it.
  */
 const LOOK = `(el) => [getComputedStyle(el), getComputedStyle(el, "::before"), getComputedStyle(el, "::after")].map((s) => [s.outlineStyle === "none" || !parseFloat(s.outlineWidth) ? "" : s.outlineStyle + s.outlineWidth + s.outlineColor,
-  s.borderTopColor, s.borderTopWidth, s.borderBottomColor, s.borderLeftColor, s.backgroundColor, s.boxShadow, s.color, s.textDecorationLine, s.opacity].join("|")).join("‖")`;
+  s.borderTopColor, s.borderTopWidth, s.borderBottomColor, s.borderLeftColor, s.backgroundColor, s.boxShadow, s.color, s.textDecorationLine, s.opacity, s.stroke, s.strokeWidth, s.fill].join("|")).join("‖")`;
 export const focusStart = (root: string): string => `(() => {
   const root = document.querySelector(${JSON.stringify(root)});
   if (!root) return false;
@@ -145,12 +154,17 @@ export const focusStep = (root: string): string => `(() => {
   if (w.done.has(el)) return { out: true };
   w.done.add(el);
   document.getAnimations().forEach((a) => { try { a.finish(); } catch { /* an endless one */ } });
-  const name = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (typeof e.className === "string" && e.className.trim() ? "." + e.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
+  const name = ${NAME};
   const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(name(e));
-  let seen = false, known = false;
-  for (let e = el, n = 0; e && n < 4; e = e.parentElement, n++) { const was = w.before.get(e); if (was === undefined) continue; known = true; if (was !== w.look(e)) { seen = true; break; } if (e === root) break; }
-  // Drawn after the start (a menu a focus opened): only an outline can be told.
-  if (!known) { const s = getComputedStyle(el); seen = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0; }
+  const moves = (e) => (e.getAnimations ? e.getAnimations({ subtree: true }) : []).some((a) => a.effect && a.effect.target === e);
+  const changed = (e) => w.before.has(e) && !moves(e) && w.before.get(e) !== w.look(e);
+  const outlined = () => { const s = getComputedStyle(el); return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0; };
+  let seen = false;
+  if (!w.before.has(el) || moves(el)) seen = outlined();
+  else {
+    seen = changed(el) || [...el.querySelectorAll("*")].some(changed);
+    for (let e = el, n = 0; !seen && e !== root && n < 3; n++) { e = e.parentElement; seen = changed(e); }
+  }
   return { out: false, path: p.join(" > "), seen };
 })()`;
 export const focusEnd = `(() => { document.getElementById("ui-gate-focus-start")?.remove(); delete window.__uiGateFocus; document.activeElement?.blur?.(); })()`;

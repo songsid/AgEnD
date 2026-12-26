@@ -144,7 +144,7 @@ describe("a run of some pages", () => {
     expect(isComplete({ ...run, filtered: pickPages(all, "chat,log,view").filtered })).toBe(false);
     expect(isComplete({ ...run, full: false })).toBe(false);
     expect(isComplete({ ...run, error: true })).toBe(false);
-    for (const f of ["desk-light-en:log:ready", "x:log:measured", "gate:self-test", "x:answers", "x:csp-watch"]) expect(isComplete({ ...run, failed: [f] }), f).toBe(false);
+    for (const f of ["desk-light-en:log:ready", "x:log:measured", "gate:self-test", "x:answers", "x:csp-watch", "x:log:expected404"]) expect(isComplete({ ...run, failed: [f] }), f).toBe(false);
     expect(isComplete({ ...run, failed: ["x:log:tap"] })).toBe(true);          // a gap: that is what the list is for
   });
 });

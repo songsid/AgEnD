@@ -19,7 +19,7 @@ register("cache", {
     pricesNote: "List prices checked {0}.", quotaNote: "Subscriptions: Anthropic and OpenAI do not publish how cache reads weigh against a plan's quota, so savings are exact at list price and an estimate in quota terms.",
     estimateNote: "Estimate: Codex does not record cache writes, so a write is taken as the request's uncached input.",
     notPricedNote: "Some models are not in the price table; those instances are compared in input-price units.",
-    scanning: "Still reading transcripts — {0} left. Refresh to see more.", scanningFirst: "Reading transcripts for the first time — Refresh to see more.", refresh: "Refresh",
+    scanning: "Still reading transcripts — {0} left. Refresh to see more.", scanningFirst: "Reading transcripts for the first time — Refresh to see more.", refresh: "Refresh", calculating: "Calculating…",
     keepWarm: "Keep warm", leaveOff: "Leave off", estimate: "estimate", notPriced: "not priced",
     requests: "Requests", pastTtl: "Past the TTL ({0})", expired: "Expired (rewrote)", rewritten: "Tokens rewritten",
     expiryCost: "Expiry cost", share: "{0} of its cost", pings: "Keep-warm pings", pingsAfter: "{0} after its last request",
@@ -46,7 +46,7 @@ register("cache", {
     pricesNote: "牌價查證日期：{0}。", quotaNote: "訂閱方案：Anthropic 與 OpenAI 未公布快取讀取如何計入方案額度，因此節省金額以牌價計算為準，換算成額度則是估算。",
     estimateNote: "估算：Codex 不記錄快取寫入，寫入量以該次請求未命中快取的輸入估算。",
     notPricedNote: "有些模型不在價目表中，這些 Agent 以「輸入價格單位」比較。",
-    scanning: "仍在讀取對話紀錄——還剩 {0}。重新整理可看到更多。", scanningFirst: "第一次讀取對話紀錄中——重新整理可看到更多。", refresh: "重新整理",
+    scanning: "仍在讀取對話紀錄——還剩 {0}。重新整理可看到更多。", scanningFirst: "第一次讀取對話紀錄中——重新整理可看到更多。", refresh: "重新整理", calculating: "計算中…",
     keepWarm: "建議保溫", leaveOff: "不需保溫", estimate: "估算", notPriced: "未定價",
     requests: "請求數", pastTtl: "超過 TTL（{0}）", expired: "已過期（重寫）", rewritten: "重寫的 token",
     expiryCost: "過期成本", share: "佔其成本 {0}", pings: "保溫 ping 次數", pingsAfter: "其中 {0} 次在最後一次請求之後",
@@ -161,17 +161,19 @@ export function CacheReport({ report, win, setWin, refresh }) {
   const rest = report.instances.filter((r) => r.status !== "ok");
   const f = report.fleet;
   const anyEstimate = ok.some((r) => r.analysis.estimate);
+  const scanning = !report.scanning.caughtUp || report.scanning.pendingBytes > 0;
+  const calculating = scanning && f.analysed === 0 && ok.length === 0;
   return html`<div class="ch">
     <div class="ch-bar">
       <div class="seg-inline" role="group" aria-label=${tc("window")}>${CACHE_WINDOWS.map((w) => html`<button key=${w} type="button"
         class=${`btn btn-sm${w === win ? " btn-primary" : ""}`} aria-pressed=${w === win ? "true" : "false"} onClick=${() => setWin(w)}>${tc(`w${w}`)}</button>`)}</div>
-      ${!report.scanning.caughtUp || report.scanning.pendingBytes > 0 ? html`<div class="ch-scan" role="status"><span>${report.scanning.pendingBytes > 0
+      ${scanning ? html`<div class="ch-scan" role="status"><span>${report.scanning.pendingBytes > 0
         ? tc("scanning", bytes(report.scanning.pendingBytes)) : tc("scanningFirst")}</span>
         <button type="button" class="btn btn-sm" onClick=${refresh}><${Icon} name="restart" size=${14} />${tc("refresh")}</button></div>` : null}
     </div>
     ${report.instances.length ? html`<section class="ch-fleet card">
-      <${Metric} label=${tc("fleetExpiry")} value=${money(f.expiryCost)} />
-      <${Metric} label=${tc("fleetSaving")} value=${money(f.saving)} />
+      <${Metric} label=${tc("fleetExpiry")} value=${calculating ? tc("calculating") : money(f.expiryCost)} />
+      <${Metric} label=${tc("fleetSaving")} value=${calculating ? tc("calculating") : money(f.saving)} />
       <${Metric} label=${tc("fleetRecommended")} value=${tc("ofN", f.recommended, f.analysed)} />
       ${f.switchTo1h ? html`<${Metric} label=${tc("fleetSwitch")} value=${tc("ofN", f.switchTo1h, f.analysed)} />` : null}
     </section>` : html`<${Empty} icon="chart" title=${tc("empty")} hint=${tc("emptyHint")} />`}

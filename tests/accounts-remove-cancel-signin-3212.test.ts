@@ -51,10 +51,15 @@ const type = async (el: any, value: string) => { el.value = value; fire(el, "inp
 const btn = (root: any, label: string) => [...root.querySelectorAll("button")].find((b: any) => text(b) === label);
 const CANCEL = "/ui/backend-login/cancel", DELETE_CHY = "/ui/accounts/claude-code/CHY";
 const SIGNING_IN = { status: 409, body: { error: "signing_in" } };
+const openRemove = async (acct: string, machine = false) => {
+  const row = rowOf(acct, machine);
+  row.querySelector(".s-account-menu button[aria-haspopup='menu']").click(); await settle(4);
+  row.querySelector(".s-account-remove").click(); await settle(6);
+};
 /** Open Remove for CHY, type its name and press Remove once. */
 async function removeChy(reply: typeof answer) {
   await mount();
-  rowOf("CHY").querySelector(".s-account-remove").click(); await settle(6);
+  await openRemove("CHY");
   await type(dialog().querySelector("#acctRemoveName"), "CHY");
   answer = reply;
   btn(dialog(), "Remove").click(); await settle(10);
@@ -63,7 +68,7 @@ async function removeChy(reply: typeof answer) {
 describe("Remove on an account whose sign-in is running (#3212)", () => {
   it("not offered at first; after the “signing in” refusal it is, beside Remove", async () => {
     await mount();
-    rowOf("CHY").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("CHY");
     await type(dialog().querySelector("#acctRemoveName"), "CHY");
     expect(btn(dialog(), "Cancel connecting and remove")).toBeUndefined();
     answer = () => SIGNING_IN;
@@ -105,7 +110,7 @@ describe("Remove on an account whose sign-in is running (#3212)", () => {
 
   it("not for a paired computer's account: its sign-in is cancelled on that computer's side", async () => {
     await mount();
-    rowOf("win", true).querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("win", true);
     await type(dialog().querySelector("#acctRemoveName"), "win");
     answer = () => SIGNING_IN;
     btn(dialog(), "Remove").click(); await settle(10);
@@ -117,7 +122,7 @@ describe("Remove on an account whose sign-in is running (#3212)", () => {
   it("in zh-TW", async () => {
     i18n.setLang("zh-TW", { store: false });
     await mount();
-    rowOf("CHY").querySelector(".s-account-remove").click(); await settle(6);
+    await openRemove("CHY");
     await type(dialog().querySelector("#acctRemoveName"), "CHY");
     answer = () => SIGNING_IN;
     btn(dialog(), "移除").click(); await settle(10);

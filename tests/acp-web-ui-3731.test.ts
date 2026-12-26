@@ -209,6 +209,11 @@ const pendingStep = (o: Record<string, unknown> = {}) => step("req-1", { kind: "
 describe("a permission request", () => {
   const card = (s: unknown) => h(A.PermissionCard, { step: s, instance: "web dev", fetcher: (u: string, o: unknown) => fetch(u, o as never) });
   const buttons = (pg: AppPage) => Object.fromEntries(pg.root.querySelectorAll(".perm-actions button").map((b: any) => [text(b), !b.disabled]));
+  it("explains an incomplete request and omits Allow from the timeline", async () => {
+    const pg = await mountOnly(card(pendingStep({ permissionIncomplete: true, options: [OPTIONS[2]] })));
+    expect(text(pg.root.querySelector(".perm-incomplete"))).toBe("Part of this request can't be shown, so it can't be approved.");
+    expect(buttons(pg)).toEqual({ Deny: true, "Stop reply": true });
+  });
   it("shows what it wants and offers Allow, Deny and Stop reply while it waits", async () => {
     const pg = await mountOnly(card(pendingStep()));
     expect(text(pg.root.querySelector(".perm-what"))).toBe("Wants to use run_command rm -rf build");

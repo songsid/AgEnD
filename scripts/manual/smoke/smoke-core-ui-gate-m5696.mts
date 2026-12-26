@@ -17,7 +17,7 @@ import type { FixedAnswer } from "../smoke-fixture/page-gate-watch.mts";
 
 const REPO = process.env.REPO!;
 process.env.AGEND_REMOTE_RUNTIME = "1";   // the Windows agent's page exists only with it
-const fx = await bootFixture({ port: Number(process.env.HP ?? 19771), instances: 8, classic: false });
+const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 19771), instances: 8, classic: false });
 const fm = fx.fm;
 const agents = fx.instances.filter((i) => !i.general).map((i) => i.name);
 const A = agents[0]!, B = agents[1]!;
