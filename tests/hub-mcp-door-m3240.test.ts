@@ -507,3 +507,49 @@ it("S-376: a human-only notice neither wakes a waiting app nor takes a slot in i
     expect((await a.call("hub_room_read", { room: w.roomId, [cursor]: notice.id })).ok).toBe(false);
   }
 });
+
+const receiptWindow=30*24*60*60_000;
+function seedOperations(count:number,settled:boolean,at:number) {
+  rig!.db.prepare(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<?)
+    INSERT INTO hub_mcp_calls(app_id,operation_id,kind,digest,room_id,message_id,created_at)
+    SELECT app_id,'seed-'||n,kind,digest,room_id,CASE WHEN ? THEN message_id END,?
+    FROM ids CROSS JOIN hub_mcp_calls WHERE operation_id=?`).run(count,Number(settled),at,
+      (rig!.db.prepare("SELECT operation_id FROM hub_mcp_calls LIMIT 1").get() as {operation_id:string}).operation_id);
+}
+
+it("admits new work beside 4096 receipts, preserves exact retries through day 30 and prunes only older receipts",async()=>{
+  const w=await world(),a=await w.app(),db=rig!.db;
+  const input={room:w.roomId,text:"First post",operationId:randomUUID()};
+  const first=await a.call("hub_room_post",input);
+  expect(first).toMatchObject({ok:true});
+  const boundary=w.now()-receiptWindow;
+  db.prepare("UPDATE hub_mcp_calls SET created_at=?").run(boundary);
+  seedOperations(4095,true,w.now());
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"New post"})).toMatchObject({ok:true});
+  expect(await a.call("hub_room_post",input)).toEqual(first);
+  expect(await a.call("hub_room_post",{...input,text:"Changed"})).toMatchObject({ok:false,code:"conflict"});
+  expect(db.prepare("SELECT used FROM hub_mcp_budgets WHERE kind='post'").get()).toEqual({used:2});
+  expect(db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({n:4097});
+  w.advance(1);
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"Next post"})).toMatchObject({ok:true});
+  expect(db.prepare("SELECT 1 FROM hub_mcp_calls WHERE operation_id=?").get(input.operationId)).toBeUndefined();
+  expect(db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({n:4097});
+});
+
+it("keeps old reservations, permits a retry at capacity and dates the receipt from settlement",async()=>{
+  const w=await world(),a=await w.app(),db=rig!.db;
+  const input={room:w.roomId,text:"Reserved post",operationId:randomUUID()};
+  const first=await a.call("hub_room_post",input);
+  expect(first).toMatchObject({ok:true});
+  // Model an uncertain outcome after the room committed but before the ledger recorded its receipt.
+  const old=w.now()-receiptWindow-1;
+  db.prepare("UPDATE hub_mcp_calls SET created_at=?,message_id=NULL").run(old);
+  seedOperations(4095,false,old);
+  const next={room:w.roomId,text:"Next post",operationId:randomUUID()};
+  expect(await a.call("hub_room_post",next)).toMatchObject({ok:false,code:"backpressure"});
+  expect(await a.call("hub_room_post",input)).toEqual(first);
+  expect(await a.call("hub_room_post",next)).toMatchObject({ok:true});
+  expect(db.prepare("SELECT count(*) AS n FROM hub_mcp_calls WHERE message_id IS NULL AND created_at=?").get(old)).toEqual({n:4095});
+  expect(db.prepare("SELECT created_at FROM hub_mcp_calls WHERE operation_id=?").get(input.operationId)).toEqual({created_at:w.now()});
+  expect(db.prepare("SELECT used FROM hub_mcp_budgets WHERE kind='post'").get()).toEqual({used:2});
+});
