@@ -20,6 +20,7 @@ import {
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
+import { codexLocation, reserveCodexProcess } from "../codex-holders.js";
 import { CODEX_HUMAN_REVIEWER } from "../windows-cli-providers.js";
 import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, codexListedServers, codexServerKey, connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { promisify } from "node:util";
@@ -3062,11 +3063,25 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
    */
   async refreshModelCatalog(config?: CliBackendConfig): Promise<void> {
     const home = this.discoveryHome(config);
-    await execFileAsync(this.binaryPath, ["debug", "models"], {
-      env: { ...process.env, CODEX_HOME: home },
-      timeout: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
-      maxBuffer: CODEX_MODELS_CACHE_MAX_BYTES * 2,
-    });
+    // Worker termination can outlive the caller and leave the CLI running.
+    // Publish its own keeper receipt before spawn so even a new Fleet sees it.
+    const receipt = config?.codexCatalogDataDir
+      ? reserveCodexProcess(config.codexCatalogDataDir, codexLocation(home), true) : undefined;
+    let child: import("node:child_process").ChildProcess | undefined;
+    try {
+      const run = execFileAsync(this.binaryPath, ["debug", "models"], {
+        env: { ...process.env, CODEX_HOME: home },
+        timeout: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
+        maxBuffer: CODEX_MODELS_CACHE_MAX_BYTES * 2,
+      });
+      child = run.child;
+      try { receipt?.started(child.pid); }
+      finally { await run; }
+    } finally {
+      // A failed kill is not proof that the child exited. Leave its receipt
+      // for the normal holder sweep in that case or if this isolate dies.
+      if (!child?.pid || child.exitCode != null || child.signalCode != null) receipt?.exited();
+    }
   }
 
   async probeCLIEnv(config?: CliBackendConfig): Promise<{ version?: string; models: ModelOption[]; currentModel?: string }> {

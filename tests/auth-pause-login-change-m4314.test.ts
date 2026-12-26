@@ -122,15 +122,15 @@ describe("liftSignInPauseAfterLoginChange", () => {
 describe("the Needs you list and the waker check a sign-in pause against the agent's login", () => {
   const source = readFileSync(join(process.cwd(), "src/fleet-manager.ts"), "utf8");
   it("both read the pause reason only after the lift", () => {
-    expect(source).toMatch(/this\.liftSignInPauseAfterLoginChange\(name\);\n\s*cached = \{ reason: readPauseReason\(dir\)/);
+    expect(source).toMatch(/this\.liftSignInPauseAfterLoginChange\(name\);\n\s*const reason = readPauseReason\(dir\);[\s\S]{0,128}cached = \{ reason,/);
     expect(source).toMatch(/pauseReason: target => \{ this\.liftSignInPauseAfterLoginChange\(target\); return readPauseReason\(/);
   });
   it("a paused agent lists no 'sign-in lost' item: that record is its quit CLI's, on the login it had (container acceptance: it showed after the lift)", () => {
-    expect(source).toMatch(/const signInLost = pauseReason \? null : this\.daemons\.get\(name\)\?\.claudeSignInLostIssue\?\.\(\) \?\? null;/);
+    expect(source).toMatch(/const signInLost = pauseReason \? null : daemon\?\.claudeSignInLostIssue\?\.\(\) \?\? null;/);
   });
   it("the lifecycle records the launch login on a sign-in pause, and every clear-and-restore keeps it", () => {
     const lifecycle = readFileSync(join(process.cwd(), "src/instance-lifecycle.ts"), "utf8");
-    expect(lifecycle).toMatch(/daemon\.on\("auto_paused"[\s\S]{0,400}isSignInPause\(data\.reason\)[\s\S]{0,120}writePausedLogin\(this\.ctx\.getInstanceDir\(name\), launchBinding\)/);
+    expect(lifecycle).toMatch(/daemon\.on\("auto_paused"[\s\S]{0,400}isSignInPause\(data\.reason\)[\s\S]{0,120}writePausedLogin\(this\.ctx\.getInstanceDir\(name\), \{\s*\.\.\.launchBinding,\s*\.\.\.\(data\.reason === "stale_auth" && daemon\.staleAuthIssue\?\.\(\)\?\.reconnect/);
     expect(lifecycle.match(/if \(pausedLogin && isSignInPause\(reason\)\) writePausedLogin\(instanceDir, pausedLogin\);/g)).toHaveLength(2);
     expect(source).toMatch(/if \(pausedLogin && isSignInPause\(reason\)\) writePausedLogin\(instanceDir, pausedLogin\);/);
   });

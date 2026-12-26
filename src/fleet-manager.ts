@@ -35148,7 +35148,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(profile ? { credentialStoreHome: credentialProfileStoreHome(getAgendHome(), backend, profile) } : {}) },
       refreshVendorCatalog: opts.refreshVendorCatalog === true,
     };
-    const bounded = this.runBackendProbeWorker(`global:${key}`, input).then(probed => {
+    const bounded = this.runBackendProbeWorker(`global:${key}`, input, profile).then(probed => {
       if (!probed || Array.isArray(probed) || this.shuttingDown || epoch !== this.cliEnvProbeEpoch) return null;
       try { return this.persistCliEnvProbeResult(backend, probed, profile); }
       catch (err) { this.logger.warn({ backend, profile, err }, "CLI env cache write failed"); return null; }
@@ -35170,10 +35170,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.webModelCatalogs.clear();
   }
 
-  private runBackendProbeWorker(key: string, input: BackendProbeInput): Promise<BackendProbeResult | null> {
+  private runBackendProbeWorker(key: string, input: BackendProbeInput, profile: string | null = null): Promise<BackendProbeResult | null> {
     if (this.shuttingDown) return Promise.resolve(null);
     this.cliEnvProbePool.reopen();
-    return this.cliEnvProbePool.run(key, () => this.startCliEnvProbeWorker(input), {
+    return this.cliEnvProbePool.run(key, () => {
+      // M-5675: debug models can exchange a single-use refresh token. Check at
+      // admission, since an agent can start while this probe waits in the pool.
+      if (input.backend !== "codex" || input.mode !== "env" || !input.refreshVendorCatalog) {
+        return this.startCliEnvProbeWorker(input);
+      }
+      const hold = this.acquireKeepAliveRun("codex", profile);
+      if (typeof hold === "string") {
+        // Preserve the caller's cached catalog without claiming a fresh read.
+        return { promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} };
+      }
+      try {
+        const handle = this.startCliEnvProbeWorker({ ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir } });
+        // The response deadline may elapse before the worker actually exits.
+        void handle.stopped.then(hold.release, () => { /* no proof of exit */ });
+        return handle;
+      } catch (err) {
+        hold.release();
+        throw err;
+      }
+    }, {
       deadlineMs: CLI_ENV_PROBE_DEADLINE_MS,
       onTimeout: () => this.logger.warn({ backend: input.backend, deadlineMs: CLI_ENV_PROBE_DEADLINE_MS },
         "CLI env live probe exceeded its deadline — serving the cached model list"),
@@ -36696,7 +36716,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     const work = this.runBackendProbeWorker(binding.scoped && !binding.profile ? `instance:${backend}:${binding.config.instanceDir}` : `global:${backend}${binding.profile ? `@${binding.profile}` : ""}`, {
       mode: "env", backend, instanceDir: binding.config.instanceDir, config: binding.config, refreshVendorCatalog: true,
-    }).then(result => {
+    }, binding.profile).then(result => {
       if (!current()) return { models: [], refreshed: false };
       // Raw failure/empty discovery never masquerades as a successful refresh of the retained catalog.
       if (!result || Array.isArray(result) || (!Array.isArray(result.models) || !result.models.length || result.catalogRefreshFailed)) return { models: this.modelCatalogFor(backend, instance, selection), refreshed: false };
