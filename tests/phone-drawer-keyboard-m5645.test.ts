@@ -43,7 +43,9 @@ describe("opening the drawer with the keyboard up", () => {
     for (const how of ["openDrawer", "toggleSidebar"] as const) {
       const p = await phone(); await p.type(480);
       expect(p.seen()).toEqual({ open: false, kb: true, height: "480px", view: "480px", left: null });
-      p.shell[how](); await settle();                                 // the view still says 480: the keyboard is sliding away
+      p.shell[how]();                                                 // the view still says 480: the keyboard is sliding away
+      expect({ ...p.seen(), open: true, kb: false }, `${how}: already before the drawer is drawn (WebKit showed one frame too short)`).toEqual(WHOLE);
+      await settle();
       expect([p.focused(), p.seen()], how).toEqual([false, WHOLE]);
       await p.wait(200); expect(p.seen(), "still, while it slides").toEqual(WHOLE);
       await p.view(844); expect(p.seen(), "iOS's late reading changes nothing").toEqual(WHOLE);
@@ -57,13 +59,13 @@ describe("opening the drawer with the keyboard up", () => {
     fire(go, "pointerdown", T); fire(go, "pointerup", T); p.box.blur(); await settle();
     expect(p.shell.shellStore.get().keyboard, "held: nothing moves under the finger before the click").toBe(true);
     fire(go, "click"); p.shell.openDrawer();
-    expect([p.shell.shellStore.get().keyboard, p.shell.shellStore.get().drawer]).toEqual([false, true]);
+    expect([p.shell.shellStore.get().keyboard, p.shell.shellStore.get().drawer, p.seen().view, p.seen().left]).toEqual([false, true, "844px", "tall"]);
     await settle(); expect(p.seen()).toEqual(WHOLE);
   });
   it("a quick swipe opens it: the touch just before holds nothing back", async () => {
     const p = await phone(); await p.type(480); fire(p.pg.root.querySelector("#go") as any, "pointerdown", { pointerType: "touch" });
     p.shell.openDrawer();
-    expect([p.focused(), p.shell.shellStore.get().keyboard]).toEqual([false, false]);
+    expect([p.focused(), p.shell.shellStore.get().keyboard, p.seen().view, p.seen().left]).toEqual([false, false, "844px", "tall"]);
     await settle(); expect(p.seen()).toEqual(WHOLE);
   });
   it("a tap inside the open drawer is still held until its click (#4894)", async () => {
@@ -113,6 +115,9 @@ describe("the stylesheet", () => {
       [".sidebar.fleet-side .v-filter", "position: relative;"], [".sidebar.fleet-side .side-foot", "padding-bottom: var(--s-2);"], [".sidebar.fleet-side:not(.drawer-narrow) .side-foot", "padding-bottom: var(--s-3);"]] as const) {
       expect(rule(T + sel), sel).toBe(want); expect(css.indexOf(`  ${T}${sel} {`), sel).toBeGreaterThan(last);
     }
+  });
+  it("both shells open the follow window before the fit when a field is left", () => {
+    for (const f of ["app-shell.js", "hub-shell.js"]) expect(src(f).match(/      if \(leaving\) follow\(\);\n      check\(\); follow\(\);\n/g), f).toHaveLength(1);
   });
   it("the Hub's own copy of the keyboard fit takes a held tap at the opening as well", () => {
     const line = /    let drawerOpen = .*\n    const offDrawer = .*\n/, app = line.exec(src("app-shell.js"))?.[0];

@@ -244,6 +244,9 @@ function useKeyboardFit(root) {
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }
+      // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
+      // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (leaving) follow();
       check(); follow();
     };
     const focusChanged = (e) => {
