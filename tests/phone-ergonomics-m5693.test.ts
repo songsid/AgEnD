@@ -41,6 +41,12 @@ describe("M-5693: Settings phone tap targets (agent-defaults, look, web-dashboar
     const src = readFileSync("src/ui/settings-appearance.js", "utf8");
     expect(src).toContain('<input ref=${file} type="file" hidden id="s-app-icon-file"');
   });
+
+  it("English Settings search hint has no Chinese word (Art locale fix)", () => {
+    const strings = readFileSync("src/ui/settings-strings.js", "utf8");
+    expect(strings).toContain('searchSettings: "Search settings"');
+    expect(strings).not.toContain("token, 語言");
+  });
 });
 
 describe("M-5693: Fleet phone tabs show visible labels", () => {
