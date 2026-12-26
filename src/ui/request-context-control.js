@@ -302,7 +302,7 @@ async function writeControl(lease, input) {
   return { ok: response.ok, status: response.status, body: await response.json() };
 }
 /** Passive Needs-you payload, from the same owner status as Settings. No background GET or timer. */
-export function RequestContextNeed({ item }) {
+export function RequestContextNeed({ item, footer = null }) {
   const lease = useLease(`request-context-need:${item.id}`), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), writing = useRef(false);
   const state = item.requestContextCutover;
   useEffect(() => { setFailed(false); }, [state?.revision]);
@@ -324,6 +324,7 @@ export function RequestContextNeed({ item }) {
     <${RequestContextBlocked} state=${state} settingsLink=${true} busy=${busy || failed} onCheck=${() => change()} onResolve=${state?.canChange ? change : null} />
     ${state && !state.canChange ? html`<${AuthorizeChip} />` : null}
     ${failed ? html`<p class="notice warn" role="alert">${requestContextControlText("failed")}</p>` : null}
+    ${footer}
     </article>`;
 }
 /** M-3897: Retire says what it does, and that it ends Go back for the latest update when that is still offered (Sentinel's contract). */

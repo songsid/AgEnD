@@ -93,3 +93,69 @@ it("alpha: a draft account change has its own discovery binding and never reuses
  expect(fm.modelCatalogFor("claude-code","w",{profile:"personal"})[0].id).toBe("personal");
  expect(fm.fleetConfig.instances.w.backend_options["claude-code"].credential_profile).toBe("work");
 });
+
+describe("M-5675 Codex catalog admission", () => {
+  const named = { backend: "codex", backend_options: { codex: { credential_profile: "work" } } };
+  const models = [{ id: "cached", label: "Cached" }];
+  it("retains the exact catalog while its login is starting or running", async () => {
+    fm.fleetConfig.instances.w = named;
+    FakeProbeWorker.answer = () => ({ models });
+    expect((await fm.refreshModelCatalogFor("codex", "w")).refreshed).toBe(true);
+    const agent = await fm.admitCredentialUse("other", named, "codex", () => {});
+    try {
+      expect(await fm.refreshModelCatalogFor("codex", "w")).toEqual({ models, refreshed: false });
+      fm.lifecycle.daemons.set("other", { getConfigSnapshot: () => named });
+      agent.published();
+      expect(await fm.refreshModelCatalogFor("codex", "w")).toEqual({ models, refreshed: false });
+      expect(FakeProbeWorker.workers).toHaveLength(1);
+      expect(FakeProbeWorker.workers[0].input.config.codexCatalogDataDir).toBe(home);
+    } finally { agent.release(); }
+  });
+
+  it("checks again at dispatch when an agent starts ahead of a queued catalog worker", async () => {
+    fm.fleetConfig.instances.w = named;
+    const pool = fm.cliEnvProbePool;
+    let free!: () => void;
+    const stopped = new Promise<void>(resolve => { free = resolve; });
+    const occupy = (key: string) => pool.run(key, () => ({ promise: stopped, stopped, terminate: free }), { deadlineMs: 5000 });
+    const slots = [occupy("a"), occupy("b")];
+    const pending = fm.refreshModelCatalogFor("codex", "w");
+    const agent = await fm.admitCredentialUse("other", named, "codex", () => {});
+    free();
+    await Promise.all(slots);
+    try {
+      expect((await pending).refreshed).toBe(false);
+      expect(FakeProbeWorker.workers).toHaveLength(0);
+    } finally { agent.release(); }
+  });
+
+  it("holds a racing start until the worker exits even after the answer", async () => {
+    fm.fleetConfig.instances.w = named;
+    const pending = fm.refreshModelCatalogFor("codex", "w");
+    const worker = FakeProbeWorker.workers[0];
+    let finish!: (n: number) => void;
+    worker.terminate.mockReturnValue(new Promise<number>(resolve => { finish = resolve; }));
+    const resumed = vi.fn();
+    const agent = fm.admitCredentialUse("other", named, "codex", resumed);
+    worker.reply({ models });
+    expect((await pending).refreshed).toBe(true);
+    expect(resumed).not.toHaveBeenCalled();
+    expect(fm.keepAliveRenewing.size).toBe(1);
+    finish(0);
+    (await agent).release();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(fm.keepAliveRenewing.size).toBe(0);
+  });
+});
+
+it("M-5675 skips a default vendor refresh while its agent starts, leaving passive reads available", async () => {
+  vi.stubEnv("CODEX_HOME", join(home, "default-codex"));
+  const agent = await fm.admitCredentialUse("other", { backend: "codex" }, "codex", () => {});
+  try {
+    expect(await fm.probeBackendBounded("codex", { refreshVendorCatalog: true })).toBeNull();
+    expect(FakeProbeWorker.workers).toHaveLength(0);
+    FakeProbeWorker.answer = () => ({ models: [{ id: "passive", label: "Passive" }] });
+    expect((await fm.probeBackendBounded("codex")).models[0].id).toBe("passive");
+    expect(FakeProbeWorker.workers[0].input).toMatchObject({ refreshVendorCatalog: false });
+  } finally { agent.release(); vi.unstubAllEnvs(); }
+});

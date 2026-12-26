@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { Daemon } from "../src/daemon.js";
 import { CodexBackend } from "../src/backend/codex.js";
 import { InstanceLifecycle } from "../src/instance-lifecycle.js";
-import { writePausedMarker, readPauseReason } from "../src/pause-marker.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { writePausedLogin, writePausedMarker, readPauseReason } from "../src/pause-marker.js";
 import { setAuthCheckRunnerForTests } from "../src/login-flows.js";
 
 // Error text comes from #4147; surrounding conversation/chrome is synthetic. No account or live CLI is used.
 const pane = readFileSync(new URL("./fixtures/codex-stale-auth-4147.pane.txt", import.meta.url), "utf8");
+// Sanitized Codex 0.177.1 capture after a failed turn. The composer has already returned.
+const revoked = readFileSync(new URL("./fixtures/codex-revoked-5675.pane.txt", import.meta.url), "utf8");
 const dirs: string[] = [];
 afterEach(() => { setAuthCheckRunnerForTests(null); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function backend() { return Object.assign(Object.create(CodexBackend.prototype), { binaryName: "codex", configuredStatusLineItems: ["context-remaining"], configuredStatusLinePattern: undefined }) as CodexBackend; }
@@ -46,7 +49,9 @@ describe("#4147 running Codex sign-in cannot be refreshed", () => {
     "Your access token could not be refreshed because your refresh\n token was already used. Please log out and sign in again.",
     'unexpected status 401 Unauthorized: {"error":{"code":"refresh_token_reused"}}',
     "refresh_token_reused",
-  ])("reports one restart for a live reuse error, never a login or automatic restart (%s)", async message => {
+    "refresh_token_invalidated",
+    'unexpected status 401 Unauthorized: {"error":{"code":"refresh_token_invalidated"}}',
+  ])("holds just the affected instance for a live token rejection, never a login or automatic restart (%s)", async message => {
     const runner = vi.fn(async () => ({ code: 0, output: "Logged in" }));
     setAuthCheckRunnerForTests(runner);
     const h = harness();
@@ -56,6 +61,7 @@ describe("#4147 running Codex sign-in cannot be refreshed", () => {
     await vi.waitFor(() => expect(h.notify).toHaveBeenCalledOnce());
     h.scan(screen, Date.now() + 600_000);
     expect(runner).not.toHaveBeenCalled();
+    expect(h.d.staleAuthIssue()).toMatchObject({ reconnect: true });
     expect(h.pause).toHaveBeenCalledExactlyOnceWith("worker", "stale_auth");
     expect(h.notify).toHaveBeenCalledOnce();
     expect(h.login).not.toHaveBeenCalled();
@@ -178,4 +184,46 @@ it("a pending auth-file probe cannot publish a shared-login alarm after the proc
   resolve({ code: 1, output: "Not logged in" });
   await vi.waitFor(() => expect(h.ctx.logger.info).toHaveBeenCalledWith(expect.any(Object), "MCP death report superseded during the auth probe — nothing sent"));
   expect(h.notify).toHaveBeenCalledOnce(); expect(h.login).not.toHaveBeenCalled();
+});
+
+
+describe("M-5675 Codex reconnect in Needs you", () => {
+  it.each([revoked, revoked.replace("was revoked", "was already used"),
+    revoked.replace("token was revoked", "token\n  was revoked")])("names the rejected profile after the composer returns (%#)", async screen => {
+    const h = harness();
+    const config = { backend: "codex", backend_options: { codex: { credential_profile: "team" } } };
+    const fm = new FleetManager(h.ctx.dataDir) as any;
+    fm.fleetConfig = { defaults: {}, instances: { worker: structuredClone(config) } };
+    fm.lifecycle.daemons.set("worker", h.d);
+    vi.spyOn(h.d, "getConfigSnapshot").mockReturnValue(config);
+    h.scan(screen);
+    await vi.waitFor(() => expect(h.notify).toHaveBeenCalledOnce());
+    const inputs = () => fm.needsYouInstances()[0];
+    const { deriveNeedsYou } = await import("../src/needs-you.js");
+    const items = () => deriveNeedsYou({ instances: [inputs()], prompts: [], deliveries: [], ownerOf: () => "dc" });
+    const expected = { instance: "worker", reason: "backend_signin", detail: expect.stringContaining("team"),
+      signIn: { backend: "codex", profile: "team" } };
+    expect(items()).toMatchObject([expected]);
+    fm.fleetConfig.instances.worker.backend_options.codex.credential_profile = "replacement";
+    expect(items()[0].signIn).toBeUndefined();
+    fm.fleetConfig.instances.worker = config;
+    fm.lifecycle.daemons.delete("worker");
+    const dir = fm.getInstanceDir("worker");
+    writePausedMarker(dir, 42, "stale_auth");
+    writePausedLogin(dir, { backend: "codex", profile: "team", reconnect: true });
+    expect(items()).toMatchObject([{ ...expected, since: 42 }]);
+  });
+
+  it("ignores history, quotes, normal output and a later turn", () => {
+    const ep = backend().getErrorPatterns().find(e => e.type === "stale_auth")!;
+    for (const prefix of ["", "> ■ ", "• ", "■ Explanation: "])
+      expect(ep.pattern.test(revoked.replace("■ ", prefix))).toBe(false);
+    expect(ep.pattern.test(revoked + "\n• Later answer\n› New turn")).toBe(false);
+    const h = harness(revoked);
+    h.scan(revoked);
+    expect(h.d.staleAuthIssue()).toBeNull();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(backend().getErrorPatterns().find(e => e.type === "auth_error")!.pattern
+      .test('■ unexpected status 401 Unauthorized: {"code":"refresh_token_invalidated"}')).toBe(false);
+  });
 });

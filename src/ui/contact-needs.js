@@ -27,7 +27,7 @@ import { RequestContactCard } from "./request-contact-card.js";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-function RequestNeed({ item }) {
+function RequestNeed({ item, footer = null }) {
   const ref = item.contactTicket || {};
   const [tk, setTk] = useState(null);
   const [host, setHost] = useState(null), [rc, setRc] = useState(null);
@@ -47,10 +47,10 @@ function RequestNeed({ item }) {
   }, [ref.id]);
   const open = ID.test(String(ref.id || "")) ? `/ui/fleet/authorizations?ticket=${encodeURIComponent(ref.id)}` : null;
   // The same-card host: the item IS the one card (its own standard Needs-you layout, with Open in Authorizations).
-  if (host === "on" && rc) return html`<${RequestContactCard} card=${rc} onChange=${setRc} openHref=${open} />`;
+  if (host === "on" && rc) return html`<${RequestContactCard} card=${rc} onChange=${setRc} openHref=${open} footer=${footer} />`;
   return html`<${NeedShell} reason=${item.reason}><div class="n-title"><strong>${ca("needsTitle", agent(ref.source), agent(ref.target))}</strong></div>
     ${host === "off" && tk ? html`<${TicketCard} ticket=${tk} onChange=${setTk} />` : null}
-    <div class="n-actions">${open ? html`<a class="btn btn-sm btn-ghost" href=${open}>${ca("needsOpen")}</a>` : null}</div></${NeedShell}>`;
+    <div class="n-actions">${open ? html`<a class="btn btn-sm btn-ghost" href=${open}>${ca("needsOpen")}</a>` : null}</div>${footer}</${NeedShell}>`;
 }
 
 /** A contact item's standard Needs-you frame (the key icon, then its body). */
@@ -110,17 +110,17 @@ export const isRestrictedSuggestion = (item) => item?.type === "contact" && item
  * low-key group, closed until opened — "N existing ClassicBot rooms can switch to restricted mode" — each room's card
  * (switch / preview / later) inside it.
  */
-export function ContactSuggestionsGroup({ items, ReadRow }) {
+export function ContactSuggestionsGroup({ items, ReadRow, footerOf }) {
   if (!items?.length) return null;
   return html`<details class="n-group n-suggestions" data-trust="permission">
     <summary class="n-group-head">${ca("suggestGroup", items.length)}</summary>
-    ${items.map((item) => ReadRow ? html`<${ReadRow} key=${item.id} item=${item}><${ContactNeedsItem} item=${item} /><//>` : html`<${ContactNeedsItem} key=${item.id} item=${item} />`)}
+    ${items.map((item) => footerOf ? html`<${ContactNeedsItem} key=${item.id} item=${item} footer=${footerOf(item)} />` : ReadRow ? html`<${ReadRow} key=${item.id} item=${item}><${ContactNeedsItem} item=${item} /><//>` : html`<${ContactNeedsItem} key=${item.id} item=${item} />`)}
   </details>`;
 }
 
 /** One contact item of Needs you (item.type "contact"); null for a reason this page doesn't know. */
-export function ContactNeedsItem({ item }) {
-  if (item.reason === "contact_request") return html`<${RequestNeed} item=${item} />`;          // its own frame (or the one card)
+export function ContactNeedsItem({ item, footer = null }) {
+  if (item.reason === "contact_request") return html`<${RequestNeed} item=${item} footer=${footer} />`;          // its own frame (or the one card)
   if (item.reason !== "contact_restricted_suggestion") return null;
-  return html`<${NeedShell} reason=${item.reason}><${SuggestionNeed} item=${item} /></${NeedShell}>`;
+  return html`<${NeedShell} reason=${item.reason}><${SuggestionNeed} item=${item} />${footer}</${NeedShell}>`;
 }

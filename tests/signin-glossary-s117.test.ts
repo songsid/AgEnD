@@ -46,7 +46,7 @@ describe("S-117 glossary: no bare 代碼", () => {
     } finally { setLocale("en"); }
     const signin = readFileSync(join(ROOT, "src/ui/shared/signin.js"), "utf8");
     expect(signin).toContain('label: "驗證碼或裝置登入碼"');
-    expect(signin).toContain('hint: "也可以貼上 8 字元裝置登入碼"');
+    expect(signin).toContain('hint: "可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼"');
   });
 });
 
@@ -142,20 +142,20 @@ describe("S-117 story 1: signing in again on this computer; no /web without a ch
     it(`${lang}: on this computer the hint signs in again here (agend web as <code>), with or without a chat`, async () => {
       for (const noChat of [false, true]) {
         const p = await signin(lang, { noChat });
-        expect(p.text("hint"), `noChat=${noChat}`).toBe(lang === "en" ? "Paste an 8-character device sign-in code" : "也可以貼上 8 字元裝置登入碼");
+        expect(p.text("hint"), `noChat=${noChat}`).toBe(lang === "en" ? "Enter a 6-digit authenticator code or paste an 8-character device sign-in code" : "可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼");
         expect(p.help[0].hidden, "the \"No chat bot?\" help is the hint here").toBe(true);
         expect(await p.submit()).not.toContain("/web");
       }
     });
     it(`${lang}: on a Windows browser on this computer, the desktop shortcut first`, async () => {
       const p = await signin(lang, { ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
-      expect(p.text("hint")).toBe(lang === "en" ? "Paste an 8-character device sign-in code" : "也可以貼上 8 字元裝置登入碼");
+      expect(p.text("hint")).toBe(lang === "en" ? "Enter a 6-digit authenticator code or paste an 8-character device sign-in code" : "可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼");
       expect(await p.submit()).toContain(lang === "en" ? "shortcut" : "捷徑");
     });
   }
   it("from another device, a fleet whose chat is connected still says /web; one without a chat never does", async () => {
     const chat = await signin("zh-TW", { host: "192.168.1.20" });
-    expect(chat.text("hint")).toBe("也可以貼上 8 字元裝置登入碼");
+    expect(chat.text("hint")).toBe("可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼");
     expect(await chat.submit()).toContain("/web");
     expect(chat.help[0].hidden).toBe(false);
     const none = await signin("zh-TW", { host: "192.168.1.20", noChat: true });

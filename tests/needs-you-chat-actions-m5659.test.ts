@@ -290,6 +290,40 @@ describe("the checks stay", () => {
     expect(s.resolve).not.toHaveBeenCalled();
   });
 
+  // M-5667: without files nothing was measured, and a path too long for one message only made the direct message fail.
+  it.each([["discord", 2_000], ["telegram", 4_096]] as const)("%s: a folder path too long for one message is shortened, says so, and offers Keep only", async (platform, limit) => {
+    const path = `/work/${"deep-folder/".repeat(330)}the-end-😀`;
+    for (const over of [{ files: undefined, branch: undefined }, { files: ["src/a.ts"] }, { files: undefined, branch: undefined, preview: undefined }]) {
+      const r = rig(platform), s = withSubTopic(r, { path, ...over });
+      await r.start();
+      expect(await r.press(r.list(), "Keep or discard")).toBe(t("needs.action_dm"));
+      const card = r.card()!;
+      expect(card[1].text.length).toBeLessThanOrEqual(limit);
+      expect(card[1].text).toContain("/work/deep-folder/");   // both ends stay: the start says where, the end which
+      expect(card[1].text).toContain("/the-end-😀");
+      expect(card[1].text).toContain("…");
+      expect(card[1].text).toContain(t("needs.sub_topic_path_cut"));
+      expect(card[1].text).not.toContain(t("needs.sub_topic_files_cut"));
+      expect(card[1].text).not.toContain(t("needs.sub_topic_discard_note"));
+      expect(card[1].choices.map(c => c.label)).toEqual(["Keep"]);
+      for (const verb of ["commit", "discard"])
+        await r.press([card[0], { choices: [{ label: "x", id: card[1].choices[0]!.id.replace(/keep$/, verb) }] }], "x");
+      expect(s.resolve).not.toHaveBeenCalled();
+      r.fm.needsYou.stop(); r.fm.needsYou = null; vi.useRealTimers();
+    }
+  });
+
+  it("the answer to Keep fits one message too, however long the path is", async () => {
+    const r = rig(), s = withSubTopic(r, { path: `/work/${"deep-folder/".repeat(330)}the-end`, files: undefined, branch: undefined });
+    await r.start(); await r.press(r.list(), "Keep or discard");
+    const card = r.card()!;
+    await r.press(card, "Keep");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+    const said = r.messages.get(card[0])!.text;
+    expect(said.length).toBeLessThanOrEqual(2_000);
+    expect(said).toContain("/the-end");
+  });
+
   it("no direct message possible: the presser is sent to the web, and the channel learns nothing", async () => {
     for (const broken of ["refused", "absent"] as const) {
       const r = rig(), s = withSubTopic(r);

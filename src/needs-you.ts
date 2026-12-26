@@ -402,7 +402,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
         reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
     }
-    if (inst.staleAuth || inst.pauseReason === "stale_auth") {
+    if (!inst.signInLost && (inst.staleAuth || inst.pauseReason === "stale_auth")) {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
     }

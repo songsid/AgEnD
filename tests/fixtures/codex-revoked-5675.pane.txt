@@ -1,0 +1,8 @@
+• Working (0s • esc to interrupt)
+
+■ Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.
+
+› Ask Codex to do anything
+
+  00000000-0000-0000-0000-000000000000 · Context 33% left
+  ← for agents · ? for shortcuts                                                              ⚠ 2 warnings · f2 to view

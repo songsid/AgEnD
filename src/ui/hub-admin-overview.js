@@ -13,6 +13,8 @@ import { timeText } from "/assets/clock-text.js";
 register("hubOverview", {
   en: {
     today: "Today", week: "7 days", rangeLabel: "Period",
+    rangeNote: "Period applies to question totals, answer times, unanswered questions, agent rankings and room activity. People and Fleets keep their own time labels.",
+    totalToday: "Today’s total: {0}", totalWeek: "7-day total: {0}", chartWeek: "Last 7 days",
     updated: "Updated {0} · refreshes every minute",
     privacy: "Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
     hPeople: "People", hAsk: "Questions", hFleet: "Fleets", hRoom: "Rooms",
@@ -36,6 +38,8 @@ register("hubOverview", {
   },
   "zh-TW": {
     today: "今天", week: "7 天", rangeLabel: "期間",
+    rangeNote: "期間會套用到提問總數、回答時間、未回答的提問、Agent 排名和房間活動。人員和 Fleet 依各自標示的時間統計。",
+    totalToday: "今天共 {0} 個提問", totalWeek: "近 7 天共 {0} 個提問", chartWeek: "近 7 天",
     updated: "更新於 {0} · 每分鐘更新一次",
     privacy: "這裡只有數字。不會顯示任何人問了什麼、Agent 答了什麼，也不會按人統計。",
     hPeople: "使用的人", hAsk: "提問", hFleet: "Fleet", hRoom: "房間",
@@ -117,11 +121,12 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
   }, [range]);
   const pick = (r) => { if (r === range) return; try { sessionStorage.setItem(RANGE_KEY, r); } catch { /* private mode */ } setRange(r); };
   const head = html`<div class="hub-ov-bar">
-      <div class="hub-ov-range" role="group" aria-label=${ho("rangeLabel")}>
+      <div class="hub-ov-range" role="group" aria-label=${ho("rangeLabel")} aria-describedby="hub-ov-period-note">
         ${["today", "7d"].map((r) => html`<button key=${r} type="button" class=${`hub-ov-range-item${range === r ? " is-current" : ""}`} aria-pressed=${range === r ? "true" : "false"} onClick=${() => pick(r)}>${ho(r === "today" ? "today" : "week")}</button>`)}
       </div>
       ${at ? html`<span class="note hub-ov-updated">${ho("updated", timeText(at, { hour: "2-digit", minute: "2-digit" }, lang() === "zh-TW" ? "zh-TW" : "en"))}</span>` : null}
     </div>
+    <p class="note" id="hub-ov-period-note">${ho("rangeNote")}</p>
     <p class="note hub-ov-privacy">${ho("privacy")}</p>`;
   if (!data) return html`<div class="hub-ov">${head}${error ? html`<${ErrorState} onRetry=${() => load(range)} />` : html`<${Skeleton} variant="rows" lines=${6} />`}</div>`;
   const { people, questions: q, topAgents = [], fleets: f, rooms: rm } = data;
@@ -146,17 +151,10 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
   const by = rm.byAuthor || {}, posts = Math.max(1, (by.people || 0) + (by.agents || 0) + (by.assistant || 0));
   const share = (n) => `${Math.round(((n || 0) / posts) * 1000) / 10}%`;
   return html`<div class="hub-ov">${head}
-    <section class="hub-ov-section"><h3>${ho("hPeople")}</h3>
-      <div class="hub-ov-grid4">
-        <${Card} title=${ho("pToday")} big=${num(people.activeToday)} sub=${people.total === 1 ? ho("pTodaySubOne") : ho("pTodaySub", num(people.total))} />
-        <${Card} title=${ho("pWeek")} big=${num(people.active7d)} sub=${people.total > people.active7d ? ho("pWeekSub", num(people.total - people.active7d)) : ho("pWeekAll")} />
-        <${Card} title=${ho("pJoin")} big=${num(people.joined7d)} sub=${ho("pJoinSub", num(people.total))} />
-        <${Card} title=${ho("pNow")} big=${num(people.signedInNow)} sub=${ho("pNowSub")} />
-      </div></section>
     <section class="hub-ov-section"><h3>${ho("hAsk")}</h3>
       <div class="hub-ov-split">
-        <div class="hub-ov-card hub-ov-perday"><div class="hub-ov-card-title">${ho("qPerDay")}</div>
-          <div class="hub-ov-big">${num(q.asked)} <small>${ho(`qRange_${data.range === "today" ? "today" : "7d"}`)}</small></div>
+        <div class="hub-ov-card hub-ov-perday"><div class="hub-ov-big">${ho(data.range === "today" ? "totalToday" : "totalWeek", num(q.asked))}</div>
+          <div class="hub-ov-card-title">${ho("qPerDay")} · ${ho("chartWeek")}</div>
           <div class="hub-ov-bars" role="img" aria-label=${perDay.map((d, i) => `${dayLabel(d.date, i === perDay.length - 1)} ${d.count}`).join(", ")}>
             ${perDay.map((d, i) => html`<div key=${d.date} class=${i === perDay.length - 1 ? "today" : ""}><b>${num(d.count)}</b>
               <i ref=${(el) => el?.style?.setProperty("height", `${Math.round(((d.count || 0) / peak) * 100)}%`)}></i><span>${dayLabel(d.date, i === perDay.length - 1)}</span></div>`)}
@@ -180,7 +178,6 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
           : html`<p class="note">${ho("topNone")}</p>`}
         <p class="note">${ho("topShared", num(data.sharedAgents))}</p></div>
     </section>
-    ${fleetsSection}
     <section class="hub-ov-section"><h3>${ho("hRoom")}</h3>
       <div class="hub-ov-split">
         <div class="hub-ov-card"><div class="hub-ov-card-title">${ho("rmPosts")}</div>
@@ -195,5 +192,13 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
           <${Card} title=${ho("rmAuto")} big=${num(rm.chainsStopped)} sub=${ho("rmAutoSub")} />
         </div>
       </div></section>
+    <section class="hub-ov-section"><h3>${ho("hPeople")}</h3>
+      <div class="hub-ov-grid4">
+        <${Card} title=${ho("pToday")} big=${num(people.activeToday)} sub=${people.total === 1 ? ho("pTodaySubOne") : ho("pTodaySub", num(people.total))} />
+        <${Card} title=${ho("pWeek")} big=${num(people.active7d)} sub=${people.total > people.active7d ? ho("pWeekSub", num(people.total - people.active7d)) : ho("pWeekAll")} />
+        <${Card} title=${ho("pJoin")} big=${num(people.joined7d)} sub=${ho("pJoinSub", num(people.total))} />
+        <${Card} cls="hub-ov-live" title=${ho("pNow")} big=${num(people.signedInNow)} sub=${ho("pNowSub")} />
+      </div></section>
+    ${fleetsSection}
   </div>`;
 }
