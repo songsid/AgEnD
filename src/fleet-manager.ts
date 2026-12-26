@@ -12896,6 +12896,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return daemon.getInteractionSnapshot?.() ?? null;
   }
 
+  /** M-5708: an open prompt is waiting for a person on this agent's screen: pausing it to free a slot would lose it. */
+  private waitsForPerson(name: string): boolean {
+    return presentationState(this.getInstanceExecutionState(name), this.getInstanceInteraction(name)) === "awaiting_input";
+  }
+
   private instancePresentation(name: string) {
     const execution_state = this.getInstanceExecutionState(name);
     const interaction = this.getInstanceInteraction(name);
@@ -13301,7 +13306,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       isGeneral: name => isGeneralInstance(this.fleetConfig, name),
       // A work lease (Phase 2a) keeps a just-woken or mid-submission instance
       // out of the eviction candidates; it is not idle in the sense that matters.
-      isIdle: name => this.getInstanceExecutionState(name) === "idle" && !this.lifecycle.hasWorkLease(name),
+      // M-5708: one that waits for a person's answer is not either; it would only decline the pause, every time.
+      isIdle: name => this.getInstanceExecutionState(name) === "idle" && !this.lifecycle.hasWorkLease(name) && !this.waitsForPerson(name),
       lastInboundAt: name => readLastInboundAt(this.getInstanceDir(name)) ?? 0,
     });
     for (const victim of victims) {
@@ -15261,7 +15267,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         && !this.warmCapEvicting.has(name)
         && !isGeneralInstance(this.fleetConfig, name)
         && this.getInstanceExecutionState(name) === "idle"
-        && !this.lifecycle.hasWorkLease(name))
+        && !this.lifecycle.hasWorkLease(name)
+        && !this.waitsForPerson(name))
       .sort((a, b) => (readLastInboundAt(this.getInstanceDir(a)) ?? 0) - (readLastInboundAt(this.getInstanceDir(b)) ?? 0))[0];
   }
 
