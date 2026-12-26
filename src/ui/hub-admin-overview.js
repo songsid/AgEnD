@@ -13,7 +13,7 @@ import { timeText } from "/assets/clock-text.js";
 register("hubOverview", {
   en: {
     today: "Today", week: "7 days", rangeLabel: "Period",
-    rangeNote: "The selected period applies to totals in Questions and Rooms, Answer time, Not answered and Most-asked agents. Figures marked “now” are live. People and Fleets use their own time labels.",
+    rangeNote: "The selected period applies to totals in Questions and Rooms, Answer time, Not answered and Most-asked agents. “Waiting now” and “Longest wait now” are live. People and Fleets use their own time labels.",
     totalToday: "Today’s total: {0}", totalWeek: "7-day total: {0}", chartWeek: "Last 7 days",
     updated: "Updated {0} · refreshes every minute",
     privacy: "Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
