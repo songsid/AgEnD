@@ -71,10 +71,12 @@ try {
   for (const c of cases) {
     const failed: string[] = [], need = (ok: boolean, what: string) => { if (!ok) failed.push(what); };
     const p = await freshPage(fx, c, { account: "operator", path: "/settings/look", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f;" + INIT }); } }), page = p.page;
-    // WebKit only: a ResizeObserver loop it settled itself, and a read cut short because this check opens the next page.
-    const errs: string[] = []; page.on("pageerror", (e: any) => { const m = String(e); if (!(WEBKIT && /ResizeObserver loop completed|^\S*:?\s*(EventSource|Fetch API) cannot load http:\s*\/+127\.0\.0\.1:\d+\/\S* due to access control checks/.test(m))) errs.push(m.slice(0, 200)); });
+    // WebKit only: a ResizeObserver loop it settled itself; and, only while this check itself opens another page (`away`), a read
+    // of the fixture's own server that this cuts short.
+    let away = false; const CUT = new RegExp(`^\\S*:?\\s*(EventSource|Fetch API) cannot load http:\\s*/+${fx.base.replace(/^https?:\/+/, "").replace(/\./g, "\\.")}/\\S* due to access control checks\\.?$`);
+    const errs: string[] = []; page.on("pageerror", (e: any) => { const m = String(e); if (!(WEBKIT && (/ResizeObserver loop completed/.test(m) || (away && CUT.test(m))))) errs.push(m.slice(0, 200)); });
     const call = (fn: string) => page.evaluate((f: string) => (window as any)[f](), fn), shot = (n: string) => page.screenshot({ path: shotPath(SMOKE, caseName(c), n) });
-    const open = async (path: string) => { await page.goto(fx.base + path); need(await mounted(page, 30000), `${path} mounted`); };
+    const open = async (path: string) => { away = true; await page.goto(fx.base + path); need(await mounted(page, 30000), `${path} mounted`); away = false; };
     /** What `act` does, frame by frame: how many frames had a row (a message, an agent) or the page itself elsewhere than before. */
     const during = async (act: () => Promise<unknown>, ms = 900) => {
       const before: any = await call("__read"); await call("__watch"); await act(); await page.waitForTimeout(ms);
@@ -92,7 +94,7 @@ try {
       // The first opening of all, as ever: how long a cold browser takes for a frame, to compare the others with (no check).
       await chat(); const cold = await during(() => page.locator("#msgIn").tap());
       console.log(`${caseName(c)}: the very first opening, as ever: longest time between two frames ${Math.max(...cold.seen.map((r: any, i: number) => i ? r.ms - cold.seen[i - 1].ms : 0))} ms`);
-      await pick("box"); await page.locator("#phone-keyboard").scrollIntoViewIfNeeded(); await shot("1-choice"); await page.reload(); await page.waitForSelector("#phone-keyboard");
+      await pick("box"); await page.locator("#phone-keyboard").scrollIntoViewIfNeeded(); await shot("1-choice"); away = true; await page.reload(); await page.waitForSelector("#phone-keyboard"); away = false;
       need(await page.locator("#phone-keyboard").inputValue() === "box", "1-choice: kept after a reload");
       // 2-box
       await chat(); await shot("2-box-0-before");
