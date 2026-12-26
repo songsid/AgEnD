@@ -759,6 +759,11 @@ export class TmuxManager implements Pane {
     return withoutFaintComposer(plain, styled, composer);
   }
 
+  /** Capture visible pane with SGR color attributes (`capture-pane -p -e`) for dialogs whose selection is color-only. */
+  async capturePaneStyled(timeoutMs = LOGIN_TMUX_OP_TIMEOUT_MS): Promise<string> {
+    return this.read({ kind: "capture", session: this.sessionName, window: this.windowId, styled: true }, timeoutMs);
+  }
+
   /** Capture pane content including scrollback history (last N lines). */
   async capturePaneWithHistory(lines: number = 50, timeoutMs = LOGIN_TMUX_OP_TIMEOUT_MS): Promise<string> {
     return this.read({ kind: "capture", session: this.sessionName, window: this.windowId, history: lines }, timeoutMs);

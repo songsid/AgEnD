@@ -48,6 +48,8 @@ export interface Pane {
   /** M-3175: the pane process's pid (its shell). Optional: a native pane has none (a codex switch there is then never typed). */
   getPanePid?(): Promise<number | null>;
   capturePane(timeoutMs?: number): Promise<string>;
+  /** M-5670: capture visible pane with SGR color attributes (`capture-pane -p -e`) for color-highlighted dialogs. */
+  capturePaneStyled?(timeoutMs?: number): Promise<string>;
   capturePaneWithHistory(lines?: number, timeoutMs?: number): Promise<string>;
   capturePaneJoined(lines?: number): Promise<string>;
   getWindowId(): string;

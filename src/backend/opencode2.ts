@@ -10,8 +10,9 @@ import { t } from "../locale.js";
 import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS, CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE } from "./claude-danger-guard.js";
 import { openCode2Efforts } from "./effort-metadata.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
+import { parseOpenCodeStyledCard } from "./opencode-permission.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
-import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RuntimeDialog } from "./types.js";
+import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RemoteQuestionCard, type RuntimeDialog } from "./types.js";
 
 function identity(path: string) {
   try {
@@ -165,6 +166,18 @@ export function openCode2DangerousBlockedNotice(pane: string): string {
     : CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE;
 }
 
+/** M-5670: remoteCardStyled reader for OpenCode 2's held `△ Permission required` prompt (excludes dangerousShell). */
+export function openCode2PermissionCard(styledPane: string): RemoteQuestionCard | null {
+  return parseOpenCodeStyledCard(styledPane, {
+    variant: "oc2-perm",
+    title: "OpenCode 2",
+    idPrefix: "opencode2-permission",
+    headingText: "Permission required",
+    headingAny: /△\s*Permission required/,
+    plainActive: plain => openCode2Permission(plain) !== null && !dangerousShell(plain),
+  });
+}
+
 export class OpenCode2Backend implements CliBackend {
   readonly binaryName = "opencode2";
   private binary?: { path: string; identity: string };
@@ -273,9 +286,10 @@ export class OpenCode2Backend implements CliBackend {
   getRuntimeDialogs(): RuntimeDialog[] {
     return [{
       interactionKind: "permission", pattern: /△ Permission required/, keys: [],
-      holdOnly: true, inputBlocked: true, blocksDelivery: true,
+      holdOnly: true, humanOnly: true, inputBlocked: true, blocksDelivery: true,
       description: "OpenCode 2", isActive: pane => openCode2Permission(pane) !== null && !dangerousShell(pane),
       requestIdentity: openCode2Permission,
+      remoteCardStyled: openCode2PermissionCard,
     }, {
       // Escape rejects independently of the highlighted choice. Never send
       // Enter, including when a child session opens a rejection-reason form.
