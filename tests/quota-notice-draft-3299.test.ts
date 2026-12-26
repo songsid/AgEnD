@@ -24,7 +24,11 @@ function mount(ctx: any, locale = "en") {
       if (Array.isArray(node)) return node.map(search).find(Boolean);
       if (!node.strings) return;
       const markup = node.strings.map((s: string, i: number) => s + (i < node.values.length ? `__slot${i}__` : "")).join("");
-      const tag = markup.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0];
+      const tag = [...markup.matchAll(/<[^>]+>/g)].map(m => m[0]).find(t => {
+        if (t.includes(`id="${id}"`)) return true;
+        const m = t.match(/\bid=__slot(\d+)__/);
+        return !!m && node.values[Number(m[1])] === id;
+      });
       if (tag) {
         const attr = (name: string) => { const n = tag.match(new RegExp(`${name}=__slot(\\d+)__`)); return n ? node.values[Number(n[1])] : undefined; };
         return { value: attr("value"), checked: attr("checked"), edit: attr("onInput") || attr("onChange") };
