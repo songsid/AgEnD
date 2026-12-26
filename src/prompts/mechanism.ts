@@ -493,7 +493,7 @@ export abstract class PromptMechanism {
       : entry.adapter.type === "telegram" ? TELEGRAM_MAX_LENGTH : Infinity;
     if (card?.approval && !entry.chatActions && stripPlaceRefs(text).length > limit) {
       // Use whole option titles, never a clipped label or the option position.
-      const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i;
+      const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell (?:Codex|Muse Code) what to do differently \(esc\)|abort the entire command \(esc\)|否|拒絕|取消)$/i;
       const pages = Math.ceil(card.options.length / REMOTE_CARD_PAGE_OPTIONS);
       entry.chatActions = new Set(["options", ...Array.from({ length: pages > 1 ? pages : 0 }, (_, i) => `page-${i + 1}`), ...card.options.filter(o => refusal.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
     }

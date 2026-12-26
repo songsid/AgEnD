@@ -1146,6 +1146,276 @@ export function museAskIdentity(pane: string): string | null {
 }
 
 /**
+ * M-5670: strict remoteCard readers for Muse's held approval prompts (command, file access, network access, tool action)
+ * and `Local work is still active` quit menu, plus reusable `museApprovalBodyOmitted` for M-5662.
+ *
+ * Security invariants (#6005 / #6007 / #6018 / M-5670):
+ * - Full-pane-width top & bottom `────` separators (`sepWidth >= 40` and `>= maxRowWidth`) + live `museStatusFooter`.
+ * - Single exact heading anchored at top of block (4 real-captured headers only; excludes staged "Approval request ·",
+ *   uncaptured memory-write, login menu, and synthetic-only host-trust prompt).
+ * - Zero column-0 (or <2-space indented) non-blank rows inside the body; duplicate heading anywhere above options -> null.
+ * - Omitted command rows (`… N command rows omitted` / `ctrl+o view full`) -> fail closed (null, text-only hold).
+ * - `humanOnly: true`, `webOnly: true` (= requiresAdmin: admin-only buttons in chat + redaction), `noSkip: true`.
+ * - `MUSE_LOCAL_WORK_QUIT` offers Stay only (`submitKey: "Escape"`); "Exit anyway" stays terminal-only.
+ */
+const MUSE_CARD_MIN_SEP_WIDTH = 40;
+const MUSE_CARD_APPROVAL_HEADERS = new Set([
+  "Would you like to run the following command?",
+  "Would you like to allow this file access?",
+  "Would you like to allow this network access?",
+  "Would you like to allow this tool action?",
+]);
+const MUSE_ANY_APPROVAL_HEADING = /Would you like to (?:run the following command|allow this (?:file access|network access|tool action|memory write))\?|Approval request · /;
+const MUSE_OMITTED_BODY_ROW = /^[ \t]*… \d+ .* omitted\b|\bctrl\+o view full\b/i;
+const MUSE_CARD_CURSOR_OPT = /^([❯›⟩]) (\d+)\. (\S.*)$/;
+const MUSE_CARD_PLAIN_OPT = /^  (\d+)\. (\S.*)$/;
+const MUSE_CARD_ESC_REFUSAL = /^(?:No, and tell Muse Code what to do differently \(esc\)|Abort the entire command \(esc\))$/;
+const MUSE_QUIT_OPT1_ROW = /^  (?:([❯›⟩]) |  )1\. Exit anyway$/;
+const MUSE_QUIT_OPT2_ROW = /^  (?:([❯›⟩]) |  )2\. Stay$/;
+const MUSE_QUIT_HEADING_ANY = /Local work is still active/;
+
+function museMaxRowWidth(screen: readonly string[]): number {
+  let max = 0;
+  for (const row of screen) {
+    const len = row.trimEnd().length;
+    if (len > max) max = len;
+  }
+  return max;
+}
+
+/**
+ * M-5670 / M-5662 reusable detector: returns true when a live Muse approval prompt has omitted body rows
+ * (`… N command rows omitted` / `ctrl+o view full command`), meaning the terminal itself hides part of the command.
+ */
+export function museApprovalBodyOmitted(pane: string): boolean {
+  if (pane.length > 256_000) return false;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return false;
+  if (museFreeComposerLayout(screen, MUSE_BUSY) || museInputBox(pane, MUSE_BUSY) !== null) return false;
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0) return false;
+  let headIdx = -1;
+  for (let i = top + 1; i < bottom; i++) {
+    if (!screen[i]!.trim()) continue;
+    headIdx = i;
+    break;
+  }
+  if (headIdx < 0 || !MUSE_CARD_APPROVAL_HEADERS.has(screen[headIdx]!.trimEnd())) return false;
+  for (let i = headIdx + 1; i < bottom; i++) {
+    if (MUSE_OMITTED_BODY_ROW.test(screen[i]!)) return true;
+  }
+  return false;
+}
+
+/** M-5670: strict remoteCard reader for Muse's 4 real-captured approval prompts (command, file, network, tool action). */
+export function readMuseApprovalCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000) return null;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return null;
+  if (museFreeComposerLayout(screen, MUSE_BUSY) || museInputBox(pane, MUSE_BUSY) !== null) return null;
+
+  const sepWidth = screen[bottom]!.trimEnd().length;
+  if (sepWidth < MUSE_CARD_MIN_SEP_WIDTH || sepWidth < museMaxRowWidth(screen)) return null;
+
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0 || screen[top]!.trimEnd().length !== sepWidth) return null;
+
+  // Heading: first non-blank row inside (top, bottom) MUST be at column 0 and one of the 4 captured approval headers.
+  let headIdx = -1;
+  for (let i = top + 1; i < bottom; i++) {
+    if (screen[i]!.trim()) { headIdx = i; break; }
+  }
+  if (headIdx < 0) return null;
+  const heading = screen[headIdx]!.trimEnd();
+  if (!MUSE_CARD_APPROVAL_HEADERS.has(heading)) return null;
+
+  // Footer: last non-blank row before `bottom` MUST be exact `Change approval defaults in /permissions` at column 0.
+  let footerIdx = -1;
+  for (let i = bottom - 1; i > headIdx; i--) {
+    if (screen[i]!.trim()) { footerIdx = i; break; }
+  }
+  if (footerIdx < 0 || screen[footerIdx]!.trimEnd() !== "Change approval defaults in /permissions") return null;
+
+  // Options: contiguous single-line numbered rows `1..k` directly above `footerIdx`, with exactly one cursor at col 0.
+  const parsedOpts: Array<{ idx: number; n: number; title: string; selected: boolean }> = [];
+  let optScan = footerIdx - 1;
+  while (optScan > headIdx && !screen[optScan]!.trim()) optScan--;
+  while (optScan > headIdx) {
+    const row = screen[optScan]!.trimEnd();
+    const cur = MUSE_CARD_CURSOR_OPT.exec(row);
+    const plain = cur ? null : MUSE_CARD_PLAIN_OPT.exec(row);
+    if (!cur && !plain) break;
+    const n = Number(cur ? cur[2] : plain![1]);
+    const title = (cur ? cur[3] : plain![2])!.trim();
+    parsedOpts.unshift({ idx: optScan, n, title, selected: cur !== null });
+    optScan--;
+  }
+  if (parsedOpts.length < 2 || parsedOpts.length > 4) return null;
+  let cursor = -1;
+  for (let i = 0; i < parsedOpts.length; i++) {
+    if (parsedOpts[i]!.n !== i + 1) return null;
+    if (parsedOpts[i]!.selected) {
+      if (cursor >= 0) return null;
+      cursor = i;
+    }
+  }
+  if (cursor < 0) return null;
+  const firstOptIdx = parsedOpts[0]!.idx;
+
+  // Last option must be one of Muse's known `(esc)` refusal choices.
+  if (!MUSE_CARD_ESC_REFUSAL.test(parsedOpts[parsedOpts.length - 1]!.title)) return null;
+
+  // Reject duplicate headings anywhere above the options (forged heading in scrollback or command body).
+  let headingCount = 0;
+  for (let i = 0; i < firstOptIdx; i++) {
+    if (MUSE_ANY_APPROVAL_HEADING.test(screen[i]!)) headingCount++;
+  }
+  if (headingCount !== 1) return null;
+
+  // Validate body rows strictly between `headIdx + 1` and `firstOptIdx - 1`:
+  // - At least one non-blank body row.
+  // - Zero column-0 (or <2-space indented) non-blank rows.
+  // - Zero omitted-row markers (`… N command rows omitted` / `ctrl+o view full`).
+  // - Zero forged footer or cursor option lines.
+  const rawBodyLines: string[] = [];
+  for (let i = headIdx + 1; i < firstOptIdx; i++) {
+    const row = screen[i]!.trimEnd();
+    if (!row.trim()) continue;
+    if (MUSE_OMITTED_BODY_ROW.test(row)) return null;
+    if (!/^ {2}\S/.test(row)) return null;
+    if (/Change approval defaults in \/permissions/.test(row)) return null;
+    if (MUSE_CARD_CURSOR_OPT.test(row)) return null;
+    rawBodyLines.push(row);
+  }
+  if (rawBodyLines.length === 0) return null;
+
+  const options: RemoteCardOption[] = parsedOpts.map((o, i) => ({
+    n: o.n,
+    title: o.title,
+    recommended: false,
+    description: null,
+    ...(MUSE_CARD_ESC_REFUSAL.test(o.title) ? { submitKey: "Escape" as const } : { row: i }),
+  }));
+
+  const question = [heading, ...rawBodyLines.map(r => r.slice(2))].join("\n");
+  const identity = `muse-approval:${createHash("sha256").update(
+    JSON.stringify([heading, ...rawBodyLines, ...options.map(o => o.title)]),
+  ).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Muse",
+    question,
+    approval: true,
+    page: "options",
+    options,
+    freeText: false,
+    cursor,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
+
+/**
+ * M-5670: strict remoteCard reader for Muse's `Local work is still active` quit menu.
+ * Per M-5670 ruling, chat offers only `Stay` (`submitKey: "Escape"`); "Exit anyway" stays terminal-only.
+ */
+export function readMuseLocalWorkQuitCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000 || !museLocalWorkQuitActive(pane)) return null;
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  if (bottom < 0 || !museStatusFooter(screen, bottom, MUSE_BUSY)) return null;
+  if (museFreeComposerLayout(screen, MUSE_BUSY)) return null;
+
+  const sepWidth = screen[bottom]!.trimEnd().length;
+  if (sepWidth < MUSE_CARD_MIN_SEP_WIDTH || sepWidth < museMaxRowWidth(screen)) return null;
+
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) {
+    if (MUSE_SEPARATOR.test(screen[i]!)) { top = i; break; }
+  }
+  if (top < 0 || screen[top]!.trimEnd().length !== sepWidth) return null;
+
+  // Inside (top, bottom): optional empty `❯`, then exact `  Local work is still active`.
+  let scan = top + 1;
+  while (scan < bottom && !screen[scan]!.trim()) scan++;
+  if (scan < bottom && screen[scan]!.trimEnd() === "❯") {
+    scan++;
+    while (scan < bottom && !screen[scan]!.trim()) scan++;
+  }
+  if (scan >= bottom || screen[scan]!.trimEnd() !== "  Local work is still active") return null;
+  const headIdx = scan;
+
+  // Last non-blank row before `bottom` must be exact `  Enter to confirm · Esc to cancel`.
+  let hintIdx = -1;
+  for (let i = bottom - 1; i > headIdx; i--) {
+    if (screen[i]!.trim()) { hintIdx = i; break; }
+  }
+  if (hintIdx < 0 || screen[hintIdx]!.trimEnd() !== "  Enter to confirm · Esc to cancel") return null;
+
+  // Two contiguous option rows directly above `hintIdx`: `1. Exit anyway` and `2. Stay`, with exactly one cursor.
+  let opt2Idx = hintIdx - 1;
+  while (opt2Idx > headIdx && !screen[opt2Idx]!.trim()) opt2Idx--;
+  const opt1Idx = opt2Idx - 1;
+  if (opt1Idx <= headIdx) return null;
+  const m1 = MUSE_QUIT_OPT1_ROW.exec(screen[opt1Idx]!.trimEnd());
+  const m2 = MUSE_QUIT_OPT2_ROW.exec(screen[opt2Idx]!.trimEnd());
+  if (!m1 || !m2) return null;
+  if ((m1[1] ? 1 : 0) + (m2[1] ? 1 : 0) !== 1) return null;
+
+  // Reject duplicate heading anywhere above the options.
+  let headingCount = 0;
+  for (let i = 0; i < opt1Idx; i++) {
+    if (MUSE_QUIT_HEADING_ANY.test(screen[i]!)) headingCount++;
+  }
+  if (headingCount !== 1) return null;
+
+  // Every non-blank body row between heading and option 1 must be 2-space indented (zero col-0 rows).
+  const bodyLines: string[] = [];
+  for (let i = headIdx + 1; i < opt1Idx; i++) {
+    const row = screen[i]!.trimEnd();
+    if (!row.trim()) continue;
+    if (!/^ {2}\S/.test(row)) return null;
+    bodyLines.push(row);
+  }
+  if (bodyLines.length === 0) return null;
+
+  const question = ["Local work is still active", ...bodyLines.map(r => r.slice(2))].join("\n");
+  const identity = `muse-quit:${createHash("sha256").update(JSON.stringify(["Local work is still active", ...bodyLines])).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Muse",
+    question,
+    page: "options",
+    options: [{ n: 1, title: "Stay", recommended: true, description: null, submitKey: "Escape" }],
+    freeText: false,
+    cursor: null,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
+
+/**
  * Meta Muse Code — the `muse` CLI (v1.3.0 verified).
  *
  * Everything below was confirmed against live sessions on 2026-09-22 rather
@@ -1610,9 +1880,11 @@ export class MuseBackend implements CliBackend {
         pattern: MUSE_APPROVAL_PROMPT,
         isActive: museApprovalPromptActive,
         requestIdentity: museApprovalRequestIdentity,
+        remoteCard: readMuseApprovalCard,
         interactionKind: "permission",
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse approval prompt — waiting for a human choice, never auto-approving",
@@ -1646,10 +1918,13 @@ export class MuseBackend implements CliBackend {
       {
         // #1716: never answered here. A delivery's Enter would pick
         // "Exit anyway"; the stop flow cancels it (Escape, then SIGTERM).
+        // M-5670: chat offers Stay only (Escape); "Exit anyway" stays terminal-only.
         pattern: MUSE_LOCAL_WORK_QUIT,
         isActive: museLocalWorkQuitActive,
+        remoteCard: readMuseLocalWorkQuitCard,
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse \"Local work is still active\" quit menu — holding, never answering with Enter",
@@ -1660,9 +1935,11 @@ export class MuseBackend implements CliBackend {
         pattern: MUSE_ASK,
         isActive: pane => museAskActive(pane) && !museApprovalPromptActive(pane),
         requestIdentity: museAskIdentity,
+        remoteCard: readMuseApprovalCard,
         interactionKind: "permission",
         keys: [],
         holdOnly: true,
+        humanOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse is asking for permission — waiting for a person",
