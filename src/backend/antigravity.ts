@@ -19,7 +19,7 @@ import { credentialHomeSpec, credentialProfileHome, credentialProfileLaunch, cre
 import { antigravityStoreHasLogin } from "../antigravity-store.js";
 import { CANONICAL_EFFORT, EFFORT_CAPABILITIES, agyEffortLevels, readAgyCliEnv } from "./effort-metadata.js";
 import { flagEffort, readHelpText, resolveAgyLaunch } from "./launch-effort.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { ensureInstanceDir } from "../private-dir.js";
 import { LAUNCH_TOKEN_ENV, LAUNCH_TOKEN_FILE_ENV, writeLaunchTokenFile } from "../channel/launch-token.js";
@@ -46,6 +46,7 @@ import {
   type ErrorPattern,
   type InputBox,
   type InputDraft,
+  type RemoteCardOption,
   type RemoteQuestionCard,
   type RuntimeDialog,
   type StartupDialog,
@@ -60,6 +61,24 @@ import { getAgendHome } from "../paths.js";
 import { PIE_CLASS } from "../tui-glyphs.js";
 import { t } from "../locale.js";
 import { quotaLine, quotaPausedLine, type QuotaReset } from "../quota-notice.js";
+import { SELECTION_REQUEST_MAX } from "../selection-card.js";
+
+const AGY_ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const AGY_CTRL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x1b]/;
+const AGY_CARD_BORDER = /^[ \t]*[─━═▔▁]{8,}[ \t]*$/;
+const AGY_CARD_BOX_EDGE = /^[ \t]*[╭╰┌└][─━═]{6,}[╮╯┐┘]?[ \t]*$/;
+const AGY_COLLAPSED_LINES = /^[ \t]*(?:…|\.\.\.)[ \t]*\+?\d+[ \t]+lines?\b/i;
+
+function agyInOpenFence(rows: readonly string[], beforeIndex: number): boolean {
+  let fence: string | null = null;
+  for (let i = 0; i < beforeIndex; i++) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(rows[i]!)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence !== null;
+}
 
 /**
  * Board 0340ec89: the instructions file agy reads, relative to the workspace. agy (verified 1.3.6) loads
@@ -167,25 +186,84 @@ const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
 
 // M-3933: agy 1.5.20 added an error-retry prompt; this is its exact text in the 1.5.20 binary's string table. Its live
 // layout has not been captured (an isolated gateway rig never shows it), so the hold below is deliberately narrow: the
-// exact line, on its own row at column 0-1 (agy indents reply text two columns; a ">" row is the prompt echo or a draft),
-// optionally after one glyph, among the last rows of the screen and outside any code fence.
+// exact line, on its own row at column 0-1 (agy indents reply text two columns; a ">" row is the prompt echo or a draft;
+// a "▸" row is a queued message), optionally after one glyph, among the last rows of the screen, outside any code fence,
+// and with no active working row below it.
 const AGY_RETRY_PROMPT = "Press enter to retry your last message, or esc to dismiss";
-const AGY_RETRY_PROMPT_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>]\\s+)?${AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_RETRY_PROMPT_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?${AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
 const AGY_RETRY_PROMPT_TAIL_ROWS = 8;
-function agyRetryPromptActive(pane: string): boolean {
+function agyRetryPromptLocate(pane: string): { rows: string[]; at: number } | null {
   const rows = pane.replace(/\r/g, "").split("\n");
   const nonBlank: number[] = [];
   for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_RETRY_PROMPT_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
   const at = nonBlank.find(i => AGY_RETRY_PROMPT_ROW.test(rows[i]!));
-  if (at === undefined) return false;
-  let fence: string | null = null;
-  for (const row of rows.slice(0, at)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
-    if (!marker) continue;
-    if (fence === null) fence = marker;
-    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  if (at === undefined) return null;
+  if (rows.slice(at + 1).some(row => AGY_MODEL_RESOLVE_ACTIVE_ROW.test(row))) return null;
+  if (agyInOpenFence(rows, at)) return null;
+  return { rows, at };
+}
+function agyRetryPromptActive(pane: string): boolean {
+  return agyRetryPromptLocate(pane) !== null;
+}
+/**
+ * M-5656: remote card for agy's error-retry prompt ("Press enter to retry your last message, or esc to dismiss").
+ * Offers Retry (Enter) and Dismiss (Escape) to a verified human admin. Refuses to build a card when a non-empty draft
+ * sits in a composer box below the prompt so Enter can never submit an unrelated draft.
+ */
+export function agyRetryPromptCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const text = pane.replace(AGY_ANSI, "").replace(/\r/g, "");
+  if (AGY_CTRL_CHARS.test(text)) return null;
+  const hit = agyRetryPromptLocate(text);
+  if (!hit) return null;
+  const { rows, at } = hit;
+  // If a composer box sits below the retry prompt, ensure it holds no human draft before offering Enter.
+  const belowRule = rows.slice(at + 1).findIndex(r => AGY_RULE_ROW.test(r.trimEnd()));
+  if (belowRule >= 0) {
+    const start = at + 1 + belowRule;
+    const endOff = rows.slice(start + 1).findIndex(r => AGY_RULE_ROW.test(r.trimEnd()));
+    const boxRows = endOff >= 0 ? rows.slice(start + 1, start + 1 + endOff) : rows.slice(start + 1);
+    for (const r of boxRows) {
+      const m = /^>[ \t]*(.*)$/.exec(r.trimEnd());
+      if (m && m[1] !== "" && !AGY_COMPOSER_PLACEHOLDERS.has(m[1]!)) return null;
+      if (!m && r.trim() !== "") return null;
+    }
   }
-  return fence === null;
+  // Walk upward for the error context above the prompt, skipping an empty composer box directly above a footer prompt.
+  let idx = at - 1;
+  while (idx >= 0 && rows[idx]!.trim() === "") idx--;
+  if (idx >= 2 && AGY_RULE_ROW.test(rows[idx]!.trimEnd())) {
+    let topRule = idx - 1;
+    let emptyBox = true;
+    while (topRule >= 0 && !AGY_RULE_ROW.test(rows[topRule]!.trimEnd())) {
+      const t = rows[topRule]!.trimEnd();
+      const m = /^>[ \t]*(.*)$/.exec(t);
+      if (m) { if (m[1] !== "" && !AGY_COMPOSER_PLACEHOLDERS.has(m[1]!)) emptyBox = false; }
+      else if (t.trim() !== "") emptyBox = false;
+      topRule--;
+    }
+    if (topRule >= 0 && AGY_RULE_ROW.test(rows[topRule]!.trimEnd()) && emptyBox) idx = topRule - 1;
+    else if (!emptyBox) return null; // Non-empty draft above a footer retry prompt: fail closed.
+  }
+  const context: string[] = [];
+  for (let i = idx, blanks = 0; i >= 0 && context.length < 6; i--) {
+    const raw = rows[i]!.trimEnd();
+    if (raw.trim() === "") { if (context.length > 0 && ++blanks >= 2) break; continue; }
+    blanks = 0;
+    if (AGY_RULE_ROW.test(raw) || AGY_CARD_BOX_EDGE.test(raw) || /^>/.test(raw)) break;
+    context.push(raw.trim());
+  }
+  context.reverse();
+  const questionLines = [...context, AGY_RETRY_PROMPT];
+  const identity = `agy-retry:${createHash("sha256").update(JSON.stringify(["agy-retry", ...questionLines])).digest("hex")}`;
+  return {
+    kind: "question", identity, title: "Antigravity", question: questionLines.join("\n"), page: "options",
+    options: [
+      { n: 1, title: t("agy.retry_prompt.retry"), recommended: false, description: null, submitKey: "Enter" },
+      { n: 2, title: t("agy.retry_prompt.dismiss"), recommended: false, description: null, submitKey: "Escape" },
+    ],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
 }
 
 /**
@@ -251,6 +329,7 @@ export function agyModelResolveCard(pane: string): RemoteQuestionCard | null {
 const AGY_PERMISSION_SESSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?Yes, allow until\b/;
 const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow (?!until\b)|Yes, and always allow |Yes, grant permission|Yes, approve)/;
 const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
+const AGY_PERMISSION_OPTION_ROW = /^ {0,2}(?:([>❯›]) )?((?:Yes, allow |Yes, allow until\b|Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline)[^\n]*)$/;
 const AGY_PERMISSION_TAIL_ROWS = 12;
 function agyPermissionPromptActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n");
@@ -264,14 +343,66 @@ function agyPermissionPromptActive(pane: string): boolean {
   const hint = (row: string) => /Navigate|Confirm|·/.test(row);
   const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim());
   if (after.length > 2 || !after.every((row, i) => (i === after.length - 1 ? footer(row) : hint(row)))) return false;
-  let fence: string | null = null;
-  for (const row of rows.slice(0, allow)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
-    if (!marker) continue;
-    if (fence === null) fence = marker;
-    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  return !agyInOpenFence(rows, allow);
+}
+/**
+ * M-5656: remote card for agy's permission prompts (allow once, allow until exit, always allow, deny, etc.).
+ * Stricter than the hold: requires a contiguous block of recognized option rows with exactly one cursor, non-empty
+ * unclipped request context above it, and strict SHA-256 identity binding (cursor excluded so Up/Down walks cleanly).
+ * Always humanOnly + webOnly; never auto-answered.
+ */
+export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const text = pane.replace(AGY_ANSI, "").replace(/\r/g, "");
+  if (AGY_CTRL_CHARS.test(text) || !agyPermissionPromptActive(text)) return null;
+  const rows = text.split("\n").map(r => r.trimEnd());
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_PERMISSION_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const lastOpt = nonBlank.find(i => AGY_PERMISSION_OPTION_ROW.test(rows[i]!));
+  if (lastOpt === undefined) return null;
+  let firstOpt = lastOpt;
+  while (firstOpt > 0 && AGY_PERMISSION_OPTION_ROW.test(rows[firstOpt - 1]!)) firstOpt--;
+  const options: RemoteCardOption[] = [];
+  let cursor: number | null = null;
+  let hasAllow = false, hasDeny = false;
+  for (let i = firstOpt; i <= lastOpt; i++) {
+    const m = AGY_PERMISSION_OPTION_ROW.exec(rows[i]!);
+    if (!m) return null; // Blank or unknown row inside the option block: fail closed.
+    const label = m[2]!.trimEnd();
+    if (!label || label.includes("…")) return null;
+    if (m[1]) {
+      if (cursor !== null) return null; // Doubled cursor: fail closed.
+      cursor = options.length;
+    }
+    if (AGY_PERMISSION_ALLOW_ROW.test(rows[i]!) || AGY_PERMISSION_SESSION_ALLOW_ROW.test(rows[i]!)) hasAllow = true;
+    if (AGY_PERMISSION_DENY_ROW.test(rows[i]!)) hasDeny = true;
+    options.push({ n: options.length + 1, title: label, recommended: false, description: null });
   }
-  return fence === null;
+  if (!hasAllow || !hasDeny || cursor === null || options.length < 2 || options.length > 8) return null;
+  // Collect the request/question rows directly above the option block.
+  const rawBody: string[] = [];
+  let bodyTextSeen = false;
+  for (let i = firstOpt - 1, blanks = 0; i >= 0 && rawBody.length < 40; i--) {
+    const r = rows[i]!;
+    if (AGY_CARD_BORDER.test(r) || AGY_CARD_BOX_EDGE.test(r)) break;
+    if (r.trim() === "") { if (bodyTextSeen && ++blanks >= 2) break; if (bodyTextSeen) rawBody.push(""); continue; }
+    blanks = 0;
+    bodyTextSeen = true;
+    rawBody.push(r);
+  }
+  while (rawBody.length > 0 && rawBody.at(-1) === "") rawBody.pop();
+  rawBody.reverse();
+  if (rawBody.length === 0) return null;
+  if (rawBody.some(r => AGY_COLLAPSED_LINES.test(r))) return null;
+  const bodyStart = firstOpt - rawBody.length;
+  if (agyInOpenFence(rows, Math.max(0, bodyStart))) return null;
+  const question = rawBody.map(r => r.trim()).filter(Boolean).join("\n");
+  if (!question) return null;
+  const identity = `agy-permission:${createHash("sha256").update(JSON.stringify(["agy-permission", ...rawBody, ...options.map(o => o.title)])).digest("hex")}`;
+  return {
+    kind: "question", identity, title: "Antigravity", question, page: "options",
+    options, freeText: false, cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
 }
 
 // M-3143: exact title and option arguments recovered offline from agy 1.5.9.
@@ -635,6 +766,48 @@ export function agyTrustDialogState(pane: string): "yes" | "other" | null {
   if (tail.length > 2 || !tail.every((row, i) => (i === tail.length - 1 ? status(row) : hint(row)))) return null;
   const cursorOn = (row: string) => /^[ \t]*[>❯›][ \t]/.test(row);
   return cursorOn(below[yes]!) && !cursorOn(below[yes + 1]!) ? "yes" : "other";
+}
+
+/**
+ * M-5656: remote card for agy's folder-trust prompt ("Do you trust the contents of this project?").
+ * Requires exactly one cursor on either "Yes, I trust this folder" or "No, exit", outside any open code fence, and
+ * binds the full prompt plus workspace path (when shown, never truncated) into the SHA-256 identity.
+ */
+export function agyTrustCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const text = pane.replace(AGY_ANSI, "").replace(/\r/g, "");
+  if (AGY_CTRL_CHARS.test(text) || agyTrustDialogState(text) === null) return null;
+  const rawRows = text.split("\n").map(row => row.replace(/\s+$/, ""));
+  let rawTitle = -1;
+  for (let i = rawRows.length - 1; i >= 0; i--) if (/^[ \t]*Do you trust the contents of this project\?$/.test(rawRows[i]!)) { rawTitle = i; break; }
+  if (rawTitle < 0 || agyInOpenFence(rawRows, rawTitle)) return null;
+  const rows = rawRows.filter(row => row.trim() !== "");
+  let title = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you trust the contents of this project\?$/.test(rows[i]!)) { title = i; break; }
+  if (title < 0) return null;
+  const below = rows.slice(title + 1);
+  const yes = below.findIndex(row => /^[ \t]*(?:\S[ \t]+)?Yes, I trust this folder$/.test(row));
+  if (yes < 0 || yes > 2 || !/^[ \t]*(?:\S[ \t]+)?No, exit$/.test(below[yes + 1] ?? "")) return null;
+  const cursorOn = (row: string) => /^[ \t]*[>❯›][ \t]/.test(row);
+  const yesCursor = cursorOn(below[yes]!);
+  const noCursor = cursorOn(below[yes + 1]!);
+  if (yesCursor === noCursor) return null; // Missing or doubled cursor: fail closed.
+  const questionRows: string[] = [];
+  if (title >= 2 && rows[title - 2]!.trim() === "Accessing workspace:") {
+    const workspacePath = rows[title - 1]!.trim();
+    if (!workspacePath || workspacePath.includes("…")) return null;
+    questionRows.push(`Accessing workspace: ${workspacePath}`);
+  }
+  for (const r of rows.slice(title, title + 1 + yes)) questionRows.push(r.trim());
+  const options: RemoteCardOption[] = [
+    { n: 1, title: "Yes, I trust this folder", recommended: false, description: null },
+    { n: 2, title: "No, exit", recommended: false, description: null },
+  ];
+  const identity = `agy-trust:${createHash("sha256").update(JSON.stringify(["agy-trust", ...questionRows, options.map(o => o.title)])).digest("hex")}`;
+  return {
+    kind: "question", identity, title: "Antigravity", question: questionRows.join("\n"), page: "options",
+    options, freeText: false, cursor: yesCursor ? 0 : 1, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
 }
 
 /**
@@ -1398,6 +1571,8 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     return {
       pattern: new RegExp(AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
       isActive: pane => agyModelResolvePrompt(pane) !== null,
+      requestIdentity: pane => agyModelResolveCard(pane)?.identity ?? null,
+      humanOnly: true,
       keys: [],
       holdOnly: true,
       blocksDelivery: true,
@@ -1412,24 +1587,31 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     return {
       pattern: /Do you trust the contents of this project/,
       isActive: pane => agyTrustDialogState(pane) !== null,
+      requestIdentity: pane => agyTrustCard(pane)?.identity ?? null,
+      humanOnly: true,
       keys: [],
       holdOnly: true,
       blocksDelivery: true,
       inputBlocked: true,
+      remoteCard: agyTrustCard,
       description: "Antigravity folder trust needs human confirmation",
     };
   }
 
-  /** agy 1.5.32's approval families. Never keyed: the person chooses in the pane. */
+  /** agy 1.5.32's approval families. Never keyed: the person chooses in the pane or via verified card. */
   private permissionHoldDialog(): RuntimeDialog {
     return {
       // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
       pattern: /Yes, allow |Yes, allow until |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
       isActive: agyPermissionPromptActive,
+      requestIdentity: pane => agyPermissionCard(pane)?.identity ?? null,
+      interactionKind: "permission",
+      humanOnly: true,
       keys: [],
       holdOnly: true,
       blocksDelivery: true,
       inputBlocked: true,
+      remoteCard: agyPermissionCard,
       description: "Antigravity is asking for permission — waiting for a person",
     };
   }
@@ -1457,10 +1639,13 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
         pattern: new RegExp(AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
         isActive: agyRetryPromptActive,
+        requestIdentity: pane => agyRetryPromptCard(pane)?.identity ?? null,
+        humanOnly: true,
         keys: [],
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
+        remoteCard: agyRetryPromptCard,
         description: `Antigravity is asking to retry its last message ("${AGY_RETRY_PROMPT}") — waiting for a person`,
       },
       this.modelResolveHoldDialog(),
