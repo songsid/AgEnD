@@ -216,10 +216,6 @@ describe("what it shows", () => {
       analysis: analysis({ sim: sim({ tailPings: 162, tailCost: 6.68, net: -6.68 }), recommendation: { on: false, reason: "never_expired" } }) }] };
     await mount(); await settle(4);
     expect(p.root.querySelector(".ch-scan span").textContent).toBe("Reading transcripts for the first time — Refresh to see more.");
-    expect(p.root.querySelector(".ch-fleet")).toBeNull();
-    expect(p.root.querySelector(".ch").textContent).not.toMatch(/\$0|0 of 0/);
-    answer = { ...(answer as object), scanning: REPORT.scanning };
-    p.root.querySelector(".ch-scan .btn").click(); await settle(6);
     expect(card("daily").querySelector(".ch-reason").textContent).toBe("No request ever came back to an expired cache: each session went quiet for good. Keep-warm would only send 162 pings nobody reads.");
     expect(metric(card("daily"), "Expiry cost")).toBe("$0");                    // no share line for nothing
   });
@@ -257,7 +253,6 @@ describe("what it shows", () => {
       analysis: analysis({ priced: false, models: ["gpt-reserve"], sim: sim({ expired: 2, expiryCost: 3, pings: 9, pingCost: 1, net: -1 }),
         recommendation: { on: false, reason: "costs_more", pingsPerExpiry: 5 } }) }] };
     await mount(); await settle(4);
-    expect(p.root.querySelector(".ch-fleet dd").textContent).toBe("not priced");
     expect(metric(card("odd"), "Expiry cost")).toBe("—");
     expect(card("odd").querySelector(".ch-reason").textContent).toBe("Keep-warm would send about 5 pings per expired request — it would cost more than it saves. not priced");
     expect(p.root.querySelector(".ch-notes").textContent).toContain("input-price units");

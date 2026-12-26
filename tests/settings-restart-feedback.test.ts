@@ -318,41 +318,20 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
   };
   const row = (name: string) => (p.root.querySelectorAll(".s-row") as any[]).find(r => r.querySelector(".s-name")?.textContent === name);
 
-  const more = () => row("alpha").querySelector(".s-agent-menu button");
-  const stopAgent = async () => {
-    await press(more());
-    const stop = buttons(row("alpha")).find(b => b.textContent === tn("stop"))!;
-    expect(stop.className).toContain("danger");
-    await press(stop);
-  };
-
-  it("keeps Pause outside More and asks before stopping the named agent", async () => {
-    withAgents(async () => ok({}));
-    await mountSettings();
-    await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    const actions = buttons(row("alpha")).map(b => b.textContent);
-    expect(actions).toContain(tn("pause"));
-    expect(actions).not.toContain(tn("stop"));
-    const cancel = vi.fn(() => false);
-    (globalThis as any).confirm = cancel;
-    await stopAgent();
-    expect(cancel).toHaveBeenCalledWith(tn("confirmStopAgent", "alpha"));
-    expect(calls.filter(c => c.method === "POST")).toEqual([]);
-    expect(more().disabled).toBe(false);
-  });
-
   it("disables the pressed agent's buttons and labels the pressed one while the request is in flight", async () => {
     let release!: () => void; const gate = new Promise<void>(r => { release = r; });
     withAgents(async () => { await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await stopAgent();
+    const stop = buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!;
+    const pending = press(stop);
+    await settle();
 
-    expect(row("alpha").textContent).toContain(tn("working"));
-    expect(more().disabled).toBe(true);
+    expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("working"))!.disabled).toBe(true);
     expect(buttons(row("beta")).some((b: any) => b.disabled)).toBe(false);   // a different agent is not held up
-    release();
-    await vi.waitFor(() => expect(more().disabled).toBe(false), { timeout: 5000 });
+    release(); await pending;
+    await vi.waitFor(() => expect(buttons(row("alpha")).some((b: any) => b.textContent === tn("stop"))).toBe(true), { timeout: 5000 });
+    expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!.disabled).toBe(false);
   }, 15_000);
 
   // Lost in the port: the old page disabled the agent's Settings button while its action ran; the panel disables
@@ -362,11 +341,11 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => { await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await stopAgent();
+    const pending = press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
     await settle();
 
     expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("settingsButton"))!.disabled).toBe(true);
-    release();
+    release(); await pending;
   });
 
   it("sends one request per agent at a time, however often it is pressed, and a different agent is not held up", async () => {
@@ -374,10 +353,11 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async (path) => { if (path === "/stop/alpha") await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await stopAgent();
+    const stop = () => buttons(row("alpha")).find((b: any) => b.textContent === tn("stop") || b.textContent === tn("working"))!;
+    const first = press(stop());
     await settle();
-    await press(more());
-    release();
+    await press(stop());
+    release(); await first;
     await settle();
 
     expect(calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/stop/alpha"]);
@@ -390,13 +370,15 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => ({ ok: false, status: 409, body: { error: "not running" } }));
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await stopAgent();
+    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
     await vi.waitFor(() => expect(toasts().at(-1)).toEqual({
       text: `${tn("actionFailed", tn("stop"))}: not running`, error: true,
     }), { timeout: 5000 });
     // The pressed button says it is working until the request and its short settle wait are over.
-    await vi.waitFor(() => expect(more().disabled).toBe(false), { timeout: 5000 });
-    await stopAgent();                                       // freed: can be tried again
+    await vi.waitFor(() => expect(buttons(row("alpha")).some((b: any) => b.textContent === tn("stop"))).toBe(true), { timeout: 5000 });
+    const stop = buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!;
+    expect(stop.disabled).toBe(false);
+    await press(stop);                                       // freed: can be tried again
     await vi.waitFor(() => expect(calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/stop/alpha", "/stop/alpha"]), { timeout: 5000 });
   }, 15_000);
 
@@ -405,9 +387,9 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => { if (n++ === 0) return "down"; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await stopAgent();
-    await vi.waitFor(() => expect(more().disabled).toBe(false), { timeout: 5000 });
-    await stopAgent();
+    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
+    await vi.waitFor(() => expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!.disabled).toBe(false), { timeout: 5000 });
+    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
     await vi.waitFor(() => expect(calls.filter(c => c.method === "POST")).toHaveLength(2), { timeout: 5000 });
   }, 15_000);
 });

@@ -321,6 +321,16 @@ describe("the CSV: this answer's daily rows", () => {
 });
 
 describe("what the charts say about a day (Prism R1)", () => {
+  it("keeps a priced zero visible, including on a day with other unpriced usage", async () => {
+    await mount();
+    const date = "2026-10-18";
+    const zero = { date, zone: "UTC", input: 1, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheWrite: 0, amount: 0 };
+    const unknown = { ...zero, amount: null };
+    const describeDay = (daily: unknown[]) => U.dayText(date, U.dayTotals({ daily }).get(date));
+    expect(describeDay([zero])).toContain(" · $0");
+    expect(describeDay([unknown])).not.toContain("$0");
+    expect(describeDay([unknown, zero])).toContain(" · $0 · part not priced");
+  });
   it("a day used only by a model not in the price table is used — never \"read, nothing used\" — and says it is not priced", async () => {
     await mount();                                                                 // lab used made-up-model-9 today
     const today = p.root.querySelectorAll(".us-h").find((r: any) => r.querySelector("title").textContent.startsWith("2026-10-18"));
