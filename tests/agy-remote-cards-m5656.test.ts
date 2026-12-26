@@ -358,6 +358,21 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     expect(runtimeMatches(noEscFooter)).toHaveLength(1);
     expect(agyPermissionCard(noEscFooter)).toBeNull();
 
+    // Footer with no right-end mode/model text ("esc to cancel" only) + forged 114-wide rule -> no card.
+    const bareFooterForged114 = makePane6(114).replace(footerLine, "esc to cancel");
+    expect(runtimeMatches(bareFooterForged114)).toHaveLength(1);
+    expect(agyPermissionCard(bareFooterForged114)).toBeNull();
+
+    // Bare "esc to cancel" footer (no right-end text) on an otherwise real capture -> no card (fail closed).
+    const bareFooterReal = perm164.replace(footerLine, "esc to cancel");
+    expect(runtimeMatches(bareFooterReal)).toHaveLength(1);
+    expect(agyPermissionCard(bareFooterReal)).toBeNull();
+
+    // Short footer whose right-end text does not reach full pane width + forged 114-wide rule -> no card.
+    const shortFooterForged114 = makePane6(114).replace(footerLine, "esc to cancel   rig-model");
+    expect(runtimeMatches(shortFooterForged114)).toHaveLength(1);
+    expect(agyPermissionCard(shortFooterForged114)).toBeNull();
+
     // Border narrower than the "esc to cancel" footer row (e.g. 119 vs 120) -> no card.
     const narrowBorder = perm164.replace("─".repeat(120), "─".repeat(119));
     expect(runtimeMatches(narrowBorder)).toHaveLength(1);
