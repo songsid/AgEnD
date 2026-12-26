@@ -63,17 +63,19 @@ describe("M-5693: Fleet phone tabs show visible labels", () => {
     return pg;
   }
 
-  it("renders visible text labels alongside icons in Fleet phone tabs (EN and zh-TW)", async () => {
+  it("renders visible text labels alongside icons in Fleet phone tabs (EN)", async () => {
     const en = await mountFleet("schedules", { narrow: true, lang: "en" });
     const enLabels = [...en.root.querySelectorAll(".fleet-phone-tabs > a > span")].map((s: any) => s.textContent.trim());
     expect(enLabels).toEqual(expect.arrayContaining(["Tasks", "Schedules", "Teams", "Org chart", "Cache", "Usage", "Authorizations"]));
 
-    const zh = await mountFleet("schedules", { narrow: true, lang: "zh-TW" });
-    const zhLabels = [...zh.root.querySelectorAll(".fleet-phone-tabs > a > span")].map((s: any) => s.textContent.trim());
-    expect(zhLabels).toEqual(expect.arrayContaining(["任務", "排程", "團隊", "組織圖", "快取", "用量", "授權"]));
-
     const css = readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).not.toMatch(/\.fleet-phone-tabs \.seg-item span \{[^}]*clip:/);
     expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \{[^}]*overflow-x: auto/);
+  });
+
+  it("renders visible text labels alongside icons in Fleet phone tabs (zh-TW)", async () => {
+    const zh = await mountFleet("schedules", { narrow: true, lang: "zh-TW" });
+    const zhLabels = [...zh.root.querySelectorAll(".fleet-phone-tabs > a > span")].map((s: any) => s.textContent.trim());
+    expect(zhLabels).toEqual(expect.arrayContaining(["任務", "排程", "團隊", "組織圖", "快取", "用量", "授權"]));
   });
 });
