@@ -20,6 +20,21 @@ export function stale(seen: Known, allowed: Known): string[] {
     .filter(([k, n]) => (seen[kind]?.[k] ?? 0) < n).map(([k, n]) => `${kind}: ${k} (${seen[kind]?.[k] ?? 0} now, ${n} listed)`)).sort();
 }
 export const total = (counts: Counts = {}): number => Object.values(counts).reduce((n, v) => n + v, 0);
+/**
+ * The pages of a run: every one, or those named in `spec` ("a,b"). An unknown or repeated name is an error. A filtered run
+ * never counts as complete, whatever it names: it may not write the list or call a listed gap gone.
+ */
+export function pickPages<P extends string>(all: readonly P[], spec: string | undefined): { pages: P[]; filtered: boolean } {
+  if (!spec) return { pages: [...all], filtered: false };
+  const pages = spec.split(",") as P[];
+  for (const p of pages) if (!all.includes(p)) throw new Error(`PAGES: ${p} is not one of ${all.join(", ")}`);
+  if (new Set(pages).size !== pages.length) throw new Error(`PAGES: a page is named twice (${spec})`);
+  return { pages, filtered: true };
+}
+/** Whether a run has measured everything: only then may it write the list, or say that a listed gap is gone. */
+export function isComplete(run: { full: boolean; filtered: boolean; error: boolean; failed: readonly string[] }): boolean {
+  return run.full && !run.filtered && !run.error && !run.failed.some((f) => /:(ready|measured|self-test|answers|csp-watch)$/.test(f));
+}
 /** The list as written: kinds in the given order, places sorted, so a change is one readable line. */
 export function sorted(known: Known, kinds: readonly string[]): Known {
   return Object.fromEntries(kinds.map((kind) => [kind, Object.fromEntries(Object.entries(known[kind] ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))]));
