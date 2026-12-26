@@ -18,8 +18,8 @@ import { HubMemberProfileStore, profileSchema, validateHubBinding, type HubMembe
 import { HubMemberWebOriginStore } from "../web-origin.js";
 import { HubMemberRelocationStore, completeRelocationPin, knownMemberOrigins } from "../member-origin.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
-import { syncJoinPrivate, writeJoinPrivate, createJoinPrivate } from "./private.js";
-import { createLocalJoin, currentLocalJoinId, readLocalJoin, saveLocalJoin, selectLocalJoin,
+import { syncJoinPrivate, syncJoinDirectory, writeJoinPrivate, createJoinPrivate } from "./private.js";
+import { createLocalJoin, currentLocalJoinId, deleteLocalJoin, LOCAL_JOIN_OPEN_LIMIT, LOCAL_JOIN_RETENTION_MS, readLocalJoin, saveLocalJoin, selectLocalJoin,
   type LocalJoinJournal, type JoinLocalSnapshot, type JoinLocalAuthority, type JoinLocalSession } from "./local-journal.js";
 export type { JoinLocalAuthority, JoinLocalSession } from "./local-journal.js";
 const remoteSchema = z.strictObject({ state: z.enum(["pending", "identity-approved", "issued", "acknowledged", "undeliverable", "ended", "revoked"]),
@@ -152,7 +152,73 @@ export class CompanyJoinController {
   private memberState() {
     const path = "hub-member/state.json";
     const raw = existsSync(join(this.options.home, path)) ? parseStrictJson(readPrivateFile(this.options.home, path)) : {};
-    return validated(z.object({ hubId: uuid.optional(), retryReconnect: z.strictObject({ hubId: uuid, profile: hash, identity: hash }).optional(), retired: z.array(z.strictObject({ hubId: uuid, profile: hash.nullable() })).max(1024).default([]) }).passthrough(), raw);
+    return validated(z.object({
+      hubId: uuid.optional(),
+      companyJoin: z.strictObject({ operationId: uuid, profileDigest: hash, journalCommitId: uuid }).optional(),
+      retryReconnect: z.strictObject({ hubId: uuid, profile: hash, identity: hash }).optional(),
+      retired: z.array(z.strictObject({ hubId: uuid, profile: hash.nullable() })).max(1024).default([]),
+    }).passthrough(), raw);
+  }
+  /** True while a local join journal still represents live work or unresolved issuance/recovery state. */
+  private isOpenJournal(r: LocalJoinJournal, now: number): boolean {
+    if (r.stage === "active") return !r.issued || !r.outcomeKnown || !r.profileDigest;
+    if (r.issued || !r.outcomeKnown || r.stage === "durable") return true;
+    if (r.stage === "cancelled" || r.stage === "ended") return false;
+    return now < r.deadline;
+  }
+  /** True when a finished journal is still referenced by current selection, active memory, binding marker or live profile. */
+  private isProtectedJournal(
+    r: LocalJoinJournal,
+    protectedIds: ReadonlySet<string>,
+    retired: ReadonlySet<string>,
+    liveDigests: Map<string, string | null>,
+  ): boolean {
+    if (protectedIds.has(r.operationId)) return true;
+    if (r.stage === "active" && r.profileDigest) {
+      const hubId = r.binding.hub.hubId;
+      if (!liveDigests.has(hubId)) {
+        try { liveDigests.set(hubId, new HubMemberProfileStore(this.options.home, hubId).profileDigest()); }
+        catch { return true; } // Unreadable profile store: fail closed, keep journal.
+      }
+      const live = liveDigests.get(hubId);
+      if (live === r.profileDigest && !retired.has(`${hubId}:${r.profileDigest}`)) return true;
+    }
+    return false;
+  }
+  /**
+   * M-5639: count only open local join records toward 1,024, and prune unprotected finished records strictly older
+   * than 30 days. Corrupt/unknown entries fail closed (counted as open, never deleted); unresolved issuance/recovery
+   * records and active binding proofs (company-join-current, state.companyJoin, live profile) are never deleted.
+   */
+  private pruneAndCountOpenJoins(folder: string, now: number, current: () => boolean): number {
+    const state = this.memberState();
+    const currentId = currentLocalJoinId(this.options.home);
+    const activeId = this.active?.record.operationId ?? null;
+    const protectedIds = new Set<string>();
+    if (currentId) protectedIds.add(currentId);
+    if (activeId) protectedIds.add(activeId);
+    if (state.companyJoin?.operationId) protectedIds.add(state.companyJoin.operationId);
+    const retired = new Set(state.retired.filter(x => x.profile !== null).map(x => `${x.hubId}:${x.profile}`));
+    const liveDigests = new Map<string, string | null>();
+    const cutoff = now - LOCAL_JOIN_RETENTION_MS;
+    let open = 0, deleted = false;
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) { open++; continue; }
+      const parsedId = uuid.safeParse(entry.name.slice(0, -5));
+      if (!parsedId.success) { open++; continue; }
+      const id = parsedId.data;
+      let record: LocalJoinJournal;
+      try { record = readLocalJoin(this.options.home, id); }
+      catch { open++; continue; } // Unreadable or tampered journal: fail closed.
+      if (this.isOpenJournal(record, now)) { open++; continue; }
+      if (!this.isProtectedJournal(record, protectedIds, retired, liveDigests) && record.createdAt < cutoff) {
+        if (!current()) throw new HubProtocolError("stale");
+        deleteLocalJoin(this.options.home, id, current, false);
+        deleted = true;
+      }
+    }
+    if (deleted) syncJoinDirectory(this.options.home, "hub-member/company-joins");
+    return open;
   }
   private retiredProfile(hubId: string): string | null {
     const digest = new HubMemberProfileStore(this.options.home, hubId).profileDigest();
@@ -509,7 +575,7 @@ export class CompanyJoinController {
       if (pilot && body.trust) new CompanyCertificateTrust(this.options.home).save(address.webOrigin, body.trust, () => current() && this.pilotEnabled());
       if (!current() || pilot && !this.pilotEnabled()) throw new HubProtocolError("stale");
       const folder = ensurePrivateDirectory(this.options.home, "hub-member/company-joins");
-      if (readdirSync(folder).length >= 1024) throw new HubProtocolError("backpressure");
+      if (this.pruneAndCountOpenJoins(folder, started, current) >= LOCAL_JOIN_OPEN_LIMIT) throw new HubProtocolError("backpressure");
       const key = generateKeyPairSync("ed25519"), verifier = randomBytes(32).toString("base64url"), browserState = randomBytes(32).toString("hex");
       const record: LocalJoinJournal = { v: 1, operationId, handoffId: body.handoffId ?? randomUUID(), binding: { hub: metadata.hub, requestId: randomUUID(), operationId, fleetId: randomUUID(),
         publicKey: key.publicKey.export({ type: "spki", format: "pem" }).toString(), fleetOrigin: body.fleetOrigin, verifierS256: pkceChallenge(verifier) },
@@ -518,6 +584,22 @@ export class CompanyJoinController {
         snapshot, createdAt: started, deadline: started + 600_000, stage: "preparing", reason: null, issued: false, outcomeKnown: true, issuedHash: null,
         profileDigest: null, replaceProfile, intendedBinding: null, enableIntent: false, journalCommitId: randomUUID(), remoteState: null };
       createLocalJoin(this.options.home, record, current); selectLocalJoin(this.options.home, operationId, current);
+      // Now that company-join-current points to operationId, prune a superseded finished prior journal if past 30 days.
+      if (priorId && priorId !== operationId) {
+        try {
+          const priorRec = readLocalJoin(this.options.home, priorId);
+          const state = this.memberState();
+          const protectedIds = new Set<string>([operationId]);
+          if (state.companyJoin?.operationId) protectedIds.add(state.companyJoin.operationId);
+          const retired = new Set(state.retired.filter(x => x.profile !== null).map(x => `${x.hubId}:${x.profile}`));
+          if (!this.isOpenJournal(priorRec, started)
+            && !this.isProtectedJournal(priorRec, protectedIds, retired, new Map())
+            && priorRec.createdAt < started - LOCAL_JOIN_RETENTION_MS
+            && current()) {
+            deleteLocalJoin(this.options.home, priorId, current, true);
+          }
+        } catch { /* best-effort cleanup of superseded prior journal */ }
+      }
       const op: Operation = { record, authority, generation: gen }; this.active = op;
       try {
         try { saveStartDisplay(this.options.home, operationId, metadata.hub.webOrigin, body.label); } catch { /* display only */ }

@@ -1491,7 +1491,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const CLOSE_MS = 320;
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
+    // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
+    // then (app.css's max-height: 500px), whatever that page height says.
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1559,6 +1563,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      kbLeft(el, left);
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
       if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       el.style.setProperty("height", `${fitH}px`);
@@ -1631,6 +1636,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       for (const run of queue) run();
     };
     const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
+    // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
+    let drawerOpen = shellStore.get().drawer;
+    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
@@ -1643,7 +1652,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       focusTaken(e);
     };
     const focusTaken = (e) => {
+      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the tapped
+      // button). The keyboard is still going then: the full height set a moment ago stays.
+      const still = leaving && e?.type === "focusin" && !isTextEntry(e.target) && now() < followUntil;
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      if (still) leaving = true;
       // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
       if (e?.type === "focusin" && isTextEntry(e.target)) {
         // From one text field to another with the stand-in already up: it stays (the keyboard never went down).
@@ -1651,6 +1664,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
+      // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
+      // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (leaving) follow();
       check(); follow();
     };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
@@ -1696,6 +1712,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
+      offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

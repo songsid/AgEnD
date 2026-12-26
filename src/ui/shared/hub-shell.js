@@ -140,7 +140,11 @@ function useKeyboardFit(root) {
     };
     const unpan = (top) => { if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
+    // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
+    // then (app.css's max-height: 500px), whatever that page height says.
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
@@ -171,6 +175,7 @@ function useKeyboardFit(root) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      kbLeft(el, left);
       el.style.setProperty("height", `${fitH}px`);
       el.style.setProperty("--view-h", `${fitH}px`);
       el.style.removeProperty("transform");
@@ -228,13 +233,24 @@ function useKeyboardFit(root) {
     };
     const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
     const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
+    // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
+    let drawerOpen = shellStore.get().drawer;
+    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
     const focusTaken = (e) => {
+      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the tapped
+      // button). The keyboard is still going then: the full height set a moment ago stays.
+      const still = leaving && e?.type === "focusin" && !isTextEntry(e.target) && now() < followUntil;
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      if (still) leaving = true;
       if (e?.type === "focusin" && isTextEntry(e.target)) {
         if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }
+      // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
+      // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (leaving) follow();
       check(); follow();
     };
     const focusChanged = (e) => {
@@ -262,6 +278,7 @@ function useKeyboardFit(root) {
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       document.removeEventListener("click", clicked, true);
+      offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

@@ -30,10 +30,20 @@ export const isMacLike = () => typeof navigator !== "undefined" && /Mac|iPhone|i
 /** What the row and tooltips show: ⌘K on a Mac, Ctrl K elsewhere. */
 export const searchShortcut = () => (isMacLike() ? "⌘K" : "Ctrl K");
 
-export function openDrawer() { shellStore.set({ drawer: true }); }
+/**
+ * M-5645 (the user, iPhone home-screen app): a tap on ‹ leaves the focus in the text box there, and the page under the
+ * drawer turns inert without a focus event, so the keyboard still counted as up until iOS reported the taller view: the
+ * drawer stood at the keyboard's height for half a second, then jumped. The box is left first: the shell's keyboard fit
+ * (app-shell.js, hub-shell.js) then takes the full height at once.
+ */
+function leaveTextBox() {
+  const el = typeof document !== "undefined" ? document.activeElement : null;
+  if (el && (/^(TEXTAREA|INPUT)$/i.test(el.tagName || "") || el.isContentEditable === true)) el.blur?.();
+}
+export function openDrawer() { if (narrow() && !shellStore.get().drawer) leaveTextBox(); shellStore.set({ drawer: true }); }
 export function closeDrawer() { if (shellStore.get().drawer) shellStore.set({ drawer: false }); }
 export function toggleSidebar() {
-  if (narrow()) { shellStore.set(s => ({ ...s, drawer: !s.drawer })); return; }
+  if (narrow()) { if (shellStore.get().drawer) closeDrawer(); else openDrawer(); return; }
   const collapsed = !shellStore.get().collapsed;
   shellStore.set({ collapsed });
   try { localStorage.setItem("agend_sidebar", collapsed ? "hidden" : "shown"); } catch { /* this page only */ }

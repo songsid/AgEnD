@@ -1,6 +1,6 @@
 /** Local cancellation and strict profile/journal settlement must win independently of the short Settings transaction. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
@@ -9,7 +9,7 @@ import { parseCompanyAddress, signCompanyDescriptor } from "../src/hub/join/desc
 import { createPrivateKey } from "node:crypto";
 import { ENROLMENT_CODE, normalEnrolmentCode, CompanyJoinController } from "../src/hub/join/local.js";
 import { CompanyJoinClockError, CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
-import { currentLocalJoinId, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
+import { companyBindingSettled, currentLocalJoinId, LOCAL_JOIN_RETENTION_MS, localJoinPath, readLocalJoin, saveLocalJoin, type LocalJoinJournal } from "../src/hub/join/local-journal.js";
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
 import { sha256, issuerKeyId } from "../src/hub/identity.js";
@@ -803,6 +803,146 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     await expect(w.controller.cancel(first.operationId, s2)).rejects.toMatchObject({ code: "denied" });
     await expect(w.controller.resume(first.operationId, { ...w.authority, session: s2 })).rejects.toMatchObject({ code: "denied" });
     expect(readLocalJoin(w.directory, first.operationId)).toMatchObject({ stage: "pending", sessionId: w.session.sessionId });
+    w.controller.close();
+  });
+});
+
+describe("M-5639: local company joins open-only 1,024 limit and 30-day retention", () => {
+  const seedJournal = (home: string, template: LocalJoinJournal, over: Partial<LocalJoinJournal> = {}): string => {
+    const id = over.operationId ?? randomUUID();
+    const createdAt = over.createdAt ?? template.createdAt;
+    const deadline = over.deadline ?? createdAt + 600_000;
+    const record: LocalJoinJournal = {
+      ...template,
+      ...over,
+      operationId: id,
+      handoffId: randomUUID(),
+      createdAt,
+      deadline,
+      binding: { ...template.binding, operationId: id, requestId: randomUUID(), fleetId: randomUUID() },
+      journalCommitId: over.journalCommitId ?? randomUUID(),
+    };
+    const path = join(home, localJoinPath(id));
+    writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
+    return id;
+  };
+
+  it("fills hub-member/company-joins with 1,024 recent finished records and a new Start still succeeds", async () => {
+    const w = await world();
+    const first = await w.start();
+    await w.controller.cancel(first.operationId, w.session);
+    const template = readLocalJoin(w.directory, first.operationId);
+    for (let i = 1; i < 1024; i++) {
+      const stage = i % 3 === 0 ? "ended" : i % 3 === 1 ? "cancelled" : "pending";
+      const createdAt = stage === "pending" ? template.createdAt - 600_000 : template.createdAt;
+      seedJournal(w.directory, template, { stage, issued: false, outcomeKnown: true, createdAt, deadline: createdAt + 600_000 });
+    }
+    const dir = join(w.directory, "hub-member/company-joins");
+    expect(readdirSync(dir)).toHaveLength(1024);
+
+    const next = await w.start();
+    expect(next).toMatchObject({ state: "awaiting-sign-in" });
+    // All 1,024 finished records are within 30 days, so none are pruned yet; total is 1,025.
+    expect(readdirSync(dir)).toHaveLength(1025);
+    w.controller.close();
+  });
+
+  it("deletes unprotected finished records strictly older than 30 days while preserving boundary, unresolved issuance/recovery, binding proof, and corrupt files", async () => {
+    const w = await world();
+    const first = await w.start();
+    await w.controller.cancel(first.operationId, w.session);
+    const template = readLocalJoin(w.directory, first.operationId);
+    const t0 = template.createdAt;
+
+    // Advance 30 days + 1ms from t0 so records at t0 are strictly past 30 days.
+    w.advance(LOCAL_JOIN_RETENTION_MS + 1);
+    const now = t0 + LOCAL_JOIN_RETENTION_MS + 1;
+
+    // 1. Expired finished cancelled record + display sidecar -> deleted.
+    const expiredCancelled = seedJournal(w.directory, template, { stage: "cancelled", issued: false, outcomeKnown: true, createdAt: t0, deadline: t0 + 600_000 });
+    const displayDir = join(w.directory, "hub-member/company-display");
+    mkdirSync(displayDir, { recursive: true, mode: 0o700 });
+    const expiredSidecar = join(displayDir, `op-${expiredCancelled}.json`);
+    writeFileSync(expiredSidecar, JSON.stringify({ v: 1, webOrigin: template.binding.hub.webOrigin, label: "Old", hubName: null, ownerLabel: null }), { mode: 0o600 });
+
+    // 2. Expired finished retired active record (not current binding) -> deleted.
+    const expiredRetiredActive = seedJournal(w.directory, template, { stage: "active", issued: true, outcomeKnown: true, profileDigest: "d".repeat(64), createdAt: t0, deadline: t0 + 600_000 });
+
+    // 3. Exact 30-day boundary finished record -> KEPT.
+    const exactBoundary = seedJournal(w.directory, template, { stage: "ended", issued: false, outcomeKnown: true, createdAt: now - LOCAL_JOIN_RETENTION_MS, deadline: now - LOCAL_JOIN_RETENTION_MS + 600_000 });
+
+    // 4. Unresolved unknown outcome (lost redeem/cancel reply) >30 days old -> KEPT.
+    const unresolvedUnknown = seedJournal(w.directory, template, { stage: "held", issued: false, outcomeKnown: false, createdAt: t0 - 86_400_000, deadline: t0 - 86_400_000 + 600_000 });
+
+    // 5. Unresolved issued recovery record (issued: true, stage: "held") >30 days old -> KEPT.
+    const unresolvedIssued = seedJournal(w.directory, template, { stage: "held", issued: true, outcomeKnown: true, createdAt: t0 - 86_400_000, deadline: t0 - 86_400_000 + 600_000 });
+
+    // 6. Corrupt JSON file -> KEPT (fail closed).
+    const corruptId = randomUUID();
+    const corruptPath = join(w.directory, localJoinPath(corruptId));
+    writeFileSync(corruptPath, "{not-valid-json", { mode: 0o600 });
+
+    const next = await w.start();
+    expect(next).toMatchObject({ state: "awaiting-sign-in" });
+
+    expect(existsSync(join(w.directory, localJoinPath(expiredCancelled)))).toBe(false);
+    expect(existsSync(expiredSidecar)).toBe(false);
+    expect(existsSync(join(w.directory, localJoinPath(expiredRetiredActive)))).toBe(false);
+    // first was company-join-current and >30d finished, so once superseded by next it is also pruned.
+    expect(existsSync(join(w.directory, localJoinPath(first.operationId)))).toBe(false);
+
+    expect(existsSync(join(w.directory, localJoinPath(exactBoundary)))).toBe(true);
+    expect(existsSync(join(w.directory, localJoinPath(unresolvedUnknown)))).toBe(true);
+    expect(existsSync(join(w.directory, localJoinPath(unresolvedIssued)))).toBe(true);
+    expect(existsSync(corruptPath)).toBe(true);
+    w.controller.close();
+  });
+
+  it("never deletes an active binding proof referenced by hub-member/state.json past 30 days even when prune runs", async () => {
+    const w = await world();
+    const first = await w.start();
+    w.ready();
+    expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "saved", issued: true });
+    const statePath = join(w.directory, "hub-member/state.json");
+    const state = JSON.parse(readFileSync(statePath, "utf8")) as { hubId: string; companyJoin: { operationId: string; profileDigest: string; journalCommitId: string } };
+    expect(state.companyJoin.operationId).toBe(first.operationId);
+
+    // Advance past 30 days and verify companyBindingSettled still holds.
+    w.advance(LOCAL_JOIN_RETENTION_MS + 86_400_000);
+    const store = new HubMemberProfileStore(w.directory, state.hubId);
+    const liveDigest = store.profileDigest();
+    expect(companyBindingSettled(w.directory, state.companyJoin, state.hubId, liveDigest)).toBe(true);
+
+    // Even if another join starts while state.companyJoin still points to first.operationId (e.g. partial retire),
+    // pruneAndCountOpenJoins and prior-journal cleanup MUST keep first.operationId intact.
+    writeFileSync(statePath, JSON.stringify({ companyJoin: state.companyJoin, retired: [{ hubId: state.hubId, profile: liveDigest }] }), { mode: 0o600 });
+    const second = await w.start();
+    expect(second).toMatchObject({ state: "awaiting-sign-in" });
+    expect(existsSync(join(w.directory, localJoinPath(first.operationId)))).toBe(true);
+    expect(companyBindingSettled(w.directory, state.companyJoin, state.hubId, liveDigest)).toBe(true);
+    w.controller.close();
+  });
+
+  it("still refuses with backpressure at 1,024 open records and unblocks once one finishes", async () => {
+    const w = await world();
+    const first = await w.start();
+    await w.controller.cancel(first.operationId, w.session);
+    const template = readLocalJoin(w.directory, first.operationId);
+    const openIds: string[] = [];
+    for (let i = 0; i < 1024; i++) {
+      // Half live pending (deadline in future), half unresolved unknown outcome (past deadline).
+      const id = i % 2 === 0
+        ? seedJournal(w.directory, template, { stage: "pending", issued: false, outcomeKnown: true, createdAt: template.createdAt, deadline: template.createdAt + 600_000 })
+        : seedJournal(w.directory, template, { stage: "held", issued: false, outcomeKnown: false, createdAt: template.createdAt - 86_400_000, deadline: template.createdAt - 86_400_000 + 600_000 });
+      openIds.push(id);
+    }
+
+    await expect(w.start()).rejects.toMatchObject({ code: "backpressure" });
+
+    // Finish one open record -> open count drops to 1,023 -> Start succeeds!
+    const finishedOne = readLocalJoin(w.directory, openIds[0]!);
+    saveLocalJoin(w.directory, { ...finishedOne, stage: "cancelled", issued: false, outcomeKnown: true }, () => true);
+    expect(await w.start()).toMatchObject({ state: "awaiting-sign-in" });
     w.controller.close();
   });
 });

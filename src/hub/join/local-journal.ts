@@ -5,7 +5,7 @@ import { z } from "zod";
 import { readPrivateFile } from "../private-files.js";
 import { epoch, hash, uuid, parseStrictJson, validated } from "../validation.js";
 import { joinBindingSchema, validateJoinBinding, verifierSchema } from "./protocol.js";
-import { createJoinPrivate, syncJoinPrivateForRead, writeJoinPrivate } from "./private.js";
+import { createJoinPrivate, deleteJoinPrivate, syncJoinPrivateForRead, writeJoinPrivate } from "./private.js";
 export interface JoinLocalSession {
   readonly ownerKey: object; readonly sessionId: string; readonly authorityEpoch: number; readonly hostHere: boolean; readonly fleetOrigin?: string;
   current(): boolean;
@@ -20,6 +20,8 @@ const journalSchema = z.strictObject({ v: z.literal(1), operationId: uuid, hando
   reason: z.string().max(64).nullable(), issued: z.boolean(), outcomeKnown: z.boolean(), issuedHash: hash.nullable(),
   profileDigest: hash.nullable(), replaceProfile: hash.nullable(), intendedBinding: hash.nullable(), enableIntent: z.boolean(), journalCommitId: uuid, remoteState: z.string().max(64).nullable() });
 export type LocalJoinJournal = z.infer<typeof journalSchema>;
+export const LOCAL_JOIN_RETENTION_MS = 30 * 86_400_000;
+export const LOCAL_JOIN_OPEN_LIMIT = 1024;
 export const localJoinPath = (id: string) => `hub-member/company-joins/${validated(uuid, id)}.json`;
 export function readLocalJoin(home: string, id: string): LocalJoinJournal {
   const record = validated(journalSchema, parseStrictJson(readPrivateFile(home, localJoinPath(id), 48 * 1024)));
@@ -37,6 +39,14 @@ export function createLocalJoin(home: string, input: LocalJoinJournal, current: 
   const record = validated(journalSchema, input);
   createJoinPrivate(home, localJoinPath(record.operationId), JSON.stringify(record));
   if (!current()) throw Error("Join operation changed");
+}
+export function deleteLocalJoin(home: string, id: string, current: () => boolean, syncDir = true): void {
+  const validId = validated(uuid, id);
+  deleteJoinPrivate(home, localJoinPath(validId), current, syncDir);
+  try {
+    const sidecar = `hub-member/company-display/op-${validId}.json`;
+    if (existsSync(join(home, sidecar))) deleteJoinPrivate(home, sidecar, current, false);
+  } catch { /* display sidecar is non-authoritative */ }
 }
 export interface CompanyBindingMarker { operationId: string; profileDigest: string; journalCommitId: string }
 export function companyBindingSettled(home: string, marker: CompanyBindingMarker, hubId: string, profileDigest: string | null): boolean {
