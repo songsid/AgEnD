@@ -81,9 +81,9 @@ describe("#2675 what a card says in the chat", () => {
     for (const bad of ["opt-", "opt-x", "sub-", "confirm", ""]) expect(remoteCardAction(bad)).toBeNull();
   });
 
-  it("more options than one page of buttons: every one is still an answer (M-5654: the chat shows them in pages), and Skip", () => {
+  it("more options than buttons: answered in words or the pane, still with Skip", () => {
     const many: RemoteCard = { ...RICH(), options: Array.from({ length: 21 }, (_, i) => ({ n: i + 1, title: `o${i + 1}`, recommended: false, description: null })) };
-    expect(remoteCardPrompt("x", many).choices.map(c => c.action)).toEqual([...Array.from({ length: 21 }, (_, i) => `opt-${i + 1}`), "skip"]);
+    expect(remoteCardPrompt("x", many).choices.map(c => c.action)).toEqual(["skip"]);
   });
 });
 

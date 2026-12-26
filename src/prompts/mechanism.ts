@@ -180,14 +180,14 @@ export abstract class PromptMechanism {
       deadline: createdAt + lifetime,
       durableKind: opts.durable?.kind,
       selection: opts.selection,
-      ...(opts.chat ? { chat: { ...opts.chat, step: { page: 1 }, shownAt: performance.now() } } : {}),
+      ...(opts.chat ? { chat: { ...opts.chat, step: "answers" as const, shownAt: performance.now() } } : {}),
     };
     entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
 
     try {
-      const chat = opts.chat?.view({ page: 1 }) ?? opts;
+      const chat = opts.chat?.view("answers") ?? opts;
       const choices = chat.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
       const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, chat.message, opts.threadId ? { threadId: opts.threadId } : undefined);
@@ -474,7 +474,7 @@ export abstract class PromptMechanism {
   }
 
   /**
-   * M-5654: show another step of a prompt's chat message (its confirm step, a page of its answers). Nothing is answered
+   * M-5654: show another step of a prompt's chat message (its confirm step, or its answers again). Nothing is answered
    * and the prompt stays open. When the step could not be shown, the presser is told and the old step stands, so a
    * confirm press is never taken for words the person may not have seen.
    */
