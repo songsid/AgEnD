@@ -514,6 +514,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-ic[data-tool-done] { position: relative; }
 .act-block .act-previous { position: absolute; inset: 0; display: flex; color: var(--accent); }
 .act-block .act-spin { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@media (max-width: 720px) {
+  .act-block .act-sum { flex-wrap: wrap; row-gap: 2px; padding-block: var(--s-1); }
+  .act-block .act-title { flex: 1 1 0; }
+  .act-block .act-spin { order: 2; }
+  .act-block .act-meta { order: 3; flex: 0 0 100%; padding-left: calc(14px + var(--s-2)); white-space: normal; line-height: var(--lh-xs); }
+}
 /* AGEND-200 (the preview feedback; the look is Multica's run list): nothing in the opened block scrolls, and a step is ONE small,
    quiet line — its icon sits on a thin timeline, then what it did (one line, cut), its kind in a quiet word, its status, and a
    chevron when there is more. The whole line opens it, so every "show / hide" is in the same place. Thinking and what the agent
@@ -4743,6 +4749,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .runtime-cli-list li > .note { width: 100%; }
 }
 .windows-agent-input > div { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.windows-agent-input > .windows-agent-bar { justify-content: space-between; flex-wrap: wrap; margin-top: 6px; }
+.windows-agent-limit { font-size: var(--fs-xs); color: var(--text-2); }
+.windows-agent-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .windows-agent-composer > .note { margin-top: 8px; font-size: var(--fs-3xs); }
 .p-windows-agent .error, .agent-draft-assistant .error { color: var(--danger); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .windows-agent-blocked { padding: 16px; background: var(--warn-bg); border-radius: 10px; }
@@ -6695,9 +6704,27 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .linux-locations .note.lbar, .linux-location .note.lbar { padding-inline-start: 13px; }
 
 .p-needs .n-read-summary { align-items: center; justify-content: space-between; }
+.p-needs .n-item { margin-bottom: var(--s-2); }
 .p-needs .n-personal { align-items: center; margin: 0 0 var(--s-3); padding: var(--s-1) var(--s-4); font-size: var(--fs-sm); }
-.p-needs .n-item .n-personal { margin: 0; padding: 0; }
+.p-needs .n-item .n-personal, .p-needs .request-context-need .n-personal { margin: var(--s-1) 0 0; padding: var(--s-2) 0 0; border-top: 1px solid var(--border); }
+.p-needs .n-update-wrap { background: var(--surface); border-radius: var(--r-md); margin-bottom: var(--s-4); }
+.p-needs .n-update-wrap .n-group { margin-bottom: 0; }
+.p-needs .n-update-wrap .n-item { margin-bottom: 0; background: transparent; border-radius: 0; }
+.p-needs .n-update-wrap .n-personal { margin: 0; padding: var(--s-2) var(--s-4) var(--s-3); border-top: 1px solid var(--border); }
 .p-needs .n-personal .muted { overflow-wrap: anywhere; }
+
+.wz-existing-note { margin: var(--s-2) 0 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.wz-existing-note > div { font-size: var(--fs-xs); color: var(--text-2); line-height: var(--lh-sm); }
+.wz-existing-note dt { display: inline; font-weight: var(--fw-semibold); color: var(--text); }
+.wz-existing-note dd { display: inline; margin: 0; }
+
+.s-quota-control { display: flex; flex-direction: column; gap: var(--s-2); }
+.s-quota-periods { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); padding: var(--s-1) 0; }
+.s-quota-period { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); cursor: pointer; }
+.s-quota-period input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+@media (pointer: coarse) {
+  .s-quota-period { min-height: var(--tap); padding-inline: 2px; }
+}
 
 /* Personal assistant setup uses the same touch targets as the connector card. */
 #museDoor :is(select, .btn) { min-height: var(--tap); }

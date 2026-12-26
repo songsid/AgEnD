@@ -343,29 +343,23 @@ export function NeedsPanel({ navKey }) {
         ${asks.map((p) => html`<${ProposalItem} key=${p.id} proposal=${p} nowMs=${nowMs} />`)}
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
-      ${verify ? html`<${ContactVerifyNeed} item=${verify} /><${PersonalRead} item=${verify} />` : null}
-      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} />` : null}
+      ${verify ? html`<${ContactVerifyNeed} item=${verify} footer=${html`<${PersonalRead} item=${verify} />`} />` : null}
+      ${updateNeed ? html`<div class="n-update-wrap"><${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} /></div>` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
         : !items.length && !asks.length && !decidedHere.length ? updateNeed || hasHidden ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
         : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config", g.items[0]?.type === "host", !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub", !g.instance && g.items[0]?.type === "backend"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? nameFor(g.instance) : g.items[0]?.type === "backend" ? tn("fleetSignIns") : g.items[0]?.type === "hub" ? tn("hubGroup") : ""}>
           <h2 class="n-group-head">${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? html`<a href=${chatPath(g.instance)} title=${g.instance}>${nameFor(g.instance)}</a>` : g.items[0]?.id==='host:monitoring-suggestion'?hostAlertText('monitoring'):g.items[0]?.type==='host'?hostAlertText('title'):g.items[0]?.type === "config" ? t("app.settings") : g.items[0]?.type === "hub" ? tn("hubGroup") : tn(g.items.some(i => i.type === "backend") ? "fleetSignIns" : "noAssignee")}</h2>
-          ${g.items.map((item) => html`<${ReadRow} key=${item.id} item=${item}>
-          ${item.id === 'host:monitoring-suggestion'
-            ? html`<a class="n-detail" key=${item.id} href=${sectionPath('notifications')+'#host-monitoring'}>${hostAlertText('suggest')}</a>`
-            : item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} />` : item.type === "contact"
+          ${g.items.map((item) => item.id === 'host:monitoring-suggestion'
+            ? html`<article key=${item.id} class="n-item"><span class="n-icon"><${Icon} name="alert" size=${18} /></span><div class="n-body"><a class="n-detail" href=${sectionPath('notifications')+'#host-monitoring'}>${hostAlertText('suggest')}</a><${PersonalRead} item=${item} /></div></article>`
+            : item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} footer=${html`<${PersonalRead} item=${item} />`} />` : item.type === "contact"
             // M-3339: a contact request or the restricted-mode suggestion — its own card (contact-needs.js; references only).
-            ? html`<${ContactNeedsItem} key=${item.id} item=${item} />`
-            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`}<//>`)}
-        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} ReadRow=${ReadRow} key="contact-suggestions" items=${suggestions} />`] : [])}
+            ? html`<${ContactNeedsItem} key=${item.id} item=${item} footer=${html`<${PersonalRead} item=${item} />`} />`
+            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`)}
+        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} footerOf=${(item) => html`<${PersonalRead} item=${item} />`} key="contact-suggestions" items=${suggestions} />`] : [])}
       <${HostDirectoryNotices} />
       <${NotifyToggle} />
     </div></div>
   </div>`;
-}
-
-function ReadRow({ item, children }) {
-  const inline = item.type === "backend" && item.reason === "backend_signin";
-  return html`${children}${inline ? null : html`<${PersonalRead} item=${item} />`}`;
 }
 
 function promptActions(item) {
@@ -582,6 +576,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("quotaGotItBusy") : tn("quotaGotIt")}
           </button>
         </div>
+        <${PersonalRead} item=${item} />
       </div>
     </article>`;
   }
@@ -599,17 +594,18 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
         ${item.subTopicPending.branch ? html`<button type="button" class="btn btn-sm" disabled=${!!pendingAck} onClick=${() => resolvePending("commit")}>${t("subTopicNeeds.commit")}</button>` : null}
         <button type="button" class="btn btn-sm btn-danger" disabled=${!!pendingAck} onClick=${() => resolvePending("discard")}>${t("subTopicNeeds.discard")}</button>
         <a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn("open")}</a>
-      </div></div></article>`;
+      </div><${PersonalRead} item=${item} /></div></article>`;
   if (item.ownerQuestion) return html`<article class="n-item">
     <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${dateTimeText(item.since)}</time></div>
     <p class="n-detail">${item.ownerQuestion.test ? tn("ownerQuestionTest") : item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
     <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
-    <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;
+    <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div><${PersonalRead} item=${item} /></div></article>`;
   if (sharedPrompt && !policyRecourse) return html`<article class="n-item" data-trust="permission">
     <div class="n-body">
       <${PromptCard} prompt=${sharedPrompt} title=${item.reason === "web_prompt" ? undefined : itemReason(item)} answer=${answer} compact=${true}
         busy=${promptBusy} confirming=${p?.confirming || fallback === "confirming"} />
       ${sharedPrompt.kind !== "status" && item.instance ? html`<a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn("open")}</a>` : null}
+      <${PersonalRead} item=${item} />
     </div>
   </article>`;
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
@@ -648,12 +644,12 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : item.deliveryCount ? tn("acknowledgeGroup", item.deliveryCount) : tn("acknowledge")}</button>` : null}
         ${(item.reason === "auth_paused" || item.reason === "backend_signin") && item.signIn && signInOffered() ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => openSignIn(item.signIn)}>${tn("signIn")}</button>` : null}
         ${item.reason === "backend_signin" && item.signInChecklist && signInOffered() ? html`<button type="button" class="btn btn-sm" disabled=${!!dismissAck} onClick=${dismissSignIn}>${dismissAck === "busy" ? tn("signInDismissing") : tn("signInDismiss")}</button>` : null}
-        ${item.type === "backend" && item.reason === "backend_signin" ? html`<${PersonalRead} item=${item} />` : null}
         ${item.type === "task" && item.card ? html`<a class="btn btn-sm" href=${`/ui/fleet?card=${encodeURIComponent(item.card.code)}`}>${tn("openCard")}</a>` : null}
         ${item.runtimeUpdate ? html`<a class="btn btn-sm" href="/settings/runtimes">${runtimeUpdateText("open")}</a>` : null}
         ${item.kiroChoice === true ? html`<a class="btn btn-sm" href="https://github.com/songsid/AgEnD/blob/main/src/general-knowledge/skills/kiro-engine-migration/SKILL.md" target="_blank" rel="noopener noreferrer">${tn("kiroMigration")}</a>` : null}
         ${item.instance ? html`<a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn(item.kiroChoice === true ? "kiroOpen" : "open")}</a>` : null}
       </div>
+      <${PersonalRead} item=${item} />
     </div>
   </article>`;
 }
@@ -737,13 +733,13 @@ function ProposalItem({ proposal: p, nowMs }) {
     <div class="n-body">
       <div class="n-title"><strong>${tn("proposalFrom", p.requested_by)}</strong><span class="n-age">${age(p.requested_at, nowMs)} · ${minutes >= 1 ? tn("expiresIn", minutes) : tn("expiresSoon")}</span></div>
       <ul class="n-detail">${proposalLines(p.summary).map((line, i) => html`<li key=${i}>${line}</li>`)}</ul>
-      <${PersonalRead} item=${proposalNeed(p)} />
       <p class="note">${tn("proposalHint")}</p>
       ${failed ? html`<p class="note n-proposal-error" role="alert">${failed}</p>` : null}
       <div class="n-actions">
         <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => decide("confirm")}>${busy ? (p.state === "applying" ? tn("applying") : tn("deciding")) : tn("approve")}</button>
         <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => decide("reject")}>${tn("reject")}</button>
       </div>
+      <${PersonalRead} item=${proposalNeed(p)} />
     </div>
   </article>`;
 }

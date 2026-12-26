@@ -14,7 +14,7 @@
       signout_unsaved: "Signed out for now, but the change could not be saved: a restart may bring the session back. This page cannot repair session storage.",
       checking: "Checking your session…", title: "Sign in to AgEnD", lead: "Enter the 6-digit code from your authenticator app, or an 8-character device sign-in code, to sign in.",
       label: "Authenticator or device sign-in code", submit: "Sign in", working: "Signing in…",
-      hint: "Paste an 8-character device sign-in code",
+      hint: "Enter a 6-digit authenticator code or paste an 8-character device sign-in code",
       nobot: "No chat bot?", nobot_body: "Ask the operator to run agend web --code on the AgEnD computer.",
       safe: "Page looks wrong after signing in?", safe_body: "Your custom CSS may be hiding something. Add ?safe=1 to the end of the address to load the page without it, then fix it or turn it off in Settings → Look.",
       refused: "The code is invalid or no longer works. Send /web in General, then press a sign-in button for a new code.",
@@ -71,7 +71,7 @@
       signout_unsaved: "暫時登出了，但變更沒能儲存：重新啟動後這個工作階段可能會回來。這個頁面無法修復工作階段的儲存問題。",
       checking: "正在確認登入狀態…", title: "登入 AgEnD", lead: "填入驗證器 App 的 6 位數驗證碼，或 8 字元的裝置登入碼，即可登入。",
       label: "驗證碼或裝置登入碼", submit: "登入", working: "登入中…",
-      hint: "也可以貼上 8 字元裝置登入碼",
+      hint: "可輸入 6 位數驗證碼，或貼上 8 字元裝置登入碼",
       nobot: "沒有聊天 bot？", nobot_body: "請管理員在 AgEnD 電腦執行 agend web --code。",
       safe: "登入後畫面不對勁？", safe_body: "可能是你的自訂 CSS 把東西藏起來了。在網址最後加上 ?safe=1，就會不套用它地載入；再到「設定 → 外觀」修正或關閉。",
       refused: "裝置登入碼無效或已失效。請在 General 傳 /web，再按登入按鈕取新碼。",
@@ -144,7 +144,7 @@
   function paint(node, text) {
     if (!node) return;
     if (typeof node.replaceChildren !== "function") { node.textContent = text; return; }
-    const terms = lang === "zh-TW" ? /(8 字元裝置登入碼|使用先前登入過的裝置|驗證器 App|驗證器|驗證碼|同一個網路|自動登入|每組|立即|直接|核准)/g : /(8-character)/g;
+    const terms = lang === "zh-TW" ? /(6 位數驗證碼|8 字元裝置登入碼|使用先前登入過的裝置|驗證器 App|驗證器|驗證碼|同一個網路|自動登入|每組|立即|直接|核准)/g : /(6-digit|8-character)/g;
     const parts = text.split(terms);
     if (parts.length === 1) { node.textContent = text; return; }
     node.replaceChildren(...parts.map((part, i) => {

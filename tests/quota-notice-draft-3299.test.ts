@@ -25,17 +25,31 @@ function mount(ctx: any, locale = "en") {
       if (!node.strings) return;
       const markup = node.strings.map((s: string, i: number) => s + (i < node.values.length ? `__slot${i}__` : "")).join("");
       const tag = markup.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0];
-      if (tag) { const value = (name: string) => { const n = tag.match(new RegExp(`${name}=__slot(\\d+)__`)); return n ? node.values[Number(n[1])] : undefined; }; return { value: value("value"), edit: value("onInput") || value("onChange") }; }
+      if (tag) {
+        const attr = (name: string) => { const n = tag.match(new RegExp(`${name}=__slot(\\d+)__`)); return n ? node.values[Number(n[1])] : undefined; };
+        return { value: attr("value"), checked: attr("checked"), edit: attr("onInput") || attr("onChange") };
+      }
       return node.values.map(search).find(Boolean);
     }; return search(vm.result);
   };
+  const checkedPeriods = () => ["session", "hourly", "daily", "weekly", "monthly"].filter(p => !!control(`qn-period-${p}`)?.checked);
   render();
   const flatten = (node: any): string => node == null ? "" : Array.isArray(node) ? node.map(flatten).join("") : typeof node !== "object" ? String(node) : node.strings ? node.strings.map((s: string, i: number) => s + flatten(node.values[i])).join("") : "";
   const options = (id: string): string[] => {
     const text = flatten(vm.result); const at = text.indexOf(`id="${id}"`); const end = text.indexOf("</select>", at);
     return [...text.slice(at, end).matchAll(/<option value=[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]!);
   };
-  return { options, summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1], after: () => flatten(vm.result).match(/data-quota-after>([^<]+)</)?.[1], value: (id: string) => control(id).value, edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); } };
+  return {
+    options,
+    summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1],
+    after: () => flatten(vm.result).match(/data-quota-after>([^<]+)</)?.[1],
+    value: (id: string) => control(id)?.value,
+    checked: (id: string) => !!control(id)?.checked,
+    checkedPeriods,
+    has: (id: string) => !!control(id),
+    edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); },
+    toggle: (id: string, checked: boolean) => { control(id).edit({ target: { checked } }); render(); },
+  };
 }
 function fixture() {
   const staged = new Map();
@@ -48,7 +62,7 @@ describe("quota notice field drafts across Settings reload", () => {
   it("keeps only edited fields, overlays new and refreshed rules, and ignores removed agents", () => {
     const { ctx, staged } = fixture(); const first = mount(ctx);
     first.edit("qn-thresholds", "25");
-    first.edit("qn-scope", "agent:worker"); first.edit("qn-thresholds", "5");
+    first.edit("qn-scope", "agent:worker"); first.edit("qn-thresholds-mode", "custom"); first.edit("qn-thresholds", "5");
     first.edit("qn-scope", "agent:retired"); first.edit("qn-enabled", "off");
     delete ctx.fleet.instances.retired;
     ctx.fleet.instances.newAgent = { quota_notice: { enabled: false } };
@@ -57,14 +71,16 @@ describe("quota notice field drafts across Settings reload", () => {
     // The panel discards staged requests on reload; the surviving draft rebuilds them.
     staged.clear();
     const next = mount(ctx);
+    expect(next.value("qn-thresholds-mode")).toBe("custom");
     expect(next.value("qn-thresholds")).toBe("25");
-    expect(next.value("qn-periods")).toBe("monthly");
+    expect(next.value("qn-periods-mode")).toBe("custom");
+    expect(next.checkedPeriods()).toEqual(["monthly"]);
     expect(staged.get("quota:defaults").request.body.quota_notice).toMatchObject({ thresholds: [25], periods: ["monthly"] });
     expect(staged.has("quota:agent:newAgent")).toBe(false);
     expect(staged.has("quota:agent:retired")).toBe(false);
     expect(Object.keys(ctx.drafts.get("quota-notices")).some(key => key.includes("retired"))).toBe(false);
     next.edit("qn-scope", "agent:newAgent"); expect(next.value("qn-enabled")).toBe("off");
-    next.edit("qn-scope", "agent:worker"); expect(next.value("qn-thresholds")).toBe("5"); expect(next.value("qn-enabled")).toBe("off"); expect(next.value("qn-periods")).toBe("daily");
+    next.edit("qn-scope", "agent:worker"); expect(next.value("qn-thresholds")).toBe("5"); expect(next.value("qn-enabled")).toBe("off"); expect(next.checkedPeriods()).toEqual(["daily"]);
     expect(staged.get("quota:agent:worker").request.body.quota_notice).toEqual({ enabled: false, thresholds: [5], periods: ["daily"] });
   });
   it("never stages deletion of an untouched refreshed worker rule", () => {
@@ -77,19 +93,20 @@ describe("quota notice field drafts across Settings reload", () => {
 
  describe("quota notice summary locale", () => {
   it("translates all zh-TW periods and colon without translating stored input", () => {
-    const { ctx } = fixture(); const view = mount(ctx, "zh-TW");
+    const { ctx, staged } = fixture(); const view = mount(ctx, "zh-TW");
     expect(view.summary()).toBe("目前生效：開啟 · 10% · 每週 · General");
-    view.edit("qn-periods", "session, hourly, daily, weekly, monthly");
+    for (const p of ["session", "hourly", "daily", "monthly"]) view.toggle(`qn-period-${p}`, true);
     expect(view.after()).toBe("儲存後：開啟 · 10% · 工作階段, 每小時, 每日, 每週, 每月 · General");
-    expect(view.value("qn-periods")).toBe("session, hourly, daily, weekly, monthly");
-    view.edit("qn-periods", "none");
+    expect(staged.get("quota:defaults").request.body.quota_notice.periods).toEqual(["session", "hourly", "daily", "weekly", "monthly"]);
+    view.edit("qn-periods-mode", "off");
     expect(view.after()).toBe("儲存後：開啟 · 10% · — · General");
+    expect(staged.get("quota:defaults").request.body.quota_notice.periods).toEqual([]);
     expect(view.summary()).toBe("目前生效：開啟 · 10% · 每週 · General");
   });
   it("keeps the English summary unchanged", () => {
     const { ctx } = fixture(); const view = mount(ctx);
     expect(view.summary()).toBe("In effect: On · 10% · weekly · General");
-    view.edit("qn-periods", "session, hourly, daily, weekly, monthly");
+    for (const p of ["session", "hourly", "daily", "monthly"]) view.toggle(`qn-period-${p}`, true);
     expect(view.after()).toBe("After saving: On · 10% · session, hourly, daily, weekly, monthly · General");
   });
 });
