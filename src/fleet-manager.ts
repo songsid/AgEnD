@@ -1248,7 +1248,7 @@ interface BackendMenuPlace extends SelectionMenuMessage {
   target?: BackendMenuTarget;
 }
 /** #2675: a card a CLI shows in place of its composer (kiro V3's Question / MCP input), posted with its answers. */
-const REMOTE_CARD_CALLBACK_RE = promptCallbackPattern(REMOTE_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(opt-\d{1,2}|sub-all|sub-\d{1,2}|back|skip|decline|cancel|text|handoff|yes-\d{1,2}|options|words)$/);
+const REMOTE_CARD_CALLBACK_RE = promptCallbackPattern(REMOTE_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(opt-\d{1,2}|sub-all|sub-\d{1,2}|back|skip|decline|cancel|text|handoff|yes-\d{1,2}|options|page-\d{1,2}|words)$/);
 /** A posted card's buttons stay this long; the card itself waits in the pane for as long as it takes. */
 const REMOTE_CARD_TIMEOUT_MS = 12 * 60 * 60_000;
 /** A reply already taken as a card's answer is remembered this long, so another bot's copy of it is dropped (#2675). */
@@ -29868,8 +29868,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       data.ack?.(promptReason("unknown"));
       return true;
     }
-    // M-5654: in chat a choice with a confirmation takes a second tap. The first passes
-    // every check an answer does, but claims nothing.
+    // M-5654: in chat a choice with a confirmation takes a second tap, and a long list comes in pages. Those presses
+    // pass every check an answer does, but claim nothing.
     const held: Array<{ entry: NonceButtonEntry; move: NonNullable<ReturnType<typeof remoteCardChatMove>> }> = [];
     const claimed = this.consumeNonceCallback(REMOTE_CARD_CALLBACK_PREFIX, REMOTE_CARD_CALLBACK_RE, data, callbackAdapterId, receivingAdapter,
       undefined, (userId, entry) => this.mayAnswerRemoteCard(userId, entry), (entry, action) => {

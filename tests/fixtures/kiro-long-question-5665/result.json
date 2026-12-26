@@ -1,0 +1,144 @@
+[
+ {
+  "version": "3.3.0",
+  "case": "sub25-36rows",
+  "want": "Choose parts [part 23]",
+  "ok": true,
+  "kiro_shows": [
+   "› Choose parts [part 23]"
+  ],
+  "keys": {
+   "Space": 24,
+   "Down": 24,
+   "Enter": 1
+  },
+  "ms": 6742
+ },
+ {
+  "version": "3.14.0",
+  "case": "sub25-36rows",
+  "want": "Choose parts [part 23]",
+  "ok": true,
+  "kiro_shows": [
+   "› Choose parts [part 23]"
+  ],
+  "keys": {
+   "Space": 24,
+   "Down": 24,
+   "Enter": 1
+  },
+  "ms": 6681
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts25-first-of-page-2",
+  "want": "host 21",
+  "ok": true,
+  "kiro_shows": [
+   "› host 21"
+  ],
+  "keys": {
+   "Down": 20,
+   "Enter": 1
+  },
+  "ms": 2852
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts25-first-of-page-2",
+  "want": "host 21",
+  "ok": true,
+  "kiro_shows": [
+   "› host 21"
+  ],
+  "keys": {
+   "Down": 20,
+   "Enter": 1
+  },
+  "ms": 2819
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts25-last",
+  "want": "host 25",
+  "ok": true,
+  "kiro_shows": [
+   "› host 25"
+  ],
+  "keys": {
+   "Down": 24,
+   "Enter": 1
+  },
+  "ms": 3379
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts25-last",
+  "want": "host 25",
+  "ok": true,
+  "kiro_shows": [
+   "› host 25"
+  ],
+  "keys": {
+   "Down": 24,
+   "Enter": 1
+  },
+  "ms": 3377
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts45-37",
+  "want": "file 37",
+  "ok": true,
+  "kiro_shows": [
+   "› file 37"
+  ],
+  "keys": {
+   "Down": 36,
+   "Enter": 1
+  },
+  "ms": 4979
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts45-37",
+  "want": "file 37",
+  "ok": true,
+  "kiro_shows": [
+   "› file 37"
+  ],
+  "keys": {
+   "Down": 36,
+   "Enter": 1
+  },
+  "ms": 4969
+ },
+ {
+  "version": "3.3.0",
+  "case": "opts45-45",
+  "want": "file 45",
+  "ok": true,
+  "kiro_shows": [
+   "› file 45"
+  ],
+  "keys": {
+   "Down": 44,
+   "Enter": 1
+  },
+  "ms": 6119
+ },
+ {
+  "version": "3.14.0",
+  "case": "opts45-45",
+  "want": "file 45",
+  "ok": true,
+  "kiro_shows": [
+   "› file 45"
+  ],
+  "keys": {
+   "Down": 44,
+   "Enter": 1
+  },
+  "ms": 6043
+ }
+]

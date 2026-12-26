@@ -33,7 +33,7 @@ import type { ReplyButtonsController } from "../reply-buttons-controller.js";
 import type { SessionAuthorizationRequests } from "../web-session-authorization.js";
 import type { FleetConfig } from "../types.js";
 import { t } from "../locale.js";
-import { REMOTE_CARD_TEXT_MAX, type RemoteCardChatStep } from "../remote-card-prompt.js";
+import { REMOTE_CARD_PAGE_OPTIONS, REMOTE_CARD_TEXT_MAX, type RemoteCardChatStep } from "../remote-card-prompt.js";
 import { renderPlaceRefs, stripPlaceRefs, webRoute, webTextLinks } from "../topic-link.js";
 import { promptOutcome, promptTime, settlePrompt, type PromptEnd } from "./settle.js";
 import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOptions, PrivateSentMessage } from "./spec.js";
@@ -182,14 +182,14 @@ export abstract class PromptMechanism {
       deadline: createdAt + lifetime,
       durableKind: opts.durable?.kind,
       selection: opts.selection,
-      ...(opts.chat ? { chat: { ...opts.chat, step: "answers" as const, shownAt: performance.now() } } : {}),
+      ...(opts.chat ? { chat: { ...opts.chat, step: { page: 1 }, shownAt: performance.now() } } : {}),
     };
     entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
 
     try {
-      const chat = opts.chat?.view("answers") ?? opts;
+      const chat = opts.chat?.view({ page: 1 }) ?? opts;
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
       const literal = !!opts.extra?.policySave || opts.extra?.needsAction?.literal === true;
       const posted = literal ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, chat.message, opts.threadId ? { threadId: opts.threadId } : undefined);
@@ -484,7 +484,8 @@ export abstract class PromptMechanism {
 
   /**
    * The choices chat may offer beside `text`, on the first post and on every later step. An approval that does not fit
-   * one message keeps only its refusals (and the way back to them) in chat, from then on: the rest is the dashboard's.
+   * one message keeps only its refusals (and the way back to them, over every page) in chat, from then on: the rest is
+   * the dashboard's.
    */
   private offeredInChat<C extends { action: string }>(entry: NonceButtonEntry, text: string, choices: readonly C[]): C[] {
     const card = entry.remoteCard;
@@ -493,14 +494,15 @@ export abstract class PromptMechanism {
     if (card?.approval && !entry.chatActions && stripPlaceRefs(text).length > limit) {
       // Use whole option titles, never a clipped label or the option position.
       const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i;
-      entry.chatActions = new Set(["options", ...card.options.filter(o => refusal.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
+      const pages = Math.ceil(card.options.length / REMOTE_CARD_PAGE_OPTIONS);
+      entry.chatActions = new Set(["options", ...Array.from({ length: pages > 1 ? pages : 0 }, (_, i) => `page-${i + 1}`), ...card.options.filter(o => refusal.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
     }
     const allowed = entry.chatActions;
     return allowed ? choices.filter(c => allowed.has(c.action)) : [...choices];
   }
 
   /**
-   * M-5654: show another step of a prompt's chat message (its confirm step, or its answers again). Nothing is answered
+   * M-5654: show another step of a prompt's chat message (its confirm step, a page of its answers). Nothing is answered
    * and the prompt stays open. When the step could not be shown, the presser is told and the old step stands, so a
    * confirm press is never taken for words the person may not have seen.
    */
