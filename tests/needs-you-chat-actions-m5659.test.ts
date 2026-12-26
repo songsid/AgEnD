@@ -3,6 +3,7 @@
  * (try again, close), an agent's first Hub sharing policy, a sub-topic's uncommitted work (keep, commit, discard), and a
  * contact request's card in General (a link). Real FleetManager and hub; every adapter is an inert double.
  * A decision that can't be undone is never on the list itself: its button posts a card that says what happens first.
+ * A sub-topic's card names a folder, a branch and files: it is a direct message to the presser, never in the channel.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,20 +31,35 @@ function rig(platform: Platform = "discord") {
   const fm = new FleetManager(dir) as any;
   cleanup.push(() => { fm.needsYou?.stop(); fm.hubPolicyAttention?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); });
   const adapterId = `${platform}-test`, place = PLACE[platform];
-  const channel = { id: adapterId, type: platform, mode: "topic", group_id: place.chat, access: { mode: "locked", allowed_users: ["admin"] } };
+  const channel = { id: adapterId, type: platform, mode: "topic", group_id: place.chat, access: { mode: "locked", allowed_users: ["admin", "admin2"] } };
   let n = 1000;
-  const messages = new Map<string, { text: string; choices: Choice[]; type: string }>();
+  const messages = new Map<string, { text: string; choices: Choice[]; type: string; dm?: string }>();
+  /** Everything ever said in the group: posts and edits, never a direct message. */
+  const channel_ = [] as string[];
+  const dmChat = (user: string): string => platform === "discord" ? `dm-${user}` : user;
+  const edited = (chat: string, id: string, next: { text: string; choices: Choice[]; type: string }): void => {
+    const dm = messages.get(id)?.dm;
+    expect(chat).toBe(dm ? dmChat(dm) : place.chat);
+    if (!dm) channel_.push(next.text);
+    messages.set(id, { ...next, ...(dm ? { dm } : {}) });
+  };
   const adapter = {
     type: platform, id: adapterId, getBotUserId: () => "bot",
     notifyAlert: vi.fn(async (chatId: string, alert: Alert, opts?: { threadId?: string }) => {
       const messageId = String(++n);
+      channel_.push(alert.message);
       messages.set(messageId, { text: alert.message, choices: alert.choices ?? [], type: alert.type });
       return { messageId, chatId, threadId: opts?.threadId };
     }),
-    editAlert: vi.fn(async (_c: string, id: string, alert: Alert) => { messages.set(id, { text: alert.message, choices: alert.choices ?? [], type: alert.type }); }),
-    editMessage: vi.fn(async (_c: string, id: string, text: string) => { messages.set(id, { text, choices: [], type: "text" }); }),
-    editMessageRemoveButtons: vi.fn(async (_c: string, id: string, text: string) => { messages.set(id, { text, choices: [], type: "text" }); }),
-    sendText: vi.fn(async () => ({ messageId: String(++n) })), deleteMessage: vi.fn(async (_c: string, id: string) => { messages.delete(id); }),
+    editAlert: vi.fn(async (c: string, id: string, alert: Alert) => { edited(c, id, { text: alert.message, choices: alert.choices ?? [], type: alert.type }); }),
+    editMessage: vi.fn(async (c: string, id: string, text: string) => { edited(c, id, { text, choices: [], type: "text" }); }),
+    editMessageRemoveButtons: vi.fn(async (c: string, id: string, text: string) => { edited(c, id, { text, choices: [], type: "text" }); }),
+    sendText: vi.fn(async (_c: string, text: string) => { channel_.push(text); return { messageId: String(++n) }; }),
+    sendDirect: vi.fn(async (user: string, text: string, opts?: { choices?: Choice[] }) => {
+      const messageId = String(++n);
+      messages.set(messageId, { text, choices: opts?.choices ?? [], type: "direct", dm: user });
+      return { messageId, chatId: dmChat(user) };
+    }), deleteMessage: vi.fn(async (_c: string, id: string) => { messages.delete(id); }),
   };
   fm.fleetConfig = { defaults: {}, channels: [channel], instances: {
     general: { general_topic: true, topic_id: place.topic, working_directory: dir }, agent: { topic_id: place.agent, working_directory: dir },
@@ -65,12 +81,13 @@ function rig(platform: Platform = "discord") {
     const choice = from?.[1].choices.find(c => c.label.startsWith(label));
     if (!from || !choice) throw new Error(`no button "${label}" among ${JSON.stringify(from?.[1].choices.map(c => c.label))}`);
     let said: string | undefined;
-    await fm.dispatchAdapterCallback({ chatId: place.chat, threadId: place.topic, messageId: from[0], userId: user, username: user, callbackData: choice.id,
+    const dm = messages.get(from[0])?.dm;
+    await fm.dispatchAdapterCallback({ ...(dm ? { chatId: dmChat(dm) } : { chatId: place.chat, threadId: place.topic }), messageId: from[0], userId: user, username: user, callbackData: choice.id,
       humanOrigin: nativeHumanOrigin(platform, adapterId, user, user, false, null, { anchor: from[0], event: "event" }), ack: (notice?: string) => { said ??= notice; }, ...over }, adapterId, adapter);
     await settle();
     return said;
   };
-  return { fm, adapter, adapterId, place, messages, contact, start, settle, list, card, press };
+  return { fm, adapter, adapterId, place, messages, said: channel_, contact, start, settle, list, card, press };
 }
 
 const hold = (over: Record<string, unknown> = {}) => ({ id: "hold:q1", kind: "hold" as const, agent: "agent", messageId: "m", exposureId: "e", since: Date.parse("2026-12-26T03:50:00Z"), close: true, retry: true, ...over });
@@ -150,13 +167,14 @@ describe.each(["discord", "telegram"] as const)("Needs you in chat, on %s", plat
     for (const [label, action] of [["Keep", "keep"], ["Commit to the branch", "commit"], ["Discard", "discard"]] as const) {
       const r = rig(platform), s = withSubTopic(r);
       await r.start();
-      expect(await r.press(r.list(), "Keep or discard")).toBe(t("needs.action_posted"));
+      expect(await r.press(r.list(), "Keep or discard")).toBe(t("needs.action_dm"));
       expect(s.resolve).not.toHaveBeenCalled();
       const text = r.card()![1].text;
       for (const part of ["Try the parser", "/work/try-the-parser", "sub/try-the-parser", "src/a.ts", "src/b.ts"]) expect(text).toContain(part);
       await r.press(r.card(), label);
       expect(s.resolve).toHaveBeenCalledExactlyOnceWith("agent-sub1", action, "decision-1", expect.any(Function));
       expect((s.resolve.mock.calls[0]![3] as () => boolean)()).toBe(true);
+      for (const secret of ["/work", "sub/try-the-parser", "src/a.ts"]) expect(r.said.join("\n")).not.toContain(secret);
       r.fm.needsYou.stop(); r.fm.needsYou = null; vi.useRealTimers();
     }
   });
@@ -251,14 +269,63 @@ describe("the checks stay", () => {
     expect(r.card()![1].choices.map(c => c.label)).toEqual(["Keep", "Discard"]);
   });
 
-  it("a long list of files is cut with their number, within Discord's 2,000 characters; formatting and mentions stay plain text", async () => {
-    const r = rig(); withSubTopic(r, { title: "a ```b``` @everyone", files: Array.from({ length: 300 }, (_, i) => `src/${"deep/".repeat(20)}file-${i}.ts`) });
+  it("a list of files that is cut offers Keep only, says where to commit or discard, and refuses a forged press", async () => {
+    const r = rig(), s = withSubTopic(r, { title: "a ```b``` @everyone", files: Array.from({ length: 300 }, (_, i) => `src/${"deep/".repeat(20)}file-${i}.ts`) });
     await r.start(); await r.press(r.list(), "Keep or discard");
-    const alert = r.adapter.notifyAlert.mock.calls.at(-1)![1];
-    expect(alert.message.length).toBeLessThanOrEqual(1_900);
-    expect(alert.message).toContain("300");
-    expect(alert.message).not.toContain("```");
-    expect(alert.literalText).toBe(true);
+    const card = r.card()!;
+    expect(card[1].text.length).toBeLessThanOrEqual(2_000);
+    expect(card[1].text).toContain("(300)");
+    expect(card[1].text).toContain(t("needs.sub_topic_files_cut"));
+    expect(card[1].text).not.toContain(t("needs.sub_topic_discard_note"));
+    expect(card[1].text.split("```")).toHaveLength(3);   // its own fence alone: a title can't end it
+    expect(card[1].choices.map(c => c.label)).toEqual(["Keep"]);
+    for (const verb of ["commit", "discard"]) {
+      const forged: [string, { choices: Choice[] }] = [card[0], { choices: [{ label: "x", id: card[1].choices[0]!.id.replace(/keep$/, verb) }] }];
+      await r.press(forged, "x");
+    }
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+
+  it("no direct message possible: the presser is sent to the web, and the channel learns nothing", async () => {
+    for (const broken of ["refused", "absent"] as const) {
+      const r = rig(), s = withSubTopic(r);
+      if (broken === "absent") delete (r.adapter as { sendDirect?: unknown }).sendDirect;
+      else r.adapter.sendDirect.mockRejectedValue(new Error("Cannot send messages to this user"));
+      await r.start();
+      const posts = r.adapter.notifyAlert.mock.calls.length;
+      expect(await r.press(r.list(), "Keep or discard")).toBe(t("needs.action_dm_failed"));
+      expect(r.adapter.notifyAlert.mock.calls).toHaveLength(posts);
+      for (const secret of ["/work", "sub/try-the-parser", "src/a.ts"]) expect(r.said.join("\n")).not.toContain(secret);
+      expect(s.resolve).not.toHaveBeenCalled();
+      expect([...r.fm.pendingNonceButtons.values()].some((e: { prefix: string }) => e.prefix === "needs-card:")).toBe(false);
+      r.fm.needsYou.stop(); r.fm.needsYou = null; vi.useRealTimers();
+    }
+  });
+
+  it("two administrators each get their own; neither answers the other's, and a decision retires both", async () => {
+    const r = rig(), s = withSubTopic(r);
+    await r.start();
+    await r.press(r.list(), "Keep or discard"); const one = r.card()!;
+    await r.press(r.list(), "Keep or discard", "admin2"); const two = r.card()!;
+    expect(r.messages.get(one[0])!.choices).toHaveLength(3);   // the first one's stays usable
+    await r.press(one, "Discard", "admin2");
+    expect(s.resolve).not.toHaveBeenCalled();
+    s.resolve.mockImplementation(async () => { s.state.list = []; return { ok: true }; });
+    await r.press(two, "Keep", "admin2");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+    await r.settle(10_000);
+    expect(r.messages.get(one[0])!.choices).toEqual([]);
+    expect(r.messages.get(one[0])!.text).toContain(t("needs.action_gone"));
+  });
+
+  it("an agent without a chat of its own: a held question on the list can be answered by an admin of the bot that shows it", async () => {
+    const r = rig(), h = withHold(r);
+    r.fm.fleetConfig.instances.agent = { working_directory: "/w", runtime: "windows", native_adapter: "exec", native_agent_id: "12345678-1234-4321-abcd-123456789012" };
+    await r.start();
+    expect(await r.press(r.list(), "Try again")).toBe("Asked the Hub again.");
+    expect(h.retry).toHaveBeenCalledTimes(1);
+    await r.press(r.list(), "Close question", "member"); await r.press(r.list(), "Close question");
+    expect(r.card()![1].text).toContain("closing is final");
   });
 });
 
@@ -271,6 +338,15 @@ describe("the list itself", () => {
       setLocale(locale);
       expect(t("needs.reason.sub_topic_uncommitted"), locale).not.toBe("needs.reason.sub_topic_uncommitted");
     }
+  });
+
+  it("a title that mentions somebody pings nobody from the list", async () => {
+    const r = rig(); withSubTopic(r, { title: "look\n@everyone <@123456789> <@&987654321>" });
+    await r.start();
+    const line = r.list()![1].text;
+    expect(line).toContain("look");
+    expect(line).not.toMatch(/@everyone|<@/);
+    expect(line.split("\n").filter(l => l.startsWith("•"))).toHaveLength(1);
   });
 
   it("every line it shows that can be answered here has its buttons", () => {

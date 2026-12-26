@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
+import { neutralizeWebEchoText } from "./web-channel-echo.js";
 import {
   chatVerbs, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
   type BackendSignInInput, type ChatVerb, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
@@ -125,7 +126,7 @@ export interface NeedsYouHubContext {
    */
   taskAction?(action: TaskAction): { ok: boolean; message: string };
   /** M-5659: a press on one of needs-you-actions.ts's buttons, already checked (who, where, whose item): what to tell the presser. */
-  itemAction?(verb: ItemVerb, itemId: string, place: { adapterId: string; chatId: string; threadId?: string }): Promise<string>;
+  itemAction?(verb: ItemVerb, itemId: string, place: { adapterId: string; chatId: string; threadId?: string; userId: string }): Promise<string>;
   /** M-5659: the list was derived again. */
   itemsChanged?(items: readonly NeedsYouItem[]): void;
   settings(): { liveMessage: boolean; dm: boolean };
@@ -440,10 +441,11 @@ export class NeedsYouHub {
     });
   }
 
-  /** M-5659: an item as it is now, derived again: a decision never rests on the last render. */
-  currentItem(id: string): NeedsYouItem | undefined {
+  /** M-5659: an item as it is now, derived again, if this world's chats may show it: a decision never rests on the last render. */
+  currentItem(id: string, world: string): NeedsYouItem | undefined {
     this.recompute();
-    return this.stopped ? undefined : this.items.find(item => item.id === id);
+    const item = this.stopped ? undefined : this.items.find(i => i.id === id);
+    return item && this.inWorld(item, world) ? item : undefined;
   }
 
   recompute(): void {
@@ -650,7 +652,7 @@ export class NeedsYouHub {
       return this.ctx.t("needs.connector_signin_line", this.ctx.t("needs.reason.connector_signin", c.connectors.join(this.ctx.t("needs.mcp_missing_sep"))),
         this.ctx.t("needs.connector_signin_step"));
     }
-    if (item.subTopicPending) return this.ctx.t("needs.reason.sub_topic_uncommitted", item.subTopicPending.title);
+    if (item.subTopicPending) return this.ctx.t("needs.reason.sub_topic_uncommitted", neutralizeWebEchoText(item.subTopicPending.title.replace(/\s+/g, " ")));
     if (item.hubRetry || item.hubClose) return this.ctx.t("needs.hub_hold_line");
     if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
     if (item.hubUnanswered) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_unanswered",
@@ -818,7 +820,7 @@ export class NeedsYouHub {
       return true;
     }
     if (entry.verb in ITEM_VERB_LABEL) {
-      const answer = this.ctx.itemAction?.(entry.verb as ItemVerb, entry.itemId, { adapterId, chatId: entry.chatId, ...(entry.threadId !== undefined ? { threadId: entry.threadId } : {}) })
+      const answer = this.ctx.itemAction?.(entry.verb as ItemVerb, entry.itemId, { adapterId, chatId: entry.chatId, ...(entry.threadId !== undefined ? { threadId: entry.threadId } : {}), userId: data.userId })
         ?? Promise.resolve(this.ctx.t("needs.action_gone"));
       void answer.then(text => data.ack?.(text), err => {
         this.ctx.log("warn", "Needs you: an action from the chat failed", { verb: entry.verb, err: String((err as Error)?.message ?? err) });

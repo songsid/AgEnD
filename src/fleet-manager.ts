@@ -10311,14 +10311,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private readonly needsYouActions = new NeedsYouActions({
     t: (key, ...args) => t(key, ...args),
     now: () => Date.now(),
-    current: id => this.shuttingDown ? undefined : this.needsYou?.currentItem(id),
+    current: (id, adapterId) => this.shuttingDown ? undefined : this.needsYou?.currentItem(id, adapterId),
     instanceName: instance => this.needsYouInstanceName(instance),
     post: async (card, place) => {
       const adapter = this.adapters.get(place.adapterId);
       if (!adapter || this.shuttingDown) return null;
       try {
-        return await this.postNonceButtonPromptOrThrow({ prefix: NEEDS_CARD_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: card.instance, adapter, ...place,
-          message: card.message, choices: card.choices, timeoutMs: card.timeoutMs, expiredText: t("needs.action_expired"), extra: { needsAction: card.card } });
+        const { to } = card;
+        return await this.postNonceButtonPromptOrThrow({ prefix: NEEDS_CARD_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: card.instance, adapter, adapterId: place.adapterId,
+          // A direct message has no topic: its press comes from the private chat alone.
+          chatId: to ?? place.chatId, ...(to === undefined && place.threadId !== undefined ? { threadId: place.threadId } : {}),
+          message: card.message, choices: card.choices, timeoutMs: card.timeoutMs, expiredText: t("needs.action_expired"),
+          extra: { needsAction: card.card, ...(to !== undefined ? { requesterUserId: to } : {}) },
+          ...(to !== undefined ? { deliver: async choices => {
+            if (!adapter.sendDirect) throw new Error("DM unavailable");
+            const text = adapter.type === "discord" ? ["```", card.message, "```"].join("\n") : card.message;
+            return withinBudget(adapter.sendDirect(to, text, { choices, disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 10_000);
+          } } : {}) });
       } catch (err) { this.logger.warn({ err: (err as Error).message, kind: card.card.kind }, "Could not post a Needs you card"); return null; }
     },
     retire: (nonce, text) => {
@@ -10346,7 +10355,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry, action } = claimed;
-    const text = await this.needsYouActions.decide(entry.needsAction!, action, adapterId, actor);
+    const text = await this.needsYouActions.decide(entry.needsAction!, entry.nonce ?? "", action, adapterId, actor);
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
   }

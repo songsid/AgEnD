@@ -564,6 +564,8 @@ const enMessages = {
     "needs.ack_not_this_world": "This item now belongs to another bot's list.",
     // M-5659: decisions taken from the chat's list (needs-you-actions.ts).
     "needs.action_posted": "The details and the buttons are in the message I just posted.",
+    "needs.action_dm": "I sent you the details and the buttons in a direct message.",
+    "needs.action_dm_failed": "I couldn't send you a direct message. Decide this on the web, under Needs you.",
     "needs.action_post_failed": "Could not post the details here. Try again, or open Needs you on the web.",
     "needs.action_gone": "This has already changed. Use the current Needs you list.",
     "needs.action_replaced": "Use the newer message for this.",
@@ -596,6 +598,7 @@ const enMessages = {
     "needs.sub_topic_unchecked": "AgEnD can't check what this worktree holds (for example, a nested repository), so Discard keeps it. Clean it up in {0} yourself, then choose Discard again.",
     "needs.sub_topic_files": "Uncommitted files ({0})",
     "needs.sub_topic_files_more": "… and {0} more",
+    "needs.sub_topic_files_cut": "There are too many files to list here, so only Keep is offered. Commit or discard on the web, under Needs you.",
     "needs.sub_topic_keep": "Keep",
     "needs.sub_topic_commit": "Commit to the branch",
     "needs.sub_topic_discard": "Discard",
@@ -3195,6 +3198,8 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.ack_not_this_world": "這一項現在屬於另一個 bot 的清單。",
     // M-5659：從聊天清單直接決定（needs-you-actions.ts）。
     "needs.action_posted": "詳細內容和按鈕在我剛發的那則訊息裡。",
+    "needs.action_dm": "詳細內容和按鈕已經用私訊傳給你。",
+    "needs.action_dm_failed": "無法私訊給你，請到網頁的「等你處理」決定。",
     "needs.action_post_failed": "無法在這裡發出詳細內容，請再試一次，或到網頁的「等你處理」處理。",
     "needs.action_gone": "這一項已經有變化，請使用最新的「等你處理」清單。",
     "needs.action_replaced": "請使用較新的那則訊息。",
@@ -3227,6 +3232,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.sub_topic_unchecked": "AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫），所以「捨棄」會保留它。請自行到 {0} 清理，再選一次「捨棄」。",
     "needs.sub_topic_files": "尚未提交的檔案（{0}）",
     "needs.sub_topic_files_more": "…還有 {0} 個",
+    "needs.sub_topic_files_cut": "檔案太多，這裡列不完，所以只能選「保留」。要提交或捨棄，請到網頁的「等你處理」。",
     "needs.sub_topic_keep": "保留",
     "needs.sub_topic_commit": "提交到分支",
     "needs.sub_topic_discard": "捨棄",

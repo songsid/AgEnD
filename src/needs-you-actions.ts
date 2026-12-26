@@ -2,7 +2,8 @@
  * M-5659: the Needs you decisions that need more than one line, taken from the chat. The list (needs-you-hub.ts) shows one
  * line per item, so its button posts a card in the same place: what is decided, in full, with the real choices on it. Held
  * Hub work asks again straight from the list, as on the web; closing it, a first Hub policy and a sub-topic's uncommitted
- * work go through a card.
+ * work go through a card. A sub-topic's card names a folder on this computer, a branch and files: it goes only to the
+ * administrator who pressed, as a direct message, and never to the channel when that fails.
  *
  * A card is a nonce prompt (prompts/mechanism.ts): one claim, bound to its message and place, a Fleet administrator of that
  * bot. On top of that a press needs a person the platform vouches for, and decides only the item exactly as the card showed
@@ -26,13 +27,15 @@ export interface NeedsCardPost {
   message: string;
   choices: Array<{ action: string; label: string }>;
   timeoutMs: number;
+  /** Only this person gets it, as a direct message, and only they may answer it. */
+  to?: string;
 }
 
 export interface NeedsYouActionsHost {
   t(key: string, ...args: Array<string | number>): string;
   now(): number;
-  /** The item as it is now (derived again), or undefined once nothing waits. */
-  current(itemId: string): NeedsYouItem | undefined;
+  /** The item as it is now (derived again), or undefined once nothing waits or that bot's chats may not show it. */
+  current(itemId: string, adapterId: string): NeedsYouItem | undefined;
   instanceName(instance: string): string;
   /** Post a card; its nonce, or null when it could not be posted. */
   post(card: NeedsCardPost, place: NeedsPlace): Promise<string | null>;
@@ -46,7 +49,7 @@ export interface NeedsYouActionsHost {
   log(message: string, extra: Record<string, unknown>): void;
 }
 
-export interface NeedsPlace { adapterId: string; chatId: string; threadId?: string }
+export interface NeedsPlace { adapterId: string; chatId: string; threadId?: string; /** Who pressed. */ userId: string }
 
 /** What a decision is about: a card made for another occurrence, other choices or another review answers nothing. */
 export function decisionOf(item: NeedsYouItem): string {
@@ -56,9 +59,11 @@ export function decisionOf(item: NeedsYouItem): string {
 /** One line of somebody else's words inside a card: no line breaks or invisible characters, nothing that ends its fence. */
 const plain = (text: string): string => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/```/g, "'''");
 
+const slotOf = (itemId: string, userId: string | undefined): string => JSON.stringify([itemId, userId ?? null]);
+
 export class NeedsYouActions {
-  /** The open card of each item: one at a time, so two of them never offer the same decision. */
-  private readonly open = new Map<string, { nonce: string; shown: string }>();
+  /** The open cards: one per item in its channel, one per item and person for a direct message. */
+  private readonly open = new Map<string, { nonce: string; shown: string; itemId: string; adapterId: string }>();
   private readonly posting = new Set<string>();
 
   constructor(private readonly host: NeedsYouActionsHost) {}
@@ -66,50 +71,52 @@ export class NeedsYouActions {
   /** A press on the list. What the presser is told; the caller checked who and where. */
   async press(verb: ChatVerb, itemId: string, place: NeedsPlace): Promise<string> {
     const { host } = this;
-    const item = host.current(itemId);
-    if (!item || item.owner !== place.adapterId) return host.t("needs.action_gone");
+    const item = host.current(itemId, place.adapterId);
+    if (!item) return host.t("needs.action_gone");
     if (verb === "retry") return item.hubRetry ? this.retry(item.id) : host.t("needs.action_gone");
     const kind = verb === "close" ? "close" : verb === "policy" ? "policy" : verb === "work" ? "work" : null;
     const card = kind && this.cardFor(kind, item);
     if (!card) return host.t("needs.action_gone");
-    if (this.posting.has(item.id)) return host.t("needs.action_posted");
-    this.posting.add(item.id);
+    const direct = kind === "work", slot = slotOf(item.id, direct ? place.userId : undefined);
+    const posted = host.t(direct ? "needs.action_dm" : "needs.action_posted");
+    if (this.posting.has(slot)) return posted;
+    this.posting.add(slot);
     try {
-      const nonce = await host.post(card, place);
-      if (!nonce) return host.t("needs.action_post_failed");
-      const earlier = this.open.get(item.id);
-      this.open.set(item.id, { nonce, shown: card.card.shown });
+      const nonce = await host.post(direct ? { ...card, to: place.userId } : card, place);
+      if (!nonce) return host.t(direct ? "needs.action_dm_failed" : "needs.action_post_failed");
+      const earlier = this.open.get(slot);
+      this.open.set(slot, { nonce, shown: card.card.shown, itemId: item.id, adapterId: place.adapterId });
       if (earlier) host.retire(earlier.nonce, host.t("needs.action_replaced"));
-      return host.t("needs.action_posted");
-    } finally { this.posting.delete(item.id); }
+      return posted;
+    } finally { this.posting.delete(slot); }
   }
 
   /** The list was derived again: a card whose decision was made elsewhere, or is another one now, loses its buttons. */
   reconcile(items: readonly NeedsYouItem[]): void {
     if (this.open.size === 0) return;
     const now = new Map(items.map(item => [item.id, item]));
-    for (const [id, card] of this.open) {
-      const item = now.get(id);
+    for (const [slot, card] of this.open) {
+      const item = now.get(card.itemId);
       if (item && decisionOf(item) === card.shown) continue;
-      this.open.delete(id);
+      this.open.delete(slot);
       this.host.retire(card.nonce, this.host.t("needs.action_gone"));
     }
   }
 
   /** The nonce of a card was claimed: do what its button says. Returns the outcome the card shows. */
-  async decide(card: NeedsActionCard, action: string, adapterId: string, actor: () => ContactPerson | null): Promise<string> {
+  async decide(card: NeedsActionCard, nonce: string, action: string, adapterId: string, actor: () => ContactPerson | null): Promise<string> {
     const { host } = this;
-    this.open.delete(card.itemId);
+    for (const [slot, open] of this.open) if (open.nonce === nonce) this.open.delete(slot);
     if (card.kind === "close" && action === "cancel") return host.t("needs.hub_close_kept");
-    const item = host.current(card.itemId), person = actor();
+    const item = host.current(card.itemId, adapterId), person = actor();
     if (!person) return host.t("needs.action_failed");
-    if (!item || item.owner !== adapterId || decisionOf(item) !== card.shown) return host.t("needs.action_gone");
+    if (!item || decisionOf(item) !== card.shown) return host.t("needs.action_gone");
     try {
       if (card.kind === "close") return await this.close(item, person);
       if (card.kind === "policy") return await this.policy(item, action, actor);
       return await this.work(item, action, () => {
         const latest = actor();
-        return !!latest && latest.userId === person.userId && host.current(card.itemId)?.owner === adapterId;
+        return !!latest && latest.userId === person.userId && host.current(card.itemId, adapterId) !== undefined;
       });
     } catch (err) {
       host.log("a decision from the chat failed", { kind: card.kind, err: String((err as Error)?.message ?? err) });
@@ -138,6 +145,8 @@ export class NeedsYouActions {
   private async work(item: NeedsYouItem, action: string, stillAdmitted: () => boolean): Promise<string> {
     const { t } = this.host, pending = item.subTopicPending!;
     if (action !== "keep" && action !== "commit" && action !== "discard") return t("needs.action_gone");
+    // Only what this very card offers: a cut list offers neither Commit nor Discard.
+    if (!this.cardFor("work", item)?.choices.some(c => c.action === action)) return t("needs.action_gone");
     const result = await this.host.resolveWork(pending.child, action, pending.id, stillAdmitted);
     // The reason can hold a hook's output or a path: it stays in the log, never in the chat.
     if ("error" in result) {
@@ -167,28 +176,30 @@ export class NeedsYouActions {
     }
     const work = item.subTopicPending;
     if (!work) return null;
-    const head = [
+    const head = (note: string) => [
       t("needs.sub_topic_title", plain(work.title).slice(0, 120), plain(work.path)),
-      work.branch ? t("needs.sub_topic_branch", plain(work.branch)) : t("needs.sub_topic_no_branch"),
-      work.unchecked ? t("needs.sub_topic_unchecked", plain(work.path)) : t("needs.sub_topic_discard_note"),
+      work.branch ? t("needs.sub_topic_branch", plain(work.branch)) : t("needs.sub_topic_no_branch"), note,
     ].join("\n");
-    return { ...base(true), message: this.withFiles(head, work.files ?? []), choices: [
+    const files = work.files ?? [];
+    const full = this.withFiles(head(work.unchecked ? t("needs.sub_topic_unchecked", plain(work.path)) : t("needs.sub_topic_discard_note")), files);
+    // Nobody commits or discards files the card could not name: with a list that is cut, only Keep is offered here.
+    return { ...base(true), message: full.cut ? this.withFiles(head(t("needs.sub_topic_files_cut")), files).text : full.text, choices: [
       { action: "keep", label: t("needs.sub_topic_keep") },
-      ...(work.branch ? [{ action: "commit", label: t("needs.sub_topic_commit") }] : []),
-      { action: "discard", label: t("needs.sub_topic_discard") },
+      ...(work.branch && !full.cut ? [{ action: "commit", label: t("needs.sub_topic_commit") }] : []),
+      ...(full.cut ? [] : [{ action: "discard", label: t("needs.sub_topic_discard") }]),
     ] };
   }
 
   /** The reviewed files under the text, as many as fit; the rest is counted, never dropped in silence. */
-  private withFiles(head: string, files: readonly string[]): string {
-    if (files.length === 0) return head;
+  private withFiles(head: string, files: readonly string[]): { text: string; cut: boolean } {
+    if (files.length === 0) return { text: head, cut: false };
     let text = `${head}\n\n${this.host.t("needs.sub_topic_files", files.length)}`;
     for (const [i, file] of files.entries()) {
       const line = `\n- ${plain(file)}`, rest = `\n${this.host.t("needs.sub_topic_files_more", files.length - i)}`;
       const reserve = i < files.length - 1 ? rest.length : 0;
-      if (text.length + line.length + reserve > NEEDS_CARD_MAX_CHARS) return text + rest;
+      if (text.length + line.length + reserve > NEEDS_CARD_MAX_CHARS) return { text: text + rest, cut: true };
       text += line;
     }
-    return text;
+    return { text, cut: false };
   }
 }
