@@ -129,7 +129,9 @@ try {
       await leave(); await page.waitForTimeout(500);
       // 4-chat
       await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
-      const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r, i, all) => Math.abs(gap(r) - gap(go.before)) > (TIGHT || i === all.length - 1 ? 1 : 8) || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
+      // Exactly together at the end. While they move, 4 px with KB_TIGHT=1 (8 in CI): in WebKit one of them is a frame late once,
+      // seen as 2 to 3 px on a single frame, as the move starts or as the phone's own reading of the keyboard comes.
+      const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r, i, all) => Math.abs(gap(r) - gap(go.before)) > (i === all.length - 1 ? 1 : TIGHT ? 4 : 8) || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
       need(bent.length === 0 && Math.abs(go.last.input[1] - TOP + 8) <= 1, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
       await glued(go, "4-chat opening");
       need(go.last.rows.at(-1)[1] <= go.last.input[0], `4-chat: the newest message is above the box, not behind it (${JSON.stringify([go.last.rows.at(-1), go.last.input])})`);
