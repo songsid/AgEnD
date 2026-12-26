@@ -657,6 +657,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--surface-2); outline: none; }
 .menu-item.danger { color: var(--danger); }
 .menu-item:disabled { opacity: 0.45; }
+.menu-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--s-1) 0; }
+.menu-item-hint { color: var(--text-2); font-size: var(--fs-xs); line-height: 1.35; white-space: normal; font-weight: var(--fw-regular); }
+.menu-sep { height: 1px; margin: var(--s-1) var(--s-2); background: var(--border); }
 /* #2196: a group's heading in a menu (Page colours) and its radio items (the chosen one ticked). */
 .menu-heading { padding: var(--s-2) var(--s-3) var(--s-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); border-top: 1px solid var(--border); margin-top: var(--s-1); }
 .menu-heading:first-child { border-top: 0; margin-top: 0; }
@@ -985,7 +988,11 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .row-item.is-off { opacity: 0.62; }
 .row-item.sched { flex-wrap: nowrap; }
 .row-item.sched .sched-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
-.sched-actions { display: inline-flex; flex: none; gap: var(--s-1); }
+.sched-actions, .team-actions { display: inline-flex; align-items: center; flex: none; gap: var(--s-1); }
+.team-menu { flex: none; }
+.team-menu .menu-list { max-width: min(220px, calc(100vw - 24px)); transform: translateX(var(--menu-shift, 0px)); }
+.team-menu .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
+@media (max-width: 899px), (pointer: coarse) { .team-menu > .icon-btn, .team-menu .menu-item { min-height: var(--tap); min-width: var(--tap); } }
 .sched-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-sub { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sched-sub { white-space: normal; } }   /* a phone: the run time wraps rather than being cut */
@@ -4993,7 +5000,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-agents-list > .s-list-columns { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
 .p-settings .s-agents-list > .s-group:nth-child(2) > .s-group-head { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
 .p-settings .s-agent-menu { flex: none; }
-.p-settings .s-agent-menu .menu-list { max-height: 280px; overflow-y: auto; }
+.p-settings .s-agent-menu .menu-list { min-width: 240px; max-width: min(320px, calc(100vw - 24px)); max-height: 280px; overflow-y: auto; transform: translateX(var(--menu-shift, 0px)); }
 .p-settings .s-agent-menu .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
 .p-settings .s-agent-menu .menu-list.menu-compact { max-height: 180px; }
 .p-settings .s-agent-menu .menu-list.menu-short { max-height: 96px; }

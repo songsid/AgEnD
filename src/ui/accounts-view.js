@@ -541,6 +541,18 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, onV
   // M-4801: this host's row is the usage panel's "Manage this account" target (its id) and links back with View usage.
   const anchor = machine ? null : accountAnchor(row.backend || cli.backend, row.profile);
   const canViewUsage = !!anchor && typeof onViewUsage === "function" && row.state !== "not_signed_in" && row.state !== "not_installed";
+  const canSwitch = canSignOut && !machine && !row.profile && !!row.signIn;
+  const canManagedRemove = managed && !!row.credential?.kind;
+  const canNamedRemove = manageable && !!row.profile && typeof onRemove === "function";
+  const earlyMenuItems = [
+    canSwitch ? { key: "switch", label: manageWords.switchAccount(), icon: "refresh", itemClass: "s-account-switch", disabled: running, onSelect: () => onSignOut(row, "switch") } : null,
+    canManagedRemove ? { key: "remove-managed", label: credentialText("remove"), icon: "trash", danger: true, itemClass: "s-account-remove-managed", disabled: running, onSelect: () => removeClaudeCredential(row.profile) } : null,
+    canNamedRemove ? { key: "remove", label: manageWords.remove(), icon: "trash", danger: true, itemClass: "s-account-remove", onSelect: () => onRemove(row) } : null,
+  ].filter(Boolean);
+  const menuItems = [
+    ...earlyMenuItems,
+    canSignOut ? { key: "signout", label: manageWords.signOut(), icon: "close", danger: true, divider: earlyMenuItems.length > 0, itemClass: "s-account-signout", disabled: running, onSelect: () => onSignOut(row, "signout") } : null,
+  ].filter(Boolean);
   return html`<div class="s-row s-account-row" data-account=${row.profile || "default"} id=${anchor || undefined} tabIndex=${anchor ? -1 : undefined}>
     <div class="s-account-title-bar">
       <div class="s-account-title-left"><strong>${rowName(row)}</strong>
@@ -551,10 +563,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, onV
         ${row.signIn && typeof onSignIn === "function" ? html`<button type="button" class=${row.state === "not_signed_in" ? "btn btn-sm btn-primary" : "btn btn-sm"} disabled=${running} onClick=${() => onSignIn({ backend: row.backend, ...(row.profile ? { profile: row.profile } : {}), ...(machine ? { machine } : {}),...(managed?{method:row.credential?.kind==="setup-token"?"oauth":"api"}:{}) })}>${row.credential?.kind?credentialText("replace"):row.envSetupToken ? tx("signInForUsage") : row.state === "usable" ? tx("signInAgain") : tx("signIn")}</button>` : null}
         ${!machine && cli.profiles && row.state !== "not_signed_in" && row.state !== "not_installed" && typeof onMove === "function" ? html`<button type="button" class="btn btn-sm" onClick=${() => onMove(row)}>${tx("moveHere")}</button>` : null}
         ${canViewUsage ? html`<button type="button" class="btn btn-sm btn-ghost s-account-view-usage" onClick=${() => onViewUsage(row)}>${tx("viewUsage")}</button>` : null}
-        ${canSignOut && !machine && !row.profile && row.signIn ? html`<button type="button" class="btn btn-sm s-account-switch" disabled=${running} onClick=${() => onSignOut(row, "switch")}>${manageWords.switchAccount()}</button>` : null}
-        ${managed&&row.credential?.kind?html`<button type="button" class="btn btn-sm danger" disabled=${running} onClick=${()=>removeClaudeCredential(row.profile)}>${credentialText("remove")}</button>`:null}
-        ${canSignOut ? html`<button type="button" class="btn btn-sm btn-ghost s-account-signout" disabled=${running} onClick=${() => onSignOut(row, "signout")}>${manageWords.signOut()}</button>` : null}
-        ${manageable && row.profile && typeof onRemove === "function" ? html`<button type="button" class="btn btn-sm danger s-account-remove" onClick=${() => onRemove(row)}>${manageWords.remove()}</button>` : null}
+        ${menuItems.length ? html`<${Menu} cls="s-account-menu" fit=${true} label=${t("app.more")} items=${menuItems} />` : null}
       </span>`}
     </div>
     <div class="s-account-meta-bar">

@@ -90,8 +90,8 @@ export function Menu({ items, label, icon = "more", cls = "", active = false, tr
           // #2196: one of a group of choices (Page colours): a radio item, the chosen one ticked.
           ? html`<button key=${item.key} type="button" role="menuitemradio" aria-checked=${item.checked ? "true" : "false"} class="menu-item menu-radio"
             title=${item.title} disabled=${!!item.disabled} onClick=${() => choose(item)}><span class="menu-tick" aria-hidden="true">${item.icon ? html`<${Icon} name=${item.icon} size=${16} />` : item.checked ? html`<${Icon} name="check" size=${16} />` : null}</span><span>${item.label}</span>${item.icon && item.checked ? html`<span class="menu-state" aria-hidden="true"><${Icon} name="check" size=${14} /></span>` : null}</button>`
-          : html`<button key=${item.key} type="button" role="menuitem" class=${`menu-item${item.danger ? " danger" : ""}`}
-            title=${item.title} disabled=${!!item.disabled} onClick=${() => choose(item)}>${item.icon ? html`<${Icon} name=${item.icon} cls=${item.iconClass || ""} size=${16} />` : null}<span>${item.label}</span></button>`)}
+          : html`${item.divider ? html`<div key=${`${item.key}-sep`} class="menu-sep" role="separator"></div>` : null}<button key=${item.key} type="button" role="menuitem" class=${`menu-item${item.danger ? " danger" : ""}${item.itemClass ? ` ${item.itemClass}` : ""}`}
+            title=${item.title} disabled=${!!item.disabled} onClick=${() => choose(item)}>${item.icon ? html`<${Icon} name=${item.icon} cls=${item.iconClass || ""} size=${16} />` : null}${item.hint ? html`<span class="menu-item-body"><span>${item.label}</span><small class="menu-item-hint">${item.hint}</small></span>` : html`<span>${item.label}</span>`}</button>`)}
     </div>` : null}
   </div>`;
 }

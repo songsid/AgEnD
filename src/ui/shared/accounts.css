@@ -119,4 +119,8 @@ button.s-account-used { display: inline-flex; align-items: center; gap: var(--s-
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .s-account-head .s-account-add, .s-account-machine-head .s-account-add { min-height: var(--tap); min-width: var(--tap); }
   .s-accounts .s-account-default select { min-height: var(--tap); }
+  .s-account-menu > .icon-btn, .s-account-menu .menu-item { min-height: var(--tap); min-width: var(--tap); }
 }
+.s-account-menu { flex: none; }
+.s-account-menu .menu-list { max-width: min(260px, calc(100vw - 24px)); transform: translateX(var(--menu-shift, 0px)); }
+.s-account-menu .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
