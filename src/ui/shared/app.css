@@ -965,8 +965,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .p-settings .s-section-layout[data-section="look"] .card-size .seg-item { min-height: var(--tap); min-width: var(--tap); }
   .p-settings .s-section-layout[data-section="look"] .s-look-toggle-line > label { min-height: var(--tap); min-width: var(--tap); display: flex; align-items: center; }
   .p-settings .s-section-layout[data-section="look"] .s-mod-export > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
-  .p-settings .s-section-layout[data-section="look"] .s-mod-import > label.btn { position: relative; min-height: var(--tap); }
-  .p-settings .s-section-layout[data-section="look"] .s-mod-import > label.btn > input.sr-only { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; overflow: visible; clip: auto; clip-path: none; opacity: 0; cursor: pointer; }
+  .p-settings .s-section-layout[data-section="look"] .s-mod-import > .btn { min-height: var(--tap); }
   .p-settings .s-section-layout[data-section="web-dashboard"] :is(.s-setting-details, .s-app-icon-help) > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
   .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-ap-title { padding-right: 13px; }
   .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn { position: relative; width: var(--tap); height: var(--tap); margin: calc((18px - var(--tap)) / 2); border: 0; color: var(--text-2); }

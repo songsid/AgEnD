@@ -42,6 +42,34 @@ describe("M-5693: Settings phone tap targets (agent-defaults, look, web-dashboar
     expect(src).toContain('<input ref=${file} type="file" hidden id="s-app-icon-file"');
   });
 
+  it("ModsCard uses a focusable button wired to a sibling hidden file input and drops the dead CSS rule", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/settings/look" });
+    mounted.push(pg);
+    (globalThis as { fetch?: unknown }).fetch = async () => ({ ok: true, status: 200, json: async () => ({ mods: [], staged: null, proposals: [] }) });
+    const { ModsCard } = await import("/ui/js/settings-mods.js");
+    await pg.mount(h(ModsCard, {}));
+    await settle(4);
+
+    expect(pg.root.querySelector(".s-mod-import > label.btn")).toBeNull();
+    const btn = pg.root.querySelector('.s-mod-import > button.btn[type="button"]') as any;
+    const input = pg.root.querySelector('.s-mod-import > input[type="file"]') as any;
+    expect(btn).toBeTruthy();
+    expect(btn.disabled).toBe(false);
+    expect(btn.hidden).toBe(false);
+    expect(btn.getAttribute("tabindex")).toBeNull();
+    expect(btn.textContent).toContain("Import a mod file");
+    expect(input).toBeTruthy();
+    expect(input.hidden).toBe(true);
+    let clicked = 0;
+    input.click = () => { clicked += 1; };
+    btn.click();
+    expect(clicked).toBe(1);
+
+    const css = readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).toContain('[data-section="look"] .s-mod-import > .btn { min-height: var(--tap); }');
+    expect(css).not.toContain(".s-mod-import > label.btn > input.sr-only");
+  });
+
   it("English Settings search hint has no Chinese word (Art locale fix)", () => {
     const strings = readFileSync("src/ui/settings-strings.js", "utf8");
     expect(strings).toContain('searchSettings: "Search settings"');
