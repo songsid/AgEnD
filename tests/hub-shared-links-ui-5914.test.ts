@@ -72,6 +72,32 @@ describe("the lists", () => {
     expect(pg.root.querySelector('[role="status"]')!.textContent).toBe("“Q3 report” is no longer shared.");
   });
 
+  const rows = (pg: AppPage) => [...pg.root.querySelectorAll(".os-row strong")].map(x => x.textContent);
+  it.each([false, true])("a stopped link is gone from the list also when the refresh after it fails (administrator: %s)", async admin => {
+    const pg = await open(), { SharedLinks } = await import("/ui/js/hub-shared-links.js"), good = client(); let down = false;
+    const api = { ...good, previewShares: async (scope: string, all: boolean) => (down ? { ok: false } : good.previewShares(scope, all)),
+      stopPreviewShare: async (...args: unknown[]) => { down = true; return good.stopPreviewShare(...args); } };
+    await pg.mount(h(SharedLinks, { client: api, admin })); await settle(10);
+    (pg.root.querySelector(".os-row button") as HTMLElement).click(); await settle(15);
+    expect(rows(pg)).toEqual(["Untitled page"]);
+    expect(pg.root.querySelector('[role="status"]')!.textContent).toBe("“Q3 report” is no longer shared.");
+  });
+
+  it.each([false, true])("a read from before the stop that answers last brings nothing back, and starts no second round of reads (administrator: %s)", async admin => {
+    const pg = await open(), { SharedLinks } = await import("/ui/js/hub-shared-links.js"), good = client();
+    let reads = 0, late: (() => void) | undefined;
+    // The second read (a link ends soon, so it comes after a second) hangs with the list as it was before the stop.
+    const soon = (r: any) => ({ ...r, shares: r.shares.map((s: any) => ({ ...s, expiresAt: Date.now() })) });
+    const api = { ...good, previewShares: async (scope: string, all: boolean) => { const r = await good.previewShares(scope, all); reads++;
+      if (reads === 1) return soon(r); if (reads === 2) await new Promise<void>(done => { late = done; }); return reads === 2 ? soon(r) : r; } };
+    await pg.mount(h(SharedLinks, { client: api, admin })); await settle(10);
+    for (let i = 0; i < 200 && !late; i++) await settle(10);
+    (pg.root.querySelector(".os-row button") as HTMLElement).click(); await settle(15);
+    expect([rows(pg), reads]).toEqual([["Untitled page"], 3]);
+    late!(); await settle(1300);
+    expect([rows(pg), reads]).toEqual([["Untitled page"], 3]);
+  });
+
   it("the menu shows Shared links to someone who may share or still has a link, and to nobody else", async () => {
     const { SharedLinksEntry } = await import("/ui/js/hub-shared-links.js");
     for (const [canShare, shares, shown] of [[true, [], true], [false, [share], true], [false, [], false]] as const) {

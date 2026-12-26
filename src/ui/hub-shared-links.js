@@ -46,13 +46,14 @@ const times = (share) => { const [made, ends] = sl("times", linkTime(share.creat
 
 export function SharedLinks({ client, admin = false }) {
   const scope = client.previewShareScope?.();
-  const [read, setRead] = useState(null), [busy, setBusy] = useState(""), [said, setSaid] = useState(""), again = useRef(() => {});
+  const [read, setRead] = useState(null), [busy, setBusy] = useState(""), [said, setSaid] = useState(""), again = useRef(() => {}), newest = useRef(0);
   useEffect(() => {
     let live = true, timer = null;
     const load = async () => {
       clearTimeout(timer);
+      const mine = ++newest.current;
       const r = await Promise.resolve(client.previewShares(scope, admin)).catch(() => ({ ok: false }));
-      if (!live) return;
+      if (!live || mine !== newest.current) return;   // a later read, or a link stopped since, makes this one old
       setRead((old) => (r.ok || !old?.ok ? r : old));   // a failed refresh keeps the list
       const soonest = Math.min(Infinity, ...(r.shares ?? []).map((s) => s.expiresAt));
       timer = setTimeout(load, Math.min(30_000, Math.max(1000, soonest - Date.now() + 100)));
@@ -64,6 +65,7 @@ export function SharedLinks({ client, admin = false }) {
     if (busy) return;
     setBusy(share.id);
     const r = await Promise.resolve(client.stopPreviewShare(scope, share.id, admin)).catch(() => ({ ok: false }));
+    if (r.ok) { newest.current++; setRead((old) => (old?.ok ? { ...old, shares: old.shares.filter((s) => s.id !== share.id) } : old)); }   // gone, whatever the refresh says
     setSaid(r.ok ? sl("stopped", share.title || sl("untitled")) : sl("stopFailed"));
     await again.current(); setBusy("");
   };
