@@ -11,7 +11,7 @@
  * their own checks.
  */
 import type { ContactPerson } from "./contact-auth-types.js";
-import type { ChatVerb, NeedsYouItem } from "./needs-you.js";
+import { hubHoldRef, type ChatVerb, type NeedsYouItem } from "./needs-you.js";
 
 export type NeedsCardKind = "close" | "policy" | "work";
 /** What a card was posted for, on its nonce entry. */
@@ -163,7 +163,7 @@ export class NeedsYouActions {
     const name = plain(this.host.instanceName(item.instance));
     if (kind === "close") {
       if (!item.hubClose) return null;
-      return { ...base(false), message: [t("needs.hub_close_title", name), t("needs.hub_close_message")].join("\n"),
+      return { ...base(false), message: [t("needs.hub_close_title", `${name} · ${hubHoldRef(item)}`), t("needs.hub_close_message")].join("\n"),
         choices: [{ action: "close", label: t("needs.hub_close_confirm") }, { action: "cancel", label: t("needs.action_cancel") }] };
     }
     if (kind === "policy") {

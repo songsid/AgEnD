@@ -28,7 +28,7 @@ import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
 import { neutralizeWebEchoText } from "./web-channel-echo.js";
 import {
-  chatVerbs, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
+  chatVerbs, hubHoldRef, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
   type BackendSignInInput, type ChatVerb, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
@@ -653,7 +653,7 @@ export class NeedsYouHub {
         this.ctx.t("needs.connector_signin_step"));
     }
     if (item.subTopicPending) return this.ctx.t("needs.reason.sub_topic_uncommitted", neutralizeWebEchoText(item.subTopicPending.title.replace(/\s+/g, " ")));
-    if (item.hubRetry || item.hubClose) return this.ctx.t("needs.hub_hold_line");
+    if (item.hubRetry || item.hubClose) return `${this.ctx.t("needs.hub_hold_line")} · ${hubHoldRef(item)}`;
     if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
     if (item.hubUnanswered) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_unanswered",
       item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, formatQuotaResetTime(item.since, this.ctx.now())), this.ctx.t("needs.hub_unanswered_step"));
@@ -752,7 +752,10 @@ export class NeedsYouHub {
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
       if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       const own = chatVerbs(item).filter((v): v is ItemVerb => v in ITEM_VERB_LABEL);
-      if (own.length) return own.map(verb => mint(item, verb, this.ctx.t(ITEM_VERB_LABEL[verb], (item.subTopicPending?.title || this.ctx.instanceName?.(item.instance) || item.instance).slice(0, 40))));
+      const about = (item.subTopicPending?.title || this.ctx.instanceName?.(item.instance) || item.instance).slice(0, 40);
+      // One agent can have several held questions: each one's buttons say which (the name is cut, the reference never).
+      const which = item.hubRetry || item.hubClose ? `${about} · ${hubHoldRef(item)}` : about;
+      if (own.length) return own.map(verb => mint(item, verb, this.ctx.t(ITEM_VERB_LABEL[verb], which)));
       if (item.type !== "task" || !item.card || item.reason === "task_stalled") return [];   // #3647: nothing to answer here
       if (item.fleetWide && item.reason === "task_blocked") return [];   // its question is not shown here, so neither is Answer
       const code = item.card.code;

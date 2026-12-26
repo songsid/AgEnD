@@ -778,10 +778,17 @@ export const LIVE_MAX_BUTTONS = 25;
 /** What the live message's buttons do. The first four act on the item itself; the rest are needs-you-actions.ts's. */
 export type ChatVerb = "ack" | "confirm" | "back" | "answer" | "retry" | "close" | "policy" | "work";
 
+/**
+ * A held Hub question's short name in chat: one agent can have several, and chat never shows the question itself. The same
+ * on its line, its buttons and its card, whatever else is held; made from the item's id, and tells nothing about it.
+ */
+export const hubHoldRef = (item: Pick<NeedsYouItem, "id">): string => createHash("sha256").update(item.id).digest("hex").slice(0, 6).toUpperCase();
+
 /** The buttons an item gets on the live message, in order (M-5659); none when there is nothing to answer from the chat. */
 export function chatVerbs(item: NeedsYouItem): ChatVerb[] {
   if (item.quotaGroup || item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing") return ["ack"];
-  if (item.type === "task") return !item.card || item.reason === "task_stalled" ? [] : item.reason === "task_review" ? ["confirm", "back"] : ["answer"];
+  // A fleet-wide card's question is not shown in chat, so neither is Answer.
+  if (item.type === "task") return !item.card || item.reason === "task_stalled" || (item.fleetWide && item.reason === "task_blocked") ? [] : item.reason === "task_review" ? ["confirm", "back"] : ["answer"];
   if (item.subTopicPending) return ["work"];
   if (item.hubPolicy) return item.hubPolicy.choiceId && item.hubPolicy.choices?.length ? ["policy"] : [];
   return [...(item.hubRetry ? ["retry" as const] : []), ...(item.hubClose ? ["close" as const] : [])];
