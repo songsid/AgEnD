@@ -94,7 +94,7 @@ html`<section class="s-card">…</section>`   // 沒有這個樣式，結果畫�
 
 **外框按鈕的邊框**（M-4819）。外框按鈕的邊框是把 `--border-strong` 以 60% 混入頁面底色（`color-mix(in srgb, var(--border-strong) 60%, var(--bg))`），在每種主題和配色下和頁面的對比約為 2:1。單獨的 `--border` 只用來分隔區域，拿來畫控制項太淡。停用的按鈕保留同樣的邊框顏色，改成虛線。約 2:1 是刻意的，不是沒做到非文字元素的 3:1：那個標準適用於只靠邊框辨認的控制項，外框按鈕則是靠文字辨認，文字已達 4.5:1。60% 的樣子已經核可（Hub 由 Lumen、Fleet 由 AgEnD Art，以及負責人，M-4819），不要為了「修正」比值而改成完整的 `--border-strong`。
 
-檢查方式：**CI**。`tests/web-tokens-1408.test.ts` 檢查變數本身（淺色和深色定義同一組名稱，文字對比至少 4.5:1，焦點框與邊框至少 3:1）。`tests/ui-css-literals-ratchet.test.ts` 則以「只減不增」的方式檢查使用情形：舊規則裡還留著的寫死顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`）和以 px 寫的字級，列在 `tests/ui-css-literals-allowlist.json`；新增一個就會失敗（寫在巢狀規則裡或用大寫也一樣），清單也只會縮小：已經拿掉的值必須從清單移除；`UPDATE_CSS_LITERALS=1` 只會調低清單，不會調高。寫死的間距和圓角沒有掃描，靠**審查**。
+檢查方式：**CI**。`tests/web-tokens-1408.test.ts` 檢查變數本身（淺色和深色定義同一組名稱，文字對比至少 4.5:1，焦點框與邊框至少 3:1）。`tests/ui-css-literals-ratchet.test.ts` 則以「只減不增」的方式檢查使用情形：舊規則裡還留著的寫死顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`）和以 px 寫的字級，列在 `tests/ui-css-literals-allowlist.json`；新增一個就會失敗（寫在巢狀規則裡或用大寫也一樣），清單也只會縮小：已經拿掉的值必須從清單移除；`UPDATE_CSS_LITERALS=1` 只會調低清單，不會調高。同一項檢查也涵蓋外距、內距、間距和圓角中寫死的 `px` 值，即使同一條宣告也用了變數，仍會檢查。
 
 ## 5. 不使用行內樣式
 
@@ -264,7 +264,7 @@ Hub 頁面用 Fleet dashboard 的側邊欄和頁面外框，兩者看起來是�
 | 1. 共用元件 | — | 是 |
 | 2. 同一設定區塊的卡片外框一致 | UI 關卡 `:frame`（區塊內） | 跨區塊、其他頁面 |
 | 3. 直的左側色條 | `web-left-bar-2330`、UI 關卡 `:left-accent`（設定頁） | 設定頁以外的頁面 |
-| 4. 變數、淺色與深色 | `web-tokens-1408`（變數集合、對比）、`ui-css-literals-ratchet`（不新增寫死的顏色或 px 字級）、`disabled-contrast-m3842`（停用的按鈕至少 3:1，不用 opacity） | 寫死的間距和圓角 |
+| 4. 變數、淺色與深色 | `web-tokens-1408`（變數集合、對比）、`ui-css-literals-ratchet`（不新增寫死的顏色或以 px 寫的字級、外距、內距、間距和圓角）、`disabled-contrast-m3842`（停用的按鈕至少 3:1，不用 opacity） | — |
 | 5. 不用行內樣式 | `web-csp-1300` | — |
 | 6. 載入中／沒有內容／失敗 | `skeleton-loading-3290` | 新頁面 |
 | 7. 手機和桌面 | UI 關卡 `:overflow` 和 `:tap`（設定頁、Hub 頁面）、`web-input-zoom-1611` | 其他頁面 |

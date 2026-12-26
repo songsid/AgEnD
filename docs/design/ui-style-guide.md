@@ -126,7 +126,9 @@ Checked by: **CI**. `tests/web-tokens-1408.test.ts` checks the tokens themselves
 text meets 4.5:1 and focus/borders 3:1). `tests/ui-css-literals-ratchet.test.ts` is a ratchet on their use: the literal
 colours (`#hex`, `rgb()`, `rgba()`, `hsl()`) and px font sizes that older rules still have are listed in
 `tests/ui-css-literals-allowlist.json`; a new one fails, including in a nested rule or written in capitals, and the list
-only shrinks: a literal that is gone must come off it, and `UPDATE_CSS_LITERALS=1` lowers it but refuses to raise it. **Review** for literal spacing and radius, which aren't scanned.
+only shrinks: a literal that is gone must come off it, and `UPDATE_CSS_LITERALS=1` lowers it but refuses to raise it.
+The same check covers literal `px` values for margins, padding, gaps and corner radii, even
+when a declaration also uses a token.
 
 ## 5. No inline styles
 
@@ -378,7 +380,7 @@ A PR that adds or changes UI includes (decision 3536dae9):
 | 1. Shared components | — | yes |
 | 2. One card frame per Settings section | UI gate `:frame` (within a section) | across sections, other pages |
 | 3. Straight left bar | `web-left-bar-2330`, UI gate `:left-accent` (Settings) | pages outside Settings |
-| 4. Tokens, light and dark | `web-tokens-1408` (token set, contrast), `ui-css-literals-ratchet` (no new literal colour or px font size), `disabled-contrast-m3842` (an off button ≥ 3:1, no opacity) | literal spacing and radius |
+| 4. Tokens, light and dark | `web-tokens-1408` (token set, contrast), `ui-css-literals-ratchet` (no new literal colours or px values for font sizes, margins, padding, gaps or corner radii), `disabled-contrast-m3842` (an off button ≥ 3:1, no opacity) | — |
 | 5. No inline styles | `web-csp-1300` | — |
 | 6. Loading / empty / failed | `skeleton-loading-3290` | new pages |
 | 7. Phone and desktop | UI gate `:overflow` and `:tap` (Settings, Hub pages), `web-input-zoom-1611` | other pages |
