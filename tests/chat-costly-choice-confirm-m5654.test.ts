@@ -2,7 +2,7 @@
  * M-5654: in Discord and Telegram a choice that spends usage credits, or carries a chat to another account, takes a
  * second tap. The first tap shows what happens (the words the dashboard asks with) and answers nothing; only the
  * confirm button on that step answers. Also in chat: the plan hint beside each choice, a way to answer in words that
- * says how. Clicks go through the fleet's real callback dispatch.
+ * says how, and every option of a long list. Clicks go through the fleet's real callback dispatch.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,9 @@ const question = (over: Partial<RemoteQuestionCard> = {}): RemoteQuestionCard =>
   kind: "question", identity: "id-1", title: "Question", question: "Which one?", page: "options", freeText: false, cursor: 0, typed: null, rowWidth: 80,
   options: [{ n: 1, title: "First", recommended: false, description: null }, { n: 2, title: "Second", recommended: false, description: null }], ...over,
 });
+const many = (count: number, over: Partial<RemoteQuestionCard> = {}) =>
+  question({ options: Array.from({ length: count }, (_, i) => ({ n: i + 1, title: `choice ${i + 1}`, recommended: false, description: null })), ...over });
+
 let dir: string;
 let clock: number;
 beforeEach(() => {
@@ -216,7 +219,7 @@ describe("M-5654 the confirm step", () => {
     const web = (fm as any).pendingNonceButtons.get(nonce()).web;
     expect(web.actions.map((a: { id: string }) => a.id)).toEqual(["opt-1", "opt-2"]);
     expect(web.actions[1].confirmation.confirmLabel).toBe("Continue on credits");
-    for (const action of ["yes-2", "options", "words"]) expect((await fm.clickWebPrompt("worker", nonce(), action, undefined, true)).status).toBe(400);
+    for (const action of ["yes-2", "options", "page-1", "words"]) expect((await fm.clickWebPrompt("worker", nonce(), action, undefined, true)).status).toBe(400);
   });
 
   it("zh-TW", async () => {
@@ -259,9 +262,40 @@ describe("M-5654 what the chat shows of a card", () => {
     expect(posted().message).not.toContain("own words");
   });
 
-  it("a card with 20 options and a typed answer fits Discord's 25 buttons", async () => {
-    const { fm, posted } = setup("discord");
-    await fm.postRemoteCard("worker", question({ freeText: true, options: Array.from({ length: 20 }, (_, i) => ({ n: i + 1, title: `choice ${i + 1}`, recommended: false, description: null })) }));
-    expect(posted().choices).toHaveLength(22);
+  it("more than 20 options come 20 at a time, each answerable, never more than Discord's 25 buttons", async () => {
+    const { fm, answer, posted, shown, nonce, press, labelled } = setup("discord");
+    await fm.postRemoteCard("worker", many(45, { freeText: true }));
+    expect(posted().choices.map(c => c.label)).toEqual([...Array.from({ length: 20 }, (_, i) => `${i + 1}. choice ${i + 1}`), "21–40 ▶", "✍️ Answer in words", "⏭ Skip"]);
+    expect(posted().message).toContain("Answers 1–20 of 45");
+    expect(posted().message).not.toContain("choice 21");
+    await press(labelled("21–40 ▶"));
+    expect(shown().choices).toHaveLength(24);
+    expect(shown().choices.map(c => c.label)).toEqual(expect.arrayContaining(["◀ 1–20", "41–45 ▶", "21. choice 21", "40. choice 40"]));
+    await press(labelled("41–45 ▶"));
+    expect(shown().message).toContain("Answers 41–45 of 45");
+    await press(labelled("43. choice 43"));
+    expect(answer).toHaveBeenCalledWith("id-1", { kind: "option", n: 43 });
+    void nonce;
+  });
+
+  it("20 options stay on one page; the dashboard offers every option of a longer card", async () => {
+    const { fm, posted, nonce } = setup();
+    await fm.postRemoteCard("worker", many(20));
+    expect(posted().choices).toHaveLength(21);
+    expect(posted().message).not.toContain("Answers 1–20");
+    await fm.postRemoteCard("worker", many(21));
+    expect((fm as any).pendingNonceButtons.get(nonce()).web.actions.map((a: { id: string }) => a.id)).toEqual([...Array.from({ length: 21 }, (_, i) => `opt-${i + 1}`), "skip"]);
+  });
+
+  it("Back from the confirm step of an option on a later page returns to that page", async () => {
+    const { fm, shown, press, labelled } = setup();
+    const card = many(25);
+    card.options[21]!.confirmation = { title: "Use 22?", message: "It costs.", confirmLabel: "Use it" };
+    await fm.postRemoteCard("worker", card);
+    await press(labelled("21–25 ▶"));
+    await press(labelled("22. choice 22"));
+    expect(shown().choices.map(c => c.label)).toEqual(["Use it", "↩ Back"]);
+    await press(labelled("↩ Back"));
+    expect(shown().message).toContain("Answers 21–25 of 25");
   });
 });

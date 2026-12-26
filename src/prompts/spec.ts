@@ -112,7 +112,7 @@ export interface NonceButtonEntry {
     dashboardAudience?: (actor: import("../contact-auth-types.js").ContactPerson | null) => boolean;
     /** #3731: an ACP agent's permission request (`RemoteQuestionCard.acpPermission`): listed in Needs you as a permission, not a question. */
     acpPermission?: true };
-  /** M-5654: the prompt's message in chat can show another step (a confirm step) without answering it. */
+  /** M-5654: the prompt's message in chat can show another step (a confirm step, a page) without answering it. */
   chat?: { view(step: RemoteCardChatStep): ChatPromptView; step: RemoteCardChatStep; shownAt: number;
     move(at: { step: RemoteCardChatStep; shownAt: number }, action: string, now: number): RemoteCardChatStep | "words" | "ignore" | null;
     /** An edit is on its way: presses wait for it. */

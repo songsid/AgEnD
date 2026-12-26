@@ -8,8 +8,8 @@ import type { RemoteCard } from "./backend/types.js";
 import type { RemoteCardAction, RemoteCardOutcome } from "./remote-card-answer.js";
 import { t } from "./locale.js";
 
-/** Buttons per card at most: Discord's 25 less room for Skip / Back. Beyond it the card is answered in words or the pane. */
-export const REMOTE_CARD_MAX_OPTIONS = 20;
+/** Answers per page in chat: Discord's 25 buttons less room for Skip / Back, "in words" and the page buttons. */
+export const REMOTE_CARD_PAGE_OPTIONS = 20;
 /** M-5654: a confirm press this soon after its step appeared is the tap before it, made twice. */
 const CONFIRM_GUARD_MS = 800;
 /** A button label's length at most (Discord's limit is 80; long ones are clipped with an ellipsis). */
@@ -56,7 +56,7 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
       ...cardText([t("card.sub_intro", instance), card.question], card.options.map(o => `${o.checked ? "☑" : "☐"} ${o.title}`), []),
       choices: [
         { action: "sub-all", label: clip(t("card.sub_all", titles.join(", "))) },
-        ...(card.options.length <= REMOTE_CARD_MAX_OPTIONS && card.options.length > 1
+        ...(card.options.length > 1
           ? card.options.map(o => ({ action: `sub-${o.n}`, label: clip(t("card.sub_only", o.title)) })) : []),
         { action: "back", label: t("card.back") },
       ],
@@ -73,7 +73,7 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
     const title = `${o.n}. ${o.title}${o.recommended ? ` ${t("card.recommended")}` : ""}`;
     return o.description ? `${title} — ${o.description}` : title;
   });
-  const buttons = card.options.length > REMOTE_CARD_MAX_OPTIONS ? [] : card.options.map(o => {
+  const buttons = card.options.map(o => {
     const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.confirmation;
     return { action: `opt-${o.n}`, label: clip(`${o.n}. ${o.title}${o.recommended ? " ★" : ""}`),
       ...(card.policyRecourse ? { webLabel: `${o.n}. ${o.title}` } : {}), ...(o.hint ? { hint: o.hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
@@ -93,8 +93,15 @@ function cardText(head: string[], rows: string[], foot: string[], hints: Array<s
   return { message: [...head, ...rows, ...foot].join("\n"), parts: { head, rows, hints, foot: chatFoot } };
 }
 
-/** M-5654: what a card's message in chat shows: its answers, or the confirm step of one of them. */
-export type RemoteCardChatStep = "answers" | { confirm: string };
+/** M-5654: what a card's message in chat shows: a page of its answers, or the confirm step of one of them. */
+export type RemoteCardChatStep = { page: number } | { confirm: string };
+
+const isOption = (action: string) => /^(?:opt|sub)-\d+$/.test(action);
+/** The page an option's button is on. */
+function pageOf(prompt: RemoteCardPrompt, action: string): number {
+  return Math.floor(Math.max(0, prompt.choices.filter(c => isOption(c.action)).findIndex(c => c.action === action)) / REMOTE_CARD_PAGE_OPTIONS) + 1;
+}
+const pageCount = (prompt: RemoteCardPrompt) => Math.max(1, Math.ceil(prompt.choices.filter(c => isOption(c.action)).length / REMOTE_CARD_PAGE_OPTIONS));
 
 /**
  * The card as its chat message shows it at `step`. The dashboard has the choices' hints and confirmations beside its
@@ -103,18 +110,28 @@ export type RemoteCardChatStep = "answers" | { confirm: string };
  */
 export function remoteCardChatView(prompt: RemoteCardPrompt, step: RemoteCardChatStep): { message: string; choices: Array<{ action: string; label: string }> } {
   const { head, rows, hints, foot } = prompt.parts;
-  if (step !== "answers") {
+  if ("confirm" in step) {
     const confirmation = prompt.choices.find(c => c.action === step.confirm)!.confirmation!;
     return {
       message: [head[0]!, confirmation.title, confirmation.message, t("card.confirm_hint")].join("\n"),
       choices: [{ action: step.confirm.replace("opt-", "yes-"), label: clip(confirmation.confirmLabel) }, { action: "options", label: t("card.back") }],
     };
   }
-  const closing = prompt.choices.filter(c => c.action === "skip" || c.action === "back");
+  const pages = pageCount(prompt), from = (step.page - 1) * REMOTE_CARD_PAGE_OPTIONS, to = from + REMOTE_CARD_PAGE_OPTIONS;
+  const options = prompt.choices.filter(c => isOption(c.action));
+  const first = prompt.choices.findIndex(c => isOption(c.action));
+  const before = first < 0 ? [] : prompt.choices.slice(0, first), after = prompt.choices.filter((c, i) => i >= Math.max(first, 0) && !isOption(c.action));
+  const pageButton = (page: number, label: (range: string) => string) =>
+    ({ action: `page-${page}`, label: label(`${(page - 1) * REMOTE_CARD_PAGE_OPTIONS + 1}–${Math.min(page * REMOTE_CARD_PAGE_OPTIONS, options.length)}`) });
+  const listed = rows.map((row, i) => (hints[i] ? `${row} — ${hints[i]}` : row));
   return {
-    message: [...head, ...rows.map((row, i) => (hints[i] ? `${row} — ${hints[i]}` : row)), ...foot].join("\n"),
-    choices: [...prompt.choices.filter(c => !closing.includes(c)), ...(prompt.webInput ? [{ action: "words", label: prompt.webInput.label }] : []), ...closing]
-      .map(({ action, label }) => ({ action, label })),
+    message: [...head, ...(pages > 1 ? [...listed.slice(from, to), t("card.page", String(from + 1), String(Math.min(to, options.length)), String(options.length))] : listed),
+      ...foot].join("\n"),
+    choices: [
+      ...before, ...options.slice(from, to),
+      ...(step.page > 1 ? [pageButton(step.page - 1, r => `◀ ${r}`)] : []), ...(step.page < pages ? [pageButton(step.page + 1, r => `${r} ▶`)] : []),
+      ...(prompt.webInput ? [{ action: "words", label: prompt.webInput.label }] : []), ...after,
+    ].map(({ action, label }) => ({ action, label })),
   };
 }
 
@@ -125,10 +142,12 @@ export function remoteCardChatView(prompt: RemoteCardPrompt, step: RemoteCardCha
  */
 export function remoteCardChatMove(prompt: RemoteCardPrompt, at: { step: RemoteCardChatStep; shownAt: number }, action: string, now: number): RemoteCardChatStep | "words" | "ignore" | null {
   if (action === "words") return prompt.webInput ? "words" : "ignore";
-  if (action === "options") return "answers";
+  if (action === "options") return { page: "confirm" in at.step ? pageOf(prompt, at.step.confirm) : at.step.page };
+  const page = /^page-(\d{1,2})$/.exec(action);
+  if (page) return Number(page[1]) >= 1 && Number(page[1]) <= pageCount(prompt) ? { page: Number(page[1]) } : "ignore";
   const yes = /^yes-(\d{1,2})$/.exec(action), option = yes ? `opt-${yes[1]}` : action;
   if (!prompt.choices.find(c => c.action === option)?.confirmation) return yes ? "ignore" : null;
-  if (yes && at.step !== "answers" && at.step.confirm === option) return now - at.shownAt >= CONFIRM_GUARD_MS ? null : "ignore";
+  if (yes && "confirm" in at.step && at.step.confirm === option) return now - at.shownAt >= CONFIRM_GUARD_MS ? null : "ignore";
   return { confirm: option };
 }
 
