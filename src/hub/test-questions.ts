@@ -92,6 +92,7 @@ export class HubTestQuestions {
     const t = latest(db, row.id);
     if (!t) return { state: "none" };
     if (t.answered_at !== null) return { state: "answered", at: t.answered_at };
+    if (t.reason_code === TEST_NO_POLICY) return { state: "failed", reason: "policy", at: t.stage_at, ...(this.owed(db, row.id) ? { runs: true as const } : {}) };
     if (!open(t, now)) return { state: "failed", at: t.expires_at <= now && !TERMINAL.has(t.stage) ? t.expires_at : t.stage_at,
       reason: t.reason_code === APPROVAL ? "approval-expired" : REASONS[t.reason_code ?? ""] ?? "failed" };
     if (t.exposure_revision !== row.revision) return { state: "none" };   // shared again since: that test can't be answered any more
@@ -288,6 +289,9 @@ export class HubTestQuestions {
   private setting(db: Database.Database): { automatic: boolean; revision: number } {
     const row = db.prepare("SELECT automatic, revision FROM hub_test_settings WHERE singleton=1").get() as { automatic: number; revision: number } | undefined;
     return { automatic: row ? row.automatic === 1 : true, revision: row?.revision ?? 0 };
+  }
+  private owed(db: Database.Database, exposureId: string): boolean {
+    return this.automatic(db) && !!db.prepare("SELECT 1 FROM hub_test_first WHERE exposure_id=? AND owed=1").get(exposureId);
   }
   private automatic(db: Database.Database): boolean { return this.setting(db).automatic; }
   async settings(ctx: HubRequestContext): Promise<{ automatic: boolean; revision: number }> {

@@ -5857,6 +5857,13 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
 /* The card's rows sit 2px apart (hub.css .hub-exposure); the owner row and its open detail keep the controls' own gap. */
 .hub-exposure > .shared-agent-row, .hub-exposure .shared-agent-detail { margin-bottom: var(--s-2); }
+/* #5946: the last test question's result with its button, on an agent's row here and on the Hub's My shared agents. */
+.agent-test { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-1) var(--s-3); min-width: 0; font-size: var(--fs-sm); }
+.agent-test-text { flex: 1 1 18em; min-width: 0; overflow-wrap: anywhere; }
+.agent-test-failed { color: var(--warn); font-weight: 600; }
+.agent-test-refused { display: block; }
+.agent-test-go { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); }
+.hub-exposure > .agent-test { margin-bottom: var(--s-2); }
 .shared-agent-summary { color: var(--text-2); overflow-wrap: anywhere; }
 .shared-agent-detail { display: grid; gap: var(--s-3); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--border); min-width: 0; }
 .shared-agent-section { display: grid; gap: var(--s-1); min-width: 0; }

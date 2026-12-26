@@ -29,6 +29,9 @@
 .hub-row > :not(.hub-row-text) { flex: none; }
 /* S-699: the line about unanswered questions sits close under its agent. It is a row of its own by the rules of .hub-fleet-version. */
 [data-hub-shared-agents] .hub-rows .s-row.hub-row { row-gap: var(--s-1); }
+/* #5946: an agent and its last test question are one box; the row itself stays the link. */
+.hub-agent-item { background: var(--surface-2); border-radius: var(--r-md); }
+.hub-agent-item > .agent-test { padding: 0 var(--s-3) var(--s-2); }
 .hub-row-link { color: var(--text); text-decoration: none; }
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

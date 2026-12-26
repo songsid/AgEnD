@@ -41,6 +41,7 @@ export const hubTestViewSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("testing") }),
   z.strictObject({ state: z.literal("approval") }),
   z.strictObject({ state: z.literal("answered"), at }),
-  z.strictObject({ state: z.literal("failed"), reason: z.enum(HUB_TEST_REASONS), at }),
+  /** runs: the test runs by itself once the agent has a sharing policy (only with reason "policy"). */
+  z.strictObject({ state: z.literal("failed"), reason: z.enum(HUB_TEST_REASONS), at, runs: z.literal(true).optional() }),
 ]);
 export type HubTestView = z.infer<typeof hubTestViewSchema>;
