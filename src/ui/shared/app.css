@@ -6264,8 +6264,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .p-fleet > .panel-head .panel-title { flex: 1 1 0; min-width: 0; }
   .p-fleet > .panel-head .panel-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .p-fleet > .panel-head .panel-title .panel-sub:has(.host-mem) { flex: 1 1 auto; width: auto; }
-  .p-fleet > .panel-head .fleet-phone-tabs { order: 20; flex: 1 0 100%; display: flex; align-items: center; gap: var(--s-1); min-width: 0; padding: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-  .p-fleet > .panel-head .fleet-phone-tabs::-webkit-scrollbar { display: none; }
+  .p-fleet > .panel-head .fleet-phone-tabs { order: 20; flex: 1 0 100%; display: flex; align-items: center; gap: var(--s-1); min-width: 0; padding: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
   .p-fleet > .panel-head .fleet-phone-tabs .seg-item { flex: none; min-height: var(--tap); min-width: var(--tap); padding: 0 var(--s-3); gap: var(--s-2); justify-content: center; white-space: nowrap; }
   /* The tab you are on: a flat accent-tinted pill and the accent icon (≥ 3:1: the cue). The grey tile alone was about 1.2:1; a
      line under it read as a raised key (the user, #4453). No line, border or shadow; the same in dark. */
