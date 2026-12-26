@@ -834,6 +834,8 @@ const KIRO_STOP_QUIT_GRACE_MS = 5_000;
 const KIRO_STOP_SIGTERM_GRACE_MS = 2_000;
 /** M-5706: how long a typed quit command may take to appear in the input box; without it there no Enter follows. */
 const QUIT_ECHO_WAIT_MS = 1_000;
+/** M-5706: how long a stop waits for another write into the pane to end before it goes on without a quit command. */
+const QUIT_LOCK_WAIT_MS = 2_000;
 /**
  * How recently AgEnD must have asked the CLI to stop for a pane death to be
  * attributed to AgEnD rather than to the CLI itself (#927). Covers the longest
@@ -7106,7 +7108,17 @@ export class Daemon extends EventEmitter {
     opts?: { watchRelaunch?: boolean; watchMs?: number },
   ): Promise<boolean> {
     if (!this.tmux || !this.backend) return false;
+    // M-5706: the screen is read and the keys follow under the pane's write lock, so no other writer of AgEnD's gets in
+    // between. One that doesn't end in time (or a caller that holds the lock itself) leaves the CLI without a quit command.
+    if (!await this.paneWriteLock.waitForIdle(QUIT_LOCK_WAIT_MS) || this.paneWriteLock.isBusy) {
+      this.logger.info({ reason, caller }, "No quit command typed: another write into the pane is still running — the process is stopped instead");
+      return false;
+    }
+    return this.paneWriteLock.run(() => this.typeQuitSequence(reason, caller, opts));
+  }
 
+  private async typeQuitSequence(reason: string, caller: string, opts?: { watchRelaunch?: boolean; watchMs?: number }): Promise<boolean> {
+    if (!this.tmux || !this.backend) return false;
     const backend = this.backend.binaryName;
     const quitCmd = this.backend.getQuitCommand();
     const quitKey = this.backend.getQuitKey?.();

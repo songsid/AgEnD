@@ -35,6 +35,8 @@ const MUSE_APPROVALS = [...readdirSync(join(FIXTURES, "muse-1.5.5-m5670")).filte
 const MUSE_QUESTIONS = ["question", "question-multi", "question-narrow", "question-review"].map((n) => `muse-1.5.5/${n}.pane.txt`);
 
 describe("what a screen shows", () => {
+  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
+  const all = walk(FIXTURES).filter((f) => /\.pane\.txt$/.test(f)).map((f) => f.slice(FIXTURES.length + 1));
   it.each([...MUSE_APPROVALS, ...MUSE_QUESTIONS])("Muse 1.5.5 %s is a prompt", (file) => {
     expect(screen(muse, pane(file))).toBe("prompt");
   });
@@ -61,6 +63,13 @@ describe("what a screen shows", () => {
   it("an approval Claude Code keeps open above typed text is not idle, though no option has the cursor", () => {
     for (const name of ["perm-unsent-waiting", "perm-then-paste", "danger-then-paste"]) expect(screen(claude, pane(`claude-2.1.346-${name}.pane.txt`)), name).not.toBe("idle");
   });
+  it("an input box with a person's unsent text is not idle", () => {
+    expect(screen(muse, MUSE_IDLE.replace(/^❯\s*$/m, "❯ half a thought"))).toBe("unknown");
+    expect(screen(grok, pane("grok-1.0.89-audit/panes/70-never-enter.pane.txt"))).toBe("unknown");
+    const typed = all.filter((f) => f.startsWith("kiro") && kiro("tui").readSteerComposer(pane(f)) === "text");
+    expect(typed.length).toBeGreaterThan(0);
+    for (const f of typed) expect(screen(kiro("tui"), pane(f)), f).not.toBe("idle");
+  });
   it("a running turn, another program in the pane, a blank and an unreadable screen are not idle", () => {
     expect(screen(muse, pane("muse-1.4.6/echo-busy.pane.txt"))).toBe("busy");
     expect(screen(opencode, pane("opencode-1.19.6-working.pane.txt"))).toBe("busy");
@@ -70,8 +79,6 @@ describe("what a screen shows", () => {
 
   // Every capture whose name says a prompt is open, for every CLI; the names left out say that it had been answered,
   // dismissed or only quoted. A new capture joins by itself.
-  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
-  const all = walk(FIXTURES).filter((f) => /\.pane\.txt$/.test(f)).map((f) => f.slice(FIXTURES.length + 1));
   const OPEN = /(approval|approve|permission|question|trust|confirm|picker|quit-menu|local-work|dangerous|elicit|sandbox-bypass)/;
   const OVER = /(after|done|dismiss|escap|declin|answer|deliver|typed|chosen|taken|bypass|quoted|quote|no-prompt|no-confirm|suppress|ready|idle|esc[-.]|timing|pretrusted|memory|notrust|rate-picker|20-approval)/;
   it.each([["claude", claude], ["codex", codex], ["muse", muse], ["grok", grok], ["agy", agy], ["opencode-", opencode], ["kiro", kiro("legacy")], ["kiro", kiro("tui")]] as const)("no open prompt of %s reads as idle", (family, backend) => {
@@ -184,6 +191,22 @@ describe.each(WAYS)("%s", (_way, end) => {
     await end(r.d);
     expect(r.keys).toEqual([]);
     expect(r.signals).toEqual(["SIGTERM"]);
+  });
+  it("waits for another write into the pane, and types nothing when that one doesn't end", async () => {
+    const r = rig(MUSE_IDLE);
+    let release!: () => void;
+    const held = r.d.paneWriteLock.run(() => new Promise<void>((done) => { release = done; }));
+    const ending = end(r.d);
+    await new Promise((done) => setTimeout(done, 150));
+    expect(r.keys).toEqual([]);
+    release(); await held; await ending;
+    expect(r.keys).toEqual(["text:/quit", "Enter"]);
+
+    const stuck = rig(MUSE_IDLE);
+    void stuck.d.paneWriteLock.run(() => new Promise<void>(() => {}));
+    await end(stuck.d);
+    expect(stuck.keys).toEqual([]);
+    expect(stuck.signals).toEqual(["SIGTERM"]);
   });
   it("a CLI that is gone already gets neither a key nor a signal", async () => {
     const r = rig("", { dead: true });

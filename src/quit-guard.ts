@@ -12,7 +12,7 @@ import { unrecognisedPromptShape } from "./unrecognised-prompt.js";
 
 type QuitScreenBackend = Pick<CliBackend, "getReadyPattern"> & Partial<Pick<CliBackend,
   "getBusyPattern" | "signInScreenActive" | "readInputRow" | "inputDraft" | "idleComposerReady"
-  | "isDeliveryInputReadyPane" | "isStableUnknownLayoutIdlePane" | "getBottomReadyPattern">>;
+  | "isDeliveryInputReadyPane" | "isStableUnknownLayoutIdlePane" | "getBottomReadyPattern" | "readSteerComposer">>;
 
 /** idle: the CLI's own input box with nothing over it. The others say why nothing may be typed. */
 export type QuitScreen = "idle" | "prompt" | "busy" | "unknown";
@@ -34,6 +34,7 @@ const dialogShows = (dialog: RuntimeDialog, pane: string): boolean =>
 /** The CLI's own input box, by its most specific reader; without one, its ready marker at the bottom of the pane. */
 function composerShows(backend: QuitScreenBackend, pane: string): boolean {
   if (backend.idleComposerReady && !backend.idleComposerReady(pane)) return false;
+  if (backend.readSteerComposer?.(pane) === "text") return false;   // Kiro's box with typed text in it is not empty
   // Empty, where it can be read: the command would join a draft, and Claude Code (2.1.346) keeps an approval open above one.
   if (backend.readInputRow) {
     const box = backend.readInputRow(pane);
