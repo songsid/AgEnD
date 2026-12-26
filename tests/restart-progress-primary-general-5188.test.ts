@@ -82,7 +82,7 @@ describe("M-5200: a message to the primary channel's group uses its own General'
     // Stopped right after its first message, before any agent (or tmux) is touched.
     ["the graceful restart's notice", async fm => {
       fm.configPath = "/unused"; fm.probeCliEnvs = () => {}; fm.recordWorkingRestartIntent = () => {};
-      for (const name of fm.daemons.keys()) fm.daemons.set(name, { waitForIdle: async () => {} });
+      for (const name of fm.daemons.keys()) fm.daemons.set(name, { getInstanceState: () => "idle", waitForIdle: async () => {} });
       fm.restartProgressTarget = () => { throw new Error("stop here"); };
       await expect(fm.restartInstances()).rejects.toThrow("stop here");
     }],
@@ -141,7 +141,7 @@ instances:
     try {
       Object.assign(fm, { configPath: "/unused", loadConfig: () => loadFleetConfigSource(MIXED), probeCliEnvs() {}, recordWorkingRestartIntent() {}, clearStatuslineWatchers() {},
         startStatuslineWatcher() {}, reregisterClassicChannels() {}, stopInstancesInBatches: async () => {}, startInstanceUnattended: async () => true, startInstancesWithConcurrency: async () => {} });
-      for (const name of [...fm.daemons.keys()]) fm.daemons.set(name, { waitForIdle: async () => {} });
+      for (const name of [...fm.daemons.keys()]) fm.daemons.set(name, { getInstanceState: () => "idle", waitForIdle: async () => {} });
       const done = fm.restartInstances(); await vi.runAllTimersAsync(); await done;
     } finally { windows.mockRestore(); vi.useRealTimers(); }
   }

@@ -126,6 +126,26 @@ describe("in-process restart during a silent command", () => {
     expect(fm.clearStatuslineWatchers).toHaveBeenCalledOnce();
     await done;
   });
+
+  it("rechecks a previously idle agent when a slower peer settles", async () => {
+    const { fm, d } = fixture();
+    fm.configPath = join(fm.dataDir, "fleet.yaml");
+    fm.probeCliEnvs = vi.fn();
+    fm.clearStatuslineWatchers = vi.fn(() => { throw Error("teardown"); });
+    fm.daemons.set("general", {
+      waitForIdle: () => new Promise<void>(resolve => setTimeout(resolve, 15_000)),
+      getInstanceState: () => "idle",
+    });
+    const done = expect(fm.restartInstances()).rejects.toThrow("teardown");
+    await vi.advanceTimersByTimeAsync(12_000);
+    d.instanceState = "working";
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fm.clearStatuslineWatchers).not.toHaveBeenCalled();
+    d.processStatus = "crashed"; // a stale working observation no longer holds the restart
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fm.clearStatuslineWatchers).toHaveBeenCalledOnce();
+    await done;
+  });
 });
 
 describe("#2473 manager recovery wiring", () => {

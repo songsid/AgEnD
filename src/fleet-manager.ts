@@ -39518,19 +39518,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
 
     try {
-      await Promise.race([
-        Promise.all(
-          instanceNames.map(async (name) => {
-            const daemon = this.daemons.get(name);
-            if (daemon) {
-              this.logger.info(`Waiting for ${name} to idle...`);
-              await daemon.waitForIdle(10_000);
-              this.logger.info(`${name} is idle`);
-            }
-          })
-        ),
-        idleDeadline,
-      ]);
+      // A silent command can outlast the transcript quiet window. Check the live
+      // agents together, since one can start working while another is settling.
+      // Repeat the quiet wait under the original deadline, including tool results.
+      while (!ended()) {
+        await Promise.race([
+          Promise.all(instanceNames.map(name => this.daemons.get(name)?.waitForIdle(10_000))),
+          idleDeadline,
+        ]);
+        if (ended()) return;
+        const working = instanceNames.some(name => {
+          const daemon = this.daemons.get(name);
+          return daemon?.getInstanceState() === "working" && daemon.getProcessStatus() === "running";
+        });
+        if (!working) break;
+      }
     } catch (err) {
       this.logger.warn({ err }, "Idle wait timed out — force restarting");
     } finally {
@@ -39538,7 +39540,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (ended()) return;
 
-    this.logger.info("All instances idle — restarting...");
+    this.logger.info("Graceful restart: idle wait finished — restarting...");
     const restartStartedAt = Date.now();
     // Capture the live adapter/topic before General's daemon is stopped. The
     // channel adapter remains connected throughout an in-process restart.
