@@ -64,12 +64,13 @@ const INIT = `(() => {
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49133), instances: 12 }), name = fx.instances[1]!.name;
-const short = fx.instances[2]!.name; await seedChat(fx, [name], 12); await seedChat(fx, [short], 1);
 const cases = matrix(process.env.MATRIX ?? "phone-light-en,phone-dark-zh-TW").filter((c) => c.device === "phone");
+// A short chat for each case: replies come in there, and one server serves them all.
+const shorts = cases.map((_, i) => fx.instances[2 + i]!.name); await seedChat(fx, [name], 12); await seedChat(fx, shorts, 1);
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [], CHAT = `/ui/chat/${encodeURIComponent(name)}`;
 try {
-  for (const c of cases) {
-    const failed: string[] = [], need = (ok: boolean, what: string) => { if (!ok) failed.push(what); };
+  for (const [i, c] of cases.entries()) {
+    const short = shorts[i]!, failed: string[] = [], need = (ok: boolean, what: string) => { if (!ok) failed.push(what); };
     const p = await freshPage(fx, c, { account: "operator", path: "/settings/look", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f;" + INIT }); } }), page = p.page;
     // WebKit only: a ResizeObserver loop it settled itself; and, only while this check itself opens another page (`away`), a read
     // of the fixture's own server that this cuts short.
