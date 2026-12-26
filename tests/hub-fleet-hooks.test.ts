@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
+import { t } from "../src/locale.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({ imported: 0, created: 0, applied: [] as unknown[], events: [] as string[], options: null as any, appliedSignal: null as (() => void) | null }));
@@ -47,6 +48,26 @@ function harness(initial: Record<string, unknown>) {
 const settle = async () => { for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10)); };
 
 describe("FleetManager Hub hooks (S-51)", () => {
+  it("keeps Hub owner notices generic and ignores stale or unsafe dashboard origins", async () => {
+    const { fm } = harness({ hub_member: { enabled: true } });
+    await fm.hubRuntimeCreated();
+    fm.fleetConfig.web = { public_link: { hostname: "dashboard.example.org" } };
+    const notice = vi.spyOn(fm, "postFleetSecurityNotice").mockImplementation(() => {});
+    const text = t("hub_owner.waiting");
+    expect(text).not.toContain("{0}");
+    for (const origin of [null, "http://dashboard.example.org", "https://other.example.org", "invalid", "https://dashboard.example.org:8443"]) {
+      fm.publicWebLink = { openDashboardOrigin: () => origin };
+      hub.options.member.ownerQuestionPing("private-agent");
+      expect(notice).toHaveBeenLastCalledWith(text);
+    }
+    fm.publicWebLink = { openDashboardOrigin: () => "https://dashboard.example.org" };
+    hub.options.member.ownerQuestionPing("private-agent");
+    expect(notice).toHaveBeenLastCalledWith(text + "\nhttps://dashboard.example.org/ui/needs");
+    delete fm.fleetConfig.web.public_link.hostname;
+    hub.options.member.ownerQuestionPing("private-agent");
+    expect(notice).toHaveBeenLastCalledWith(text);
+  });
+
   it("off: nothing is imported, before or after the fleet starts, and through reloads", async () => {
     const before = hub.imported;
     const { fm, write } = harness({ hub: { enabled: false, name: "x" } });

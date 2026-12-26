@@ -205,24 +205,6 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     expect(h.adapter.sendText).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps Hub owner notices generic and ignores stale or unsafe dashboard origins", () => {
-    const h = privateRoom(null);
-    const fm = h.fm as any;
-    const notice = vi.spyOn(fm, "postFleetSecurityNotice").mockImplementation(() => {});
-    const text = "A Hub question is waiting for your decision. Open Needs you on the dashboard.";
-    for (const origin of [null, "http://dashboard.example.org", "https://other.example.org", "invalid", "https://dashboard.example.org:8443"]) {
-      fm.publicWebLink = { openDashboardOrigin: () => origin };
-      fm.pingOwnerQuestion("private-agent");
-      expect(notice).toHaveBeenLastCalledWith(text);
-    }
-    fm.publicWebLink = { openDashboardOrigin: () => "https://dashboard.example.org" };
-    fm.pingOwnerQuestion("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(text + "\nhttps://dashboard.example.org/ui/needs");
-    delete fm.fleetConfig.web.public_link.hostname;
-    fm.pingOwnerQuestion("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(text);
-  });
-
   it("a Classic room receives no CLI dialog body or buttons; the admin dashboard retains the exact answer", async () => {
     const h = fleet(type, true);
     await h.fm.postRemoteCard("worker", permission());
