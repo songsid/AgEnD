@@ -347,11 +347,13 @@ function agyPermissionPromptActive(pane: string): boolean {
   return !agyInOpenFence(rows, allow);
 }
 /**
- * M-5656: remote card for agy 1.6.4's numbered permission prompt ("Requesting permission for:").
- * Stricter than the hold: requires sequential numbered options (1..N) with exactly one cursor, an explicit upper
- * border within 40 rows whose first non-blank row below it is "Requesting permission for:" (so any scrolled-off,
- * >40-row, fake-rule-inside-command, or borderless/unnumbered prompt stays held text-only), no collapsed `… +N lines`
- * block, and strict SHA-256 identity binding (cursor excluded so Up/Down walks cleanly). Always humanOnly + webOnly.
+ * M-5656: remote card for agy 1.6.4's unwrapped numbered permission prompt ("Requesting permission for:" ...
+ * "Run this command?"). Stricter than the hold: requires sequential numbered options (1..N) with exactly one cursor,
+ * an explicit upper border within 40 rows whose first non-blank row below it is "Requesting permission for:" and last
+ * non-blank row before options is "Run this command?", every command row strictly between them indented by at least
+ * 3 spaces (real agy 1.6.4 wraps >114-col lines at column 0 — any column-0 row returns null so wrapped or forged
+ * commands offer zero approving buttons and stay held for the dashboard/terminal), no duplicate heading, no collapsed
+ * `… +N lines` block, and strict SHA-256 identity binding (cursor excluded). Always humanOnly + webOnly.
  */
 export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   if (pane.length > SELECTION_REQUEST_MAX) return null;
@@ -414,14 +416,22 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   if (agyInOpenFence(rows, border)) return null;
   const rawBody = rows.slice(border + 1, firstOpt);
   const firstBodyIndex = rawBody.findIndex(r => r.trim() !== "");
-  if (firstBodyIndex < 0 || !/^Requesting permission for:[ \t]*$/.test(rawBody[firstBodyIndex]!)) return null;
+  let lastBodyIndex = rawBody.length - 1;
+  while (lastBodyIndex >= 0 && rawBody[lastBodyIndex]!.trim() === "") lastBodyIndex--;
+  if (firstBodyIndex < 0 || lastBodyIndex <= firstBodyIndex) return null;
+  if (!/^Requesting permission for:[ \t]*$/.test(rawBody[firstBodyIndex]!)) return null;
+  if (!/^Run this command\?[ \t]*$/.test(rawBody[lastBodyIndex]!)) return null;
   // Reject ambiguous captures where a command echoes/wraps a second "Requesting permission for:" heading.
   let headingCount = 0;
   for (let i = 0; i < firstOpt; i++) {
     if (/^[ \t]*Requesting permission for:[ \t]*$/.test(rows[i]!)) headingCount++;
   }
   if (headingCount !== 1) return null;
-  if (!rawBody.slice(firstBodyIndex + 1).some(r => r.trim() !== "")) return null;
+  // Real agy 1.6.4 indents every unwrapped command row by 3 spaces, while wrapped continuations of >114-col lines
+  // start at column 0. Refuse any card when any command row between heading and question does not start with 3 spaces,
+  // so wrapped commands (and any column-0 text that could fake a heading/rule) stay held for the dashboard/terminal.
+  const commandLines = rawBody.slice(firstBodyIndex + 1, lastBodyIndex).filter(r => r.trim() !== "");
+  if (commandLines.length === 0 || commandLines.some(r => !/^   /.test(r))) return null;
   if (rawBody.some(r => AGY_COLLAPSED_LINES.test(r))) return null;
   const question = rawBody.map(r => r.trim()).filter(Boolean).join("\n");
   if (!question) return null;
