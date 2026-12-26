@@ -1892,6 +1892,9 @@ img.amb-p { object-fit: contain; }
 .tour .tour-count { font-size: var(--fs-xs); color: var(--text-2); margin-right: auto; }
 .tour-spot { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
 
+.hub-join-example { display: block; margin-block-start: var(--s-1); }
+.hub-join-example > span { white-space: nowrap; }
+
 /* ── Phones: the sidebar is a drawer, the composer stays pinned, bottom tabs ── */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .sidebar {

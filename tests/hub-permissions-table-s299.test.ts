@@ -106,6 +106,16 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
     expect(texts(rowsFor("zh-TW", { roles: rolesView(), list: list(), rooms: { ...rooms, teams: [{ id: "t" }, { id: "u" }] } }), "rooms")).toEqual(["Hub 管理員：一定可以", "所有可以和 Agent 聊天的人：開", "名單：2 人、2 個團隊", "角色：Room starters"]);
     expect(sum.permissionRows({ roles: rolesView(), list: list(), rooms }, NOW).find((r: any) => r.key === "rooms").sources.map((s: any) => s.to)).toEqual(["features", "features", "features", "permissions"]);
   });
+  it("summarizes active room grants without inferring access from missing reads", () => {
+    const rooms = { ok: true, everyone: false, people: [], teams: [] };
+    const summary = (data: unknown, lang = "en") => rowsFor(lang, data).find((r: any) => r.key === "rooms").summary;
+    expect(summary({ rooms, roles: rolesView({ rolesActive: false }) })).toBe("Hub administrators");
+    expect(summary({ rooms, roles: rolesView({ assignments: [] }) })).toBe("Hub administrators");
+    expect(summary({ rooms, roles: null })).toBeNull();
+    expect(summary({ rooms: { ok: false }, roles: rolesView() })).toBeNull();
+    expect(summary({ rooms: { ...rooms, everyone: true, people: [{}], teams: [{}] }, roles: rolesView() }, "zh-TW"))
+      .toBe("Hub 管理員、可以和 Agent 聊天的人、名單上的人、名單上團隊的成員、角色允許開房間的人");
+  });
   it("AI apps: off for everyone, everyone who can sign in, or the named list — no administrator allowance", () => {
     const apps = (o: any) => texts(rowsFor("en", { roles: rolesView(), list: list(), apps: { ok: true, revision: 1, ...o } }), "apps");
     expect(apps({ enabled: false, everyone: true, subjects: [] })).toEqual(["Off for everyone"]);
@@ -273,6 +283,10 @@ describe("S-299 the Permissions tab", () => {
     const table = p.root.querySelector("[data-perm-summary]");
     expect(table.querySelector("h3").textContent).toBe("Who can do what");
     expect([...table.querySelectorAll("tbody th")].map((x: any) => x.textContent)).toEqual(["Chat with agents", "Share agents", "Connect a Fleet", "Create rooms", "Use their own AI app"]);
+    const room = table.querySelector('tr[data-ability="rooms"]');
+    expect(room.querySelector("strong").textContent).toContain("Hub administrators");
+    expect(room.querySelector("details summary").textContent).toBe("Sources");
+    expect(room.querySelectorAll("details a").length).toBeGreaterThanOrEqual(3);
     expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => [a.textContent, a.getAttribute("href")]))
       .toEqual([["Roles: Administrator, Chat only", "/ui/hub/admin?view=permissions"], ["Allowed list: 3 entries", "/ui/hub/admin?view=allowed-list"], ["Excluded: 1 person", "/ui/hub/admin?view=allowed-list"]]);
     expect(table.querySelector('tr[data-ability="apps"] a').getAttribute("href")).toBe("/ui/hub/admin?view=features");
