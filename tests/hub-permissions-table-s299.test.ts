@@ -285,6 +285,7 @@ describe("S-299 the Permissions tab", () => {
     expect([...table.querySelectorAll("tbody th")].map((x: any) => x.textContent)).toEqual(["Chat with agents", "Share agents", "Connect a Fleet", "Create rooms", "Use their own AI app"]);
     const room = table.querySelector('tr[data-ability="rooms"]');
     expect(room.querySelector("strong").textContent).toContain("Hub administrators");
+    expect(room.querySelector("details").open).toBe(true);
     expect(room.querySelector("details summary").textContent).toBe("Sources");
     expect(room.querySelectorAll("details a").length).toBeGreaterThanOrEqual(3);
     expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => [a.textContent, a.getAttribute("href")]))

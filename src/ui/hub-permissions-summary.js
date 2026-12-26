@@ -183,7 +183,7 @@ export function PermissionsSummary({ client, features = {}, scope = null }) {
         const sources = html`<ul class="hub-perm-sources">
           ${r.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`} onClick=${open(s.to)}>${s.text}</a>` : html`<span class=${s.failed ? "err" : ""}>${s.text}</span>`}</li>`)}</ul>`;
         return html`<tr key=${r.key} data-ability=${r.key}><th scope="row">${hps(r.key)}</th><td>
-          ${r.summary ? html`<strong>${r.summary}</strong><details><summary>${hps("roomSources")}</summary>${sources}</details>` : sources}
+          ${r.summary ? html`<strong>${r.summary}</strong><details open><summary>${hps("roomSources")}</summary>${sources}</details>` : sources}
         </td></tr>`;
       })}
     </tbody></table>

@@ -40,6 +40,8 @@ describe("the Overview", () => {
     const { p, client, text } = await overview();
     expect(client.adminDashboard.mock.calls[0][0]).toEqual({ range: "7d", timeZone: expect.any(String) });
     const t = text();
+    const note = p.root.querySelector("#hub-ov-period-note").textContent;
+    for (const heading of ["Questions", "Rooms", "Answer time", "Not answered", "Most-asked agents"]) expect(note).toContain(heading);
     for (const s of ["Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
       "Active today", "23", "of 41 people who have signed in", "7 have not signed in this week", "Questions per day", "7-day total: 412", "Last 7 days", "Each agent asked counts once.",
       "Typical (median)", "42 s", "Slowest 1 in 10", "Not enough answers yet", "Longest wait now", "1.6 min", "2.2% of questions", "The agent's Fleet was offline",
@@ -55,8 +57,10 @@ describe("the Overview", () => {
   });
 
   it("zh-TW: the words, and Not enough answers in Chinese", async () => {
-    const { text } = await overview({ lang: "zh-TW" });
-    for (const s of ["近 7 天共 412 個提問", "期間會套用到提問總數", "這裡只有數字。", "每問一個 Agent 算一次。", "回答數還不夠", "今天使用", "登入過的 41 人當中", "查看已連接的 Fleet"]) expect(text()).toContain(s);
+    const { p, text } = await overview({ lang: "zh-TW" });
+    const note = p.root.querySelector("#hub-ov-period-note").textContent;
+    for (const heading of ["提問", "房間", "回答時間", "沒有得到回答", "最常被問的 Agent"]) expect(note).toContain(heading);
+    for (const s of ["近 7 天共 412 個提問", "這裡只有數字。", "每問一個 Agent 算一次。", "回答數還不夠", "今天使用", "登入過的 41 人當中", "查看已連接的 Fleet"]) expect(text()).toContain(s);
     expect(text()).not.toMatch(/連線|配對|公開/);   // the Hub vocabulary (U3)
   });
 

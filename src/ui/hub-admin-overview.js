@@ -13,7 +13,7 @@ import { timeText } from "/assets/clock-text.js";
 register("hubOverview", {
   en: {
     today: "Today", week: "7 days", rangeLabel: "Period",
-    rangeNote: "Period applies to question totals, answer times, unanswered questions, agent rankings and room activity. People and Fleets keep their own time labels.",
+    rangeNote: "The selected period applies to totals in Questions and Rooms, Answer time, Not answered and Most-asked agents. Figures marked “now” are live. People and Fleets use their own time labels.",
     totalToday: "Today’s total: {0}", totalWeek: "7-day total: {0}", chartWeek: "Last 7 days",
     updated: "Updated {0} · refreshes every minute",
     privacy: "Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
@@ -38,7 +38,7 @@ register("hubOverview", {
   },
   "zh-TW": {
     today: "今天", week: "7 天", rangeLabel: "期間",
-    rangeNote: "期間會套用到提問總數、回答時間、未回答的提問、Agent 排名和房間活動。人員和 Fleet 依各自標示的時間統計。",
+    rangeNote: "所選期間適用於「提問」和「房間」的總數、「回答時間」、「沒有得到回答」和「最常被問的 Agent」。「正在等回答」和「目前等最久」顯示即時資料。「使用的人」和「Fleet」依各自標示的時間統計。",
     totalToday: "今天共 {0} 個提問", totalWeek: "近 7 天共 {0} 個提問", chartWeek: "近 7 天",
     updated: "更新於 {0} · 每分鐘更新一次",
     privacy: "這裡只有數字。不會顯示任何人問了什麼、Agent 答了什麼，也不會按人統計。",
