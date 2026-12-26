@@ -1500,10 +1500,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
     // M-5688: "still": while a field is typed in, the page keeps its whole size (this browser's choice: keyboard-move.js); what
-    // the fit works out below is then only where the keyboard is, for the lifted box. The page may be short all the same (iOS),
-    // so what data-kb-left says for the sidebar holds there too.
+    // the fit works out below is then only where the keyboard is, for the lifted box.
     let still = false; const lift = createLift();
-    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", (still ? tallest : fitH) > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
@@ -1580,7 +1579,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
-      kbLeft(el, left || still);
+      kbLeft(el, left);
+      // M-5688: the page may be short all the same (iOS), so what data-kb-left says for the sidebar holds there too.
+      if (still) el.setAttribute?.("data-kb-left", tallest > 500 ? "tall" : "");
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
       if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       const shellH = still ? tallest : fitH;
@@ -1687,11 +1688,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
+      // M-5688: a field takes the focus where the page stays: the window opens first here too, so the box is lifted now, before
+      // iOS looks for it.
+      if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
       if (leaving) follow();
-      // M-5688: the same for a field that takes the focus where the page stays: the box is lifted now, before iOS looks for it.
-      else if (e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       check(); follow();
     };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field

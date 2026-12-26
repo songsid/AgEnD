@@ -6267,12 +6267,12 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 }
 /* M-5688 (keyboard-move.js, a trial): the page stays as it is under the keyboard and only the input box moves. The dock keeps
    its height meanwhile, so a draft that wraps grows the box upwards and no message moves. */
-.shell .composer-box[data-kb-lifted], .shell .chat-main > .dock[data-kb-lifted], .shell .sidebar .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
-.shell .composer-box[data-kb-lifted], .shell .sidebar .v-filter[data-kb-lifted] { box-shadow: var(--shadow-2); }
+.dock .composer-box[data-kb-lifted], .chat-main > .dock[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
+.dock .composer-box[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { box-shadow: var(--shadow-2); }
 /* …or the chat goes with it: its messages move under the header, never over it. */
 .chat-main > [data-kb-follows] { transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
 .chat-main:has(> [data-kb-follows]) { overflow: clip; }
-.shell [data-kb-lifted] .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 160px))); }
+[data-kb-lifted] .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 160px))); }
 .dock[data-kb-held] { display: flex; flex-direction: column; justify-content: flex-end; }
 .dock[data-kb-held] > .dock-col { width: 100%; flex: none; }
 

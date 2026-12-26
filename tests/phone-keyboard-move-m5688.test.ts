@@ -31,7 +31,7 @@ async function phone(mode: string | null) {
   const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<{ from: string; to: string; steps: number; wait: number; ms: number }> = [];
   const place = (el: any, bottom: number, height: number) => {
     // As a browser: the box with the transform it has (app.css), where the lift put it.
-    el.getBoundingClientRect = () => { const b = bottom - (parseFloat(el.style["--kb-lift"]) || 0); return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
+    el.getBoundingClientRect = () => { let b = bottom; for (let n = el; n; n = n.parentNode) b -= parseFloat(n.style?.["--kb-lift"]) || 0; return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
     el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration }); setTimeout(() => run.onfinish?.(), 0); return run; };
   };
   place(q("#dock"), 844, 104); place(q("#scroller"), 740, 640); place(q("#latest"), 740, 0); q("#thread").getBoundingClientRect = () => ({ bottom: 740 });
@@ -66,7 +66,8 @@ describe("box: only the input box moves", () => {
   it("the next time it goes straight to where this phone's keyboard was", async () => {
     const p = await phone("box"), f = p.field("#box");
     await f.focus(); await p.view(500); await p.wait(850); await f.leave(); await p.view(844); await p.wait(900);
-    await f.focus(); expect(p.lifted().by).toBe("318px"); await p.view(500); expect(p.slides.length, "nothing left to correct").toBe(4);
+    const n = p.slides.length; await f.focus(); expect(p.lifted().by).toBe("318px"); await settle(); await p.view(500); await p.wait(60);
+    expect(p.slides.slice(n).map((x) => x.to), "one way, nothing left to correct").toEqual(["translateY(-318px)"]);
   });
   it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.view(500); await p.wait(850); const n = p.slides.length;
@@ -100,7 +101,7 @@ describe("chat: the messages go with the box", () => {
   it("dock and messages by the same way; the page keeps its size, the dock may grow with the draft", async () => {
     const p = await phone("chat"), f = p.field("#box"); await f.focus();
     expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), by(p, "#cbox"), p.q("#dock").style.height || null]).toEqual(["337px", "337px", "337px", null, null]);
-    await p.view(500); await p.wait(850); expect([by(p, "#dock"), by(p, "#scroller"), p.state()]).toEqual(["318px", "318px", STILL]);
+    await p.wait(40); await p.view(500); await p.wait(850); expect([by(p, "#dock"), by(p, "#scroller"), p.state()]).toEqual(["318px", "318px", STILL]);
     await f.leave(); expect([by(p, "#dock"), by(p, "#scroller"), p.q("#scroller").getAttribute("data-kb-follows")]).toEqual([null, null, null]);
     expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-337px", "-337px", "-337px", "-318px", "-318px", "-318px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
   });

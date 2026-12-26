@@ -61,7 +61,7 @@ export function way(px, keyboard, up, steps = 24) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, runs = [], frame = 0, opened = 0;
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const r of runs.splice(0)) r.cancel?.(); };
@@ -96,7 +96,8 @@ export function createLift() {
         on = next; px = 0; chat = 0; opened = clock();
         if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
       }
-      if (!runs.length && !frame) own = on.anchor.getBoundingClientRect().bottom + px;     // its own place, read while nothing is moving
+      // Its own place: read once, before it is lifted; again only on a page of another height (the phone was turned).
+      if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = on.anchor.getBoundingClientRect().bottom + px; }
       const want = Math.max(0, Math.round(own - view + on.gap));
       on.host.style.setProperty("--view-h", `${view}px`);                      // its menus and its longest draft keep to what is seen
       if (want === px) return;
