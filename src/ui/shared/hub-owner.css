@@ -404,7 +404,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-admin-col .btn, .hub-admin-col .btn-sm, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
   .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: var(--tap); min-width: var(--tap); }
   .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"], .check, summary), .hub-admin-col .hub-team-editor :is(input, select) { min-height: var(--tap); }
-  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item { min-height: var(--tap); }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item, #hub-admin-agent-tests .check { min-height: var(--tap); }
   .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); margin-bottom: 0; }
   .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .hub-admin-col .chip-btn { position: relative; }
