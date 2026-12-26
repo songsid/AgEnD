@@ -169,7 +169,7 @@ it("refreshes the open access list after everyone is turned off, retaining direc
     if (path !== "/hub/v1/admin/people/permissions-page") return null;
     const people = ["Direct", "Chat", "Pending"].map((login, i) => ({ login, person: login,
       view: i === 2 ? null : { chat: { outcome: i ? "allow" : "deny" }, rooms: { everyone, sources: i ? [] : [{ kind: "person" }] } } }));
-    return { status: 200, body: { ok: true, people, next: null } };
+    return { status: 200, body: { ok: true, people, total: people.length, next: null } };
   });
   const details = pg.root.querySelector(".hub-access")!;
   expect(calls.some(c => c.path.endsWith("permissions-page"))).toBe(false);
@@ -182,4 +182,10 @@ it("refreshes the open access list after everyone is turned off, retaining direc
   expect(granted()).not.toContain("Chat");
   expect(granted()).not.toContain("Pending");
   expect(pg.root.querySelector('[data-access="unknown"]')!.textContent).toContain("Pending");
+});
+
+it("keeps room settings loadable with a cached permissions module without the access list", () => {
+  const source = readFileSync(join(process.cwd(), "src/ui/hub-admin-rooms.js"), "utf8");
+  expect(source).toContain('import * as hubPermissionsSummary from "./hub-permissions-summary.js"');
+  expect(source).toContain('typeof hubPermissionsSummary.EffectiveAccess === "function"');
 });

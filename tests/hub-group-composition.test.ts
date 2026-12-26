@@ -472,10 +472,12 @@ describe("S-300 one person's permissions on the actual Hub HTTPS factory", () =>
     const single = await r.call(r.admin, "POST", PERMS, { person: id(ADMIN.key) });
     const before = state(r); r.read.mockClear();
     const first = (await r.call(r.admin, "POST", PAGE, { after: null })).json;
+    expect(first.total).toBe(expected.length);
     expect(first.people).toHaveLength(20);
     expect(first.next).toBe(first.people[19].person);
     const last = (await r.call(r.admin, "POST", PAGE, { after: first.next })).json;
     expect(last.next).toBeNull();
+    expect(last.total).toBe(first.total);
     const people = [...first.people, ...last.people];
     expect(people.map(p => p.person)).toEqual(expected);
     expect(people.find(p => p.login === "sample1").view).toBeNull();
