@@ -12,7 +12,8 @@
 import { join } from "node:path";
 import { bootFixture, seedChat, seedIdentityColors, seedWidgets, type MatrixCase } from "../smoke-fixture/index.mts";
 import type { CorePage } from "../smoke-fixture/gate-pages.mts";
-import { fixAnswers, press, runPageGate, type GatePage } from "../smoke-fixture/page-gate.mts";
+import { press, runPageGate, type GatePage } from "../smoke-fixture/page-gate.mts";
+import type { FixedAnswer } from "../smoke-fixture/page-gate-watch.mts";
 
 const REPO = process.env.REPO!;
 process.env.AGEND_REMOTE_RUNTIME = "1";   // the Windows agent's page exists only with it
@@ -72,12 +73,12 @@ const WINDOWS_AGENT = { id: WIN_ID, name: "windows-release-builder", cli: "codex
     { id: "w2", prompt: "請列出缺少的簽章。", output: "", error: "The task was stopped after five minutes.", status: "failed" }] };
 const WIZARD_ENV = { backends: ["claude-code", "codex"], channels: [], has_fleet: true, first_general: false, workspaces_dir: "/home/demo/.agend/workspaces",
   agents: agents.slice(0, 3).map((name) => ({ name, backend: "claude-code", working_directory: "/home/demo/projects/dashboard" })) };
-const asked = fixAnswers(fx, [
-  { is: (p) => p.startsWith("/api/pane/"), type: "text/plain; charset=utf-8", body: TERMINAL, headers: { "X-Pane-Cols": "120", "X-Pane-Rows": "36" } },
-  { is: (p) => p === "/ui/steps", type: "application/json", body: JSON.stringify({ enabled: true, supported: true, backend: "claude-code", steps: STEPS, events: [], key: "core-gate", after: null, before: null }) },
-  { is: (p) => p === `/ui/windows-cli/agents/${WIN_ID}`, type: "application/json", body: JSON.stringify({ agent: WINDOWS_AGENT }) },
-  { is: (p) => p === "/api/settings/quickstart/environment", type: "application/json", body: JSON.stringify(WIZARD_ENV) },
-]);
+const ANSWERS: FixedAnswer[] = [
+  { name: "terminal", is: (p) => p.startsWith("/api/pane/"), type: "text/plain; charset=utf-8", body: TERMINAL, headers: { "X-Pane-Cols": "120", "X-Pane-Rows": "36" } },
+  { name: "log steps", is: (p) => p === "/ui/steps", type: "application/json", body: JSON.stringify({ enabled: true, supported: true, backend: "claude-code", steps: STEPS, events: [], key: "core-gate", after: null, before: null }) },
+  { name: "Windows agent", is: (p) => p === `/ui/windows-cli/agents/${WIN_ID}`, type: "application/json", body: JSON.stringify({ agent: WINDOWS_AGENT }) },
+  { name: "setup wizard", is: (p) => p === "/api/settings/quickstart/environment", type: "application/json", body: JSON.stringify(WIZARD_ENV) },
+];
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 const PAGES: Record<CorePage, GatePage> = {
@@ -104,7 +105,5 @@ const PAGES: Record<CorePage, GatePage> = {
   } },
 };
 
-await runPageGate({ smoke: "smoke-core-ui-gate-m5696", title: "Core", list: "scripts/manual/smoke/ui-gate-core-allowlist.json", fx, pages: PAGES,
-  beforeCase: (c) => seedNotices(c.lang),
-  // A page whose fixed answer nobody asked for drew something else than what this file says it measures.
-  afterCase: (c, check) => { if (!process.env.PAGES) check(`${c.device}-${c.theme}-${c.lang}:answers`, asked.size === 4, [...asked]); } });
+await runPageGate({ smoke: "smoke-core-ui-gate-m5696", title: "Core", list: "scripts/manual/smoke/ui-gate-core-allowlist.json", fx, pages: PAGES, answers: ANSWERS,
+  beforeCase: (c) => seedNotices(c.lang) });

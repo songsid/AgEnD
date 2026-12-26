@@ -10,14 +10,16 @@
  *   :tap        phone only: every control is at least --tap (44px) in both directions;
  *   :focus      every control the Tab key reaches shows that it has focus;
  *   :measured   there was text to judge and something to Tab to, and the walk reached the last Tab stop;
- *   :no-errors  no page error, no CSP report (per case).
+ *   :no-errors  no page error, no CSP report from any document of the case, the sign-in page included (per case);
+ *   :csp-watch  that watch works: a control document's own violation is reported, in both contexts (per case);
+ *   :answers    every fixed answer was asked for in this case (per case, all pages).
  * Before it judges a page, the gate measures boxes with known answers in a real page (gate:self-test).
  *
  * What fails today is in the list (a JSON file), by kind and place with a count; every run prints the totals. The list only
  * shrinks: a new place or a higher count fails. A place is "<device or theme> <page> <up to three elements>".
  *   GATE=ci (default)   desktop and phone, each in English and zh-TW (light and dark once each per device);
  *   GATE=full           the 8-case matrix; also fails on a listed gap that is gone;
- *   PAGES=a,b           only those pages (never updates the list);
+ *   PAGES=a,b           only those pages, each named once (never writes the list or calls a listed gap gone);
  *   ALLOW_UPDATE=1      with GATE=full and every page: lowers the list to this run, refuses if a count would rise;
  *   ALLOW_UPDATE=reset  adopts this run as a new baseline: a branch's first list only, reviewed as such.
  */
@@ -25,7 +27,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { caseName, freshPage, matrix, shotPath, VIEWPORTS, type Fixture, type MatrixCase } from "./index.mts";
 import { contrastMeasure, focusEnd, focusStart, focusStep, pageMeasure } from "./ui-gate-page.mts";
-import { beyond, lower, sorted, stale, total, widen, type Counts, type Known } from "./ui-gate-ratchet.mts";
+import { beyond, isComplete, lower, pickPages, sorted, stale, total, widen, type Counts, type Known } from "./ui-gate-ratchet.mts";
+import { CSP_CONTROL, cspControl, fixAnswers, watchCsp, type FixedAnswer } from "./page-gate-watch.mts";
 import { GATE_KINDS } from "./gate-pages.mts";
 
 export interface GatePage {
@@ -53,6 +56,8 @@ export interface PageGateOptions<P extends string> {
   list: string;
   fx: Fixture;
   pages: Record<P, GatePage>;
+  /** Fixed answers to some GET requests, for what the fixture can't provide. Each must be asked for in every case. */
+  answers?: FixedAnswer[];
   /** Before each case: content that depends on the case (its language). */
   beforeCase?: (c: MatrixCase) => void | Promise<void>;
   /** After each case: the smoke's own checks. */
@@ -67,22 +72,6 @@ export const press = (page: any, c: MatrixCase, selector: string): Promise<void>
   return c.device === "phone" ? el.tap({ timeout: 10_000 }) : el.click({ timeout: 10_000 });
 };
 
-export interface FixedAnswer { is: (path: string) => boolean; type: "text/plain; charset=utf-8" | "application/json"; body: string; headers?: Record<string, string> }
-/**
- * Fixed answers to some GET requests, given by the fixture's own server in front of the product's: one set in the browser
- * misses the page's requests once the app's service worker is active. Returns which of them were asked for.
- */
-export function fixAnswers(fx: Fixture, answers: FixedAnswer[]): Set<number> {
-  const server = fx.fm.healthServer, product = server.listeners("request") as Array<(...a: any[]) => void>, asked = new Set<number>();
-  server.removeAllListeners("request");
-  server.on("request", (req: any, res: any) => {
-    const path = String(req.url).split("?")[0]!, i = req.method === "GET" ? answers.findIndex((a) => a.is(path)) : -1;
-    if (i < 0) { for (const f of product) f.call(server, req, res); return; }
-    asked.add(i);
-    res.writeHead(200, { "Content-Type": answers[i]!.type, "Cache-Control": "no-store", ...answers[i]!.headers }); res.end(answers[i]!.body);
-  });
-  return asked;
-}
 /** Before the first page: the first visit's tour and card are off (they cover the pages). */
 const quiet = (ctx: any) => ctx.addInitScript({ content: `globalThis.__name = (f) => f; try { localStorage.setItem("agend_tour_done", "1"); localStorage.setItem("agend_firstrun_dismissed", "1"); localStorage.setItem("agend_usage_rail", "0"); } catch {}` });
 
@@ -137,24 +126,31 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
   const GATE = process.env.GATE === "full" ? "full" : "ci";
   const OUT = join(process.env.OUT ?? "/tmp/smoke-out", smoke);
   mkdirSync(OUT, { recursive: true });
-  const all = Object.keys(o.pages) as P[], pages = process.env.PAGES ? process.env.PAGES.split(",") as P[] : all;
+  const all = Object.keys(o.pages) as P[];
   const LIST = join(process.env.REPO!, o.list), allowed: Known = JSON.parse(readFileSync(LIST, "utf8"));
   const seen: Known = Object.fromEntries(GATE_KINDS.map((k) => [k, {}]));
   const r: Record<string, unknown> = { gate: GATE }, fail: string[] = [];
   const check = (name: string, ok: boolean, detail?: unknown) => { r[name] = ok ? "PASS" : { FAIL: detail ?? true }; if (!ok) fail.push(name); };
-  let selfTested = false;
+  let selfTested = false, filtered = true;
   try {
-    for (const p of pages) if (!all.includes(p)) throw new Error(`PAGES: ${p} is not one of ${all.join(", ")}`);
+    const picked = pickPages(all, process.env.PAGES), pages = picked.pages;
+    filtered = picked.filtered;
+    const answers = fixAnswers(fm.healthServer, o.answers ?? []);
+    fixAnswers(fm.healthServer, [{ name: "the CSP control", is: (p) => p === CSP_CONTROL.path, type: "text/html", body: CSP_CONTROL.html, headers: { "Content-Security-Policy": CSP_CONTROL.policy } }]);
     for (const c of GATE === "full" ? matrix("full") : matrix("desk-light-en,desk-dark-zh-TW,phone-light-en,phone-dark-zh-TW")) {
       const cn = caseName(c);
+      answers.reset();
       await o.beforeCase?.(c);
       const out = await fx.browser.newContext({ viewport: VIEWPORTS[c.device], colorScheme: c.theme, locale: c.lang === "zh-TW" ? "zh-TW" : "en-US", isMobile: c.device === "phone", hasTouch: c.device === "phone" });
       await out.addInitScript({ content: `try { localStorage.setItem("agend_lang", ${JSON.stringify(c.lang)}); localStorage.setItem("agend_theme", ${JSON.stringify(c.theme)}); } catch {}` });
+      const outCsp = await watchCsp(out), outWatched = await cspControl(out, fx.base, outCsp);
       const signedOut = await out.newPage(), outErrors: string[] = [];
       signedOut.on("pageerror", (e: any) => outErrors.push(String(e).slice(0, 200)));
       // Theme and language are the host's preferences once somebody is signed in (#1665): the last case's go first.
       fm.webPrefs.write("operator", new Map<string, unknown>(Object.keys(fm.webPrefs.read("operator").values ?? {}).map((k) => [k, null])));
-      const signedIn = await freshPage(fx, c, { account: "operator", beforeNavigate: quiet });
+      let inCsp: string[] = [], inWatched = false;
+      const signedIn = await freshPage(fx, c, { account: "operator", beforeNavigate: async (ctx: any) => { await quiet(ctx); inCsp = await watchCsp(ctx); inWatched = await cspControl(ctx, fx.base, inCsp); } });
+      check(`${cn}:csp-watch`, outWatched && inWatched, { signedOut: outWatched, signedIn: inWatched });
       fm.webPrefs.write("operator", new Map<string, unknown>([["theme", c.theme], ["lang", c.lang]]));
       for (const name of pages) {
         if (o.pages[name].only && o.pages[name].only !== c.device) continue;
@@ -194,7 +190,8 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
         r[`${tag}:numbers`] = { text: k.judged, overPicture: k.unknown, tabStops: f.reached };
       }
       await o.afterCase?.(c, check);
-      const csp = await signedIn.page.evaluate("window.__csp || []").catch(() => []) as string[], errors = [...outErrors, ...signedIn.errors, ...csp];
+      if (!filtered) check(`${cn}:answers`, answers.missing().length === 0, answers.missing());
+      const errors = [...outErrors, ...signedIn.errors, ...outCsp, ...inCsp];
       check(`${cn}:no-errors`, errors.length === 0, errors.slice(0, 6));
       await out.close(); await signedIn.ctx.close();
     }
@@ -202,7 +199,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
     fail.push("error"); r.error = String((e as Error).stack ?? e).slice(0, 1500);
   } finally {
     r.seconds = Math.round((Date.now() - started) / 1000);
-    const complete = GATE === "full" && pages.length === all.length && !r.error && !fail.some((f) => /:(ready|measured|self-test)$/.test(f));
+    const complete = isComplete({ full: GATE === "full", filtered, error: !!r.error, failed: fail });
     if (complete && !process.env.ALLOW_UPDATE) { const gone = stale(seen, allowed); check("gate:list-stale", gone.length === 0, gone); }
     r.seen = sorted(seen, GATE_KINDS);
     const totals = (list: Known) => GATE_KINDS.map((k) => `${k} ${total(list[k])}`).join(", ");
