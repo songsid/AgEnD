@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
-import { t } from "../src/locale.js";
+import { setLocale, t } from "../src/locale.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
+import { NeedsYouHub } from "../src/needs-you-hub.js";
 
 const MIN = 60_000, T0 = Date.parse("2026-12-23T07:32:00Z");
 let dir: string;
@@ -18,7 +19,7 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); dir = mkdtempSync(j
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
 
 function agent() {
-  const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return logger; } } as any;
+  const warned: string[] = [], logger = { info() {}, warn(_o: unknown, m: string) { warned.push(m); }, error() {}, debug() {}, child() { return logger; } } as any;
   const waits: Array<{ resolve(v: boolean): void; reject(e: Error): void }> = [];
   const control = { isIdle: () => false, getLastOutputAt: () => undefined, getObservationResetAt: () => 0, hasOutputSince: () => false,
     waitUntilIdle: () => new Promise<boolean>((resolve, reject) => { waits.push({ resolve, reject }); }) };
@@ -30,7 +31,9 @@ function agent() {
   const told: boolean[] = [];
   d.on("deliveries_held", (e: { held: boolean }) => told.push(e.held));
   const wait = () => { const p = d.waitForPaneIdleForDelivery("@1", 30 * MIN) as Promise<boolean>; p.catch(() => {}); return p; };
-  return { d, waits, told, wait };
+  /** A wait of its own that ends "stopped" when `stop.now` says so: its message was cancelled or handed over. */
+  const stoppable = () => { const stop = { now: false }; return { stop, p: d.waitForPaneIdleForDelivery("@1", 30 * MIN, async () => stop.now) as Promise<boolean | "stopped"> }; };
+  return { d, waits, told, wait, warned, stoppable };
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
@@ -90,6 +93,51 @@ describe("an idle agent whose messages don't get through", () => {
   });
 });
 
+describe("M-5407: a listener that throws changes no delivery", () => {
+  const failing = () => { const a = agent(); a.d.on("deliveries_held", () => { throw new Error("listener"); }); return a; };
+  it.each([[true, "gets through"], [false, "gives up"]] as const)("a wait that ends %s still does (%s), and the once-a-minute log goes on", async (result, _how) => {
+    const { d, waits, told, wait, warned } = failing();
+    const p = wait();
+    await pass(15 * MIN);                                        // told at 10 minutes, from the timer: nothing escapes it
+    expect([told, warned.filter(m => m === "Delivery waiting for the pane to read idle").length, warned.filter(m => m.startsWith("A listener for held deliveries failed")).length]).toEqual([[true], 15, 1]);
+    waits[0]!.resolve(result);
+    await expect(p).resolves.toBe(result);
+    await pass(2 * MIN + 1);
+    expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
+  });
+  it("a wait that fails keeps its own error", async () => {
+    const { waits, wait } = failing(), p = wait(); await pass(11 * MIN);
+    waits[0]!.reject(new Error("pane gone")); await expect(p).rejects.toThrow("pane gone");
+  });
+});
+
+describe("M-5407: a message that was cancelled or handed over ends only its own wait", () => {
+  it("another one waits at the same time: it is told after the 10 minutes, and stays told", async () => {
+    const { d, wait, waits, told, stoppable } = agent();
+    const { stop, p } = stoppable(); wait();
+    await pass(6 * MIN); stop.now = true; await pass(5_000);
+    await expect(p).resolves.toBe("stopped");
+    await pass(4 * MIN);
+    expect(d.heldDeliveries()).toEqual({ since: T0 });
+    const second = stoppable(); await pass(MIN); second.stop.now = true; await pass(5_000);
+    expect([d.heldDeliveries(), told]).toEqual([{ since: T0 }, [true]]);
+    waits[1]!.resolve(true); await pass(0);
+    expect(d.heldDeliveries()).toBeNull();
+  });
+  it.each([[2, true], [1, false]] as const)("%i in the queue, itself included: the minutes go on for the next one: %s", async (queued, listed) => {
+    const { d, wait, stoppable } = agent(); d.pasteQueueDepth = queued;
+    const { stop, p } = stoppable(); await pass(6 * MIN); stop.now = true; await pass(5_000); await expect(p).resolves.toBe("stopped");
+    d.pasteQueueDepth = 1; wait(); await pass(5 * MIN);
+    expect(d.heldDeliveries()).toEqual(listed ? { since: T0 } : null);
+  });
+  it("nothing waits behind it: what was told is taken back at once", async () => {
+    const { d, told, stoppable } = agent(); d.pasteQueueDepth = 1;
+    const { stop } = stoppable(); await pass(11 * MIN); expect(told).toEqual([true]);
+    stop.now = true; await pass(5_000);
+    expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
+  });
+});
+
 describe("messages that wait as they should", () => {
   it.each([["an agent at work", (d: any) => { d.instanceState = "working"; }], ["one that waits for a person's answer", (d: any) => { d.inputBlockedDialogKey = "x"; }]])
   ("%s is not listed however long it takes, and is after 10 idle minutes", async (_n, set) => {
@@ -108,21 +156,39 @@ describe("messages that wait as they should", () => {
 });
 
 describe("the Needs you item", () => {
-  const items = (deliveriesHeld: { since: number } | null) =>
+  const items = (deliveriesHeld: { since: number; unsentText?: true } | null) =>
     deriveNeedsYou({ prompts: [], deliveries: [], ownerOf: () => "w", instances: [{ name: "dev", state: "idle", deliveriesHeld }] } as any);
   it("is the agent's own, one per hold", () => {
     expect(items(null)).toEqual([]);
     expect(items({ since: T0 })).toEqual([expect.objectContaining({ id: `deliveries-held:dev:${T0}`, type: "instance", instance: "dev", reason: "deliveries_held", since: T0 })]);
   });
+  it("M-5539: behind text left in the input box it is an item of its own", () => {
+    expect(items({ since: T0, unsentText: true })).toEqual([expect.objectContaining({ id: `unsent-text:dev:${T0}`, type: "instance", instance: "dev", reason: "unsent_text", since: T0 })]);
+  });
+  it.each([
+    ["en", "Unsent text is blocking this agent's messages: its input box holds unsent text.", "restart the agent"],
+    ["zh-TW", "輸入框裡沒送出的文字擋住了這個 Agent 的訊息：它的輸入框裡有還沒送出的文字，", "請重新啟動"],
+  ])("M-5539: the chat line names the text and never advises a restart (%s)", (lang, start, advice) => {
+    setLocale(lang as "en" | "zh-TW");
+    try {
+      const line = (held: object) => (NeedsYouHub.prototype as any).lineTitle.call({ ctx: { t } }, items(held as any)[0]!);
+      const text = line({ since: T0, unsentText: true });
+      expect(text.startsWith(start), text).toBe(true);
+      expect(text).toContain("agend attach");
+      expect([text.includes(advice), line({ since: T0 }).includes(advice)]).toEqual([false, true]);
+    } finally { setLocale("en"); }
+  });
   it("has its words in both languages, on the page too", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const locale of ["en", "zh-TW"] as const) for (const key of ["needs.reason.deliveries_held", "needs.deliveries_held_step"]) {
+    for (const locale of ["en", "zh-TW"] as const) for (const key of ["needs.reason.deliveries_held", "needs.deliveries_held_step", "needs.reason.unsent_text", "needs.unsent_text_step"]) {
       const text = (t as any)(key); expect(text, locale).not.toBe(key);
     }
     for (const file of ["../src/ui/shared/app-i18n.js", "../src/ui/shared/app-needs.js", "../src/ui/panel-needs.js"]) {
       const text = readFileSync(join(import.meta.dirname, file), "utf8");
       expect(text.match(/needs_reason_deliveries_held:/g), file).toHaveLength(2);
       expect(text.match(/needs_deliveries_held_step:/g), file).toHaveLength(2);
+      expect(text.match(/needs_reason_unsent_text:/g), file).toHaveLength(2);
+      expect(text.match(/needs_unsent_text_step:/g), file).toHaveLength(2);
     }
   });
 });

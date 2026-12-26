@@ -15,7 +15,7 @@ import { agentCatalogSchema, agentCatalogRefreshSchema } from "./agent-catalog-m
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
 import {sharingWaitSchema} from "./sharing-wait-model.js";
-import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
+import {CANNOT_ANSWER,FINISHED_WITHOUT_ANSWER,HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY,HUB_NO_REPLY_RECEIPT_CAPABILITY,receiptReasonFeature} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -54,7 +54,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1"]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;
@@ -105,6 +105,10 @@ export const HUB_PAIRING_NOTICE_REVIEW_CAPABILITY = "pairing-notice-review-v1";
  */
 export const HUB_ACCESS_NOTICE_CAPABILITY = "person-access-v1";
 export const HUB_RESTART_NOTICE_CAPABILITY = "hub-restart-notice-v1";
+/** S-699: `room.unanswered`, the Fleet's agents that keep leaving room questions unanswered. Bilateral, as the restart notice is. */
+export const HUB_ROOM_UNANSWERED_CAPABILITY = "room-unanswered-v1";   // travels on the connect header (HUB_HEADER_FEATURES)
+/** The most agents one list names. */
+export const HUB_ROOM_UNANSWERED_MAX = 256;
 /** The longest a restart notice may claim (the update marker's own maximum age). */
 export const HUB_RESTART_NOTICE_MAX_MS = 15 * 60_000;
 export const HUB_ATTACHMENT_FILE_MAX = 20 * 1024 * 1024;
@@ -137,8 +141,8 @@ export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question),
   askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
-  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.enum([FINISHED_WITHOUT_ANSWER,CANNOT_ANSWER])]).optional() })
+  .refine(r=>receiptReasonFeature(r.reasonCode)===null||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),
@@ -290,6 +294,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice-v3", pairingNoticeV3Schema),
   frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
   frame("access.pending", z.strictObject({ first: z.strictObject({ id: uuid, since: epoch }).nullable() })),
+  frame("room.unanswered", z.strictObject({ agents: z.array(z.strictObject({ exposureId: uuid, count: z.number().int().min(2).max(100), since: epoch })).max(HUB_ROOM_UNANSWERED_MAX) })),
   frame("hub.restarting", z.strictObject({ version: z.string().regex(/^[0-9A-Za-z.+-]{1,64}$/), expectedBy: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })),
   frame("relocate", relocationStatementSchema),
   frame("owner.result", ownerResultSchema),

@@ -107,6 +107,7 @@
   function color() {
     var el = document.body || document.documentElement, top = Infinity;
     var heads = document.querySelectorAll(".panel-head");
+    if (!heads.length) heads = document.querySelectorAll(".fp-head");   // M-5491: a chat page's first frame
     for (var i = 0; i < heads.length; i++) {
       var h = heads[i];
       if (h.getClientRects().length && h.getBoundingClientRect().top < top) { el = h; top = h.getBoundingClientRect().top; }

@@ -1,0 +1,36 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      rig-model
+   ▄▀▀    ▀▀▄     /work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> PANEL SUBS MANY please
+
+● Ran 2 commands (sleep 900 && echo rig-0 · sleep 901 && echo rig-1)
+● Spawned 3 subagents (ctrl+o to expand)
+
+  ok from the rig
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● Agent(research: check: the tests) · rig-model  Generating · 5s
+  ● Agent(research: check: the examples) · rig-model  Generating · 5s
+  ● Agent(research: check: the docs) · rig-model  Generating · 5s
+  ↓ 2 more
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                   rig-model · 3 subagents · /agents · 2 task(s) · /tasks
+
+
+
+
+
+
+
+
+
+
+

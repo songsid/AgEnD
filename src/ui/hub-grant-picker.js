@@ -11,7 +11,7 @@ register("hubGrantPicker", {
     self: "{0} (you)", title: "Allow access to {0}", kind: "Allow", person: "A person", group: "An AD security group", team: "A team", teamPick: "Choose a team", teamHint: "The team's current members may ask. Removing someone from the team ends that permission. The grant's expiry keeps running.", findPerson: "Find a person", query: "Name or login", hint: "Type 2 to 64 characters.",
     searching: "Searching…", none: "No matching people. Try more of their name or login.", more: "More people match. Type more of the name.", pick: "Choose {0}", choose: "Choose", change: "Choose someone else",
     failed: "The directory could not be searched just now. Try again.", unsupported: "This directory does not support that search.", limited: "Too many searches. Try again shortly.", retry: "Search again",
-    days: "Access lasts", day: "{0} days", expiry: "Choose up to 90 days. Access expires automatically. Removing the grant also ends access to its chats.",
+    days: "Access lasts", day: "{0} days", oneDay: "1 day", expiry: "Choose up to 90 days. Access expires automatically. Removing the grant also ends access to its chats.",
     nested: "Include nested groups", impact: "What this change does", policyHint: "Hub group permissions still apply.", gained: "Gain access ({0})", lost: "Lose access ({0})",
     unavailable: "The membership preview is unavailable.", check: "Check again", nestedHint: "Members of this group and its nested groups are checked again for every action. Primary groups are excluded.",
     groupHint: "Direct members are checked again for every action. Nested and primary groups are not included. Whoever manages this AD group can change who may ask. Each person has a private chat.",
@@ -21,7 +21,7 @@ register("hubGrantPicker", {
     self: "{0}（你）", title: "允許向 {0} 提問", kind: "允許對象", person: "人員", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問。成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找人員", query: "姓名或帳號", hint: "請輸入 2 到 64 個字。",
     searching: "搜尋中…", none: "找不到符合的成員。請多輸入幾個姓名或帳號的字。", more: "還有更多成員符合，請多輸入幾個字。", pick: "選擇 {0}", choose: "選擇", change: "重新選擇對象",
     failed: "目前無法搜尋目錄，請再試一次。", unsupported: "這個目錄不支援這項搜尋。", limited: "搜尋太多次了，請稍後再試。", retry: "重新搜尋",
-    days: "允許多久", day: "{0} 天", expiry: "最長 90 天，到期自動失效。移除授權也會結束其聊天存取權。",
+    days: "允許多久", day: "{0} 天", oneDay: "1 天", expiry: "最長 90 天，到期自動失效。移除授權也會結束其聊天存取權。",
     nested: "包含子群組", impact: "這項變更的影響", policyHint: "提問仍須符合 Hub 群組權限。", gained: "取得權限（{0}）", lost: "失去權限（{0}）",
     unavailable: "目前無法預覽成員變更。", check: "重新檢查", nestedHint: "每次操作都會重新檢查這個群組及其子群組的成員，不含主要群組。",
     groupHint: "每次操作都會重新檢查直接成員，不含巢狀或主要群組。能管理這個 AD 群組的人，也能改變誰可以提問。每個人都有自己的私人對話。",
@@ -169,7 +169,7 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
         ${["gained","lost"].map(field => html`<p>${g(field, impact.byTarget[target.id][field].length)} ${impact.byTarget[target.id][field].map(p => p.name).join("、")}</p>`)}
       </section>`) : html`<p role="status">${g("unavailable")} <button type="button" class="btn" onClick=${() => setAttempt(n => n + 1)}>${g("check")}</button></p>` : null}
       ${kind === "team" ? html`<p class="note">${g("teamHint")}</p>` : null}
-      <label class="field"><span>${g("days")}</span><select data-grant-days value=${String(days)} disabled=${busy} onChange=${e => setDays(Number(e.target.value))}>${[1, 7, 30, 90].map(d => html`<option value=${String(d)}>${g("day", d)}</option>`)}</select></label>
+      <label class="field"><span>${g("days")}</span><select data-grant-days value=${String(days)} disabled=${busy} onChange=${e => setDays(Number(e.target.value))}>${[1, 7, 30, 90].map(d => html`<option value=${String(d)}>${d === 1 ? g("oneDay") : g("day", d)}</option>`)}</select></label>
       <p class="note">${g("expiry")}</p>
     </form>
   </${Dialog}>`;

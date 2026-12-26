@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, renameSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, renameSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -16,8 +16,19 @@ const refused = { type: "task_complete", last_agent_message: null, error: { mess
 function events(path: string, ...payloads: object[]) {
   for (const payload of payloads) appendFileSync(path, JSON.stringify({ type: "event_msg", payload }) + "\n");
 }
+/** M-5602: a file made after this is stamped later than now. The system stamps files from a clock that can be some milliseconds behind Date.now(),
+ * and a rollout stamped no later than the moment the monitor attached counts as an old one, whose first records are history. */
+async function untilNewFilesAreLater(): Promise<void> {
+  const now = Date.now();
+  for (let i = 0; Date.now() < now + 5_000; i++) {
+    const probe = join(root, `clock-${i}`); writeFileSync(probe, "");
+    if (statSync(probe).birthtimeMs > now) return;
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  throw new Error("the file clock didn't pass this moment within 5 s");
+}
 beforeEach(() => { resetSharedRolloutIndexesForTests(0); root = mkdtempSync(join(tmpdir(), "agend-m4068-")); });
-afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); rmSync(root, { recursive: true, force: true }); });
 
 it("observes new model failures on the exact resumed thread outside the ClassicBot's isolated home", async () => {
   const isolated = join(root, "sessions");
@@ -40,31 +51,37 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     logger: { debug: vi.fn() }, spawnGeneration: 1,
     backend: { codexTranscriptLocation: () => ({ sessionsDir: isolated, resumed: { path, id } }) },
   });
+  // M-5602: the monitor's own 2 s timer stands still here. While a read of its runs, pollIncrement() returns false and reads nothing,
+  // so on a busy machine a check could come before the lines written above it were read.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   await daemon.startRoomModelMonitor();
   const monitor = daemon.roomModelMonitor;
+  expect(vi.getTimerCount(), "the monitor reads by itself from here on").toBe(1);
+  const read = async () => expect(await monitor.pollIncrement(), "this read is our own").toBe(true);
   try {
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
     writeFileSync(decoy, meta("01a03758-0000-4000-8000-000000000002"));
     events(decoy, settings, refused);
     events(path, settings, { type: "task_started", turn_id: "a", turn_trigger: "user" }, { type: "item_completed", item: { type: "UserMessage" } });
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
     events(path, { ...refused, error: { message: "model_not_found", codex_error_info: "other" } });
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
     events(path, refused);
-    await monitor.pollIncrement();
+    await read();
     const issue = daemon.codexModelIssue();
     expect(issue).toMatchObject({ model: "claude-haiku-5-5", since: expect.any(Number) });
     events(decoy, { type: "task_complete", last_agent_message: "other CLI succeeded" });
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toEqual(issue);
     events(path, { ...refused, turn_id: "b" });
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toEqual(issue);
     const nextId = "01a03758-0000-4000-8000-000000000003";
     const next = join(day, `rollout-${nextId}.jsonl`);
+    await untilNewFilesAreLater();
     writeFileSync(next, meta(nextId));
     events(next, { type: "task_started", turn_id: "c" }, { type: "task_complete", turn_id: "c", last_agent_message: "ok" });
     const pane = readFileSync(new URL("./fixtures/codex-pane-owner-2301/after-ready-100.pane.txt", import.meta.url), "utf8")
@@ -85,17 +102,17 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     expect((await monitor.reconciliationCheckpoint())?.path).toBe(path);
     await daemon.captureAndEvaluateInstanceState("initial");
     expect((await monitor.reconciliationCheckpoint())?.path).toBe(next);
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
     events(path, refused);
     events(decoy, refused);
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
     const toolUse = vi.fn();
     monitor.on("tool_use", toolUse);
     appendFileSync(next, JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "example", arguments: "{}" } }) + "\n");
     events(next, settings, refused);
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()?.model).toBe("claude-haiku-5-5");
     expect(toolUse).toHaveBeenCalledWith("example", {});
     // Codex may show the next thread in the pane before writing its first rollout.
@@ -105,14 +122,15 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     expect(monitor.pinnedCodexThread()).toBe(delayedId);
     expect(await monitor.reconciliationCheckpoint()).toBeNull();
     const delayed = join(day, `rollout-${delayedId}.jsonl`);
+    await untilNewFilesAreLater();
     writeFileSync(delayed, meta(delayedId));
     events(delayed, { type: "task_complete", last_agent_message: "first answer" });
-    await monitor.pollIncrement();
+    await read();
     expect(monitor.currentPath()).toBe(delayed);
     expect(daemon.codexModelIssue()).toBeNull();
     daemon.spawnGeneration++;
     events(delayed, refused);
-    await monitor.pollIncrement();
+    await read();
     expect(daemon.codexModelIssue()).toBeNull();
   } finally { monitor.stop(); }
 });

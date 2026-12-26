@@ -13,16 +13,30 @@
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { recordEdit } from "/assets/text-undo.js";
-import { appStore } from "/assets/app-store.js";
+import { appStore, useStore } from "/assets/app-store.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
-import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, boardReadOnly, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
+import { dotState } from "/assets/instance-nav.js";
+import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, boardReadOnly, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, recentlyDone, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
+// M-4548: StatusIcon and PriorityIcon are new exports on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const BoardStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+const BoardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
+import { cardSubTopicContext, subTopicOf } from "./fleet-task-sub-topic.js";
+import * as taskSub from "./fleet-task-sub-topic.js";
+const BoardBranchIcon = (props) => (typeof taskSub.BranchIcon === "function" ? html`<${taskSub.BranchIcon} ...${props} />` : null);
+const boardFilterVisibleInstances = (instances, opts) => (typeof taskSub.filterVisibleBoardInstances === "function"
+  ? taskSub.filterVisibleBoardInstances(instances, opts)
+  : (Array.isArray(instances) ? instances : []));
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
-import { ListView, NO_REACH, SubList, TaskToolbar, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, startFilters, writeDisplay } from "./fleet-task-view.js";
+import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
+import { AskCard, CommandView, QuickPeekDrawer, askCardsOf, useAgentControls, useAskActions, useAskFiles } from "./fleet-task-command.js";
 import { CreateMainDialog } from "./fleet-task-create.js";
 import { InstancesDrawer } from "./fleet-task-work.js";
 import { RunMark, inProgressBy, readyOpenBy, runOf, useRunContext } from "./fleet-task-run.js";
@@ -31,9 +45,44 @@ import { InsightsDialog } from "./fleet-task-stats.js";
 import { ToSort, sortCount } from "./fleet-task-sort.js";
 import { UnreadStrip, UnreadMark, markFor, useUnreadCards } from "./fleet-task-unread.js";
 import { ArchiveDialog, ArchivedLink, ArchivedTag, DONE_PAGE, newestDone, weekLabel } from "./fleet-task-archive.js";
+import { MAX_SAVED_VIEWS, ManageViewsDialog, SaveViewDialog, SavedViewsMenu, activeSavedViewId, applySavedView, createSavedView, readSavedViews, useSavedViews } from "./fleet-task-saved-views.js";
+import { TasksShortcutsDialog, nextViewOf, resolveTaskShortcut } from "./fleet-task-shortcuts.js";
+import { BatchBar, batchNeedsReason, batchSummaryText, pruneSelection, runBatchAction, toggleSelectAll, toggleSelectId } from "./fleet-task-batch.js";
 
 const PROJECT_KEY = "agend_tasks_project";
 const QUERY_KEY = "agend_tasks_query";
+const DONE_OPEN_KEY = "agend_tasks_done_open";
+
+register("taskhome", {
+  en: {
+    kpiLabel: "Tasks overview metrics",
+    kpiWaiting: "Waiting for you",
+    kpiWaitingSub: "{0} to reply · {1} to confirm",
+    kpiWaitingClear: "All clear",
+    kpiRunning: "Active agents",
+    kpiRunningNone: "All idle",
+    kpiSubtopics: "Open sub-topics",
+    kpiSubArchived: "{0} archived",
+    kpiSubNone: "None open",
+    kpiDoneWeek: "Done this week",
+    kpiProjectsOne: "1 active project",
+    kpiProjectsCount: "{0} active projects",
+  },
+  "zh-TW": {
+    kpiLabel: "任務總覽指標",
+    kpiWaiting: "等你處理",
+    kpiWaitingSub: "{0} 待回覆 · {1} 待確認",
+    kpiWaitingClear: "都處理完了",
+    kpiRunning: "執行中的 Agent",
+    kpiRunningNone: "都在待命",
+    kpiSubtopics: "進行中的子主題",
+    kpiSubArchived: "{0} 已封存",
+    kpiSubNone: "沒有進行中的子主題",
+    kpiDoneWeek: "本週完成",
+    kpiProjectsOne: "1 個進行中專案",
+    kpiProjectsCount: "{0} 個進行中專案",
+  },
+});
 
 /** The card the address names (`?card=`), or null. */
 const cardInAddress = () => { try { return new URLSearchParams(globalThis.location?.search || "").get("card") || null; } catch { return null; } };
@@ -77,6 +126,10 @@ export function TaskBoardTab({ lease }) {
   const setQuery = (q) => { setQueryRaw(q); writeStored(QUERY_KEY, q === "" ? null : q); };
   const setDisplay = (d) => { setDisplayRaw(d); writeDisplay(d); };
   const setFilters = (f) => { setFiltersRaw(f); keepFilters(f); };
+  const { views: savedViews, addView, removeView } = useSavedViews();
+  const [kbdCardId, setKbdCardId] = useState(null);
+  const searchFocusRef = useRef(null);
+  const kbdCtxRef = useRef(null);
   // Finished cards "All": every done main task is read only when asked for (the server keeps recent ones otherwise).
   const allDone = display.done === "all";
   const seq = useRef(0);
@@ -189,12 +242,70 @@ export function TaskBoardTab({ lease }) {
     }
     const id = lastOpen.current;
     if (!id) return;
-    const at = document.querySelector(`[data-tile="${id}"] .tb-tile-title, [data-row="${id}"] .tb-row-title`);
+    const at = document.querySelector(`[data-tile="${id}"] .tb-tile-title, [data-row="${id}"] .tb-row-title, [data-wait="${id}"] .cmd-ask-title`);
     if (at) { lastOpen.current = null; at.focus({ preventScroll: true }); }
   }, [openId, state]);
 
   // #2246 step 3: who works on what — the drawer gives way to a card opened from it (one drawer at a time).
   const showInstances = () => setDialog({ kind: "instances" });
+
+  // Clear keyboard highlight when switching project, view, or entering/leaving a card page.
+  useEffect(() => { setKbdCardId(null); }, [at, display.view, openId]);
+  // Prune stale keyboard selection whenever filters, search, display options, or board data hide/remove the card.
+  useEffect(() => {
+    if (!kbdCardId || typeof document === "undefined") return;
+    if (!pageOrder(document).includes(kbdCardId)) setKbdCardId(null);
+  }, [kbdCardId, filters, query, display.done, display.subs, state]);
+
+  // Global keyboard shortcuts for Fleet › Tasks (C, /, V, J/K, Enter, ?), strictly isolated from inputs, IME, and dialogs.
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const onKey = (e) => {
+      const ctx = kbdCtxRef.current;
+      if (!ctx) return;
+      const res = resolveTaskShortcut(e, ctx);
+      if (!res) return;
+      if (res.action === "openSelected" && res.id) {
+        if (!pageOrder(document).includes(res.id)) {
+          ctx.setKbdCardId(null);
+          return;
+        }
+        e.preventDefault();
+        ctx.openCard(res.id);
+        return;
+      }
+      e.preventDefault();
+      if (res.action === "help") {
+        ctx.setDialog({ kind: "shortcuts" });
+      } else if (res.action === "create") {
+        ctx.setDialog({ kind: "main", project: ctx.projectId });
+      } else if (res.action === "search") {
+        if (ctx.searchFocusRef.current) ctx.searchFocusRef.current();
+        else {
+          const input = document.querySelector(".tb-home .tb-search input, #tb-find-input");
+          input?.focus?.();
+          input?.select?.();
+        }
+      } else if (res.action === "cycleView") {
+        ctx.setDisplay({ ...ctx.display, view: nextViewOf(ctx.display.view) });
+      } else if (res.action === "selectNext" || res.action === "selectPrev") {
+        const ids = pageOrder(document);
+        if (!ids.length) return;
+        const idx = ids.indexOf(ctx.selectedId);
+        const nextIdx = res.action === "selectNext"
+          ? (idx < 0 ? 0 : Math.min(ids.length - 1, idx + 1))
+          : (idx < 0 ? ids.length - 1 : Math.max(0, idx - 1));
+        const nextId = ids[nextIdx];
+        ctx.setKbdCardId(nextId);
+        const el = document.querySelector(`[data-tile="${nextId}"], [data-row="${nextId}"], [data-ask-card="${nextId}"], [data-card="${nextId}"], [data-wait="${nextId}"]`);
+        el?.scrollIntoView?.({ block: "nearest" });
+        const focusEl = el?.querySelector?.(".tb-tile-title, .tb-row-title, .cmd-ask-title, .cmd-tcard-title, .tb-wait-title");
+        focusEl?.focus?.({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   if (!state) return html`<${Skeleton} lines=${5} />`;
   if (state.error) return html`<${ErrorState} message=${t("tasks.loadFailed")} onRetry=${reload} />`;
@@ -207,12 +318,37 @@ export function TaskBoardTab({ lease }) {
   // The server's numbers cover every card (finished ones are not all on the board); computed here only without them.
   const stats = (key) => (state.data.stats && state.data.stats[String(key)]) || projectStats(key, cards);
   const project = at === null ? null : at === NO_PROJECT ? NO_PROJECT : projects.find((p) => p.id === at) || null;
+  const projectArchived = project !== null && project !== NO_PROJECT && !!project.archived;
+  kbdCtxRef.current = {
+    writable,
+    archived: projectArchived,
+    onBoard: project !== null,
+    openId,
+    selectedId: kbdCardId,
+    projectId: project === null || project === NO_PROJECT ? null : project.id,
+    display,
+    setDisplay,
+    openCard,
+    setDialog,
+    setKbdCardId,
+    searchFocusRef,
+  };
+  const applyView = (viewDef, label) => {
+    const next = applySavedView(viewDef, display);
+    if (!next) return;
+    setDisplay(next.display);
+    setFilters(next.filters);
+    setQuery(next.query);
+    if (label) toast(t("tasksaved.appliedToast", label));
+  };
   // M-3668: how many days after it finished a main task leaves the board (0: never; an older server says nothing).
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
-    ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} writable=${writable} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
-    : html`<${ProjectBoard} project=${project} cards=${cards} stats=${stats} flashed=${flashed} display=${display} filters=${filters} query=${query} writable=${writable}
+    ? html`<${Home} cards=${cards} projects=${projects} leads=${leads} boardOff=${boardOff} stats=${stats} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
+    : html`<${ProjectBoard} project=${project} projects=${projects} cards=${cards} leads=${leads} boardOff=${boardOff} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
+        savedViews=${savedViews} onApplyView=${applyView} onOpenSaveView=${() => setDialog({ kind: "saveView" })} onOpenManageViews=${() => setDialog({ kind: "manageViews" })}
+        onOpenShortcuts=${() => setDialog({ kind: "shortcuts" })} searchFocusRef=${searchFocusRef} kbdCardId=${kbdCardId}
         onDisplay=${setDisplay} onFilters=${setFilters} onQuery=${setQuery} onBack=${() => setAt(null)} onMore=${openMenuFor} onOwner=${openOwnerMenu}
         notSorted=${sortCount(cards, projects)} onOpenNoProject=${() => setAt(NO_PROJECT)}
         onOpen=${openCard} onCreate=${() => setDialog({ kind: "main", project: project === NO_PROJECT ? null : project.id })} onInstances=${showInstances} reload=${reload} />`;
@@ -262,7 +398,7 @@ export function TaskBoardTab({ lease }) {
   function closeMenu(refocus) {
     const el = menu && menu.el;
     setMenu(null);
-    if (refocus && el && document.contains?.(el)) (el.querySelector(".tb-tile-title, .tb-row-title, .tb-wait-title") || el.querySelector("button") || el).focus?.();
+    if (refocus && el && document.contains?.(el)) (el.querySelector(".tb-tile-title, .tb-row-title, .cmd-ask-title, .tb-wait-title") || el.querySelector("button") || el).focus?.();
   }
   /** A menu choice, through the calls and questions the card's dialog uses. */
   async function menuAct(card, a) {
@@ -303,12 +439,12 @@ export function TaskBoardTab({ lease }) {
     ${writable ? null : html`<p class="tb-readonly" role="note"><${Icon} name="eye" size=${16} />${t("tasks.readOnly")}</p>`}
     ${writable && !openId ? html`<${BoardOffNote} names=${boardOff} />` : null}
     ${openId ? html`<${CardPage} key=${openId} id=${openId} tick=${tick} projects=${projects} cards=${cards} boardOff=${boardOff} doing=${inProgressBy(cards)} ready=${readyOpenBy(cards)} writable=${writable} place=${writable ? placeOf(cards, openId, reload) : null}
-      steps=${stepsOf(trail, openId, cards)} where=${where} back=${t(display.view === "list" ? "taskcard.backList" : "taskcard.backBoard")}
+      steps=${stepsOf(trail, openId, cards)} where=${where} back=${t(display.view === "list" ? "taskcard.backList" : display.view === "command" ? "taskcard.backCommand" : "taskcard.backBoard")}
       onBack=${closeCard} onOpen=${openCard} onStep=${stepToCard} reloadBoard=${reload} />` : body}
     ${menuCard ? html`<${CardMenu} at=${{ x: menu.x, y: menu.y }} label=${t("taskmenu.label", menuCard.id)} onClose=${closeMenu}
       items=${cardMenuItems(menuCard, { writable, names, act: (a) => menuAct(menuCard, a) })} />` : null}
     ${ownerCard ? html`<${CardMenu} at=${{ x: ownerMenu.x, y: ownerMenu.y }} label=${t("taskowner.changeOf", ownerCard.assignee || t("tasks.nobody"))} onClose=${closeOwnerMenu}
-      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v))} />` : null}
+      items=${assigneeItems(ownerCard, ownerMenu.names, boardOff, (v) => void assignTo(ownerCard, v), appStore.get().instances || [])} />` : null}
     ${dialog && dialog.kind === "main" ? html`<${CreateMainDialog} projects=${projects} project=${dialog.project} boardOff=${boardOff} onClose=${() => setDialog(null)}
       onCreated=${(id) => { if (!lease.current()) return; setDialog(null); reload(); openCard(id); }} />` : null}
     ${dialog && dialog.kind === "instances" ? html`<${InstancesDrawer} tick=${tick} onClose=${() => setDialog(null)} onOpen=${(id) => { setDialog(null); openCard(id); }} />` : null}
@@ -318,6 +454,21 @@ export function TaskBoardTab({ lease }) {
       fetchJson=${async (url) => { const r = await lease.fetch(url, { method: "GET" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }} />` : null}
     ${dialog && dialog.kind === "project" ? html`<${ProjectDialog} project=${dialog.project} leads=${leads} onClose=${() => setDialog(null)}
       onSaved=${(p) => { if (!lease.current()) return; setDialog(null); reload(); if (!dialog.project) setAt(p.id); }} />` : null}
+    ${dialog && dialog.kind === "saveView" && writable ? html`<${SaveViewDialog} display=${display} filters=${filters} query=${query} count=${savedViews.length}
+      onClose=${() => setDialog(null)} onSave=${(name) => {
+        const trimmed = String(name || "").trim();
+        if (!trimmed) { toast(t("tasksaved.nameRequired"), false); return; }
+        const current = readSavedViews();
+        if (current.length >= MAX_SAVED_VIEWS) { toast(t("tasksaved.limitReached", MAX_SAVED_VIEWS), false); return; }
+        const entry = createSavedView({ name: trimmed, display, filters, query, existing: current });
+        if (!entry) { toast(t("tasksaved.nameInvalid"), false); return; }
+        addView(entry);
+        setDialog(null);
+        toast(t("tasksaved.savedToast", entry.name));
+      }} />` : null}
+    ${dialog && dialog.kind === "manageViews" && writable ? html`<${ManageViewsDialog} views=${savedViews} onClose=${() => setDialog(null)}
+      onApply=${applyView} onDelete=${(v) => { removeView(v.id); toast(t("tasksaved.deletedToast", v.name)); }} />` : null}
+    ${dialog && dialog.kind === "shortcuts" ? html`<${TasksShortcutsDialog} writable=${writable} onClose=${() => setDialog(null)} />` : null}
     <${AskHost} />
   </div>`;
 }
@@ -330,14 +481,85 @@ function InstancesButton({ onClick }) {
   return html`<button type="button" class="btn" title=${t("tasks.instancesTip")} onClick=${onClick}><${Icon} name="team" size=${16} /><span class="tb-btn-label">${t("tasks.instances")}</span></button>`;
 }
 
-function Home({ cards, projects, stats, writable, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
+/** Compact 4-card KPI strip on Tasks Home computed purely from existing board cards and visible fleet instances. */
+function HomeKpiStrip({ cards, projects, leads = [], restricted = false }) {
+  const { instances, exec, awaiting } = useStore(appStore);
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const qCount = asks.filter((c) => c.status === "blocked").length;
+  const cCount = asks.length - qCount;
+  const visInsts = useMemo(
+    () => boardFilterVisibleInstances(instances, { restricted, leads, cards, projects }),
+    [instances, restricted, leads, cards, projects],
+  );
+  const workingNames = visInsts
+    .filter((it) => it && !subTopicOf(it) && dotState(it, (exec || {})[it.name], (awaiting || {})[it.name]) === "working")
+    .map((it) => it.name);
+  const subInsts = visInsts.filter((it) => !!subTopicOf(it));
+  const liveSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state !== "archived" && s.state !== "gone"; }).length;
+  const archivedSubs = subInsts.filter((it) => { const s = subTopicOf(it); return s && s.state === "archived"; }).length;
+  const now = Date.now();
+  const doneWeek = (Array.isArray(cards) ? cards : []).filter((c) => c && c.status === "done" && recentlyDone(c, now)).length;
+  const activeProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.archived).length;
+
+  return html`<section class="tb-kpi-strip" aria-label=${t("taskhome.kpiLabel")}>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${asks.length ? " is-warn" : " is-ok"}`} aria-hidden="true"></span>${t("taskhome.kpiWaiting")}</span>
+      <span class="tb-kpi-val">${asks.length}</span>
+      <span class="tb-kpi-sub">${asks.length ? t("taskhome.kpiWaitingSub", qCount, cCount) : t("taskhome.kpiWaitingClear")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${workingNames.length ? " is-accent is-pulse" : ""}`} aria-hidden="true"></span>${t("taskhome.kpiRunning")}</span>
+      <span class="tb-kpi-val">${workingNames.length}</span>
+      <span class="tb-kpi-sub" title=${workingNames.join(" · ")}>${workingNames.length ? workingNames.slice(0, 3).join(" · ") : t("taskhome.kpiRunningNone")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class=${`tb-st-dot${liveSubs ? " is-accent" : ""}`} aria-hidden="true"></span>${t("taskhome.kpiSubtopics")}</span>
+      <span class="tb-kpi-val">${liveSubs}</span>
+      <span class="tb-kpi-sub">${archivedSubs ? t("taskhome.kpiSubArchived", archivedSubs) : liveSubs ? t("tasksub.stateOpen") : t("taskhome.kpiSubNone")}</span>
+    </div>
+    <div class="tb-kpi-item">
+      <span class="tb-kpi-label"><span class="tb-st-dot is-ok" aria-hidden="true"></span>${t("taskhome.kpiDoneWeek")}</span>
+      <span class="tb-kpi-val">${doneWeek}</span>
+      <span class="tb-kpi-sub">${activeProjects === 1 ? t("taskhome.kpiProjectsOne") : t("taskhome.kpiProjectsCount", activeProjects)}</span>
+    </div>
+  </section>`;
+}
+
+/** 2-character monogram for a project card badge. */
+function projectMonogram(name) {
+  const words = String(name || "").trim().split(/[\s/_-]+/).filter(Boolean);
+  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  return String(name || "?").trim().slice(0, 2).toUpperCase() || "?";
+}
+
+/** 2-character initials for a non-overlapping Agent avatar stack. */
+function agentInitials(name) {
+  const parts = String(name || "").trim().split(/[-_\s]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return String(name || "?").trim().slice(0, 2).toUpperCase() || "?";
+}
+
+function Home({ cards, projects, leads = [], boardOff = [], stats, tick = 0, writable, kbdCardId = null, onOpenProject, onOpen, onDialog, onInstances, reload, archiveDays = 0 }) {
   const [showArchived, setShowArchived] = useState(false);
   const active = projects.filter((p) => !p.archived);
   const archived = projects.filter((p) => p.archived);
   const loose = stats(NO_PROJECT).mains > 0;
+  // Distinct active assignees per project for non-overlapping avatar stacks on project tiles.
+  const membersByProject = useMemo(() => {
+    const map = new Map();
+    for (const c of cards || []) {
+      if (!c || c.status === "cancelled" || !c.assignee) continue;
+      const k = projectKey(c);
+      const set = map.get(k) || new Set();
+      set.add(c.assignee);
+      map.set(k, set);
+    }
+    return map;
+  }, [cards]);
+  const membersOf = (k) => [...(membersByProject.get(k) || [])].sort((a, b) => a.localeCompare(b));
   // Cards with no project, while the board has projects to put them in: the list below, and the tile first with its badge.
   const toSort = sortCount(cards, projects);
-  const looseTile = loose ? html`<${ProjectTile} project=${null} stats=${stats(NO_PROJECT)} sorting=${toSort} onOpen=${() => onOpenProject(NO_PROJECT)} />` : null;
+  const looseTile = loose ? html`<${ProjectTile} project=${null} stats=${stats(NO_PROJECT)} members=${membersOf(NO_PROJECT)} sorting=${toSort} onOpen=${() => onOpenProject(NO_PROJECT)} />` : null;
   return html`<div class="tb-home">
     <div class="list-head tb-head s-page-head"><div class="s-page-title"><h2>${t("tasks.projects")}</h2></div>
       <div class="tb-head-actions">
@@ -345,41 +567,53 @@ function Home({ cards, projects, stats, writable, onOpenProject, onOpen, onDialo
         <${InstancesButton} onClick=${onInstances} />
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
+    <${HomeKpiStrip} cards=${cards} projects=${projects} leads=${leads} restricted=${!writable} />
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
-    <${Waiting} cards=${cards} writable=${writable} onOpen=${onOpen} reload=${reload} />
+    <${Waiting} cards=${cards} projects=${projects} boardOff=${boardOff} tick=${tick} writable=${writable} kbdCardId=${kbdCardId} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
       ${toSort ? looseTile : null}
-      ${active.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}
+      ${active.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} members=${membersOf(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}
       ${toSort ? null : looseTile}
     </div>` : html`<${Empty} icon="tasks" title=${t("tasks.noProjects")} hint=${t("tasks.noProjectsHint")} />`}
     ${archived.length ? html`<div class="tb-archived">
       <button type="button" class="btn btn-ghost btn-sm" aria-expanded=${showArchived ? "true" : "false"} onClick=${() => setShowArchived(!showArchived)}>
         <${Icon} name="chevron" size=${14} cls=${showArchived ? "tb-chev open" : "tb-chev"} />${t("tasks.archived")} (${archived.length})</button>
-      ${showArchived ? html`<div class="tb-projects">${archived.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}</div>` : null}
+      ${showArchived ? html`<div class="tb-projects">${archived.map((p) => html`<${ProjectTile} key=${p.id} project=${p} stats=${stats(p.id)} members=${membersOf(p.id)} onOpen=${() => onOpenProject(p.id)} onDialog=${writable ? onDialog : null} reload=${reload} />`)}</div>` : null}
     </div>` : null}
   </div>`;
 }
 
-function ProjectTile({ project, stats, sorting = 0, onOpen, onDialog, reload }) {
+function ProjectTile({ project, stats, members = [], sorting = 0, onOpen, onDialog, reload }) {
   async function setArchived(archived) {
     try { await boardApi.updateProject(project.id, { archived }); toast(t("tasks.projectSaved")); reload(); } catch (err) { toast(errorText(err), false); }
   }
   const name = project ? project.name : t("tasks.noProject");
   const desc = project ? project.description : t("tasks.noProjectDesc");
+  const shownMembers = members.slice(0, 4);
+  const extraMembers = members.length - shownMembers.length;
   return html`<div class=${`tb-project${project && project.archived ? " is-archived" : ""}${sorting ? " needs-sort" : ""}`}>
     <button type="button" class="tb-project-open" onClick=${onOpen}>
-      <span class="tb-project-name">${name}</span>
+      <span class="tb-proj-top">
+        <span class="tb-proj-mono" aria-hidden="true">${projectMonogram(name)}</span>
+        <span class="tb-project-name">${name}</span>
+      </span>
       ${desc ? html`<span class="tb-project-desc">${desc}</span>` : null}
       <span class="tb-project-pct" title=${t("tasks.percentTitle")}><span class="tb-pct">${stats.percent}%</span><${ProgressBar} progress=${stats.units} wide /></span>
-      <span class="tb-project-meta">
-        <span>${stats.mains === 1 ? t("tasks.mainOne") : t("tasks.mainCount", stats.mains)}</span>
-        ${sorting ? html`<span class="tb-flag st-review tb-sort-flag">${t("tasksort.tileBadge", sorting)}</span>` : null}
-        ${stats.waiting ? html`<span class="tb-flag st-review">${t("tasks.waiting", stats.waiting)}</span>` : null}
-        ${stats.blocked ? html`<span class="tb-flag st-blocked">${t("tasks.blockedN", stats.blocked)}</span>` : null}
-        ${stats.archived ? html`<span class="muted tb-project-archived">${t("tasksArchive.tile", stats.archived)}</span>` : null}
-        ${stats.lastActivity ? html`<span class="muted">${t("tasks.lastActivity", relTime(stats.lastActivity))}</span>` : null}
-        ${project && project.leadInstance ? html`<span class="muted tb-project-lead-chip">${t("tasks.projectLeadChip", project.leadInstance)}</span>` : null}
+      <span class="tb-proj-foot">
+        ${shownMembers.length ? html`<span class="tb-av-stack" aria-label=${shownMembers.join(", ")}>
+          ${shownMembers.map((m) => html`<span key=${m} class="tb-proj-av" title=${m}>${agentInitials(m)}</span>`)}
+          ${extraMembers > 0 ? html`<span class="tb-proj-av is-more">${`+${extraMembers}`}</span>` : null}
+        </span>` : null}
+        <span class="tb-project-meta">
+          <span>${stats.mains === 1 ? t("tasks.mainOne") : t("tasks.mainCount", stats.mains)}</span>
+          ${sorting ? html`<span class="tb-flag st-review tb-sort-flag">${t("tasksort.tileBadge", sorting)}</span>` : null}
+          ${stats.waiting ? html`<span class="tb-flag st-review">${t("tasks.waiting", stats.waiting)}</span>` : null}
+          ${stats.blocked ? html`<span class="tb-flag st-blocked">${t("tasks.blockedN", stats.blocked)}</span>` : null}
+          ${stats.archived ? html`<span class="muted tb-project-archived">${t("tasksArchive.tile", stats.archived)}</span>` : null}
+          ${stats.lastActivity ? html`<span class="muted">${t("tasks.lastActivity", relTime(stats.lastActivity))}</span>` : null}
+          ${project && project.leadInstance ? html`<span class="muted tb-project-lead-chip">${t("tasks.projectLeadChip", project.leadInstance)}</span>` : null}
+        </span>
       </span>
     </button>
     ${project && onDialog ? html`<${Menu} cls="tb-project-menu" items=${[
@@ -391,42 +625,68 @@ function ProjectTile({ project, stats, sorting = 0, onOpen, onDialog, reload }) 
   </div>`;
 }
 
+const HOME_WAIT_LIMIT = 4;
+
 /**
- * Cards waiting for the person: to confirm or send back, and blocked ones to answer — #2080: only those the person
- * handed out (waitsForYou, Needs you's rule); an agent's card in review is its confirmer's, and a blocked one asks its
- * dispatcher, not the person. A card's buttons take one answer at a time: claimed before the first await, so a double
- * click sends one move.
+ * Cards waiting for the person across all projects: reuses Command view's Zone 1 AskCard (inline reply, Confirm/Send back
+ * with 409 conflict & checklist guards, on-demand attachment thumbnails, and right-side Quick Peek drawer), showing the
+ * project name per card and folding past HOME_WAIT_LIMIT (4) cards so the project grid stays within reach.
  */
-function Waiting({ cards, writable, onOpen, reload }) {
-  const pending = useRef(new Set());
-  const [busy, setBusy] = useState(() => new Set());
-  const review = cards.filter((c) => c.status === "review" && waitsForYou(c));
-  const blocked = cards.filter((c) => c.status === "blocked" && waitsForYou(c));
-  if (!review.length && !blocked.length) return null;
-  const act = async (fn, done, card) => {
-    if (pending.current.has(card.id)) return;
-    pending.current.add(card.id);
-    setBusy(new Set(pending.current));
-    try { const r = await fn(); if (r) { toast(t(done, card.id)); reload(); } }
-    finally { pending.current.delete(card.id); setBusy(new Set(pending.current)); }
+function Waiting({ cards, projects = [], boardOff = [], tick = 0, writable, kbdCardId = null, onOpen, reload }) {
+  const [showAll, setShowAll] = useState(false);
+  const [peekId, setPeekId] = useState(null);
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const visibleAsks = useMemo(() => (showAll ? asks : asks.slice(0, HOME_WAIT_LIMIT)), [asks, showAll]);
+  const askFiles = useAskFiles(visibleAsks);
+  const { busyCards, handleReply, handleConfirm, handleSendBack } = useAskActions(reload);
+  const { stopping, handleSteer, handleStop } = useAgentControls();
+
+  const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
+  const projectNames = useMemo(() => new Map((projects || []).map((p) => [p.id, p.name])), [projects]);
+  const projectNameOf = (c) => {
+    const pid = c.projectId !== null && c.projectId !== undefined
+      ? c.projectId
+      : (c.kind === "sub" && c.parentId ? byId.get(c.parentId)?.projectId : null);
+    return pid !== null && pid !== undefined ? (projectNames.get(pid) || null) : null;
   };
-  return html`<section class="tb-waiting" aria-label=${t("tasks.waitingTitle")}>
-    <h3 class="tb-section-title"><${Icon} name="inbox" size=${16} />${t("tasks.waitingTitle")}</h3>
-    <ul class="rows">${[...review, ...blocked].map((c) => html`<li key=${c.id} class="row-item tb-wait-row" data-wait=${c.id}>
-      <div class="tb-wait-main">
-        <${StatusPill} status=${c.status} />
-        <button type="button" class="tb-wait-title" onClick=${() => onOpen(c.id)}><span class="tb-code">${c.id}</span> ${c.title}
-          ${c.status === "blocked" && c.blockedReason ? html`<span class="tb-wait-reason">${c.blockedReason}</span>` : null}
-          ${c.status === "review" && checklistText(c) ? html`<span class="tb-wait-reason wrapup">${checklistText(c)}</span>` : null}</button>
-      </div>
-      <div class="tb-wait-actions">
-        ${c.assignee ? html`<span class="muted">${c.assignee}</span>` : null}
-        ${!writable ? null : c.status === "review" ? html`
-          <button type="button" class="btn btn-primary btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => moveCard(c, "done"), "tasks.confirmed", c)}><${Icon} name="check" size=${14} />${t("tasks.confirm")}</button>
-          <button type="button" class="btn btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => moveCard(c, "claimed"), "tasks.sentBack", c)}>${t("tasks.sendBack")}</button>`
-        : html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy.has(c.id)} onClick=${() => act(() => answerBlocked(c), "tasks.answered", c)}>${t("tasks.answer")}</button>`}
-      </div>
-    </li>`)}</ul>
+  const peekSummary = useMemo(() => (peekId ? byId.get(peekId) || null : null), [peekId, byId]);
+
+  useEffect(() => {
+    if (showAll && asks.length <= HOME_WAIT_LIMIT) setShowAll(false);
+  }, [showAll, asks.length]);
+
+  const peekLead = useMemo(() => {
+    if (!peekSummary) return null;
+    const pid = peekSummary.projectId !== null && peekSummary.projectId !== undefined
+      ? peekSummary.projectId
+      : (peekSummary.kind === "sub" && peekSummary.parentId ? byId.get(peekSummary.parentId)?.projectId : null);
+    return pid !== null && pid !== undefined ? ((projects || []).find((p) => p.id === pid)?.leadInstance || null) : null;
+  }, [peekSummary, byId, projects]);
+
+  const drawer = peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${cards} boardOff=${boardOff} leadInstance=${peekLead} tick=${tick} writable=${writable}
+    stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
+    onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null;
+
+  if (!asks.length) return drawer;
+  const hiddenCount = Math.max(0, asks.length - HOME_WAIT_LIMIT);
+
+  return html`<section class="tb-waiting tb-waiting-ask" aria-label=${t("tasks.waitingTitle")}>
+    <div class="cmd-sec-head">
+      <h3 class="cmd-sec-title"><${Icon} name="inbox" size=${16} />${t("tasks.waitingTitle")} <span class="cmd-cnt has-items">${asks.length}</span></h3>
+      <span class="cmd-sec-hint">${t("taskcmd.askHint")}</span>
+    </div>
+    <div class="cmd-ask-grid">${visibleAsks.map((c) => html`<${AskCard} key=${c.id} card=${c}
+      files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])}
+      projectName=${projectNameOf(c)} waitAttr kbdSelected=${kbdCardId === c.id} writable=${writable} busy=${busyCards.has(c.id)}
+      onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack}
+      onPeek=${setPeekId} onDetails=${onOpen} />`)}</div>
+    ${hiddenCount > 0 ? html`<div class="tb-waiting-more">
+      <button type="button" class="btn btn-ghost btn-sm tb-waiting-toggle" aria-expanded=${showAll ? "true" : "false"} onClick=${() => setShowAll((v) => !v)}>
+        <${Icon} name="chevron" size=${14} cls=${showAll ? "tb-chev open" : "tb-chev"} />
+        ${showAll ? t("taskcmd.waitShowLess") : t("taskcmd.waitShowMore", hiddenCount)}
+      </button>
+    </div>` : null}
+    ${drawer}
   </section>`;
 }
 
@@ -476,14 +736,26 @@ export function SearchBox({ onOpen, archiveDays = 0 }) {
 
 // ── A project's board ─────────────────────────────────────
 
-function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filters, query, writable, notSorted = 0, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
+function ProjectBoard({ project, projects = [], cards, leads = [], boardOff = [], stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, savedViews = [], onApplyView, onOpenSaveView, onOpenManageViews, onOpenShortcuts, searchFocusRef = null, kbdCardId = null, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
   const [expanded, setExpanded] = useState({});
   // M-3668: the Done column (and the list's done rows) shows its newest DONE_PAGE, DONE_PAGE more at a time.
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE);
+  // Desktop 1366px: 4 spacious active columns + collapsible Done rail on the right (remembered on this device).
+  const [doneOpen, setDoneOpenRaw] = useState(() => readStored(DONE_OPEN_KEY, "0") === "1");
+  const setDoneOpen = (v) => { setDoneOpenRaw(v); writeStored(DONE_OPEN_KEY, v ? "1" : "0"); };
   // A phone shows one status at a time: the one picked here, else the first that has cards (the person's own first).
   const [phoneStatus, setPhoneStatus] = useState(null);
   const [drag, setDrag] = useState(null);
   const [spot, setSpot] = useState(null);
+  const { instances } = useStore(appStore);
+  const visInstances = useMemo(
+    () => boardFilterVisibleInstances(instances, { restricted: !writable, leads, cards, projects }),
+    [instances, writable, leads, cards, projects],
+  );
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const batchPending = useRef(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchReport, setBatchReport] = useState(null);
   const key = project === NO_PROJECT ? NO_PROJECT : project.id;
   // The project's lead instance (the owner info card says so of the instance that is it).
   const lead = project === NO_PROJECT ? null : project.leadInstance || null;
@@ -515,6 +787,8 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   const searching = filters.length > 0 || query.trim() !== "";
   // Finished cards hidden: no Done column (a card is still confirmed or finished from its dialog).
   const columns = display.done === "hide" ? COLUMNS.filter((s) => s !== "done") : COLUMNS;
+  const hasDoneRail = columns.includes("done");
+  const doneCollapsed = hasDoneRail && !doneOpen;
   const current = columns.includes(phoneStatus) ? phoneStatus : ["review", "claimed", "blocked", "open", "done"].find((s) => columns.includes(s) && mains.some((c) => c.status === s)) || columns[0];
   const toggleSubs = (id) => setExpanded({ ...expanded, [id]: !expanded[id] });
   // Nothing left by a search says so, with the way out (the search is kept on the device, so a reload would show it again).
@@ -525,11 +799,96 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   const insightCards = () => (display.view === "list" && display.subs
     ? listRows(matched, subsOf, display, filters, now, query)
     : matched.flatMap((c) => [c, ...(subsOf.get(c.id) || [])]));
+  const cmdCards = own.filter((c) => doneShown(c, display.done, now) && cardMatches(c, filters) && searchMatches(c, query));
+  const visibleListRows = display.view === "list" ? listRows(mains, subsOf, display, filters, now, query) : [];
+  const visibleRowKey = visibleListRows.map((c) => c.id).join(",");
+
+  // Clear batch selection/report when leaving list view or switching projects; prune IDs no longer visible.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setBatchReport(null);
+  }, [key, display.view]);
+  useEffect(() => {
+    if (display.view !== "list") return;
+    const ids = visibleRowKey ? visibleRowKey.split(",") : [];
+    setSelectedIds((cur) => {
+      const next = pruneSelection(cur, ids);
+      return next.size === cur.size ? cur : next;
+    });
+  }, [display.view, visibleRowKey]);
+
+  const activeSelectedIds = writable && display.view === "list" ? pruneSelection(selectedIds, visibleListRows.map((c) => c.id)) : new Set();
+  const selectedCards = visibleListRows.filter((c) => activeSelectedIds.has(c.id));
+
+  async function runBatch(action) {
+    if (!writable || batchPending.current || !selectedCards.length) return;
+    batchPending.current = true;
+    try {
+      const need = batchNeedsReason(selectedCards, action);
+      let reason;
+      if (need) {
+        if (need.kind === "block") {
+          const r = await askText({ title: t("taskbatch.blockTitle", need.count), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "sendBack") {
+          const r = await askText({ title: t("taskbatch.sendBackTitle", need.count), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "confirmGap") {
+          const r = await askText({ title: t("taskbatch.confirmGapTitle", need.count), label: t("taskbatch.confirmGapLabel", need.count), confirmLabel: t("tasks.confirmAnyway") });
+          if (r === null) return;
+          if (r) reason = r;
+        } else if (need.kind === "cancel") {
+          const r = await askText({ title: t("taskbatch.cancelTitle", need.count), label: t("tasks.cancelLabel"), confirmLabel: t("taskbatch.cancelConfirm", need.count), danger: true });
+          if (r === null) return;
+          if (r) reason = r;
+        }
+      }
+      setBatchBusy(true);
+      setBatchReport(null);
+      const res = await runBatchAction({ cards: selectedCards, action: reason !== undefined ? { ...action, reason } : action });
+      toast(batchSummaryText(res), res.failed.length === 0);
+      for (const n of res.notes) toast(n);
+      if (res.failed.length > 0) {
+        setSelectedIds(new Set(res.failed.map((f) => f.id)));
+        setBatchReport(res);
+      } else {
+        setSelectedIds(new Set());
+        setBatchReport(null);
+      }
+      if (res.ok.length > 0 || res.failed.some((f) => f.status === 409)) reload();
+    } finally {
+      batchPending.current = false;
+      setBatchBusy(false);
+    }
+  }
+
+  const listSelection = writable ? {
+    ids: activeSelectedIds,
+    count: activeSelectedIds.size,
+    total: visibleListRows.length,
+    selectAllLabel: t("taskbatch.selectAll"),
+    deselectAllLabel: t("taskbatch.deselectAll"),
+    selectAllShort: t("taskbatch.selectAllShort"),
+    clearAllShort: t("taskbatch.clearAllShort"),
+    countLabel: t("taskbatch.selectedCount", activeSelectedIds.size),
+    selectCardLabel: (id) => t("taskbatch.selectCard", id),
+    onToggle: (id) => setSelectedIds((cur) => toggleSelectId(cur, id)),
+    onToggleAll: () => setSelectedIds((cur) => toggleSelectAll(cur, visibleListRows.map((c) => c.id))),
+  } : null;
+
   const listBody = () => {
-    const rows = listRows(mains, subsOf, display, filters, now, query);
+    const rows = visibleListRows;
     return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs} unread=${unread}
-      expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)} />${moreDone}`;
+      expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)}
+      selection=${listSelection} kbdCardId=${kbdCardId} instances=${visInstances} />${moreDone}
+      <${BatchBar} selectedCards=${selectedCards} projects=${projects} instances=${visInstances} boardOff=${boardOff} writable=${writable} busy=${batchBusy} report=${batchReport}
+        onAction=${(a) => void runBatch(a)} onClear=${() => { setSelectedIds(new Set()); setBatchReport(null); }} onDismissReport=${() => setBatchReport(null)} />`;
   };
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} leads=${leads} boardOff=${boardOff} leadInstance=${lead} tick=${tick} writable=${writable} kbdCardId=${kbdCardId}
+    onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
+  const activeViewId = activeSavedViewId({ views: savedViews, display, filters, query });
 
   const dropping = useRef(false);
   // A card moved from the keyboard is drawn again in its new place, and the focus it had goes with the old tile: give it
@@ -547,7 +906,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   // scrollbar until it is used, so while some columns are out of sight the toolbar has buttons that scroll them.
   const scrollEl = useRef(null);
   const [reach, setReach] = useState(NO_REACH);
-  const showsColumns = display.view !== "list" && mains.length > 0;
+  const showsColumns = display.view === "board" && mains.length > 0;
   // On a phone the statuses are one row of pills that scrolls sideways: the picked one is brought into view (the first time at
   // once, then smoothly) — by the person's tap, or because it is the status that opens first (Review may be the fourth).
   const pillRow = useRef(null);
@@ -574,7 +933,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     if (watch) { watch.observe(el); if (el.firstElementChild) watch.observe(el.firstElementChild); }
     return () => { el.removeEventListener("scroll", measure); if (watch) watch.disconnect(); };
-  }, [showsColumns, columns.length]);
+  }, [showsColumns, columns.length, doneOpen]);
   const scrollColumns = (direction) => {
     const el = scrollEl.current;
     if (!el) return;
@@ -611,7 +970,10 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     else if (e.key === "ArrowDown" && i < column.length - 1) void drop(card, card.status, column[i + 1].id, column[i + 2]?.id ?? null);
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       const to = columns[columns.indexOf(card.status) + (e.key === "ArrowLeft" ? -1 : 1)];
-      if (to) void drop(card, to, null, null);
+      if (to) {
+        if (to === "done" && doneCollapsed) setDoneOpen(true);
+        void drop(card, to, null, null);
+      }
     }
   }
   const end = () => { setDrag(null); setSpot(null); };
@@ -664,26 +1026,29 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${TaskToolbar} cards=${own} display=${display} onDisplay=${onDisplay} filters=${filters} onFilters=${onFilters} query=${query} onQuery=${onQuery} archiving=${archiveDays > 0}
-      scroller=${display.view === "list" ? null : { reach, by: scrollColumns }} />
-    ${display.view === "list" ? listBody() : mains.length === 0 && !drag ? empty()
+      scroller=${display.view === "board" ? { reach, by: scrollColumns } : null}
+      savedViews=${html`<${SavedViewsMenu} views=${savedViews} activeId=${activeViewId} writable=${writable} onApply=${onApplyView} onOpenSave=${onOpenSaveView} onOpenManage=${onOpenManageViews} />`}
+      shortcuts=${{ label: t("taskkeys.buttonTip"), onOpen: onOpenShortcuts }} searchRef=${searchFocusRef} />
+    ${display.view === "list" ? listBody() : display.view === "command" ? commandBody() : mains.length === 0 && !drag ? empty()
     : html`${html`<div class="tb-seg tb-status-seg" role="group" aria-label=${t("taskview.statusTabs")} ref=${pillRow}>${columns.map((status) => {
         const count = (status === "done" ? doneAll : mains.filter((c) => c.status === status)).length;
         return html`<button key=${status} type="button" aria-pressed=${current === status ? "true" : "false"} class=${`tb-seg-btn${current === status ? " active" : ""}${count === 0 ? " is-empty" : ""}`}
-          onClick=${() => setPhoneStatus(status)}><span class=${`tb-dot st-${status}`} aria-hidden="true"></span>${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
+          onClick=${() => setPhoneStatus(status)}><${BoardStatusIcon} status=${status} size=${14} />${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
       })}</div>`}
-      <div class="tb-scroll" ref=${scrollEl}><div class="tb-columns">
+      <div class="tb-scroll" ref=${scrollEl}><div class=${`tb-columns${hasDoneRail ? (doneCollapsed ? " done-collapsed" : " done-open") : ""}`}>
       ${columns.map((status) => {
         const list = status === "done" ? doneAll.slice(0, doneLimit) : mains.filter((c) => c.status === status);
         const line = spot && spot.status === status ? spot.index : -1;
         return html`<section key=${status} class=${`tb-col st-${status}${status === current ? " is-current" : ""}${drag ? " can-drop" : ""}${line >= 0 ? " over" : ""}`} aria-label=${t(`tasks.${status}`)}
           onDragOver=${(e) => over(e, status)} onDrop=${(e) => dropOn(e, status, list)}>
-          <h3 class="tb-col-head"><span class="tb-dot"></span>${t(`tasks.${status}`)}
+          <h3 class="tb-col-head"><${BoardStatusIcon} status=${status} size=${14} /><span>${t(`tasks.${status}`)}</span>
             ${status === "done" && archiveDays === 0 ? html`<button type="button" class="tb-link" title=${t("tasks.toggleDone")} onClick=${() => onDisplay({ ...display, done: display.done === "all" ? "recent" : "all" })}>${display.done === "all" ? t("tasks.all") : t("tasks.recent")}</button>` : null}
-            <span class="tb-count">${status === "done" ? doneAll.length : list.length}</span></h3>
+            <span class="tb-count">${status === "done" ? doneAll.length : list.length}</span>
+            ${status === "done" ? html`<button type="button" class="icon-btn tb-done-collapse" title=${t("tasks.collapseDone")} aria-label=${t("tasks.collapseDone")} onClick=${() => setDoneOpen(false)}><${Icon} name="next" size=${14} /></button>` : null}</h3>
           ${status === "done" && archiveDays > 0 ? html`<p class="muted tb-done-week tb-done-week-line" title=${t("tasksArchive.weekTip")}>${weekLabel(stats)}</p>` : null}
           ${cellItems(list, drag ? drag.id : null, line, (card, dragging) => {
             const lit = Math.max(flashed.get(card.id) || 0, ...(subsOf.get(card.id) || []).map((s) => flashed.get(s.id) || 0));
-            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead}
+            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} kbdSelected=${kbdCardId === card.id} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead} instances=${visInstances}
               expanded=${!!expanded[card.id]} onToggleSubs=${() => toggleSubs(card.id)}
               onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} onKeyMove=${(e) => keyMove(card, e)}
               onDragStart=${(e) => { e.dataTransfer.setData("text/plain", card.id); e.dataTransfer.effectAllowed = "move"; setDrag(card); }} onDragEnd=${end} />`;
@@ -691,6 +1056,15 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
           ${status === "done" ? moreDone : null}
         </section>`;
       })}
+      ${hasDoneRail ? html`<button type="button" class=${`tb-done-rail${drag ? " can-drop" : ""}${spot && spot.status === "done" ? " over" : ""}`}
+        title=${t("tasks.expandDone")} aria-label=${`${t("tasks.expandDone")} (${doneAll.length})`} aria-expanded=${doneOpen ? "true" : "false"}
+        onClick=${() => setDoneOpen(true)}
+        onDragOver=${(e) => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (!spot || spot.status !== "done") setSpot({ status: "done", index: 0 }); }}
+        onDrop=${(e) => { e.preventDefault(); const d = drag; end(); if (d) void drop(d, "done", null, null); }}>
+        <${BoardStatusIcon} status="done" size=${14} />
+        <span class="tb-done-rail-cnt">${doneAll.length}</span>
+        <span class="tb-done-rail-txt">${t("tasks.done")}</span>
+      </button>` : null}
     </div></div>`}
     ${insights ? html`<${InsightsDialog} name=${project === NO_PROJECT ? t("tasks.noProject") : project.name} onClose=${() => setInsights(false)}
       cards=${insightCards()} />` : null}
@@ -727,7 +1101,7 @@ function NowLine({ now, label = true }) {
  * the counts. The tile is as tall as its content; a main task can open up its sub tasks. No coloured bar at its left edge.
  * A card whose agent is running says so with the "Running" mark in its status line (and keeps its accent edge and tint).
  */
-function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
+function Tile({ card, dragging, flash, kbdSelected = false, subs = [], runs, unread = null, expanded, writable, cards, lead, instances = null, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
   const accepted = card.acceptance.filter((a) => a.done).length;
   const progress = card.progress;
   const hasSubs = !!progress && progress.total > 0;
@@ -742,19 +1116,21 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
   const run = runOf(card, runs, subs);
   const running = !!run && run.state === "working" && !run.shared;
   const status = tileStatus(card, { now, run, hasSubs });
+  const subCtx = cardSubTopicContext(card, instances);
+  const topRun = status && status.kind === "running" && status.run ? status.run : null;
+  const showStatusRow = !!status && !(status.kind === "running" && topRun && !status.now);
   const toggle = (e) => { e.stopPropagation(); onToggleSubs(); };
   const toggleTitle = expanded ? t("tasks.hideSubs") : t("tasks.showSubs");
   // The tile is a group, not a button: its title is the control (keyboard, screen readers); a click anywhere opens it.
-  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}${unread ? " has-unread" : ""}`} data-tile=${card.id}
+  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}${unread ? " has-unread" : ""}${kbdSelected ? " is-kbd-selected" : ""}`} data-tile=${card.id}
     draggable=${writable} onDragStart=${writable ? onDragStart : undefined} onDragEnd=${writable ? onDragEnd : undefined}
     onClick=${(e) => { if (e.target && e.target.closest && e.target.closest(".tb-owner-pop")) return; onOpen(card.id); }}>
     <div class="tb-tile-top">
       <span class="tb-code">${card.id}</span>
       <${UnreadMark} unread=${unread} />
-      ${card.priority === "urgent" || card.priority === "high" ? html`<span class=${`tb-tag p-${card.priority}`}>${t(card.priority === "urgent" ? "tasks.urgentTag" : "tasks.highTag")}</span>` : null}
-      <span class="tb-tile-tags">
-        ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span>` : null}
-      </span>
+      <${BoardPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+      ${topRun ? html`<span class="tb-tile-run"><${RunMark} run=${topRun} /></span>` : null}
+      ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tile-tags"><span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span></span>` : null}
       <span class="tb-grow"></span>
       ${card.size ? html`<span class="tb-size" title=${t("tasks.size")}>${t(`tasks.size${card.size}`)}</span>` : null}
       ${onMore ? html`<button type="button" class="icon-btn tb-more tb-tile-more" aria-label=${t("taskview.more")} title=${t("taskview.more")}
@@ -762,17 +1138,20 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
     </div>
     <button type="button" class="tb-tile-title" title=${writable ? `${card.title}\n${t("tasks.tileHint")}` : card.title}
       onClick=${(e) => { e.stopPropagation(); onOpen(card.id); }} onKeyDown=${onKeyMove}><span>${card.title}</span></button>
-    ${status ? html`<div class=${`tb-tile-status k-${status.kind}`}>
+    ${subCtx ? html`<div class="tb-tile-sub" title=${subCtx.branch || subCtx.title}>
+      <${BoardBranchIcon} size=${12} />
+      <span>${subCtx.branch || subCtx.title}</span>
+      ${subCtx.state === "archived" ? html`<span class="tb-tile-sub-arch">· ${t("tasksub.archivedTag")}</span>` : null}
+    </div>` : null}
+    ${showStatusRow ? html`<div class=${`tb-tile-status k-${status.kind}`}>
       ${status.kind === "blocked" ? (status.reason
-          ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${13} /><span>${status.reason}</span></div>`
+          ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${14} /><span>${status.reason}</span></div>`
           : html`<${NowLine} now=${status.now} />`)
         : status.kind === "review" ? html`<div class="tb-tile-review">
             <div class=${`tb-tile-waits${status.you ? " you" : ""}`} title=${status.label}>${status.label}</div>
             ${gap ? html`<div class="tb-tile-note wrapup" title=${gap}><span>${gap}</span></div>` : null}
           </div>`
-        : status.kind === "running" ? (status.run
-          ? html`<div class="tb-tile-run"><${RunMark} run=${status.run} />${status.now ? html`<${NowLine} now=${status.now} label=${false} />` : null}</div>`
-          : html`<${NowLine} now=${status.now} />`)
+        : status.kind === "running" ? html`<${NowLine} now=${status.now} label=${!topRun} />`
         : status.kind === "next" ? html`<${NowLine} now=${status.now} />`
         : html`<button type="button" class="tb-tile-progress" aria-expanded=${expanded ? "true" : "false"} title=${toggleTitle} onClick=${toggle}>
             <${ProgressBar} progress=${progress} wide />
@@ -787,11 +1166,11 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
       ${workers.length ? html`<span class="tb-people" title=${t("tasks.subWorkers")}><span class="tb-people-sep" aria-hidden="true">›</span>${workers.map((w) => html`<${Who} key=${w} name=${w} empty=${t("tasks.nobody")} />`)}</span>` : null}
       <span class="tb-tile-stats">
         ${hasSubs && status && status.kind !== "progress" ? html`<button type="button" class=${`tb-tile-subs${progress.blocked ? " has-blocked" : ""}`} aria-expanded=${expanded ? "true" : "false"} title=${toggleTitle} onClick=${toggle}>
-          <${Icon} name="chevron" size=${13} cls=${expanded ? "tb-chev open" : "tb-chev"} />${progress.done}/${progress.total}${progress.blocked ? html`<${Icon} name="alert" size=${12} />` : null}</button>` : null}
-        ${card.acceptance.length && !gap ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${13} />${accepted}/${card.acceptance.length}</span>` : null}
-        ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${13} /></span>` : null}
-        ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${13} />${card.commentCount}</span>` : null}
-        ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${13} />${card.attachmentCount}</span>` : null}
+          <${Icon} name="chevron" size=${12} cls=${expanded ? "tb-chev open" : "tb-chev"} />${progress.done}/${progress.total}${progress.blocked ? html`<${Icon} name="alert" size=${12} />` : null}</button>` : null}
+        ${card.acceptance.length && !gap ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${12} />${accepted}/${card.acceptance.length}</span>` : null}
+        ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${12} /></span>` : null}
+        ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${12} />${card.commentCount}</span>` : null}
+        ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${12} />${card.attachmentCount}</span>` : null}
       </span>
     </div>
   </div>`;

@@ -25,6 +25,7 @@ register("taskwake", {
     "skip.unknown": "There is no instance named {0}, so nobody was woken for it", "skip.cap": "{0} was not woken: an agent's comment wakes only a few instances",
     "skip.wakes_off": "{0} was not woken: comment wakes are switched off for this fleet", "skip.not_waiting": "{0} was not woken: the card no longer waits on it",
     "skip.not_taken": "{0} was not woken: the notice could not be queued", "skip.lost": "The notice to {0} was lost (AgEnD restarted before it was sent)",
+    "skip.sub_topic_closed": "{0} was not woken: this sub-topic is archived or closing",
     newMark: "New", newTip: "New since you last opened this card",
   },
   "zh-TW": {
@@ -38,6 +39,7 @@ register("taskwake", {
     "skip.unknown": "沒有叫 {0} 的 Agent，所以沒有叫醒任何人", "skip.cap": "沒有叫醒 {0}：一則 Agent 留言最多只叫醒幾個 Agent",
     "skip.wakes_off": "沒有叫醒 {0}：這個 Fleet 關閉了留言喚醒", "skip.not_waiting": "沒有叫醒 {0}：這張卡已經不需要它處理",
     "skip.not_taken": "沒有叫醒 {0}：通知沒能排入傳送", "skip.lost": "給 {0} 的通知遺失了（送出前 AgEnD 重新啟動）",
+    "skip.sub_topic_closed": "沒有叫醒 {0}：這個子主題已封存或正在收尾",
     newMark: "新", newTip: "自上次開啟這張卡之後的新留言",
   },
 });
@@ -135,6 +137,6 @@ export function WakeStatus({ entry, comments, states, onOpen }) {
   const lines = wakeLines(entry, comments, states);
   if (!lines.length) return null;
   return html`<ul class="tl-wakes" aria-label=${t("taskwake.label")}>${lines.map((l) => html`<li key=${l.key} class=${`tl-wake wk-${l.tone}`} title=${l.tip || undefined}>
-    <${Icon} name=${ICON[l.tone]} size=${13} cls=${l.tone === "busy" ? "wk-spin" : ""} />
+    <${Icon} name=${ICON[l.tone]} size=${14} cls=${l.tone === "busy" ? "wk-spin" : ""} />
     ${l.replyId !== undefined && onOpen ? html`<button type="button" class="tb-link" onClick=${() => onOpen(l.replyId)}>${l.text}</button>` : html`<span>${l.text}</span>`}</li>`)}</ul>`;
 }

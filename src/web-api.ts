@@ -1,6 +1,7 @@
+import { setupLine } from "./setup-check.js";
 import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
-import { subTopicOf } from "./sub-topic.js";
+import { subTopicKeyMatches, subTopicKeyOf, subTopicOf, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_TITLE_MAX } from "./sub-topic.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
 import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
@@ -93,7 +94,7 @@ import { createInstanceAdapterFields } from "./adapters/create-fields.js";
 import { scheduleView } from "./web-schedules.js";
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Schedule, ScheduleRetry } from "./scheduler/types.js";
-import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
+import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Card as BoardCard, type CardSubTopicInfo, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type Note as BoardNote, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
 import { TASK_REF_SEPARATOR, cardsForRefs, taskReadWay, taskRefBlock, taskRefCodes, taskRefView } from "./chat-task-refs.js";
 import { readStatuslineModel, resolveInstanceContext } from "./topic-commands.js";
 import { contextFacts, readAutocompactCached } from "./context-window.js";
@@ -104,7 +105,7 @@ import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-reg
 import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, readSessionCookies, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
 import { chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal, type ChatCopyKeys } from "./web-chat-copy.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
-import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
+import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost, type WebSteerState } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
@@ -144,7 +145,7 @@ import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { shapeDocumentedClaudeModels, shapeWebModelCatalog } from "./web-model-groups.js";
 import { handleRuntimeRequest } from "./runtime-api.js";
 import type { RuntimeCoordinator } from "./runtime-coordinator.js";
-import { taskBoardOffIn, taskBoardOffNames } from "./dashboard-permissions.js";
+import { dashboardAccessOf, dashboardFeaturesOff, taskBoardOffIn, taskBoardOffNames } from "./dashboard-permissions.js";
 import { topicFields, type TopicDeleteOutcome } from "./instance-topic-delete.js";
 
 // ── Strict public-facing schemas ────────────────────────────────────────────
@@ -252,7 +253,18 @@ const CardMoveSchema = z.object({
   result: z.string().max(BOARD_TEXT).optional(),
   comment: z.string().max(MAX_TEXT).optional(),
   version: z.number().int().optional(),
+  closeSubTopic: z.boolean().optional(),
+  reopenSubTopic: z.boolean().optional(),
 }).strict();
+
+const CardSubTopicStartSchema = z.object({
+  parent: z.string().min(1).max(128),
+  title: z.string().max(256).optional(),
+  brief: z.string().max(SUB_TOPIC_BRIEF_MAX).optional(),
+  discord: z.boolean().optional(),
+}).strict();
+
+const CardSubTopicActionSchema = z.object({}).strict();
 
 /** Following a card (docs/design/task-board.md): instances to start and to stop watching it, in one write. */
 const CardWatchersSchema = z.object({
@@ -315,6 +327,8 @@ const SendMessageSchema = z.object({
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page
    *  swaps its "sending" bubble for the real one even when the stream beats this answer. */
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  /** #3731: send as an interjection (Ctrl+Enter, `/steer`): into the running turn where the agent can take it; else as any message. */
+  steer: z.boolean().optional(),
   /**
    * #4567/#4657: sent from the person's own Test Room scene (its session, test-room.ts): the agent is told where it came
    * from ([App origin: …]), and the turn may act in that scene. `interaction`: an in-game gesture the host page recorded
@@ -425,11 +439,120 @@ function linkUsageOffered(req: IncomingMessage, url: URL, ctx: WebApiContext): b
 }
 function boardHiding(ctx: WebApiContext, gateway: boolean) {
   const fleet = ctx.fleetConfig as Parameters<typeof crossInstanceVisibility>[0];
-  const hiddenName = (n: unknown) => gateway && typeof n === "string" && !!n && !!ctx.fleetConfig?.instances?.[n] && crossInstanceVisibility(fleet, n) === "hidden";
+  const hiddenName = (n: unknown) => {
+    if (!gateway || typeof n !== "string" || !n) return false;
+    const cfg = ctx.fleetConfig?.instances?.[n];
+    if (!cfg) {
+      // A deleted sub-topic `<parent>-sub<k>` whose parent is hidden stays hidden over the public link.
+      const match = /^(.+)-sub[1-9]\d*$/.exec(n);
+      const parentName = match?.[1];
+      if (parentName && ctx.fleetConfig?.instances?.[parentName] && crossInstanceVisibility(fleet, parentName) === "hidden") return true;
+      return false;
+    }
+    if (crossInstanceVisibility(fleet, n) === "hidden") return true;
+    const parent = cfg.parent;
+    if (typeof parent === "string" && parent && ctx.fleetConfig?.instances?.[parent] && crossInstanceVisibility(fleet, parent) === "hidden") return true;
+    return false;
+  };
   const hidden = (c: { assignee: string | null; createdBy: string; dispatcher: { name: string } | null }) => [c.assignee, c.createdBy, c.dispatcher?.name].some(hiddenName);
   /** M-3668 review: the names hiddenName() refuses, for a read that must leave them out before it pages (the Archive). */
   const hiddenNames = () => Object.keys(ctx.fleetConfig?.instances ?? {}).filter(hiddenName);
   return { hiddenName, hidden, hiddenNames };
+}
+
+/** Per-card serialization lock for starting a sub-topic so concurrent clicks cannot race across `await ctl.start()`. */
+const cardSubTopicStartLocks = new WeakMap<TaskBoard, Map<string, Promise<void>>>();
+async function withCardSubTopicLock<T>(board: TaskBoard, cardUuid: string, fn: () => Promise<T>): Promise<T> {
+  let map = cardSubTopicStartLocks.get(board);
+  if (!map) { map = new Map(); cardSubTopicStartLocks.set(board, map); }
+  const prev = map.get(cardUuid) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  const chained = prev.then(() => mine);
+  map.set(cardUuid, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (map.get(cardUuid) === chained) map.delete(cardUuid);
+  }
+}
+
+/** Digest of visible sub-topic states/keys/branches/folders in fleetConfig so cached board & work payloads never serve stale sub-topic info. */
+function subTopicDigest(ctx: WebApiContext, hiddenName: (n: unknown) => boolean): string {
+  const instances = ctx.fleetConfig?.instances ?? {};
+  const parts: string[] = [];
+  for (const [name, cfg] of Object.entries(instances)) {
+    const rec = subTopicOf(cfg);
+    if (!rec || hiddenName(name)) continue;
+    parts.push(`${name}=${subTopicKeyOf(rec) ?? ""}:${rec.state}:${cfg.parent ?? ""}:${rec.branch ?? ""}:${rec.folder}:${rec.title}`);
+  }
+  return parts.sort().join("|");
+}
+
+/** Build the default brief handed to a sub-topic started directly from a task board card. */
+function buildCardSubTopicBrief(board: TaskBoard, card: BoardCard): string {
+  const lines: string[] = [`#${card.code} ${card.title}`];
+  if (card.parent) {
+    const main = board.findCard(card.parent);
+    if (main) lines.push(`Main task: #${main.code} ${main.title}`);
+  } else if (card.projectId !== null) {
+    try { lines.push(`Project: ${board.getProject(card.projectId).name}`); } catch { /* gone */ }
+  }
+  if (card.goal) lines.push("", `Goal: ${card.goal}`);
+  if (card.scope) lines.push(`Scope: ${card.scope}`);
+  if (card.acceptance.length) {
+    lines.push("", card.kind === "main" ? "Definition of done:" : "Acceptance:");
+    card.acceptance.forEach((a, i) => lines.push(`${i + 1}. [${a.done ? "x" : " "}] ${a.text}`));
+  }
+  if (card.context) lines.push("", `Context: ${card.context}`);
+  if (card.state) lines.push("", `Current state: ${card.state}`);
+  if (card.status === "blocked" && card.blockedReason) lines.push("", `Blocked on: ${card.blockedReason}`);
+  return lines.join("\n").slice(0, SUB_TOPIC_BRIEF_MAX);
+}
+
+/** Refreshes a CardView's `subTopic` from live fleetConfig, checks key identity, and redacts hidden/unverifiable ones over a public link. */
+function enrichCardSubTopic<T extends { subTopic?: CardSubTopicInfo }>(
+  view: T,
+  ctx: WebApiContext,
+  gateway: boolean,
+  hiddenName: (n: unknown) => boolean,
+): T {
+  const raw = view.subTopic;
+  if (!raw) return view;
+  const cfg = ctx.fleetConfig?.instances?.[raw.name];
+  const rec = subTopicOf(cfg);
+  const liveKey = subTopicKeyOf(rec);
+  const keyOk = !!rec && subTopicKeyMatches(raw.key, liveKey);
+  const parent = keyOk && typeof cfg?.parent === "string" && cfg.parent ? cfg.parent : null;
+  if (gateway) {
+    // Fail-closed over a public read-only link: strip `subTopic` if hidden OR if deleted/mismatched (visibility can no longer be verified).
+    if (!keyOk || !parent || hiddenName(raw.name) || hiddenName(parent)) {
+      const rest = { ...view };
+      delete rest.subTopic;
+      return rest;
+    }
+  }
+  const subTopic: CardSubTopicInfo = keyOk && rec && parent
+    ? {
+      name: raw.name,
+      parent,
+      title: rec.title,
+      state: rec.state,
+      ...(liveKey ? { key: liveKey } : {}),
+      ...(rec.branch ? { branch: rec.branch } : {}),
+      folder: rec.folder,
+      ...(raw.otherOpenCards ? { otherOpenCards: raw.otherOpenCards } : {}),
+    }
+    : {
+      name: raw.name,
+      parent: null,
+      title: raw.name,
+      state: "gone",
+      ...(raw.key ? { key: raw.key } : {}),
+    };
+  return { ...view, subTopic };
 }
 
 /**
@@ -626,7 +749,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
     health_port?: number;
     web?: { echo_to_channel?: boolean; usage_panel?: boolean; usage_report_on_public_link?: boolean; office_levels?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { enabled?: boolean; public_link?: boolean } };
     defaults?: { backend?: string; effort?: string; task_board?: { archive_after_days?: number } };
-    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: import("./types.js").InstanceConfig["runtime"]; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write" }>;
+    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: import("./types.js").InstanceConfig["runtime"]; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write"; parent?: string; sub_topic?: import("./sub-topic.js").SubTopicRecord }>;
     teams?: Record<string, { members: string[]; description?: string }>;
   } | null;
   readonly instanceIpcClients: Map<string, { send(msg: unknown): void }>;
@@ -757,6 +880,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly officeActs?: Pick<OfficeActs, "live">;
   /** M-3293: an Office pat or feed for the instance's next real message (FleetManager.officeTell); whether it was stored. */
   officeTell?(instance: string, person: string, kind: "pat" | "feed"): boolean;
+  /** M-5487: setup's last step, the first agent's answer (setup-check.ts). */
+  setupCheck?(): import("./setup-check.js").SetupCheck;
   /** M-4350 PR 2: the sub-topic lifecycle (sub-topic-controller.ts). */
   subTopics?(): import("./sub-topic-controller.js").SubTopicController;
   /** #2636: Office share links (office-share-service.ts): the open ones, making and ending one. */
@@ -815,6 +940,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   logSteps?(name: string, q: import("./log-service.js").LogQuery): Promise<unknown>;
   /** #3731: the same read for a local fleet admin: includes ACP permission answer buttons (and thinking when `web.log_thinking`). */
   logStepsAsAdmin?(name: string, q: import("./log-service.js").LogQuery): Promise<unknown>;
+  /** #3731: "Send now" and interjecting — taking a waiting message out of an ACP queue, checking how an interjection would go, handing one over. */
+  sendQueuedNow?(instanceName: string, messageId: string, admin?: boolean): "added" | "interrupted" | "idle" | "held" | "held_unverified" | null;
+  webSteerMode?(instanceName: string, meta?: Record<string, string>, admin?: boolean): "add" | "interrupt" | "native" | "idle" | "unsupported" | "held" | "held_unverified";
+  sendWebSteer?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, admin?: boolean): boolean;
+  /** Whether the instance is bound to a restricted Classic room (non-admin steer is ignored and queued normally). */
+  classicContactRestricted?(instanceName: string): boolean;
   /** #3731: a fleet admin's answer to an ACP instance's waiting permission request, named by its step id; an error text, or null when applied. */
   answerAcpPermission?(instance: string, stepId: string, decision: "allow" | "deny" | "cancel"): string | null;
   /** #1468: the prompt-cache expiry analysis for a window ("24h" | "7d" | "30d"); absent: not offered. */
@@ -824,7 +955,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #2122: the usage report (Fleet → Usage); absent: not offered. */
   usageReport?(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup }): Promise<unknown>;
   /** #1269: an instance's chat command from the web chat (web-commands.ts); absent: not offered. */
-  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<{ status: number; body: unknown }>;
+  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; gateway?: boolean; localAdmin?: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<{ status: number; body: unknown }>;
   /** #1939 S2b: "Authorize this browser" — the Confirm card in the account's DM; and what the app shows for this browser. */
   requestSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): Promise<{ ok: true; expiresInMs: number } | { ok: false; refusal: string; retryAfterMs?: number }>;
   webSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): { state: string; until?: number; expiresInMs?: number; reason?: string };
@@ -2957,7 +3088,7 @@ function boardError(res: ServerResponse, err: unknown): void {
  */
 function boardWrite<T>(
   req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, board: TaskBoard, schema: z.ZodType<T>,
-  write: (body: T, person: BoardActor) => unknown,
+  write: (body: T, person: BoardActor) => unknown | Promise<unknown>,
 ): void {
   void (async () => {
     try {
@@ -2969,9 +3100,10 @@ function boardWrite<T>(
       if (!person) return;
       const actor = boardActor(req, url, ctx, person);
       if (actor.kind !== "person") { json(res, 403, { error: "The task board takes changes from a signed-in dashboard", code: "forbidden", key: "signed_in_only" }); return; }
-      json(res, 200, write(parsed, actor));
+      const out = await write(parsed, actor);
+      if (!res.writableEnded) json(res, 200, out);
     } catch (err) {
-      boardError(res, err);
+      if (!res.writableEnded) boardError(res, err);
     }
   })();
 }
@@ -3933,6 +4065,42 @@ export function handleWebRequest(
     return true;
   }
 
+  // #3731: "Send now" on a message that waits for the running turn — interject it instead of leaving it in the queue.
+  // Never over the public link (Hub gateway request, matching /ui/permission), never for guests, and author-or-admin only (must-fix 3, including sub-topic chats).
+  // When the runner is absent or stopped, answers not_queued without buffering anything for later replay (§4).
+  if (method === "POST" && path === "/ui/send-now") {
+    (async () => {
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      const instance = body && typeof body.instance === "string" ? body.instance : "", messageId = body && typeof body.messageId === "string" ? body.messageId : "";
+      if (!instance || instance.length > 128 || !safeInstanceSegment(instance) || !/^web-[A-Za-z0-9_-]{4,80}$/.test(messageId)) { json(res, 400, { error: "instance and messageId (a web message's) are required" }); return; }
+      const guest = guestRequestOf(req);
+      if (guest) { json(res, 403, { error: "guest_no_commands" }); return; }
+      if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return; }
+      const person = webPersonOf(req, url, ctx);
+      if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+      const instCfg = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, instance) ? ctx.fleetConfig.instances[instance] : undefined;
+      if (isWindowsInstance(instCfg) || pairedLinux(instCfg) || !ctx.sendQueuedNow) { json(res, 404, { error: "not available for this agent" }); return; }
+      const closed = subTopicClosedRefusal(ctx, instance);
+      if (closed) { json(res, 409, { error: closed.error, code: closed.code }); return; }
+      const row = ctx.webChatHistory?.findByMessageId(instance, messageId);
+      // Only a message of this chat that still waits: one that went meanwhile (the turn ended, it was delivered) is not sent again.
+      if (!row || row.role !== "user" || row.delivery !== "queued") { json(res, 200, { sent: false, reason: "not_queued" }); return; }
+      // #3731 review must-fix 3: Send now is the message's author's, or a fleet admin's — never another member's (applies to sub-topic child chats too).
+      // In a restricted Classic room, non-admin Send now is refused just like non-admin /steer so it cannot bypass room restrictions.
+      const admin = adminAdmissionOf(req, url, ctx) !== null;
+      if (!admin && ctx.classicContactRestricted?.(instance) === true) { json(res, 403, { error: "restricted_room" }); return; }
+      const author = row.from ? row.from === person.voterKey : !person.bound && row.sender === person.name;
+      if (!author && !admin) { json(res, 403, { error: "not_your_message" }); return; }
+      const steer = ctx.sendQueuedNow(instance, messageId, admin);
+      if (steer === null) { json(res, 200, { sent: false, reason: "not_queued" }); return; }
+      if (steer === "held" || steer === "held_unverified") { json(res, 200, { sent: false, reason: steer, steer }); return; }
+      json(res, 200, { sent: true, ...(steer === "idle" ? {} : { steer }) });
+    })().catch((err) => { ctx.logger.error({ err }, "send-now failed"); if (!res.headersSent) json(res, 500, { error: "send-now failed" }); });
+    return true;
+  }
+
   // M-4302 P2 (§4.2): the web chat's answer to an agent's ask — the person asked, web-verified; the id in the body.
   if (method === "POST" && path === "/ui/secret-request") {
     handleSecretRequestAnswer(req, res, url, ctx);
@@ -3964,6 +4132,20 @@ export function handleWebRequest(
       if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
       json(res, 200, { queued: ctx.officeTell?.(instance, person.name, kind) ?? false });
     })();
+    return true;
+  }
+
+  // M-5487: setup's last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
+  // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
+  // POST …/later puts the dashboard's card away for good on this computer. `lang` words the line for the page that asks.
+  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || (path === "/ui/setup-check/later" && method === "POST")) {
+    req.resume();
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    const check = ctx.setupCheck?.();
+    if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
+    if (path.endsWith("/later")) { check.later(); statusChanged(ctx); }   // every open page, and one reloaded right away, knows it at once
+    const view = path === "/ui/setup-check" && method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view();
+    json(res, 200, { ...view, line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view), later: check.putAway });
     return true;
   }
 
@@ -5028,10 +5210,12 @@ export function handleWebRequest(
       try {
         const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
         const identity = webIdentityOf(req, url, ctx);
+        const gw = !!gatewayRequestContext(req);
+        const localAdmin = !gw && !guest && adminAdmissionOf(req, url, ctx) !== null;
         const r = await run({ instance, command, args: str(body.args, MAX_COMMAND_ARGS), confirm: body.confirm as string | undefined, ...(body.action ? { action: body.action as WebModelAction } : {}) },
           // M-3278 (decision 7933bf90): `publicLink` is a request over the link by anyone but an admin session — the link's
           // admin runs /save and gets /model and /backend's Sign in, as on the local dashboard.
-          { publicLink: !!gatewayRequestContext(req) && !adminAdmissionOf(req, url, ctx), person, authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx), ...(guest ? { guest: true } : {}) });
+          { publicLink: gw && !adminAdmissionOf(req, url, ctx), gateway: gw, localAdmin, person, authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx), ...(guest ? { guest: true } : {}) });
         if (!stillAuthorized(req, res, url, ctx)) return;
         json(res, r.status, r.body);
       } finally { if (guest) guestCommandsRunning.delete(account); }
@@ -5379,7 +5563,10 @@ export function handleWebRequest(
     // #2303 review: what a visible card shows of the cards around it follows the same rule — its children, its main
     // task (a search hit's too) — and so do the words and the history a hidden instance left on it.
     // …and a hidden instance's words on a visible card are not counted, named or found there (#2304 review).
-    const scope = { leaveOutAuthors: gateway ? Object.keys(ctx.fleetConfig?.instances ?? {}).filter(hiddenName) : [] };
+    const scope = {
+      leaveOutAuthors: gateway ? Object.keys(ctx.fleetConfig?.instances ?? {}).filter(hiddenName) : [],
+      ...(gateway ? { hiddenCard: hidden } : {}),
+    };
     const hiddenRef = (ref: string | null) => { const c = ref ? board.findCard(ref) : undefined; return !!c && hidden(c); };
     const mentionsHidden = (v: unknown): boolean => (typeof v === "string" ? hiddenName(v) : !!v && typeof v === "object" && Object.values(v).some(mentionsHidden));
     // A main task kept out of sight is not numbered by its sub tasks either — a card's `parentId`, and the `parent`
@@ -5393,16 +5580,63 @@ export function handleWebRequest(
     const hiddenCode = (code: string): boolean => { let h = hiddenCodes.get(code); if (h === undefined) { h = hiddenRef(code); hiddenCodes.set(code, h); } return h; };
     // …`hiddenUnmet` (over the link only) says how many of the unfinished dependencies were left out, so a card that waits for
     // a card kept out of sight still reads as waiting (a clock, not "ready"): how many, never which.
-    const unnumbered = <T extends { parentId: string | null; dependsOn: string[]; unmetDeps: string[] }>(v: T): T & { hiddenUnmet?: number } => {
-      if (!gateway) return v;
-      const parentId = v.parentId && hiddenCode(v.parentId) ? null : v.parentId;
-      const dependsOn = v.dependsOn.filter((c) => !hiddenCode(c));
-      const unmetDeps = v.unmetDeps.filter((c) => !hiddenCode(c));
-      return { ...v, parentId, dependsOn, unmetDeps, hiddenUnmet: v.unmetDeps.length - unmetDeps.length };
+    const unnumbered = <T extends { parentId: string | null; dependsOn: string[]; unmetDeps: string[]; subTopic?: CardSubTopicInfo }>(v: T): T & { hiddenUnmet?: number } => {
+      const enriched = enrichCardSubTopic(v, ctx, !!gateway, hiddenName);
+      if (!gateway) return enriched;
+      const parentId = enriched.parentId && hiddenCode(enriched.parentId) ? null : enriched.parentId;
+      const dependsOn = enriched.dependsOn.filter((c) => !hiddenCode(c));
+      const unmetDeps = enriched.unmetDeps.filter((c) => !hiddenCode(c));
+      return { ...enriched, parentId, dependsOn, unmetDeps, hiddenUnmet: enriched.unmetDeps.length - unmetDeps.length };
     };
     const numbered = (v: unknown): unknown => (Array.isArray(v) ? v.filter((c) => typeof c !== "string" || !hiddenCode(c)) : v);
+    const CARD_CODE_RE = /\b[MSR]-\d+\b/g;
+    const SHARED_LOG_RE = /^(kept sub-topic .+ open )\(shared with ([^)]+)\)$/;
+    const hiddenSubTokens = new Set<string>();
+    if (gateway) {
+      for (const [name, cfg] of Object.entries(ctx.fleetConfig?.instances ?? {})) {
+        const rec = subTopicOf(cfg);
+        if (!rec || !hiddenName(name)) continue;
+        hiddenSubTokens.add(name);
+        if (typeof cfg?.parent === "string" && cfg.parent) hiddenSubTokens.add(cfg.parent);
+        if (rec.branch) hiddenSubTokens.add(rec.branch);
+      }
+    }
+    const leaksHiddenSub = (text: string, extraTokens?: readonly string[]): boolean => {
+      if (extraTokens?.some((tok) => tok && text.includes(tok))) return true;
+      for (const tok of hiddenSubTokens) if (tok && text.includes(tok)) return true;
+      return false;
+    };
+    const mentionsHiddenCode = (text: string): boolean => {
+      for (const m of text.matchAll(CARD_CODE_RE)) if (hiddenCode(m[0])) return true;
+      return false;
+    };
+    /** Filters hidden card codes out of a shared-sub-topic log line; returns null if the line still leaks hidden info. */
+    const sanitizePublicLogText = (text: string, extraTokens?: readonly string[]): string | null => {
+      if (leaksHiddenSub(text, extraTokens)) return null;
+      const shared = SHARED_LOG_RE.exec(text);
+      if (shared) {
+        const rawCodes = shared[2]!.split(",").map((s) => s.trim()).filter(Boolean);
+        const visible = rawCodes.filter((c) => !hiddenCode(c));
+        if (visible.length !== rawCodes.length) {
+          return visible.length > 0
+            ? `${shared[1]}(shared with ${visible.join(", ")})`
+            : `${shared[1]}(shared with other open work)`;
+        }
+      }
+      if (mentionsHiddenCode(text)) return null;
+      return text;
+    };
+    /** Over a public link, a sub-topic name is verified visible only when it is live in fleetConfig and neither it nor its parent is hidden. */
+    const publicSubTopicVisible = (name: unknown): boolean => {
+      if (!gateway) return true;
+      if (typeof name !== "string" || !name) return false;
+      const cfg = ctx.fleetConfig?.instances?.[name];
+      const rec = subTopicOf(cfg);
+      const parent = typeof cfg?.parent === "string" && cfg.parent ? cfg.parent : null;
+      return !!rec && !!parent && !hiddenName(name) && !hiddenName(parent);
+    };
     /** An event as the link may read it; null when nothing of it is left to show. */
-    const unnumberedEvent = <E extends { type: string; data: Record<string, unknown> }>(e: E): E | null => {
+    const unnumberedEvent = <E extends { type: string; data: Record<string, unknown> }>(e: E, extraSubTokens?: readonly string[]): E | null => {
       const data = e.data;
       if (!data || typeof data !== "object") return e;
       if (e.type === "created") return typeof data.parent === "string" && hiddenCode(data.parent) ? { ...e, data: { ...data, parent: null } } : e;
@@ -5413,33 +5647,102 @@ export function handleWebRequest(
         for (const k of gone) delete rest[k];
         return { ...e, data: rest };
       }
+      if (e.type === "logged") {
+        if (typeof data.subTopic === "string" && data.subTopic && !publicSubTopicVisible(data.subTopic)) return null;
+        const rawText = typeof data.text === "string" ? data.text : "";
+        if (rawText && leaksHiddenSub(rawText, extraSubTokens)) return null;
+        if (Array.isArray(data.otherCards)) {
+          const allCodes = data.otherCards.filter((c): c is string => typeof c === "string");
+          const visible = allCodes.filter((c) => !hiddenCode(c));
+          if (visible.length !== allCodes.length) {
+            const cleanedText = rawText ? sanitizePublicLogText(rawText, extraSubTokens) : rawText;
+            if (rawText && cleanedText === null) return null;
+            return { ...e, data: { ...data, otherCards: visible, ...(rawText ? { text: cleanedText } : {}) } };
+          }
+        }
+        if (rawText) {
+          const cleanedText = sanitizePublicLogText(rawText, extraSubTokens);
+          if (cleanedText === null) return null;
+          if (cleanedText !== rawText) return { ...e, data: { ...data, text: cleanedText } };
+        }
+        return e;
+      }
       if (e.type === "updated" && data.changes && typeof data.changes === "object") {
-        const { dependsOn, ...others } = data.changes as Record<string, unknown>;
-        const dep = dependsOn && typeof dependsOn === "object" ? dependsOn as { from?: unknown; to?: unknown } : null;
-        if (!dep) return e;
-        const from = numbered(dep.from), to = numbered(dep.to);
-        if (JSON.stringify(from) === JSON.stringify(dep.from) && JSON.stringify(to) === JSON.stringify(dep.to)) return e;
-        const changes = JSON.stringify(from) === JSON.stringify(to) ? others : { ...others, dependsOn: { ...dep, from, to } };
-        return Object.keys(changes).length ? { ...e, data: { ...data, changes } } : null;
+        const rawChanges = { ...(data.changes as Record<string, unknown>) };
+        let nextData: Record<string, unknown> = data;
+        let changed = false;
+        const subChange = rawChanges.subTopic && typeof rawChanges.subTopic === "object" ? rawChanges.subTopic as { from?: unknown; to?: unknown } : null;
+        if (subChange) {
+          const fromHidden = typeof subChange.from === "string" && !!subChange.from && !publicSubTopicVisible(subChange.from);
+          const toHidden = typeof subChange.to === "string" && !!subChange.to && !publicSubTopicVisible(subChange.to);
+          if (fromHidden || toHidden) {
+            delete rawChanges.subTopic;
+            const { subTopicParent: _p, subTopicBranch: _b, ...restData } = nextData;
+            nextData = restData;
+            changed = true;
+          }
+        }
+        const dep = rawChanges.dependsOn && typeof rawChanges.dependsOn === "object" ? rawChanges.dependsOn as { from?: unknown; to?: unknown } : null;
+        if (dep) {
+          const from = numbered(dep.from), to = numbered(dep.to);
+          if (JSON.stringify(from) !== JSON.stringify(dep.from) || JSON.stringify(to) !== JSON.stringify(dep.to)) {
+            if (JSON.stringify(from) === JSON.stringify(to)) delete rawChanges.dependsOn;
+            else rawChanges.dependsOn = { ...dep, from, to };
+            changed = true;
+          }
+        }
+        if (!changed) return e;
+        return Object.keys(rawChanges).length ? { ...e, data: { ...nextData, changes: rawChanges } } : null;
       }
       return e;
     };
-    const shown = (d: ReturnType<typeof board.detail>): typeof d => !gateway ? d : {
-      ...d,
-      card: unnumbered(d.card),
-      parent: d.card.parentId && hiddenRef(d.card.parentId) ? null : d.parent,
-      children: d.children.filter((c) => !hidden(c)).map(unnumbered),
-      watchers: d.watchers.filter((n) => !hiddenName(n)),
-      // A main task kept out of sight is not named here either: its watchers go with it (the `parent` above reads as none).
-      inheritedWatchers: d.card.parentId && hiddenRef(d.card.parentId) ? [] : d.inheritedWatchers.filter((n) => !hiddenName(n)),
-      leader: d.leader && hiddenName(d.leader.name) ? null : d.leader,       // as a project's hidden lead: read as none
-      comments: threadsShown(d.comments.filter((e) => !hiddenName(e.author)), hiddenName),
-      logs: d.logs.filter((e) => !hiddenName(e.author)),
-      history: d.history.filter((e) => !hiddenName(e.actor) && !mentionsHidden(e.data)).flatMap((e) => unnumberedEvent(e) ?? []),
-      // A sub task kept out of sight has no moves here, nor does one a hidden instance made.
-      subEvents: d.subEvents.filter((e) => !hiddenCode(e.card) && !hiddenName(e.actor) && !mentionsHidden(e.data)),
+    const shown = (d: ReturnType<typeof board.detail>): typeof d => {
+      const cardView = unnumbered(d.card);
+      const childrenViews = (gateway ? d.children.filter((c) => !hidden(c)) : d.children).map(unnumbered);
+      if (!gateway) return { ...d, card: cardView, children: childrenViews };
+      const rawSub = d.card.subTopic;
+      const extraSubTokens: string[] = [];
+      const addRedactedSub = (name: unknown, parent?: unknown, branch?: unknown) => {
+        if (typeof name !== "string" || !name || publicSubTopicVisible(name)) return;
+        extraSubTokens.push(name);
+        if (typeof parent === "string" && parent) extraSubTokens.push(parent);
+        if (typeof branch === "string" && branch) extraSubTokens.push(branch);
+      };
+      if (rawSub && !cardView.subTopic) {
+        addRedactedSub(rawSub.name, rawSub.parent, rawSub.branch);
+      }
+      for (const e of d.history) {
+        const dt = e.data;
+        if (!dt || typeof dt !== "object") continue;
+        if (typeof dt.subTopic === "string") addRedactedSub(dt.subTopic, dt.subTopicParent, dt.subTopicBranch);
+        const sc = dt.changes && typeof dt.changes === "object" ? (dt.changes as Record<string, unknown>).subTopic as { from?: unknown; to?: unknown } | undefined : undefined;
+        if (sc) {
+          addRedactedSub(sc.from);
+          addRedactedSub(sc.to, dt.subTopicParent, dt.subTopicBranch);
+        }
+      }
+      return {
+        ...d,
+        card: cardView,
+        parent: d.card.parentId && hiddenRef(d.card.parentId) ? null : d.parent,
+        children: childrenViews,
+        watchers: d.watchers.filter((n) => !hiddenName(n)),
+        // A main task kept out of sight is not named here either: its watchers go with it (the `parent` above reads as none).
+        inheritedWatchers: d.card.parentId && hiddenRef(d.card.parentId) ? [] : d.inheritedWatchers.filter((n) => !hiddenName(n)),
+        leader: d.leader && hiddenName(d.leader.name) ? null : d.leader,       // as a project's hidden lead: read as none
+        comments: threadsShown(d.comments.filter((e) => !hiddenName(e.author)), hiddenName),
+        logs: d.logs.flatMap((e) => {
+          if (hiddenName(e.author)) return [];
+          const text = sanitizePublicLogText(e.text, extraSubTokens);
+          return text === null ? [] : [{ ...e, text }];
+        }),
+        history: d.history.filter((e) => !hiddenName(e.actor) && !mentionsHidden(e.data)).flatMap((e) => unnumberedEvent(e, extraSubTokens) ?? []),
+        // A sub task kept out of sight has no moves here, nor does one a hidden instance made.
+        subEvents: d.subEvents.filter((e) => !hiddenCode(e.card) && !hiddenName(e.actor) && !mentionsHidden(e.data)),
+      };
     };
     const card = /^\/ui\/tasks\/cards\/([^/]+)(?:\/(move|reorder|watchers))?$/.exec(path);
+    const cardSubTopic = /^\/ui\/tasks\/cards\/([^/]+)\/sub-topic(?:\/(close|reopen))?$/.exec(path);
     const comment = /^\/ui\/tasks\/cards\/([^/]+)\/comments\/(\d{1,12})\/(edit|react|resolve|delete)$/.exec(path);
     const opened = /^\/ui\/tasks\/cards\/([^/]+)\/read$/.exec(path);
     const project = /^\/ui\/tasks\/projects\/(\d+)$/.exec(path);
@@ -5452,7 +5755,8 @@ export function handleWebRequest(
         const rev = board.revision();
         // #4428 review: over the public link the hidden instances' cards move neither the epoch nor any project number.
         const leaveOut = hiddenNames();
-        const epoch = board.boardEpoch(archiveDays, undefined, leaveOut);
+        const stDigest = subTopicDigest(ctx, hiddenName);
+        const epoch = stDigest ? `${board.boardEpoch(archiveDays, undefined, leaveOut)}:${createHash("sha256").update(stDigest).digest("hex").slice(0, 12)}` : board.boardEpoch(archiveDays, undefined, leaveOut);
         if (url.searchParams.get("rev") === String(rev) && url.searchParams.get("epoch") === epoch) { json(res, 200, { rev, epoch, unchanged: true }); return true; }
         const allDone = url.searchParams.get("done") === "all";
         // #2296: every open Tasks tab reads the board again after each change; on the dashboard they all get the same
@@ -5462,7 +5766,7 @@ export function handleWebRequest(
         // The instances with the task board switched off: no card is handed to them (the pickers mark them), and a
         // fleet.yaml edit changes them with the revision unchanged.
         const boardOff = taskBoardOffNames(ctx.fleetConfig).filter((n) => !hiddenName(n));
-        const key = gateway ? null : `${rev}:${allDone ? 1 : 0}:${epoch}:${Math.floor(Date.now() / 60_000)}:${board.goneDispatchers(ctx.dispatcherGone)}:${boardOff.join("\u0000")}`;
+        const key = gateway ? null : `${rev}:${allDone ? 1 : 0}:${epoch}:${Math.floor(Date.now() / 60_000)}:${board.goneDispatchers(ctx.dispatcherGone)}:${boardOff.join("\u0000")}:${stDigest}`;
         const kept = key ? boardBodies.get(board) : undefined;
         if (kept && kept.key === key) { jsonText(res, 200, kept.body); return true; }
         const cards = board.boardCards(undefined, allDone, archiveDays).filter((c) => !hidden(c));
@@ -5503,7 +5807,8 @@ export function handleWebRequest(
         // by every open drawer (the public link's is filtered per request, as the board's).
         const only = url.searchParams.get("instance");
         const names = (only ? [only] : [...new Set([...Object.keys(ctx.fleetConfig?.instances ?? {}), ...board.liveAssignees()])]).filter((n) => !hiddenName(n));
-        const key = gateway ? null : `${board.revision()}:${only === null ? "*" : `=${only}`}:${names.join("\u0000")}:${board.goneDispatchers(ctx.dispatcherGone)}`;
+        const stDigest = subTopicDigest(ctx, hiddenName);
+        const key = gateway ? null : `${board.revision()}:${only === null ? "*" : `=${only}`}:${names.join("\u0000")}:${board.goneDispatchers(ctx.dispatcherGone)}:${stDigest}`;
         const kept = key ? workBodies.get(board) : undefined;
         if (kept && kept.key === key) { jsonText(res, 200, kept.body); return true; }
         const byName = board.workOf(names);
@@ -5618,23 +5923,347 @@ export function handleWebRequest(
         }
         return true;
       }
+      if (method === "POST" && cardSubTopic) {
+        const cardRef = decodeURIComponent(cardSubTopic[1]!);
+        const action = cardSubTopic[2]; // undefined (start) | "close" | "reopen"
+        const admission = adminAdmissionOf(req, url, ctx);
+        if (!admission || guestRequestOf(req)) { req.resume(); json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" }); return true; }
+        const sendSubTopicRefusal = (r: { error: string; code?: unknown; limit?: unknown; idle?: unknown }) => {
+          json(res, 409, {
+            error: r.error,
+            ...(typeof r.code === "string" ? { code: r.code } : {}),
+            ...(typeof r.limit === "number" ? { limit: r.limit } : {}),
+            ...(r.idle && typeof r.idle === "object" ? { idle: r.idle } : {}),
+          });
+        };
+        if (!action) {
+          boardWrite(req, res, url, ctx, board, CardSubTopicStartSchema, async (spec, person) => {
+            if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) {
+              json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+              return;
+            }
+            const ctl = ctx.subTopics?.();
+            if (!ctl) { json(res, 404, { error: "sub-topics are not available", code: "sub_topic_unavailable" }); return; }
+            const initial = board.getCard(cardRef);
+            if (hidden(initial)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+            const cardUuid = initial.uuid;
+            const hasActiveBound = (c: BoardCard): boolean => {
+              if (!c.subTopic) return false;
+              const rec = subTopicOf(ctx.fleetConfig?.instances?.[c.subTopic]);
+              return !!rec && subTopicKeyMatches(c.subTopicKey, subTopicKeyOf(rec)) && (rec.state === "open" || rec.state === "closing");
+            };
+            const isBoardDisabledForNewChild = (targetName: string): boolean => (
+              dashboardFeaturesOff(dashboardAccessOf(ctx.fleetConfig?.defaults)).includes("task_board")
+              || taskBoardOffIn(ctx.fleetConfig, targetName)
+              || board.isBoardOff(targetName)
+            );
+            return await withCardSubTopicLock(board, cardUuid, async () => {
+              const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
+              if (!stillAdmitted()) {
+                json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+                return;
+              }
+              const found = board.findCard(cardUuid);
+              if (!found || hidden(found)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+              if (found.status === "cancelled") {
+                json(res, 409, { error: "Cannot start a sub-topic on a cancelled card.", code: "sub_topic_card_cancelled", key: "sub_topic_card_cancelled" });
+                return;
+              }
+              if (hasActiveBound(found)) {
+                json(res, 409, { error: `${found.code} already has an active sub-topic (${found.subTopic}).`, code: "sub_topic_already_bound", key: "sub_topic_already_bound", child: found.subTopic });
+                return;
+              }
+              const parent = spec.parent.trim();
+              const parentCfg = safeInstanceSegment(parent) ? ctx.fleetConfig?.instances?.[parent] : undefined;
+              if (!parent || !parentCfg) {
+                json(res, 404, { error: "Instance not found", code: "sub_topic_parent_not_found", key: "sub_topic_parent_not_found" });
+                return;
+              }
+              if (subTopicOf(parentCfg) || parentCfg.parent) {
+                json(res, 409, { error: SUB_TOPIC_DEPTH_REFUSAL, code: "sub_topic_depth", key: "sub_topic_depth" });
+                return;
+              }
+              if (parentCfg.runtime === "windows") {
+                json(res, 409, { error: "sub-topics are not available for Windows agents", code: "sub_topic_windows", key: "sub_topic_windows" });
+                return;
+              }
+              // Pre-check task_board permission before spawning the sub-topic so an off default/parent never leaves an orphan running child.
+              if (isBoardDisabledForNewChild(parent)) {
+                json(res, 403, {
+                  error: `${parent} has the task board switched off (dashboard.task_board: false): a sub-topic cannot be assigned cards while task_board is off.`,
+                  code: "forbidden",
+                  key: "assignee_board_off",
+                  args: [parent],
+                });
+                return;
+              }
+              const title = (spec.title?.trim() || `${found.code} ${found.title}`).slice(0, SUB_TOPIC_TITLE_MAX);
+              const brief = spec.brief?.trim() || buildCardSubTopicBrief(board, found);
+              const started = await ctl.start({
+                parent,
+                title,
+                brief,
+                startedBy: person.name,
+                startFrom: "main",
+                ...(spec.discord === false ? { discord: false } : {}),
+                stillAdmitted,
+              });
+              if ("error" in started) { sendSubTopicRefusal(started); return; }
+              const childName = started.child;
+              const teardownChild = (reason: string) => {
+                try {
+                  const closed = ctl.close(childName);
+                  if ("error" in closed) ctx.logger?.error({ child: childName, reason, err: closed.error }, "Could not tear down orphaned card sub-topic");
+                  else statusChanged(ctx);
+                } catch (err) {
+                  ctx.logger?.error({ child: childName, reason, err }, "Could not tear down orphaned card sub-topic");
+                }
+              };
+              // Re-check admission, card state, active binding, and board permissions after `await ctl.start()`.
+              if (!stillAdmitted()) {
+                teardownChild("admission_revoked");
+                json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+                return;
+              }
+              const latest = board.findCard(cardUuid);
+              if (!latest || hidden(latest)) {
+                teardownChild("card_missing");
+                json(res, 404, { error: "no such card", code: "not_found" });
+                return;
+              }
+              if (latest.status === "cancelled") {
+                teardownChild("card_cancelled");
+                json(res, 409, { error: "Cannot start a sub-topic on a cancelled card.", code: "sub_topic_card_cancelled", key: "sub_topic_card_cancelled" });
+                return;
+              }
+              if (hasActiveBound(latest)) {
+                teardownChild("already_bound");
+                json(res, 409, { error: `${latest.code} already has an active sub-topic (${latest.subTopic}).`, code: "sub_topic_already_bound", key: "sub_topic_already_bound", child: latest.subTopic });
+                return;
+              }
+              if (latest.status !== "done" && isBoardDisabledForNewChild(childName)) {
+                teardownChild("board_off");
+                json(res, 403, {
+                  error: `${childName} has the task board switched off (dashboard.task_board: false).`,
+                  code: "forbidden",
+                  key: "assignee_board_off",
+                  args: [childName],
+                });
+                return;
+              }
+              const childRec = subTopicOf(ctx.fleetConfig?.instances?.[childName]);
+              const childKey = subTopicKeyOf(childRec);
+              let bound: BoardCard;
+              let said: BoardNote[];
+              try {
+                const resBind = board.bindSubTopic(person, latest.uuid, childName, {
+                  assign: latest.status !== "done",
+                  parent,
+                  title: childRec?.title ?? title,
+                  branch: childRec?.branch,
+                  key: childKey,
+                });
+                bound = resBind.card;
+                said = resBind.said;
+              } catch (err) {
+                teardownChild("bind_failed");
+                throw err;
+              }
+              statusChanged(ctx);
+              const cardView = enrichCardSubTopic(board.view(bound, {}, ctx.dispatcherGone), ctx, false, hiddenName);
+              return { ok: true, child: childName, card: cardView, subTopic: cardView.subTopic ?? null, notes: said };
+            });
+          });
+          return true;
+        }
+        if (action === "close") {
+          boardWrite(req, res, url, ctx, board, CardSubTopicActionSchema, (_body, person) => {
+            if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) {
+              json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+              return;
+            }
+            const ctl = ctx.subTopics?.();
+            if (!ctl) { json(res, 404, { error: "sub-topics are not available", code: "sub_topic_unavailable" }); return; }
+            const found = board.getCard(cardRef);
+            if (hidden(found)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+            if (!found.subTopic) { json(res, 409, { error: `${found.code} has no bound sub-topic.`, code: "sub_topic_not_bound" }); return; }
+            const subCfg = ctx.fleetConfig?.instances?.[found.subTopic];
+            const subRec = subTopicOf(subCfg);
+            if (!subRec || !subTopicKeyMatches(found.subTopicKey, subTopicKeyOf(subRec))) {
+              json(res, 409, { error: `The bound sub-topic (${found.subTopic}) no longer exists.`, code: "sub_topic_gone" });
+              return;
+            }
+            const r = ctl.close(found.subTopic);
+            if ("error" in r) { sendSubTopicRefusal(r); return; }
+            board.recordSubTopicLifecycle(person, found.uuid, `archiving sub-topic ${found.subTopic} and reporting conclusion to ${subCfg?.parent ?? "parent"}`, found.subTopic);
+            statusChanged(ctx);
+            const cardView = enrichCardSubTopic(board.view(board.getCard(found.uuid), {}, ctx.dispatcherGone), ctx, false, hiddenName);
+            return { ok: true, child: found.subTopic, card: cardView, subTopic: cardView.subTopic ?? null };
+          });
+          return true;
+        }
+        // action === "reopen"
+        boardWrite(req, res, url, ctx, board, CardSubTopicActionSchema, async (_body, person) => {
+          if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) {
+            json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+            return;
+          }
+          const ctl = ctx.subTopics?.();
+          if (!ctl) { json(res, 404, { error: "sub-topics are not available", code: "sub_topic_unavailable" }); return; }
+          const found = board.getCard(cardRef);
+          if (hidden(found)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+          if (!found.subTopic) { json(res, 409, { error: `${found.code} has no bound sub-topic.`, code: "sub_topic_not_bound" }); return; }
+          const subRec = subTopicOf(ctx.fleetConfig?.instances?.[found.subTopic]);
+          if (!subRec || !subTopicKeyMatches(found.subTopicKey, subTopicKeyOf(subRec))) {
+            json(res, 409, { error: `The bound sub-topic (${found.subTopic}) no longer exists.`, code: "sub_topic_gone" });
+            return;
+          }
+          const r = await ctl.reopen(found.subTopic);
+          if ("error" in r) { sendSubTopicRefusal(r); return; }
+          if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) {
+            json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+            return;
+          }
+          board.recordSubTopicLifecycle(person, found.uuid, `reopened sub-topic ${found.subTopic}`, found.subTopic);
+          statusChanged(ctx);
+          const cardView = enrichCardSubTopic(board.view(board.getCard(found.uuid), {}, ctx.dispatcherGone), ctx, false, hiddenName);
+          return { ok: true, child: found.subTopic, card: cardView, subTopic: cardView.subTopic ?? null };
+        });
+        return true;
+      }
       if (method === "POST" && card) {
         if (card[2] === "move") {
-          boardWrite(req, res, url, ctx, board, CardMoveSchema, ({ to, ...move }, person) => {
-            const { card: moved, said } = board.moveCard(person, ref, to, move);
-            return { card: board.view(moved, {}, ctx.dispatcherGone), notes: said };
+          boardWrite(req, res, url, ctx, board, CardMoveSchema, async ({ to, closeSubTopic, reopenSubTopic, ...move }, person) => {
+            let subTopicAction: { child: string; outcome: "closing" | "kept_shared" | "already_closed" | "reopened" | "archived_not_woken" | "unavailable" | "error"; otherCards?: string[]; error?: string } | undefined;
+            const extraNotes: BoardNote[] = [];
+            let moveInput = move;
+            // Returning or unblocking a card whose bound sub-topic is archived and still assigned:
+            // validate move preconditions first so an invalid move (missing reason, illegal transition, version conflict)
+            // never reopens the archived sub-topic prematurely.
+            if (to === "claimed" || to === "open") {
+              const pre = board.canMoveCard(person, ref, to, move);
+              if (hidden(pre)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+              if (pre.subTopic && pre.assignee === pre.subTopic) {
+                const subRec = subTopicOf(ctx.fleetConfig?.instances?.[pre.subTopic]);
+                if (subRec && subTopicKeyMatches(pre.subTopicKey, subTopicKeyOf(subRec)) && subRec.state === "archived") {
+                  if (reopenSubTopic === true) {
+                    const admission = adminAdmissionOf(req, url, ctx);
+                    if (!admission || guestRequestOf(req)) {
+                      json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+                      return;
+                    }
+                    const ctl = ctx.subTopics?.();
+                    if (ctl) {
+                      const preUuid = pre.uuid;
+                      const preSubTopic = pre.subTopic;
+                      const preSubTopicKey = pre.subTopicKey;
+                      const preVersion = pre.version;
+                      const reopened = await ctl.reopen(preSubTopic);
+                      if ("error" in reopened) {
+                        const coded = reopened as { error: string; code?: unknown; limit?: unknown; idle?: unknown };
+                        json(res, 409, {
+                          error: coded.error,
+                          ...(typeof coded.code === "string" ? { code: coded.code } : {}),
+                          ...(typeof coded.limit === "number" ? { limit: coded.limit } : {}),
+                          ...(coded.idle && typeof coded.idle === "object" ? { idle: coded.idle } : {}),
+                        });
+                        return;
+                      }
+                      // Re-check session, admission, card state/version, and sub-topic binding after `await ctl.reopen()`.
+                      if (!permitWebContinuation(req, res, ctx)) return;
+                      const personNow = webPersonOr401(req, res, url, ctx);
+                      if (!personNow) return;
+                      if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) {
+                        json(res, 403, { error: "admin_only", code: "forbidden", key: "needs_admin" });
+                        return;
+                      }
+                      const guardedMove = move.version !== undefined ? move : { ...move, version: preVersion };
+                      const post = board.canMoveCard(person, ref, to, guardedMove);
+                      if (hidden(post)) { json(res, 404, { error: "no such card", code: "not_found" }); return; }
+                      const liveRec = subTopicOf(ctx.fleetConfig?.instances?.[preSubTopic]);
+                      if (
+                        post.uuid !== preUuid
+                        || post.subTopic !== preSubTopic
+                        || post.subTopicKey !== preSubTopicKey
+                        || post.assignee !== preSubTopic
+                        || !liveRec
+                        || !subTopicKeyMatches(preSubTopicKey, subTopicKeyOf(liveRec))
+                      ) {
+                        json(res, 409, { error: "Card or bound sub-topic changed while reopening.", code: "conflict", key: "conflict" });
+                        return;
+                      }
+                      moveInput = guardedMove;
+                      board.recordSubTopicLifecycle(person, preUuid, `reopened sub-topic ${preSubTopic} on card return`, preSubTopic);
+                      statusChanged(ctx);
+                      subTopicAction = { child: preSubTopic, outcome: "reopened" };
+                      extraNotes.push({ key: "sub_topic_reopened", args: [preSubTopic], text: `Reopened sub-topic ${preSubTopic}.` });
+                    } else {
+                      subTopicAction = { child: pre.subTopic, outcome: "unavailable" };
+                    }
+                  } else {
+                    subTopicAction = { child: pre.subTopic, outcome: "archived_not_woken" };
+                    extraNotes.push({ key: "sub_topic_archived_notice", args: [pre.subTopic], text: `Bound sub-topic ${pre.subTopic} is archived and was not woken; reopen it to continue.` });
+                  }
+                }
+              }
+            }
+            const { card: moved, said } = board.moveCard(person, ref, to, moveInput);
+            // Completing or cancelling a card with a bound sub-topic: archive only when explicitly requested (`closeSubTopic === true`),
+            // guarded by key match, multi-card sharing protection, and never rolling back the card on close failure.
+            if ((moved.status === "done" || moved.status === "cancelled") && closeSubTopic === true && moved.subTopic) {
+              const child = moved.subTopic;
+              const subCfg = ctx.fleetConfig?.instances?.[child];
+              const subRec = subTopicOf(subCfg);
+              if (!subRec || !subTopicKeyMatches(moved.subTopicKey, subTopicKeyOf(subRec))) {
+                subTopicAction = { child, outcome: "unavailable" };
+              } else {
+                const others = board.otherLiveCardsForSubTopic(child, moved.uuid, moved.subTopicKey ?? subTopicKeyOf(subRec));
+                if (others.length > 0) {
+                  const codes = others.map((c) => c.code);
+                  subTopicAction = { child, outcome: "kept_shared", otherCards: codes };
+                  extraNotes.push({ key: "sub_topic_kept_shared", args: [child, codes.join(", ")], text: `Kept sub-topic ${child} open because it still has unfinished card(s): ${codes.join(", ")}.` });
+                  board.recordSubTopicLifecycle(person, moved.uuid, `kept sub-topic ${child} open (shared with ${codes.join(", ")})`, child, { otherCards: codes });
+                } else if (subRec.state !== "open") {
+                  subTopicAction = { child, outcome: "already_closed" };
+                } else {
+                  const ctl = ctx.subTopics?.();
+                  if (!ctl) {
+                    subTopicAction = { child, outcome: "unavailable" };
+                  } else {
+                    try {
+                      const closed = ctl.close(child);
+                      if ("error" in closed) {
+                        subTopicAction = { child, outcome: "error", error: closed.error };
+                        extraNotes.push({ key: "sub_topic_close_failed", args: [child, closed.error], text: `Card saved, but sub-topic ${child} could not be archived: ${closed.error}` });
+                      } else {
+                        board.recordSubTopicLifecycle(person, moved.uuid, `archiving sub-topic ${child} and reporting conclusion to ${subCfg?.parent ?? "parent"}`, child);
+                        statusChanged(ctx);
+                        subTopicAction = { child, outcome: "closing" };
+                        extraNotes.push({ key: "sub_topic_closing", args: [child, subCfg?.parent ?? ""], text: `Archiving sub-topic ${child} and writing conclusion back to ${subCfg?.parent ?? "parent"}.` });
+                      }
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : String(err);
+                      subTopicAction = { child, outcome: "error", error: msg };
+                      extraNotes.push({ key: "sub_topic_close_failed", args: [child, msg], text: `Card saved, but sub-topic ${child} could not be archived: ${msg}` });
+                    }
+                  }
+                }
+              }
+            }
+            const cardView = enrichCardSubTopic(board.view(moved, {}, ctx.dispatcherGone), ctx, false, hiddenName);
+            return { card: cardView, notes: [...said, ...extraNotes], ...(subTopicAction ? { subTopicAction } : {}) };
           });
         } else if (card[2] === "watchers") {
           boardWrite(req, res, url, ctx, board, CardWatchersSchema, (change, person) => {
             const { card: watched, watchers, said } = board.setWatchers(person, ref, change);
-            return { card: board.view(watched, {}, ctx.dispatcherGone), watchers: watchers.filter((n) => !hiddenName(n)), notes: said };
+            return { card: enrichCardSubTopic(board.view(watched, {}, ctx.dispatcherGone), ctx, false, hiddenName), watchers: watchers.filter((n) => !hiddenName(n)), notes: said };
           });
         } else if (card[2] === "reorder") {
-          boardWrite(req, res, url, ctx, board, CardReorderSchema, ({ after, before }, person) => ({ card: board.view(board.reorder(person, ref, after ?? null, before ?? null), {}, ctx.dispatcherGone) }));
+          boardWrite(req, res, url, ctx, board, CardReorderSchema, ({ after, before }, person) => ({ card: enrichCardSubTopic(board.view(board.reorder(person, ref, after ?? null, before ?? null), {}, ctx.dispatcherGone), ctx, false, hiddenName) }));
         } else {
           boardWrite(req, res, url, ctx, board, CardPatchSchema, (patch, person) => {
             const { card: updated, said } = board.updateCard(person, ref, patch);
-            return { card: board.view(updated, {}, ctx.dispatcherGone), notes: said };
+            return { card: enrichCardSubTopic(board.view(updated, {}, ctx.dispatcherGone), ctx, false, hiddenName), notes: said };
           });
         }
         return true;
@@ -6385,7 +7014,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 400, { error: `${issue.path.join(".") || "body"}: ${issue.message}` });
         return;
       }
-      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene } = parsed.data;
+      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene, steer: steerAsked } = parsed.data;
       // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
       // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
       // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
@@ -6607,6 +7236,17 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           ? [{ adapter: reacting, adapterId: syncAdapter.id, chatId: String(groupId), threadId: String(topicId), messageId: copyId }] : []);
         return sent;
       }) : undefined;
+      // #3731: an interjection goes into the running turn where the agent can take one; an agent that cannot gets it queued (and the
+      // bubble says so); an idle one just receives it. Never for a Windows runtime or Test Room scene.
+      // Guests, Hub gateway (public link) requests, and non-admins in a restricted Classic room never interject: `steer` is ignored and
+      // the message queues normally (#3731 review §4). Cancelling is allowed only for the running turn's author or a fleet admin (must-fix 3).
+      const steerAdmin = !guest && !gatewayRequestContext(req) && adminAdmissionOf(req, requestUrl, ctx) !== null;
+      const steerRestricted = !steerAdmin && ctx.classicContactRestricted?.(instance) === true;
+      const steerMode = steerAsked && !fromScene && !native && !linux && !guest && !gatewayRequestContext(req) && !steerRestricted
+        ? ctx.webSteerMode?.(instance, { user_id: person.userId, source: "web" }, steerAdmin) ?? "idle" : "idle";
+      const asSteer = steerMode === "add" || steerMode === "interrupt" || steerMode === "native";
+      const steerMark: WebSteerState | undefined = steerMode === "add" ? "added" : steerMode === "interrupt" ? "interrupted" : steerMode === "native" ? "sent"
+        : steerMode === "unsupported" ? "unsupported" : steerMode === "held" || steerMode === "held_unverified" ? steerMode : undefined;
       let delivered: boolean | void;
       // #4336 (M-3516): the reactions waiting for the agent ride this message, as a platform message's do (one line,
       // "[Recent reactions: …]"); they are consumed below only once it was accepted. The room's or topic's echo of it is
@@ -6615,8 +7255,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       try {
         const options = linux ? { stillCurrent, authorityCurrent, linuxChatConfig: assigned }
           : { stillCurrent, ...(native ? { authorityCurrent } : {}) };
-        const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, options)
+        const origin = webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx));
+        const deliver = (name: string, payload: Record<string, unknown>) => asSteer && ctx.sendWebSteer
+          ? ctx.sendWebSteer(name, payload, origin, typed, steerAdmin)
+          : ctx.deliverHumanToInstance
+          ? ctx.deliverHumanToInstance(name, payload, origin, typed, options)
           : ctx.deliverToInstance(name, payload, options);
         delivered = await deliver(instance, {
           type: "fleet_inbound",
@@ -6678,8 +7321,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       ctx.eventLog?.logActivity("message", person.name, (message || `[${files.length} file(s)]`).slice(0, 200), instance);
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
-        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(room?.character ? { character: room.character } : {}) });
-      json(res, 200, { sent: true, messageId, ...(room?.gesture ? { gesture: room.gesture } : {}) });
+        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(steerMark ? { steer: steerMark } : {}), ...(room?.character ? { character: room.character } : {}) });
+      json(res, 200, { sent: true, messageId, ...(steerMark ? { steer: steerMark } : {}), ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).
       if (res.headersSent) { /* answered already: the failure was in or after the answer */ }
@@ -7133,6 +7776,50 @@ export function withEarlyReads(page: string): string {
 }
 
 /**
+ * M-5491: a chat page's first frame, drawn before anything but the page itself has arrived. The style sheets and agend-auth.js go behind the frame (the
+ * browser waits for them there, with the frame on screen, and before any module runs), theme.js and the frame's own script and styles into the page. On an
+ * iPhone's home-screen app the screen is black until the first paint. The frame has the chat's shape and, from its last visit, its colours. A file that
+ * can't be read, or a page that isn't as expected: the page as it was.
+ */
+// The canvas: WebKit shows a page only once it has some text or a picture on it, or all its style sheets (LocalFrameView's "visually non-empty"), and
+// coloured boxes are neither. An empty canvas counts as a picture. It is out of sight.
+const FRAME = '<div class="fp" role="status" aria-busy="true" aria-label="Loading…"><div class="fp-head" aria-hidden="true"></div><div class="fp-fill"></div>'
+  + '<div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div><canvas class="fp-seen" aria-hidden="true"></canvas></div>';
+/** The chat's own sheets, which its modules link (each with its mark, so that they find it done): the chat is drawn before a sheet asked for that late is there. */
+const CHAT_SHEETS = [["chat-work-bar.css", ' data-chat-work-bar-css="1"'], ["chat-motion.css", ' data-chat-motion-css="1"'], ["model-picker.css", ""]] as const;
+let firstPaint: { theme: string; script: string; css: string; places: string } | null = null;
+/** The frame's own colours, dark and light, as tokens.css has them: that file isn't there yet when the frame is drawn. Throws where it doesn't have them. */
+function frameColours(tokens: string): string {
+  const vars = (start: string) => {
+    const at = tokens.indexOf(start); if (at < 0) throw new Error("tokens.css");
+    const block = tokens.slice(at, tokens.indexOf("\n}", at));
+    const of = (name: string) => { const m = new RegExp(`${name}: (#[0-9a-f]{6});`).exec(block); if (!m) throw new Error(name); return m[1]; };
+    return `--fp-head: ${of("--bg")}; --fp-main: ${of("--bg")}; --fp-box: ${of("--surface")}; --fp-text: ${of("--text")};`;
+  };
+  const light = vars('\n:root[data-theme="light"] {');
+  return `:root { ${vars("\n:root {")} }\n@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ${light} } }\n:root[data-theme="light"] { ${light} }\n`;
+}
+export function withFirstPaint(page: string): string {
+  try {
+    const file = (name: string) => readFileSync(join(__dirname, "ui", "shared", name), "utf-8");
+    const bare = (js: string) => js.replace(/^\s*\/\/.*\n/gm, "").trim();
+    firstPaint ??= { theme: bare(file("theme.js")), script: bare(file("first-paint.js")), places: bare(file("first-paint-sheets.js")), css: frameColours(file("tokens.css")) + file("first-paint.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n\s*/g, "\n").trim() };
+  } catch { return page; }
+  const { theme, script, css, places } = firstPaint;
+  const themeTag = /<script src="[^"]*\/theme\.js"><\/script>/, boot = /<!--app-boot-->[\s\S]*?<!--\/app-boot--><\/div>/;
+  const sheets = page.match(/<link rel="stylesheet" href="[^"]+">\n?/g) ?? [], auth = /<script src="[^"]*\/agend-auth\.js"><\/script>\n?/.exec(page)?.[0];
+  if (!themeTag.test(page) || !boot.test(page) || !sheets.length || !auth || /<\/(?:script|style)/i.test(theme + script + css + places)) return page;
+  const app = sheets.find(s => s.includes("/app.css\"")); if (!app) return page;
+  const all = [...sheets, ...CHAT_SHEETS.map(([name, mark]) => app.replace("/app.css\"", `/${name}"${mark}`))];
+  // Asked for at once all the same, ahead of the modules.
+  const preload = all.map(s => s.trim().replace('rel="stylesheet"', 'rel="preload" as="style"').replace(/ data-[^>]*/, "")).join("\n");
+  let out = page; for (const s of [...sheets, auth]) out = out.replace(s, "");
+  return out.replace(themeTag, () => `<script>${theme}</script>\n<style>${css}</style>\n<script>${script}</script>`)
+    .replace("<title>", () => `${preload}\n<title>`)
+    .replace(boot, () => `${FRAME}</div>\n${all.join("")}<script>${places}</script>\n${auth}`);
+}
+
+/**
  * AgEnD Hub P1, slice 3: the app shell as a Hub's own workspace (served only by the Hub's listener, at its own origin).
  * It boots Hub-only (app.js: no fleet stream, chat, Needs you, preferences or themes). Nothing of the request is read
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
@@ -7288,7 +7975,7 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the
     // plain one (no-store files, as before this change), never one that names <V> over files it does not describe.
     const shell = assetsUnchanged() ? versionShell(page, assetVersion(), preload, mode === "full" && !guest ? appModuleGraph() : undefined) : page;
-    sendPanelHtml(res, chatPage ? withEarlyReads(shell) : shell, 200, {},
+    sendPanelHtml(res, chatPage ? withEarlyReads(withFirstPaint(shell)) : shell, 200, {},
       { ...(frameSrc ? { frameSrc } : {}), mediaSrc });
   } catch {
     json(res, 500, { error: "app.html not found" });

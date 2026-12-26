@@ -8,9 +8,9 @@ import "/assets/chat-render.js";
 import "/assets/chat-strings.js";
 
 /** A comment's text as the chat draws a message (Markdown, escaped first); the plain text when the renderer is not there. */
-export const commentHtml = (text) => {
+export const commentHtml = (text, opts = undefined) => {
   const r = globalThis.AgendChatRender;
-  return r && typeof r.renderMarkdown === "function" ? { __html: r.renderMarkdown(text) } : null;
+  return r && typeof r.renderMarkdown === "function" ? { __html: opts ? r.renderMarkdown(text, opts) : r.renderMarkdown(text) } : null;
 };
 
 /** The chat's copy: the clipboard, else a hidden text area (a plain-http page has no clipboard API). */
@@ -82,12 +82,17 @@ async function onCodeClick(e) {
 }
 
 /** A comment's body: the chat's Markdown, its code blocks decorated as the chat's are. */
-export function MdBody({ body, cls = "tl-body md", onActivate = null, title = undefined }) {
+export function MdBody({ body, cls = "tl-body md", onActivate = null, onOpenCard = null, title = undefined }) {
   const ref = useRef(null);
   useEffect(() => { decorateCode(ref.current); });
   // `onActivate`: a click on the text itself (not on a link, a code block's buttons or a selection being made) — a card's field opens its editor.
+  // `onOpenCard`: clicking a #M-n task-ref chip inside a comment navigates directly to that card in-app.
   const click = (e) => {
     void onCodeClick(e);
+    if (onOpenCard && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && (e.button === undefined || e.button === 0)) {
+      const refEl = e.target && e.target.closest ? e.target.closest("a.task-ref[data-task-ref]") : null;
+      if (refEl && refEl.dataset && refEl.dataset.taskRef) { e.preventDefault(); onOpenCard(refEl.dataset.taskRef); return; }
+    }
     if (!onActivate) return;
     const inside = e.target && e.target.closest ? e.target.closest("a, button, summary, pre, [data-act]") : null;
     const picked = typeof globalThis.getSelection === "function" && String(globalThis.getSelection() || "").length > 0;

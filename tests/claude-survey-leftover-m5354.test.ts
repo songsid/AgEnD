@@ -46,7 +46,7 @@ describe("the question counts only under Claude's status row", () => {
 });
 
 /** A pane whose input box takes the typed keys; `real`: the question goes away on 0, as Claude's own does. */
-function monitored(first: string, real: boolean) {
+function monitored(first: string, real: boolean, native = false) {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-23T02:35:00Z"));
   const dir = temp(), logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const d = new Daemon("survey-m5354", {
@@ -56,14 +56,19 @@ function monitored(first: string, real: boolean) {
     hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
   } as any, dir, false, new ClaudeCodeBackend(dir), undefined, { child: () => logger } as any) as any;
   daemons.push(d);
-  const io = { base: answered, box: "", keys: [] as string[] };
+  /** `changes`: how often the screen changes between AgEnD's look and its Backspace (a native pane then refuses it). */
+  const io = { base: answered, box: "", keys: [] as string[], refused: 0, changes: 0 };
+  if (native) d.nativePaneLifecycle = true;
   const pane = async () => io.box ? withBox(io.base, io.box) : io.base;
   d.instanceState = "working";
   d.tmux = {
     capturePane: vi.fn(pane), capturePaneWithHistory: vi.fn(pane),
     isWindowAlive: vi.fn(async () => true), getWindowId: () => "@owned-stub",
     sendKeys: vi.fn(async (key: string) => { io.keys.push(key); if (real) io.base = answered; else io.box += key; return true; }),
-    deleteBackward: vi.fn(async (count: number) => { io.keys.push(`BSpace×${count}`); io.box = io.box.slice(0, -count); return true; }),
+    deleteBackward: vi.fn(async (count: number, _ms?: number, proof?: { kind: string; screen: string }) => {
+      if (native && io.changes > 0) { io.changes--; io.base += "\n"; }
+      if (native ? proof?.kind !== "dialog" || proof.screen !== await pane() : proof !== undefined) { io.refused++; return false; }
+      io.keys.push(`BSpace×${count}`); io.box = io.box.slice(0, -count); return true; }),
     pasteText: vi.fn(async (text: string) => { io.keys.push(`paste:${text}`); return true; }),
     sendSpecialKey: vi.fn(async (key: string) => { io.keys.push(key); return true; }),
   };
@@ -84,6 +89,14 @@ describe("the running daemon", () => {
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(io.keys).toEqual(["0", "BSpace×1"]);
     expect(io.box).toBe("");
+  });
+
+  it("on a native pane it takes the 0 back with the screen it saw; a screen that changed meanwhile gets no Backspace, the next look tries again (M-5357)", async () => {
+    const io = monitored(survey, false, true); io.changes = 1;
+    while (!io.refused) await vi.advanceTimersByTimeAsync(100);
+    expect([io.keys, io.box]).toEqual([["0"], "0"]);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect([io.keys, io.box, io.refused]).toEqual([["0", "BSpace×1"], "", 1]);
   });
 
   it("leaves alone a 0 typed after the real question was dismissed", async () => {

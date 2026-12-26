@@ -20,7 +20,7 @@
 //     each box (the centre and the four edge middles, 2px in) reaches that control itself (document.elementFromPoint): nothing covers it,
 //     no clip cuts it, so the box a number says is the box a finger gets.
 // The desk (1366px, mouse) is the control: its head keeps the buttons at the right, the search field is open, there is no 🔍 and
-// no pill row, and each status is a framed column. Cards: not changed (no check here; the tile's own smokes cover them).
+// no pill row, and the board shows four active columns beside the collapsible Done rail. Cards: not changed (no check here; the tile's own smokes cover them).
 // The shots are the "before" when run on the base commit with SHOTS_ONLY=1 (same seed; the checks name new things).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> MATRIX=desk-light-en,phone-dark-zh-TW HP=48650 \
 //   npx tsx scripts/manual/smoke/smoke-task-mobile-layout.mts
@@ -38,7 +38,7 @@ const ANN = { kind: "person", name: "operator" } as const;
 const agent = (name: string) => ({ kind: "instance", name }) as const;
 
 /**
- * "Game": open x2, one in progress with sub tasks, one in review for the person — Blocked and Done stay empty (the dimmed pills);
+ * "Tasks Workspace": open x2, one in progress with sub tasks, one in review for the person — Blocked and Done stay empty (the dimmed pills);
  * "Shop" beside it; and six cards agents opened in no project (the banner and Home's list).
  */
 function seed(c: MatrixCase) {
@@ -47,7 +47,7 @@ function seed(c: MatrixCase) {
   (fm as any).attachTaskBoard(fm.scheduler.db);
   const board = fm.scheduler.db.board;
   const L = (en: string, zh: string) => labelOf(c, { en, zh });
-  const game = board.createProject(ANN, { name: L("Game", "遊戲"), description: L("The game's work: seasons, rewards and the leaderboard", "遊戲相關工作：賽季、獎勵與排行榜"), leadInstance: "master" });
+  const game = board.createProject(ANN, { name: L("Tasks Workspace", "遊戲"), description: L("The game's work: seasons, rewards and the leaderboard", "遊戲相關工作：賽季、獎勵與排行榜"), leadInstance: "master" });
   board.createProject(ANN, { name: L("Shop", "商店"), description: L("Storefront and payments", "商店與付款") });
   const main = (title: string, extra: Record<string, unknown> = {}) => board.createCards(ANN, { project: game.id, cards: [{ title, ...extra }] }).cards[0]!.code as string;
   main(L("Serve the weekly leaderboard", "提供每週排行榜"), { assignee: "master" });
@@ -213,10 +213,10 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
     }
     return { bad, m };
   }
-  /** The waiting row's two answers (Confirm, Send back): on one line, inside the row, their words not cut (the box is not narrower than its text). */
+  /** The waiting card's two answers (Confirm, Send back): on one line, inside the card, their words not cut (the box is not narrower than its text). */
   async function waitingAnswers() {
-    const b = await tapBoxes({ confirm: ".tb-wait-row .tb-wait-actions .btn-primary", back: ".tb-wait-row .tb-wait-actions .btn:not(.btn-primary)", row: ".tb-wait-row" });
-    const cut = await page.evaluate(() => [...document.querySelectorAll(".tb-wait-row .tb-wait-actions .btn")].map((el: any) => el.scrollWidth > el.clientWidth + 1)) as boolean[];
+    const b = await tapBoxes({ confirm: ".cmd-ask-card[data-wait] .cmd-ask-actions .cmd-btn-ok", back: ".cmd-ask-card[data-wait] .cmd-ask-actions .btn:not(.cmd-btn-ok)", row: ".cmd-ask-card[data-wait]" });
+    const cut = await page.evaluate(() => [...document.querySelectorAll(".cmd-ask-card[data-wait] .cmd-ask-actions .btn")].map((el: any) => el.scrollWidth > el.clientWidth + 1)) as boolean[];
     const inside = !!b.row && [b.confirm, b.back].every((x) => !!x && x.x >= b.row!.x - 0.5 && x.x + x.w <= b.row!.x + b.row!.w + 0.5);
     return { b, oneLine: sameRow(b.confirm, b.back, 2), inside, cut: cut.some(Boolean), ok: sameRow(b.confirm, b.back, 2) && inside && !cut.some(Boolean) };
   }
@@ -259,7 +259,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         const hc = await corners({ agent: ".tb-home .tb-head-actions .btn:not(.btn-primary)", add: ".tb-home .tb-head-actions .btn-primary", search: ".tb-home .tb-search input", pick: ".tb-sort-pick" }, ["search"]);
         r.homeCorners = hc.m; r.homeCornersBad = hc.bad;
         chk.homeCornersAreTheDesks = hc.bad.length === 0;
-        await outlined("9b-tap-boxes-home", [".tb-home .tb-head-actions .btn", ".tb-home .tb-search input", ".tb-sort-row .tb-wait-title", ".tb-sort-row .tb-sort-pick", ".tb-wait-actions .btn"]);
+        await outlined("9b-tap-boxes-home", [".tb-home .tb-head-actions .btn", ".tb-home .tb-search input", ".tb-sort-row .tb-wait-title", ".tb-sort-row .tb-sort-pick", ".cmd-ask-card[data-wait] .cmd-ask-actions .btn"]);
         r.homeOverlaps = overlaps(head);
       } else {
         // the desk keeps the page head as it was: the title at the left, the search, Agent and New project in a row at the right
@@ -271,11 +271,32 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
     }
 
     // ── A project's board ───────────────────────────────────
-    await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Game", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
+    await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Tasks Workspace", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
     await page.waitForSelector(".tb-board-page", { timeout: 10000 });
     await settle();
     await toTop();
     await page.screenshot({ path: shotPath(SMOKE, c, "2-board") });
+    // M-5623: the title used to inherit the tiny space left by the actions in the row above.
+    if (phone) {
+      const checkTitle = async () => page.locator(".tb-name h2").evaluate((heading: HTMLElement) => {
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        const button = document.querySelector(".tb-insights")!.getBoundingClientRect();
+        const name = heading.getBoundingClientRect();
+        return range.getClientRects().length === 1 && heading.scrollWidth <= heading.clientWidth + 1
+          && name.right <= button.left && name.top >= button.top && name.bottom <= button.bottom;
+      });
+      if (!shotsOnly) chk.boardTitleFits = await checkTitle();
+      const views = page.locator(".tb-view-toggle .tb-seg-btn");
+      await views.nth(2).click();
+      await page.waitForSelector(".cmd-lanes-zone");
+      await settle();
+      if (!shotsOnly) chk.commandTitleFits = await checkTitle();
+      await page.screenshot({ path: shotPath(SMOKE, c, "2a-command") });
+      await views.first().click();
+      await page.waitForSelector(".tb-status-seg");
+      await settle();
+    }
     if (shotsOnly && phone) {   // the first status (Open: three cards)
       await page.locator(".tb-status-seg .tb-seg-btn").first().click(); await page.waitForTimeout(350);
       await page.screenshot({ path: shotPath(SMOKE, c, "2b-board-open-status") });
@@ -284,7 +305,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
       const B = await tapBoxes({
         back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", name: ".tb-name h2", insights: ".tb-insights",
         lead: ".tb-head-lead", pct: ".tb-progress .tb-pct", banner: ".tb-sort-link",
-        board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle",
+        board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)", views: ".tb-saved-menu > button", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", shortcuts: ".tb-shortcuts-btn", find: ".tb-search-toggle",
       });
       r.head = B;
       const bar = await page.locator(".tb-progress .tb-bar, .tb-progress [role=progressbar], .tb-progress progress").first().boundingBox().catch(() => null);
@@ -304,8 +325,10 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         r.progressLineEnd = lineEnd;
         chk.barAcrossTheWidth = !!bar && bar.width >= 100 && lineEnd >= 390 - 16 - 2;
         chk.bannerOwnLine = !!B.banner && B.banner.y >= bottomOf(B.pct!) - 2 && B.banner.w >= 390 - 40;
-        // 2. the toolbar: one row, the field closed
-        chk.toolbarOneRow = sameRow(B.board, B.filter) && sameRow(B.board, B.display) && sameRow(B.board, B.find) && B.board!.x < B.list!.x && B.filter!.x < B.display!.x && B.display!.x < B.find!.x;
+        // 2. the toolbar: 3-way view switch (Board | List | Command) and action group (Filter | Display | 🔍) each keep one row; actions stay inline or wrap cleanly below without overlap; search field closed
+        chk.toolbarOneRow = sameRow(B.board, B.list) && sameRow(B.board, B.command) && B.board!.x < B.list!.x && B.list!.x < B.command!.x
+          && sameRow(B.filter, B.display) && sameRow(B.filter, B.find) && B.filter!.x < B.display!.x && B.display!.x < B.find!.x
+          && (sameRow(B.board, B.filter) || B.filter!.y >= bottomOf(B.board!) - SLACK);
         chk.toolbarAtTheRight = !!B.find && B.find.x + B.find.w >= 390 - 24;
         chk.toolbarUnderTheBanner = !!B.board && B.board.y >= bottomOf(B.banner!) - SLACK;
         chk.searchClosed = !(await page.locator(".tb-find input").isVisible());
@@ -332,7 +355,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         r.emptyPills = await zero.count();
         chk.emptyPillsDimmed = r.emptyPills === 2 && (await zero.first().evaluate((el: any) => Number(getComputedStyle(el).opacity) < 1 || getComputedStyle(el).color !== getComputedStyle(document.querySelector(".tb-status-seg .tb-seg-btn:not(.is-empty):not(.active)")!).color));
         // 6. the controls, drawn and as hit
-        const taps: Record<string, Box | null> = { back: B.back, agent: B.agent, add: B.add, insights: B.insights, banner: B.banner, board: B.board, list: B.list, filter: B.filter, display: B.display, find: B.find };
+        const taps: Record<string, Box | null> = { back: B.back, agent: B.agent, add: B.add, insights: B.insights, banner: B.banner, board: B.board, list: B.list, command: B.command, views: B.views, filter: B.filter, display: B.display, shortcuts: B.shortcuts, find: B.find };
         for (const [k, b] of Object.entries(taps)) chk[`${k}Tappable`] = tappable(b);
         const pillBoxes = await Promise.all((await pills.all()).map((p: any) => box(p)));
         r.pillBoxes = pillBoxes;
@@ -346,11 +369,11 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         chk.noTapBoxesOverlap = r.overlaps.length === 0;
         // a tap reaches the control at five points of its box (each pill is scrolled into its row first)
         r.unreached = unreached(await reach({ back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", insights: ".tb-insights", banner: ".tb-sort-link",
-          board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", pills: ".tb-status-seg .tb-seg-btn" }));
+          board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)", views: ".tb-saved-menu > button", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", shortcuts: ".tb-shortcuts-btn", find: ".tb-search-toggle", pills: ".tb-status-seg .tb-seg-btn" }));
         chk.boxesReachTheControl = r.unreached.length === 0;
         // the corners as painted: every pill and button is a half circle at both ends, not an oval
-        const bc = await corners({ back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", insights: ".tb-insights", board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)",
-          filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", pills: ".tb-status-seg .tb-seg-btn" });
+        const bc = await corners({ back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", insights: ".tb-insights", board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)",
+          views: ".tb-saved-menu > button", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", shortcuts: ".tb-shortcuts-btn", find: ".tb-search-toggle", pills: ".tb-status-seg .tb-seg-btn" });
         r.corners = bc.m; r.cornersBad = bc.bad;
         chk.cornersAreTheDesks = bc.bad.length === 0;
         await page.locator(".tb-status-seg").evaluate((el: any) => { el.scrollLeft = 0; });
@@ -397,7 +420,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         r.field = field;
         chk.searchFullWidthUnderToolbar = !!field && field.w >= 390 - 40 && field.y >= bottomOf(B.board!) - SLACK;
         chk.searchTappable = tappable(field);
-        const open = await tapBoxes({ board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", field: ".tb-find input", pill0: ".tb-status-seg .tb-seg-btn:nth-child(1)", banner: ".tb-sort-link" });
+        const open = await tapBoxes({ board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", field: ".tb-find input", pill0: ".tb-status-seg .tb-seg-btn:nth-child(1)", banner: ".tb-sort-link" });
         r.openOverlaps = overlaps(open);
         chk.openToolbarNoOverlap = r.openOverlaps.length === 0;
         r.openUnreached = unreached(await reach({ field: ".tb-find input", find: ".tb-search-toggle", board: ".tb-view-toggle .tb-seg-btn:nth-child(1)", pills: ".tb-status-seg .tb-seg-btn" }));
@@ -458,7 +481,9 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
           // no pixel of the accent in the grown (transparent) border: the rows from the box's edge to the painted edge are clear
           chk.filterRingClearOfTheGrownBorder = !!ring && ring.top >= (ring.box.h - dr) / 2 - 1.5;
           // the keyboard focus ring: on Display (not on) and on the first pill, it hugs the painted edge: painted + 2 x (offset + 2px line)
-          await page.locator(".tb-view-toggle .tb-seg-btn:nth-child(2)").focus(); await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.waitForTimeout(200);
+          await page.locator(".tb-view-toggle .tb-seg-btn:last-child").focus();
+          for (let i = 0; i < 4 && !(await page.evaluate(() => document.activeElement === document.querySelector(".tb-view-menu > button"))); i++) await page.keyboard.press("Tab");
+          await page.waitForTimeout(200);
           const onDisplay = await page.evaluate(() => document.activeElement === document.querySelector(".tb-view-menu > button"));
           const dd = (await painted(page.locator(".tb-view-menu > button"))).h, fr = await ink(".tb-view-menu > button", ["--focus"]);
           r.focusRing = { onDisplay, ring: fr, drawn: dd };
@@ -481,7 +506,7 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         await page.setViewportSize({ width: 360, height: 740 }); await page.waitForTimeout(700);
         await page.evaluate(() => window.scrollTo(0, 0));
         const N = await tapBoxes({ back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", insights: ".tb-insights", banner: ".tb-sort-link", board: ".tb-view-toggle .tb-seg-btn:nth-child(1)",
-          list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", pill0: ".tb-status-seg .tb-seg-btn:nth-child(1)", tile: ".tb-col.is-current .tb-tile" });
+          list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-search-toggle", pill0: ".tb-status-seg .tb-seg-btn:nth-child(1)", tile: ".tb-col.is-current .tb-tile" });
         r.narrow = N;
         r.narrowOverlaps = overlaps(N);
         chk.narrowNoTapBoxesOverlap = r.narrowOverlaps.length === 0;
@@ -515,15 +540,16 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         chk.home320NoSidewaysScroll = await page.evaluate(OVERFLOW) as boolean;
         await page.screenshot({ path: shotPath(SMOKE, c, "8c-narrow-320-home") });
         await page.setViewportSize({ width: 360, height: 740 }); await page.waitForTimeout(500);
-        await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Game", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
+        await page.locator(".tb-project").filter({ has: page.locator(".tb-project-name", { hasText: new RegExp(`^${labelOf(c, { en: "Tasks Workspace", zh: "遊戲" })}$`) }) }).locator(".tb-project-open").click();
         await page.waitForSelector(".tb-board-page", { timeout: 10000 }); await page.waitForTimeout(400);
         // a touch screen wider than a phone (a tablet on its side: touch, 1024px) keeps the desk's layout; its controls get the 44px boxes too
         await page.setViewportSize({ width: 1024, height: 768 }); await page.waitForTimeout(900);
         const T = await tapBoxes({ back: ".tb-head-back", agent: ".tb-head-actions .btn:not(.btn-primary)", add: ".tb-head-actions .btn-primary", insights: ".tb-insights", board: ".tb-view-toggle .tb-seg-btn:nth-child(1)",
-          list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-find input", scrollL: ".tb-scroll-nav .tb-seg-btn:nth-child(1)", scrollR: ".tb-scroll-nav .tb-seg-btn:nth-child(2)" });
+          list: ".tb-view-toggle .tb-seg-btn:nth-child(2)", command: ".tb-view-toggle .tb-seg-btn:nth-child(3)", filter: ".tb-filter-menu > button", display: ".tb-view-menu > button", find: ".tb-find input", scrollL: ".tb-scroll-nav .tb-seg-btn:nth-child(1)", scrollR: ".tb-scroll-nav .tb-seg-btn:nth-child(2)" });
         r.tablet = T;
         chk.tabletKeepsTheDeskLayout = !(await page.locator(".tb-status-seg").isVisible()) && !(await page.locator(".tb-search-toggle").isVisible()) && (await page.locator(".tb-find input").isVisible())
-          && (await page.locator(".tb-col").evaluateAll((els: any[]) => els.length === 5 && els.every((el) => getComputedStyle(el).display !== "none" && getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)")))
+          && (await page.locator(".tb-col:not(.st-done)").evaluateAll((els: any[]) => els.length === 4 && els.every((el) => getComputedStyle(el).display !== "none")))
+          && (await page.locator(".tb-done-rail").isVisible())
           && !!T.add && T.add.x > 1024 / 2 && !!T.insights && !!T.board && sameRow(T.board, T.filter, 14);
         r.tabletTaps = Object.fromEntries(Object.entries(T).map(([k, b]) => [k, b && tappable(b)]));
         chk.tabletTappable = Object.entries(T).every(([k, b]) => (k.startsWith("scroll") && !b) || tappable(b));
@@ -555,15 +581,15 @@ for (const c of matrix(process.env.MATRIX ?? "desk-light-en,phone-dark-zh-TW")) 
         await page.screenshot({ path: shotPath(SMOKE, c, "10b-closeup-2x-filter-menu-open"), clip: { x: 0, y: tbar.y - 8, width: 390, height: 380 } });
         await page.keyboard.press("Escape"); await page.waitForTimeout(150);
       } else {
-        // the desk, as it was: the head's buttons at the right of the title, the search open, no 🔍, no pill row, a framed column each
+        // the desk: the head's buttons at the right of the title, the search open, no 🔍, no pill row, four active columns beside the collapsible Done rail
         chk.deskActionsAtTheRight = !!B.add && B.add.x > 1366 / 2;
         chk.deskInsightsInTheStatsLine = !!B.insights && !!B.pct && sameRow(B.insights, B.pct, 8) && B.insights.x > B.pct.x;
         chk.deskSearchOpen = await page.locator(".tb-find input").isVisible();
         chk.deskNoSearchToggle = !(await page.locator(".tb-search-toggle").isVisible());
         chk.deskNoPillRow = !(await page.locator(".tb-status-seg").isVisible());
-        const frames = await page.locator(".tb-col").evaluateAll((els: any[]) => els.map((el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, pad: s.paddingLeft, rad: s.borderTopLeftRadius }; }));
-        r.deskColumns = frames.length;
-        chk.deskFiveFramedColumns = frames.length === 5 && frames.every((f) => !/rgba\(0, 0, 0, 0\)/.test(f.bg) && f.pad !== "0px" && f.rad !== "0px");
+        const cols = await page.locator(".tb-col").evaluateAll((els: any[]) => els.map((el) => ({ done: el.classList.contains("st-done"), shown: getComputedStyle(el).display !== "none", w: el.getBoundingClientRect().width })));
+        r.deskColumns = cols.filter((x: any) => x.shown).length;
+        chk.deskFourActiveColumnsAndDoneRail = cols.length === 5 && cols.filter((x: any) => !x.done).every((x: any) => x.shown && x.w >= 200) && (await page.locator(".tb-done-rail").isVisible());
         chk.deskToolbarInARow = sameRow(B.board, B.filter, 14) && sameRow(B.board, B.display, 14);
         r.deskBtnH = { agent: B.agent!.h, filter: B.filter!.h };
         chk.deskStaysDense = B.agent!.h < TAP && B.filter!.h < TAP && B.back!.h < TAP;

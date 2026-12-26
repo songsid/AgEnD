@@ -27,7 +27,7 @@ const textButton=(p:AppPage,text:string)=>[...p.root.querySelectorAll("button")]
 async function click(p:AppPage,text:string){const b=textButton(p,text);expect(b, text).toBeTruthy();fire(b,"click");await settle(12);}
 async function fill(p:AppPage,name:string,value:string){const e=p.root.querySelector("#hubSetup-"+name);expect(e,name).toBeTruthy();e.value=value;fire(e,e.tagName==="SELECT"?"change":"input");await settle(3);}
 async function submit(p:AppPage){fire(p.root.querySelector("form"),"submit");await settle(15);}
-async function toDirectory(p:AppPage){await click(p,"Set up on this computer");await fill(p,"webOrigin",prepared.webOrigin);await fill(p,"memberOrigin",prepared.memberOrigin);await submit(p);}
+async function toDirectory(p:AppPage){await click(p,"Set up on this computer");await fill(p,"address","hub.example.test");await fill(p,"webHost","127.0.0.1");await fill(p,"memberHost","127.0.0.1");await submit(p);}
 async function toAdmin(p:AppPage){await toDirectory(p);for(const [k,v] of Object.entries({realm:"fictional",url:"ldaps://directory.example.test:636",baseDn:"DC=example,DC=test",bindDn:"CN=Reader,DC=example,DC=test",bindPassword:"Dummy-service-only"}))await fill(p,k,v);await submit(p);await fill(p,"administratorLogin","avery");}
 describe("host-only browser Hub setup",()=>{
   // M-4292: over the fixed link the server marks the page for its verified admin only, so the mark alone decides.
@@ -151,6 +151,7 @@ describe("host-only browser Hub setup",()=>{
     const p = await mount({ component: Wrap });
     await toAdmin(p); await submit(p); await click(p, "Create Hub");
     expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    const joining = p.root.querySelector(".s-hub-connect-fold") as any; expect([joining.className.includes("s-ui-disclosure"), !!joining.open]).toEqual([true, false]);   // M-5075: "Hub created" leads, not "Not connected"
     setHost(true); await settle(25);                                   // the fleet now has its Hub: Run this Hub is drawn
     await settleWhile(() => !p.root.querySelector("#hubRunOn"));       // M-5107: by time (up to 2 s), not 25 turns
     const run = p.root.querySelector("#hubRunOn") as any;

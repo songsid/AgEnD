@@ -133,6 +133,20 @@ agend delivery show --delivery-id <id>  # 讀取一筆耐久 delivery 狀態（�
 
 `agend logs` 讀取 `~/.agend/daemon.log` 的 Fleet 執行日誌。服務的 stdout/stderr 留在 `~/.agend/fleet.log`，用來查啟動錯誤和 Node 警告；若服務無法啟動，請查看該檔。`daemon.log` 尚未建立時，`agend logs` 會先讀 `fleet.log`。在互動式終端執行時，結構化日誌也會顯示在 stdout。
 
+## Agent 的機密
+
+你在儀表板交給 Agent 的機密會加密存放在它的工作區之外。Agent 在自己的工作階段裡使用：
+
+```bash
+agend secret list                              # 名稱、等級和欄位，不會顯示內容
+agend secret split github --map '#1=token'     # 為貼上的內容命名各個欄位
+agend secret test github -- <command>          # 試用一次，成功後會移除貼上的原文
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` 會把已儲存的欄位當成環境變數交給一個指令。儲存機密時要選等級：「機密」（Agent 可以用 `get` 讀取）或「極機密」（Agent 只能用 `exec` 使用、不能讀取）。這些指令只能在這台電腦上的 Agent 工作階段裡執行。
+
 ## Shell 補全 (Shell Completion)
 
 幫 `agend attach` 與 `agend fleet start|stop|restart` 補實例名，其他位置補子指令名。
@@ -328,6 +342,8 @@ agend shortcuts                 # WSL：Windows 桌面捷徑；Linux 桌面：�
 **Linux 桌面啟動器（M-2885）。** 在 Linux 桌面工作階段（不是 WSL；有設定 `XDG_CURRENT_DESKTOP`、`DISPLAY` 或 `WAYLAND_DISPLAY`）上，`agend shortcuts` 會建立 **AgEnD 儀表板**和 **AgEnD 重新啟動**兩個 XDG 桌面項目，放在應用程式選單（`$XDG_DATA_HOME/applications`，預設 `~/.local/share/applications`），並複製一份到桌面（`xdg-user-dir DESKTOP`；GNOME 上會用 `gio` 標示為可信任，否則會提示你按右鍵選「允許啟動」一次），AgEnD 圖示放進你的 hicolor 佈景。儀表板那個會開一個終端機，向執行中的 Fleet 取得一次性登入碼、打開登入頁，有 `wl-copy`、`xclip` 或 `xsel` 時把登入碼複製起來並顯示；重新啟動那個會先詢問（y/N），再執行 `agend restart` 和 `agend status`。兩個都綁定建立它們時的那個 Fleet（`AGEND_HOME`）。沒有桌面工作階段時（伺服器、SSH 登入）不會建立任何東西，並會說明。在還沒有啟動器的 Linux 桌面上安裝或執行 `agend update` 之後，會出現一行提示建議執行 `agend shortcuts`，只出現一次。
 
 `agend quickstart` 會先問你要怎麼使用 AgEnD（#2910）：**1. 只用網頁（不需要 Discord/Telegram）**（預設），或 **2. 搭配 Discord 或 Telegram bot**。只用網頁不會要 bot token，共三步：backend、第一個 agent（名稱，以及專案資料夾或它自己在 `~/.agend/workspaces/<名稱>` 的工作區）、專案根目錄。它寫入只有這個 agent、沒有聊天連線的 fleet.yaml（不寫 `.env`），照常詢問是否安裝服務，最後顯示登入方式：服務啟動後直接印出 `agend web --code` 的登入碼，否則印出儀表板網址和這個指令。選 2 則和以前完全一樣。
+
+`agend quickstart` 和 `agend init` 會以第一次回答作結：AgEnD 請你的第一個 Agent 簡短回答一句，它回答後設定才算完成。如果還缺什麼，例如還沒登入，會說明缺少什麼以及下一步。再執行一次 `agend quickstart` 就會繼續。中途停止的 quickstart 會保留你已經給過的回答。機器人權杖只會存在 `.env`。
 
 `agend quickstart` 會從所選伺服器的新訊息或 bot 私訊偵測 Discord 管理員，再請你確認顯示的使用者名稱與 ID。連線後看到提示再發訊息。最多等待 30 秒；如果未偵測到或你不確認，就必須手動輸入使用者 ID（17–20 位數字，開頭不能是 0），格式錯誤會重新詢問。設定 → 設定精靈與新增連線也必須填入有效管理員 ID；網頁表單這次尚未加入 Discord 自動偵測。Telegram 保留訊息偵測，手動網頁設定時也必須填入正整數使用者 ID。既有存取名單不會遷移。
 

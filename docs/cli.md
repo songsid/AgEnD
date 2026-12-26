@@ -136,6 +136,20 @@ warnings; inspect that file if the service cannot start. If `daemon.log` does
 not exist yet, `agend logs` falls back to `fleet.log`. Structured logs are also
 shown on stdout when running interactively in a terminal.
 
+## Agent secrets
+
+Secrets you give an agent in the dashboard are stored encrypted, outside its workspace. The agent uses them from its own session:
+
+```bash
+agend secret list                              # Names, levels and fields, never a value
+agend secret split github --map '#1=token'     # Name the parts of what was pasted
+agend secret test github -- <command>          # Try it; once it works, the pasted original is removed
+agend secret exec --env API_KEY=github.token -- <command>
+agend secret get github.token
+```
+
+`exec` passes saved fields to one command as environment variables. When you save a secret, choose its level: **Secret**, which the agent can read with `get`, or **Top secret**, which the agent can use with `exec` but not read. These commands work only inside a local agent session.
+
 ## Shell completion
 
 Tab-completes instance names for `agend attach` and `agend fleet start|stop|restart`,
@@ -435,6 +449,8 @@ Stop the Fleet and its CLIs before `agend export --restore [path]`. Keep the com
 **Linux desktop launchers (M-2885).** On a Linux desktop session (not WSL; `XDG_CURRENT_DESKTOP`, `DISPLAY` or `WAYLAND_DISPLAY` set), `agend shortcuts` makes **AgEnD 儀表板** (Name `AgEnD Dashboard`) and **AgEnD 重新啟動** (`Restart AgEnD`) as XDG desktop entries in the applications menu (`$XDG_DATA_HOME/applications`, default `~/.local/share/applications`), with copies on the desktop (`xdg-user-dir DESKTOP`; marked trusted with `gio` on GNOME, otherwise you are told to choose "Allow Launching" once) and the AgEnD icons in your hicolor theme. The dashboard one opens a terminal that gets a one-time sign-in code from the running fleet, opens the sign-in page, copies the code when `wl-copy`, `xclip` or `xsel` is there, and shows it; the restart one asks first (y/N), then runs `agend restart` and `agend status`. Both are bound to the fleet they were made for (`AGEND_HOME`). Without a desktop session (a server, an SSH login) nothing is made and it says so. After an install or `agend update` on a Linux desktop without them, one line suggests `agend shortcuts`, once.
 
 `agend quickstart` first asks how you will use AgEnD (#2910): **1. Web only (no Discord or Telegram)**, the default, or **2. With a Discord or Telegram bot**. Web only asks no bot token. Its three steps are the backend, your first agent (a name, and a project folder or its own workspace under `~/.agend/workspaces/<name>`), and project roots. It writes a fleet.yaml with that agent and no chat connection (no `.env`), offers the service as usual, and ends with the sign-in: the `agend web --code` code once the service runs, or the dashboard URL and that command. Choosing 2 continues exactly as before.
+
+`agend quickstart` and `agend init` end with a first answer: AgEnD asks your first agent for one short sentence, and setup is complete once it has answered. If something is missing, such as a sign-in, it says what, and what to do next. Run `agend quickstart` again to continue. A quickstart that you stopped earlier keeps the answers you had already given. A bot token is kept only in `.env`.
 
 `agend quickstart` detects a Discord admin from a new message in the selected server or a DM to the bot, then asks you to confirm the displayed username and ID. Follow the send-message prompt after it connects. After at most 30 seconds, or if you decline, it requires a manual user ID (17–20 digits, no leading zero) and re-asks invalid input. Settings → Setup wizard and New connection also require a valid admin ID; Discord detection in the web form is not included yet. Telegram keeps its message detection, with a required positive user ID for manual web setup. Existing access lists are not migrated.
 

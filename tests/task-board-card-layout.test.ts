@@ -377,10 +377,11 @@ describe("both languages", () => {
 });
 
 describe("one invisible grid: label column, value column", () => {
-  it("every labelled row of the main column is a label and a body — the spec, the agent's fields, the sub tasks", async () => {
+  it("every labelled row of the main column is a heading row and a body — the spec, the agent's fields, the sub tasks", async () => {
     await mount(); await openCard("M-1");
     for (const f of qa(".tp-body .tc-field")) {
-      expect([...f.children].map((c: any) => c.tagName + "." + c.className), text(f.querySelector("h3"))!).toEqual(["H3.", "DIV.tc-field-body"]);
+      expect([...f.children].map((c: any) => c.tagName + "." + c.className), text(f.querySelector("h3"))!).toEqual(["DIV.tc-field-head", "DIV.tc-field-body"]);
+      expect(f.querySelector(".tc-field-head > h3"), "heading lives in the flex heading row").toBeTruthy();
     }
     expect([...q(".tp-subs").children].map((c: any) => c.tagName + "." + c.className)).toEqual(["H3.", "DIV.tc-field-body"]);
     expect(qa(".tp-body .tc-field").length, "goal, scope, definition, context, state, result").toBe(6);
@@ -392,7 +393,7 @@ describe("one invisible grid: label column, value column", () => {
     expect(text(row.querySelector(".tp-code"))).toBe("M-2");
     expect(row.querySelector(".tb-pill.st-open")).toBeTruthy();
     expect(text(row.querySelector(".tp-derived"))).toBe("It has sub tasks: its status follows them");
-    expect([...q(".tp-head").children].map((c: any) => c.className.split(" ")[0])).toEqual(["tp-idrow", "tc-head", "tc-actions"]);
+    expect([...q(".tp-head").children].map((c: any) => c.className.split(" ")[0])).toEqual(["tp-idrow", "tc-head", "tc-actions", "tb-sub-bar"]);
     expect(text(q(".tc-head")), "the heading is the title only").toBe("Add the shop");
   });
 

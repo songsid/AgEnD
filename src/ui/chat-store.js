@@ -60,7 +60,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 export function createChatStore(deps) {
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
-    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
+    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(), sendingNow: new Set(),
     pollMine: readPollMine(),
     // #1823 (#1828 review): the server's clock minus this device's. A poll's deadline is the server's; a page whose clock
     // is a few seconds off would count a 10 s poll wrong. Only the server's explicit `clock` sets it (#1830 review): a
@@ -258,6 +258,24 @@ export function createChatStore(deps) {
   }
 
   /**
+   * #3731 "Send now": a message of mine that waits behind the running turn is taken out of the queue and interjected. One press per message
+   * (the button is off from the press on). The answer says how it went; a message that was no longer waiting (the turn ended meanwhile) was
+   * sent by the queue as any message and is left alone — nothing is sent twice.
+   */
+  async function sendNow(instance, messageId) {
+    if (!messageId || s.sendingNow.has(messageId)) return;
+    s.sendingNow.add(messageId); changed(instance, "msgs");
+    let r;
+    try { r = await api("POST", "/ui/send-now", { instance, messageId }); }
+    catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
+    if (r && typeof r.steer === "string") {
+      s.msgs[instance] = R().applyDelivery(s.msgs[instance], messageId, undefined, { steer: r.steer });   // (its `sentAt` comes from the server, on the fleet's clock)
+      if (r.steer === "held" || r.steer === "held_unverified") deps.toast(t(`chat.steer_${r.steer}`), false);
+    } else if (!r || r.error) { s.sendingNow.delete(messageId); deps.toast(r && r.error ? r.error : t("chat.disconnected"), false); }
+    changed(instance, "msgs");
+  }
+
+  /**
    * M-5149: the read this page began before its code was here (early-reads.js), for that chat's first visit, once. Taken as
    * it comes when nobody has asked for that chat yet: the chat is then drawn with its messages, not drawn empty first and
    * again a moment later. (It stays complete: the stream goes on from where this read ended.)
@@ -286,7 +304,7 @@ export function createChatStore(deps) {
     if (!deps.chatCopy || !nothing()) return !!s.kept[name];
     let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
     if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return !!s.kept[name];
-    s.kept[name] = { saved: c.saved, below: c.below ?? null };
+    s.kept[name] = { saved: c.saved, below: c.below ?? null, head: c.head?.name === name ? c.head : null };
     s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { keptNote: files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files) } : {}) }));
     changed(name, "msgs"); changed(name, "history");
     return true;
@@ -569,10 +587,10 @@ export function createChatStore(deps) {
     } }));
   }
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
-  function send(target) { return enqueue(target, null); }
+  function send(target, opts = {}) { return enqueue(target, null, undefined, opts); }
   // A quick reply is an ordinary send with its own text. Leave the draft, quote and files together.
   function sendQuickReply(target, text) { if (typeof text === "string") return enqueue(target, null, text); }
-  function enqueue(target, review, quickReply) {
+  function enqueue(target, review, quickReply, opts = {}) {
     const separate = review || quickReply !== undefined;
     const txt = review ? review.text : (quickReply ?? s.drafts[target] ?? "").trim();
     const files = separate ? [] : (s.pendingFiles[target] || []).slice();
@@ -582,7 +600,7 @@ export function createChatStore(deps) {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
       ts: new Date().toISOString(), clientId: review?.clientId ?? newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
-      quote, outgoing: { state: "queued" },
+      quote, outgoing: { state: "queued" }, ...(opts.steer ? { steerAsked: true } : {}),
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
@@ -635,6 +653,7 @@ export function createChatStore(deps) {
       const ids = e.files.map((f) => f.id);
       if (ids.length) body.attachments = ids;
       if (e.quote) body.replyTo = { boot: e.quote.boot, id: e.quote.id };
+      if (e.steerAsked) body.steer = true;                              // #3731: Ctrl+Enter, `/steer text`
       r = await api("POST", "/ui/send", body);
     } catch (err) {
       if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
@@ -650,6 +669,12 @@ export function createChatStore(deps) {
       e.outgoing = { state: "sent" };
       e.finishReview?.(true);
       if (typeof r.messageId === "string") e.messageId = r.messageId;
+      // #3731: how the interjection went. Only a message that did not go as asked is said in a line; the rest is the bubble's mark.
+      if (typeof r.steer === "string") {
+        e.steer = r.steer;
+        if (r.steer === "interrupted" || r.steer === "unsupported") deps.toast(t(r.steer === "interrupted" ? "chat.steerNoteInterrupted" : "chat.steerNoteUnsupported"), false);
+        else if (r.steer === "held" || r.steer === "held_unverified") deps.toast(t(`chat.steer_${r.steer}`), false);
+      }
       settleOutgoing(target);
       changed(target, "msgs"); changed(target);
       return;
@@ -1068,8 +1093,11 @@ export function createChatStore(deps) {
   // at a time per instance, claimed before the request goes (a double Enter sends nothing more). /clear answers with a
   // confirmation first: asked in the app's dialog, and a yes counts only while `alive()` (the chat that asked is still
   // the one on screen) — the token is the server's, used once, for the instance as it was when asked.
+  // M-5491: none for a chat drawn before its agent is known (`hold`), whatever control asks.
+  const heldChats = new Set();
+  const hold = (name, on) => { if (on) heldChats.add(name); else heldChats.delete(name); };
   async function runCommand(target, command, args, opts = {}) {
-    if (!target || !commandFree(target)) return;
+    if (!target || heldChats.has(target) || !commandFree(target)) return;
     const alive = opts.alive || (() => true);
     if (!alive()) return;
     const previous = s.commands[target];
@@ -1193,10 +1221,10 @@ export function createChatStore(deps) {
     unsentWork, keptDrafts, restoreDrafts, draftSource,
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
-    applyReplyButtons, clickReplyButton, applySecretRequest,
+    applyReplyButtons, clickReplyButton, applySecretRequest, sendNow,
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
-    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
-    cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
+    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
+    cancelReply, isUser, runCommand, hold, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
   };
 }

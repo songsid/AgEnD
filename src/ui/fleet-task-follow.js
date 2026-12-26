@@ -92,7 +92,7 @@ export function WatchersRow(props) {
       ? html`<${Menu} cls="tp-chip-menu tp-watch-add" label=${t("taskfollow.addTitle")} fit triggerClass="btn btn-ghost btn-sm" items=${choices}
           trigger=${html`<${Icon} name="plus" size=${14} />${t("taskfollow.add")}`} />`
       : html`<span class="tc-hint muted tp-watch-note">${t("taskfollow.noneToAdd")}</span>`;
-  return html`<div class="tp-row tp-block" data-follow="watchers">
+  return html`<div class="tp-row" data-follow="watchers">
       <dt title=${t("taskfollow.watchersHint")}>${t("taskfollow.watchers")}${watchers.length ? html`<span class="muted">${t("taskfollow.count", watchers.length, WATCH_MAX)}</span>` : null}</dt>
       <dd class="tp-watchers">
         ${watchers.length ? html`<ul class="tp-watch-list">${watchers.map((n) => html`<li key=${n} class="tp-watch" data-watcher=${n}>${nameOf(n)}

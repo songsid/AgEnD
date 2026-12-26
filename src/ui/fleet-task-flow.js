@@ -34,6 +34,7 @@ register("taskflow", {
     unclaimedLateTip: "{0} has been working for a while without claiming this card. Ask it to claim it (task claim), or move the card to In progress yourself — the board never moves it for an agent.",
     failed: "Could not hand it to {0}", uncertain: "Not sure {0} got it", withdrawn: "The notice to {0} was withdrawn: the card changed again, and {0} hears its new state",
     "skip.board_off": "{0}'s task board is off, so it was not told", "skip.not_taken": "The notice to {0} could not be queued", "skip.lost": "The notice to {0} was lost (AgEnD restarted before it was sent)",
+    "skip.sub_topic_closed": "{0} is archived or closing, so it was not told",
     "skip.other": "{0} was not told",
     handedAfter: "{0} done → handed to {1} to start {2}", handedReady: "{2} can start → handed to {1}", handedAssigned: "{2} handed to {1}", started: "{0} started {1}", startedNeutral: "{0} started",
     handoffLabel: "A sub task handed on", linesLabel: "What the sub tasks are doing", openCard: "Open {0}", more: "+{0} more",
@@ -51,6 +52,7 @@ register("taskflow", {
     unclaimedLateTip: "{0} 已經做了一陣子，卻還沒認領這張卡。請它認領（task claim），或你自己把卡片移到進行中——系統不會替 Agent 改狀態。",
     failed: "沒有送達 {0}", uncertain: "無法確認 {0} 是否收到", withdrawn: "給 {0} 的通知已撤回：卡片又有變動，{0} 會從新的通知得知最新狀態",
     "skip.board_off": "{0} 的任務板是關閉的，沒有通知它", "skip.not_taken": "給 {0} 的通知沒能排入傳送", "skip.lost": "給 {0} 的通知遺失了（送出前 AgEnD 重新啟動）",
+    "skip.sub_topic_closed": "{0} 已封存或正在收尾，沒有通知它",
     "skip.other": "沒有通知 {0}",
     handedAfter: "{0} 完成 → 已交給 {1} 開始 {2}", handedReady: "{2} 可以開始 → 已交給 {1}", handedAssigned: "已把 {2} 交給 {1}", started: "{0} 已開始 {1}", startedNeutral: "{0} 已開始",
     handoffLabel: "子任務的交接", linesLabel: "各子任務目前的狀況", openCard: "開啟 {0}", more: "還有 {0} 項",
@@ -67,7 +69,7 @@ export const LINE_RANK = { running: 0, needs: 1, stuck: 2, busy: 3, blocked: 4, 
 /** The notices that are still on their way: the page reads the card again soon while any is. */
 const MOVING = ["sending", "queued", "delivered"];
 /** The reasons a hand-over was not sent that have words of their own; the rest read "{0} was not told". */
-const SKIP_WORDS = new Set(["board_off", "not_taken", "lost"]);
+const SKIP_WORDS = new Set(["board_off", "not_taken", "lost", "sub_topic_closed"]);
 
 /** A card's newest handoff to its current assignee (the page's `handoffs`), or null — an older one to someone else is not the baton now. */
 export function latestHandoff(handoffs, card) {
@@ -278,7 +280,7 @@ const ICON = { wait: "clock", ok: "check", done: "check", busy: "clock", bad: "a
 
 /** One line's content: a turning ring while it is running, an icon otherwise, then the words (the whole text in the tooltip). */
 export function LineBody({ line }) {
-  return html`${line.spin ? html`<span class="out-spin tf-spin" aria-hidden="true"></span>` : html`<${Icon} name=${line.kind === "handed" ? "forward" : ICON[line.tone] || "info"} size=${13} />`}<span class="tf-says">${line.text}</span>`;
+  return html`${line.spin ? html`<span class="out-spin tf-spin" aria-hidden="true"></span>` : html`<${Icon} name=${line.kind === "handed" ? "forward" : ICON[line.tone] || "info"} size=${14} />`}<span class="tf-says">${line.text}</span>`;
 }
 
 /** The short label beside a sub task's title (inside the row's button: the whole row opens the card); the whole sentence is the row's tooltip. */
@@ -335,7 +337,7 @@ export function BatonEntry({ entry, states, runFor = null }) {
     <div class="tl-line"><span class="tl-mark" aria-hidden="true"><${Icon} name="forward" size=${14} /></span>
       <span class="tl-sentence">${lead}</span>
       <time class="muted tl-time" dateTime=${entry.at}>${relTime(entry.at)}</time></div>
-    ${status ? html`<ul class="tl-wakes tf-wakes"><li class=${`tl-wake wk-${status.tone}`} title=${status.tip || undefined}>${status.spin ? html`<span class="out-spin tf-spin" aria-hidden="true"></span>` : html`<${Icon} name=${ICON[status.tone] || "info"} size=${13} cls=${status.tone === "busy" ? "wk-spin" : ""} />`}<span>${status.text}</span></li></ul>` : null}
+    ${status ? html`<ul class="tl-wakes tf-wakes"><li class=${`tl-wake wk-${status.tone}`} title=${status.tip || undefined}>${status.spin ? html`<span class="out-spin tf-spin" aria-hidden="true"></span>` : html`<${Icon} name=${ICON[status.tone] || "info"} size=${14} cls=${status.tone === "busy" ? "wk-spin" : ""} />`}<span>${status.text}</span></li></ul>` : null}
   </li>`;
 }
 

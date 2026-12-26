@@ -1,0 +1,36 @@
+
+  Muse Code 1.5.5
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter   send a message
+  Esc     stop the model while it works
+  /       open commands
+  Ctrl+O  show tool output in full
+
+  Colors for your terminal's background
+  ⟩ Match my terminal
+    Dark
+    Light
+
+  ↑↓ choose · Enter save · Esc skip
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · /home/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

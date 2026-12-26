@@ -16,6 +16,9 @@ import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
 import { ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, errorText, followsSubs, hiddenWaits, moveCard, notesForPeople, relTime, scrollBox, checklistText, COLUMNS } from "./fleet-task-common.js";
+// M-4548: PriorityIcon is a new export on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const CardPriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 import { StepButtons, movesFor } from "./fleet-task-menu.js";
 import { Checklist, EditableText, InlineTitle, PropChip, QuickAdd } from "./fleet-task-edit.js";
 import { Composer, Timeline } from "./fleet-task-activity.js";
@@ -26,6 +29,7 @@ import { FlowLines, SubRows, flowContext, handoffsMoving, hasFlow, subLine } fro
 import { wakesMoving } from "./fleet-task-wake.js";
 import { openedCard } from "./task-unread.js";
 import { LeaderRow, WatchersRow } from "./fleet-task-follow.js";
+import { CardSubTopicBar, groupedAssigneeChoices } from "./fleet-task-sub-topic.js";
 
 register("taskcard", {
   en: {
@@ -45,7 +49,7 @@ register("taskcard", {
     saving: "Saving…", notSaved: "Not saved — click away or press Ctrl+Enter to try again",
     conflictInline: "This changed meanwhile. Overwrite it with your text?", overwrite: "Overwrite", discard: "Discard my change",
     checklistEmpty: "(none yet — click to add)", editList: "Edit the list", onePerLine: "One per line; an item whose text changes is unchecked again · click away or Ctrl+Enter saves", items: "{0}/{1} items",
-    subs: "Sub tasks", quickAdd: "New sub task: type a title and press Enter (small work needs no split)",
+    subs: "Sub tasks", quickAdd: "+ New sub task: type a title and press Enter (small jobs don't need splitting)",
     activity: "Activity", activityShow: "Show", "show.all": "All", "show.comments": "Comments", "show.log": "Progress", "show.history": "History",
     noActivity: "Nothing yet — a comment, a progress note or a change shows here", nothingHere: "Nothing of this kind yet",
     rejectTag: "Sent back", approveTag: "Confirmed", commentTo: "Comment to {0} — @ names an instance (Ctrl+Enter sends)", commentHint: "Comment — @ names an instance (Ctrl+Enter sends)", send: "Send",
@@ -54,8 +58,8 @@ register("taskcard", {
     logTip: "A one-line work note an agent or member wrote down — not a comment",
     evCreated: "opened it", evMoved: "{0} → {1}", evAuto: " (automatic)", evAssigned: "assignee {0} → {1}", evUpdated: "changed {0}", evCommented: "commented", evLogged: "log: {0}", evWatchers: "changed watchers: {0}",
     fTitle: "title", fGoal: "goal", fScope: "scope", fContext: "context", fState: "state", fResult: "result", fBlockedReason: "blocked reason", fSize: "size",
-    fPriority: "priority", fNeedsReview: "needs review", fDependsOn: "dependencies", fAcceptance: "acceptance", fProjectId: "project",
-    position: "Position", moveUp: "Move up", moveDown: "Move down", properties: "Properties", crumbs: "Where this card is", backBoard: "Back to the board", backList: "Back to the list",
+    fPriority: "priority", fNeedsReview: "needs review", fDependsOn: "dependencies", fAcceptance: "acceptance", fProjectId: "project", fSubTopic: "sub-topic",
+    position: "Position", moveUp: "Move up", moveDown: "Move down", properties: "Properties", crumbs: "Where this card is", backBoard: "Back to the board", backList: "Back to the list", backCommand: "Back to command",
     dispatcher: "Dispatched by", dispatcherHint: "A blocked card's question goes to them first", dispatcherMe: "Me", dispatcherNone: "Nobody",
     dispatcherPerson: "{0} (a person)", fDispatcher: "dispatcher",
     today: "Today", yesterday: "Yesterday", repeated: "The same, {0} times in a row",
@@ -80,7 +84,7 @@ register("taskcard", {
     saving: "儲存中…", notSaved: "還沒存到 — 點別處或按 Ctrl+Enter 再試一次",
     conflictInline: "這裡剛被別人改過。要用你的文字覆蓋嗎？", overwrite: "覆蓋", discard: "放棄我的修改",
     checklistEmpty: "（還沒有，點一下新增）", editList: "編輯清單", onePerLine: "一行一項；改了文字的項目會變回沒勾・點別處或按 Ctrl+Enter 儲存", items: "{0}/{1} 項",
-    subs: "子任務", quickAdd: "新增子任務：輸入標題後按 Enter（小事可以不拆）",
+    subs: "子任務", quickAdd: "+ 新增子任務：輸入標題後按 Enter（小事可以不拆）",
     activity: "動態", activityShow: "顯示", "show.all": "全部", "show.comments": "留言", "show.log": "進度", "show.history": "歷史",
     noActivity: "還沒有動態 — 留言、進度紀錄與變更都會出現在這裡", nothingHere: "這類還沒有內容",
     rejectTag: "退回", approveTag: "確認", commentTo: "留言給 {0} — 輸入 @ 可選 Agent（Ctrl+Enter 送出）", commentHint: "留言 — 輸入 @ 可選 Agent（Ctrl+Enter 送出）", send: "送出",
@@ -89,8 +93,8 @@ register("taskcard", {
     logTip: "Agent 或成員記下的一行工作紀錄，不是留言",
     evCreated: "建立卡片", evMoved: "{0}→{1}", evAuto: "（自動）", evAssigned: "負責人 {0}→{1}", evUpdated: "修改{0}", evCommented: "留言", evLogged: "紀錄：{0}", evWatchers: "修改關注者：{0}",
     fTitle: "標題", fGoal: "目標", fScope: "範圍", fContext: "背景", fState: "目前狀態", fResult: "產出", fBlockedReason: "卡住原因", fSize: "大小",
-    fPriority: "優先級", fNeedsReview: "需要確認", fDependsOn: "相依", fAcceptance: "驗收條件", fProjectId: "專案",
-    position: "位置", moveUp: "往上移", moveDown: "往下移", properties: "屬性", crumbs: "這張卡的位置", backBoard: "回到看板", backList: "回到清單",
+    fPriority: "優先級", fNeedsReview: "需要確認", fDependsOn: "相依", fAcceptance: "驗收條件", fProjectId: "專案", fSubTopic: "子主題",
+    position: "位置", moveUp: "往上移", moveDown: "往下移", properties: "屬性", crumbs: "這張卡的位置", backBoard: "回到看板", backList: "回到清單", backCommand: "回到 Fleet 指揮",
     dispatcher: "派工", dispatcherHint: "卡住要決定的事會先通知派工者", dispatcherMe: "我", dispatcherNone: "（沒有）",
     dispatcherPerson: "{0}（人）", fDispatcher: "派工者",
     today: "今天", yesterday: "昨天", repeated: "連續 {0} 次相同",
@@ -156,14 +160,32 @@ export function statusItems(card, act) {
   }));
 }
 
-/** Who a card can go to: nobody, each instance (one with the board off is listed, disabled), and Other… for any name. */
-export function assigneeItems(card, names, boardOff, act) {
-  const all = [...new Set([...names, card.assignee].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+/** Who a card can go to: nobody, each Agent (with open sub-topics indented under their parent Agent, archived sub-topics filtered unless currently assigned), and Other… for any name. */
+export function assigneeItems(card, names, boardOff, act, instances = null) {
+  const list = Array.isArray(instances) ? instances : (appStore.get().instances || []);
+  const nameSet = new Set([...(names || []), card.assignee].filter(Boolean));
+  const matchedInsts = list.filter((i) => i && i.name && nameSet.has(i.name));
+  const choices = matchedInsts.length
+    ? groupedAssigneeChoices(matchedInsts, card.assignee, boardOff, [...nameSet])
+    : [...nameSet].sort((a, b) => a.localeCompare(b)).map((n) => ({
+      name: n,
+      label: n,
+      isSubTopic: false,
+      archived: false,
+      off: boardOff.includes(n) && n !== card.assignee,
+    }));
   return [
     { key: "none", label: t("taskcard.unassign"), checked: !card.assignee, onSelect: () => act(null) },
-    ...all.map((n) => {
-      const off = boardOff.includes(n) && n !== card.assignee;
-      return { key: `n:${n}`, label: off ? t("tasks.boardOff", n) : n, checked: card.assignee === n, disabled: off, title: off ? t("tasks.boardOffHint") : undefined, onSelect: () => act(n) };
+    ...choices.map((c) => {
+      const text = c.off ? t("tasks.boardOff", c.label) : c.label;
+      return {
+        key: `n:${c.name}`,
+        label: text,
+        checked: card.assignee === c.name,
+        disabled: c.off,
+        title: c.off ? t("tasks.boardOffHint") : (c.isSubTopic && c.branch ? `${c.name} (${c.branch})` : undefined),
+        onSelect: () => act(c.name),
+      };
     }),
     { key: "other", label: t("taskcard.other"), onSelect: () => act("\u0000other") },
   ];
@@ -391,14 +413,16 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
   // The text fields of the spec (goal, scope, definition of done, context) and of the agent's block (state, result): one
   // that holds text is a field; an empty one is a "+ Add" button (a writer's way in) until it is opened, and folds back into
   // its button when it is closed still empty. Over a read-only link an empty one is simply not there.
-  const textField = (key, field, title, hint, add, limit) => ({ key, title, add, has: !!card[field],
-    body: (open) => html`<${EditableText} readOnly=${!can} value=${card[field]} limit=${limit} version=${card.version} placeholder=${hint} open=${open} onClose=${() => closeField(key)}
+  const editBtn = (key) => html`<button type="button" class="icon-btn tc-md-edit" aria-label=${t("taskcard.edit")} title=${t("taskcard.edit")} onClick=${() => openField(key)}><${Icon} name="edit" size=${14} /></button>`;
+  const textField = (key, field, title, hint, add, limit) => ({ key, title, add, has: !!card[field], editable: true,
+    body: (open) => html`<${EditableText} readOnly=${!can} value=${card[field]} limit=${limit} version=${card.version} placeholder=${hint} open=${open} onOpen=${() => openField(key)} onClose=${() => closeField(key)}
       onSave=${(v, base) => save({ [field]: v }, base)} />` });
   const parts = (defs) => {
     const shown = [], adders = [];
     for (const d of defs) {
       const isOpen = openKeys.includes(d.key);
-      if (d.has || isOpen) shown.push(html`<${Field} key=${d.key} title=${d.title}>${d.body(isOpen)}</${Field}>`);
+      const action = can && d.editable && d.has && !isOpen ? editBtn(d.key) : null;
+      if (d.has || isOpen) shown.push(html`<${Field} key=${d.key} title=${d.title} action=${action}>${d.body(isOpen)}</${Field}>`);
       else if (can) adders.push(html`<button key=${d.key} type="button" class="tp-add" data-add=${d.key} onClick=${() => openField(d.key)}><${Icon} name="plus" size=${14} />${t(d.add)}</button>`);
     }
     return { shown, adders };
@@ -434,6 +458,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
   const flowOn = derived && !finished && hasFlow(children, detail.handoffs, doing, ready);
   const flow = flowOn ? html`<${FlowLines} subs=${children} handoffs=${detail.handoffs} doing=${doing} ready=${ready} onOpen=${onOpen} />` : null;
   const batonLine = !isMain && card.status === "open" ? subLine(card, flowContext([card], detail.handoffs, doing, ready)) : null;
+  const lead = ((projects || []).find((x) => x.id === card.projectId) || {}).leadInstance || null;
   return html`<div class="tp" ref=${root} data-card=${card.id}>
     ${bar({ parent, actions: html`${copyBtn}${blockBtn}${more}` })}
     <div class="tp-grid">
@@ -451,11 +476,12 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
           ${card.status === "blocked" ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy} onClick=${() => moved(() => answerBlocked(card))}>${t("tasks.answer")}</button>` : null}
           ${finished ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => moved(() => moveCard(card, card.status === "done" ? "claimed" : "open"))}><${Icon} name="restart" size=${14} />${t("taskcard.reopen")}</button>` : null}
         </div>` : null}
+        <${CardSubTopicBar} card=${card} instances=${instances} boardOff=${boardOff} leadInstance=${lead} writable=${can} onChanged=${() => { void load(); reloadBoard(); }} />
       </div>
 
       <div class="tp-body">
-        ${card.status === "blocked" ? html`<${Field} title=${t("taskcard.blockedReason")} tone="blocked">
-          <${EditableText} readOnly=${!can} value=${card.blockedReason} limit=${LIMIT.blockedReason} version=${card.version} onSave=${(v, base) => save({ blockedReason: v }, base)} /></${Field}>` : null}
+        ${card.status === "blocked" ? html`<${Field} title=${t("taskcard.blockedReason")} tone="blocked" action=${can && !!card.blockedReason && !openKeys.includes("blockedReason") ? editBtn("blockedReason") : null}>
+          <${EditableText} readOnly=${!can} value=${card.blockedReason} limit=${LIMIT.blockedReason} version=${card.version} open=${openKeys.includes("blockedReason")} onOpen=${() => openField("blockedReason")} onClose=${() => closeField("blockedReason")} onSave=${(v, base) => save({ blockedReason: v }, base)} /></${Field}>` : null}
         ${spec.shown.length ? html`<div class="tp-spec">${spec.shown}</div>` : null}
         ${spec.adders.length ? html`<div class="tp-adders">${spec.adders}</div>` : null}
         <${AgentRun} card=${card} detail=${detail} doing=${doing} ready=${ready} derived=${derived} shown=${handoff.shown} adders=${handoff.adders} flow=${flow} flowOn=${flowOn} baton=${batonLine ? batonLine.text : ""} />
@@ -466,8 +492,8 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
       <aside class="card tp-side" aria-label=${t("taskcard.properties")}>
         ${group("core", t("taskcard.groupCore"), html`
           ${row(t("taskcard.status"), html`<${PropChip} label=${t("taskcard.status")} items=${can ? statusItems(card, (to) => moved(() => moveCard(card, to))) : null} value=${html`<${StatusPill} status=${card.status} card=${card} />`} />`)}
-          ${row(t("taskcard.assignee"), html`<${PropChip} label=${t("taskcard.assignee")} items=${can && !finished ? assigneeItems(card, names, boardOff, chooseAssignee) : null} value=${html`<${Who} name=${card.assignee} empty=${t("taskcard.nobody")} />`} />`)}
-          ${row(t("taskcard.priority"), html`<${PropChip} label=${t("taskcard.priority")} value=${html`<span class=${`tp-prio p-${card.priority}`}>${t(`tasks.${card.priority}`)}</span>`}
+          ${row(t("taskcard.assignee"), html`<${PropChip} label=${t("taskcard.assignee")} items=${can && !finished ? assigneeItems(card, names, boardOff, chooseAssignee, instances) : null} value=${html`<${Who} name=${card.assignee} empty=${t("taskcard.nobody")} />`} />`)}
+          ${row(t("taskcard.priority"), html`<${PropChip} label=${t("taskcard.priority")} value=${html`<span class=${`tp-prio p-${card.priority}`}><${CardPriorityIcon} priority=${card.priority} size=${14} /><span>${t(`tasks.${card.priority}`)}</span></span>`}
             items=${can ? radioItems(PRIORITY_CHOICES, card.priority, (p) => t(`tasks.${p}`), (p) => save({ priority: p })) : null} />`)}
           ${row(t("taskcard.size"), html`<${PropChip} label=${t("taskcard.size")} value=${card.size ? t(`tasks.size${card.size}`) : t("tasks.sizeNone")}
             items=${can ? [{ key: "none", label: t("tasks.sizeNone"), checked: !card.size, onSelect: () => save({ size: null }) }, ...radioItems(["S", "M", "L"], card.size, (s) => t(`tasks.size${s}`), (s) => save({ size: s }))] : null} />`)}`)}
@@ -494,7 +520,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
       </aside>
 
       <div class="tp-activity">
-        <${Timeline} detail=${detail} describe=${describeRow} cards=${cards} lead=${((projects || []).find((x) => x.id === card.projectId) || {}).leadInstance || null} names=${mentionNames} thread=${thread} fresh=${freshEntries} />
+        <${Timeline} detail=${detail} describe=${describeRow} cards=${cards} lead=${((projects || []).find((x) => x.id === card.projectId) || {}).leadInstance || null} names=${mentionNames} thread=${thread} fresh=${freshEntries} onOpen=${onOpen} />
         ${can ? html`<${Composer} names=${mentionNames} assignee=${card.assignee} placeholder=${card.assignee ? t("taskcard.commentTo", card.assignee) : t("taskcard.commentHint")}
           recipients=${recipientsOf(card, detail, mentionNames)}
           onSend=${(text, to, held) => run(() => boardApi.update(card.id, { comment: text, ...(held ? {} : { to: to ? [to] : [] }) }))} />` : null}
@@ -503,7 +529,7 @@ export function CardPage({ id, tick, projects, cards = [], boardOff = [], doing 
   </div>`;
 }
 
-/** A labelled row of the page's grid: the label in the first column, whatever it holds (a text, a list, an editor) in the second. */
-function Field({ title, tone, children }) {
-  return html`<section class=${`tc-field${tone ? ` tone-${tone}` : ""}`}><h3>${title}</h3><div class="tc-field-body">${children}</div></section>`;
+/** A labelled section of the card page: a flex heading row (label + optional edit action) above its body. */
+function Field({ title, tone, action = null, children }) {
+  return html`<section class=${`tc-field${tone ? ` tone-${tone}` : ""}`}><div class="tc-field-head"><h3>${title}</h3>${action}</div><div class="tc-field-body">${children}</div></section>`;
 }

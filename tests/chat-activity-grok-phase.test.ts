@@ -16,6 +16,7 @@ import { LogService, type LogServiceDeps } from "../src/log-service.js";
 import { GROK_EVENTS_TAIL_BYTES, grokPhaseOf, readGrokPhase } from "../src/log-steps-agy-grok.js";
 import { grokEventsPath, grokUpdatesPath } from "../src/log-transcript-paths.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { lookOf } from "./helpers/log-look.js";
 import { installDom } from "./helpers/mini-dom.js";
 // @ts-expect-error — a JS module of the app, with no types
 import { groupSteps, composeRows } from "../src/ui/chat-activity-groups.js";
@@ -285,7 +286,7 @@ describe("the watch: a change of phase is a tick, a repeat of it is not", () => 
     const ticks: unknown[] = []; let tick: () => void = () => {}; let clock = 0;
     const sv = new LogService({ enabled: () => false, toolProgress: () => "verbose", known: () => true, source: () => ({ backend: "grok", path: s.updates, format: "grok" }), events: () => [], emit: (e, d) => { if (e === "steps_tick") ticks.push(d); }, now: () => clock, setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => {} });
     await sv.steps("x", { chat: true, watch: true });
-    const look = async () => { tick(); await new Promise((r) => setTimeout(r, 20)); };
+    const looked = lookOf(sv), look = () => looked(() => tick());
     await look();
     expect(ticks).toHaveLength(0);                                          // nothing moved
     appendFileSync(s.events, phase("streaming_reasoning") + "\n"); await look();
@@ -303,7 +304,7 @@ describe("the watch: a change of phase is a tick, a repeat of it is not", () => 
     const ticks: unknown[] = []; let tick: () => void = () => {};
     const sv = new LogService({ enabled: () => true, known: () => true, source: () => ({ backend: "grok", path: s.updates, format: "grok" }), events: () => [], emit: (e) => { ticks.push(e); }, now: () => 0, setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => {} });
     await sv.steps("x", { watch: true });
-    appendFileSync(s.events, phase("tool_execution") + "\n"); tick(); await new Promise((r) => setTimeout(r, 20));
+    appendFileSync(s.events, phase("tool_execution") + "\n"); await lookOf(sv)(() => tick());
     expect(ticks).toHaveLength(0);
     sv.unwatchAll();
   });

@@ -32,7 +32,7 @@ afterEach(() => {
   for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const CLASSIC = ["hub", "persona-emoji", "web-appearance", "web-dashboard", "web-dashboard-settings"];
+const CLASSIC = ["hub", "hub-admin", "hub-share-agents", "persona-emoji", "web-appearance", "web-dashboard", "web-dashboard-settings"];
 
 async function startClassic(workDir: string, backend = "codex", restricted = false) {
   const fm = new FleetManager(scratch("agend-2163-data-")) as any;
@@ -65,14 +65,14 @@ describe("#2163: skills for a ClassicBot room's agent", () => {
     const home = scratch(); process.env.AGEND_HOME = home;
     const work = join(home, "workspaces", "example-room");
     await startClassic(work, backend, true);
-    expect(published(join(work, folder, "skills"))).toEqual(["hub", "web-dashboard", "web-dashboard-settings"]);
+    expect(published(join(work, folder, "skills"))).toEqual(["hub", "hub-admin", "hub-share-agents", "web-dashboard", "web-dashboard-settings"]);
   });
   it("removes only previously managed appearance skills when a room becomes restricted", async () => {
     const home = scratch(); process.env.AGEND_HOME = home;
     const work = join(home, "workspaces", "example-room");
     await startClassic(work);
     await startClassic(work, "codex", true);
-    expect(published(join(work, ".agents", "skills"))).toEqual(["hub", "web-dashboard", "web-dashboard-settings"]);
+    expect(published(join(work, ".agents", "skills"))).toEqual(["hub", "hub-admin", "hub-share-agents", "web-dashboard", "web-dashboard-settings"]);
   });
   it("does not delete a user-owned appearance skill while restricting managed skills", async () => {
     const home = scratch(); process.env.AGEND_HOME = home;

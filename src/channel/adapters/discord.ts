@@ -619,6 +619,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           threadId: message.channelId,
           messageId: message.id,
           userId: user.id,
+          isBot: user.bot === true,
           username: ("username" in user ? user.username : null) ?? user.id,
           emoji: reaction.emoji.name ?? reaction.emoji.toString(),
           ...(reaction.emoji.id ? { emojiId: reaction.emoji.id } : {}),

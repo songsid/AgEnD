@@ -43,7 +43,7 @@ async function body(req: IncomingMessage) {
 }
 export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, url: URL, deps: HubWebInitHttpDeps): boolean {
   const action = url.pathname.slice(prefix.length);
-  if (!url.pathname.startsWith(prefix) || !["", "/prepare", "/test", "/commit", "/cancel", "/ca/inspect", "/ca/fetch"].includes(action))
+  if (!url.pathname.startsWith(prefix) || !["", "/prepare", "/test", "/commit", "/cancel", "/address", "/ca/inspect", "/ca/fetch"].includes(action))
     return false;
   if (!deps.hubSetup || !deps.hubSetupSession) {
     send(res, 404, { error: "unavailable" });
@@ -57,7 +57,8 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
   catch {
     source = null;
   }
-  if (!source) {
+  // M-5075: what this computer's network looks like is for its own sign-in; the fixed link's administrator types the addresses.
+  if (!source || action === "/address" && source.overLink) {
     send(res, 403, { error: "host_session_required" });
     return true;
   }
@@ -82,8 +83,12 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
     if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(held))
       throw new HubWebInitError("busy");
     let result: unknown;
-    if (!action)
-      result = await control.inspect(owner);
+    if (!action) {
+      const view = await control.inspect(owner);
+      result = view.initialized || owner.overLink ? view : { ...view, addresses: control.addresses(owner) };
+    }
+    else if (action === "/address")
+      result = await control.place(z.strictObject({ host: z.string().min(1).max(253) }).parse(input).host, owner);
     else if (action === "/prepare")
       result = await control.prepare(input, owner);
     else if (action === "/test")

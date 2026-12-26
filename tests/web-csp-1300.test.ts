@@ -136,7 +136,9 @@ describe("every panel as served", () => {
         expect(directive(csp, "script-src"), "one nonce for both").toContain(`'nonce-${nonce}'`);
         const tags = [...res.body.matchAll(/<style\b([^>]*)>/g)].map(m => m[1]!.trim());
         // /ui, /view and /settings are the app shell: its styles are external files, so there is no <style> to nonce.
-        if (path !== "/signin") expect(tags, `${path}: the app shell's styles are external files`).toEqual([]);
+        // M-5491: but for a member's chat page, whose first frame is drawn before those files are there: one block, our own.
+        if (path === "/ui") { expect(tags, path).toHaveLength(1); expect(/<style nonce="[^"]+">([\s\S]*?)<\/style>/.exec(res.body)![1]).toContain(".fp {"); }
+        else if (path !== "/signin") expect(tags, `${path}: the app shell's styles are external files`).toEqual([]);
         else expect(tags.length, path).toBeGreaterThan(0);
         for (const a of tags) expect(a, path).toBe(`nonce="${nonce}"`);
         expect(res.body.match(/\sstyle\s*=\s*"/gi) ?? [], path).toEqual([]);

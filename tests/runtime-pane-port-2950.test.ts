@@ -135,6 +135,13 @@ it('only an explicit exact-screen dialog proof can walk the card; its changed-sc
  const f=await fixture();repaint(f,nativeApproval);const screen=await f.port.capturePane();expect(await f.port.sendSpecialKey('Down',undefined,{kind:'dialog',screen})).toBe(true);expect(f.write).toHaveBeenCalledExactlyOnceWith('\x1b[B');f.write.mockClear();
  repaint(f,'another question');await f.port.capturePane();expect(await f.port.sendSpecialKey('Enter',undefined,{kind:'dialog',screen})).toBe(false);expect(f.write).not.toHaveBeenCalled();
 });
+it('a Backspace takes the same exact-screen dialog proof: sent onto that screen, refused on a changed one (M-5357)',async()=>{
+ const f=await fixture();repaint(f,nativeApproval);const screen=await f.port.capturePane();expect(await f.port.deleteBackward(1,undefined,{kind:'dialog',screen})).toBe(true);
+ expect(f.write).toHaveBeenCalledExactlyOnceWith('\x7f');f.write.mockClear();
+ repaint(f,'another question');await f.port.capturePane();expect(await f.port.deleteBackward(1,undefined,{kind:'dialog',screen})).toBe(false);expect(f.write).not.toHaveBeenCalled();
+ // The screen changes after the last capture: only the host can see that, and it refuses.
+ const last=await f.port.capturePane();f.output('more');expect(await f.port.deleteBackward(1,undefined,{kind:'dialog',screen:last})).toBe(false);expect(f.write).not.toHaveBeenCalled();expect(f.port.lastInputWasNotSent()).toBe(true);
+});
 it('a capture that races output cannot create native input proof',async()=>{
  const f=await fixture(),capture=RuntimePaneScreen.prototype.capture;vi.spyOn(RuntimePaneScreen.prototype,'capture').mockImplementationOnce(async function(this:RuntimePaneScreen,options){const screen=await capture.call(this,options);repaint(f,nativeApproval);return screen;});
  await expect(f.port.capturePane()).rejects.toThrow('changed during capture');expect(f.write).not.toHaveBeenCalled();expect(await f.port.sendSpecialKey('Enter')).toBe(false);expect(f.write).not.toHaveBeenCalled();

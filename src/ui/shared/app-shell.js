@@ -412,7 +412,17 @@ export function needsCount(app) {
   return countNeeds(app, app.needsReads);
 }
 
-export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null }) {
+/** M-5491: the title of an agent's page before its name is known here: its room, never the raw id. */
+export function NameToCome() { return html`<span class="name-to-come" aria-hidden="true"></span><span class="sr-only">${t("app.loading")}</span>`; }
+
+/** M-5491: a chat before anything of it is here: empty, with its box where it will be, as the page's first frame has it (first-paint.css). A longer wait says so. */
+export function ChatToCome({ lines = 4 }) {
+  return html`<div class="chat-to-come"><div class="panel-body"><${Skeleton} lines=${lines} say=${true} /></div><div class="fp-foot" aria-hidden="true"><div class="fp-box"></div></div></div>`;
+}
+
+/** `waiting`: the page isn't known yet, so nothing is offered that its real header may not have (a phone's search icon flashed there: M-5491).
+ * `held`: its page's own controls are drawn but can't be pressed yet. */
+export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null, waiting = false, held = false }) {
   const shell = useStore(shellStore);
   const { route } = useStore(navStore);
   // M-3166 (the user, round 2): no counts or badges on the Fleet side — ← goes back to the agents without a number.
@@ -431,11 +441,11 @@ export function PanelHeader({ title, sub, children, headingRef, nav, notice, pag
       aria-label=${narrow() ? agent ? t("phoneNav.back") : t("app.openMenu") : t("app.expand")}
       title=${narrow() ? agent ? t("phoneNav.back") : t("app.openMenu") : t("app.expand")} aria-controls="sidebar" aria-expanded=${shell.drawer ? "true" : "false"}><${Icon} name="menu" cls="ic-menu" />${agent
         ? html`<${Icon} name="back" cls="ic-back" />` : null}</button>`}
-    ${canCreate && shell.collapsed ? html`<button type="button" class="icon-btn sb-new" onClick=${requestNewInstance} aria-label=${t("app.newAgent")} title=${t("app.newAgent")}><${Icon} name="plus" /></button>` : null}
-    ${searchOffered(admin) ? html`<button type="button" class="icon-btn sb-search" onClick=${() => openSearch()} aria-label=${t("app.search")} title=${t("app.searchTitle", searchShortcut())}><${Icon} name="search" /></button>` : null}
-    <div class="panel-title"><h1 ref=${headingRef} tabindex="-1">${title}</h1>${sub ? html`<div class="panel-sub">${sub}</div>` : null}</div>
+    ${canCreate && shell.collapsed && !waiting ? html`<button type="button" class="icon-btn sb-new" onClick=${requestNewInstance} aria-label=${t("app.newAgent")} title=${t("app.newAgent")}><${Icon} name="plus" /></button>` : null}
+    ${searchOffered(admin) && !waiting ? html`<button type="button" class="icon-btn sb-search" onClick=${() => openSearch()} aria-label=${t("app.search")} title=${t("app.searchTitle", searchShortcut())}><${Icon} name="search" /></button>` : null}
+    <div class="panel-title"><h1 ref=${headingRef} tabindex="-1">${title}</h1>${sub ? html`<div class="panel-sub" inert=${held}>${sub}</div>` : null}</div>
     ${nav || null}
-    <div class="panel-actions">${children}</div>
+    <div class="panel-actions" inert=${held}>${children}</div>
     ${notice || null}
   </header>`;
 }
@@ -1267,8 +1277,10 @@ const PANEL_TITLES = { settings: "app.settings", fleet: "app.fleet", needs: "app
 function PanelLoading({ route }) {
   const { instances } = useStore(appStore, (s) => ({ instances: s.instances }));
   const name = openInstanceOf(route), it = name ? (instances || []).find((i) => i.name === name) : null;
-  const title = name ? (it && it.display_name) || name : t(Object.hasOwn(PANEL_TITLES, route.panel) ? PANEL_TITLES[route.panel] : "app.loading");
-  return html`<div class="panel p-loading"><${PanelHeader} title=${title} /><div class="panel-body"><${Skeleton} lines=${4} say=${true} /></div></div>`;
+  const waiting = !!name && !it;
+  const title = waiting ? html`<${NameToCome} />` : name ? it.display_name || name : t(Object.hasOwn(PANEL_TITLES, route.panel) ? PANEL_TITLES[route.panel] : "app.loading");
+  if (waiting && route.panel === "chat") return html`<div class="panel p-chat p-loading"><${PanelHeader} title=${title} waiting=${true} /><${ChatToCome} /></div>`;
+  return html`<div class="panel p-loading"><${PanelHeader} title=${title} waiting=${waiting} /><div class="panel-body"><${Skeleton} lines=${4} say=${true} /></div></div>`;
 }
 shellCore.setPanelLoading?.(PanelLoading);   // by feature: a tab open across an update may still hold the shell-core.js from before
 

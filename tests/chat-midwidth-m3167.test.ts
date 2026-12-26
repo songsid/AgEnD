@@ -73,11 +73,24 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
   // M-5467: in `ch` they were two numbers, as the name's letters are larger than the row's — a few pixels too much, under the tabs.
   it("the least the name keeps is what the rest of the row leaves free for it, in a unit no element's own font changes", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), at = (sel: string) => css.slice(css.indexOf(sel)).split("}")[0]!;
-    expect(at(".panel-title:has(.chat-cli) h1 {")).toContain("min-width: var(--hd-name-min);"); expect(at(".panel-title .panel-sub:has(.chat-cli) {")).toContain("max-width: calc(100% - var(--hd-name-min) - var(--s-3));");
-    const set = /--hd-name-min: ([^;]+);/.exec(css)![1]!; expect(set).toContain("var(--fs-lg)"); expect(set).not.toMatch(/\d(ch|em|ex)\b/); expect(css.match(/--hd-name-min:/g)).toHaveLength(1);
+    expect(at(".panel-title:has(.chat-cli) h1 {")).toContain("min-width: 0;"); expect(at(".panel-title .panel-sub:has(.chat-cli) {")).toContain("max-width: calc(100% - var(--hd-name-min) - var(--s-3));");
+    const set = /--hd-name-min: ([^;]+);/.exec(css)![1]!; expect(set).toContain("var(--fs-lg)"); expect(set).not.toMatch(/\d(ch|em|ex)\b/); // M-5498: a short name keeps its own width free, no more; and an exception without room gets a little of a long name's.
+    const all = [...css.matchAll(/--hd-name-min: min\(calc\(([\d.]+) \* var\(--fs-lg\)\), 28%, var\(--hd-name-own, 100%\)\);/g)].map((m) => Number(m[1])); expect(all).toEqual([4.2, 3.2]); expect(css.match(/--hd-name-min:/g)).toHaveLength(2);
   });
 
   // M-5469, M-5472: a label cut to ")" or "Cla" read like a fault, and a long note cut the button after it.
+  it("M-5498: the header has the sub-topics right after the name, and an agent's state only when it is an exception", async () => {
+    const kid = { ...base, name: "kid", parent: "web-dev", sub_topic: { title: "T", state: "open", folder: "main" } }, { applyStatus, appStore } = await import("/assets/app-store.js") as any;
+    const { pg } = await app(1300), row = () => [...$(pg, ".panel-head .panel-sub").children].map((e: any) => e.className.split(" ").find((c: string) => /^(status|chat-cli|sub-topic-chip|sub-topic-new)$/.test(c))).filter(Boolean);
+    const now = async (more: object, exec = "idle", awaiting?: string) => { applyStatus({ instances: [{ ...base, ...more }, kid] }); appStore.set((s: any) => ({ ...s, exec: { ...s.exec, "web-dev": exec }, awaiting: awaiting ? { "web-dev": awaiting } : {} })); await settle(4); return [...row(), $(pg, ".panel-sub .status")?.textContent ?? "-"]; };
+    const quiet = ["sub-topic-chip", "chat-cli", "-"]; for (const [exec, awaiting] of [["idle"], ["working"], ["stuck"], ["working", "Allow Bash?"]]) expect(await now({}, exec, awaiting)).toEqual(quiet);
+    for (const [more, says, dot] of [[{ status: "crashed" }, "crashed", "bad"], [{ status: "stopped" }, "stopped", "off"], [{ status: "paused" }, "paused", "off"], [{ startup_phase: "starting" }, "starting", "busy"], [{ status: "stopped", startup_phase: "queued" }, "queued", "off"]] as const) {
+      expect(await now(more)).toEqual(["sub-topic-chip", "chat-cli", "status", says]); expect($(pg, ".panel-sub .status .dot").className).toBe(`dot ${dot}`);
+    }
+    // Its tooltip has what gives way to it where the row is too narrow.
+    await now({ status: "crashed", cli_adapter: "acp" }); expect($(pg, ".chat-exception").getAttribute("title")).toBe("crashed · ACP");
+    expect(await now({})).toEqual(quiet);
+  });
   it("the header's row gives up its parts in a fixed order until the rest is whole", () => {
     /** The row as a browser lays it out: only the model (and in it nothing else) shrinks; what `at` hides takes no room. */
     const row = (room: number, w: { cli: number; model?: number; short?: number; note?: number; rest: number; names?: [number, number, number] }, mark = true) => {
@@ -98,6 +111,12 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     expect([540, 539, 304, 303, 239].map((n) => says(n, id))).toEqual(["full", "tail", "tail", "none", "logo"]);
     // No model known, or no logo for this CLI: its name stays.
     expect([says(240, { cli: 90, rest: 150 }), says(239, { cli: 90, rest: 150 }), says(239, { ...named, names: [40, 100, 150] }, false)]).toEqual(["full", "logo", "none  short"]);
+  });
+  it("M-5498: an exception without room gets some of a long name's, then what only describes the agent goes, and only then is it its dot", () => {
+    const at: Record<string, string> = {}, el = (o: object) => Object.assign(o, { setAttribute: (k: string, v: string) => { at[k] = v; }, removeAttribute: (k: string) => { delete at[k]; } });
+    const says = (missing: number, exception = true) => { const row = el({ clientWidth: 500, get scrollWidth() { return 500 + Math.max(0, missing - ({ tight: 18, alone: 106, dot: 162 }[at["data-state"]!] ?? 0)); }, querySelector: (q: string) => (exception && q === ".chat-exception" ? {} : null) });
+      chat.fitHeaderRow(row, el({ clientWidth: 20, scrollWidth: 20, querySelector: (q: string) => (q === ".cli-product-mark" ? {} : null) })); return at["data-state"]; };
+    expect([says(0), says(8), says(18), says(19), says(106), says(107), says(8, false)]).toEqual([undefined, "tight", "tight", "alone", "alone", "dot", undefined]);
   });
   it("an ID is cut at its start, so its telling end stays, on the button and on the text without one (Prism, #5900)", async () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8"), rtl = css.split("\n").filter((l) => l.includes("direction: rtl"));

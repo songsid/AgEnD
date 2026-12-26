@@ -949,10 +949,10 @@ describe("one toolbar row", () => {
   it("the board / list switch, search, Filter and Display are one row; the choice of view is remembered", async () => {
     await mount();
     expect(qa(".tb-view-bar").length).toBe(1);
-    // One row: the switch, the search field, then Filter, Display and the phone's 🔍 together (a phone puts them at the row's right).
+    // One row: the switch, the search field, then Views, Filter, Display, shortcuts (?) and the phone's 🔍 together.
     expect([...q(".tb-view-bar").children].map((el: any) => el.className.split(" ")[0])).toEqual(["tb-seg", "tb-search", "tb-view-actions"]);
-    expect([...q(".tb-view-actions").children].map((el: any) => el.className.split(" ")[0])).toEqual(["menu", "menu", "btn"]);
-    expect(qa(".tb-view-toggle button").map((b) => [text(b), b.getAttribute("aria-pressed")])).toEqual([["Board", "true"], ["List", "false"]]);
+    expect([...q(".tb-view-actions").children].map((el: any) => el.className.split(" ")[0])).toEqual(["menu", "menu", "menu", "btn", "btn"]);
+    expect(qa(".tb-view-toggle button").map((b) => [text(b), b.getAttribute("aria-pressed")])).toEqual([["Board", "true"], ["List", "false"], ["Command", "false"]]);
     await toggle("List");
     expect(q(".tb-columns")).toBeNull();
     expect(rows().length).toBeGreaterThan(0);
@@ -1386,7 +1386,7 @@ describe("the columns that do not fit the window", () => {
     const TOUCH = "@media (pointer: coarse), (max-width: 899px)";
     expect(mediaOf(".tb-name, .tb-progress, .tb-view-actions { display: contents; }").depth, "the wrappers: for every screen").toBe(0);
     expect(mediaOf(".tb-search-toggle { display: none; }").depth, "no 🔍 on a desk").toBe(0);
-    for (const needle of [".tb-bar-head { display: grid", ".tb-home > .tb-head { display: flex", ".tb-status-seg { display: flex", ".tb-find.is-closed { display: none; }", ".tb-col { padding: 0; border-width: 0"]) {
+    for (const needle of [".tb-bar-head { display: flex; flex-wrap: wrap", ".tb-home > .tb-head { display: flex", ".tb-status-seg { display: flex", ".tb-find.is-closed { display: none; }", ".tb-col { padding: 0; border-width: 0"]) {
       expect(mediaOf(needle), needle).toEqual({ depth: 1, query: PHONE });
     }
     for (const needle of [":is(.tb-head-back, .tb-bar-head .tb-head-actions .btn", ":is(.tb-search input)"]) expect(mediaOf(needle), needle).toEqual({ depth: 1, query: TOUCH });

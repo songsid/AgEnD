@@ -54,7 +54,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
         pending + " AND answer_id IS NULL", event.at);
       if (!row) throw new HubProtocolError("stale");
       db.prepare("UPDATE hub_room_posts SET stage='answered' WHERE id=?").run(row.reply_id);
-      agentAnswered(db, id);
+      agentAnswered(db, id, event.at);
       return true;
     case "answer":
       row = change("state='answered',reason_code=NULL,answer_id=?,answer_digest=?,answered_at=COALESCE(answered_at,?)",
@@ -62,7 +62,7 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
         event.answerId, event.digest, event.answer.at);
       if (!row) throw new HubProtocolError("stale");
       finish(db, row, event.answer);
-      agentAnswered(db, id);
+      agentAnswered(db, id, event.answer.at);
       return true;
     case "discard":
       // Pin late-answer identity for replay without publishing its content or replacing an answer.

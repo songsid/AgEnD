@@ -594,6 +594,14 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     expect([...r.detail().querySelectorAll(".shared-agent-setting input")].every((i: any) => i.disabled)).toBe(true);
   });
 
+  it.each(["cannot_answer_acp", "cannot_answer_windows"])("M-5527: while no question reaches the agent (%s), Details offers no one to add; removing, extending and pausing stay", async reason => {
+    const r = await rig({ ...owner(hubOf()), exposures: async () => [{ ...row("atlas", E1), enforceable: false, reason }, row("bolt", E2)] });
+    expect(r.detail().querySelector(".shared-agent-allow")).toBeNull(); expect(r.detail().querySelector(".shared-agent-add-form")).toBeNull();
+    expect(r.detail().querySelector(".shared-agent-remove")).not.toBeNull(); expect(r.detail().querySelector(".shared-agent-extend-toggle")).not.toBeNull();
+    expect(r.atlas().querySelector(".shared-agent-pause")).not.toBeNull();
+    const bolt = [...r.pg.root.querySelectorAll(".hub-exposure")].find((li: any) => li.textContent.includes("Bolt")) as any; expect(bolt.querySelector(".hub-contact-hint"), "the other row is as before").not.toBeNull();
+  });
+
   it("an older client without the at-once writes: no Remove, Pause or pause note; the S-324 parts stay", async () => {
     const o = owner(hubOf());
     for (const k of ["ownerRevoke", "ownerPause", "ownerIntro", "ownerQuota", "ownerFindableOff", "ownerRoomRemove"]) o[k] = undefined;

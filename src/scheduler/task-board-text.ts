@@ -52,6 +52,15 @@ export function cardText(board: TaskBoard, card: Card): string {
   const confirmer = confirmerOf(card);
   where.push(!card.needsReview ? "finish it yourself" : `${confirmer} confirms it`);
   lines.push(where.join(" · "));
+  if (card.subTopic) {
+    const sub = board.subTopicInfo(card.subTopic, card.subTopicKey);
+    if (sub) {
+      const bits = [`of ${sub.parent}`, sub.state, ...(sub.branch ? [`branch ${sub.branch}`] : [])];
+      lines.push(`sub-topic: ${card.subTopic} (${bits.join(", ")})`);
+    } else {
+      lines.push(`sub-topic: ${card.subTopic} (removed)`);
+    }
+  }
   // A card that can start says how it starts — the board shows who works on a card only once it is claimed.
   if (card.status === "open" && card.assignee && board.unmetDeps(card).length === 0) lines.push(`to start it: claim it first (task claim ${card.code}), then work — the board shows ${card.assignee} on it only once it is in progress`);
   // In review, what the confirmer would find missing; a main task that finished by itself (nobody confirms it), what its owner still fills in.
@@ -106,23 +115,30 @@ export function myWorkText(board: TaskBoard, name: string, work: MyWork): string
   const out: string[] = [];
   const section = (title: string, rows: string[]) => { if (rows.length) out.push(`${title}:`, ...rows.map((r) => ` ${r}`)); };
   const parentOf = (c: Card) => (c.parent ? ` (${board.codeOf(c.parent)})` : "");
-  section("sent back to you", work.sentBack.map(({ card, entry }) => `${card.code} ${card.title} — ${entry.author}: ${oneLine(entry.text, 160)}`));
-  section("in progress", work.doing.map((c) => `${c.code} ${c.title}${parentOf(c)}`));
+  const subTag = (c: Card) => {
+    if (!c.subTopic) return "";
+    const sub = board.subTopicInfo(c.subTopic, c.subTopicKey);
+    if (!sub) return "";
+    const br = sub.branch ? `, branch ${sub.branch}` : "";
+    return c.subTopic === name ? (sub.branch ? ` [branch: ${sub.branch}]` : "") : ` [sub-topic: ${c.subTopic}${br}]`;
+  };
+  section("sent back to you", work.sentBack.map(({ card, entry }) => `${card.code} ${card.title}${subTag(card)} — ${entry.author}: ${oneLine(entry.text, 160)}`));
+  section("in progress", work.doing.map((c) => `${c.code} ${c.title}${parentOf(c)}${subTag(c)}`));
   // Over its limit (a person moved them there); cards it opened for itself do not count (#2303).
   const over = board.overLimit(name);
   if (over) out.push(over.limit === 1
     ? ` ⚠ ${over.count} cards in progress: one at a time — finish one (or block it with a reason) before the next`
     : ` ⚠ ${over.count} cards in progress: at most ${over.limit} at a time — finish one (or block it with a reason) before the next`);
-  section("blocked", work.blocked.map((c) => `${c.code} ${c.title} — on: ${oneLine(c.blockedReason, 120)}`));
-  const waiting = (c: Card) => { const gap = wrapUpGap(c); return `${c.code} ${c.title}${gap ? ` — fill in before they confirm: ${gapText(gap, c.kind === "main")}` : ""}`; };
+  section("blocked", work.blocked.map((c) => `${c.code} ${c.title}${subTag(c)} — on: ${oneLine(c.blockedReason, 120)}`));
+  const waiting = (c: Card) => { const gap = wrapUpGap(c); return `${c.code} ${c.title}${subTag(c)}${gap ? ` — fill in before they confirm: ${gapText(gap, c.kind === "main")}` : ""}`; };
   section("waiting for the person's confirmation", work.review.filter(personReviews).map(waiting));
   section("waiting for confirmation", work.review.filter((c) => !personReviews(c)).map((c) => `${waiting(c)} — ${confirmerOf(c) === name ? "yours to confirm: move it to done" : `by ${confirmerOf(c)}`}`));
   // #2434: the cards it handed out that wait for its own confirmation (finish them: move to done, or back with a reason).
-  section("for you to confirm", board.toConfirm(name).map((c) => `${c.code} ${c.title}${c.assignee ? ` @${c.assignee}` : ""} — move it to done, or back to claimed with what is missing`));
-  section("ready to start", work.ready.map((c) => `${c.code} ${c.title}${parentOf(c)}${c.assignee ? "" : " (unassigned)"}`));
-  section("waiting on dependencies", work.waiting.map(({ card, waitsFor }) => `${card.code} ${card.title} — waits for ${waitsFor.join(", ")}`));
-  section("new comments", work.newComments.map(({ card, entries }) => `${card.code} ${card.title} — ${entries.length} from ${[...new Set(entries.map((e) => e.author))].join(", ")}`));
-  section("main tasks you coordinate", work.mains.map(({ card, progress }) => `${card.code} ${card.title} [${STATUS_WORD[card.status]}] sub tasks ${progress.done}/${progress.total}${progress.blocked ? `, ${progress.blocked} blocked` : ""}`));
+  section("for you to confirm", board.toConfirm(name).map((c) => `${c.code} ${c.title}${c.assignee ? ` @${c.assignee}` : ""}${subTag(c)} — move it to done, or back to claimed with what is missing`));
+  section("ready to start", work.ready.map((c) => `${c.code} ${c.title}${parentOf(c)}${subTag(c)}${c.assignee ? "" : " (unassigned)"}`));
+  section("waiting on dependencies", work.waiting.map(({ card, waitsFor }) => `${card.code} ${card.title}${subTag(card)} — waits for ${waitsFor.join(", ")}`));
+  section("new comments", work.newComments.map(({ card, entries }) => `${card.code} ${card.title}${subTag(card)} — ${entries.length} from ${[...new Set(entries.map((e) => e.author))].join(", ")}`));
+  section("main tasks you coordinate", work.mains.map(({ card, progress }) => `${card.code} ${card.title}${subTag(card)} [${STATUS_WORD[card.status]}] sub tasks ${progress.done}/${progress.total}${progress.blocked ? `, ${progress.blocked} blocked` : ""}`));
   return out.length ? `${name}'s work on the task board\n${out.join("\n")}` : `${name} has nothing on the task board. Cards assigned to you show up here.`;
 }
 

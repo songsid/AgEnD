@@ -48,8 +48,8 @@ async function fixture(opts: { language?: string; read?: Answer; prepare?: (body
 
 describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () => {
   it.each([
-    ["en", "Hub address", "Change address", "Check", "Confirm change", "Everyone signs in to the Hub's pages again", "Done. The Hub now answers at hub2.example.com."],
-    ["zh-TW", "Hub 位址", "變更位址", "檢查", "確認變更", "所有人（包括你）都要重新登入 Hub 網頁", "完成。Hub 現在使用 hub2.example.com"],
+    ["en", "Hub address", "Change address", "Check", "Confirm change", "Everyone signs in to the Hub's pages again", "Done. The Hub now answers at hub2.example.com:8443."],
+    ["zh-TW", "Hub 位址", "變更位址", "檢查", "確認變更", "所有人（包括你）都要重新登入 Hub 網頁", "完成。Hub 現在使用 hub2.example.com:8443"],
   ])("%s: shows today's address; one field, Check, then Confirm with the prepared ref; the Hub answers at the new address", async (language, title, change, check, confirm, effect, done) => {
     const f = await fixture({ language });
     expect(f.text()).toContain(title);
@@ -62,17 +62,17 @@ describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () =
     await f.type("#hubAddrNew", "hub2.example.com");
     expect(f.button(check)).toBeDefined(); await f.submit();
     await until(() => f.button(confirm));
-    // A new host name: a new self-signed certificate; the port follows the address (8443 was the address's own port).
+    // A new host name: a new self-signed certificate; no port was typed, so today's stays (M-5534), and the question names it.
     expect(f.calls[1]).toEqual({ path: "/api/settings/hub/web-address/prepare", method: "POST",
-      body: { origin: "https://hub2.example.com", listen: { host: "0.0.0.0", port: 443 }, certificate: { mode: "generate" } } });
+      body: { origin: "https://hub2.example.com:8443", listen: { host: "0.0.0.0", port: 8443 }, certificate: { mode: "generate" } } });
     expect(f.text()).toContain(effect);
-    expect(f.text()).toContain("hub.example.com:8443");                                    // from
+    expect((Array.from(f.q(".hub-addr-confirm").querySelectorAll("dd")) as any[]).slice(0, 2).map(d => d.textContent)).toEqual(["hub.example.com:8443", "hub2.example.com:8443"]);   // from, to
     expect(f.text()).toContain("12:34");                                                   // the new certificate's fingerprint
     await f.click(confirm);
     await until(() => f.text().includes(done));
     expect(f.calls[2]).toEqual({ path: "/api/settings/hub/web-address/commit", method: "POST", body: { ref: "r".repeat(32) } });
-    expect(f.q(".hub-web-address a.btn-primary").getAttribute("href")).toBe("https://hub2.example.com");
-    expect(f.q(".hub-addr-now a").textContent).toBe("hub2.example.com");                  // the card shows the new address
+    expect(f.q(".hub-web-address a.btn-primary").getAttribute("href")).toBe("https://hub2.example.com:8443");
+    expect(f.q(".hub-addr-now a").textContent).toBe("hub2.example.com:8443");                  // the card shows the new address
     expect(f.calls).toHaveLength(3);
   });
 
@@ -106,7 +106,7 @@ describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () =
     await f.type("#hubAddrCertPem", CERT);
     await f.type("#hubAddrKeyPem", KEY);
     await f.submit();
-    expect(f.calls[1]!.body).toEqual({ origin: "https://hub2.example.com", listen: { host: "127.0.0.1", port: 9000 },
+    expect(f.calls[1]!.body).toEqual({ origin: "https://hub2.example.com:8443", listen: { host: "127.0.0.1", port: 9000 },
       certificate: { mode: "import", certPem: CERT, keyPem: KEY } });
     await f.click("Back");
     expect(f.q("#hubAddrKeyPem").value).toBe("");                                          // sent once, not kept in the page
@@ -169,7 +169,28 @@ describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () =
     expect(f.q(".hub-web-address a.btn-primary")).toBeNull();
     answer = { body: { ok: true, origin: "https://hub3.example.com", state: "saved_unavailable" } };
     await f.click("Change address"); await f.type("#hubAddrNew", "hub3.example.com"); await f.submit(); await f.click("Confirm change");
-    expect(f.text()).toContain("Saved, but the Hub doesn't answer at the new address yet. Check that nothing else uses port 443");
+    expect(f.text()).toContain("Saved, but the Hub doesn't answer at the new address yet. Check that nothing else uses port 8443");
+  });
+
+  // M-5534: a Hub set up on 19443 must not move to 443 because somebody typed its name again.
+  it.each([["hub.example.com", "https://hub.example.com:19443"], ["https://hub2.example.com", "https://hub2.example.com:19443"], ["hub.example.com:443", "https://hub.example.com"], ["https://hub.example.com:443/ui/hub", "https://hub.example.com"],
+    ["hub.example.com:8443", "https://hub.example.com:8443"], ["[2001:db8::5]", "https://[2001:db8::5]:19443"], ["http://hub.example.com", null], ["", null]])("on port 19443, %j means %s", async (typed, origin) => {
+    const { typedAddress } = await import("/ui/js/settings-hub-address-port.js"); expect(typedAddress(typed, "https://hub.example.com:19443")).toBe(origin);
+  });
+  it("a Hub on 443 stays there, and the question says 443", async () => {
+    const f = await fixture({ read: { body: { ...NOW, origin: "https://hub.example.com", listen: { host: "0.0.0.0", port: 443 } } } });
+    await f.click("Change address"); expect(f.text()).toContain("Without a port, the Hub stays on port 443. For another port, add a colon and its number, for example :8443.");
+    await f.type("#hubAddrNew", "hub2.example.com"); await f.submit(); expect(f.calls[1]!.body).toMatchObject({ origin: "https://hub2.example.com", listen: { port: 443 } });
+    expect(f.q(".hub-addr-confirm strong").textContent).toBe("hub2.example.com:443");
+  });
+  it("an address breaks before its port, never inside the number", async () => {
+    const f = await fixture(); await f.click("Change address"); await f.type("#hubAddrNew", "hub2.example.com"); await f.submit();
+    expect((Array.from(f.pg.root.querySelectorAll(".hub-addr-port")) as any[]).map(e => e.textContent)).toEqual([":8443", ":8443", ":8443"]); expect(f.q(".hub-addr-confirm strong").textContent).toBe("hub2.example.com:8443");
+    const { HostPort } = await import("/ui/js/settings-hub-address-port.js"); expect([HostPort({ text: "hub.example.com" }), HostPort({ text: "" }), HostPort({})]).toEqual(["hub.example.com", "", ""]);
+  });
+  it("typing today's name again changes nothing, and says so; the hint names today's port", async () => {
+    const f = await fixture(); await f.click("Change address"); expect(f.text()).toContain("Without a port, the Hub stays on port 8443. For another port, add a colon and its number, for example :443.");
+    await f.type("#hubAddrNew", "hub.example.com"); await f.submit(); expect(f.q('[role="alert"]').textContent).toContain("That is already the Hub's address."); expect(f.calls).toHaveLength(1);
   });
 
   it("someone who is not this computer's host owner sees no card", async () => {

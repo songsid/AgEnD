@@ -15,7 +15,7 @@
  * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
  * delivery is accepted.
  */
-import { checkWorkspace, ownWorkspace, workspaceHead, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
+import { checkWorkspace, MAIN_BRANCH_REFUSAL, ownWorkspace, resolveMainCommit, workspaceHead, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -112,6 +112,8 @@ export interface SubTopicStart {
   summary?: string;
   /** The web request's admission, asked again at the create's commit. */
   stillAdmitted?: () => boolean;
+  /** Git worktree start point: "head" (default, chat sub-topics) or "main" (task card sub-topics). */
+  startFrom?: "head" | "main";
 }
 
 export interface SubTopicProposal { discordMessage?: import("./sub-topic-proposal-discord.js").ProposalMessage; id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
@@ -221,6 +223,13 @@ export class SubTopicController {
       release: key => this.releaseCarry(key),
     };
   }
+  /** M-5518: the children whose conclusion hasn't reached `parent` yet: held, or in a delivery that isn't delivered. */
+  waitingConclusions(parent: string): string[] {
+    const owner = this.config(parent)?.agent_nonce;
+    if (!owner) return [];
+    this.settleCarries("nonce:" + owner);
+    return [...new Set((this.notes.get("nonce:" + owner) ?? []).filter(n => n.kind === "closed").map(n => n.child))];
+  }
   /** A carry moves to the receipt made for its delivery. */
   rebindCarry(from: string, to: string): void { for (const c of this.carried.values()) if (c.key === from) c.key = to; }
   /** The delivery didn't go: its notes are held again. */
@@ -299,16 +308,31 @@ export class SubTopicController {
     try { name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n))); }
     catch { return { error: WORKSPACE_REFUSAL }; }
     const parentDir = parentConfig.working_directory.replace(/^~/, process.env.HOME || "~");
+    const startFrom = input.startFrom === "main" ? "main" : "head";
     let top: string | null = null;
     const managed = ownWorkspace(this.host.agendHome, input.parent, parentDir);
-    let managedHead: string | null = null;
+    let resolvedStartPoint: string | null = null;
     if (managed) {
       try {
-        managedHead = await workspaceHead(this.host.agendHome, input.parent, name, (cwd, args) => this.host.git(cwd, args));
-        if (managedHead) top = parentDir;
-      } catch { return { error: WORKSPACE_REFUSAL }; }
+        resolvedStartPoint = await workspaceHead(this.host.agendHome, input.parent, name, (cwd, args) => this.host.git(cwd, args), startFrom);
+        if (resolvedStartPoint) top = parentDir;
+      } catch (err) {
+        if ((err as Error)?.message === MAIN_BRANCH_REFUSAL) return { error: MAIN_BRANCH_REFUSAL, code: "sub_topic_main_missing" };
+        return { error: WORKSPACE_REFUSAL };
+      }
     } else {
       try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+      if (top && startFrom === "main") {
+        resolvedStartPoint = await resolveMainCommit(top, (cwd, args) => this.host.git(cwd, args));
+        if (!resolvedStartPoint) {
+          // Only an unborn repository (no commits at all) falls through to the empty-folder path;
+          // never fall back to the parent's current HEAD when main is missing.
+          const hasHead = await this.host.git(top, ["rev-parse", "--verify", "HEAD^{commit}"]).then(s => !!s.trim()).catch(() => false);
+          const hasRefs = await this.host.git(top, ["for-each-ref", "--count=1"]).then(s => !!s.trim()).catch(() => true);
+          if (!hasHead && !hasRefs) top = null;
+          else return { error: MAIN_BRANCH_REFUSAL, code: "sub_topic_main_missing" };
+        }
+      }
     }
 
     const inherited: Partial<InstanceConfig> = {};
@@ -319,7 +343,7 @@ export class SubTopicController {
       folder = "worktree";
       branch = subTopicBranch(input.parent, title, name);
       try { await this.host.git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); branch = `${branch}-${name}`; } catch { /* free */ }
-      const head = managedHead ?? (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+      const head = resolvedStartPoint ?? (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
       childDir = managed ? join(subTopicsRoot, name) : join(dirname(top), `${basename(top)}-${name}`);
       Object.assign(args, { directory: top, branch, worktree_path: childDir, ...(head ? { start_point: head } : {}) });
     } else {
@@ -338,7 +362,7 @@ export class SubTopicController {
     const record: SubTopicRecord = {
       ...(classic ? { room: pin } : {}),
       ...(input.discord === false ? { discord: false } : {}),
-      title, started_by: input.startedBy, started_at: this.iso(), state: "open", folder,
+      title, started_by: input.startedBy, started_at: this.iso(), key: randomBytes(12).toString("base64url"), state: "open", folder,
       ...(branch ? { branch } : {}), ...(input.branchMessage ? { branch_message: input.branchMessage } : {}),
     };
     // Tracked paths aren't copied: the worktree has them from git.

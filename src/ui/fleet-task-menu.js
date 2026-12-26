@@ -9,6 +9,12 @@ import { html, useEffect, useLayoutEffect, useRef } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { COLUMNS, followsSubs, waitsForYou } from "./fleet-task-common.js";
+// M-4548: StatusIcon is a new export on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const MenuStatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+import { hasBlockingOverlay, isEditableTarget, isImeComposing } from "./fleet-task-shortcuts.js";
 
 register("taskmenu", {
   en: {
@@ -91,11 +97,11 @@ export function cardAt(e) {
   return el ? { id: el.getAttribute("data-tile") || el.getAttribute("data-row") || el.getAttribute("data-wait"), el } : null;
 }
 
-/** The cards in the page's order — the board's columns, the list's rows, the waiting rows — each once. */
+/** The cards in the page's order — the board's columns, the list's rows, the Command view's cards, the waiting rows — each once. */
 export function pageOrder(root = globalThis.document) {
   if (!root || typeof root.querySelectorAll !== "function") return [];
-  const ids = [...root.querySelectorAll(".tb [data-tile], .tb [data-row], .tb [data-wait]")]
-    .map((el) => el.getAttribute("data-tile") || el.getAttribute("data-row") || el.getAttribute("data-wait"));
+  const ids = [...root.querySelectorAll(".tb [data-tile], .tb [data-row], .tb [data-wait], .tb [data-ask-card], .tb [data-card]")]
+    .map((el) => el.getAttribute("data-tile") || el.getAttribute("data-row") || el.getAttribute("data-wait") || el.getAttribute("data-ask-card") || el.getAttribute("data-card"));
   return [...new Set(ids.filter(Boolean))];
 }
 
@@ -160,19 +166,19 @@ export function CardMenu({ at, items, label, onClose }) {
         ? html`<button key=${item.key} type="button" role="menuitemradio" aria-checked=${item.checked ? "true" : "false"} class="menu-item menu-radio" onClick=${() => choose(item)}>
           <span class="menu-tick" aria-hidden="true">${item.checked ? html`<${Icon} name="check" size=${16} />` : null}</span><span>${item.label}</span></button>`
         : html`<button key=${item.key} type="button" role="menuitem" class=${`menu-item${item.danger ? " danger" : ""}`} onClick=${() => choose(item)}>
-          ${item.dot ? html`<span class=${`tb-dot st-${item.dot}`} aria-hidden="true"></span>` : item.icon ? html`<${Icon} name=${item.icon} size=${16} />` : null}<span>${item.label}</span></button>`)}
+          ${item.dot ? html`<${MenuStatusIcon} status=${item.dot} size=${14} />` : item.icon ? html`<${Icon} name=${item.icon} size=${16} />` : null}<span>${item.label}</span></button>`)}
   </div>`;
 }
 
 /** The open card's Previous / Next, with where it is ("3 of 12"), for the dialog's header. */
 export function StepButtons({ steps, onOpen }) {
-  // K / J step as Linear's do — not while typing (a field, a select, an editable text) nor with a modifier.
+  // [ / ] and K / J step between cards — never while typing, composing IME, holding modifiers, or over an open dialog/menu.
   useEffect(() => {
     const onKey = (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== "j" && e.key !== "k")) return;
-      const el = e.target;
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""))) return;
-      const to = e.key === "j" ? steps.next : steps.prev;
+      if (e.defaultPrevented || isImeComposing(e) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key !== "j" && e.key !== "k" && e.key !== "[" && e.key !== "]") return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement) || hasBlockingOverlay(document)) return;
+      const to = (e.key === "j" || e.key === "]") ? steps.next : steps.prev;
       if (!to) return;
       e.preventDefault();
       onOpen(to);

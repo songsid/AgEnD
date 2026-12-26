@@ -165,7 +165,7 @@ const timeOf = (entry) => html`<time class="muted tl-time" dateTime=${entry.at} 
  * with an icon (a status change's is the status's), the sentence and the time, no box. `who`: the board's cards and the project's
  * lead, for the avatar's info card.
  */
-function Entry({ entry, describe, who, ctx = null, reply = false, root = false, resolved = false }) {
+function Entry({ entry, describe, who, ctx = null, mdOpts = null, onOpen = null, reply = false, root = false, resolved = false }) {
   const time = timeOf(entry);
   const agent = entry.by === "instance";
   const mark = agent ? " by-agent" : "";
@@ -179,7 +179,7 @@ function Entry({ entry, describe, who, ctx = null, reply = false, root = false, 
       return html`<li id=${`c${entry.id}`} data-comment=${entry.id} class=${`tl-item tl-card tl-comment tl-deleted${reply ? " tl-reply" : ""}${lit}`}>
         <p class="tl-gone muted"><${Icon} name="trash" size=${14} /><span>${t("taskthread.deleted")}</span>${time}</p></li>`;
     }
-    const body = commentHtml(entry.text);
+    const body = commentHtml(entry.text, mdOpts || undefined);
     const editing = here.editing === entry.id && ctx;
     return html`<li id=${entry.id !== undefined ? `c${entry.id}` : undefined} data-comment=${entry.id} class=${`tl-item tl-card tl-comment${entry.authorKind === "person" ? " person" : ""}${mark}${reply ? " tl-reply" : ""}${lit}`}>
       <div class="tl-head">${author}${agent ? html`<${AgentTag} />` : null}
@@ -189,7 +189,7 @@ function Entry({ entry, describe, who, ctx = null, reply = false, root = false, 
         ${time}${entry.editedAt ? html`<span class="muted tl-edited" title=${t("taskthread.editedTip", fullTime(entry.editedAt))}>${t("taskthread.edited")}</span>` : null}
         ${entry.id !== undefined && ctx ? html`<${CommentTools} entry=${entry} ctx=${here} act=${(name) => ctx.act(entry, name)} />` : null}</div>
       ${editing ? html`<${EditBox} entry=${entry} onSave=${(text) => ctx.edit(entry, text)} onCancel=${() => ctx.stop("editing")} />`
-        : body ? html`<${MdBody} body=${body} />` : html`<div class="tl-body">${entry.text}</div>`}
+        : body ? html`<${MdBody} body=${body} onOpenCard=${onOpen} />` : html`<div class="tl-body">${entry.text}</div>`}
       ${entry.files && entry.files.length ? html`<${FileList} files=${entry.files} cls="tl-files" />` : null}
       ${ctx && here.wake && entry.wakes ? html`<${WakeStatus} entry=${entry} comments=${here.wake.comments} states=${here.wake.states} onOpen=${here.wake.open} />` : null}
       ${ctx && entry.id !== undefined ? html`<${ReactionBar} entry=${entry} ctx=${here} onReact=${(emoji, on) => ctx.react(entry, emoji, on)} />` : null}
@@ -224,7 +224,7 @@ const brief = (text, max = 80) => { const chars = [...String(text || "").replace
  * is drawn under its thread's first comment, indented; a resolved thread folds into one line that opens again. `names`: the fleet's
  * instances [{ name, off }] for the recipient chip of an inline reply. `fresh`: the numbers of the comments that are new for this person (tagged).
  */
-export function Timeline({ detail, describe, cards = [], lead = null, thread = null, names = [], fresh = [] }) {
+export function Timeline({ detail, describe, cards = [], lead = null, thread = null, names = [], fresh = [], onOpen = null }) {
   const [filter, setFilter] = useState("all");
   const [toggled, setToggled] = useState({});
   const [ui, setUi] = useState({ replying: null, editing: null, picking: null });
@@ -233,6 +233,13 @@ export function Timeline({ detail, describe, cards = [], lead = null, thread = n
   const comments = all.filter((e) => e.type === "comment");
   const byId = new Map(comments.filter((e) => e.id !== undefined).map((e) => [e.id, e]));
   const card = detail && detail.card;
+  // Highlight @mentions (visible fleet instances only) and #M-n / #S-n card references (visible board cards only — never leaks hidden cards over public links).
+  const cardMap = new Map((cards || []).map((c) => [c.id, c]));
+  const mentionLabels = (names || []).map((n) => (typeof n === "string" ? n : n && n.name)).filter(Boolean).map((n) => `@${n}`);
+  const mdOpts = {
+    ...(mentionLabels.length ? { mentionLabels } : {}),
+    ...(cardMap.size ? { taskRefs: (code) => { const c = cardMap.get(code); return c ? { title: c.title, status: c.status, statusLabel: t(`tasks.${c.status}`) } : null; } } : {}),
+  };
   // The number of entries on a filter button is the number of lines the list shows for it: a run of equal history lines is one.
   const count = (f) => collapseEvents(timelineShown(all, f), describe).length;
   const shown = threadize(collapseEvents(timelineShown(all, filter), describe), comments);
@@ -300,7 +307,7 @@ export function Timeline({ detail, describe, cards = [], lead = null, thread = n
 
   /** A comment, with the replies under it (and the box that answers one); a resolved thread is one line until it is opened. */
   function commentRow(entry) {
-    if (!ctx) return html`<${Entry} key=${entry.key} entry=${entry} describe=${describe} who=${who} />`;
+    if (!ctx) return html`<${Entry} key=${entry.key} entry=${entry} describe=${describe} who=${who} mdOpts=${mdOpts} onOpen=${onOpen} />`;
     const replies = entry.replies || [];
     const first = entry.parentId === undefined;
     const open = toggled[`t${entry.id}`] === true;
@@ -312,15 +319,15 @@ export function Timeline({ detail, describe, cards = [], lead = null, thread = n
         <span class="tl-resolved-text"><b>${t("taskthread.resolved")}</b> · ${entry.resolved.by ? t("taskthread.resolvedBy", entry.resolved.by) : ""} · ${entry.who}: ${brief(entry.text)}${n ? ` · ${n === 1 ? t("taskthread.replyOne") : t("taskthread.replyCount", n)}` : ""}</span></button></li>`;
     }
     const replyingHere = ui.replying !== null && (ui.replying === entry.id || replies.some((r) => r.id === ui.replying));
-    if (!replies.length && !replyingHere && !entry.resolved) return html`<${Entry} key=${entry.key} entry=${entry} describe=${describe} who=${who} ctx=${ctx} root=${first} />`;
+    if (!replies.length && !replyingHere && !entry.resolved) return html`<${Entry} key=${entry.key} entry=${entry} describe=${describe} who=${who} ctx=${ctx} mdOpts=${mdOpts} onOpen=${onOpen} root=${first} />`;
     const target = replyingHere ? byId.get(ui.replying) : null;
     const groups = replyingHere ? recipientGroups({ card, detail, fleet: names }) : [];
     return html`<li key=${entry.key} class="tl-item tl-thread">
       ${entry.resolved ? html`<div class="tl-resolved-note muted"><${Icon} name="check" size=${14} /><span>${entry.resolved.by ? t("taskthread.resolvedBy", entry.resolved.by) : t("taskthread.resolved")}</span>
         <button type="button" class="tb-link" onClick=${() => setToggled((cur) => ({ ...cur, [`t${entry.id}`]: false }))}>${t("taskthread.hideThread")}</button></div>` : null}
       <ol class="tl-thread-list">
-        <${Entry} entry=${entry} describe=${describe} who=${who} ctx=${ctx} root=${first} resolved=${!!entry.resolved} />
-        ${replies.map((r) => html`<${Entry} key=${r.key} entry=${r} describe=${describe} who=${who} ctx=${ctx} reply />`)}
+        <${Entry} entry=${entry} describe=${describe} who=${who} ctx=${ctx} mdOpts=${mdOpts} onOpen=${onOpen} root=${first} resolved=${!!entry.resolved} />
+        ${replies.map((r) => html`<${Entry} key=${r.key} entry=${r} describe=${describe} who=${who} ctx=${ctx} mdOpts=${mdOpts} onOpen=${onOpen} reply />`)}
         ${target ? html`<li class="tl-reply-box" key="reply-box">
           <${Composer} variant="reply" autoFocus names=${names} placeholder=${t("taskthread.replyTo", target.who)} recipients=${{ groups, initial: defaultRecipient({ card, reply: target, fleet: names }) }}
             onCancel=${() => ctx.stop("replying")} onSend=${async (text, to) => { const r = await thread.send(text, { replyTo: target.id, to: to ? [to] : [] }); if (r === "ok") ctx.stop("replying"); return r; }} /></li>` : null}

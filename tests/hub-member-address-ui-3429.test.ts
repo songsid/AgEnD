@@ -63,6 +63,11 @@ describe("#3429 Settings → Hub → Fleet connection address", () => {
     expect(f.q(".hub-addr-now code").textContent).toBe("hub.example.com:9555");
     expect(f.q(".hub-addr-now").textContent).toContain("2");                                         // both followed: still connected
   });
+  it("M-5534: a name without a port keeps the port the Fleets use, and the question names it", async () => {
+    const f = await fixture({}); await f.click("Change connection address"); expect(f.text()).toContain("Without a port, Fleets keep using port 9443. For another port, add a colon and its number, for example :443.");
+    await f.type("#hubMemberNew", "members.example.com"); await f.submit(); expect(f.calls[1]!.body).toEqual({ origin: "https://members.example.com:9443", listen: { host: "0.0.0.0", port: 9443 } });
+    expect(f.text()).toContain("members.example.com:9443");
+  });
   it("after a change, the Fleets that must reconnect no longer count as connected", async () => {
     const f = await fixture({ commit: () => ({ body: { ok: true, origin: "https://hub.example.com:9555", followed: 1, reconnect: [{ id: FLEETS[1]!.id, label: "Bob Fleet" }], state: "ready" } }) });
     await f.click("Change connection address"); await f.type("#hubMemberNew", "hub.example.com:9555"); await f.submit(); await f.click("Confirm change");

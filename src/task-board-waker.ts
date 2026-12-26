@@ -39,6 +39,16 @@ export interface TaskBoardWakerDeps {
    * on tells it to start with `task mine`. Absent: no one has it off.
    */
   boardOff?(name: string): boolean;
+  /**
+   * Whether this instance is a sub-topic that is archived or closing (and therefore cannot receive messages).
+   * Asked before flushing notices so the waker never attempts futile wakes or error spam against closed sub-topics.
+   */
+  subTopicClosed?(name: string): "archived" | "closing" | null;
+  /**
+   * Current non-reused key of a live sub-topic instance (or null when absent / not a sub-topic).
+   * Prevents waking a later same-named sub-topic for a card bound to a deleted earlier one.
+   */
+  subTopicKey?(name: string): string | null;
   /** What of a wake still stands now (TaskBoard.wakeHolds), and the card, to say what it lacks. */
   holds(wake: Wake): Wake | null;
   card(uuid: string): Card | undefined;
@@ -426,11 +436,24 @@ export class TaskBoardWaker {
       for (const w of batch.wakes.values()) this.settle(instance, w, { skip: "board_off" });
       return;
     }
+    const closedSubTopic = this.deps.subTopicClosed?.(instance);
+    if (closedSubTopic) {
+      this.deps.log("info", "Task board news not sent: the sub-topic is not open", { instance, state: closedSubTopic });
+      for (const w of batch.wakes.values()) this.settle(instance, w, { skip: "sub_topic_closed" });
+      return;
+    }
     // Only what still holds as it goes out: not finished meanwhile, still theirs, still waiting on them.
     const wakes: Wake[] = [];
+    const liveSubKey = this.deps.subTopicKey ? this.deps.subTopicKey(instance) : undefined;
     for (const gathered of batch.wakes.values()) {
       const held = this.deps.holds(gathered);
       if (!held) { this.settle(instance, gathered, { skip: "not_waiting" }); continue; }
+      const card = this.deps.card(held.uuid);
+      if (card && card.subTopic === instance && card.subTopicKey && liveSubKey !== undefined && liveSubKey !== card.subTopicKey) {
+        this.deps.log("info", "Task board news not sent: the bound sub-topic was replaced", { instance, card: held.code });
+        this.settle(instance, gathered, { skip: "sub_topic_closed" });
+        continue;
+      }
       // The card started (or was given away) while the news gathered: the handoff no longer stands, whatever else of the news does.
       if (gathered.reasons.some(isHandoff) && !held.reasons.some(isHandoff)) this.settle(instance, gathered, { skip: "not_waiting" }, "handoff");
       const reach = this.contactHolds(instance, held);

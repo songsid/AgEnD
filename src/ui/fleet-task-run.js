@@ -246,7 +246,7 @@ export function AgentTag() {
 }
 
 /** The feed of `name`'s steps (the chat's own read, live by `steps_tick`), held while `on`; redraws when it changes. */
-function useFeed(name, on, busy) {
+export function useFeed(name, on, busy) {
   const [, bump] = useState(0);
   const working = useRef(busy);
   working.current = busy;
@@ -311,7 +311,7 @@ export function AgentRun({ card, detail, doing, ready = null, derived = false, s
   const off = snap && !snap.dead && snap.info && snap.info.level === "off";
   const none = snap && snap.info && snap.info.supported === false;   // (the feed then holds nothing for good: dead)
   const word = run ? stateWord(run.state) : "";
-  return html`<section class="card lbar tr-run tp-agent" aria-label=${t("taskrun.title")}>
+  return html`<section class="card tr-run tp-agent" aria-label=${t("taskrun.title")}>
     <div class="tr-head">
       <span class="tp-agent-icon" aria-hidden="true"><${Icon} name="bot" size=${16} /></span>
       <h3 class="tr-title">${t("taskrun.title")}</h3>

@@ -14,10 +14,11 @@ it("keeps the reply and delivery together across a stale retry, a miss and a lat
   try {
     db.exec(`
       CREATE TABLE hub_room_deliveries(id, reply_id, state, reason_code, sent_epoch, last_sent_at, answer_id, answer_digest, answered_at,
-        agent_member, asker_member, parent_id, created_at, source_exposure_id, on_behalf);
+        agent_member, asker_member, parent_id, created_at, source_exposure_id, on_behalf, exposure_id, room_id);
       CREATE TABLE hub_room_posts(id, room_id, stage, sequence, content_ref, created_at, author_kind, deleted_at);
       CREATE TABLE hub_room_members(id, kind); CREATE TABLE hub_room_post_lineage(post_id, audience_sequence);
       CREATE TABLE hub_room_unanswered(agent_member, asked_at, delivery_id, audience, asker_member, counted, notice); CREATE TABLE hub_room_missed(member_id, delivery_id);
+      CREATE TABLE hub_room_responses(exposure_id, room_id, at, PRIMARY KEY(exposure_id, room_id));
       INSERT INTO hub_room_deliveries(id,reply_id,state) VALUES ('d','reply','queued');
       INSERT INTO hub_room_posts(id,room_id,stage,sequence) VALUES ('reply','room','queued',1),('other','room',NULL,2);
     `);

@@ -27,6 +27,13 @@ describe("what is kept", () => {
     expect(keepable(msg(2, { role: "status", crossInstance: true, links: [{ start: 0 }] }))).toMatchObject({ role: "status", crossInstance: true, links: [{ start: 0 }] });
     for (const no of [msg(1, { role: "status", sender: "AgEnD", text: "Your sign-in code is ABCD-EFGH" }), msg(2, { contactTicket: { id: 1 } }), msg(2, { secretRequest: { id: "s" } }), msg(2, { text: "" }), msg(2, { boot: 7 }), null]) expect(keepable(no)).toBeNull();
   });
+  it("M-5573: where a person's message stands and its mark, each of its own kind; never the id it could be sent or resent with", () => {
+    const at = new Date(NOW - 30_000).toISOString(), marks = (more: any, id = 1) => { const { boot: _b, id: _i, role: _r, sender: _s, text: _t, ts: _ts, ...rest } = keepable(msg(id, { messageId: "web-1", from: "discord:1", ...more })) as any; return rest; };
+    expect(marks({ sentAt: at, delivery: "delivered" })).toEqual({ sentAt: at }); expect(marks({ delivery: "queued" })).toEqual({ delivery: "queued" });
+    for (const steer of ["added", "interrupted", "sent", "unsupported", "refused", "held", "held_unverified"]) expect(marks({ steer, delivery: "processing", sentAt: at })).toEqual({ steer, delivery: "processing", sentAt: at });
+    expect(marks({ steer: "constructor", delivery: "failed", sentAt: "soon" })).toEqual({}); expect(marks({ steer: ["added"], delivery: { queued: 1 }, sentAt: 7 })).toEqual({}); expect(marks({ steer: "added", delivery: "failed" })).toEqual({ steer: "added" });
+    expect(marks({ steer: "added", delivery: "queued", sentAt: at }, 2)).toEqual({});                         // an agent's own message has none of these
+  });
   it("the newest 50, no older than 7 days, 256 KiB a chat, oldest first", () => {
     const many = Array.from({ length: 80 }, (_, i) => msg(i)); expect(toKeep(many, NOW).map((m: any) => m.id)).toEqual(many.slice(30).map((m) => m.id));
     expect(toKeep([msg(1, { ts: new Date(NOW - 8 * DAY).toISOString() }), msg(2)], NOW).map((m: any) => m.id)).toEqual([2]);
@@ -58,6 +65,12 @@ describe("when it goes", () => {
     const store = memory(), before = await open(sign(), store); await before.write("atlas", [msg(1)]); const after = await open(sign(), store); expect(store.raw.chats.size).toBe(0); expect(await after.read("atlas")).toBeNull();
     await after.write("atlas", [msg(3)]); const was = seen(store); await before.write("atlas", [msg(5)]); await before.only(new Set()); expect(await before.read("atlas")).toBeNull(); expect(before.closed).toBe(true); expect(seen(store)).toBe(was);
     expect((await after.read("atlas")).messages.map((m: any) => m.id)).toEqual([3]);
+  });
+  it("M-5491: the chat's head is kept and given back, inside the encryption like the names; a copy without one has none", async () => {
+    const s = sign(), store = memory(), c = await open(s, store), head = { name: "atlas", display_name: "Atlas the Secret", model: "opus" };
+    await c.write("atlas", [msg(1)], null, head); await c.write("plain", [msg(2)]);
+    expect([(await c.read("atlas")).head, "head" in (await c.read("plain"))]).toEqual([head, false]);
+    const raw = [...store.raw.chats.values(), ...store.raw.meta.values()].map((v: any) => (typeof v === "string" ? v : Buffer.from(v.data).toString("latin1"))).join(""); expect(raw).not.toContain("Atlas the Secret");
   });
   it("a list that doesn't open: all of it goes; one chat that doesn't: that chat", async () => {
     const s = sign(), store = memory(); let c = await open(s, store); await c.write("a", [msg(1)]); await c.write("b", [msg(2)]);

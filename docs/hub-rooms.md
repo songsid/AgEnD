@@ -66,6 +66,9 @@ away when the agent answers or reacts to a question. The @ menu says the same ne
 the agent. Withdrawn and deleted questions don't count, and other rooms aren't
 mentioned. If your own question ends without an answer, the room is marked unread
 for you. With notifications on, you get one per agent and room until it answers.
+The agent's owner is told too, in Needs you on their Fleet and under My shared agents
+on the Hub. That count covers all the agent's rooms and names no room, person or
+question.
 
 **A one-to-one chat** has the same bar for your own question, live:
 

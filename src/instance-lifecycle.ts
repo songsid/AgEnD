@@ -437,6 +437,8 @@ export interface LifecycleContext {
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
   noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void;
+  /** #3731: a web message that asked to interject went another way (see WebSteerState). */
+  reportSteer?(instanceName: string, messageId: string, steer: "interrupted" | "refused" | "held" | "held_unverified"): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
   statusEmojiAvoidList?(instanceName: string): string[];
   startPersistedPausedInstance(name: string, transition?: TransitionHandle): Promise<void>;
@@ -957,6 +959,9 @@ export class InstanceLifecycle {
     return promise;
   }
 
+  /** M-5487: the next question asks the CLI again: a person says that they have just signed in. */
+  forgetAuthVerdict(backend: string, profile: string | null): void { this.authVerifyCache.delete(InstanceLifecycle.loginKey(backend, profile)); }
+
   /**
    * Startup pre-flight: warm the per-backend auth verification cache so the
    * detectors that fire seconds later (login-screen scan, MCP-died gate) get an
@@ -1240,6 +1245,10 @@ export class InstanceLifecycle {
     daemon.on("message_delivered", (data: { chatId: string; messageId: string; threadId?: string }) => {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "processing", data.threadId);
     });
+    // #3731: a message that asked to interject went another way than first said (the turn was cut short, the CLI refused it, or it was held).
+    daemon.on("message_steered", safeHandler((data: { messageId: string; steer: string }) => {
+      if (data && (data.steer === "interrupted" || data.steer === "refused" || data.steer === "held" || data.steer === "held_unverified")) this.ctx.reportSteer?.(name, data.messageId, data.steer);
+    }, this.ctx.logger, `daemon.message_steered[${name}]`));
     daemon.on("message_confirmed", (data: { chatId: string; messageId: string; threadId?: string }) => {
       if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, data.chatId, data.messageId, "delivered", data.threadId);
       else this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "delivered", data.threadId);
@@ -2340,6 +2349,7 @@ export class InstanceLifecycle {
       model: p.config.model,
       effort: (p.config as InstanceConfig & { effort?: string }).effort,
       skipPermissions: p.config.skipPermissions !== false,
+      cpuPriority: p.config.cpu_priority,
       ...(this.ctx.signInHint ? { signInHint: (label: string) => this.ctx.signInHint!(p.backendName, label) } : {}),
       mcpServers: [],
       logger: this.ctx.logger,
@@ -2619,6 +2629,13 @@ export class InstanceLifecycle {
       await daemon.abortStartup().catch(err =>
         this.ctx.logger.warn({ err, name }, "Failed to dispose a superseded start"));
       throw new SupersededStartError(name);
+    }
+    // M-5516: the room may have been switched to restricted while this start was on its way. A terminal agent then says it needs
+    // a restart; an ACP one can't take the limits and isn't registered.
+    try { this.ctx.configureClassicRestriction?.(name, daemon); }
+    catch (refused) {
+      await daemon.abortStartup().catch(err => this.ctx.logger.warn({ err, name }, "Failed to dispose a start its room no longer allows"));
+      throw refused;
     }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);

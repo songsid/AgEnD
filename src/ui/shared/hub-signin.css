@@ -9,6 +9,7 @@ body.hub-signed-out #sidebar, body.hub-signed-out nav.tabs { visibility: hidden;
 .hub-signin-brand { display: flex; flex-direction: column; gap: 2px; margin: 0 0 18px; }
 .hub-signin-brand strong { font-size: var(--fs-lg); font-weight: var(--fw-bold); }
 .hub-signin-brand span { color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.hub-signin-card [role="alert"] { word-break: keep-all; overflow-wrap: anywhere; }   /* M-5075: Chinese breaks at its punctuation, not inside 管理員 */
 .hub-signin-card h1 { margin: 0 0 6px; font-size: var(--fs-xl); font-weight: var(--fw-semibold); }
 .hub-signin-lead { margin: 0 0 18px; color: var(--text-2); }
 /* M-3108: the Preview line under the lead, with the same gap before the form. */

@@ -337,11 +337,44 @@ const restartPending = (): ActivationOutcome => ({ ok: false, pending: true, sto
 // Both snapshots are fully read systemd environments. Unlike a plist's declared subset, additions also change them.
 const sameLoadedJob = (a: ActivationTuple, b: ActivationTuple): boolean => sameJob(a, b) && sameJob(b, a);
 
+/**
+ * systemd src/core/job.c emits JOB_TYPE=start when the restart job
+ * transitions to starting. Its own stop phase is not a separate stop job.
+ * Read only manager job records, before recovery issues any stop of its own.
+ * A clean self-exit, missing journal access or unfamiliar fields give no proof.
+ */
+function stoppedDuringStart(manager: Extract<ServiceManager, { kind: "systemd" }>, deps: ActivationDeps, since: number): boolean {
+  const unit = manager.unit.endsWith(".service") ? manager.unit : manager.unit + ".service";
+  const uid = process.getuid?.();
+  if (manager.user && uid === undefined) return false;
+  const fields = manager.user
+    ? [`_UID=${uid}`, "_SYSTEMD_USER_UNIT=init.scope", `USER_UNIT=${unit}`]
+    : ["_PID=1", `UNIT=${unit}`];
+  try {
+    const result = deps.run("journalctl", [
+      "--boot=0", "--no-pager", "--output=json", "--output-fields=JOB_ID,JOB_TYPE,JOB_RESULT",
+      "--lines=32", "--since=@" + (since / 1000).toFixed(3), "_COMM=systemd", ...fields,
+    ]);
+    if (result.status !== 0 || result.signal !== null) return false;
+    const jobs = result.stdout.trim().split("\n").map(line => JSON.parse(line))
+      .filter(row => row.JOB_TYPE !== undefined);
+    const stop = jobs.pop();
+    if (stop?.JOB_TYPE !== "stop" || stop.JOB_RESULT !== "done") return false;
+    // A fast stop may have only a completion record.
+    const pending = jobs.at(-1);
+    if (pending?.JOB_TYPE === "stop" && pending.JOB_ID === stop.JOB_ID && pending.JOB_RESULT === undefined) jobs.pop();
+    const start = jobs.pop();
+    const jobId = (id: unknown) => typeof id === "string" && /^[1-9]\d*$/.test(id);
+    return start?.JOB_TYPE === "start" && start.JOB_RESULT === undefined &&
+      jobId(start.JOB_ID) && jobId(stop.JOB_ID) && start.JOB_ID !== stop.JOB_ID;
+  } catch { return false; }
+}
+
 /** A failed restart is not proof of absence. Recover only a settled service still owned by this transition. */
 function recoverSystemd(
   manager: Extract<ServiceManager, { kind: "systemd" }>, deps: ActivationDeps,
   preimage: string | null, before: LoadedUnit | null, runtimeBefore: SystemdRuntime | null,
-  refreshed: string | null, activated: LoadedUnit,
+  refreshed: string | null, activated: LoadedUnit, restartAt: number,
 ): ActivationOutcome {
   const scope = manager.user ? ["--user"] : [];
   let packageRestored = false;
@@ -355,14 +388,23 @@ function recoverSystemd(
   const completed = (r: CommandResult) => r.status === 0 && r.signal === null;
   // Re-read definition, runtime and disk after every potentially blocking manager/package operation. In particular,
   // package restoration can remove the new Node, so subsequent comparisons use the captured raw tuple, not realpaths.
-  const currentStopped = (bytes: string, want: LoadedUnit): boolean => {
+  const currentStopped = (bytes: string, want: LoadedUnit): SystemdRuntime | null => {
     const loaded = readLoadedUnit(deps.run, manager.user, manager.unit, deps.peerBus);
     const runtime = readSystemdRuntime(deps.run, manager.user, manager.unit, deps.peerBus);
     return !!loaded.ok && !loaded.unit.needDaemonReload && sameLoadedJob(loaded.unit.tuple, want.tuple) &&
-      systemdStopped(runtime) && deps.readFile(path) === bytes;
+      systemdStopped(runtime) && deps.readFile(path) === bytes ? runtime : null;
   };
   try {
-    if (!currentStopped(refreshed, activated)) return failed("The refreshed service is running, pending, changed or unreadable");
+    // A clean exit alone cannot establish that a stop was requested.
+    const afterRestart = currentStopped(refreshed, activated);
+    if (!afterRestart) return failed("The refreshed service is running, pending, changed or unreadable");
+    let requestedStop = false;
+    if (afterRestart.active === "inactive" && systemdRunning(runtimeBefore)) {
+      const stopJob = stoppedDuringStart(manager, deps, restartAt);
+      const checked = currentStopped(refreshed, activated);
+      if (!checked) return failed("Service ownership changed during the stop check");
+      requestedStop = stopJob && checked.active === "inactive";
+    }
     // Cancel restart jobs before replacing any package file; successful exit alone is insufficient.
     if (!completed(deps.run("systemctl", [...scope, "stop", manager.unit])) || !currentStopped(refreshed, activated)) return failed("A settled stop of the refreshed service could not be proven");
     const back = deps.systemdRecovery.restorePackage();
@@ -374,6 +416,8 @@ function recoverSystemd(
     if (!currentStopped(preimage, before)) return failed("The previous loaded unit or settled stop could not be proven");
     if (systemdStopped(runtimeBefore)) return { ok: false, stopped: true,
       message: "  ✗ Fleet restart failed. The previous package and loaded unit were restored; the previously stopped service was left stopped." };
+    if (requestedStop) return { ok: false, stopped: true,
+      message: `  ✗ The service stopped during the update. The previous package and loaded unit were restored. The fleet remains stopped. To start it, run systemctl${manager.user ? " --user" : ""} start ${manager.unit}.` };
     if (!deps.isExecutable(before.tuple.program)) return failed("The previous service program is unavailable");
     if (!currentStopped(preimage, before)) return failed("Service ownership changed before the recovery start");
     // The start is the last effect: the old package, exact loaded unit, and stopped runtime were all proven above.
@@ -440,10 +484,11 @@ export function activateService(manager: ServiceManager, verified: VerifiedTarge
     if (loaded.needDaemonReload) return fail(`systemd still needs a daemon-reload for ${manager.unit} (the loaded definition is not the file)`);
     const match = tupleStartsVerified(loaded.tuple, verified, SYSTEMD_DEFAULT_PATH, deps);
     if (!match.ok) return fail(`systemd's loaded ${manager.unit} does not start the verified install: ${match.reason}`);
+    const restartAt = Date.now();
     const restart = deps.restart();
     if (restart === "pending") return restartPending();
     if (restart === "restarted") return { ok: true, via: "restart" };
-    return recoverSystemd(manager, deps, preimage, before, runtimeBefore, refreshedBytes, loaded);
+    return recoverSystemd(manager, deps, preimage, before, runtimeBefore, refreshedBytes, loaded, restartAt);
   }
 
   // launchd: the reload is the activation (#1449 review r4).

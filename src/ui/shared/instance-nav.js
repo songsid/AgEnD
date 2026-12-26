@@ -31,7 +31,7 @@ import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
 export { MAX_FAVORITES, firstCharacter };
 
 // M-4827: the filter button's name, here with its only reader (never in the shared view strings a stale tab may hold).
-register("navFilter", { en: { filter: "Filter" }, "zh-TW": { filter: "篩選" } });
+register("navFilter", { en: { filter: "Filter", agents: "Filter agents…" }, "zh-TW": { filter: "篩選", agents: "篩選 Agent…" } });
 register("reporting", {
   en: { reportsTo: "Reports to {0}" },
   "zh-TW": { reportsTo: "直屬於 {0}" },
@@ -1129,8 +1129,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     ${html`<div class="v-filter">
       <label class="v-filter-box"><${Icon} name="search" size=${14} /><span class="sr-only">${tn("filterPh")}</span>
         ${/* M-4827 (Art): while the count shows, the short placeholder (篩選) — the long one was cut beside it on a phone. The
-          field's name stays the full sentence (the label above). */ ""}
-        <input ref=${filterRef} id="filterInput" type="text" autocomplete="off" spellcheck=${false} placeholder=${shown.active ? t("navFilter.filter") : tn("filterPh")} value=${f.q}
+          field's name stays the full sentence (the label above), and so does its tooltip: in the sidebar's normal width it was cut
+          in English even without the count (M-5592). */ ""}
+        <input ref=${filterRef} id="filterInput" type="text" autocomplete="off" spellcheck=${false} title=${tn("filterPh")}
+          placeholder=${t(shown.active ? "navFilter.filter" : "navFilter.agents")} value=${f.q}
           onInput=${(e) => setNavFilter({ q: e.target.value })}
           onKeyDown=${(e) => { if (e.key === "Escape" && f.q) { e.preventDefault(); e.stopPropagation(); recordEdit(e.target); setNavFilter({ q: "" }); } }} />
         ${f.q ? html`<button type="button" class="icon-btn v-filter-clear" aria-label=${tn("filterClear")} title=${tn("filterClear")}

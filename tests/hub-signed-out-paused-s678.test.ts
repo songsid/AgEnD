@@ -152,7 +152,8 @@ describe("the agents that can take no Hub question", () => {
   it("one that runs over ACP or in the Windows runtime; a paused or busy one can", () => {
     const { fm } = agent("claude-code", ""), of = (config: object) => { fm.lifecycle.daemons.delete("worker"); fm.fleetConfig.instances.worker = { working_directory: "/tmp", ...config }; return fm.hubQuestionRefusal("worker"); };
     expect(fm.hubQuestionRefusal("worker")).toBeNull();
-    expect(of({ backend: "opencode", cli_adapter: "acp" })).toMatch(/ACP/);
+    expect(of({ backend: "opencode", cli_adapter: "acp" })).toBe("acp");
+    expect(of({ backend: "codex", runtime: "windows", native_adapter: "exec", machine_id: "m" })).toBe("windows");
     expect(of({ backend: "claude-code" })).toBeNull();
   });
 });

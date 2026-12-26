@@ -53,7 +53,7 @@ describe("M-4354: what an @agent can read, said where people and agents look", (
     const hub = readFileSync("src/general-knowledge/skills/hub/SKILL.md", "utf8");
     const answering = readFileSync("src/general-knowledge/skills/hub-answering/SKILL.md", "utf8");
     expect(hub).toContain("An @agent reads only the text of messages posted since it joined the room: up to 30 recent ones, plus the message being replied to. Files reach it when attached to the message that @mentions it. When that message is a person's reply, the files on the message being replied to go with it too");
-    expect(hub).toContain(`"${HUB_ROOM_HISTORY_OFF.en}"`);
+    expect(readFileSync("src/general-knowledge/skills/hub-share-agents/SKILL.md", "utf8")).toContain(`"${HUB_ROOM_HISTORY_OFF.en}"`);
     expect(answering).toContain('"Not available: room history is off on this Fleet…" (`hub_room_history`)');
     expect(HUB_ROOM_HISTORY_OFF.en.startsWith("Not available: room history is off on this Fleet")).toBe(true);
   });

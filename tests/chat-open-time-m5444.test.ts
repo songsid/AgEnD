@@ -20,6 +20,20 @@ describe("the line", () => {
     for (const bad of [null, [], "x", { ...GOOD, how: "load x=1" }, { ...GOOD, first: "1290" }, { ...GOOD, first: -1 }, { ...GOOD, first: 1.5 }, { ...GOOD, first: 60_001 }, { ...GOOD, page: "410\nfake" }, { ...GOOD, phone: 1 }, { ...GOOD, copy: undefined }]) expect(parseChatOpened(bad), JSON.stringify(bad)).toBeNull();
     expect(parseChatOpened({ ...GOOD, chat: "atlas", text: "hello" })).toEqual(GOOD);
   });
+  // S-793: the page's own time in three parts. An older page sends none of them, and its line stays as it was.
+  it("the three parts of the page's time, all or none", () => {
+    const PARTS = { connect: 180, server: 190, download: 40 };
+    expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS })!, "fixed")).toBe("Chat opened how=load first=1290 page=410 connect=180 server=190 download=40 reload=0 device=phone app=1 link=fixed copy=0");
+    for (const bad of [{ ...GOOD, connect: 180 }, { ...GOOD, ...PARTS, server: undefined }, { ...GOOD, ...PARTS, server: "190" }, { ...GOOD, ...PARTS, download: -1 }, { ...GOOD, ...PARTS, connect: 60_001 }, { ...GOOD, ...PARTS, page: undefined }]) expect(parseChatOpened(bad), JSON.stringify(bad)).toBeNull();
+  });
+  it("in the page: they add up to the page's time, and a browser that doesn't tell all of them sends none", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/" });
+    try {
+      const { pageParts } = await import("/ui/js/chat-open-time.js") as any;
+      expect(pageParts({ requestStart: 180.4, responseStart: 370.2, responseEnd: 410.4 })).toEqual({ connect: 180, server: 190, download: 40 });
+      for (const none of [null, undefined, {}, { requestStart: 0, responseStart: 370, responseEnd: 410 }, { requestStart: 180, responseStart: 0, responseEnd: 410 }, { requestStart: 180, responseStart: 370 }]) expect(pageParts(none)).toEqual({});
+    } finally { pg.restore(); }
+  });
   it("at most so many a minute", () => {
     let now = 0; const allow = chatOpenedLimiter(() => now);
     for (let i = 0; i < CHAT_OPENED_PER_MINUTE; i++) expect(allow()).toBe(true);

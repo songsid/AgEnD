@@ -170,7 +170,7 @@ Cloudflare 的公共解析器（1.1.1.1 / 1.0.0.1）解析 tunnel 名稱，再�
 | `scheduler` | object | — | 排程設定 |
 | `webhooks` | object[] | `[]` | Webhook 通知 |
 | `startup.concurrency` | number | 自動推算，`2`–`10` | 依空閒 RAM 與 fleet 可用的 CPU（CPU affinity 與 cgroup v1/v2 配額，而不是主機的核心數）推算共用 spawn gate 的併發上限；明確設定時範圍為 `1`–`20`。ClassicBot 聊天室在 General 之後就進入同一個佇列啟動（#2642） |
-| `resume_interrupted_work` | boolean | `true` | 重啟或更新後，對每個工作到一半被中斷的 Agent 送出一次接續提示，不論它用哪一種 CLI。提示會在 Fleet 啟動滿兩分鐘、記憶體正常時送出，並請 Agent 先檢查哪些已經做完。以下情況不會送出：Agent 已經重新開始工作、已暫停或已停止，你自己停止或暫停它之後再啟動，它的 CLI 開了新的對話，已知的背景工作還在執行，或它當時在處理 Hub 的提問、訪客的訊息或受限房間的請求。如果重新啟動或更新讓閒置的 Claude Code Agent 正在等待的背景工作結束，也會通知它一次。個別 instance 可設為 `false`，AgEnD 仍會記錄被中斷的工作。 |
+| `resume_interrupted_work` | boolean | `true` | 重啟或更新後，對每個工作到一半被中斷的 Agent 送出一次接續提示。以 ACP 執行的 Agent 不會收到。提示會在 Fleet 啟動滿兩分鐘、記憶體正常時送出，並請 Agent 先檢查哪些已經做完。以下情況不會送出：Agent 已經重新開始工作、已暫停或已停止，你自己停止或暫停它之後再啟動，它的 CLI 開了新的對話，已知的背景工作還在執行，或它當時在處理 Hub 的提問、訪客的訊息或受限房間的請求。如果重新啟動或更新讓閒置的 Claude Code Agent 正在等待的背景工作結束，也會通知它一次。個別 instance 可設為 `false`，AgEnD 仍會記錄被中斷的工作。 |
 | `startup.stagger_delay_ms` | number | `500` | 啟動、喚醒、恢復、重啟共用的外層生命週期入場與獨立 spawn 最小間隔（毫秒）。壓力正常時，巢狀 CLI spawn 沿用外層名額，可能同時開始；壓力升高時，實體 spawn 仍一次一個且至少相隔五秒，壓力嚴重時暫停新增 spawn；範圍 `0`–`30000` |
 | `warm_cap` | number | `0`（無上限） | 執行中 instance 的暖機上限；超過時暫停最近最少活動的 idle instance，General 與持有 work lease 的 instance 不被淘汰。與按時間計算的 `auto_pause_after` 互補 |
 | `progress_min_elapsed` | number | `30` | 進度行／取消按鈕開始顯示經過時間之前的秒數 |
@@ -347,7 +347,7 @@ templates:
 | `lightweight` | boolean | `false` | 跳過 transcript monitor、context guardian 等非必要子系統 |
 | `pre_task_command` | string | — | 每次使用者訊息之前貼入的原始命令 |
 | `startup_timeout_ms` | number | `25000` | CLI 啟動預算（毫秒） |
-| `cpu_priority` | `"low"` \| `"normal"` | `"low"` | Agent 和它啟動的程式使用處理器的優先順序。`low` 會排在 AgEnD 之後（nice +10），處理器全滿時 AgEnD 仍能順暢回應。處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。可以在 `defaults` 為整個 Fleet 設定，也可以只設定單一 instance。Agent 啟動時生效。執行 `agend reload` 會重新啟動設定有變更的 Agent。如果 AgEnD 不是以服務執行，而是由 Agent 重新啟動或更新，AgEnD 本身也會變成較低的優先順序。從你自己的終端機重新啟動 AgEnD 就能恢復。配對的 Windows 電腦上的 Agent，以及設定 `cli_adapter: acp` 的 Agent 不受影響。 |
+| `cpu_priority` | `"low"` \| `"normal"` | `"low"` | Agent 和它啟動的程式使用處理器的優先順序。`low` 會排在 AgEnD 之後（nice +10），處理器全滿時 AgEnD 仍能順暢回應。處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。可以在 `defaults` 為整個 Fleet 設定，也可以只設定單一 instance。Agent 啟動時生效。執行 `agend reload` 會重新啟動設定有變更的 Agent。如果 AgEnD 不是以服務執行，而是由 Agent 重新啟動或更新，AgEnD 本身也會變成較低的優先順序。從你自己的終端機重新啟動 AgEnD 就能恢復。配對的 Windows 電腦上的 Agent 不受影響。 |
 | `log_level` | string | `"info"` | `trace`、`debug`、`info`、`warn`、`error` |
 | `restart_policy` | object | 見下方 | 崩潰恢復設定 |
 | `context_guardian` | object | 見下方 | Context 監控設定 |

@@ -4,7 +4,7 @@
 // so an agent's newer write is caught (409): the edit then stays open with a line saying so, and only Ctrl+Enter or
 // "Overwrite" sends it over the newer card on purpose — leaving the box never overwrites silently.
 // No style attribute anywhere (the CSP).
-import { html, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
@@ -134,17 +134,18 @@ export function InlineTitle({ value, version, limit, onSave }) {
 }
 
 /** A longer text: a block that opens as a box on a click. Its own limit counts as you type. */
-export function EditableText({ value, limit, placeholder, version, readOnly = false, onSave, open = false, onClose }) {
+export function EditableText({ value, limit, placeholder, version, readOnly = false, onSave, open = false, onOpen = null, onClose }) {
   const edit = useInlineEdit({ value, version, onSave, valid: (v) => [...v].length <= limit, open: open && !readOnly, onClose });
+  useEffect(() => { if (open && !readOnly && edit.draft === null) edit.start(); }, [open, readOnly]);
   // a text that is there is read as Markdown (the chat's renderer: lines, lists, headings, code blocks, links; escaped first).
   // The stored text is the same; the box that edits it is still plain text.
   const md = value ? commentHtml(value) : null;
   if (readOnly) return md ? html`<${MdBody} body=${md} cls="tc-text tc-md tl-body md" />` : html`<p class=${`tc-text${value ? "" : " empty"}`}>${value || "—"}</p>`;
   if (edit.draft === null) {
-    // A click on the text (not on a link or a code block's buttons) opens the box, as it always did; the button is the keyboard's way in.
-    if (md) return html`<div class="tc-md-wrap"><${MdBody} body=${md} cls="tc-text tc-md tl-body md" title=${t("taskcard.clickToEdit")} onActivate=${() => edit.start()} />
-      <button type="button" class="btn btn-ghost btn-sm tc-md-edit" onClick=${() => edit.start()}>${t("taskcard.edit")}</button></div>`;
-    return html`<button type="button" class=${`tc-text${value ? "" : " empty"}`} title=${t("taskcard.clickToEdit")} onClick=${() => edit.start()}>${value || placeholder || t("taskcard.empty")}</button>`;
+    const activate = () => { edit.start(); if (onOpen) onOpen(); };
+    // A click on the text (not on a link or a code block's buttons) opens the box; the heading row's icon button is the keyboard's and phone's way in.
+    if (md) return html`<div class="tc-md-wrap"><${MdBody} body=${md} cls="tc-text tc-md tl-body md" title=${t("taskcard.clickToEdit")} onActivate=${activate} /></div>`;
+    return html`<button type="button" class=${`tc-text${value ? "" : " empty"}`} title=${t("taskcard.clickToEdit")} onClick=${activate}>${value || placeholder || t("taskcard.empty")}</button>`;
   }
   const length = [...edit.draft].length;
   return html`<div class="tc-edit">
