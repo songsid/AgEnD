@@ -80,8 +80,8 @@ describe("muse 1.4.3: the logged-out menu holds startup instead of passing as re
     const found = startupMatches(MUSE_LOGGED_OUT);
     expect(found.map(d => d.keys)).toEqual([[]]);
     expect(found[0]!.description).toMatch(/login menu/i);
-    // why it matters: the ready pattern alone matches this screen (the `Muse Code 1.4.3` header)
-    expect(backend().getReadyPattern().test(MUSE_LOGGED_OUT)).toBe(true);
+    // M-5697 tightened getReadyPattern() to require `❯`, so the `Muse Code 1.4.3` header alone no longer passes as ready.
+    expect(backend().getReadyPattern().test(MUSE_LOGGED_OUT)).toBe(false);
   });
 
   it("not for: the idle prompt, or the menu quoted with the composer below it", () => {

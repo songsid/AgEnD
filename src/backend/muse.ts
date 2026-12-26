@@ -2,11 +2,11 @@ import { EFFORT_CAPABILITIES } from "./effort-metadata.js";
 import { promisify } from "node:util";
 import { execFile } from "../child-process.js";
 import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, connectorsOnlyStatus, museListedServers, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, chmodSync, lstatSync, readlinkSync, symlinkSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type InputDraft, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type InputDraft, type InputUnavailableTransient, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
 import { quotaLine } from "../quota-notice.js";
 
@@ -1424,6 +1424,185 @@ export function readMuseLocalWorkQuitCard(pane: string): RemoteQuestionCard | nu
 }
 
 /**
+ * M-5697: Muse 1.5.5 startup/resume loading spinners (`◇ Preparing workspace`, `◈ Restoring conversation`,
+ * `◈ Validating session data`, …). Muse prints its `Muse Code 1.5.5` splash banner *during* these phases, long before
+ * opening the session or falling back to the resume picker. Active only while no live `❯` composer is on screen.
+ */
+export const MUSE_STARTUP_LOADING = /^[ \t]*[◇◈◆][ \t]+(?:Initializing runtime|Restoring conversation|Validating session data|Restoring permissions|Preparing workspace|Reading session log|Starting fresh session)[ \t]*$/m;
+const MUSE_STARTUP_LOADING_LINE = /^[ \t]*[◇◈◆][ \t]+(?:Initializing runtime|Restoring conversation|Validating session data|Restoring permissions|Preparing workspace|Reading session log|Starting fresh session)[ \t]*$/;
+
+export function museStartupLoadingActive(pane: string): boolean {
+  if (museInputBox(pane, MUSE_BUSY) !== null) return false;
+  const rows = stripSgr(pane).replace(/\r/g, "").split("\n").map(r => r.trimEnd()).filter(r => r.trim());
+  if (rows.length === 0) return false;
+  return rows.slice(-4).some(r => MUSE_STARTUP_LOADING_LINE.test(r));
+}
+
+/**
+ * M-5697: Muse 1.5.5's full-screen alternate-buffer `"Resume a previous session"` picker (captured live in
+ * tests/fixtures/muse-1.5.5-m5697/). Shown when `muse resume <id>` cannot acquire `.session.lock` (e.g. held by
+ * another window or a dying `muse serve` host) or when invoked with no id.
+ *
+ * Structural anchors (immune to transcript quotes):
+ *  - No live `❯` composer on screen.
+ *  - Top header `  Resume a previous session` followed within 3 non-blank rows by `  Filter: [Cwd] All  Sort: [Updated] Created`.
+ *  - Bottom footer carrying `<n> / <m> · <p>%  enter resume  esc exit|clear  ctrl+c exit` and `ctrl+o ... view  ctrl+t transcript`.
+ */
+export const MUSE_RESUME_PICKER = /^[ \t]*Resume a previous session[ \t]*$/m;
+const MUSE_RESUME_PICKER_HEAD = /^ {2}Resume a previous session$/;
+const MUSE_RESUME_PICKER_BAR = /^ {2}Filter: \[?Cwd\]? \[?All\]? {2}Sort: \[?Updated\]? \[?Created\]?$/;
+const MUSE_RESUME_PICKER_FOOTER1 = /^[ \t]*(\d+) \/ (\d+) · \d+%[ \t]+enter resume[ \t]+esc (?:exit|clear)[ \t]+ctrl\+c exit\b/;
+const MUSE_RESUME_PICKER_FOOTER2 = /^[ \t]*ctrl\+o (?:comfortable|dense) view[ \t]+ctrl\+t transcript\b/;
+const MUSE_RESUME_PICKER_EMPTY_MSG = /^[ \t]*(?:No selectable sessions found\.|No saved sessions found\.|No sessions for this workspace\.|No sessions match this search\.)/;
+
+function museResumePickerState(pane: string): { empty: boolean; identity: string } | null {
+  if (museInputBox(pane, MUSE_BUSY) !== null) return null;
+  const rawRows = stripSgr(pane).replace(/\r/g, "").split("\n").map(r => r.trimEnd());
+  while (rawRows.length && !rawRows[rawRows.length - 1]!.trim()) rawRows.pop();
+  if (museFreeComposerLayout(rawRows, MUSE_BUSY)) return null;
+  const nonBlank = rawRows.filter(r => r.trim());
+  if (nonBlank.length < 4) return null;
+
+  const headIdx = nonBlank.slice(0, 4).findIndex(r => MUSE_RESUME_PICKER_HEAD.test(r));
+  if (headIdx < 0) return null;
+  const barRel = nonBlank.slice(headIdx + 1, headIdx + 4).findIndex(r => MUSE_RESUME_PICKER_BAR.test(r));
+  if (barRel < 0) return null;
+
+  const tail = nonBlank.slice(-5);
+  const f1 = tail.find(r => MUSE_RESUME_PICKER_FOOTER1.test(r));
+  const f2 = tail.find(r => MUSE_RESUME_PICKER_FOOTER2.test(r));
+  if (!f1 || !f2) return null;
+
+  const countMatch = MUSE_RESUME_PICKER_FOOTER1.exec(f1)!;
+  const totalSelectable = Number(countMatch[2]);
+  const empty = totalSelectable === 0 || nonBlank.some(r => MUSE_RESUME_PICKER_EMPTY_MSG.test(r));
+  const excluded = nonBlank.find(r => /session(?:s)? open elsewhere (?:was|were) excluded/i.test(r)) ?? "";
+  const alreadyOpen = nonBlank.find(r => /already open in another window/i.test(r)) ?? "";
+  const identity = `muse-resume-picker:${empty ? "empty" : "populated"}:${createHash("sha256").update(
+    JSON.stringify([nonBlank[headIdx], nonBlank[headIdx + 1 + barRel], excluded, alreadyOpen, totalSelectable]),
+  ).digest("hex").slice(0, 16)}`;
+  return { empty, identity };
+}
+
+export function museResumePickerActive(pane: string): boolean {
+  return museResumePickerState(pane) !== null;
+}
+
+export function museResumePickerEmpty(pane: string): boolean {
+  return museResumePickerState(pane)?.empty === true;
+}
+
+export function museResumePickerIdentity(pane: string): string | null {
+  return museResumePickerState(pane)?.identity ?? null;
+}
+
+const MUSE_RESUME_PICKER_EMPTY_DIALOG: RuntimeDialog = {
+  pattern: MUSE_RESUME_PICKER,
+  isActive: museResumePickerEmpty,
+  requestIdentity: museResumePickerIdentity,
+  keys: [],
+  holdOnly: true,
+  blocksDelivery: true,
+  inputBlocked: true,
+  humanOnly: true,
+  description: "Muse's resume list has no conversation to pick; restart this agent",
+};
+
+const MUSE_RESUME_PICKER_DIALOG: RuntimeDialog = {
+  pattern: MUSE_RESUME_PICKER,
+  isActive: pane => museResumePickerActive(pane) && !museResumePickerEmpty(pane),
+  requestIdentity: museResumePickerIdentity,
+  keys: [],
+  holdOnly: true,
+  blocksDelivery: true,
+  inputBlocked: true,
+  humanOnly: true,
+  description: "Muse's resume list; pick a conversation in its pane",
+};
+
+const execFileAsync = promisify(execFile);
+
+/** Locate `<sessionsRoot>/<YYYY>/<MM>/<DD>/<sessionId>/.session.lock` if present on disk. */
+export function museSessionLockPath(sessionId: string, sessionsRoot = join(homedir(), ".local", "share", "muse", "sessions")): string | null {
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  try {
+    for (const dir of museSessionDirs(sessionsRoot)) {
+      if (basename(dir) === sessionId) {
+        const lockPath = join(dir, ".session.lock");
+        if (existsSync(lockPath)) return lockPath;
+      }
+    }
+  } catch { /* unreadable */ }
+  return null;
+}
+
+/** Non-blocking flock(1) probe: true iff another process currently holds an advisory lock on `lockPath`. */
+export async function isMuseSessionLockHeld(lockPath: string): Promise<boolean> {
+  if (!existsSync(lockPath)) return false;
+  try {
+    await execFileAsync("flock", ["-n", lockPath, "true"], { timeout: 1_500 });
+    return false;
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    // flock exits 1 when the lock is currently held; ENOENT/other errors fail safe (unknown -> false).
+    return code === 1;
+  }
+}
+
+/**
+ * M-5697: locate any detached `muse serve` session-host process owned by THIS exact AgEnD instance.
+ * Safety invariant: requires BOTH exact NUL-delimited env markers (`AGEND_INSTANCE_NAME` AND `XDG_CONFIG_HOME`
+ * matching this instance's isolated muse-xdg dir) plus a `muse` `serve` cmdline. Never matches a human's terminal
+ * window or another AgEnD instance.
+ */
+export function findOwnedMuseServePids(
+  instanceName: string,
+  isolatedXdgConfigHome: string,
+  procRoot = "/proc",
+): number[] {
+  if (!instanceName || !isolatedXdgConfigHome) return [];
+  const wantInstance = `AGEND_INSTANCE_NAME=${instanceName}`;
+  const wantXdg = `XDG_CONFIG_HOME=${isolatedXdgConfigHome}`;
+  const matched: number[] = [];
+  let entries: string[];
+  try { entries = readdirSync(procRoot); } catch { return matched; }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    try {
+      const cmdRaw = readFileSync(join(procRoot, entry, "cmdline"), "utf-8");
+      const argv = cmdRaw.split("\0").filter(Boolean);
+      if (argv.length < 2) continue;
+      if (!basename(argv[0]!).toLowerCase().includes("muse")) continue;
+      if (!argv.slice(1).includes("serve")) continue;
+      const envEntries = readFileSync(join(procRoot, entry, "environ"), "utf-8").split("\0");
+      if (envEntries.includes(wantInstance) && envEntries.includes(wantXdg)) matched.push(pid);
+    } catch { /* process exited or unreadable (different UID) */ }
+  }
+  return matched;
+}
+
+/** Poll boundedly for a session lock to clear (never signals external processes, never drops session-id). */
+export async function waitForMuseSessionLockRelease(
+  lockPath: string,
+  opts?: { timeoutMs?: number; pollMs?: number; isHeld?: (p: string) => Promise<boolean> },
+): Promise<"free" | "held" | "absent"> {
+  if (!existsSync(lockPath)) return "absent";
+  const isHeld = opts?.isHeld ?? isMuseSessionLockHeld;
+  const timeoutMs = opts?.timeoutMs ?? 5_000;
+  const pollMs = opts?.pollMs ?? 250;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (!existsSync(lockPath)) return "absent";
+    if (!(await isHeld(lockPath))) return "free";
+    const left = deadline - Date.now();
+    if (left <= 0) return "held";
+    await new Promise(r => setTimeout(r, Math.min(pollMs, left)));
+  }
+}
+
+/**
  * Meta Muse Code — the `muse` CLI (v1.3.0 verified).
  *
  * Everything below was confirmed against live sessions on 2026-09-22 rather
@@ -1452,6 +1631,8 @@ export class MuseBackend implements CliBackend {
   // Cached from buildCommand/writeConfig so getSessionId() (which takes no
   // args) can match sessions against this instance's workspace.
   private workingDirectory?: string;
+  /** Cached instance name for owned-host identification during afterStop() (M-5697). */
+  private lastInstanceName?: string;
   /** Owner-bound faint-placeholder debug; constructing another MuseBackend must not replace this. */
   private placeholderDebug?: MusePlaceholderDebug;
 
@@ -1469,6 +1650,7 @@ export class MuseBackend implements CliBackend {
   buildCommand(config: CliBackendConfig): string {
     this.launchedSessionId = null;
     this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
     this.launchResumes = false;
 
     // `muse` on PATH is a launcher script that checks for a new release, may
@@ -1480,7 +1662,11 @@ export class MuseBackend implements CliBackend {
     // Muse has one user-level settings.json and loads every MCP server in it.
     // Point only this Muse process at its instance-scoped copy; otherwise two
     // fleet instances both see both socket-bearing MCP tools.
-    let cmd = `XDG_CONFIG_HOME=${shellQuote(this.isolatedXdgConfigHome())} MUSE_UPDATE_INTERVAL_SECONDS=31536000 ${this.binaryPath}`;
+    // M-5697: keep Muse's session host in-process (`MUSE_EXPERIMENTAL_TUI_SESSION_PROCESS=off`)
+    // instead of spawning a detached `setsid()` `muse serve` process outside the tmux pane's PGID,
+    // which otherwise survived SIGKILL and kept `.session.lock` held across restarts (verified on
+    // Muse 1.5.5: `tui_msp_client` stays active with zero warnings, and lock releases immediately).
+    let cmd = `XDG_CONFIG_HOME=${shellQuote(this.isolatedXdgConfigHome())} MUSE_UPDATE_INTERVAL_SECONDS=31536000 MUSE_EXPERIMENTAL_TUI_SESSION_PROCESS=off ${this.binaryPath}`;
 
     // The daemon may prepare a localhost-only usage relay before spawning Muse.
     // If relay preparation fails this remains unset and Muse connects directly;
@@ -1626,6 +1812,7 @@ export class MuseBackend implements CliBackend {
 
   writeConfig(config: CliBackendConfig): void {
     this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
 
     // Muse reads every MCP entry in its single XDG settings.json; namespacing
     // keys inside a shared file still exposes all sibling instances' tools to
@@ -1721,11 +1908,64 @@ export class MuseBackend implements CliBackend {
     return museLoginScreenActive(pane);
   }
 
+  /**
+   * M-5697: before launching `muse resume <sid>`, wait boundedly if `.session.lock` is momentarily held by a dying
+   * session host from a rapid restart or upgrade. Never kills external/human processes and never drops `session-id`.
+   */
+  async prepareLaunch(config: CliBackendConfig): Promise<void> {
+    this.workingDirectory = config.workingDirectory;
+    this.lastInstanceName = config.instanceName;
+    if (config.skipResume) return;
+    const sid = this.storedSessionId();
+    if (!sid) return;
+    const lockPath = museSessionLockPath(sid);
+    if (!lockPath) return;
+    await waitForMuseSessionLockRelease(lockPath, { timeoutMs: 5_000, pollMs: 250 });
+  }
+
+  /**
+   * M-5697: after the tmux window exits, cleanly stop any detached `muse serve` session host owned by THIS exact
+   * instance (proven by both `AGEND_INSTANCE_NAME` and isolated `XDG_CONFIG_HOME`) and wait boundedly for its
+   * `.session.lock` to release so an immediate restart never races it. Never touches a human's Muse window.
+   */
+  async afterStop(): Promise<void> {
+    const ownedPids = this.lastInstanceName
+      ? findOwnedMuseServePids(this.lastInstanceName, this.isolatedXdgConfigHome())
+      : [];
+    for (const pid of ownedPids) {
+      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+    }
+    if (ownedPids.length > 0) {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const stillAlive = ownedPids.some(pid => {
+          try { process.kill(pid, 0); return true; } catch { return false; }
+        });
+        if (!stillAlive) break;
+        await new Promise(r => setTimeout(r, 200));
+      }
+    }
+    const sid = this.storedSessionId();
+    const lockPath = sid ? museSessionLockPath(sid) : null;
+    if (lockPath) {
+      await waitForMuseSessionLockRelease(lockPath, { timeoutMs: ownedPids.length > 0 ? 5_000 : 3_000, pollMs: 200 });
+    }
+  }
+
   getReadyPattern(): RegExp {
-    // The ready screen carries the `Muse Code <version>` header and an empty
-    // `❯` input row. Both survive scrollback, which is fine — this pattern only
-    // has to say "the TUI is up"; getBusyPattern() is what says "not now".
-    return /❯|Muse Code \d/m;
+    // M-5697: require the `❯` prompt row, NOT `Muse Code <version>` — Muse 1.5.5 prints the splash banner during
+    // loading spinners (`Restoring conversation` / `Validating session data` / `Preparing workspace`), before opening
+    // the session or falling back to the resume picker.
+    return /^[ \t]*❯/m;
+  }
+
+  /** M-5697: Muse startup/resume loading spinners while no live `❯` composer is on screen. */
+  getInputUnavailableTransients(): InputUnavailableTransient[] {
+    return [{
+      pattern: MUSE_STARTUP_LOADING,
+      description: "Muse startup/resume loading in progress",
+      isActive: museStartupLoadingActive,
+    }];
   }
 
   /**
@@ -1833,6 +2073,8 @@ export class MuseBackend implements CliBackend {
 
   getStartupDialogs(): StartupDialog[] {
     return [
+      MUSE_RESUME_PICKER_EMPTY_DIALOG,
+      MUSE_RESUME_PICKER_DIALOG,
       // Workspace trust. `--trust-workspace` normally prevents this from ever
       // appearing; it is still handled because an instance configured with
       // skip_permissions: false gets neither flag and would otherwise hang
@@ -1881,6 +2123,8 @@ export class MuseBackend implements CliBackend {
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
       MUSE_LOGIN_MENU,
+      MUSE_RESUME_PICKER_EMPTY_DIALOG,
+      MUSE_RESUME_PICKER_DIALOG,
       {
         // #1715: never answered here. Enter would take the preselected allow
         // option, so the human must choose. The prompt replaces the input

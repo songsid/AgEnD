@@ -1264,6 +1264,12 @@ export interface CliBackend {
   cleanup?(config: CliBackendConfig): void;
 
   /**
+   * Optional post-stop cleanup/wait run after the tmux window is gone (e.g. stopping an instance-owned detached
+   * session host and waiting boundedly for its session lock to release before a restart launches).
+   */
+  afterStop?(): Promise<void>;
+
+  /**
    * M-4087: the launch's window was just created or respawned (respawn-window -k: the previous CLI was killed; a new
    * window: the previous pane had died), so files only an earlier launch's CLI used can go. Best effort; never throws.
    */
