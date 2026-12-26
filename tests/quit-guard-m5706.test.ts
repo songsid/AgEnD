@@ -73,9 +73,9 @@ describe("what a screen shows", () => {
   it("an input box with a person's unsent text is not idle", () => {
     expect(screen(muse, MUSE_IDLE.replace(/^❯\s*$/m, "❯ half a thought"))).toBe("unknown");
     expect(screen(grok, pane("grok-1.0.89-audit/panes/70-never-enter.pane.txt"))).toBe("unknown");
-    const typed = all.filter((f) => f.startsWith("kiro") && kiro("tui").readSteerComposer(pane(f)) === "text");
+    const tui = kiro("tui"), typed = all.filter((f) => f.startsWith("kiro") && tui.readSteerComposer(pane(f)) === "text");
     expect(typed.length).toBeGreaterThan(0);
-    for (const f of typed) expect(screen(kiro("tui"), pane(f)), f).not.toBe("idle");
+    for (const f of typed) expect(screen(tui, pane(f)), f).not.toBe("idle");
   });
   it("a running turn, another program in the pane, a blank and an unreadable screen are not idle", () => {
     expect(screen(muse, pane("muse-1.4.6/echo-busy.pane.txt"))).toBe("busy");
