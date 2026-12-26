@@ -166,6 +166,17 @@ describe.each(WAYS)("%s", (_way, end) => {
     expect(r.keys).toEqual(["text:/quit"]);
     expect(r.signals).toEqual(["SIGTERM"]);
   });
+  it("saves the session id before the process ends, typed command or not, so the conversation resumes", async () => {
+    for (const first of [MUSE_IDLE, pane("muse-1.5.5/approval-stage.pane.txt"), pane("muse-1.4.6/echo-busy.pane.txt")]) {
+      const r = rig(first), order: string[] = [];
+      r.d.checkpointSessionId = async () => { order.push("saved"); };
+      const key = r.d.tmux.sendSpecialKey, kill = r.d.killProcessTree;
+      r.d.tmux.sendSpecialKey = async (k: string) => { order.push(k); return key(k); };
+      r.d.killProcessTree = async (signal: string) => { order.push(signal); return kill(signal); };
+      await end(r.d);
+      expect(order).toEqual(["saved", first === MUSE_IDLE ? "Enter" : "SIGTERM"]);
+    }
+  });
   it("Grok's key chord isn't sent into a prompt either", async () => {
     const permission = "grok-1.0.89-audit/panes/20-permission-120.pane.txt";
     const file = existsSync(join(FIXTURES, permission)) ? permission : readdirSync(join(FIXTURES, "grok-permission-m5231")).filter((f) => f.endsWith(".pane.txt") && !/after/.test(f)).map((f) => `grok-permission-m5231/${f}`)[0]!;
@@ -209,5 +220,14 @@ describe("what a quit command brought with it", () => {
       expect(r.keys).toEqual(keys);
       expect(r.signals).toEqual(["SIGTERM"]);
     }
+  });
+  it("Kiro's turn is ended first, then its idle input box gets the quit command", async () => {
+    const r = rig(pane("kiro-steer-1405/2.27.1-tui-busy-steer.pane.txt"), { backend: kiro("legacy") });
+    const idle = pane("kiro-2.34.0-takeover-2682/legacy-idle.pane.txt").trimEnd();
+    r.d.paneReadinessForDelivery = async () => "busy";
+    r.d.waitForPaneReadyForDelivery = async () => { r.d.tmux.capturePane = async () => (r.keys.includes("text:/quit") ? `${idle} /quit` : idle); return true; };
+    await r.d.stop();
+    expect(r.keys).toEqual(["C-c", "text:/quit", "Enter"]);
+    expect(r.signals).toEqual([]);
   });
 });
