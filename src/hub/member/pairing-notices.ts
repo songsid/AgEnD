@@ -18,6 +18,19 @@ export function createHubPairingNoticeInbox(options: {
   changed?(): void;
 }) {
   const check = () => { if (!options.current()) throw new HubProtocolError("unavailable"); };
+  // Delete the review and its parent together, using the join time, not the review time.
+  const prune = () => {
+    const expired = options.db.prepare(`SELECT i.id FROM hub_pairing_notice_reviewed r
+      JOIN hub_pairing_notice_inbox i ON i.id=r.id WHERE json_extract(i.body,'$.at') < ?`)
+      .all(options.now() - 30 * 24 * 60 * 60 * 1000) as { id: string }[];
+    if (!expired.length) return;
+    const reviews = options.db.prepare("DELETE FROM hub_pairing_notice_reviewed WHERE id=?");
+    const notices = options.db.prepare("DELETE FROM hub_pairing_notice_inbox WHERE id=?");
+    for (const { id } of expired) {
+      reviews.run(id);
+      notices.run(id);
+    }
+  };
   const markReviewed = (id: string, current: () => boolean, policyVersion: number, allowMissing: boolean) => {
     validated(uuid, id);
     const assertCurrent = () => { check(); if (!current()) throw new HubProtocolError("stale"); };
@@ -39,6 +52,7 @@ export function createHubPairingNoticeInbox(options: {
           void Promise.resolve(audit).catch(() => undefined); throw new HubProtocolError("unavailable");
         }
       }
+      prune();
       assertCurrent();
       return inserted !== 0;
     }).immediate();
@@ -46,9 +60,11 @@ export function createHubPairingNoticeInbox(options: {
   };
   return {
     list(): HubPairingNoticeStatus[] {
-      // Matches the retention cap: an acknowledged retained notice must remain reachable in Settings history.
-      check(); return (options.db.prepare(`SELECT i.body,r.id reviewed FROM hub_pairing_notice_inbox i
-        LEFT JOIN hub_pairing_notice_reviewed r ON r.id=i.id ORDER BY i.rowid DESC LIMIT 1024`).all() as { body: string; reviewed: string | null }[])
+      check();
+      options.db.transaction(prune).immediate();
+      // Keep even the oldest unread item reachable when history exceeds the view limit.
+      return (options.db.prepare(`SELECT * FROM (SELECT i.body,i.rowid seq,r.id reviewed FROM hub_pairing_notice_inbox i
+        LEFT JOIN hub_pairing_notice_reviewed r ON r.id=i.id ORDER BY r.id IS NOT NULL, seq DESC LIMIT 1024) ORDER BY seq DESC`).all() as { body: string; reviewed: string | null }[])
         .map(row => ({ ...validated(pairingNoticeV3Schema, parseStrictJson(row.body)), ...(row.reviewed ? { reviewed: true as const } : {}) }));
     },
     markReviewed: (id: string, current: () => boolean) => markReviewed(id, current, 0, false),
@@ -76,7 +92,12 @@ export function createHubPairingNoticeInbox(options: {
             || (retained.revoked && !notice.revoked)) throw new HubProtocolError("conflict");
           if (retained.revoked === notice.revoked) return;
         }
-        if (!prior && (options.db.prepare("SELECT count(*) n FROM hub_pairing_notice_inbox").get() as { n: number }).n >= 1024) throw new HubProtocolError("backpressure");
+        if (!prior) {
+          prune();
+          const unread = options.db.prepare(`SELECT count(*) n FROM hub_pairing_notice_inbox i
+            LEFT JOIN hub_pairing_notice_reviewed r ON r.id=i.id WHERE r.id IS NULL`).get() as { n: number };
+          if (unread.n >= 1024) throw new HubProtocolError("backpressure");
+        }
         const audit: unknown = options.audit.appendInTransaction({ id: randomUUID(), sequence: 0, at: options.now(), requestId: notice.id,
           actor: { kind: "local-host" }, action: prior ? "pairing.notice-updated" : "pairing.notice-retained", result: "completed", fleetId: notice.fleetId,
           policyVersion: link.revocationVersion }, options.db);
