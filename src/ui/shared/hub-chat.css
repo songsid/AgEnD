@@ -173,7 +173,10 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line { flex-direction: column; align-items: stretch; gap: 0; }
   .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line .s { max-inline-size: none; }
-  .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line strong { white-space: normal; overflow-wrap: anywhere; }
+  .hub-room-page[data-room-kind="direct"] .hub-chat-title.one-line strong {
+    white-space: normal; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
 }
 .hub-room-page .hub-chat-title.one-line .s:empty { display: none; }
 .hub-room-page[data-room-kind="group"] .hub-chat-title.one-line .s { white-space: normal; overflow-wrap: anywhere; }
