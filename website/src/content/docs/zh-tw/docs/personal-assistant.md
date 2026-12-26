@@ -19,9 +19,9 @@ description: 建立權杖、在 Muse 新增 MCP 連接器、執行雙向輔助�
 
 網址填你的固定網址加上 `/mcp/fleet`。Muse 連不到 localhost 網址。在 Muse 中把這個網址和權杖新增為自訂連接器。
 
-請先到「設定 → 存取與安全 → 公開與分享」填寫「固定公開網域」；個人助理卡上就會顯示雲端用的網址。
+請先到「設定 → 存取與安全 → 公開與分享」填寫「固定公開網域」，個人助理卡上就會顯示雲端用的網址。
 
-連好之後，請 Muse 列出你的 Agent（`list_agents`）確認連線。要跟某個 Agent 說話，請 Muse 傳訊息給它（`send_message`；不指定 Agent 就是 General 回覆），再讀回答案（`read_answer`）。短回覆直接帶回，較長的工作會先交辦，之後再讀回結果。
+連好之後，請 Muse 列出你的 Agent（`list_agents`）確認連線。要跟某個 Agent 說話，請 Muse 傳訊息給它（`send_message`，不指定 Agent 就是 General 回覆），再讀回答案（`read_answer`）。短回覆直接帶回，較長的工作會先交辦，之後再讀回結果。
 
 ## 3. 執行雙向傳訊的輔助程式
 
@@ -50,7 +50,7 @@ unset token
 
 ## 5. 從助理傳檔案、直接發言
 
-在助理那邊，透過輔助程式的連線，Muse 可以帶檔案傳訊息給 Agent（最多 5 個檔案，合計最多 25 MiB），這樣會讓該 Agent 開始回覆。遠端電腦或 Windows 執行環境上的 Agent 不能收檔案：帶檔案傳給它們會被拒絕。也可以直接發言：發到 Agent 的網頁對話（`web:<agent>`，只出現在儀表板）、Agent 主題（`topic:<agent>`）、General（`general`）或 ClassicBot 房間（`room:<房間>`）。Fleet 剛好只有一個 General Agent 時，`general` 才會送到 General；有兩個以上會被拒絕。後三種會送到 Discord 或 Telegram 對話，那邊要有開 Web 同步——房間用自己的同步設定。直接發言只會出現在對話中，不會讓 Agent 開始回覆。
+在助理那邊，透過輔助程式的連線，Muse 可以帶檔案傳訊息給 Agent（最多 5 個檔案，合計最多 25 MiB），這樣會讓該 Agent 開始回覆。遠端電腦或 Windows 執行環境上的 Agent 不能收檔案：帶檔案傳給它們會被拒絕。也可以直接發言：發到 Agent 的網頁對話（`web:<agent>`，只出現在儀表板）、Agent 主題（`topic:<agent>`）、General（`general`）或 ClassicBot 房間（`room:<房間>`）。Fleet 剛好只有一個 General Agent 時，`general` 才會送到 General，有兩個以上會被拒絕。後三種會送到 Discord 或 Telegram 對話，那邊要有開 Web 同步——房間用自己的同步設定。直接發言只會出現在對話中，不會讓 Agent 開始回覆。
 
 助理送出的內容都會標示為你透過 Muse 送出，頻道上的副本會帶 `[via assistant]` 標記。助理的訊息沒有人工核准效力：永遠不能用來核准操作。
 
@@ -60,7 +60,7 @@ unset token
 
 - 每則訊息最多 5 個檔案，合計最多 25 MiB（Fleet 另有較低的上傳上限時以較低的為準）。
 - 內文每則最多 16,384 個字元。
-- 每個 Fleet 一次只能有一個個人助理連線；要換權杖，請先撤銷舊的。撤銷權杖會同時中斷 MCP 連接器和輔助程式。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。
+- 每個 Fleet 一次只能有一個個人助理連線。要換權杖，請先撤銷舊的。撤銷權杖會同時中斷 MCP 連接器和輔助程式。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。
 
 ## 常見問題
 

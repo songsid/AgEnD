@@ -18,7 +18,7 @@
     "cta": "快速開始",
     "github": "GitHub",
     "badges": "macOS · Linux · Windows (WSL) · MIT 授權",
-    "whatsNew": "2.4 新功能 →"
+    "whatsNew": "2.5 新功能 →"
   },
   "terminal": {
     "cmd": "$ agend start",
@@ -269,7 +269,7 @@
       },
       {
         "q": "需要伺服器嗎？",
-        "a": "不需要。支援 macOS 11+（launchd）、glibc 2.28+ Linux（systemd），包括啟用 systemd 的 WSL；需要 tmux。不支援 Alpine／musl、非 systemd Linux 或原生 Windows。"
+        "a": "不需要。支援 macOS 11+（launchd）、glibc 2.28+ Linux（systemd），包括啟用 systemd 的 WSL。tmux 由 AgEnD 內建。不支援 Alpine／musl、非 systemd Linux 或原生 Windows。"
       },
       {
         "q": "Agent 怎麼協作？",

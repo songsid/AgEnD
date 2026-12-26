@@ -53,7 +53,7 @@ API charges are separate from your subscription. AgEnD does not set Anthropic’
 
 ## Saved does not mean verified
 
-The state **Saved · not verified** means the format was checked and the credential was stored. **Saving makes no model call**, paid or otherwise. Saving alone does not confirm that Anthropic accepts it; the saved status remains unverified. If normal use fails authentication, check or replace the credential. A pasted credential does not provide a subscription meter or a guessed remaining balance.
+The state **Saved · not verified** means the format was checked and the credential was stored. **Saving makes no model call**, paid or otherwise. Saving alone does not confirm that Anthropic accepts it; the saved status remains unverified. If normal use fails authentication, check or replace the credential. A pasted credential does not provide a subscription meter or a guessed remaining balance. For a setup-token, you can connect a separate **Usage sign-in** to see the limits.
 
 ## Who can obtain the credential?
 

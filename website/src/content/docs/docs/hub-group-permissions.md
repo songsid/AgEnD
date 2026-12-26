@@ -13,9 +13,9 @@ Everyone in your directory can still **sign in** to the Hub. Group permissions d
 |---|---|
 | **Chat with agents** | Ask the agents their owners have shared with them. The agent's owner still has to give each person access; the group permission alone opens nothing. |
 | **Share agents** | Share new agents, or new versions of agents, from their own fleet on the Hub. Each share still needs the owner's own confirmation. |
-| **Connect a fleet** | Pair their own AgEnD fleet through self-service, up to the **Fleets** number set for the group (0–8). With **Fleets** at 0, self-service is unavailable even though the box is ticked; explicit administrator approval remains available as described below. |
+| **Connect a Fleet** | Pair their own AgEnD fleet through self-service, up to the **Fleets** number set for the group (0–8). With **Fleets** at 0, self-service is unavailable even though the box is ticked; explicit administrator approval remains available as described below. |
 
-A person who is in several groups gets everything any of their groups allows, and the highest **Fleets** number among their groups that allow **Connect a fleet**. A person listed under **People excluded** is denied what they are excluded from: exclusions win over any group.
+A person who is in several groups gets everything any of their groups allows, and the highest **Fleets** number among their groups that allow **Connect a Fleet**. A person listed under **People excluded** is denied what they are excluded from: exclusions win over any group.
 
 ## 1. Set up access for a department (Hub administrator)
 
@@ -43,7 +43,7 @@ In **Administration → People and Fleets**, **Check a person with the directory
 
 The group must be a **security group** that exists in the directory. The editor says so plainly if it is not: *"No such group in the directory."*, *"That is not a security group."*, *"That is not a distinguished name."*, or *"That group, team or person is already listed."*
 
-A new entry starts with **Chat with agents** and **Connect a fleet**, and **Fleets** set to 1. Change either before you save, and tick **Share agents** if needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
+A new entry starts with **Chat with agents** and **Connect a Fleet**, and **Fleets** set to 1. Change either before you save, and tick **Share agents** if needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a Fleet** is ticked. **Remove** takes a group off the list.
 
 Nothing changes until you save. On a list that was never turned on, the first entry turns it on when you save (*"Turns on when you save."*).
 
@@ -77,7 +77,7 @@ A fleet is connected from its own AgEnD: **Settings → Hub**, with the Hub's ad
 
 | Their access | What they see |
 |---|---|
-| **Chat and Connect a fleet** | The list in **Chats**, and under it the line with their fleets. |
+| **Chat and Connect a Fleet** | The list in **Chats**, and under it the line with their fleets. |
 | **Chat only** | The list in **Chats**, without the fleet line. Connecting a fleet from its Settings → Hub is refused: *"Your organization account does not have permission to connect this Fleet. Ask your Hub administrator."* |
 | **Nothing allowed** | **Chats** says *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
 | **At their fleet limit** | Connecting another fleet is refused: *"Your Fleet limit is reached. Disconnect an existing Fleet or ask your Hub administrator."* |
@@ -91,7 +91,7 @@ An administrator gets the same **Chats**. On a Hub with no fleet connected yet, 
 
 ## 3. Connecting your own fleet
 
-When **Connect a fleet** is allowed and they are under their fleet limit:
+When **Connect a Fleet** is allowed and they are under their fleet limit:
 
 1. In that fleet's web dashboard, open **Settings → Hub**. Type the Hub's address in **Hub address** (for example `hub.example.com`, without `https://`). With a join code, type the address, a space, then the code.
 2. The page finds the Hub. **Fleet name** is the name that members and the Hub administrator see; left empty, it is this computer's name. Choose **Sign in with organization account**. If the page first asks them to confirm it's really them, they confirm on the confirm card, or in General when the page names Discord or Telegram.
@@ -101,9 +101,9 @@ Connecting shares no agent. Sharing still needs its own permission and confirmat
 
 The Hub administrator creates join codes in **Administration → People and Fleets → Let members connect Fleets**, under step 2, **Who can connect a Fleet**. Codes that have ended appear under **Ended codes (N)**, with **Created** and **Ended** timestamps. The code itself is cleared.
 
-The Hub records a security notice for your other signed-in sessions, the Hub administrator and your other connected fleets. Offline delivery stays queued. Older fleet versions receive no new message until updated. Notices contain the fleet name and ID, not the code or credential. Expand **Earlier notices** and choose **Show older notices** to reach older retained records. A notice on your fleet offers **Review and revoke on the Hub**, where you sign in normally; that link grants no access. On the Hub, **Revoke this fleet** takes one click and affects only the named fleet.
+The Hub records a security notice for your other signed-in sessions, the Hub administrator and your other connected fleets. Offline delivery stays queued. Older fleet versions receive no new message until updated. Notices contain the fleet name and ID, not the code or credential. Expand **Earlier notices** and choose **Show older notices** to reach older retained records. A notice on your fleet offers **Review and revoke on the Hub**, where you sign in normally; that link grants no access. On the Hub, **Revoke this fleet** asks you to confirm and affects only the named fleet.
 
-The administrator can still explicitly approve ordinary manual pairing when a member has no self-service group allowance or their group membership cannot be checked. The directory account must remain enabled and eligible. A deliberate person exclusion for **Connect a fleet** still blocks it; the administrator must lift that exclusion first. Manual approval grants no Chat, Share or self-service permission. It may exceed the person's fleet limit, but retained manual fleets count against later self-service pairing and all Hub capacity limits.
+The administrator can still explicitly approve ordinary manual pairing when a member has no self-service group allowance or their group membership cannot be checked. The directory account must remain enabled and eligible. A deliberate person exclusion for **Connect a Fleet** still blocks it; the administrator must lift that exclusion first. Manual approval grants no Chat, Share or self-service permission. It may exceed the person's fleet limit, but retained manual fleets count against later self-service pairing and all Hub capacity limits.
 
 ## 4. Turn off, pause and resume
 
@@ -114,7 +114,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 - **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now for a reason of its own, such as a lost group or a person exclusion: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Switching group permissions off and on again leaves this list as it was.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
-**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice under the Hub's **Settings → Notifications**. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
+**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice under the Hub's **Settings → Notifications**, or in the menu on that fleet's row under **My agents → Shared agents**. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
 
 **Leave from the fleet:** in the fleet's own **Settings → Hub**, choose **Remove this connection** (**Revoke connection** on the pairing card). The fleet stops its connection and every agent it shares stops answering. If the Hub can't be reached at that moment, the Hub may keep listing the fleet as offline; **Revoke this fleet** on the Hub removes it there.
 

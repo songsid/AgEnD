@@ -5,7 +5,7 @@ description: Run a whole AgEnD fleet in one Docker container, set up and maintai
 
 AgEnD can run as one container holding a whole fleet, supervised by Docker. You don't write the files yourself: [AgEnD in Docker](https://github.com/songsid/AgEnD/blob/main/docs/docker.md) is a runbook written for an agent. Give it to General, or to any agent, and it asks you a few questions, sets up the container, and maintains it afterwards. General agents have a `docker-install` skill that points to it.
 
-On a server you keep, the regular install ([Getting Started](/AgEnD/docs/getting-started/)) with a systemd or launchd service is still the recommended path. Docker suits trials, demos, and machines where you'd rather not install Node.js and tmux.
+On a server you keep, the regular install ([Getting Started](/AgEnD/docs/getting-started/)) with a systemd or launchd service is still the recommended path. Docker suits trials, demos, and machines where you'd rather not install Node.js.
 
 ## What you get
 
@@ -16,7 +16,7 @@ On a server you keep, the regular install ([Getting Started](/AgEnD/docs/getting
 
 ## What the agent asks you
 
-- Which AI backends to install (`claude-code`, `codex`, `kiro-cli`, `grok`, `opencode`, `antigravity`, `muse`), and whether to pin a CLI version.
+- Which AI backends to install (`claude-code`, `codex`, `kiro-cli`, `grok`, `opencode`, `opencode2`, `antigravity`, `muse`), and whether to pin a CLI version.
 - Web only, or also a Telegram or Discord bot (then the bot token, the group or server id, and your user id).
 - Linux, or Docker Desktop on macOS or Windows (WSL), and the CPU architecture.
 - Which AgEnD version.
@@ -39,7 +39,7 @@ It needs `docker compose` v2.24 or newer. Tokens and API keys go only in `.env`,
 |---|:-:|:-:|
 | Web dashboard and web chat | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| All seven backends | ✅ | ✅ |
+| All eight backends | ✅ | ✅ |
 | `/login` for claude-code, codex, kiro-cli, grok | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |

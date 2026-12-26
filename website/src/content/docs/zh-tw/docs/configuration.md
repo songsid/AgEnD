@@ -52,6 +52,7 @@ agend validate
 | `web.verified_authority.quick_link` | `true` | 讓你已驗證的瀏覽器透過 `/web` 開出的臨時公開連結以你的帳號行事（每個瀏覽器仍須在私訊中確認）。設為 `false` 即關閉 |
 | `web.search.retention_days` | 2.3.0 為 `90`；從 2.3.1 起未設定（`0`） | 從 2.3.1 起，未設定與 `0` 都不限天數（仍上限 30 萬筆）；1–3650 依天數清理。2.3.0 預設仍是 90 天 |
 | `web.experimental.canvas_worker` | — | 已忽略：Canvas Worker 特效已移除（#2793），已存的值照常載入。內建的環境效果不受影響 |
+| `web.chat_copy` | `true` | `false` 會讓所有管理員的瀏覽器都不再保留最近聊天的加密內容 |
 | `web.echo_to_channel` | `true` | `false` 就不會把網頁聊天的訊息複製到該 instance 的 Telegram 或 Discord topic |
 
 登入、session 和公開連結，請看[網頁 dashboard 說明](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md)。
@@ -112,7 +113,7 @@ Telegram 吃：
 | `reply_overdue_minutes` | — | — | 已停用：不再通知發問者。仍可寫，但不起作用 |
 | `reply_obligation_ttl_hours` | number | `24` | 沒回覆的請求幾小時後到期 |
 | `retention_days` | number | `30` | 已完成的投遞和 Task Board 已完成任務保留幾天 |
-| `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 fleet 會設 `task_board: false` |
+| `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 Fleet 不會寫入任務看板的設定，所以看板是開啟的 |
 | `office_access` / `office_pack_access` | boolean | `false` | agent 的辦公室工具（`office_view`、`office_set`）與外觀包工具。可設在這裡或個別 instance；放在 `dashboard` 之外，所以舊版也接受這個檔案。請見[辦公室](/AgEnD/zh-tw/docs/office/#辦公室裡的-agent) |
 | `reply_triggers` | boolean | `false` | 在 ClassicBot collab 聊天室，原生回覆 bot 的訊息也會觸發它（@ 提及一律會觸發）。ClassicBot 預設值與個別聊天室可以覆寫 |
 | `progress_min_elapsed` | number | `30` | 即時進度列開始顯示經過時間前的秒數 |
@@ -131,6 +132,13 @@ Telegram 吃：
 | `scheduler.retry_count` / `.retry_interval_ms` | number | `3` / `30000` | 排程投遞失敗的重試 |
 | `webhooks` | WebhookConfig[] | — | 對外通知 |
 
+下面兩個可以寫在這裡，也可以設在個別 instance：
+
+| 欄位 | 型別 | 預設 | 作用 |
+|---|---|---|---|
+| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效 |
+| `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。`false` 會關閉 |
+
 ### instances
 
 ```yaml
@@ -146,6 +154,7 @@ instances:
 |---|---|---|---|
 | `working_directory` | string | 自動建立 | 專案的絕對路徑 |
 | `backend` | string | `claude-code` | `claude-code`、`codex`、`opencode`、`opencode2`、`kiro-cli`、`antigravity`、`grok`、`muse` |
+| `cli_adapter` | `tmux` \| `acp` | `tmux` | Agent 以什麼方式執行 CLI。`tmux` 在終端機裡執行，所有後端都能用。`acp` 透過 CLI 的 Agent Client Protocol 執行，沒有終端機，適用 `grok` 1.0.77 以上和 `antigravity` 1.5.8 以上。可以設在個別 Agent 或 `defaults` 底下。填了其他值的 Agent 會維持停止，錯誤訊息會寫出設定名稱和它的值。其他 Agent 照常啟動，`agend validate` 也會回報。Windows runtime 的 Agent 不接受這個設定 |
 | `model` | string | — | 覆寫模型；格式依後端而定 |
 | `model_failover` | string[] | — | 遇到 rate limit 時依序退回的模型 |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`。只要安裝的 CLI 吃這個設定，每次啟動都會帶上，並夾到它接受的範圍（OpenCode 2 在 Google AI Plan 使用 Gemini 4 Neon 或 Hydrogen 時支援 `low`/`medium`/`high`/`xhigh`，重啟後生效），否則沿用 CLI 自己的設定，並在 Log 分頁說明原因。可在聊天用 `/effort` 改 |
@@ -159,7 +168,7 @@ instances:
 | `tool_progress` | `off` \| `standard` \| `verbose` | `off` | 頻道裡顯示的工具活動。`verbose` 會加上截斷過的指令預覽 |
 | `cross_instance_visibility` | `full` \| `summary` \| `hidden` | `full` | bot 之間的訊息在這個 instance 的 topic 和網頁聊天裡顯示多少。不影響投遞。也可用 `/visibility` |
 | `status_emojis` | object | — | 這個 instance 自己的狀態反應，覆蓋 channel 的設定 |
-| `auto_pause_after` | number | `0`（關閉） | 閒置幾分鐘後暫停 |
+| `auto_pause_after` | number | 新 Fleet 為 `120`（`0` 為關閉） | 閒置幾分鐘後暫停 |
 | `backend_options` | object | — | 各後端專屬設定，用後端名稱當 key。見[憑證 profile](#憑證-profile) |
 | `terminal.enabled` | boolean | `true` | `false` 會把視窗固定成 80x24 |
 | `terminal.columns` / `.rows` | number | `120` / `36` | 終端機大小 |
@@ -192,7 +201,7 @@ instances:
 | `worker` | 預設 | 跟人和同儕說話、讀 fleet、把工作做完、替自己排程 |
 | `coordinator` | `tool_set: coordinator` | worker 再加上經營 fleet 的動詞：建立、刪除、重啟 instance、team、替其他 instance 排程 |
 | `full` | `tool_set: full` | 所有工具 |
-| `standard` / `minimal` | 手動設定 | 30 個 / 9 個工具 |
+| `standard` / `minimal` | 手動設定 | `worker` 去掉下載附件、委派任務、索取資訊、列出團隊、模型與部署，以及取出與歸還 repo / 訊息、下載附件、讀取決策（不能發布），以及查看 emoji 與貼圖 |
 
 `general` 是指派給 General instance 的，不能手動設定：手寫會驗證失敗。
 
@@ -291,6 +300,7 @@ instances:
 - **Claude Code** 會保留對話：AgEnD 在重啟時把 session 複製到新 profile，舊 profile 也保有自己那份。複製不成時，會像 Kiro 一樣開新對話，並說明原因。
 - **Kiro** 會開新對話，因為 kiro 把對話和登入放在一起。AgEnD 會把最近的訊息交接給新 session。
 - **Codex** 各 profile 共用對話儲存，只有登入不同。
+- **Antigravity** 會保留對話：每個 Agent 把對話存在各自的 `agy-home/conversations/` 資料夾，換帳號只換登入。
 
 Kiro 只複製登入資訊：kiro 下載的大型執行環境會連回共用的那一份，所以多開一個 profile 只花幾 MB。新的 Kiro profile 沒有 `knowledge_bases` 和 shell 歷史；想要兩邊都有，請手動複製。
 

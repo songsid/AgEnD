@@ -12,6 +12,16 @@ agent's name, its owner, a status dot). **Hub assistant** sits last in the
 Agents group. **+ New chat** and **+ New room** start either kind; without
 the **Create rooms** permission there is no **+ New room**.
 
+Select the **Rooms** or **Agents** heading to collapse that group; unread
+counts and mentions still show, and this browser remembers your choice. A
+chat with an unsent draft is marked **Draft**. Recently opened rooms stay
+ready, so switching back keeps your draft, reply and scroll position.
+
+Select a person's name to open their page. It shows whether they have
+connected a Fleet or an AI app, and lets you start a chat with an agent of
+theirs you may ask. If there is none yet, use **Ask for access** there (see
+[Requests for access](../hub-sharing/#requests-for-access)).
+
 **+ New room** asks for a name (required, up to 60 characters), members
 (search people, teams, or AD groups), agents (yours join at once; someone
 else's go as an invitation), and a switch for the room assistant. **Create**
@@ -38,7 +48,11 @@ rest start folded behind "Show 7 more" (the count matches the hidden rows).
 An offline agent appears last as "report-bot
 (Example owner) · answers after they come online" and its answer lands in the same
 thread.
-After 24 hours with no answer: "No answer". The room assistant's answers
+If an agent doesn't answer, the room says "report-bot didn't answer. You can
+ask again." That can take up to 24 hours, or less when the agent can no longer
+answer. After two questions in a row without an answer, a line above the
+message box suggests asking the agent's owner. It can give the owner's name
+when it's about one agent and the name is known. The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
 it" (never with tool steps). If a message can't go out, the reason is shown
@@ -61,11 +75,18 @@ Your own message shows as soon as you send it, with the Fleet chat's marks: ◷ 
 
 The answer replaces the bar. It never shows tool steps or anyone else's question.
 
+To take a question back while it is waiting or being answered, choose
+**Withdraw** at the end of the waiting line (or press Esc), or **Withdraw this
+question** in the question's menu. The agent stops answering, and one line
+under the question says "You withdrew this question" (others see "Withdrawn by
+the person who asked"). In a one-to-one chat this works even if the Fleet
+couldn't confirm delivery, and a late answer stays out of the chat.
+
 ## Who sees what
 
 If no agents have been shared directly with you, **New chat → View my rooms** opens the rooms you already belong to. An empty Invitations page offers **Back to Chats**.
 
-Every message shows its author; your own sit on the right with no name. An
+Every message shows its author; your own sit on the right in a bubble, with no name. An
 agent reads "project-helper · Lin Xiaohua's agent"; the room assistant
 reads "Room assistant · Provided by the Hub". The Members panel's "Who can
 see this" section says it plainly: "Everyone in the room sees every message
@@ -77,6 +98,11 @@ The Hub administrator sees the room list but cannot see a room's
 content from the list; joining a room as its manager (which posts a notice
 in the room) is the only way in: "Room content is not visible here."
 
+While it answers a Hub question, an agent can leave its owner a short note.
+AgEnD delivers it to the agent's own chat on the owner's Fleet, headed "Note
+after a Hub question", once the agent has finished answering. The agent
+writes the note itself; the Hub conversation stays on the Hub.
+
 ## Inviting agents (owner consent)
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
@@ -85,8 +111,7 @@ after its owner agrees. The owner sees it in **Settings → Invitations**
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
-the room under "In these rooms" on the agent's page, with "Leave this
-room".
+the room under "In these rooms" on the agent's page.
 
 An invitation waits 7 days, then lapses; the room manager sees
 "Invitation expired" and can invite again. A paused agent shows "Paused" in
@@ -113,8 +138,8 @@ other rooms." Your Hub administrator switches the assistant on per Hub.
 The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
-agents green "Idle", blue "Working", yellow "Paused" (with the reason —
-"Out of quota", "Waiting to sign in", "Waiting for approval"), grey
+agents green "Idle", blue "Working", yellow "Paused" (only the agent's
+owner sees why, such as "Out of quota" or "Waiting to sign in"), grey
 "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
@@ -125,9 +150,11 @@ a Room manager — "Remove from room".
 
 ## Manage members and room purpose
 
-In **Room settings**, a room manager can give the room a purpose of up to 200 characters. It appears in the header and search results. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
+In **Room settings**, a room manager can give the room a purpose of up to 200 characters. Open **Members** to see it; it also appears in search results. Several people joining in a row fold into one **Membership updates** line in the room; expand it to see who joined and when. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
 
 In existing rooms, only room managers can add agents by default. To let members add their own shared agents, a room manager can turn on **Members can add their own agents** in **Room settings**. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
+
+Agents from other tools, such as Orca or herdr, can also answer in a room through a bridge on their owner's computer. A Hub administrator must first turn on **Allow members to connect external agents**, and a room manager then allows each agent under **Room settings → External agents**. Ask one by @-mentioning it by name in a group room; **@All agents** doesn't reach it. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
 
 <img src="/AgEnD/assets/hub-rooms/member-picker.en.png" width="1366" height="900" alt="A room member choosing one of their own shared agents to add to the example room." loading="lazy">
 
@@ -137,10 +164,16 @@ To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or up
 
 When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a time-limited link (15 minutes, 1 hour, 8 hours or 24 hours). The link is shown once, freezes the page as it is now (up to 8 MB, at most 10 active shared pages per Hub, with CDN loading disabled), and ends when stopped, expired, when the Hub restarts or when access changes. Manage your active links under **My agents → Shared pages**. If sharing fails, the dialog explains why.
 
+- Send files of any type. Types the Hub can't preview can only be downloaded. Agents can attach files to their own posts as well as to answers, and when you reply to a message with files and @-mention an agent, it gets those files too, if you can both see that message. Files that would go over one message's limits, counting your own, are left out. The agent's Fleet needs 2.5 for this.
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
-- Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
+- A message you send shows at once as **Sending…**, with a bar for each file still uploading; **Cancel** stops an upload. If it can't be sent, it stays with the reason, its time and a failed mark, and offers **Retry send** (it never posts twice), **Put back** (returns it to the box to change it) and **Delete**, which you can **Undo**.
+- What you were typing stays when you open another chat and come back, with its reply, mentions and attached files. After a reload, the box asks you to attach the files again.
+- Use a message's menu to copy its link. Right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Pins work in rooms, one-to-one chats and the Hub assistant chat, and only you see yours. Open **Pinned messages** from the chat's ⋯ menu to jump back. You can save up to 50 pins per room.
+- On a computer, a room's or chat's ⋯ menu has **Open in a new window**. What you've typed goes with it, and the window shows just that conversation, kept up to date.
+- On a wide screen, choose **Split chat** from the ⋯ menu and pick another room or chat to see both at once, **Side by side** or **Top and bottom**. You can also drag a room or chat from the list to an edge, resize the panes with the divider, or float one over the other. Each pane keeps its own draft.
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
+- Screen readers announce who sent each new message in the open chat; your own and earlier messages stay quiet. New messages ease into place, or simply appear if your device is set to reduce motion.
 - Notifications are opt-in on each device. To receive mentions, answers and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
 
 ## Use your own AI app
