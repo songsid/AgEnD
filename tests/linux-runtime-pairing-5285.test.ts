@@ -570,7 +570,7 @@ describe.runIf(process.platform === "linux")("dormant Fleet Linux dispatch", () 
       agentId, backend: "codex" as const, name: "fixture", workspace: { kind: "private" as const },
     } };
   }
-  async function peer(base: string, pairing: ReturnType<typeof register>, ready = true) {
+  async function peer(base: string, pairing: ReturnType<typeof register>, ready = true, check = false) {
     const { id, auth } = pairing;
     const ws = open(base, auth);
     const frames: Array<{ type: string; generation: number; pending?: unknown; input?: Record<string, unknown> }> = [];
@@ -578,6 +578,7 @@ describe.runIf(process.platform === "linux")("dormant Fleet Linux dispatch", () 
     await once(ws, "open");
     const frame = hello(id);
     frame.runtimeInfo.capabilities.push("linux-turns", "linux-tools");
+    if (check) frame.runtimeInfo.capabilities.push("linux-check");
     ws.send(JSON.stringify(frame));
     await vi.waitFor(() => expect(frames[1]?.type).toBe("turn.sync"));
     const generation: number = frames[0].generation;
@@ -593,6 +594,25 @@ describe.runIf(process.platform === "linux")("dormant Fleet Linux dispatch", () 
     if (ready) await sync();
     return { generation, ws, frames, send, sync, starts: () => frames.filter(f => f.type === "turn.start") };
   }
+
+  it("keeps reconnect checks fenced when inventory arrives before turn.ready", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const first = await peer(base, target, true, true);
+    expect(dispatch.canCheck(target.id, first.generation)).toBe(true);
+    first.ws.terminate();
+    await vi.waitFor(() => expect(hub.linux!.inventory(target.id)).toBeUndefined());
+
+    const next = await peer(base, target, false, true);
+    expect(next.generation).toBeGreaterThan(first.generation);
+    next.ws.send(JSON.stringify({ v: 1, type: "inventory", inventory }));
+    await vi.waitFor(() => expect(hub.linux!.inventory(target.id)).toEqual(inventory));
+    expect(dispatch.canCheck(target.id, next.generation)).toBe(false);
+    expect(await dispatch.check(target.id, next.generation, turn().selection)).toBe(false);
+    next.send("turn.ready");
+    await vi.waitFor(() => expect(dispatch.canCheck(target.id, next.generation)).toBe(true));
+    expect(dispatch.canCheck(target.id, first.generation)).toBe(false);
+    expect(next.frames.some(frame => frame.type === "turn.check")).toBe(false);
+  });
 
   it("requires both opt-ins and a negotiated dispatch peer", async () => {
     const off = new RuntimeCoordinator(home, { linuxDispatch: true });
