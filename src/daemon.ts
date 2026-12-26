@@ -8165,6 +8165,14 @@ export class Daemon extends EventEmitter {
         this.pauseRequested = false;
         return;
       }
+      // Just answered: the state stays "idle" until the next dialog scan, but the screen already shows the turn it set off.
+      const busy = automatic ? this.backend?.getBusyPattern?.() : null;
+      if (busy) busy.lastIndex = 0;
+      if (pane !== null && busy?.test(pane)) {
+        this.logger.info({ reason }, "Deferring auto-pause: a turn is running");
+        this.pauseRequested = false;
+        return;
+      }
     }
 
     this.pauseWakeState = "pausing";

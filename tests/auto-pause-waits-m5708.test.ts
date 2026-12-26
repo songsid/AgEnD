@@ -70,6 +70,12 @@ describe.each(["idle", "warm_cap"] as const)("a pause for %s", (reason) => {
     await r.d.pause(reason);
     expect(r.d.isPaused).toBe(true);
   });
+  it("doesn't end the turn an answer has just set off, while the state still reads idle", async () => {
+    const r = rig(pane("muse-1.4.6/echo-busy.pane.txt"));
+    await r.d.pause(reason);
+    expect(r.d.isPaused).toBe(false);
+    expect(r.signals).toEqual([]);
+  });
   it("goes on when the screen can't be read, as before", async () => {
     const r = rig(new Error("tmux is gone"));
     await r.d.pause(reason);
