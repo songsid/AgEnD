@@ -12,7 +12,7 @@ import { fire } from "./helpers/mini-dom.js";
 
 const mounted: AppPage[] = [];
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
-const Stub = { Component: () => h("div", {}, h("div", { class: "dock", id: "dock" }, h("div", { class: "dock-col" }, h("div", { class: "composer-box", id: "cbox" }, h("textarea", { id: "box" }), h("button", { id: "send", type: "button" }, "Send")))), h("textarea", { id: "other" })) };
+const Stub = { Component: () => h("div", { class: "chat-main" }, h("div", { class: "scroller", id: "scroller" }, h("div", { class: "thread", id: "thread" })), h("div", { class: "jump-dock", id: "latest" }), h("div", { class: "dock", id: "dock" }, h("div", { class: "dock-col" }, h("div", { class: "composer-box", id: "cbox" }, h("textarea", { id: "box" }), h("button", { id: "send", type: "button" }, "Send")))), h("textarea", { id: "other" })) };
 
 async function phone(mode: string | null) {
   const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1", ...(mode ? { agend_kb_move: mode } : {}) }, matchNarrow: true }); mounted.push(pg);
@@ -34,7 +34,8 @@ async function phone(mode: string | null) {
     el.getBoundingClientRect = () => { const b = bottom - (parseFloat(el.style["--kb-lift"]) || 0); return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
     el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration }); setTimeout(() => run.onfinish?.(), 0); return run; };
   };
-  place(q("#cbox"), 810, 60); q("#dock").getBoundingClientRect = () => ({ top: 740, bottom: 844, height: 104 });
+  place(q("#dock"), 844, 104); place(q("#scroller"), 740, 640); place(q("#latest"), 740, 0); q("#thread").getBoundingClientRect = () => ({ bottom: 740 });
+  place(q("#cbox"), 810, 60);
   const heights: Array<string | null> = [], el = q(".shell");
   const look = () => { heights.push(el.style.height || null); };
   const field = (sel: string) => {
@@ -91,6 +92,28 @@ describe("box: only the input box moves", () => {
   it("any other field: as ever, the page moves up", async () => {
     const p = await phone("box"), f = p.field("#other"); await f.focus(); await p.view(480); await p.wait(850);
     expect(p.state()).toEqual({ height: "480px", kbOpen: true, still: false }); expect(p.lifted().on).toBe(false);
+  });
+});
+
+describe("chat: the messages go with the box", () => {
+  const by = (p: any, id: string) => p.q(id).style["--kb-lift"] || null;
+  it("dock and messages by the same way; the page keeps its size, the dock may grow with the draft", async () => {
+    const p = await phone("chat"), f = p.field("#box"); await f.focus();
+    expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), by(p, "#cbox"), p.q("#dock").style.height || null]).toEqual(["337px", "337px", "337px", null, null]);
+    await p.view(500); await p.wait(850); expect([by(p, "#dock"), by(p, "#scroller"), p.state()]).toEqual(["318px", "318px", STILL]);
+    await f.leave(); expect([by(p, "#dock"), by(p, "#scroller"), p.q("#scroller").getAttribute("data-kb-follows")]).toEqual([null, null, null]);
+    expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-337px", "-337px", "-337px", "-318px", "-318px", "-318px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
+  });
+  it("a short chat: the room under its last message is used up first, so its messages stay below the header", async () => {
+    for (const [bottom, lift] of [[640, "237px"], [300, "0px"]] as const) {
+      const p = await phone("chat"); p.q("#thread").getBoundingClientRect = () => ({ bottom }); await p.field("#box").focus();
+      expect([by(p, "#dock"), by(p, "#scroller")], String(bottom)).toEqual(["337px", lift]);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+  it("the sidebar's filter as with box", async () => {
+    const p = await phone("chat"); p.shell.openDrawer(); await settle(); p.place(p.q(".v-filter"), 779, 60); await p.field("#filterInput").focus();
+    expect([by(p, ".v-filter"), by(p, "#dock"), p.state()]).toEqual(["298px", null, STILL]);
   });
 });
 

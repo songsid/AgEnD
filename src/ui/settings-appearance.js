@@ -29,9 +29,9 @@ import "./settings-strings.js";
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
 register("kbMove", {
-  en: { label: "Phone keyboard", push: "The page moves up (default)", box: "Only the input box moves", native: "The phone moves the page",
+  en: { label: "Phone keyboard", push: "The page moves up (default)", box: "Only the input box moves", chat: "The chat moves with the keyboard", native: "The phone moves the page",
     hint: "What moves when the keyboard opens on a phone. This is a trial: try each one and see which looks best." },
-  "zh-TW": { label: "手機鍵盤", push: "畫面往上移（預設）", box: "只移動輸入框", native: "由手機移動畫面",
+  "zh-TW": { label: "手機鍵盤", push: "畫面往上移（預設）", box: "只移動輸入框", chat: "對話跟著鍵盤移動", native: "由手機移動畫面",
     hint: "在手機上開啟鍵盤時，畫面如何移動。這是試用功能，可以每種都試試看。" },
 });
 register("settingsContentWidth", {

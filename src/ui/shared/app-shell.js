@@ -29,7 +29,7 @@ import { UpdateLine } from "./app-update.js";
 import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
-import { createLift, initKbMove, keepsPage, kbMoveStore, liftHost } from "./keyboard-move.js";
+import { createLift, initKbMove, keepsPage, kbMoveStore, liftOf } from "./keyboard-move.js";
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SIDEBAR_W, SidebarResize as CoreSidebarResize, clampSidebarWidth, closeDialog, closeDrawer,
@@ -1544,10 +1544,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // the whole composition. Composing, the shell follows a view that got shorter; it grows back only once the IME is done.
       const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
       if (typingNow) still = keepsPage(document.activeElement);
-      const host = typingNow && still && kbMoveStore.get().mode === "box" ? liftHost(document.activeElement) : null;
+      const up = typingNow ? liftOf(document.activeElement) : null;
       // M-5688: no reading yet, the keyboard on its way: the box goes where this phone's keyboard was last.
       let seen = Math.round(viewHeight(typingNow));
-      if (host && now() < followUntil && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
+      if (up && now() < followUntil && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
       const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
@@ -1588,7 +1588,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
       if (still && typingNow) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
-      if (host) lift.raise(host, fitH, tallest - fitH); else lift.drop();
+      if (up) lift.raise(up, fitH, tallest - fitH); else lift.drop();
       if (!(still && kbMoveStore.get().mode === "native")) unpan(top);
     };
     const follow = () => {
@@ -1617,7 +1617,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
       const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
       if (reading) turned = false;
-      if (reading && unzoomed() && kbMoveStore.get().mode === "box") seenHere[orientation()] = Math.round(tallest - h);
+      if (reading && unzoomed() && kbMoveStore.get().mode !== "push") seenHere[orientation()] = Math.round(tallest - h);
       if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {

@@ -1,13 +1,16 @@
 // M-5688 (the user, iPhone: the page moves after the keyboard, not with it): Settings → Look → Phone keyboard, a trial.
 // A real browser on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents), a phone (390×844,
-// touch). The keyboard is drawn by the test and only imitates iOS: it slides in at a text field's focus, and the visual viewport
-// says so once it has come (350 ms), as recordings showed. Every frame is read: where each message is, the box, the keyboard.
+// touch). The keyboard is drawn by the test and only imitates iOS: it
+// moves as the user's recordings showed: it starts 100 ms after the focus, on one spring curve, and the visual viewport says so
+// 88 ms after that. Every frame is read: where each message is, the box, the keyboard.
 //   1-choice  — the choice is made in Settings and kept after a reload.
 //   2-box     — "Only the input box moves": no message moves on any frame, opening, typing a draft of three lines, adding a
 //               file, closing; the box ends 8 px above the keyboard and stays there.
 //   3-filter  — the sidebar's filter row the same: on the keyboard, no row of the list moves.
-//   4-native  — "The phone moves the page": the app moves and resizes nothing.
-//   5-push    — as ever, the control: there the messages do move, so the readings above can see it.
+//   4-chat    — "The chat moves with the keyboard": the messages keep their distance to the box on every frame, the header stays;
+//               in a chat with two messages, with room under them, only the box moves.
+//   5-native  — "The phone moves the page": the app moves and resizes nothing.
+//   6-push    — as ever, the control: there the messages do move, so the readings above can see it.
 // PW_ENGINE=webkit runs it in WebKit (Safari's engine), as CI's keyboard-suite job does. A real iPhone is the last word.
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [MATRIX=…] [PW_ENGINE=webkit] scripts/manual/smoke/run.sh smoke-phone-keyboard-move-m5688.mts
 // ui-gate: {"name": "Phone keyboard: what moves (M-5688)", "hp": 19741}
@@ -24,9 +27,12 @@ const INIT = `(() => {
   const keyboard = (up) => {
     if (!kb) { kb = document.createElement("div"); kb.textContent = "imitated keyboard"; const s = kb.style;
       s.position = "fixed"; s.left = "0"; s.right = "0"; s.bottom = "0"; s.height = "${KB}px"; s.zIndex = "2147483000"; s.background = "#8a8f99"; s.color = "#fff"; s.font = "16px sans-serif"; s.textAlign = "center"; s.paddingTop = "150px"; s.boxSizing = "border-box"; s.pointerEvents = "none";
-      s.transform = "translateY(100%)"; s.transition = "transform 250ms cubic-bezier(0.32, 0.72, 0, 1)"; document.body.appendChild(kb); kb.getBoundingClientRect(); }
+      document.body.appendChild(kb); }
+    // (1 + 24 t)·e^(−24 t) of its height still to go, t in seconds.
+    const left = Array.from({ length: 36 }, (_, i) => i === 35 ? 0 : (1 + 0.24 * i) * Math.exp(-0.24 * i));
     kb.style.transform = up ? "translateY(0)" : "translateY(100%)";
-    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, 350);
+    kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 100 : 0, fill: "backwards" });
+    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 188 : 100);
   };
   document.addEventListener("focusin", (e) => { if (text(e.target)) keyboard(true); }, true);
   document.addEventListener("focusout", (e) => { if (text(e.target) && !text(e.relatedTarget)) keyboard(false); }, true);
@@ -34,7 +40,7 @@ const INIT = `(() => {
   const px = (v) => Math.round(v * 2) / 2, box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [px(r.top), px(r.bottom)]; };
   const read = () => {
     const drawer = !!document.querySelector(".shell.sb-open"), rows = [...document.querySelectorAll(drawer ? "#instanceList [data-agent-row]" : ".thread .msg")].map(box);
-    return { ms: Math.round(performance.now() - from), rows, shell: box(document.querySelector(".shell")), input: box(document.querySelector(drawer ? ".sidebar .v-filter" : ".composer-box")), kb: kb ? px(kb.getBoundingClientRect().top) : innerHeight, field: document.activeElement?.id || "" };
+    return { ms: Math.round(performance.now() - from), rows, shell: box(document.querySelector(".shell")), head: box(document.querySelector(".p-chat .panel-head")), input: box(document.querySelector(drawer ? ".sidebar .v-filter" : ".composer-box")), kb: kb ? px(kb.getBoundingClientRect().top) : innerHeight, field: document.activeElement?.id || "" };
   };
   const look = () => { if (!on) return; seen.push(read()); requestAnimationFrame(look); };
   window.__read = read;
@@ -42,7 +48,7 @@ const INIT = `(() => {
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49133), instances: 12 }), name = fx.instances[1]!.name;
-await seedChat(fx, [name], 12);
+const short = fx.instances[2]!.name; await seedChat(fx, [name], 12); await seedChat(fx, [short], 2);
 const cases = matrix(process.env.MATRIX ?? "phone-light-en,phone-dark-zh-TW").filter((c) => c.device === "phone");
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [], CHAT = `/ui/chat/${encodeURIComponent(name)}`;
 try {
@@ -60,7 +66,7 @@ try {
     };
     const still = (d: any, what: string) => need(d.before.rows.length > 1 && d.seen.length > 5 && d.off.length === 0, `${what}: nothing on the page moves (${d.say})`);
     const pick = async (mode: string) => { await open("/ui/settings/look"); await page.locator("#phone-keyboard").selectOption(mode); };
-    const chat = async () => { await open(CHAT); await page.waitForSelector("#msgIn", { timeout: 20000 }); await page.waitForSelector(".thread .msg"); await page.waitForTimeout(900); };
+    const chat = async (path = CHAT) => { await open(path); await page.waitForSelector("#msgIn", { timeout: 20000 }); await page.waitForSelector(".thread .msg"); await page.waitForTimeout(900); };
     const leave = () => page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     try {
       // 1-choice
@@ -72,8 +78,13 @@ try {
       await chat(); await shot("2-box-0-before");
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
       still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && up.last.input[1] === TOP - 8, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
-      const off = up.seen.map((r) => Math.round(r.kb - 8 - r.input[1])).filter((_, i, a) => i > 0 && a.length > 1);
-      console.log(`${caseName(c)}: 2-box, the box's distance from its place on the keyboard, per frame: ${off.slice(0, 40).join(" ")}`);
+      // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place. Two timers draw them: a frame apart at most.
+      const glued = (d: any, what: string) => {
+        const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
+        console.log(`${caseName(c)}: ${what}, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
+        need(most <= 60 && Math.abs(off.at(-1)!) <= 1, `${what}: the box goes with the keyboard's edge, a frame off at most (${most} px)`);
+      };
+      glued(up, "2-box opening");
       const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
       const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again");
       const typed = await during(() => page.keyboard.type("one\ntwo\nthree")); await shot("2-box-2-draft");
@@ -86,11 +97,21 @@ try {
       const filter = await during(() => page.locator("#filterInput").tap()); await shot("3-filter");
       still(filter, "3-filter"); need(filter.last.input[1] === TOP && filter.last.field === "filterInput", `3-filter: the row is on the keyboard (${JSON.stringify([filter.last.input, filter.last.field])})`);
       await leave(); await page.waitForTimeout(500);
-      // 4-native
-      await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "4-native opening"); still(await during(leave), "4-native closing");
-      // 5-push
-      await pick("push"); await chat(); const push = await during(() => page.locator("#msgIn").tap()); await shot("5-push");
-      need(push.off.length > 0 && push.last.shell[1] === TOP, `5-push: as ever, the page moves up (${push.say})`);
+      // 4-chat
+      await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
+      const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r) => Math.abs(gap(r) - gap(go.before)) > 1 || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
+      need(bent.length === 0 && go.last.input[1] === TOP - 8, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
+      glued(go, "4-chat opening");
+      const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
+      need(covered, "4-chat: the messages go under the header, not over it");
+      const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows]) === JSON.stringify([go.before.input, go.before.rows]), "4-chat: all back in place");
+      await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
+      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, two messages: both between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
+      // 5-native
+      await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "5-native opening"); still(await during(leave), "5-native closing");
+      // 6-push
+      await pick("push"); await chat(); const push = await during(() => page.locator("#msgIn").tap()); await shot("6-push");
+      need(push.off.length > 0 && push.last.shell[1] === TOP, `6-push: as ever, the page moves up (${push.say})`);
       console.log(`${caseName(c)}: moved frames — box ${up.off.length} of ${up.seen.length}, push ${push.off.length} of ${push.seen.length} (the first at ${push.off[0]?.ms} ms)`);
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await shot("error").catch(() => {}); }
