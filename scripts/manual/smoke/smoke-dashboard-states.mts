@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const out = process.env.OUT!, repo = process.env.REPO!;
-const only = new Set((process.env.ONLY ?? "").split(",").filter(Boolean));
+// Paired trial: ONLY=phone-dark-zh-TW:cache,desk-light-en:stop-menu
+const only = new Set((process.env.ONLY ?? "").split(",").map(s => s.trim()).filter(Boolean));
 const version = readFileSync(join(repo, "src/ui/panel-settings.js"), "utf8").includes("confirmStopAgent") ? "after" : "before";
 const home = mkdtempSync(join(out, "home-"));
 for (const key of ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"]) {
@@ -24,7 +25,16 @@ const data:any={
  "/ui/host-health":{version:1,enabled:true,platform:"linux",state:"sampling",history:{state:"recording"},cpu:{sampledAt:now,status:"ok",value:{usedPercent:35,logicalCpus:4,loadAverage:[0.1,0.2,0.3]}},memory:{sampledAt:now,status:"ok",value:{totalBytes:16*1024**3,availableBytes:8*1024**3,pressure:"normal",swapTotalBytes:0,swapFreeBytes:0}},disks:{status:"unavailable",value:null}},
  "/ui/host-history":{ok:true,value:{series:[{id:"cpu.used",buckets:[0,15,35,null,null,20,25,10].map(n=>({average:n,min:n,max:n,count:n===null?0:1}))}]}}
 };
-const results:any[]=[];
+const scenes = [
+  ["stop-menu", "/settings/agents", ".s-agent-menu [role=menu]"],
+  ["task", "/ui/fleet", ".cmd-ask-gap"],
+  ["cache", "/ui/fleet/cache", ".ch-fleet"],
+  ["usage", "/ui/fleet/usage", ".us-row .muted .us-none"],
+  ["health", "/ui/fleet/host-health", ".host-chart svg"],
+];
+// Never select Stop on the earlier build, where it acts immediately.
+if (version === "after") scenes.push(["stop-confirm", "/settings/agents", ".confirm-text"]);
+const results: { scene: string; file?: string; status: "ok" | "absent" | "failed"; offset?: number | null; overflow?: boolean }[] = [];
 try{
  // Serve only synthetic GETs on the fixture's own listener. Other routes stay on the real dashboard.
  const server = fx.fm.healthServer;
@@ -40,42 +50,57 @@ try{
    for(const handle of handlers) handle.call(server,req,res);
  });
  for(const c of matrix(process.env.MATRIX || "desk-light-en,phone-light-en,phone-dark-zh-TW")){
-  const {ctx,page}=await fx.page(c,{storage:{agend_tasks_project:""}});
-  try{
-   page.setDefaultTimeout(8500);
-   await ctx.addInitScript("globalThis.__name = (f) => f;");
-   const snap=async(name:string,sel:string)=>{
-    const el=page.locator(sel).first();
-    await el.waitFor({state:"visible"});
-    await el.evaluate((e:any)=>e.scrollIntoView({block:"center",behavior:"instant"}));
-    await page.evaluate(async()=>{await document.fonts.ready});
-    const file=caseName(c)+"-"+version+"-"+name+".png";
-    await page.screenshot({path:join(out,file),animations:"disabled"});
-    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
-    const offset=name==="task" ? await el.evaluate((badge:any)=>{
-      const a=badge.getBoundingClientRect();
-      const b=badge.parentElement.querySelector(".cmd-ask-check-open").getBoundingClientRect();
-      return Math.abs(a.y+a.height/2-b.y-b.height/2);
-    }) : null;
-    results.push({file,overflow,offset});
-    if(overflow || (version==="after" && offset!==null && offset>1)) process.exitCode=1;
-   };
-   for(const [name,path,sel] of [["agents","/settings/agents",".s-agent-row:has(.s-actions button:nth-child(2))"],["task","/ui/fleet",".cmd-ask-gap"],["cache","/ui/fleet/cache",".ch-fleet"],["usage","/ui/fleet/usage",".us-row .muted .us-none"],["health","/ui/fleet/host-health",".host-chart svg"]]){
-    if(only.size && !only.has(name))continue;
-    try{
-     await page.goto(fx.base+path);
-     if(name!=="agents")await snap(name,sel);
-     if(name==="agents"){
-      const item=page.locator(".s-agent-row").filter({has:page.getByRole("button",{name:c.lang==="en"?"Pause":"暫停",exact:true})}).first();
-      await item.locator(".s-agent-menu button").first().click();
-      await snap("menu",".s-agent-menu [role=menu]");
-      if(version==="after"){
-       await page.locator(".s-agent-stop").first().click();
-       await snap("confirm",".confirm-text");
+  const selected = scenes.filter(([name]) => !only.size || only.has(name) || only.has(caseName(c) + ":" + name));
+  if (!selected.length) continue;
+  const {ctx, page} = await fx.page(c, {storage:{agend_tasks_project:""}});
+  try {
+    page.setDefaultTimeout(8500);
+    await ctx.addInitScript("globalThis.__name = (f) => f;");
+    for (const [name, path, sel] of selected) {
+      const scene = caseName(c) + "-" + version + "-" + name;
+      let file: string | undefined;
+      try {
+        const response = await page.goto(fx.base + path);
+        if (response?.status() === 404) {
+          results.push({scene, status:"absent"});
+          continue;
+        }
+        if (!response?.ok()) throw new Error("Page unavailable");
+        if (name.startsWith("stop-")) {
+          const item = page.locator(".s-agent-row").filter({
+            has: page.getByRole("button", {name:c.lang === "en" ? "Pause" : "暫停", exact:true})
+          }).first();
+          await item.locator(".s-agent-menu button").first().click();
+          if (name === "stop-confirm") await item.locator(".s-agent-stop").click();
+        }
+        const el = page.locator(sel).first();
+        await el.waitFor({state:"visible"});
+        await el.evaluate((e:any) => e.scrollIntoView({block:"center", behavior:"instant"}));
+        await page.evaluate(async () => { await document.fonts.ready; });
+        await page.screenshot({path:join(out, scene + ".png"), animations:"disabled"});
+        file = scene + ".png";
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+        const offset = name === "task" ? await el.evaluate((badge:any) => {
+          const a = badge.getBoundingClientRect();
+          const b = badge.parentElement.querySelector(".cmd-ask-check-open").getBoundingClientRect();
+          return Math.abs(a.y + a.height/2 - b.y - b.height/2);
+        }) : null;
+        const failed = overflow || (version === "after" && offset !== null && offset > 1);
+        results.push({scene, file, overflow, offset, status:failed ? "failed" : "ok"});
+      } catch (error) {
+        const missing = !file && error instanceof Error && error.name === "TimeoutError";
+        results.push({scene, file, status:missing ? "absent" : "failed"});
       }
-     }
-    }catch{results.push({absent:[caseName(c),version,name]});process.exitCode=1;}
-   }
-  }finally{await ctx.close()}
+    }
+  } finally { await ctx.close(); }
  }
-}finally{writeFileSync(join(out,"results.json"),JSON.stringify(results,null,2));await fx.close()}
+} finally {
+  try {
+    const taken = results.filter(r => r.file).length;
+    const absent = results.filter(r => r.status === "absent").length;
+    const failed = results.filter(r => r.status === "failed").length;
+    console.log(`taken=${taken} absent=${absent} failed=${failed}`);
+    writeFileSync(join(out,"results.json"), JSON.stringify(results,null,2));
+    if (!taken || absent || failed) process.exitCode = 1;
+  } finally { await fx.close(); }
+}
