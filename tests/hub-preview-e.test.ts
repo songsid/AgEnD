@@ -193,6 +193,8 @@ describe("a Hub room's HTML page in the side panel", () => {
       code = refusal;
       await press($(pg, ".dlg-actions .btn-primary"));
       expect($(pg, '[role="alert"]').textContent, refusal).toContain(lang === "en" ? en : zh);
+      // At the sharer's own limit the dialog leads to the links they can stop; no other refusal does.
+      expect($(pg, ".dlg a.link")?.getAttribute("href"), refusal).toBe(refusal === "too_many" ? "/ui/hub?view=links" : undefined);
     }
   });
 

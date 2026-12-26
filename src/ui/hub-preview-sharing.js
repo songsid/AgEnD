@@ -120,6 +120,7 @@ function HubShareDialog({ preview, onClose, reload, max }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [atLimit, setAtLimit] = useState(false);   // 20 live links: the way to stop one is their list
   const { client, scope, input } = preview;
   const change = async () => {
     if (busy) return;
@@ -133,11 +134,12 @@ function HubShareDialog({ preview, onClose, reload, max }) {
       let made;
       try { made = await client.createPreviewShare(scope, { ...input, minutes }); } catch { made = { ok: false }; }
       if (made.ok) setResult(made);
-      else setError(shareRefusal(made.code));
+      else { setError(shareRefusal(made.code)); setAtLimit(made.code === "too_many"); }
     }
     setBusy(false); reload();
   };
   const copy = async () => { try { await navigator.clipboard.writeText(result.url); toast(tp("copied")); } catch { /* Select the link in the field. */ } };
+  const toLinks = html`<p><a class="link" href=${SHARED_LINKS_PATH} onClick=${event => { if (event.metaKey || event.ctrlKey) return; event.preventDefault(); onClose(); navigate(SHARED_LINKS_PATH); }}>${words("mine")}</a></p>`;
   const actions = html`<button type="button" class="btn" disabled=${busy} onClick=${onClose}>${tp(result ? "close" : "cancel")}</button>
     <button type="button" class=${result ? "btn danger" : "btn btn-primary"} disabled=${busy} onClick=${change}>
       ${tp(result ? (busy ? "stopping" : "stop") : (busy ? "creating" : "create"))}
@@ -146,12 +148,11 @@ function HubShareDialog({ preview, onClose, reload, max }) {
     <div class="os ps"><p>${words("reach")}</p><p>${words("snapshot")}</p>
       ${result ? html`<div class="os-made"><input class="input mono os-url" readonly value=${result.url} aria-label=${tp("copy")} onFocus=${event => event.target.select()}/>
         <button type="button" class="btn" onClick=${copy}>${tp("copy")}</button>
-        <p class="note">${words("ends", linkTime(result.share.expiresAt))} ${words("once")}</p>
-        <p><a href=${SHARED_LINKS_PATH} onClick=${event => { if (event.metaKey || event.ctrlKey) return; event.preventDefault(); onClose(); navigate(SHARED_LINKS_PATH); }}>${words("mine")}</a></p></div>`
-        : html`<label>${tp("how")} <select class="input" value=${minutes} disabled=${busy} onChange=${event => setMinutes(Number(event.target.value))}>
+        <p class="note">${words("ends", linkTime(result.share.expiresAt))}</p><p class="note">${words("once")}</p>${toLinks}</div>`
+        : html`<label class="field"><span>${tp("how")}</span><select class="input" value=${minutes} disabled=${busy} onChange=${event => setMinutes(Number(event.target.value))}>
           ${choices.map(([key, duration, say]) => html`<option value=${duration}>${say(key)}</option>`)}
         </select></label>`}
-      ${error ? html`<p role="alert">${error}</p>` : null}
+      ${error ? html`<p role="alert">${error}</p>` : null}${error && atLimit ? toLinks : null}
     </div>
   </${Dialog}>`;
 }
