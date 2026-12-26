@@ -35313,7 +35313,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return { promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} };
       }
       try {
-        const handle = this.startCliEnvProbeWorker({ ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir } });
+        const handle = this.startCliEnvProbeWorker({
+          ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir },
+          catalogState: new Int32Array(new SharedArrayBuffer(4)),
+        });
         // The response deadline may elapse before the worker actually exits.
         void handle.stopped.then(hold.release, () => { /* no proof of exit */ });
         return handle;
@@ -35341,6 +35344,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       )
       : new Worker(new URL("./backend/cli-env-probe-worker.js", import.meta.url), { execArgv: [], workerData });
     let settled = false;
+    let drain: NodeJS.Timeout | undefined;
     let resolveProbe!: (value: BackendProbeResult | null) => void;
     let markStopped!: () => void;
     const stopped = new Promise<void>(resolve => { markStopped = resolve; });
@@ -35348,6 +35352,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const finish = (value: BackendProbeResult | null) => {
       if (settled) return;
       settled = true;
+      clearTimeout(drain);
       resolveProbe(value);
       // Admission stays occupied until terminate resolves or an exit is seen.
       // A rejected termination does not prove the isolate has stopped.
@@ -35375,7 +35380,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.warn({ backend, code }, "CLI env worker exited without a result");
       finish(null);
     });
-    return { promise, stopped, terminate: () => { finish(null); } };
+    return { promise, stopped, terminate: () => {
+      if (settled || drain) return;
+      // The pool has already returned the cached answer. Let an admitted
+      // debug models call (20 s timeout) reap its child before tearing down
+      // libuv. At the hard limit the durable receipt still fences admission.
+      if (input.catalogState && Atomics.exchange(input.catalogState, 0, 2) === 1) {
+        drain = setTimeout(() => finish(null), 25_000);
+        drain.unref();
+      } else finish(null);
+    } };
   }
 
   /**

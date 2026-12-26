@@ -3516,6 +3516,22 @@
      "symbol": "CodexBackend.plannedCommand"
     },
     {
+     "text": "IFS= read -r start",
+     "kind": "regex",
+     "surface": "other",
+     "file": "src/backend/codex.ts",
+     "line": 3076,
+     "symbol": "CodexBackend.refreshModelCatalog.args"
+    },
+    {
+     "text": "IFS= read -r start && [ \"$start\" = go ] && exec \"$@\"",
+     "kind": "string",
+     "surface": "other",
+     "file": "src/backend/codex.ts",
+     "line": 3076,
+     "symbol": "CodexBackend.refreshModelCatalog.args"
+    },
+    {
      "text": "no conversation found",
      "kind": "regex",
      "surface": "resume",
