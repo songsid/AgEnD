@@ -613,7 +613,7 @@ function kiroCardRows(pane: string, headerAt: (rows: string[], last: number) => 
   return header < 0 ? null : { header: rows[header].trim(), body: rows.slice(header + 1, last - 1), footer: rows[last].trim(), width: rows[last - 1].trim().length };
 }
 
-const KIRO_QUESTION_OPTION_ROW = /^ (❯| ) (\d+)\. (.*?)( \(recommended\))?$/;
+const KIRO_QUESTION_OPTION_ROW = /^ (❯| ) (\d+)\. +(.*?)( \(recommended\))?$/;
 const KIRO_QUESTION_SUBOPTION_ROW = /^ (❯| ) \[(✓| )\] (.*)$/;
 const KIRO_QUESTION_FREE_ROW = /^ (❯| ) (Type a different answer…|or type feedback to request changes)$/;
 
