@@ -317,21 +317,32 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     };
   };
   const row = (name: string) => (p.root.querySelectorAll(".s-row") as any[]).find(r => r.querySelector(".s-name")?.textContent === name);
+  const openMenu = async (name: string) => {
+    const trigger = row(name).querySelector(".s-agent-menu button[aria-haspopup='menu']") as any;
+    if (trigger.getAttribute("aria-expanded") !== "true") await press(trigger);
+  };
+  const stopItem = async (name: string) => {
+    await openMenu(name);
+    return row(name).querySelector(".s-agent-stop") as any;
+  };
+  const stopLabel = (el: any) => el?.querySelector(".menu-item-body span")?.textContent ?? "";
 
   it("disables the pressed agent's buttons and labels the pressed one while the request is in flight", async () => {
     let release!: () => void; const gate = new Promise<void>(r => { release = r; });
     withAgents(async () => { await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    const stop = buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!;
-    const pending = press(stop);
+    const pending = press(await stopItem("alpha"));
     await settle();
 
-    expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("working"))!.disabled).toBe(true);
+    const busyStop = await stopItem("alpha");
+    expect(busyStop.disabled).toBe(true);
+    expect(stopLabel(busyStop)).toBe(tn("working"));
+    expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("pause"))!.disabled).toBe(true);
     expect(buttons(row("beta")).some((b: any) => b.disabled)).toBe(false);   // a different agent is not held up
     release(); await pending;
-    await vi.waitFor(() => expect(buttons(row("alpha")).some((b: any) => b.textContent === tn("stop"))).toBe(true), { timeout: 5000 });
-    expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!.disabled).toBe(false);
+    await vi.waitFor(async () => expect((await stopItem("alpha")).disabled).toBe(false), { timeout: 5000 });
+    expect(stopLabel(await stopItem("alpha"))).toBe(tn("stopAgentMenu"));
   }, 15_000);
 
   // Lost in the port: the old page disabled the agent's Settings button while its action ran; the panel disables
@@ -341,7 +352,7 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => { await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    const pending = press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
+    const pending = press(await stopItem("alpha"));
     await settle();
 
     expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("settingsButton"))!.disabled).toBe(true);
@@ -353,10 +364,9 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async (path) => { if (path === "/stop/alpha") await gate; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    const stop = () => buttons(row("alpha")).find((b: any) => b.textContent === tn("stop") || b.textContent === tn("working"))!;
-    const first = press(stop());
+    const first = press(await stopItem("alpha"));
     await settle();
-    await press(stop());
+    await press(await stopItem("alpha"));
     release(); await first;
     await settle();
 
@@ -370,13 +380,13 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => ({ ok: false, status: 409, body: { error: "not running" } }));
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
+    await press(await stopItem("alpha"));
     await vi.waitFor(() => expect(toasts().at(-1)).toEqual({
       text: `${tn("actionFailed", tn("stop"))}: not running`, error: true,
     }), { timeout: 5000 });
-    // The pressed button says it is working until the request and its short settle wait are over.
-    await vi.waitFor(() => expect(buttons(row("alpha")).some((b: any) => b.textContent === tn("stop"))).toBe(true), { timeout: 5000 });
-    const stop = buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!;
+    // The pressed menu item says it is working until the request and its short settle wait are over.
+    await vi.waitFor(async () => expect((await stopItem("alpha")).disabled).toBe(false), { timeout: 5000 });
+    const stop = await stopItem("alpha");
     expect(stop.disabled).toBe(false);
     await press(stop);                                       // freed: can be tried again
     await vi.waitFor(() => expect(calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/stop/alpha", "/stop/alpha"]), { timeout: 5000 });
@@ -387,9 +397,9 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     withAgents(async () => { if (n++ === 0) return "down"; return ok({}); });
     await mountSettings();
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
-    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
-    await vi.waitFor(() => expect(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!.disabled).toBe(false), { timeout: 5000 });
-    await press(buttons(row("alpha")).find((b: any) => b.textContent === tn("stop"))!);
+    await press(await stopItem("alpha"));
+    await vi.waitFor(async () => expect((await stopItem("alpha")).disabled).toBe(false), { timeout: 5000 });
+    await press(await stopItem("alpha"));
     await vi.waitFor(() => expect(calls.filter(c => c.method === "POST")).toHaveLength(2), { timeout: 5000 });
   }, 15_000);
 });

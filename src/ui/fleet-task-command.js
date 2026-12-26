@@ -71,6 +71,9 @@ register("taskcmd", {
     replySend: "Reply and resume",
     confirmDone: "Confirm done",
     sendBack: "Send back",
+    uncheckedOne: "1 item unchecked",
+    uncheckedMany: "{0} items unchecked",
+    viewChecklist: "View checklist",
     lanesTitle: "Live agent activity",
     lanesHint: "Click any card to inspect live steps and agent discussion, or steer and stop in place.",
     scopeLabel: "Swimlane scope",
@@ -141,6 +144,9 @@ register("taskcmd", {
     replySend: "回覆並繼續",
     confirmDone: "確認完成",
     sendBack: "退回修改",
+    uncheckedOne: "尚有 1 項未勾選",
+    uncheckedMany: "尚有 {0} 項未勾選",
+    viewChecklist: "查看清單",
     lanesTitle: "Agent 即時動態",
     lanesHint: "隨時點卡片旁觀執行步驟和 Agent 之間的討論，也可直接「插話」或「中斷」",
     scopeLabel: "泳道顯示範圍",
@@ -553,12 +559,13 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
   const isQuestion = card.status === "blocked";
   const [draft, setDraft] = useState("");
   const [reopenSub, setReopenSub] = useState(true);
-  const gap = !isQuestion ? checklistText(card) : "";
+  const unchecked = !isQuestion && Array.isArray(card.acceptance) ? card.acceptance.filter((a) => !a.done).length : 0;
+  const gapLabel = unchecked === 1 ? t("taskcmd.uncheckedOne") : unchecked > 1 ? t("taskcmd.uncheckedMany", unchecked) : "";
   const boundSub = resolveCardSubTopic(card, instances);
   const archivedBound = isQuestion ? archivedAssignedSubTopic(card, instances) : null;
   const quote = isQuestion
     ? (card.blockedReason || t("taskcmd.noQuestion"))
-    : (card.result || card.state || (gap ? "" : t("taskcmd.noSummary")));
+    : (card.result || card.state || (gapLabel ? "" : t("taskcmd.noSummary")));
 
   async function submitReply() {
     const text = draft.trim();
@@ -589,7 +596,10 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
     <div class="cmd-ask-body">
       ${quote ? html`<p class="cmd-ask-quote">${quote}</p>` : null}
       <${CardSubTopicBadge} card=${card} instances=${instances} />
-      ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
+      ${!writable && gapLabel ? html`<div class="cmd-ask-check-warn">
+        <span class="tb-tag wrapup cmd-ask-gap">${gapLabel}</span>
+        <button type="button" class="link-btn cmd-ask-check-open" onClick=${() => (onDetails || onPeek)(card.id)}>${t("taskcmd.viewChecklist")}</button>
+      </div>` : null}
       <${AskFiles} cardId=${card.id} files=${files} onPeek=${onPeek} />
       ${writable && isQuestion && archivedBound ? html`<label class="tb-check cmd-ask-reopen">
         <input type="checkbox" checked=${reopenSub} disabled=${busy} onChange=${(e) => setReopenSub(e.target.checked)} />
@@ -604,9 +614,15 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
               onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitReply(); } }} />
             <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}><${Icon} name="send" size=${14} />${t("taskcmd.replySend")}</button>
           </div>`
-        : html`<div class="cmd-ask-actions">
-            <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
-            <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => void onSendBack(card)}>${t("taskcmd.sendBack")}</button>
+        : html`<div class="cmd-ask-confirm-bar">
+            ${gapLabel ? html`<div class="cmd-ask-check-warn">
+              <span class="tb-tag wrapup cmd-ask-gap">${gapLabel}</span>
+              <button type="button" class="link-btn cmd-ask-check-open" onClick=${() => (onDetails || onPeek)(card.id)}>${t("taskcmd.viewChecklist")}</button>
+            </div>` : null}
+            <div class="cmd-ask-actions">
+              <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
+              <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => void onSendBack(card)}>${t("taskcmd.sendBack")}</button>
+            </div>
           </div>`}
     </div>`}
   </article>`;
