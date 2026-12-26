@@ -82,3 +82,23 @@ it("returns false on refusal and retries the unsent question only once", async (
   expect(await w.flush()).toBe(true);
   expect(w.sent()).toEqual([a.messageId]);
 });
+
+it("rechecks the link when a reconnect wakes a held send", async () => {
+  const w = await setup(), a = await w.ask("A");
+  w.rooms.noteLink(w.link);
+  const release = w.r.holdSends();
+  const transport = w.r.httpDeps.transport()!;
+  const send = transport.send.bind(transport);
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  vi.spyOn(transport, "send").mockImplementationOnce((id, frame) => { entered(); return send(id, frame); });
+  const first = w.flush();
+  await started;
+  w.link.alive = false;
+  w.rooms.noteLink(w.r.link(w.link.fleetId, w.link.owner, 2));
+  const second = w.flush();
+  release();
+  await Promise.all([first, second]);
+  expect(w.sent()).toEqual([a.messageId, a.messageId]);
+  expect(w.r.sent.filter(s => s.frame.type === "question").map(s => s.frame.linkEpoch)).toEqual([1, 2]);
+});

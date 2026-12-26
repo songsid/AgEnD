@@ -50,6 +50,7 @@ import type { PersonalQuestionAdapter } from "./personal/types.js";
 /** The normal client poll interval; the shared session allowance replenishes over this interval. */
 export const ROOM_POLL_MS = 10_000;
 const ENVELOPE_MS = 120_000;
+const DIRECT_SEND_PAGE = 32;
 const RANK: Record<string, number> = { queued: 1, delivered: 2, consumed: 3, answered: 4 };
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -125,7 +126,7 @@ export class HubRoomsService {
   /** The newest link seen per fleet (from S1's receive): dispatch uses it only while it is current. */
   private readonly links = new Map<string, HubLinkContext>();
   private readonly polls = new RoomReadPacer(ROOM_POLL_MS / ROOM_READ_BURST);
-  private readonly flushing = new Set<string>();
+  private readonly flushing = new Map<string, { woken: boolean }>();
   readonly buttons: HubButtonsService;
   constructor(private readonly core: HubCore, private readonly policy: HubPolicyService) {
     this.ownerConversationKey = core.deps.ownerConversationKey ?? randomBytes(32);
@@ -1027,14 +1028,28 @@ export class HubRoomsService {
     return withHubOperation("hub.queue.direct", () => this.flushDirect(fleetId));
   }
   private async flushDirect(fleetId: string): Promise<boolean> {
-    if (this.flushing.has(fleetId)) return true;
-    this.flushing.add(fleetId);
+    // Each page is a snapshot. Coalesce wakes during policy checks or sends, keeping one sender per Fleet.
+    const active = this.flushing.get(fleetId);
+    if (active) { active.woken = true; return true; }
+    const pass = { woken: false };
+    this.flushing.set(fleetId, pass);
+    try {
+      let result: boolean | "more";
+      do {
+        pass.woken = false;
+        result = await this.sendDirectPage(fleetId);
+      } while (pass.woken || result === "more");
+      return result;
+    } finally { this.flushing.delete(fleetId); }
+  }
+
+  private async sendDirectPage(fleetId: string): Promise<boolean | "more"> {
     const finishTiming = this.core.sendTiming?.start("relay");
     try {
       const link = this.links.get(fleetId);
       if (!link || !link.current() || !this.core.deps.transport()) return false;
-      const pending = this.core.atomic((db) => db.prepare("SELECT * FROM hub_messages WHERE fleet_id=? AND stage='queued' AND sent_epoch<>? ORDER BY created_at LIMIT 32")
-        .all(fleetId, link.linkEpoch) as MessageRow[]);
+      const pending = this.core.atomic((db) => db.prepare("SELECT * FROM hub_messages WHERE fleet_id=? AND stage='queued' AND sent_epoch<>? ORDER BY created_at LIMIT ?")
+        .all(fleetId, link.linkEpoch, DIRECT_SEND_PAGE) as MessageRow[]);
       for (const first of pending) {
         if (!link.current()) return false;
         let eligible = true, permit: HubOperationPermit | undefined;
@@ -1092,8 +1107,9 @@ export class HubRoomsService {
             messageId: first.id, roomId: first.room_id, fleetId, exposureId: first.exposure_id, ownerAtEvent: personFromString(first.owner), grantId: first.grant_id, grantRevision: first.grant_revision });
         });
       }
-      return true;
-    } finally { this.flushing.delete(fleetId); finishTiming?.(); }
+      // Sent or settled rows leave the query. A refused send returns false above, even on a full page.
+      return pending.length === DIRECT_SEND_PAGE ? "more" : true;
+    } finally { finishTiming?.(); }
   }
 
   /** The verified owner stops one held question. This cannot erase an answer or create permission. */
