@@ -65,11 +65,11 @@ function publicDispatcher(d: ReturnType<typeof dispatcher>) {
  *  the public link and the view-only page; other pages carry no media-src. Nothing else in the policy changes. */
 function assertLinks(h: ReturnType<typeof exchange>, media?: string, frame?: string) {
   expect(h.headers["content-type"]).toBe("text/html; charset=utf-8");
-  // #2308: each link carries the icon's version (the bundled set: "default"), plus the manifest.
-  expect(h.text()).toContain('<link rel="icon" href="/favicon.ico?v=default" sizes="16x16 32x32 64x64">');
-  expect(h.text()).toContain('<link rel="icon" href="/favicon.svg?v=default" type="image/svg+xml" sizes="any">');
-  expect(h.text()).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=default" sizes="180x180">');
-  expect(h.text()).toContain('<link rel="manifest" href="/manifest.webmanifest?v=default">');
+  // #2308: each link carries the icon's version (the bundled set: "default-2"), plus the manifest.
+  expect(h.text()).toContain('<link rel="icon" href="/favicon.ico?v=default-2" sizes="16x16 32x32 64x64">');
+  expect(h.text()).toContain('<link rel="icon" href="/favicon.svg?v=default-2" type="image/svg+xml" sizes="any">');
+  expect(h.text()).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=default-2" sizes="180x180">');
+  expect(h.text()).toContain('<link rel="manifest" href="/manifest.webmanifest?v=default-2">');
   const csp = String(h.headers["content-security-policy"]).replace(/'nonce-[^']+'/g, "'nonce-fixture'");
   expect(csp).toBe(BASE_CSP.replace("script-src 'self'", "script-src 'self' 'nonce-fixture'")
     .replace("style-src 'self'", "style-src 'self' 'nonce-fixture'")
