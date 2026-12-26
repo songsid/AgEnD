@@ -1,0 +1,294 @@
+/**
+ * M-5659 (Needs you 9): what only the dashboard could answer is answered from the chat's Needs you list too: held Hub work
+ * (try again, close), an agent's first Hub sharing policy, a sub-topic's uncommitted work (keep, commit, discard), and a
+ * contact request's card in General (a link). Real FleetManager and hub; every adapter is an inert double.
+ * A decision that can't be undone is never on the list itself: its button posts a card that says what happens first.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FleetManager } from "../src/fleet-manager.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
+import { hubPolicyFallback } from "../src/hub/member/policy-offer.js";
+import { setLocale, t } from "../src/locale.js";
+import { deriveNeedsYou, renderLiveMessage, type NeedsYouItem } from "../src/needs-you.js";
+
+type Platform = "discord" | "telegram";
+interface Choice { id: string; label: string }
+interface Alert { type: string; message: string; literalText?: true; choices?: Choice[] }
+const PLACE = { discord: { chat: "111111", topic: "900001", agent: "700001" }, telegram: { chat: "-1001234", topic: "77", agent: "55" } } as const;
+
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); setLocale("en"); });
+
+function rig(platform: Platform = "discord") {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"], now: new Date("2026-12-26T04:00:00Z") });
+  const dir = mkdtempSync(join(tmpdir(), "m5659-"));
+  vi.stubEnv("AGEND_HOME", dir);
+  setLocale("en");
+  const fm = new FleetManager(dir) as any;
+  cleanup.push(() => { fm.needsYou?.stop(); fm.hubPolicyAttention?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); });
+  const adapterId = `${platform}-test`, place = PLACE[platform];
+  const channel = { id: adapterId, type: platform, mode: "topic", group_id: place.chat, access: { mode: "locked", allowed_users: ["admin"] } };
+  let n = 1000;
+  const messages = new Map<string, { text: string; choices: Choice[]; type: string }>();
+  const adapter = {
+    type: platform, id: adapterId, getBotUserId: () => "bot",
+    notifyAlert: vi.fn(async (chatId: string, alert: Alert, opts?: { threadId?: string }) => {
+      const messageId = String(++n);
+      messages.set(messageId, { text: alert.message, choices: alert.choices ?? [], type: alert.type });
+      return { messageId, chatId, threadId: opts?.threadId };
+    }),
+    editAlert: vi.fn(async (_c: string, id: string, alert: Alert) => { messages.set(id, { text: alert.message, choices: alert.choices ?? [], type: alert.type }); }),
+    editMessage: vi.fn(async (_c: string, id: string, text: string) => { messages.set(id, { text, choices: [], type: "text" }); }),
+    editMessageRemoveButtons: vi.fn(async (_c: string, id: string, text: string) => { messages.set(id, { text, choices: [], type: "text" }); }),
+    sendText: vi.fn(async () => ({ messageId: String(++n) })), deleteMessage: vi.fn(async (_c: string, id: string) => { messages.delete(id); }),
+  };
+  fm.fleetConfig = { defaults: {}, channels: [channel], instances: {
+    general: { general_topic: true, topic_id: place.topic, working_directory: dir }, agent: { topic_id: place.agent, working_directory: dir },
+    "agent-sub1": { working_directory: dir, parent: "agent", sub_topic: { title: "Try the parser", state: "archived" } },
+  } };
+  fm.adapter = adapter;
+  fm.worlds.set(adapterId, { adapter, groupId: place.chat, id: adapterId, type: platform, channelConfig: channel, accessManager: { isAllowed: () => true } });
+  fm.adapters.set(adapterId, adapter);
+  vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+  vi.spyOn(fm, "ensureDeliveryOutbox").mockImplementation(() => {});
+  const contact = { items: [] as NeedsYouItem[] };
+  vi.spyOn(fm, "contactSuggestions").mockImplementation(() => contact.items);
+  const settle = async (ms = 0): Promise<void> => { await vi.advanceTimersByTimeAsync(ms); };
+  const start = async (): Promise<void> => { fm.startNeedsYou(); await settle(30_000); };
+  const list = () => [...messages.entries()].filter(([, m]) => m.type === "needs_you").at(-1);
+  const card = () => [...messages.entries()].filter(([, m]) => m.type !== "needs_you" && m.type !== "text").at(-1);
+  /** Press a button by its label's start on a message; returns what the presser was told. */
+  const press = async (from: [string, { choices: Choice[] }] | undefined, label: string, user = "admin", over: Record<string, unknown> = {}): Promise<string | undefined> => {
+    const choice = from?.[1].choices.find(c => c.label.startsWith(label));
+    if (!from || !choice) throw new Error(`no button "${label}" among ${JSON.stringify(from?.[1].choices.map(c => c.label))}`);
+    let said: string | undefined;
+    await fm.dispatchAdapterCallback({ chatId: place.chat, threadId: place.topic, messageId: from[0], userId: user, username: user, callbackData: choice.id,
+      humanOrigin: nativeHumanOrigin(platform, adapterId, user, user, false, null, { anchor: from[0], event: "event" }), ack: (notice?: string) => { said ??= notice; }, ...over }, adapterId, adapter);
+    await settle();
+    return said;
+  };
+  return { fm, adapter, adapterId, place, messages, contact, start, settle, list, card, press };
+}
+
+const hold = (over: Record<string, unknown> = {}) => ({ id: "hold:q1", kind: "hold" as const, agent: "agent", messageId: "m", exposureId: "e", since: Date.parse("2026-12-26T03:50:00Z"), close: true, retry: true, ...over });
+
+function withHold(r: ReturnType<typeof rig>, items = [hold()]) {
+  const held = { items };
+  const retry = vi.fn((_id: string) => "queued" as "queued" | "not-found" | "not-retryable");
+  const close = vi.fn(async (_id: string) => "closed" as string);
+  r.fm.hubExecutionAttention = () => held.items; r.fm.hubHeldRetry = retry; r.fm.hubHeldClose = close;
+  return { held, retry, close };
+}
+
+function withSubTopic(r: ReturnType<typeof rig>, over: Record<string, unknown> = {}) {
+  const pending = { child: "agent-sub1", parent: "agent", title: "Try the parser", path: "/work/try-the-parser", branch: "sub/try-the-parser", files: ["src/a.ts", "src/b.ts"], changes: 2,
+    since: Date.parse("2026-12-26T03:00:00Z"), preview: "digest", identity: "i", id: "decision-1", ...over };
+  const state = { list: [pending] as Array<typeof pending> };
+  const resolve = vi.fn(async (_child: string, _action: string, _id: string, _still?: () => boolean): Promise<{ ok: true } | { error: string }> => ({ ok: true }));
+  r.fm.subTopicsCtl = { pendingDeletions: () => state.list, resolvePendingDelete: resolve };
+  return { pending, state, resolve };
+}
+
+function withPolicy(r: ReturnType<typeof rig>, fallback = true) {
+  const until = Date.now() + 3_600_000;
+  const first = { agent: "agent", holdId: "hold", since: Date.now() - 60_000, expiresAt: until, exposureId: "exposure", consentId: "consent", count: 2 };
+  const save = vi.fn((_input: unknown, _by: unknown, current: () => void) => { current(); return { waiting: 2 }; });
+  r.fm.hubMemberExposureApi = { policyFallbackChoices: hubPolicyFallback, sharingPolicy: () => ({ exposureId: "exposure", consentId: "consent", policy: null, legacy: false }),
+    sharingPolicyHold: () => first, sharingPolicyHolds: () => [first], saveSharingPolicy: save };
+  const choices = hubPolicyFallback("en"), shown = r.fm.hubPolicyFallbackFor("agent");
+  r.fm.hubPolicyAttention = { items: () => [{ ...first, ...(fallback ? { fallback: shown } : {}) }], reconcile: vi.fn(), stop: vi.fn() };
+  return { save, choices };
+}
+
+describe.each(["discord", "telegram"] as const)("Needs you in chat, on %s", platform => {
+  it("held Hub work: Try again asks the Hub again at once, as on the web", async () => {
+    const r = rig(platform), h = withHold(r);
+    await r.start();
+    expect(await r.press(r.list(), "Try again")).toBe("Asked the Hub again.");
+    expect(h.retry).toHaveBeenCalledExactlyOnceWith("hold:q1");
+    expect(h.close).not.toHaveBeenCalled();
+  });
+
+  it("held Hub work: Close says first that it is final, and only the second press closes", async () => {
+    const r = rig(platform), h = withHold(r);
+    await r.start();
+    expect(await r.press(r.list(), "Close question")).toBe(t("needs.action_posted"));
+    expect(h.close).not.toHaveBeenCalled();
+    expect(r.card()![1].text).toContain("closing is final");
+    const id = r.card()![0];
+    await r.press(r.card(), "Close question");
+    expect(h.close).toHaveBeenCalledExactlyOnceWith("hold:q1");
+    expect(r.messages.get(id)!.text).toContain("The question is closed on the Hub.");
+    expect(r.messages.get(id)!.choices).toEqual([]);
+  });
+
+  it("held Hub work: Cancel leaves it held", async () => {
+    const r = rig(platform), h = withHold(r);
+    await r.start(); await r.press(r.list(), "Close question"); const id = r.card()![0];
+    await r.press(r.card(), "Cancel");
+    expect(h.close).not.toHaveBeenCalled();
+    expect(r.messages.get(id)!.text).toContain(t("needs.hub_close_kept"));
+  });
+
+  it("a first Hub policy: the card shows each choice's full text, and a press saves exactly that, for that person", async () => {
+    const r = rig(platform), p = withPolicy(r);
+    await r.start(); await r.press(r.list(), "Choose how it answers");
+    const alert = r.adapter.notifyAlert.mock.calls.at(-1)![1];
+    for (const c of p.choices) expect(alert.message).toContain(c.text);
+    expect(alert.literalText).toBe(true);
+    expect(alert.choices!.map(c => c.label)).toEqual(p.choices.map(c => c.title));
+    await r.press(r.card(), p.choices[1]!.title);
+    expect(p.save).toHaveBeenCalledTimes(1);
+    expect(p.save.mock.calls[0]![0]).toMatchObject({ agent: "agent", level: 2, text: p.choices[1]!.text, consentId: "consent", exposureId: "exposure" });
+    expect(p.save.mock.calls[0]![1]).toEqual({ platform, id: "admin" });
+  });
+
+  it("a sub-topic's uncommitted work: the card names the folder and the files; each choice does that and nothing else", async () => {
+    for (const [label, action] of [["Keep", "keep"], ["Commit to the branch", "commit"], ["Discard", "discard"]] as const) {
+      const r = rig(platform), s = withSubTopic(r);
+      await r.start();
+      expect(await r.press(r.list(), "Keep or discard")).toBe(t("needs.action_posted"));
+      expect(s.resolve).not.toHaveBeenCalled();
+      const text = r.card()![1].text;
+      for (const part of ["Try the parser", "/work/try-the-parser", "sub/try-the-parser", "src/a.ts", "src/b.ts"]) expect(text).toContain(part);
+      await r.press(r.card(), label);
+      expect(s.resolve).toHaveBeenCalledExactlyOnceWith("agent-sub1", action, "decision-1", expect.any(Function));
+      expect((s.resolve.mock.calls[0]![3] as () => boolean)()).toBe(true);
+      r.fm.needsYou.stop(); r.fm.needsYou = null; vi.useRealTimers();
+    }
+  });
+
+  it("a contact request's line leads to its card in General", async () => {
+    const r = rig(platform);
+    vi.mocked(r.fm.contactSuggestions).mockRestore();
+    const ticket = { id: "R12345678-a", source: "agent", target: "agent", state: "pending", createdAt: "2026-12-26T03:00:00Z" };
+    vi.spyOn(r.fm, "contactService").mockReturnValue({ host: { store: { pending: () => [ticket], suggestionDismissed: () => false } } } as never);
+    r.fm.pendingNonceButtons.set("n", { nonce: "n", prefix: "contact-ticket:", contactTicketId: ticket.id, adapterId: r.adapterId, adapter: r.adapter, chatId: r.place.chat, threadId: r.place.topic, messageId: "4242", instanceName: "general", expiredText: "" });
+    await r.start();
+    const link = platform === "discord" ? `https://discord.com/channels/${r.place.chat}/${r.place.topic}/4242` : `https://t.me/c/1234/${r.place.topic}/4242`;
+    expect(r.list()![1].text).toContain(link);
+    expect(JSON.stringify(r.fm.needsYouItems())).not.toContain("4242");   // the web's items keep no chat coordinates
+  });
+});
+
+describe("the checks stay", () => {
+  it("somebody who is no Fleet administrator can neither open nor decide", async () => {
+    const r = rig(), h = withHold(r), s = withSubTopic(r);
+    await r.start();
+    const before = r.adapter.notifyAlert.mock.calls.length;
+    for (const label of ["Try again", "Close question", "Keep or discard"]) expect(await r.press(r.list(), label, "member")).toBe(t("buttons.admin_only"));
+    expect(r.adapter.notifyAlert.mock.calls).toHaveLength(before);
+    await r.press(r.list(), "Keep or discard");
+    await r.press(r.card(), "Discard", "member");
+    expect(s.resolve).not.toHaveBeenCalled(); expect(h.retry).not.toHaveBeenCalled(); expect(h.close).not.toHaveBeenCalled();
+    expect(r.card()![1].choices).toHaveLength(3);   // the refused press used nothing up
+  });
+
+  it("a press without a person the platform vouches for decides nothing", async () => {
+    const r = rig(), h = withHold(r), s = withSubTopic(r), p = withPolicy(r);
+    await r.start();
+    for (const [open, decide] of [["Close question", "Close question"], ["Keep or discard", "Discard"], ["Choose how it answers", p.choices[0]!.title]] as const) {
+      await r.press(r.list(), open);
+      await r.press(r.card(), decide, "admin", { humanOrigin: undefined });
+    }
+    expect(h.close).not.toHaveBeenCalled(); expect(s.resolve).not.toHaveBeenCalled(); expect(p.save).not.toHaveBeenCalled();
+  });
+
+  it("an administrator removed after the press: the grant the controller asks again is gone", async () => {
+    const r = rig(), s = withSubTopic(r);
+    s.resolve.mockImplementation(async (_c, _a, _i, still) => { r.fm.fleetConfig.channels[0].access.allowed_users = []; return still!() ? { ok: true } : { error: "changed" }; });
+    await r.start(); await r.press(r.list(), "Keep or discard"); const id = r.card()![0];
+    await r.press(r.card(), "Discard");
+    expect(r.messages.get(id)!.text).toContain(t("needs.sub_topic_failed"));
+  });
+
+  it("a card answers only what it showed: another decision or another hold since then is left alone", async () => {
+    const r = rig(), h = withHold(r), s = withSubTopic(r);
+    await r.start();
+    await r.press(r.list(), "Close question"); const close = r.card()!;
+    h.held.items = [hold({ since: Date.parse("2026-12-26T03:59:00Z") })];
+    await r.press(close, "Close question");
+    expect(h.close).not.toHaveBeenCalled();
+    expect(r.messages.get(close[0])!.text).toContain(t("needs.action_gone"));
+    await r.press(r.list(), "Keep or discard"); const work = r.card()!;
+    s.state.list = [{ ...s.pending, id: "decision-2" }];
+    await r.press(work, "Discard");
+    expect(s.resolve.mock.calls.every(c => c[2] === "decision-1")).toBe(true);   // the controller refuses the old id
+  });
+
+  it("one card per item: opening it again retires the earlier one, and a double press decides once", async () => {
+    const r = rig(), s = withSubTopic(r);
+    await r.start();
+    await r.press(r.list(), "Keep or discard"); const old = r.card()!;
+    await r.press(r.list(), "Keep or discard"); const now = r.card()!;
+    expect(now[0]).not.toBe(old[0]);
+    expect(r.messages.get(old[0])!.choices).toEqual([]);
+    await r.press(old, "Discard");
+    expect(s.resolve).not.toHaveBeenCalled();
+    await r.press(now, "Keep"); await r.press(now, "Keep");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("no raw error, hook output or path of a failed commit is posted; the person learns that nothing was deleted", async () => {
+    const r = rig(), s = withSubTopic(r);
+    s.resolve.mockResolvedValue({ error: "the commit failed: hook said TOKEN=abc in /home/someone" });
+    await r.start(); await r.press(r.list(), "Keep or discard"); const id = r.card()![0];
+    await r.press(r.card(), "Commit to the branch");
+    expect(r.messages.get(id)!.text).toContain(t("needs.sub_topic_failed"));
+    expect(r.messages.get(id)!.text).not.toContain("TOKEN");
+  });
+
+  it("offers only what the item allows: no Commit without a branch, no Try again when the Hub refused, no policy button before there are choices", async () => {
+    const r = rig(); withHold(r, [hold({ retry: undefined })]); withSubTopic(r, { branch: undefined, files: undefined }); withPolicy(r, false);
+    await r.start();
+    const labels = r.list()![1].choices.map(c => c.label);
+    expect(labels.some(l => l.startsWith("Try again"))).toBe(false);
+    expect(labels.some(l => l.startsWith("Choose how it answers"))).toBe(false);
+    await r.press(r.list(), "Keep or discard");
+    expect(r.card()![1].choices.map(c => c.label)).toEqual(["Keep", "Discard"]);
+  });
+
+  it("a long list of files is cut with their number, within Discord's 2,000 characters; formatting and mentions stay plain text", async () => {
+    const r = rig(); withSubTopic(r, { title: "a ```b``` @everyone", files: Array.from({ length: 300 }, (_, i) => `src/${"deep/".repeat(20)}file-${i}.ts`) });
+    await r.start(); await r.press(r.list(), "Keep or discard");
+    const alert = r.adapter.notifyAlert.mock.calls.at(-1)![1];
+    expect(alert.message.length).toBeLessThanOrEqual(1_900);
+    expect(alert.message).toContain("300");
+    expect(alert.message).not.toContain("```");
+    expect(alert.literalText).toBe(true);
+  });
+});
+
+describe("the list itself", () => {
+  const words = (k: string, ...a: Array<string | number>): string => `${k}${a.length ? `(${a.join(",")})` : ""}`;
+  const base = { prompts: [], instances: [], deliveries: [], ownerOf: () => undefined };
+
+  it("names a sub-topic's uncommitted work in words, in both languages, never by its key", () => {
+    for (const locale of ["en", "zh-TW"] as const) {
+      setLocale(locale);
+      expect(t("needs.reason.sub_topic_uncommitted"), locale).not.toBe("needs.reason.sub_topic_uncommitted");
+    }
+  });
+
+  it("every line it shows that can be answered here has its buttons", () => {
+    const deliveries = Array.from({ length: 12 }, (_, i) => ({ deliveryId: `d${i}`, state: "failed" as const, source: "s", target: `t${i}`, kind: "k", finishedAt: i * 1000 }));
+    const { text, ackable } = renderLiveMessage(deriveNeedsYou({ ...base, deliveries }).map(item => ({ item, title: "T" })), 100_000, words);
+    expect(text.split("\n")).toHaveLength(1 + 12);
+    expect(ackable).toHaveLength(12);
+  });
+
+  it("stays within the platform's text and 25 buttons; what doesn't fit is counted and points to the web", () => {
+    const tasks = Array.from({ length: 30 }, (_, i) => ({ uuid: `u${i}`, code: `M-${i}`, version: 1, title: "Review", status: "review" as const, assignee: `agent-${i}`, since: i }));
+    const lines = deriveNeedsYou({ ...base, tasks } as never).map(item => ({ item, title: "T".repeat(40) }));
+    const roomy = renderLiveMessage(lines, 100_000, words, undefined, 4_000);
+    expect(roomy.ackable).toHaveLength(12);                                     // two buttons each, 25 at most
+    expect(roomy.text).toContain("needs.live_more(18)");
+    const long = renderLiveMessage(lines.map(l => ({ ...l, title: "T".repeat(300) })), 100_000, words, undefined, 1_900);
+    expect(long.text.length).toBeLessThanOrEqual(1_900);
+    expect(long.text).toMatch(/needs\.live_more\(\d+\)$/);
+    expect(long.ackable).toHaveLength(long.text.split("\n").length - 2);
+  });
+});
