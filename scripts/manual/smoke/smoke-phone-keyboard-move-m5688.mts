@@ -54,7 +54,7 @@ const results: Array<{ name: string; ok: boolean; failed: string[] }> = [], CHAT
 try {
   for (const c of cases) {
     const failed: string[] = [], need = (ok: boolean, what: string) => { if (!ok) failed.push(what); };
-    const p = await freshPage(fx, c, { account: "operator", path: "/ui/settings/look", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f;" + INIT }); } }), page = p.page;
+    const p = await freshPage(fx, c, { account: "operator", path: "/settings/look", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f;" + INIT }); } }), page = p.page;
     const errs: string[] = []; page.on("pageerror", (e: any) => { const m = String(e); if (!(WEBKIT && /ResizeObserver loop completed/.test(m))) errs.push(m.slice(0, 200)); });
     const call = (fn: string) => page.evaluate((f: string) => (window as any)[f](), fn), shot = (n: string) => page.screenshot({ path: shotPath(SMOKE, caseName(c), n) });
     const open = async (path: string) => { await page.goto(fx.base + path); need(await mounted(page, 30000), `${path} mounted`); };
@@ -65,7 +65,7 @@ try {
       return { before, seen, off, last: seen.at(-1), say: `${off.length} of ${seen.length} frames, rows ${before.rows.length}, first ${JSON.stringify(off[0] && { ms: off[0].ms, shell: off[0].shell, was: before.rows.at(-1), is: off[0].rows.at(-1) })}` };
     };
     const still = (d: any, what: string) => need(d.before.rows.length > 1 && d.seen.length > 5 && d.off.length === 0, `${what}: nothing on the page moves (${d.say})`);
-    const pick = async (mode: string) => { await open("/ui/settings/look"); await page.locator("#phone-keyboard").selectOption(mode); };
+    const pick = async (mode: string) => { await open("/settings/look"); await page.locator("#phone-keyboard").selectOption(mode); };
     const chat = async (path = CHAT) => { await open(path); await page.waitForSelector("#msgIn", { timeout: 20000 }); await page.waitForSelector(".thread .msg"); await page.waitForTimeout(900); };
     const leave = () => page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     try {
