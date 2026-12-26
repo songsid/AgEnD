@@ -63,6 +63,13 @@ describe("what a screen shows", () => {
   it("an approval Claude Code keeps open above typed text is not idle, though no option has the cursor", () => {
     for (const name of ["perm-unsent-waiting", "perm-then-paste", "danger-then-paste"]) expect(screen(claude, pane(`claude-2.1.346-${name}.pane.txt`)), name).not.toBe("idle");
   });
+  it("a question no reader of the CLI knows is a prompt too, though the empty input box stands below it", () => {
+    const rows = MUSE_IDLE.split("\n"), box = rows.findIndex((row) => /^❯\s*$/.test(row)) - 1;
+    const unknown = [...rows.slice(0, box), "  A question of a later version?", "", "  ❯ 1. Go on", "    2. Leave it", ...rows.slice(box)].join("\n");
+    expect(muse.getRuntimeDialogs().some((dialog) => (dialog.isActive ? dialog.isActive(unknown) : dialog.pattern.test(unknown)))).toBe(false);
+    expect(muse.readInputRow(unknown)?.text).toBe("");
+    expect(screen(muse, unknown)).toBe("prompt");
+  });
   it("an input box with a person's unsent text is not idle", () => {
     expect(screen(muse, MUSE_IDLE.replace(/^❯\s*$/m, "❯ half a thought"))).toBe("unknown");
     expect(screen(grok, pane("grok-1.0.89-audit/panes/70-never-enter.pane.txt"))).toBe("unknown");
