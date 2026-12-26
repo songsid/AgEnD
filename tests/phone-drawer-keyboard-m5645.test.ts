@@ -94,10 +94,12 @@ describe("what stays as it was", () => {
     p.shell.openDrawer(); await settle();
     expect([blurred, p.seen()]).toEqual([0, { open: true, kb: false, height: null, view: null, left: null }]);
   });
-  it("closing the drawer, and a wide screen's sidebar, take no focus away", async () => {
+  it("closing the drawer takes no focus away", async () => {
     const p = await phone(); p.shell.openDrawer(); await settle(); let blurred = 0; p.box.focus(); p.box.blur = () => { blurred++; };
     p.shell.toggleSidebar(); await settle(); expect([p.seen().open, blurred]).toEqual([false, 0]);
-    const w = await phone({ narrow: false, width: 1366, height: 900 }); w.box.focus(); w.box.blur = () => { blurred++; };
+  });
+  it("a wide screen's sidebar takes no focus away", async () => {
+    const w = await phone({ narrow: false, width: 1366, height: 900 }); let blurred = 0; w.box.focus(); w.box.blur = () => { blurred++; };
     w.shell.toggleSidebar(); await settle(); expect([w.pg.root.querySelector(".sb-collapsed") !== null, blurred]).toEqual([true, 0]);
   });
 });
