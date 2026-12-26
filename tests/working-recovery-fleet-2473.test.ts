@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { EventEmitter } from "node:events";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const io = vi.hoisted(() => ({ forbidden: vi.fn(() => { throw Error("forbidden native recovery effect"); }) }));
@@ -87,6 +88,66 @@ function fixture(cli = "claude-code", previous: string | null = "owned-session")
   };
   return { fm, d, dir, old, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
 }
+describe("in-process restart during a silent command", () => {
+  function restart(monitor: EventEmitter | null) {
+    const { fm, d } = fixture();
+    fm.configPath = join(fm.dataDir, "fleet.yaml");
+    fm.daemons.delete("general");
+    fm.probeCliEnvs = vi.fn();
+    d.instanceState = "working";
+    d.transcriptMonitor = monitor;
+    // Exercise the real wait, stopping at the first teardown operation.
+    const boundary = new Error("teardown");
+    fm.clearStatuslineWatchers = vi.fn(() => { throw boundary; });
+    const done = fm.restartInstances().catch((error: unknown) => { if (error !== boundary) throw error; });
+    return { fm, d, done };
+  }
+
+  it("holds past ten silent seconds, then waits for the last tool result to go quiet", async () => {
+    const transcript = new EventEmitter();
+    const { fm, d, done } = restart(transcript);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(fm.clearStatuslineWatchers).not.toHaveBeenCalled();
+    d.instanceState = "idle";
+    transcript.emit("tool_result");
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(fm.clearStatuslineWatchers).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fm.clearStatuslineWatchers).toHaveBeenCalledOnce();
+    expect(transcript.eventNames()).toEqual([]);
+    await done;
+  });
+
+  it("keeps one five-minute deadline even without a transcript monitor", async () => {
+    const { fm, done } = restart(null);
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(fm.clearStatuslineWatchers).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fm.clearStatuslineWatchers).toHaveBeenCalledOnce();
+    await done;
+  });
+
+  it("rechecks a previously idle agent when a slower peer settles", async () => {
+    const { fm, d } = fixture();
+    fm.configPath = join(fm.dataDir, "fleet.yaml");
+    fm.probeCliEnvs = vi.fn();
+    fm.clearStatuslineWatchers = vi.fn(() => { throw Error("teardown"); });
+    fm.daemons.set("general", {
+      waitForIdle: () => new Promise<void>(resolve => setTimeout(resolve, 15_000)),
+      getInstanceState: () => "idle",
+    });
+    const done = expect(fm.restartInstances()).rejects.toThrow("teardown");
+    await vi.advanceTimersByTimeAsync(12_000);
+    d.instanceState = "working";
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fm.clearStatuslineWatchers).not.toHaveBeenCalled();
+    d.processStatus = "crashed"; // a stale working observation no longer holds the restart
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fm.clearStatuslineWatchers).toHaveBeenCalledOnce();
+    await done;
+  });
+});
+
 describe("#2473 manager recovery wiring", () => {
   it.each(["manual_restart", "update", "host_update"])("records completed SIGTERM shutdown intent as %s", async cause => {
     const f = fixture(); f.fm.daemons.delete("general");

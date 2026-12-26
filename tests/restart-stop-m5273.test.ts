@@ -41,7 +41,7 @@ function rig(agents: number) {
   };
   fm.fleetConfig = structuredClone(config); fm.configPath = join(dir, "fleet.yaml"); fm.adapter = adapter; fm.adapters.set("telegram", adapter);
   fm.worlds.set("telegram", { adapter, groupId: "-100", stop: async () => {} });
-  for (const n of names) fm.daemons.set(n, { waitForIdle: async () => { if (!waited) { waited = true; log.push("wait until idle"); } at("the idle wait"); } });
+  for (const n of names) fm.daemons.set(n, { getInstanceState: () => "idle", waitForIdle: async () => { if (!waited) { waited = true; log.push("wait until idle"); } at("the idle wait"); } });
   const link = (name: string) => ({ connected: true, close: async () => { own(`close ${name}'s link`); at("an agent link closes"); }, send: () => log.push("reminder") });
   for (const n of names) fm.instanceIpcClients.set(n, link(n));
   fm.memoryPressure.sample = fm.memoryPressure.snapshot = () => ({ level: "normal" });            // the real batches: five at a time
