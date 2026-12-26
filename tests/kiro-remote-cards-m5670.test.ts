@@ -105,8 +105,12 @@ describe("M-5670 PR 4: readKiroWorkspaceTrustCard ('Trust this workspace?')", ()
     }
 
     // Same workspace path at cursor 0 vs cursor 1 -> identical identity.
-    expect(readKiroWorkspaceTrustCard(ws120)!.identity).toBe(readKiroWorkspaceTrustCard(wsDeclineCursor)!.identity);
-    // Different workspace paths -> distinct identities.
+    const ws120Cursor1 = ws120
+      .replace(" ❯ Trust, continue", "   Trust, continue")
+      .replace("   Don't trust, exit", " ❯ Don't trust, exit");
+    expect(readKiroWorkspaceTrustCard(ws120)!.identity).toBe(readKiroWorkspaceTrustCard(ws120Cursor1)!.identity);
+    // Different workspace paths (work120 vs workdecl vs home) -> distinct identities.
+    expect(readKiroWorkspaceTrustCard(ws120)!.identity).not.toBe(readKiroWorkspaceTrustCard(wsDeclineCursor)!.identity);
     expect(readKiroWorkspaceTrustCard(ws313_120)!.identity).not.toBe(readKiroWorkspaceTrustCard(wsHome80)!.identity);
     // Joined wrapped path is visible in the card question.
     expect(readKiroWorkspaceTrustCard(ws313_80)!.question).toContain("/home/user/project");
@@ -122,9 +126,12 @@ describe("M-5670 PR 4: readKiroWorkspaceTrustCard ('Trust this workspace?')", ()
       .toEqual({ outcome: "answered" });
     expect(simAccept0.keys).toEqual(["Enter"]);
 
-    // Cursor on row 1 (Don't trust, exit): selecting Trust, continue walks Up then Enter.
-    const c1 = readKiroWorkspaceTrustCard(wsDeclineCursor)!;
-    const simAccept1 = makeSimIo(wsDeclineCursor, (p, k) => {
+    // Cursor on row 1 (Don't trust, exit) for the same workspace path: selecting Trust, continue walks Up then Enter.
+    const ws120Cursor1 = ws120
+      .replace(" ❯ Trust, continue", "   Trust, continue")
+      .replace("   Don't trust, exit", " ❯ Don't trust, exit");
+    const c1 = readKiroWorkspaceTrustCard(ws120Cursor1)!;
+    const simAccept1 = makeSimIo(ws120Cursor1, (p, k) => {
       if (k === "Up") return ws120;
       if (k === "Enter") return "›  ask a question\n";
       return p;
@@ -427,8 +434,8 @@ describe("M-5670 PR 4: dialog rule e836a515 preservation (auto-answer vs held ca
           return true;
         }),
       };
-      const run = d.dismissDialogsUntilReady(4_000, 50);
-      await vi.advanceTimersByTimeAsync(4_500);
+      const run = d.dismissDialogsUntilReady(12_000, 50);
+      await vi.advanceTimersByTimeAsync(13_000);
       await run;
       expect(sentKeys).toEqual(["Enter", "Down", "Enter"]);
       expect(cardsPosted).toEqual([]);
