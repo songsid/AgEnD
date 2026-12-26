@@ -329,6 +329,7 @@ const PROMPT_REASON: Record<string, NeedsYouReason> = {
   "oom-retry:": "exited",
   "interactive-assist:": "assist",
   "card-answer:": "question",   // #2675: a card the CLI shows in place of its composer, posted with its answers
+  "hub-policy:": "hub_policy_setup",
 };
 
 const INTERACTION_REASON: Record<string, NeedsYouReason> = {
@@ -792,7 +793,7 @@ export function renderLiveMessage(
     return l.link ? `${head} · ${l.link}` : head;
   });
   if (lines.length > shown.length) body.push(t("needs.live_more", lines.length - shown.length));
-  const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed").map(l => l.item)
+  const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed" || l.item.reason === "mcp_missing").map(l => l.item)
     .sort((a, b) => (b.newestSince ?? b.since) - (a.newestSince ?? a.since)).slice(0, LIVE_MAX_ACKS);
   const quota = shown.filter(l => !!l.item.quotaGroup).map(l => l.item).slice(0, LIVE_MAX_ACKS);
   const tasks = shown.filter(l => l.item.type === "task" && l.item.card).map(l => l.item).slice(0, LIVE_MAX_TASKS);
