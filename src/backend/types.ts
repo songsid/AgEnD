@@ -1264,7 +1264,7 @@ export interface CliBackend {
   cleanup?(config: CliBackendConfig): void;
 
   /**
-   * Optional post-stop cleanup/wait run after the tmux window is gone (e.g. stopping an instance-owned detached
+   * Optional post-stop cleanup/wait run after the tmux window is gone, or after a pause had to end the CLI by a signal (e.g. stopping an instance-owned detached
    * session host and waiting boundedly for its session lock to release before a restart launches).
    */
   afterStop?(): Promise<void>;

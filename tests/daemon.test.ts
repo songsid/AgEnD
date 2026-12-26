@@ -23,6 +23,11 @@ const makeConfig = (): InstanceConfig => ({
   log_level: "info",
 });
 
+// M-5706: stop keys go only onto a screen that shows they are safe.
+const AGY_IDLE = readFileSync("tests/fixtures/agy-1.3.1-idle-after-reply.pane.txt", "utf8");
+const KIRO_IDLE = readFileSync("tests/fixtures/kiro-2.34.0-takeover-2682/legacy-idle.pane.txt", "utf8");
+const KIRO_BUSY = "22% λ !> summarize the file\n\n⠹ Thinking...\n";
+
 describe("Daemon", () => {
   it("creates transport-free children from one injected fleet logger", () => {
     const child = vi.fn(() => pino({ level: "silent" }));
@@ -124,6 +129,7 @@ describe("Daemon", () => {
     (daemon as any).tmux = {
       sendKeys: vi.fn().mockResolvedValue(true),
       sendSpecialKey,
+      capturePane: async () => AGY_IDLE,
     };
 
     await expect((daemon as any).sendQuitSequence()).resolves.toBe(true);
@@ -150,6 +156,7 @@ describe("Daemon", () => {
       sendKeys: vi.fn().mockResolvedValue(true),
       sendSpecialKey,
       getPaneStatus: vi.fn().mockResolvedValue({ alive: false, exitCode: 0 }),
+      capturePane: async () => AGY_IDLE,
       getWindowId: vi.fn(() => "@agy"),
       killWindow: vi.fn().mockResolvedValue(undefined),
     };
@@ -189,12 +196,15 @@ describe("Daemon", () => {
       undefined,
       rootLogger,
     );
-    const sendKeys = vi.fn().mockResolvedValue(true);
-    const sendSpecialKey = vi.fn().mockResolvedValue(true);
+    // M-5706: the keys follow the screen: a turn, then (after the cancel key) the idle prompt, which shows the command.
+    let screen = KIRO_BUSY;
+    const sendKeys = vi.fn(async (text: string) => { screen = `${screen.trimEnd()} ${text}`; return true; });
+    const sendSpecialKey = vi.fn(async (key: string) => { if (key === "C-c") screen = KIRO_IDLE; return true; });
     const tmux = {
       sendKeys,
       sendSpecialKey,
       getPaneStatus: vi.fn().mockResolvedValue({ alive: false, exitCode: 0 }),
+      capturePane: async () => screen,
       getWindowId: vi.fn(() => "@kiro"),
       killWindow: vi.fn().mockResolvedValue(undefined),
     };
@@ -246,6 +256,7 @@ describe("Daemon", () => {
       sendKeys,
       sendSpecialKey,
       getPaneStatus: vi.fn().mockResolvedValue({ alive: true }),
+      capturePane: async () => KIRO_BUSY,
       getWindowId: vi.fn(() => "@kiro"),
       killWindow: vi.fn().mockResolvedValue(undefined),
     };
@@ -289,6 +300,7 @@ describe("Daemon", () => {
       sendKeys: vi.fn().mockResolvedValue(true),
       sendSpecialKey: vi.fn().mockResolvedValue(true),
       getPaneStatus: vi.fn().mockResolvedValue({ alive: true }),
+      capturePane: async () => AGY_IDLE,
       getWindowId: vi.fn(() => "@agy"),
       killWindow: vi.fn().mockResolvedValue(undefined),
     };
