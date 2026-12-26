@@ -93,8 +93,8 @@ describe("M-5697: Muse 1.5.5 resume picker detection & loading transients (real 
           humanOnly: true,
           keys: [],
         });
-        if (expectEmpty) expect(match.description).toMatch(/no selectable sessions/i);
-        else expect(match.description).toMatch(/resume session picker/i);
+        if (expectEmpty) expect(match.description).toBe("Muse's resume list has no conversation to pick; restart this agent to start a new one");
+        else expect(match.description).toBe("Muse's resume list; pick a conversation in its pane");
       }
     }
   });
@@ -285,7 +285,7 @@ describe("M-5697: Daemon never marks loading/picker ready, never pastes into pic
       expect(d.tmux.pasteBuffer).not.toHaveBeenCalled();
       expect(parked.length).toBeGreaterThanOrEqual(1);
       expect(parked[0]).toMatchObject({ holdOnly: true });
-      expect(parked[0]!.description).toMatch(/no selectable sessions/i);
+      expect(parked[0]!.description).toBe("Muse's resume list has no conversation to pick; restart this agent to start a new one");
     } finally {
       d.freezeRuntimeMonitors?.();
     }

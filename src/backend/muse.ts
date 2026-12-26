@@ -1505,7 +1505,7 @@ const MUSE_RESUME_PICKER_EMPTY_DIALOG: RuntimeDialog = {
   blocksDelivery: true,
   inputBlocked: true,
   humanOnly: true,
-  description: "Muse resume session picker has no selectable sessions — needs human intervention (rule 12)",
+  description: "Muse's resume list has no conversation to pick; restart this agent to start a new one",
 };
 
 const MUSE_RESUME_PICKER_DIALOG: RuntimeDialog = {
@@ -1517,7 +1517,7 @@ const MUSE_RESUME_PICKER_DIALOG: RuntimeDialog = {
   blocksDelivery: true,
   inputBlocked: true,
   humanOnly: true,
-  description: "Muse resume session picker — holding, never typing into its filter or guessing a session",
+  description: "Muse's resume list; pick a conversation in its pane",
 };
 
 const execFileAsync = promisify(execFile);
