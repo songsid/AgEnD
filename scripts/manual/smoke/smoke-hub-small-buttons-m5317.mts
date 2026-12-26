@@ -157,6 +157,7 @@ try {
       }));
       await page.goto(origin + "/ui/hub/exposures");
       const drawn = await page.waitForSelector(".hub-pairing-buttons .btn-sm", { timeout: 15000 }).then(() => true, () => false);
+      if (drawn) await page.locator(".hub-pairings").scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
       // Capture screenshot before assertions.
       await page.screenshot({ path: join(OUT, `${c.name}-owner-pairings.png`), fullPage: true });
