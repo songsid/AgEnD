@@ -187,6 +187,55 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     expect(h.keys).toEqual([]); expect(h.answer).not.toHaveBeenCalled();
   });
 
+  it("refuses a matching long command once and sends only the rewrite note", async () => {
+    const h = fleet(type, false, pane.replace("touch perm-probe.txt", "echo " + "arg ".repeat(1300)));
+    const card = h.card();
+    const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+    h.fm.lifecycle.daemons.get("worker")!.currentRemoteCardIdentity = () => card.identity;
+    await h.fm.postRemoteCard("worker", card);
+    expect(h.keys).toEqual(["Down", "Down", "Down", "Enter"]);
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.currentPrompt()).toBeUndefined();
+    expect(note).toHaveBeenCalledExactlyOnceWith("worker", expect.objectContaining({
+      content: "AgEnD refused this command: its permission prompt was too long for a person to review in full. Rewrite it more briefly or split it into smaller steps, then try again.",
+    }), expect.objectContaining({ waitForIdle: true }));
+  });
+
+  it.each(["changed", "ambiguous", "short", "unmarked"])("does not guess a refusal for a %s request", async mode => {
+    const h = fleet(type, false, mode === "short" ? pane : pane.replace("touch ", "echo " + "arg ".repeat(1300)));
+    const card = h.card();
+    const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+    h.fm.lifecycle.daemons.get("worker")!.currentRemoteCardIdentity = () => card.identity;
+    if (mode === "changed") h.changeQuestion();
+    if (mode === "ambiguous") card.options[1]!.title = "No, deny";
+    if (mode === "unmarked") { delete card.approval; card.humanOnly = true; }
+    await h.fm.postRemoteCard("worker", card);
+    expect(h.keys).toEqual([]);
+    expect(note).not.toHaveBeenCalled();
+    expect(h.currentPrompt().actions).toHaveLength(4);
+    if (mode === "short" || mode === "unmarked") {
+      expect(h.adapter.notifyAlert.mock.calls[0][1].choices).toHaveLength(mode === "short" ? 4 : 1);
+    } else expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+  });
+
+  it("recognises complete refusal labels from the agy fixtures without accepting a No prefix", async () => {
+    const h = fleet(type);
+    const titles = [
+      ["agy-1.6.4-m5656/permission-command", "No, cancel"],
+      ["agy-1.6.2-audit/allow-until-exit", "No, deny"],
+      ["agy-1.5.32-audit/permission-allow-once", "No, deny access"],
+    ].map(([file, title]) => {
+      expect(readFileSync(join(import.meta.dirname, "fixtures", file + ".pane.txt"), "utf8")).toContain(title);
+      return title!;
+    });
+    const card = permission();
+    card.question = "long ".repeat(1000);
+    card.options.forEach((o, i) => { o.title = titles[i] ?? "No, cancel and allow"; });
+    await h.fm.postRemoteCard("worker", card);
+    expect(h.adapter.notifyAlert.mock.calls[0][1].choices.map((c: { label: string }) => c.label))
+      .toEqual(["1. No, cancel", "2. No, deny", "3. No, deny access"]);
+  });
+
   it("keeps only No in a clipped command and blocks hidden actions without consuming the dashboard prompt", async () => {
     const marker = "important middle";
     const long = pane.replace("\n touch perm-probe.txt", "\n echo " + "word ".repeat(500) + marker + " end".repeat(650));
@@ -200,6 +249,9 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     });
     for (const id of ["opt-1", "opt-2", "opt-3"]) await h.dispatch(h.click(id));
     expect(await (h.fm as any).takeRemoteCardReply(h.reply("owner-admin"))).toBe(true);
+    expect(await (h.fm as any).takeRemoteCardReply(h.reply("owner-admin"))).toBe(true);
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("owned-group",
+      "This reply wasn’t sent. Review the full prompt on the dashboard.", { threadId: "worker-topic" });
     expect(h.answer).not.toHaveBeenCalled();
     expect((await h.fm.clickWebPrompt("worker", web.nonce, "opt-1")).status).toBe(200);
     expect(h.keys).toEqual(["Enter"]);

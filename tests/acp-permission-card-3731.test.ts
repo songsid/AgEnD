@@ -75,6 +75,27 @@ async function setup(type: "telegram" | "discord" | "web", config: Partial<Insta
 }
 
 describe.each(["telegram", "discord"] as const)("a permission request on a %s fleet", type => {
+  it.each(["#longtitle", "#longsubject"])("denies only the shortened request (%s), never the turn", async marker => {
+    const h = await setup(type);
+    const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+    h.ask("#tool " + marker);
+    await until(() => note.mock.calls.length === 1, 6000, "rewrite notice");
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.pending()).toHaveLength(0);
+    expect(h.prompt()).toBeUndefined();
+    expect(h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")?.note).toBe("No");
+    expect(h.posted[0].acpOverflow).toBe("deny");
+  }, 15000);
+
+  it("keeps a shortened request without a reject_once option on the dashboard", async () => {
+    const h = await setup(type);
+    h.ask("#tool #longtitle #noreject");
+    await until(() => !!h.prompt(), 6000, "dashboard review");
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.pending()).toHaveLength(1);
+    expect(h.posted[0].acpOverflow).toBe("review");
+  }, 15000);
+
   it("is posted as a card with Allow once / Deny / Cancel the turn, naming what the agent wants, and nothing is answered by itself", async () => {
     const h = await setup(type);
     h.ask();

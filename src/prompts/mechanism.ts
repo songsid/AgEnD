@@ -20,7 +20,7 @@ import {
   type PromptCallbackPrefix,
   type SelectionMenuPrefix,
 } from "./registry.js";
-import { DISCORD_MAX_LENGTH, TELEGRAM_MAX_LENGTH } from "../channel/alert-preview.js";
+import { chatLimit, isRefusalTitle } from "../channel/alert-preview.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelAdapter, SendOpts } from "../channel/types.js";
 import type { PromptOutcome } from "./durable-spec.js";
@@ -486,12 +486,9 @@ export abstract class PromptMechanism {
    */
   private offeredInChat<C extends { action: string }>(entry: NonceButtonEntry, text: string, choices: readonly C[]): C[] {
     const card = entry.remoteCard;
-    const limit = entry.adapter.type === "discord" ? DISCORD_MAX_LENGTH
-      : entry.adapter.type === "telegram" ? TELEGRAM_MAX_LENGTH : Infinity;
-    if (card?.approval && !entry.chatActions && stripPlaceRefs(text).length > limit) {
-      // Use whole option titles, never a clipped label or the option position.
-      const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i;
-      entry.chatActions = new Set(["options", ...card.options.filter(o => refusal.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
+    if (card?.dashboardOnly) entry.chatActions = new Set();
+    if (card?.approval && !entry.chatActions && stripPlaceRefs(text).length > chatLimit(entry.adapter.type)) {
+      entry.chatActions = new Set(["options", ...card.options.filter(o => isRefusalTitle(o.title) || /^cancel the turn$/i.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
     }
     const allowed = entry.chatActions;
     return allowed ? choices.filter(c => allowed.has(c.action)) : [...choices];
