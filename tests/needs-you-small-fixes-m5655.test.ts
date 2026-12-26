@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deriveNeedsYou, renderLiveMessage, type InstanceInput, type NeedsYouItem, type PromptInput, type TaskInput } from "../src/needs-you.js";
+import { deriveNeedsYou, renderLiveMessage, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type TaskInput } from "../src/needs-you.js";
 import { NeedsYouHub, type NeedsYouHubContext } from "../src/needs-you-hub.js";
 import { HUB_POLICY_CALLBACK_PREFIX } from "../src/prompts/registry.js";
 import { handleWebRequest } from "../src/web-api.js";
@@ -62,6 +62,7 @@ function makeHubRig() {
     prompts: [] as PromptInput[],
     instances: [] as InstanceInput[],
     tasks: [] as TaskInput[],
+    missedOffline: [] as MissedOfflineInput[],
     configIssues: [] as NonNullable<import("../src/needs-you.js").NeedsYouInputs["configIssues"]>,
     signInKeepAlive: [] as NonNullable<import("../src/needs-you.js").NeedsYouInputs["signInKeepAlive"]>,
     owners: { alpha: "dcA", beta: "tgB", leadA: "dcA" } as Record<string, string | undefined>,
@@ -80,6 +81,7 @@ function makeHubRig() {
     instances: () => state.instances.map(inst => state.mcpDismissed.has(inst.name) ? { ...inst, mcpMissing: null } : inst),
     deliveries: () => [],
     tasks: () => state.tasks,
+    missedOffline: () => state.missedOffline,
     configIssues: () => state.configIssues,
     signInKeepAlive: () => state.signInKeepAlive,
     ownerOf: name => state.owners[name],
@@ -179,28 +181,62 @@ describe("M-5655 G5: mcp_missing Acknowledge button in chat live message", () =>
   });
 });
 
-describe("M-5655 G9: flushDms delivers owner-matched global items and laned tasks while keeping live owner checks", () => {
-  it("delivers DMs for global items (instance: '') owned by the world, and ignores other worlds / unowned", async () => {
+describe("M-5655 G9: flushDms delivers fleet-wide, owner-matched empty-instance, and laned items with no duplicates", () => {
+  it("delivers fleet-wide items (config + keepAlive) once per admin world with no duplicate DMs, and scopes owner-matched empty-instance items to their world", async () => {
     const r = makeHubRig();
     r.state.settings = { liveMessage: false, dm: true };
     r.hub.start();
     await r.advance(0);
 
     r.state.configIssues = [
-      { file: "fleet.yaml", line: 3, column: 1, reason: "invalid", mode: "fallback", time: "10:00", since: r.now(), detail: "Bad YAML", owner: "dcA" },
-      { file: "other.yaml", line: 1, column: 1, reason: "invalid", mode: "invalid", time: "10:00", since: r.now(), detail: "Unowned", owner: undefined },
+      { file: "fleet.yaml", line: 3, column: 1, reason: "invalid", mode: "fallback", time: "10:00", since: r.now(), detail: "Bad YAML" },
     ];
     r.state.signInKeepAlive = [
-      { backend: "claude-code", profile: null, kind: "needs_sign_in", since: r.now(), detail: "Claude Code needs sign-in", signIn: true, owner: "dcA" },
+      { backend: "claude-code", profile: null, kind: "needs_sign_in", since: r.now(), detail: "Claude Code needs sign-in", signIn: true },
+    ];
+    r.state.missedOffline = [
+      { id: "missed:dc-only:1", instance: "", owner: "dcA", username: "han", place: "General", preview: "Missed while down", since: r.now() },
+    ];
+    r.hub.recompute();
+    await r.advance(65_000);
+
+    // Each admin world gets exactly 1 DM containing the fleet-wide items; dcA also gets its world-owned missed item.
+    expect(r.A.dms).toHaveLength(1);
+    expect(r.A.dms[0]!.userId).toBe("100");
+    expect(r.A.dms[0]!.text).toContain("Bad YAML");
+    expect(r.A.dms[0]!.text).toContain("Claude Code needs sign-in");
+    expect(r.A.dms[0]!.text).toContain("Missed while down");
+
+    expect(r.B.dms).toHaveLength(1);
+    expect(r.B.dms[0]!.userId).toBe("200");
+    expect(r.B.dms[0]!.text).toContain("Bad YAML");
+    expect(r.B.dms[0]!.text).toContain("Claude Code needs sign-in");
+    expect(r.B.dms[0]!.text).not.toContain("Missed while down");
+
+    // Repeated recomputes and timer advances produce ZERO duplicate DMs for the same fleet-wide items.
+    r.hub.recompute();
+    r.hub.poke();
+    await r.advance(65_000);
+    r.hub.recompute();
+    await r.advance(65_000);
+    expect(r.A.dms).toHaveLength(1);
+    expect(r.B.dms).toHaveLength(1);
+  });
+
+  it("never DMs fleet-wide items to a world with no fleet admins", async () => {
+    const r = makeHubRig();
+    r.state.admins.tgB = [];
+    r.state.settings = { liveMessage: false, dm: true };
+    r.hub.start();
+    await r.advance(0);
+
+    r.state.configIssues = [
+      { file: "fleet.yaml", line: 3, column: 1, reason: "invalid", mode: "fallback", time: "10:00", since: r.now(), detail: "Bad YAML" },
     ];
     r.hub.recompute();
     await r.advance(65_000);
 
     expect(r.A.dms).toHaveLength(1);
-    expect(r.A.dms[0]!.userId).toBe("100");
-    expect(r.A.dms[0]!.text).toContain("Bad YAML");
-    expect(r.A.dms[0]!.text).toContain("Claude Code needs sign-in");
-    expect(r.A.dms[0]!.text).not.toContain("Unowned");
     expect(r.B.dms).toHaveLength(0);
   });
 

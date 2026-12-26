@@ -103,7 +103,7 @@ import {detectMonitoringPlatform} from './host-monitoring-defaults.js';
 import { SharedDefaultAdoption } from "./shared-default-adoption.js";
 import { scopedDefaultModel } from "./model-defaults.js";
 import {HostFootprint} from "./host-monitoring-footprint.js";
-import {hostAlertSummary} from './host-monitoring-alert-text.js';
+import {hostAlertLabel,hostAlertSummary} from './host-monitoring-alert-text.js';
 import {HostMonitoringAlerts} from './host-monitoring-alerts.js';
 import {readHostAlertSettings,writeHostAlertSettings,defaultHostAlertSettings,parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import {hostAlertResources} from './host-monitoring-alert-resources.js';
@@ -2751,8 +2751,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
       instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
-    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:'Host alerts unavailable. Open Host health.',since:0}];
-    return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:`${record.level}: ${record.kind}`,since:record.openedAt,hostAlert:record}));
+    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:t('needs.host_unavailable'),since:0}];
+    return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:hostAlertLabel(record,getLocale()),since:record.openedAt,hostAlert:record}));
   }
   /** Effective Settings view: the drive is intentionally outside FleetConfig/fleet.yaml. */
   hostMonitoringSettings(): import('./host-monitoring-config.js').HostMonitoringConfig {
@@ -27452,7 +27452,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hostAlerts:()=>this.hostNeedsYouItems(),
       compatibilityUpdates: () => (this.compatibility?.notices ?? []).map(n => ({
         id: `compatibility:${n.product}:${n.at}`, type: "config", reason: "compatibility",
-        instance: "", since: n.at, detail: n.text, owner: this.worlds.keys().next().value,
+        instance: "", since: n.at, detail: n.text,
       })),
       contactSuggestions: () => this.contactSuggestions(),
       dataDir: this.dataDir,
@@ -27482,7 +27482,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       laneTarget: instance => this.instanceChannelTarget(instance),
       taskRoute: code => this.needsYouRoute(code),
       isFleetAdmin: (userId, world) => this.isFleetAdmin(userId, world),
-      fleetAdmins: world => (this.getChannelConfig(world)?.access?.allowed_users ?? []).map(String),
+      // Exactly this world's list (adminListOf): getChannelConfig answers a world without a channel with the primary's.
+      fleetAdmins: world => this.adminListOf(world) ?? [],
+      // M-5657: an agent that runs through the Windows Runtime has no chat of its own; one whose bot is gone is not this.
+      withoutChat: instance => isNativeExecInstance(this.fleetConfig?.instances[instance]),
       emitSse: (event, data) => this.emitSseEvent(event, data),
       acknowledge: (deliveryId, by) => {
         if (deliveryId.startsWith("web:")) return this.webChatHistory.acknowledgeWebDelivery(deliveryId);
@@ -27503,7 +27506,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),
-      runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
+      runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t) : [],
       // M-4142: a company join's member side holds "pairing" until the Hub's ack makes its journal active (one round trip);
       // that is the join connecting, not a failure: no item (no desktop notification). A held/expired join shows it again.
       hubHolds: () => this.hubHolds.filter(h => !(h.side === "member" && h.code === "hub-member-pairing" && this.hubJoinConnecting?.() === true)).map(h => {
@@ -27515,7 +27518,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       tmuxHolds: () => [...(this.tmuxHold ? [{ instance: null, ...this.tmuxHold }] : []), ...this.updateHoldNotice(),
         ...[...this.legacyWindowHolds].map(([instance, h]) => ({ instance, ...h }))],
       configIssues: () => (this.configHistory?.currentIssues() ?? []).map(issue => ({
-        ...issue, detail: configIssueText(issue, t), owner: this.worlds.keys().next().value,
+        ...issue, detail: configIssueText(issue, t),
       })),
       taskAction: action => this.taskActionFromChat(action),
       settings: () => ({
@@ -31516,18 +31519,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
   }
 
-  /** #3292: Needs you's lines for kept sign-ins, in the fleet's language (posted in General's world, like config issues). */
+  /** #3292: Needs you's lines for kept sign-ins, in the fleet's language (fleet-wide, like config issues). */
   private keepAliveAttention(): import("./needs-you.js").SignInKeepAliveInput[] {
     const ka = this.signInKeepAlive; if (!ka) return [];
     // M-2825: in the host's own time (the people reading it are where the fleet runs; a UTC day was a day off near midnight in Taipei).
     const p2 = (n: number) => String(n).padStart(2, "0");
     const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
-    const owner = this.worlds.keys().next().value;
     // M-2932: only what a refresh showed (needs_sign_in, transient) — never a stored end date (M-4297's
     // early warning, below, is the one exception: Team and Enterprise logins, as the CLI warns).
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
-      ...(owner ? { owner } : {}),
       // M-4296: one found by the read-only look on a sign-in its agents use says so (nothing failed: it ended).
       detail: t(a.endedInUse ? "keepalive.ended_in_use" : `keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
     }));
@@ -32151,7 +32152,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       this.loginEndsCache = { at: mono, list };
     }
-    const owner = this.worlds.keys().next().value;
     const p2 = (n: number) => String(n).padStart(2, "0");
     // S-373: this computer's time, with its zone (the line is read in Discord or Telegram too, often in another zone).
     const zone = (d: Date) => { const off = -d.getTimezoneOffset(), a = Math.abs(off); return `UTC${off < 0 ? "-" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${p2(a % 60)}` : ""}`; };
@@ -32162,7 +32162,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         && !kept.some(k => k.backend === "claude-code" && (k.profile ?? null) === profile))
       .map(({ profile, ends }) => ({
         backend: "claude-code", profile, kind: "ends_soon", since: ends.to - LOGIN_ENDS_ASK_MS, signIn: this.signInFromDashboard("claude-code", profile),
-        ...(owner ? { owner } : {}),
         detail: t("keepalive.ends_soon", BACKEND_LABELS["claude-code"] ?? "Claude Code", profile ?? t("keepalive.default_name"), when(ends.to)),
       }));
   }
