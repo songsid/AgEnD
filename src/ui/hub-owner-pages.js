@@ -371,7 +371,6 @@ function HubOwnerFleetList({ client }) {
       <h2 id="my-ai-apps-title">${hApps("title")}</h2>
       <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client, admin: session.admin === true }} />
     </section>` : null}
-    ${session?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-preview-sharing.js")} name="SharedPreviewPages" props=${{ client }} />` : null}
     <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">
       <h2 id="hub-shared-agents-title">${pointer("title")}</h2>
       ${ownerAsk ? html`<${HubSharedAgentList} key=${revoked} client=${client} />` : null}

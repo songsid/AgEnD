@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { previewFrameResponse } from "../web-preview.js";
 import { HubStateError } from "./db.js";
-import { PAGE_ENDED, PAGE_SHARE_CSP, PAGE_SHARE_PERMISSIONS, PAGE_WRAPPER_CSP, pageWrapperForFrame } from "../page-share.js";
+import { PAGE_ENDED, PAGE_LATER, PAGE_SHARE_CSP, PAGE_SHARE_PERMISSIONS, PAGE_WRAPPER_CSP, pageWrapperForFrame } from "../page-share.js";
 import type { HubPreviewShares } from "./preview-shares.js";
 
 export interface HubPreviewSettings { host: string; port: number; origin: string }
@@ -54,7 +54,7 @@ export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin:
   // M-4300: a preview opened from a page on one of the Hub's other addresses is framed there too.
   const response = previewFrameResponse(bootId, [new URL(webOrigin).origin, ...webAliases], { cdn: false });
   const host = new URL(settings.origin).host;
-  return (req: IncomingMessage, res: ServerResponse): void => {
+  const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!current()) { res.writeHead(503, { "Cache-Control": "no-store" }).end(); return; }
     if (req.method !== "GET" || typeof req.headers.host !== "string" || req.headers.host.toLowerCase() !== host) {
       res.writeHead(404, { "Cache-Control": "no-store" }).end(); return;
@@ -70,18 +70,21 @@ export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin:
       "Cross-Origin-Resource-Policy": "same-origin",
     };
     if (!shares.admit()) { res.writeHead(429, { "Cache-Control": "no-store" }).end(); return; }
-    const page = wrapper ? shares.issueFrame(wrapper[1]!) : null;
-    const snapshot = frame && req.headers["sec-fetch-dest"] === "iframe" ? shares.takeFrame(frame[1]!) : null;
-    const id = page?.share.id ?? snapshot?.share.id;
-    if (!id) {
-      res.writeHead(404, { ...headers, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" })
-        .end(wrapper ? PAGE_ENDED : undefined);
+    const page = wrapper ? await shares.open(wrapper[1]!) : null;
+    const opened = page ?? (req.headers["sec-fetch-dest"] === "iframe" ? await shares.frame(frame![1]!) : { state: "ended" as const });
+    if (opened.state !== "open") {
+      const status = { ended: 404, later: 503, busy: 429 }[opened.state];
+      res.writeHead(status, { ...headers, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'", ...(status === 404 ? {} : { "Retry-After": "60" }) })
+        .end(!wrapper ? undefined : opened.state === "ended" ? PAGE_ENDED : PAGE_LATER);
       return;
     }
-    if (!shares.admitShare(id)) { res.writeHead(429, { "Cache-Control": "no-store" }).end(); return; }
-    const body = page ? pageWrapperForFrame(`/p/f/${page.ticket}`, page.share.title) : snapshot!.html;
-    shares.sent(id, Buffer.byteLength(body, "utf8"));
+    const body = "ticket" in opened ? pageWrapperForFrame(`/p/f/${opened.ticket}`, opened.title) : opened.html;
+    shares.sent(opened.id, Buffer.byteLength(body, "utf8"));
     res.writeHead(200, { ...headers, "X-Frame-Options": page ? "DENY" : "SAMEORIGIN",
       "Content-Security-Policy": page ? PAGE_WRAPPER_CSP : PAGE_SHARE_CSP }).end(body);
+  };
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    // The Hub is stopping, or its database didn't answer: nothing is shown, and the link stays.
+    void serve(req, res).catch(() => { if (!res.headersSent) res.writeHead(503, { "Cache-Control": "no-store" }); res.end(); });
   };
 }

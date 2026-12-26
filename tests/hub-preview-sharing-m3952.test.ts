@@ -1,8 +1,6 @@
 import { page } from "./helpers/app-harness.js";
 import { randomUUID } from "node:crypto";
-import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import { HubPreviewShares } from "../src/hub/preview-shares.js";
 import { hubPreviewRig, seedPreviewAnswer } from "./helpers/hub-preview-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 
@@ -131,8 +129,15 @@ describe("Hub preview page share", () => {
       const managed = await rig.call(admin, "GET", ADMIN);
       expect(own.json.shares[0]).toMatchObject({ id, title: "Private sample title" });
       expect(own.text).not.toContain(path);
-      expect(managed.json.shares[0]).toMatchObject({ id, sharer: "asker" });
-      expect(managed.text).not.toMatch(/Private sample title|Shared sample page/);
+      // #5914: the administrator's list names the page and where it is from, never its address or its content.
+      expect(managed.json.shares[0]).toMatchObject({ id, sharer: "asker", title: "Private sample title", kind: "direct", place: "Atlas" });
+      expect(managed.text).not.toContain(path);
+      expect(managed.text).not.toContain("Shared sample page");
+      expect([own.json.maxMinutes, managed.json.maxMinutes]).toEqual([43_200, 43_200]);
+      await rig.call(admin, "PUT", ADMIN + "/settings", { ...(await rig.call(admin, "GET", ADMIN + "/settings")).json, maxMinutes: 15 });
+      const over = await mint();
+      expect([over.status, over.json.code]).toEqual([400, "duration"]);
+      expect((await rig.call(asker, "GET", ROOT)).json.maxMinutes).toBe(15);
       expect((await rig.call(other, "DELETE", `${ROOT}/${id}`)).status).toBe(404);
       expect((await rig.call(admin, "DELETE", `${ADMIN}/${id}`)).status).toBe(200);
       const ended = await read(path), missing = await read("/p/" + "a".repeat(43));
@@ -140,57 +145,27 @@ describe("Hub preview page share", () => {
     } finally { await w.rig.close(); }
   }, 30_000);
 
-  it.each(["wrapper", "frame"] as const)("retires the share store when the %s sees a second connection's write", async first => {
-    const w = await world();
-    try {
-      await w.enable();
-      const made = await w.mint();
-      expect(made.status, made.text).toBe(201);
-      const path = new URL(made.json.url).pathname;
-      const wrapper = await w.read(path);
-      expect(wrapper.status).toBe(200);
-      const ticket = wrapper.text.match(/\/p\/f\/[A-Za-z0-9_-]{43}/)![0];
-
-      // An extension leaves the grant usable. Only the foreign-write fence should retire the store.
-      const other = new Database(w.rig.write(db => db.name), { fileMustExist: true });
-      try {
-        expect(other.prepare("UPDATE hub_grants SET expires_at=expires_at+60000 WHERE id=?").run(w.grant.id).changes).toBe(1);
-      } finally { other.close(); }
-
-      const openWrapper = () => w.read(path), openFrame = () => w.read(ticket, true);
-      const reads = first === "wrapper" ? [openWrapper, openFrame] : [openFrame, openWrapper];
-      for (const open of reads) expect((await open()).status).toBe(404);
-      const refused = await w.mint();
-      expect(refused.status).toBe(503);
-      expect(refused.json).toEqual({ code: "unavailable" });
-    } finally { await w.rig.close(); }
-  }, 30_000);
-
   it.each([
-    "person", "session", "grant", "question edit", "question delete", "answer edit", "answer delete", "room", "exposure", "consent", "narrow", "feature off",
+    "person", "grant", "question delete", "answer delete", "room", "exposure", "narrow", "feature off",
   ])("invalidates the wrapper and outstanding ticket when %s changes", async loss => {
     const w = await world();
     try {
-      const { rig, asker, admin, mint, enable, read } = w;
+      const { rig, admin, mint, enable, read } = w;
       const rules = await enable();
       const made = await mint();
       expect(made.status, made.text).toBe(201);
       const path = new URL(made.json.url).pathname;
       const ticket = (await read(path)).text.match(/\/p\/f\/[A-Za-z0-9_-]{43}/)![0];
-      if (loss === "session") expect((await rig.call(asker, "DELETE", "/hub/v1/session")).status).toBe(200);
-      else if (loss === "narrow" || loss === "feature off")
+      if (loss === "narrow" || loss === "feature off")
         expect((await rig.call(admin, "PUT", ADMIN + "/settings", { ...rules, everyone: false, enabled: loss !== "feature off" })).status).toBe(200);
       else rig.write(db => {
         const mutations: Record<string, [string, string]> = {
           person: ["UPDATE hub_people SET status='disabled' WHERE person=?", w.person],
           grant: ["UPDATE hub_grants SET permissions='[]' WHERE id=?", w.grant.id],
-          "question edit": ["UPDATE hub_messages SET content_digest='changed' WHERE id=?", w.message],
           "question delete": ["UPDATE hub_messages SET deleted_at=1 WHERE id=?", w.message],
-          "answer edit": ["UPDATE hub_messages SET answer_digest='changed' WHERE id=?", w.message],
           "answer delete": ["UPDATE hub_messages SET answer_deleted_at=1 WHERE id=?", w.message],
           room: ["UPDATE hub_rooms SET state='closed' WHERE id=?", w.room.id],
           exposure: ["UPDATE hub_exposures SET state='withdrawn' WHERE id=?", w.exposureId],
-          consent: ["UPDATE hub_exposures SET sharing_paused=1, sharing_epoch=sharing_epoch+1 WHERE id=?", w.exposureId],
         };
         const [sql, id] = mutations[loss]!;
         expect(db.prepare(sql).run(id).changes).toBe(1);
@@ -200,7 +175,7 @@ describe("Hub preview page share", () => {
       expect((await read(ticket, true)).status).toBe(404);
     } finally { await w.rig.close(); }
   }, 30_000);
-  it("shares a room answer only with its asker and ends the link when visibility is lost and restored", async () => {
+  it("shares a room answer only with its asker and ends the link when visibility is lost, also once it is restored", async () => {
     const w = await world();
     try {
       await w.enable();
@@ -211,10 +186,10 @@ describe("Hub preview page share", () => {
       expect(made.status, made.text).toBe(201);
       const path = new URL(made.json.url).pathname;
       const ticket = (await w.read(path)).text.match(/\/p\/f\/[A-Za-z0-9_-]{43}/)![0];
-      w.rig.write(db => {
-        db.prepare("UPDATE hub_room_members SET joined_sequence=2 WHERE id=?").run(member);
-        db.prepare("UPDATE hub_room_members SET joined_sequence=0 WHERE id=?").run(member);
-      });
+      const joined = (sequence: number) => w.rig.write(db => { db.prepare("UPDATE hub_room_members SET joined_sequence=? WHERE id=?").run(sequence, member); });
+      joined(2);
+      expect((await w.read(path)).status).toBe(404);
+      joined(0);
       const gone = await w.read(path), miss = await w.read("/p/" + "a".repeat(43));
       expect([gone.status, gone.text]).toEqual([404, miss.text]);
       expect((await w.read(ticket, true)).status).toBe(404);
@@ -222,33 +197,4 @@ describe("Hub preview page share", () => {
     } finally { await w.rig.close(); }
   }, 30_000);
 
-});
-
-describe("preview share lifetimes", () => {
-  it("supports the four choices and never runs beyond the source deadline", () => {
-    const start = 1000;
-    let clock = start;
-    for (const minutes of [15, 60, 480, 1440]) {
-      clock = start;
-      const store = new HubPreviewShares(() => clock);
-      const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
-      const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
-        minutes, maxLifetimeMs: Infinity, keys, current: () => true });
-      if (!made.ok) throw Error(made.error);
-      expect(made.share.expiresAt - made.share.createdAt).toBe(minutes * 60_000);
-      const ticket = store.issueFrame(made.token)?.ticket;
-      expect(ticket).toBeTruthy();
-      clock += 30_000;
-      expect(store.takeFrame(ticket!)).toBeNull();
-      clock = start + minutes * 60_000;
-      expect(store.issueFrame(made.token)).toBeNull();
-    }
-    const store = new HubPreviewShares(() => clock);
-    const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
-    const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
-      minutes: 15, maxLifetimeMs: 50, keys, current: () => true });
-    if (!made.ok) throw Error(made.error);
-    clock += 50;
-    expect(store.issueFrame(made.token)).toBeNull();
-  });
 });

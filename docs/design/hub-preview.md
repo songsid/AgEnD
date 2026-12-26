@@ -23,7 +23,7 @@ The guarantee remains the fleet's [account boundary](1306-inline-html-preview.md
 
 Validation uses scratch homes, real loopback HTTPS listeners and D1 storage, a fake directory and member delivery, and the unchanged fleet preview code. `scripts/manual/hub-preview/accept.mts` produces before/after desktop/phone PNGs in EN/zh-TW, including cached-shell modules. It is explicitly a server acceptance fixture, not the pending panel UI. Unit/integration coverage includes default-off, config admission, fencing/reload, certificate renewal, failed-bind cleanup, session/grant revocation, strict response surface and the shared handshake checks. Semantic mutations cover authorization, boot/channel/single-render guards and listener admission.
 
-Rollback: remove `hub.web.preview_port` and reload to stop the listener and remove the shell allowance, or revert this server feature. It adds no database schema component. Keep the normal D1 database rollback restrictions when moving to a build older than D1.
+Rollback: remove `hub.web.preview_port` and reload to stop the listener and remove the shell allowance, or revert this server feature. The panel adds no database schema component; shared links do (`preview-share-links`, `src/hub/preview-shares.ts`), and going back to a build from before them has no path other than a backup. Keep the normal D1 database rollback restrictions when moving to a build older than D1.
 
 ## The panel
 
@@ -40,4 +40,4 @@ While the panel shows a page, it takes the info rail's place, and the info butto
 
 在已初始化的 Hub 設定 `hub.web.preview_port` 後，正常重新載入設定即可啟用；省略此欄位則關閉。它與 Hub 網頁共用主機名稱、綁定位址和瀏覽器憑證，使用獨立 HTTPS 連接埠，且不能與網頁或成員連線的連接埠、來源衝突。瀏覽器必須能連到這個連接埠。此設定不會改變初始化封印，也不必重新初始化。
 
-預覽來源只提供靜態 `GET /frame`，不讀取或設定 Cookie、不驗證登入、不提供檔案內容。HTML 仍須由已登入的 Hub 頁面透過原本的房間檔案權限檢查取得，再傳入不透明來源的沙箱。隔離邊界保護 Hub 帳號；CSP 限制網路，但不保證所有瀏覽器都完全無法傳出資料。既有的裝置預覽同意與風險提示仍適用。移除設定並重新載入即可停止；此功能沒有新增資料庫結構。
+預覽來源只提供靜態 `GET /frame`，不讀取或設定 Cookie、不驗證登入、不提供檔案內容。HTML 仍須由已登入的 Hub 頁面透過原本的房間檔案權限檢查取得，再傳入不透明來源的沙箱。隔離邊界保護 Hub 帳號；CSP 限制網路，但不保證所有瀏覽器都完全無法傳出資料。既有的裝置預覽同意與風險提示仍適用。移除設定並重新載入即可停止。預覽本身沒有新增資料庫結構，分享連結則有（`preview-share-links`）。

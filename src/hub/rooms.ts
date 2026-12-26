@@ -810,14 +810,30 @@ export class HubRoomsService {
       if (exposure.state !== "published" || !row?.answer_ref || row.room_id !== roomId ||
           row.asker !== personKeyString(asker) || db.prepare("SELECT 1 FROM hub_mcp_direct_questions WHERE message_id=?").get(id) || row.deleted_at != null || row.answer_deleted_at != null || row.deleted_answer)
         throw new HubProtocolError("not-found");
-      const content = [row.question_ref, row.answer_ref];
-      if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
+      if ([row.question_ref, row.answer_ref].some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
       const result = previewSharePage(db, this.core.deps, roomId, id, row.answer_ref, "answer", page);
-      const kept = grant.subject.kind === "group" ? db.prepare("SELECT observed_at FROM hub_people_groups WHERE person=? AND nested=?")
-        .pluck().get(personKeyString(asker), grant.subject.includeNested ? grant.subject.group.objectId : "") : Infinity;
-      if (typeof kept !== "number") throw new HubProtocolError("revoked");
-      return { ...result, title: result.title || exposure.displayName, exposure: exposure.id, grant: grant.id, posts: [id], content,
-        expiresAt: Math.min(grant.expiresAt, kept + HUB_ELIGIBILITY_STALE_MS) };
+      // The link ends with the grant at the latest. Whether the grant still holds is asked on every open.
+      return { html: result.html, title: result.title || exposure.displayName, place: exposure.displayName, exposure: exposure.id, question: id, answer: id, until: grant.expiresAt };
+    };
+  }
+
+  /** #5914: throws unless the asker can still open this answer. An agent that is only paused doesn't matter: it is still read. */
+  async previewShareOpen(ctx: HubRequestContext, roomId: string, answerId: string) {
+    const id = validated(uuid, answerId.endsWith(":answer") ? answerId.slice(0, -7) : undefined);
+    // An outage while the agent's owner is looked up throws "unavailable"; ownerEligible alone would say "revoked".
+    const owner = this.core.readAtomic(db => {
+      const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
+      return room && readExposure(db, room.exposure_id)?.owner;
+    });
+    if (!owner || !await this.core.eligibleOrUnavailable(personFromString(owner))) throw new HubProtocolError("revoked");
+    // As a list's read: an anonymous reader's open leaves no "allowed" audit row behind.
+    const { asker, permit } = await this.ownerEligible(ctx, roomId, true);
+    return (db: RoomDb) => {
+      permit.assertCurrent();
+      this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      const row = readMessage(db, id);
+      if (!row?.answer_ref || row.room_id !== roomId || row.asker !== personKeyString(asker)
+          || row.deleted_at != null || row.answer_deleted_at != null || row.deleted_answer) throw new HubProtocolError("not-found");
     };
   }
 

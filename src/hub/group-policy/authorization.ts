@@ -12,7 +12,8 @@ import { createHubGroupResources, HubGroupEnrollmentRefusal, parseHubGroupResour
 import { assertHubSelfUseDecisionCurrent, readHubOperationalPolicy, type HubSelfUseDecision, HubGroupPolicyError, type GroupCheckContext, type HubGroupPolicyBinding, type HubGroupPolicyStore } from "./store.js";
 
 export class HubGroupAuthorizationError extends HubGroupPolicyError {
-  constructor(readonly reason: "denied" | "held" | "resume-required" | "repair-required") { super("unavailable"); }
+  /** `switchedOff`: group permissions are off for the whole Hub (they come back as they were), not a decision about this person. */
+  constructor(readonly reason: "denied" | "held" | "resume-required" | "repair-required", readonly switchedOff = false) { super("unavailable"); }
 }
 /** Feedback only after the authenticated owner's exact group-scope check. */
 export class HubCodeScopeRefusal extends HubGroupAuthorizationError {
@@ -160,7 +161,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       catch (error) {
         // Two first actions can race. A newly present row must pass another fresh check;
         // neither a conflict nor a previous positive result stands in for that check.
-        if (error instanceof HubGroupEnrollmentRefusal) throw new HubGroupAuthorizationError(error.outcome);
+        if (error instanceof HubGroupEnrollmentRefusal) throw new HubGroupAuthorizationError(error.outcome, before.state === "suspended");
         if (!(error instanceof HubGroupPolicyError) || error.code !== "conflict" || !resources.read(resource)) throw error;
       }
       const checked = await resources.check(resource, { ...ctx, listingRead: undefined }); outcome = checked.outcome; selfUseDecision = checked.decision;
@@ -175,7 +176,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       if (db.inTransaction) throw new HubGroupPolicyError("invalid");
       synchronous(refreshAuthorization());
     }
-    if (outcome !== "allow") throw new HubGroupAuthorizationError(outcome === "deny" ? "denied" : outcome);
+    if (outcome !== "allow") throw new HubGroupAuthorizationError(outcome === "deny" ? "denied" : outcome, before.state === "suspended");
     policyCurrent();
     const permittedVersion = version();
     if (!invalidated && permittedVersion !== epoch) throw new HubGroupPolicyError("conflict");

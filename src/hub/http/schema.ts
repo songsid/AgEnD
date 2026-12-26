@@ -1,3 +1,4 @@
+import { HUB_PREVIEW_SHARES_MIGRATION } from "../preview-share-schema.js";
 import { GATEWAY_MIGRATION, GATEWAY_RULES_MIGRATION } from "../gateway/schema.js";
 import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
 import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
@@ -261,4 +262,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_ROOM_UNANSWERED_MIGRATION,   // S-679: two new tables and an index, filled from the questions already ended
   HUB_ROOM_RESPONSE_MIGRATION,   // S-699: one new table, filled from the answers there are
   HUB_MCP_CLIENT_USAGE_MIGRATION,
+  HUB_PREVIEW_SHARES_MIGRATION,   // #5914: preview links kept in the database, and the longest one may last
 ]);

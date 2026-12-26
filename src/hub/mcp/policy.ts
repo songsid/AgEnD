@@ -15,9 +15,11 @@ import { HubGroupReadOverload } from "../group-policy/errors.js";
 
 const subject = z.strictObject({kind:z.enum(["person","group","team"]),id:plain(128).min(1),name:plain(256).min(1)})
   .refine(v=>v.kind==="person"?person.safeParse(personFromString(v.id)).success:uuid.safeParse(v.id).success);
-const inputSchema=z.strictObject({gateway:z.boolean().optional(),revision:z.number().int().min(1),enabled:z.boolean(),everyone:z.boolean(),subjects:z.array(subject).max(256)})
+/** #5914: how long a preview share link may last, in minutes. The administrator's limit is one of these too. */
+export const HUB_PREVIEW_SHARE_MINUTES = [15, 60, 480, 1440, 4320, 10_080, 43_200] as const;
+const inputSchema=z.strictObject({gateway:z.boolean().optional(),maxMinutes:z.number().refine(n=>HUB_PREVIEW_SHARE_MINUTES.some(m=>m===n)).optional(),revision:z.number().int().min(1),enabled:z.boolean(),everyone:z.boolean(),subjects:z.array(subject).max(256)})
   .refine(v=>new Set(v.subjects.map(s=>s.kind+":"+s.id)).size===v.subjects.length);
-interface Row {revision:number;enabled:number;everyone:number;subjects:string}
+interface Row {revision:number;enabled:number;everyone:number;subjects:string;max_minutes?:number}
 const image=(v:unknown)=>JSON.stringify(v);
 
 export type AiAppSource = {kind:"everyone"}|{kind:"person"}|{kind:"team";id:string;name:string}|{kind:"group";id:string;name:string};
@@ -47,14 +49,14 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
   private readonly searches=new Map<string,{at:number;used:number}>();
   constructor(
     protected readonly core: HubCore,
-    private readonly endAll: (reason: "feature-disabled" | "not-allowed") => void,
+    private readonly narrowed: (reason: "feature-disabled" | "not-allowed") => void | Promise<void>,
     private readonly feature: keyof typeof audiencePolicies,
   ) {}
   private row():Row { return this.core.atomic(db=>{
-    const row=db.prepare(`SELECT revision,enabled,everyone,subjects FROM ${audiencePolicies[this.feature].table} WHERE singleton=1`).get() as Row|undefined;
+    const row=db.prepare(`SELECT revision,enabled,everyone,subjects${this.feature==="previewShares"?",max_minutes":""} FROM ${audiencePolicies[this.feature].table} WHERE singleton=1`).get() as Row|undefined;
     if(!row)throw new HubProtocolError("unavailable");return row;
   }); }
-  read() {const row=this.row();return {...(this.feature==="apps"&&this.core.atomic(db=>gatewayEnabled(db))?{gateway:true}:{}),revision:row.revision,enabled:row.enabled===1,everyone:row.everyone===1,subjects:JSON.parse(row.subjects) as z.infer<typeof subject>[]};}
+  read() {const row=this.row();return {...(this.feature==="apps"&&this.core.atomic(db=>gatewayEnabled(db))?{gateway:true}:{}),revision:row.revision,enabled:row.enabled===1,everyone:row.everyone===1,subjects:JSON.parse(row.subjects) as z.infer<typeof subject>[],...(row.max_minutes===undefined?{}:{maxMinutes:row.max_minutes})};}
   async settings(ctx:HubRequestContext) {await ctx.requireAdmin();if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return this.read();}
   async search(ctx:HubRequestContext,input:unknown) {
     const query=validated(z.strictObject({kind:z.enum(["person","group"]),q:plain(64).refine(q=>q===q.trim()&&validPeopleQuery(q))}),input);
@@ -87,7 +89,7 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
   }
   async save(ctx:HubRequestContext,input:unknown) {
     const value=validated(inputSchema,input), actor=await ctx.requireAdmin(), before=this.row(), directory=this.core.deps.directory;
-    if(this.feature!=="apps" && value.gateway!==undefined)throw new HubProtocolError("invalid");
+    if((this.feature!=="apps" && value.gateway!==undefined) || (this.feature!=="previewShares" && value.maxMinutes!==undefined))throw new HubProtocolError("invalid");
     if(value.revision!==before.revision)throw new HubProtocolError("stale");
     const fence=()=>{this.core.check();if(ctx.isCurrent?.()!==true || this.core.deps.directory!==directory || image(this.row())!==image(before))throw new HubProtocolError("stale");};
     for(const selected of value.subjects) {
@@ -107,6 +109,13 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       fence();
       db.prepare(`UPDATE ${audiencePolicies[this.feature].table} SET revision=revision+1,enabled=?,everyone=?,subjects=? WHERE singleton=1`)
         .run(Number(value.enabled),Number(value.everyone),JSON.stringify(value.subjects));
+      // A page from before the limit doesn't send it: the limit stays as it is.
+      if(value.maxMinutes!==undefined) {
+        db.prepare("UPDATE hub_preview_share_settings SET max_minutes=? WHERE singleton=1").run(value.maxMinutes);
+        const longest=value.maxMinutes*60_000;   // #5914: from when the link was made, for the links there are too
+        db.prepare("UPDATE hub_preview_shares SET expires_at=created_at+@longest WHERE expires_at>created_at+@longest").run({longest});
+      }
+      if(this.feature==="previewShares" && !value.enabled)db.exec("DELETE FROM hub_preview_shares");
       if(this.feature==="apps" && (!value.enabled || value.gateway!==undefined)) {
         const enabled=value.enabled && value.gateway===true;
         db.prepare("UPDATE hub_gateway_settings SET enabled=?").run(Number(enabled));
@@ -123,14 +132,15 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       const narrows=before.enabled===1&&(
         !value.enabled||(!value.everyone&&(before.everyone===1||previous.some(s=>!kept.has(`${s.kind}:${s.id}`))))
       );
-      if(narrows && this.feature === "apps")this.endAll(value.enabled?"not-allowed":"feature-disabled");
+      if(narrows && this.feature === "apps")void this.narrowed(value.enabled?"not-allowed":"feature-disabled");
       this.core.audit(tx,{requestId:ctx.requestId,actor:auditActor,action:audiencePolicies[this.feature].action,result:"completed"});
       return narrows;
     });
-    if (narrows && this.feature === "previewShares") this.endAll(value.enabled ? "not-allowed" : "feature-disabled");
+    // #5914: only the links of people who may no longer share end. Saved is saved: a check that fails now is made again later.
+    if (narrows && this.feature === "previewShares") try { await this.narrowed(value.enabled ? "not-allowed" : "feature-disabled"); } catch { /* asked on every open too */ }
     return this.read();
   }
-  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit & { factsUntil: number }> {
+  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit> {
     const { value: before, unchanged } = stamped(this.core, () => this.row());
     const rules=JSON.parse(before.subjects) as z.infer<typeof subject>[], key=personKeyString(who);
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
@@ -159,7 +169,7 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
       allowed=facts.kind==="complete" && aiAppSources(settings,rules,key,member,facts.groups).outcome==="allow";
       if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
-    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent, factsUntil};
+    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
   }
 }
 

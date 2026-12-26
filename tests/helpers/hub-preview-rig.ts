@@ -12,15 +12,16 @@ import { createHubServerFactory } from "../../src/hub/compose/server.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { hubTxDatabase } from "../../src/hub/db.js";
 import type { HubBrowserCertificateControl } from "../../src/hub/browser-certificate.js";
-import type { HubDirectory, HubMemberFrame } from "../../src/hub/types.js";
+import type { HubDirectory, HubMemberFrame, PersonKey } from "../../src/hub/types.js";
 import type { DirectoryPerson } from "../../src/hub/directory/index.js";
 import type { HubLinkContext } from "../../src/hub/server.js";
+import type { PreviewShareSource } from "../../src/hub/preview-share-access.js";
 import type { HubPairingService } from "../../src/hub/pairing.js";
 import { ADMIN, makeTestCerts } from "../support/hub-init-fixtures.js";
 import { hubListenerPorts } from "./hub-listener-ports.js";
 
 export interface PreviewBrowser { cookie: string; csrf: string }
-export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean } = {}) {
+export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean; /** Company groups everyone here is in (AD): group permissions can be used. */ groups?: readonly string[] } = {}) {
   mkdirSync(".artifacts", { recursive: true });
   const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-preview-")); chmodSync(home, 0o700);
   const cleanups: Array<() => void | Promise<void>> = [() => rmSync(home, { recursive: true, force: true })];
@@ -61,9 +62,13 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
       },
       checkEligibility: async key => {
         const p = [...people.values()].find(p => p.person.key.objectId === key.objectId && p.person.key.realm === key.realm);
+        if (directoryDown) return { eligible: false, reason: "unavailable" };
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
+      ...(opts.groups ? { groupPolicy: "ad-direct-guid" as const,
+        readPolicyGroups: async (person: PersonKey) => ({ kind: "complete" as const, person, groups: [...opts.groups!], observedAt: Date.now() }) } : {}),
     };
+    let directoryDown = false;
     let httpDeps!: Parameters<typeof createHubHttp>[0];
     let http!: ReturnType<typeof createHubHttp>, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
     const webRequests: string[] = [];
@@ -72,8 +77,10 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
         handle: (req, res) => { webRequests.push(req.url ?? ""); return entry.handle(req, res); } }; } }) },
       createDirectory: () => directory, report: () => {}, log: () => {},
       browserCertificateReady: control => { certificate = control; return () => { certificate = null; }; } });
-    const service = opts.start === false ? null : await factory(config, () => alive);
-    if (service) { cleanups.push(() => service.close()); await service.start(); }
+    let service = opts.start === false ? null : await factory(config, () => alive);
+    if (service) { cleanups.push(() => service!.close()); await service.start(); }
+    /** #5914: the Hub stops and starts again on its own data, at the same addresses. */
+    const restart = async () => { await service!.close(); service = await factory(config, () => alive); await service.start(); };
     // No preview listener is needed in this already-started off case. Deferred rigs keep it for later opt-in.
     if (opts.preview === false && service) await ports.release(previewPort);
     const call = (browser: PreviewBrowser | null, method: string, path: string, body?: unknown, extra: Record<string, string> = {}, target: "web" | "preview" = "web") => {
@@ -135,8 +142,14 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
           return contentRef;
         })),
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },
+      directoryDown: (down: boolean) => { directoryDown = down; },
       /** M-4143/M-4150: the Hub's background re-check (or an admin's check) reaches `login` now. */
       refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.person.key); },
+      /** #5914: what the Hub says about a shared link's sharer now. */
+      previewShareAccess: (source: PreviewShareSource) => http.previewShares!.access(source),
+      /** #5914: what the Hub does by itself twice a minute (`all`: hourly). */
+      tidyPreviewShares: (all = false) => http.previewShares!.tidy(all), previewShares: () => http.previewShares!, restart, refreshEligibility: () => http.refreshEligibility!(),
+      groupPolicy: () => httpDeps.grantDirectory!.policy(),
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }

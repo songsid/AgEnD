@@ -185,13 +185,16 @@ describe("a Hub room's HTML page in the side panel", () => {
       ["empty", "empty", "空的"],
       ["unavailable", "later", "稍後"],
       ["unreachable", "connection", "網路連線"],
-      ["too_many", "10", "10"],
+      ["too_many", "20 live links", "20 個"],
+      ["full", "reached its limit", "已達上限"],
       ["too_large", "8 MB", "8 MB"],
       ["unexpected-code", "couldn't be shared", "無法分享這個頁面"],
     ] as const) {
       code = refusal;
       await press($(pg, ".dlg-actions .btn-primary"));
       expect($(pg, '[role="alert"]').textContent, refusal).toContain(lang === "en" ? en : zh);
+      // At the sharer's own limit the dialog leads to the links they can stop; no other refusal does.
+      expect($(pg, ".dlg a.link")?.getAttribute("href"), refusal).toBe(refusal === "too_many" ? "/ui/hub?view=links" : undefined);
     }
   });
 

@@ -452,7 +452,7 @@ Administrators may also select named organization members and AD groups; they re
 |---|---|
 | Your unanswered questions to one shared agent | 3 (an answer, a cancel or the 24-hour expiry frees one) |
 | Your room messages that reach agents (an @agent, or @all with agents in the room) | 10 a minute, from the page and your AI apps together |
-| Shared preview pages | 10 active links at once, 8 MB max per page |
+| Shared preview pages | 20 live links per person, 200 per Hub, 8 MB per page, 512 MB in all; 30 days at most |
 
 ## Not available yet
 
