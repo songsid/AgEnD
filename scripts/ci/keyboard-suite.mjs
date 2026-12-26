@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 /** The keyboard's code: a change to any of these runs the whole suite (and so does a change to the suite itself). */
 export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/app-shell\.js$/,          // the shell's keyboard detector and fit (kb-open, the view, the pan)
+  /^src\/ui\/shared\/hub-shell\.js$/,          // the Hub's own copy of the detector and fit
   /^src\/ui\/shared\/shell-core\.js$/,         // opening the drawer leaves the text box first
   /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
@@ -40,8 +41,8 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870)\.test\.ts$/,
-  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327)\.mts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645)\.test\.ts$/,
+  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
 ];
