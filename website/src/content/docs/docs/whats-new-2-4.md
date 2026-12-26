@@ -1,10 +1,12 @@
 ---
-title: "What's new in 2.4"
+title: What's new in 2.4
 description: "What changes for people coming from AgEnD 2.3.x: what to do before you upgrade and how to roll back, then the new features by area: the AgEnD Hub (experimental), contact approvals, the task board, the office, the update card and the phone layout."
 ---
 
+<!-- Generated from docs/whats-new-2.4.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
 </p>
 
@@ -31,7 +33,7 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 ## Before you upgrade
 
 - **Stop the fleet and back up `~/.agend` before you upgrade.** This is the AgEnD home folder. `agend rollback` keeps your data, but this copy is your way back if anything goes wrong, so take it before you upgrade, not after. If you run a Hub, stop it before you back up.
-- **Upgrade from 2.3.5** with Update on the web or in the chat, or with `agend update` on the host. Each agent restarts once and resumes its conversation, because AgEnD now uses its own tmux 3.8. `tmux attach` no longer shows the agents: use `agend attach <name>`, or `agend tmux <command>` for anything else. Your `~/.tmux.conf` doesn't apply to AgEnD's tmux. Keep the system `tmux` installed, because going back to 2.3.5 needs it.
+- **Upgrade from 2.3.5** with Update on the web or in the chat, or with `agend update` on the host. Each agent restarts once and resumes its conversation, because AgEnD now uses its own tmux 3.8. `tmux attach` no longer shows the agents: use `agend attach <name>`, or `agend tmux <command>` for anything else. Your `~/.tmux.conf` doesn't apply to AgEnD's tmux. Keep the system `tmux` installed, because going back to 2.3.5 needs it. Details: [AgEnD's own tmux](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.md).
 - **On npm 12**, install or update with `npm install -g --allow-scripts=@songsid/agend @songsid/agend`. If a plain `npm install -g` skipped AgEnD's install scripts, AgEnD says so and prints this command.
 - **Hub and fleets.** They don't have to upgrade together. Older fleets still work with a newer Hub, and the reverse. Room files and Hub-run updates need both sides on 2.4. After the Hub upgrades, restart each connected fleet once so it gets all of the Hub's features.
 - **Changed defaults.** The Hub, Hub people search and the Windows personal agent are off by default. Task-board wakes are on by default, including in fleets you already run; to turn them off, go to Settings → Shared agent settings → Advanced. Existing ClassicBot rooms keep their mode. A fixed public link's "Speak as you" is on by default, but an earlier choice to turn it off is kept.
@@ -59,6 +61,8 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 - **Administration.** Administration → Overview shows counts only, never what anyone asked. Admins set how long a sign-in lasts (1 hour to 7 days) and how long an idle session lasts before sign-out (15 minutes to 24 hours), and can recommend an AgEnD version. Connected fleets show each fleet's AgEnD version and whether it needs an update. The Hub can update a fleet only when that fleet's owner allows it. **Room assistant usage** counts only the Hub room assistant's answers, and shows one line while the assistant is off; questions to shared agents are counted on Overview. Long AD group names wrap instead of covering the controls next to them.
 - **Lighter on the Hub host.** The Hub does much less work per message: it redraws only the message that changed, it reuses its database queries instead of preparing them again each time, and room, agent and fleet pages repeat less work while they load. In synthetic measurements, each of the first two changes saved about a third of the work per message. Two messages sent back to back keep the live view, and each sign-in can have up to 4 tabs with live updates open. Access, revocation and version checks still run on every request. No increase in how many people can use one Hub at once is claimed; see Known issues.
 
+More: [Connect a Fleet to a Hub](../hub-join/), [Hub rooms and 1:1 chats](../hub-rooms/), [Hub group permissions](../hub-group-permissions/), [Joining a Hub and trusting a pilot Hub](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/hub-join-trust.md).
+
 ### Office
 
 - **Drag and pat.** Drag a person to a new seat and they walk back to their seat when you let go (on a phone, press and hold to drag). Each person's card has **Pat** and **Feed**.
@@ -69,6 +73,8 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 - **Skin packs.** Packs can use WebP pictures up to 5120 px on a side, many characters on one sheet with pat, walk and stand poses, and their own canvas size. Custom snacks can be dropped on a character to feed it, or on the floor for nearby idle characters to race for. Name cards can use a default, RPG, compact or dossier style.
 - **Viewer options.** In **Display options**, hide names, levels or the minimap, or give an agent a name only you can see. Under **Edit offices**, **Idle people stay in their own area** is available and off by default. Set **Bedtime (0–6)** so idle agents sleep in the nap corner.
 - **Phone.** Office tools sit in one ⋯ sheet. Zone buttons jump to a zone at full size. Offline members are dimmed with a power-off mark.
+
+More: [The Office view](../office/).
 
 ### Task board
 
@@ -86,6 +92,8 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 - **Phone and status.** On a phone one status shows at a time, and a card's ⋯ menu has **Move to…**. A card shows **Running** while its agent works on it.
 
 *Comment threads, comment status, the unread marks, sub-task states and the main-task wrap-up were contributed in #4569, #4573, #4574 and #4605.*
+
+More: [Task board](../features/#task-board).
 
 ### Updates
 
@@ -120,6 +128,8 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 - **Install as an app.** Under **Needs you → This device → Install as an app**, Chrome or Edge installs the dashboard to open in its own window from the Start menu, Dock or home screen; the Hub has the same button beside the bell. An installed Hub has its own icon and the name AgEnD Hub, so it stands apart from the dashboard. On iPhone, use Share → Add to Home Screen. Nothing is stored for offline use.
 - **Look and sidebar.** The theme menu's **Other…** adds four built-in palettes, Clear Sky, Meadow, Night Violet and Mint, each in light and dark. The sidebar remembers Detailed or Compact separately for a computer and for a phone. Right-click an agent in the sidebar for the same menu as the chat's ⋯, with **Add to favorites**.
 
+More: [The web dashboard](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.md).
+
 ### Agents and CLIs
 
 - **Accounts in one place.** **Settings → AI accounts & keys** lists every AI account with its sign-in state, usage and default, and lets you switch an agent's account. Before you remove an account, it lists the agents still using it. Named Codex, Kiro and Antigravity accounts can sign in from the web. Keeping an account signed in every day is optional. An agent's model list refreshes once a sign-in finishes. The ⓘ beside an account's usage lists the agents that use it, and whether each is running, paused or stopped.
@@ -141,6 +151,8 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 - **Commands.** `agend build-info` shows which build is installed, and `agend shortcuts` adds the dashboard and restart launchers on a Linux desktop too.
 - **npm 12.** The installer, `agend update`, Hub updates and install.sh allow AgEnD's install scripts, so installs and updates work on npm 12.
 - **No chat app needed.** A web-only fleet can run without Discord or Telegram, and one of its agents can act as General.
+
+More: [Paired Windows runtimes](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/remote-runtime.md), [Windows CLI task preview](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/windows-cli-preview.md), [AgEnD's own tmux](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.md).
 
 ## Fixes
 
@@ -198,4 +210,10 @@ Use `agend rollback`, not a plain update to an older version. 2.3.5 refuses to s
 - **iPhone typing.** In the web app opened from the home screen, the candidate bar can flicker while you type Chinese with an input method such as Zhuyin. A Safari tab avoids it.
 - **Hub concurrency.** The Hub is sized for a small trial group. Many people using one Hub at the same time can make it slow, so keep trials small for now.
 
-For what 2.3 added, see [What's new in 2.3](/AgEnD/docs/whats-new-2-3/). The full list of changes is in the [release notes](https://github.com/songsid/AgEnD/releases).
+For what 2.3 added, see [What's new in 2.3](../whats-new-2-3/).
+
+## Full changelog
+
+- [Release notes](https://github.com/songsid/AgEnD/releases)
+- [CHANGELOG.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.md)
+- [CHANGELOG.zh-TW.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.zh-TW.md)

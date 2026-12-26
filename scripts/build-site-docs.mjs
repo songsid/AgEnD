@@ -11,7 +11,7 @@
  *   docs/<source>.md         ->  website/src/content/docs/docs/<slug>.md
  *   docs/<source>.zh-TW.md   ->  website/src/content/docs/zh-tw/docs/<slug>.md
  *
- * The page's text is copied as it is. Five things change, and nothing else:
+ * The page's text is copied as it is. Six things change, and nothing else:
  *   1. the first heading becomes the page's title (front matter), with the description from the list if it has one;
  *   2. the link to the other language under that heading goes: the site has its own language switch;
  *   3. a line says the page is generated and names the file to edit;
@@ -19,6 +19,9 @@
  *   5. a link to another docs/ page that is on the site goes to that site page, and so does a link written as a
  *      site page's full address (for a page that has no file in docs/); a link to any other file in the repository
  *      goes to GitHub at the list's `githubRef`.
+ *   6. a picture written as HTML is addressed as the site serves it too, and must also be under website/public/:
+ *      `<img src="…">` keeps everything but its address; a `<picture>` whose `<source>` is the dark-scheme variant
+ *      (the form GitHub shows in either scheme) becomes the site's pair, one `<img>` for each scheme.
  * Code blocks and inline code are left alone.
  *
  * The generated pages are committed. tests/site-docs-generated.test.ts fails when one differs from what this makes,
@@ -122,26 +125,48 @@ export function renderPage(root, list, page, language) {
     if (!existsSync(join(root, repoPath))) fail(`${where}: the link "${target}" points at ${repoPath}, which doesn't exist`);
     return `https://github.com/${list.repository}/blob/${list.githubRef}/${repoPath}${fragment}`;
   };
-  const picture = (alt, target) => {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return `![${alt}](${target})`;
+  /** A picture's file in the repository and the address the site serves it at. */
+  const servedPicture = (target) => {
     const repoPath = posix.normalize(posix.join("docs", target));
     if (!repoPath.startsWith("website/public/")) fail(`${where}: the picture "${target}" must be under website/public/, where the site serves it from`);
     if (!existsSync(join(root, repoPath))) fail(`${where}: the picture ${repoPath} doesn't exist`);
-    const served = `${SITE_BASE}/${repoPath.slice("website/public/".length)}`;
+    return { repoPath, served: `${SITE_BASE}/${repoPath.slice("website/public/".length)}` };
+  };
+  const external = (target) => /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/");
+  const picture = (alt, target) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return `![${alt}](${target})`;
+    const { repoPath, served } = servedPicture(target);
     if (!repoPath.endsWith(".png")) return `![${alt}](${served})`;
     const { width, height } = pngSize(join(root, repoPath));
     return `<img src="${served}" width="${width}" height="${height}" alt="${attr(alt)}" loading="lazy">`;
   };
-  const prose = (text) => text
+  const htmlPicture = (text) => text.replace(/(<img\b[^>]*?\bsrc=")([^"]+)(")/g, (all, before, target, after) => external(target) ? all : `${before}${servedPicture(target).served}${after}`);
+  const prose = (text) => htmlPicture(text)
     .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_all, alt, target) => picture(alt, target))
     .replace(/(^|[^!])\[([^\]]*)\]\(([^)\s]+)\)/g, (_all, before, label, target) => `${before}[${label}](${link(target)})`);
 
   const body = [];
   let fence = null;
-  for (const line of lines.slice(at)) {
+  const rest = lines.slice(at);
+  for (let i = 0; i < rest.length; i++) {
+    const line = rest[i];
     const mark = /^\s*(```+|~~~+)/.exec(line);
     if (mark && (fence === null || line.trim().startsWith(fence))) { fence = fence === null ? mark[1] : null; body.push(line); continue; }
     if (fence !== null) { body.push(line); continue; }
+    // A light and dark pair, written the way GitHub shows it: four lines, the dark variant first.
+    const open = /^(\s*)<picture>\s*$/.exec(line);
+    if (open) {
+      const dark = /^\s*<source media="\(prefers-color-scheme: dark\)" srcset="([^"\s]+)">\s*$/.exec(rest[i + 1] ?? "");
+      const light = /^\s*<img src="([^"]+)"((?: [a-z-]+="[^"]*")*)>\s*$/.exec(rest[i + 2] ?? "");
+      const close = /^\s*<\/picture>(.*)$/.exec(rest[i + 3] ?? "");
+      if (!dark || !light || !close) fail(`${where}: a <picture> must be four lines: <picture>, a <source media="(prefers-color-scheme: dark)" srcset="…">, an <img src="…" …>, and </picture>`);
+      if (external(dark[1]) || external(light[1])) fail(`${where}: a <picture>'s two files must be paths in the repository`);
+      body.push(`${open[1]}<img class="dark:sl-hidden" src="${servedPicture(light[1]).served}"${light[2]}>`);
+      body.push(`${open[1]}<img class="light:sl-hidden" src="${servedPicture(dark[1]).served}"${light[2]}>${close[1].trimEnd()}`);
+      i += 3;
+      continue;
+    }
+    if (/<\/?(?:picture|source)\b/.test(line)) fail(`${where}: <picture> and <source> are read only as the four-line light and dark pair`);
     // Inline code is kept as written; everything around it is prose.
     body.push(line.split(/(`+[^`]*`+)/).map((part, i) => i % 2 ? part : prose(part)).join(""));
   }

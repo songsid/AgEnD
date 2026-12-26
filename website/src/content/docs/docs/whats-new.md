@@ -1,10 +1,12 @@
 ---
-title: "What's new in 2.5"
+title: What's new in 2.5
 description: "What changes for people coming from AgEnD 2.4.x: what to do before you upgrade and how to go back, then the new features by area: sub-topics and quick replies in the web chat, encrypted agent secrets, Needs you read state, a faster Hub with external agents, the personal assistant and shorter agent instructions."
 ---
 
+<!-- Generated from docs/whats-new-2.5.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
 </p>
 
@@ -38,12 +40,12 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ### Web chat and dashboard
 
 <p align="center">
-  <a class="dark:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero.webp"><img src="/AgEnD/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar." loading="lazy"></a>
-  <a class="light:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero-dark.webp"><img src="/AgEnD/assets/whats-new-2.5/hero-dark.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar." loading="lazy"></a>
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar.">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/hero-dark.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar.">
   <br><small>Web dev splits the header fix and the release check into two sub-topics, then reports back in the main chat.</small>
 </p>
 
-- **Sub-topics.** On a message, choose **Branch into a sub-topic**, or press **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch (or its own folder outside git), started from the recent messages and your brief. **Archive sub-topic** first asks it to write a conclusion for its agent, and you can reopen it later. An agent can propose a sub-topic, and only a person's **Start** opens it. When the agent's Discord text channel has **Web echo** on, you can share one to a thread, or start one there with `/subtopic`. Idle sub-topics pause after 2 hours and are archived after 7 days, unless you choose **Keep open** in the ⋯ menu. Up to 6 can be open per agent and 30 per Fleet, and guests can't open them. See [Sub-topics](/AgEnD/docs/web-guide/#sub-topics) for cleanup and Discord.
+- **Sub-topics.** On a message, choose **Branch into a sub-topic**, or press **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch (or its own folder outside git), started from the recent messages and your brief. **Archive sub-topic** first asks it to write a conclusion for its agent, and you can reopen it later. An agent can propose a sub-topic, and only a person's **Start** opens it. When the agent's Discord text channel has **Web echo** on, you can share one to a thread, or start one there with `/subtopic`. Idle sub-topics pause after 2 hours and are archived after 7 days, unless you choose **Keep open** in the ⋯ menu. Up to 6 can be open per agent and 30 per Fleet, and guests can't open them. See [Sub-topics](../web-guide/#sub-topics) for cleanup and Discord.
 - **Quick replies.** Save up to three messages in an agent's or team's settings. They sit in one row above that agent's message box; scroll the row sideways if they don't all fit. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message; in Discord, type `/q` and choose one. Admins can set the list size from 1 to 10.
 - **CLI marks.** The sidebar, the chat header and the Fleet overview show each agent's CLI. On a phone, the chat header shows a small CLI logo beside the name; tap it to see the CLI and model. In **Settings → Look**, choose where the icons appear in the agent list.
 - **A simpler sidebar bottom.** One row holds the search field and a filter button, with **Status** and **CLI** in its menu and a count of how many filters are set. On a phone, sort and + sit in that row too, and the menus slide up from the bottom. At the bottom, **Settings** sits first as the wide button with **Signed in** beside it. In the compact agent list, a row with nothing to show reads **No info** so every CLI icon lines up. Filters you set while AgEnD is starting are kept.
@@ -172,4 +174,4 @@ There's no **Go back** from 2.4.x to 2.5, so going back means restoring the back
 
 Work done on 2.5 after the backup, such as sub-topics, quick replies and new secrets, isn't in the restored copy.
 
-For what 2.4 added, see [What's new in 2.4](/AgEnD/docs/whats-new-2-4/).
+For what 2.4 added, see [What's new in 2.4](../whats-new-2-4/).

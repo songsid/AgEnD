@@ -55,6 +55,13 @@ describe("the site pages in this repository", () => {
   });
 });
 
+describe("pictures the site serves that also live in docs/assets", () => {
+  // The What's new pages show them on GitHub from docs/ and on the site from website/public/: one picture, two places.
+  it.each(["readme/hero-light.webp", "readme/hero-dark.webp", "whats-new-2.3/task-board.webp", "whats-new-2.3/office.webp", "whats-new-2.3/chat-sending.webp", "whats-new-2.3/usage-compact.webp"])("%s is the same file in both", (file) => {
+    expect(readFileSync(join(ROOT, "website/public/assets", file)).equals(readFileSync(join(ROOT, "docs/assets", file)))).toBe(true);
+  });
+});
+
 describe("the script, on a small repository of its own", () => {
   const made: string[] = [];
   afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -79,6 +86,7 @@ describe("the script, on a small repository of its own", () => {
     put("README.md", "# Readme\n");
     put("website/public/assets/guide/shot.en.png", png(640, 480));
     put("website/public/assets/guide/mark.svg", "<svg/>");
+    put("website/public/assets/guide/hero.webp", "light"); put("website/public/assets/guide/hero-dark.webp", "dark");
     return { root, read: (path: string) => readFileSync(join(root, path), "utf8"), put };
   }
   const GUIDE = [
@@ -99,7 +107,7 @@ describe("the script, on a small repository of its own", () => {
     "",
   ].join("\n");
 
-  it("changes five things and leaves the rest of the page as written", () => {
+  it("changes the title, the language link, the first line, pictures and links, and leaves the rest of the page as written", () => {
     const r = repo(GUIDE);
     const built = run("--root", r.root);
     expect(built.stderr).toBe(""); expect(built.status).toBe(0);
@@ -124,6 +132,37 @@ describe("the script, on a small repository of its own", () => {
     ].join("\n"));
     expect(r.read(`${ZH}/guide.md`)).toBe("---\ntitle: 指南\n---\n\n<!-- Generated from docs/guide.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->\n\n內文。\n");
     expect(r.read(`${EN}/notes.md`)).toContain("title: Notes");
+  });
+
+  it("addresses a picture written as HTML the way the site serves it, and turns a light and dark <picture> into the site's pair", () => {
+    const r = repo([
+      "# Pictures",
+      "",
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="../website/public/assets/guide/hero-dark.webp">',
+      '    <img src="../website/public/assets/guide/hero.webp" width="880" height="495" alt="A &quot;hero&quot;, in two schemes">',
+      "  </picture><br><small>English screen</small>",
+      "</p>",
+      "",
+      '<p align="center"><img src="../website/public/assets/guide/hero.webp" width="300" height="200" alt="One"> <img src="https://example.com/far.png" alt="Elsewhere"> <img src="/AgEnD/assets/guide/mark.svg" alt="Already served"></p>',
+      "",
+      "Type `<img src=\"../website/public/assets/guide/hero.webp\">` as it is.",
+      "",
+    ].join("\n"));
+    const built = run("--root", r.root);
+    expect(built.stderr).toBe(""); expect(built.status).toBe(0);
+    expect(r.read(`${EN}/guide.md`).split("\n").slice(6)).toEqual([
+      '<p align="center">',
+      '  <img class="dark:sl-hidden" src="/AgEnD/assets/guide/hero.webp" width="880" height="495" alt="A &quot;hero&quot;, in two schemes">',
+      '  <img class="light:sl-hidden" src="/AgEnD/assets/guide/hero-dark.webp" width="880" height="495" alt="A &quot;hero&quot;, in two schemes"><br><small>English screen</small>',
+      "</p>",
+      "",
+      '<p align="center"><img src="/AgEnD/assets/guide/hero.webp" width="300" height="200" alt="One"> <img src="https://example.com/far.png" alt="Elsewhere"> <img src="/AgEnD/assets/guide/mark.svg" alt="Already served"></p>',
+      "",
+      "Type `<img src=\"../website/public/assets/guide/hero.webp\">` as it is.",
+      "",
+    ]);
   });
 
   it("--check passes right after a build, and fails once a docs/ page or a site page is edited", () => {
@@ -152,6 +191,11 @@ describe("the script, on a small repository of its own", () => {
     ["a link to a file that isn't there", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n[gone](gone.md)\n"), "which doesn't exist"],
     ["a picture outside website/public", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n![x](assets/x.png)\n"), "must be under website/public/"],
     ["a picture that isn't there", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n![x](../website/public/assets/guide/none.png)\n"), "doesn't exist"],
+    ["an HTML picture outside website/public", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<img src="assets/x.webp" alt="x">\n'), "must be under website/public/"],
+    ["an HTML picture that isn't there", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<img src="../website/public/assets/guide/none.webp" alt="x">\n'), "doesn't exist"],
+    ["a <picture> whose dark file isn't there", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="../website/public/assets/guide/none.webp">\n  <img src="../website/public/assets/guide/hero.webp" alt="x">\n</picture>\n'), "doesn't exist"],
+    ["a <picture> that points outside the repository's files", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="https://example.com/d.webp">\n  <img src="../website/public/assets/guide/hero.webp" alt="x">\n</picture>\n'), "must be paths in the repository"],
+    ["a <picture> in another shape", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", '# G\n\n<picture><img src="../website/public/assets/guide/hero.webp" alt="x"></picture>\n'), "four-line light and dark pair"],
     ["a site address that isn't a listed page", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n[x](https://songsid.github.io/AgEnD/docs/nowhere/)\n"), "isn't in docs/site-pages.json"],
     ["a code block left open", (r: ReturnType<typeof repo>) => r.put("docs/guide.md", "# G\n\n```\nopen\n"), "never closed"],
     ["one site page listed twice", (r: ReturnType<typeof repo>) => r.put("docs/site-pages.json", JSON.stringify({ repository: "a/b", githubRef: "v1", pages: [{ source: "guide" }], handWritten: ["guide"] })), "listed twice"],
