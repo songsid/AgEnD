@@ -238,7 +238,11 @@ function useKeyboardFit(root) {
     let drawerOpen = shellStore.get().drawer;
     const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
     const focusTaken = (e) => {
+      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the page's
+      // main area). The keyboard is still going then: the full height set a moment ago stays.
+      const still = leaving && e?.type === "focusin" && !isTextEntry(e.target) && now() < followUntil;
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      if (still) leaving = true;
       if (e?.type === "focusin" && isTextEntry(e.target)) {
         if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);

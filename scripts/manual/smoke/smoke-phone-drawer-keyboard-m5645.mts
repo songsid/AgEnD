@@ -24,15 +24,20 @@ const INIT = `(() => {
   window.__vvResize = () => { t.dispatchEvent(new Event("resize")); };
   Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => ${JSON.stringify(IPHONE_UA)} });
   Object.defineProperty(navigator, "standalone", { configurable: true, get: () => true });
-  let seen = [], on = false, from = 0;
+  let seen = [], on = false, from = 0, said = [];
+  // What happened, for a run that fails: the focus events and taps, and the shell's own state on each frame (names and numbers only).
+  const what = (el) => (el && el.tagName ? el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") : null);
+  for (const k of ["pointerdown", "pointerup", "click", "focusin", "focusout"]) document.addEventListener(k, (e) => { if (on) said.push([Math.round(performance.now() - from), k, what(e.target), what(e.relatedTarget)]); }, true);
+  const state = () => { const s = document.querySelector(".shell"); return [s.classList.contains("kb-open") ? "kb" : "", s.style.height, s.getAttribute("data-kb-left"), what(document.activeElement)]; };
   const box = (el) => { if (!el || getComputedStyle(el).display === "none") return null; const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
   const look = () => {
     if (!on) return;
     const side = document.querySelector(".sidebar.fleet-side");
-    if (side && document.querySelector(".shell.sb-open")) seen.push({ ms: Math.round(performance.now() - from), page: innerHeight, side: box(side), list: box(side.querySelector("#instanceList")), filter: box(side.querySelector(".v-filter")), foot: box(side.querySelector(".side-foot")) });
+    if (side && document.querySelector(".shell.sb-open")) seen.push({ ms: Math.round(performance.now() - from), page: innerHeight, side: box(side), list: box(side.querySelector("#instanceList")), filter: box(side.querySelector(".v-filter")), foot: box(side.querySelector(".side-foot")), state: state() });
     requestAnimationFrame(look);
   };
-  window.__watch = () => { seen = []; on = true; from = performance.now(); requestAnimationFrame(look); };
+  window.__said = () => said;
+  window.__watch = () => { seen = []; said = []; on = true; from = performance.now(); requestAnimationFrame(look); };
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49131), instances: 3 }), name = fx.instances[1]!.name;
@@ -64,6 +69,7 @@ try {
       need(late.length >= 2 && seen.at(-1)?.page === 844, `2-keyboard: frames were read before and after the page grew back (${late.length} of ${seen.length} before)`);
       need(!off.length, `2-keyboard: every frame as in 1 — ${off.length} of ${seen.length} differ, first ${JSON.stringify(off[0])}, last ${JSON.stringify(off.at(-1))}, want ${JSON.stringify(want)}`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "3-after") });
+      if (off.length) console.log(`${caseName(c)}: events ${JSON.stringify((await call("__said")).slice(0, 14))}`);
       console.log(`${caseName(c)}: ${seen.length} frames read, ${late.length} while the page was 480 px, ${off.length} different`);
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await page.screenshot({ path: shotPath(SMOKE, caseName(c), "error") }).catch(() => {}); }

@@ -1652,7 +1652,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       focusTaken(e);
     };
     const focusTaken = (e) => {
+      // M-5645: a tap can give the focus to something that is no text field right after the box lost it (WebKit: the page's
+      // main area). The keyboard is still going then: the full height set a moment ago stays.
+      const still = leaving && e?.type === "focusin" && !isTextEntry(e.target) && now() < followUntil;
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      if (still) leaving = true;
       // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
       if (e?.type === "focusin" && isTextEntry(e.target)) {
         // From one text field to another with the stand-in already up: it stays (the keyboard never went down).

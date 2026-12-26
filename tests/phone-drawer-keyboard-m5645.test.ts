@@ -63,6 +63,17 @@ describe("opening the drawer with the keyboard up", () => {
     expect([p.shell.shellStore.get().keyboard, p.shell.shellStore.get().drawer, p.seen().view, p.seen().left]).toEqual([false, true, "844px", "tall"]);
     await settle(); expect(p.seen()).toEqual(WHOLE);
   });
+  it("the same tap giving the focus to the page's main area (WebKit does): no way back to the keyboard's height", async () => {
+    const p = await phone(); await p.type(480); const T = { pointerType: "touch" }, go = p.pg.root.querySelector("#go") as any, main = p.pg.root.querySelector("#main") as any;
+    fire(go, "pointerdown", T); fire(go, "pointerup", T); p.box.blur(); main.focus(); fire(main, "focusin"); fire(go, "click"); p.shell.openDrawer();
+    expect([p.shell.shellStore.get().keyboard, p.seen().view, p.seen().left]).toEqual([false, "844px", "tall"]);
+    await settle(); expect(p.seen()).toEqual(WHOLE); await p.wait(200); expect(p.seen()).toEqual(WHOLE);
+  });
+  it("later, a button that takes the focus is no keyboard going away: the view as it is", async () => {
+    const p = await phone(); await p.type(480); p.box.blur(); await p.view(844); await p.wait(900);
+    await p.view(760); const go = p.pg.root.querySelector("#go") as any; go.focus(); fire(go, "focusin"); await settle();   // a browser's toolbar is back
+    expect([p.seen().view, p.seen().left]).toEqual(["760px", null]);
+  });
   it("a quick swipe opens it: the touch just before holds nothing back", async () => {
     const p = await phone(); await p.type(480); fire(p.pg.root.querySelector("#go") as any, "pointerdown", { pointerType: "touch" });
     p.shell.openDrawer();
@@ -116,6 +127,10 @@ describe("the stylesheet", () => {
       [".sidebar.fleet-side .v-filter", "position: relative;"], [".sidebar.fleet-side .side-foot", "padding-bottom: var(--s-2);"], [".sidebar.fleet-side:not(.drawer-narrow) .side-foot", "padding-bottom: var(--s-3);"]] as const) {
       expect(rule(T + sel), sel).toBe(want); expect(css.indexOf(`  ${T}${sel} {`), sel).toBeGreaterThan(last);
     }
+  });
+  it("both shells keep leaving when something that is no text field takes the focus", () => {
+    const line = /      const still = leaving && .*\n      leaving = .*\n      if \(still\) leaving = true;\n/, app = line.exec(src("app-shell.js"))?.[0];
+    expect(app).toBeTruthy(); expect(line.exec(src("hub-shell.js"))?.[0]).toBe(app);
   });
   it("both shells open the follow window before the fit when a field is left", () => {
     for (const f of ["app-shell.js", "hub-shell.js"]) expect(src(f).match(/      if \(leaving\) follow\(\);\n      check\(\); follow\(\);\n/g), f).toHaveLength(1);
