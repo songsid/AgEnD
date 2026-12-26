@@ -88,7 +88,7 @@ function permissionField(value: string, timelineLimit: number) {
   // even when its input window discarded the tail. Never mistake that for
   // a complete preview. Short, fully processed redactions remain ordinary.
   const clipped = safe.cut > 0 || (one.length > timelineLimit && one.length > safe.text.length);
-  return { text: safe.text, clipped };
+  return { text: clipped ? safe.text + "…" : safe.text, clipped };
 }
 
 /** A step's answer slot for a permission request, as the page shows it. */
@@ -467,7 +467,12 @@ export class AcpStepStore {
     const preview = { title: heading.text || step.tool || "", subject: target.text, clipped: heading.clipped || target.clipped };
     // Never offer a choice that changes the CLI's own stored policy: only the one-shot answers reach the page. The answer is sent with the
     // CLI's own option id from `permissions` below; the step's copy is only a label of it.
-    step.options = e.options.filter(o => o.kind === "allow_once" || o.kind === "reject_once").map(o => ({ id: idKey(o.id), name: label(o.name, 80) || o.kind, kind: o.kind as "allow_once" | "reject_once" }));
+    if (preview.clipped) {
+      step.permissionIncomplete = true;
+      if (heading.clipped && step.body) step.body += "…";
+      if (target.clipped && step.subject) step.subject += "…";
+    }
+    step.options = e.options.filter(o => (!preview.clipped && o.kind === "allow_once") || o.kind === "reject_once").map(o => ({ id: idKey(o.id), name: label(o.name, 80) || o.kind, kind: o.kind as "allow_once" | "reject_once" }));
     this.permissions.set(stepId, { preview, requestId: e.requestId, stepId, options: e.options, tool: e.tool, generation });
     this.put(step, false);
   }

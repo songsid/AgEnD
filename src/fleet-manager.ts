@@ -29856,7 +29856,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const prompt = remoteCardPrompt(instanceName, shown, this.shownInstanceName(instanceName), !!handed && handed.total > 0 && handed.done === handed.total);
     let dashboardOnly = false;
     const limit = chatLimit(place.adapter.type);
-    if (card.kind === "question" && requiresAdmin && (card.approval || card.acpPermission) && Number.isFinite(limit)) {
+    if (card.kind === "question" && requiresAdmin && (card.approval || card.acpPermission) && (card.acpOverflow || Number.isFinite(limit))) {
       const tooLong = (step: Parameters<typeof remoteCardChatView>[1]) => {
         const view = remoteCardChatView(prompt, step);
         const rendered = this.renderPlaces(place.adapterId, view.message, place.threadId ? { threadId: place.threadId } : undefined);

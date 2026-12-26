@@ -105,6 +105,9 @@ describe.each(["telegram", "discord"] as const)("a permission request on a %s fl
     expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
     expect(h.pending()).toHaveLength(1);
     expect(h.posted[0].acpOverflow).toBe("review");
+    expect(h.posted[0].question).toContain("…");
+    expect(h.posted[0].question).toContain(incomplete);
+    expect(JSON.stringify(h.prompt())).not.toContain("Allow once");
   }, 15000);
 
   it("is posted as a card with Allow once / Deny / Cancel the turn, naming what the agent wants, and nothing is answered by itself", async () => {
@@ -189,6 +192,36 @@ describe("a button for a request that is not waiting", () => {
     expect(await h.runner.answerRemoteCard(identity, { kind: "option", n: 1 })).toEqual({ outcome: "stale" });
   }, 15000);
 });
+
+const incomplete = "Part of this request can't be shown, so it can't be approved.";
+
+it("automatically denies a padded command on a dashboard-only fleet", async () => {
+  const h = await setup("web");
+  const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
+  h.ask("#tool #padded");
+  await until(() => note.mock.calls.length === 1, 6000, "dashboard refusal");
+  expect(h.pending()).toHaveLength(0);
+  expect(h.prompt()).toBeUndefined();
+  expect(h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")?.note).toBe("No");
+  expect(h.posted[0].question).toContain("xxx…\n" + incomplete);
+}, 15000);
+
+it.each(["no reject_once", "failed refusal"])("marks the cut and blocks approval after %s", async reason => {
+  const h = await setup("web");
+  if (reason === "failed refusal") vi.spyOn(h.runner, "answerRemoteCard").mockRejectedValueOnce(new Error("failed"));
+  h.ask("#tool #padded" + (reason === "no reject_once" ? " #noreject" : ""));
+  await until(() => !!h.prompt(), 6000, "refusal-only card");
+  expect(h.posted[0].question).toContain("xxx…\n" + incomplete);
+  expect(h.posted[0].options.map((o: { title: string }) => o.title)).toEqual(["Deny", "Cancel the turn"]);
+  expect(h.prompt().text).toContain(incomplete);
+  expect(JSON.stringify(h.prompt())).not.toContain("Allow once");
+  const step = h.runner.steps.snapshot(undefined, { thoughts: false }).steps.find(s => s.kind === "permission")!;
+  expect(step.permissionIncomplete).toBe(true);
+  expect(step.options?.some(o => o.kind === "allow_once")).toBe(false);
+  expect(h.runner.answerPermissionByUser(step.id, "allow")).toBe(incomplete);
+  expect(h.pending()).toHaveLength(1);
+  expect(h.runner.answerPermissionByUser(step.id, "deny")).toBeNull();
+}, 15000);
 
 it("keeps a Discord-only overflow on the dashboard without reject_once", async () => {
   const h = await setup("discord");

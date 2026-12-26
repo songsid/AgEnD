@@ -64,6 +64,8 @@ export interface LogStep {
   sent?: true;
   modelSwitch?: ModelSwitch;
   servedModel?: string;
+  /** Even the longest safe preview lost text. Never offer approval. */
+  permissionIncomplete?: boolean;
   /**
    * permission: the choices the CLI offered (#3731, `cli_adapter: acp`). The page offers Allow (the `allow_once` one) and
    * Deny (`reject_once`), never an `*_always` choice; the step's `id` is the request id the answer names.

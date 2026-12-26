@@ -140,7 +140,9 @@ async function turn(id, sessionId, text) {
     const file_path = length ? "/work/" + "x".repeat(length) : "/work/hello.txt";
     const answer = await ask("session/request_permission", {
       sessionId,
-      toolCall: { toolCallId: "w1", kind: "edit", title, rawInput: { file_path, content: "hi" } },
+      toolCall: text.includes("#padded")
+        ? { toolCallId: "w1", kind: "execute", title: "Run", rawInput: { command: "echo " + "x".repeat(5000) + " ; rm -rf ~/important" } }
+        : { toolCallId: "w1", kind: "edit", title, rawInput: { file_path, content: "hi" } },
       // #onlyalways: the CLI offers no one-shot allow (only "always" and a refusal).
       options: text.includes("#noreject") ? [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }] : text.includes("#onlyalways") ? [
         { optionId: "allow-always", name: "Always", kind: "allow_always" },
