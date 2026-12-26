@@ -560,6 +560,7 @@ import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchCl
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
 import { compactionFromMessage, compactionText, webCompactionOf } from "./compaction-divider.js";
+import { chatLimit, isRefusalTitle } from "./channel/alert-preview.js";
 import { remoteCardAction, remoteCardChatMove, remoteCardChatView, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt } from "./remote-card-prompt.js";
 import { recentChatContext } from "./log-tail.js";
 import { describeSignalSource, recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
@@ -29762,6 +29763,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  /** Never infer a refusal from a slot number. The daemon checks the live pane or ACP generation again on submission. */
+  private async refuseLongPermission(name: string, card: Extract<RemoteCard, { kind: "question" }>): Promise<"handled" | "dashboard" | "manual"> {
+    const daemon = this.daemons.get(name);
+    if (!daemon?.currentRemoteCardIdentity || !daemon.answerRemoteCard) return card.acpOverflow ? "dashboard" : "manual";
+    if (daemon.currentRemoteCardIdentity() !== card.identity) return "handled";
+    const refusals = card.options.filter(o => card.acpPermission ? o.title === "Deny" : isRefusalTitle(o.title));
+    const choice = refusals[0];
+    if (card.page !== "options" || card.acpOverflow === "review" || refusals.length !== 1 || !choice
+        || card.options[choice.n - 1] !== choice || choice.confirmation || choice.usageCredits
+        || (choice.submitKey && choice.submitKey !== "Escape")) return "dashboard";
+
+    const pin = this.lifecyclePin(name);
+    const stillCurrent = () => pin() && this.daemons.get(name) === daemon;
+    if (!stillCurrent()) return "handled";
+    let result: RemoteCardOutcome;
+    try { result = await daemon.answerRemoteCard(card.identity, { kind: "option", n: choice.n }); }
+    catch { result = { outcome: "stopped", step: "error" }; }
+    this.eventLog?.insert(name, "remote_card_answer", { action: "overlong_refusal", outcome: result.outcome });
+    if (!stillCurrent()) return "handled";
+    if (result.outcome !== "answered") return daemon.currentRemoteCardIdentity() === card.identity ? "dashboard" : "handled";
+
+    const sent = await this.deliverToInstance(name, {
+      type: "fleet_inbound", targetSession: name,
+      content: "AgEnD refused this command: its permission prompt was too long for a person to review in full. Rewrite it more briefly or split it into smaller steps, then try again.",
+      meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+    }, { isCrossInstance: true, waitForIdle: true, noInlineWake: true, stillCurrent }).catch(() => false);
+    if (sent === false) this.logger.warn({ name }, "Could not deliver the long permission refusal notice");
+    return "handled";
+  }
+
   /**
    * The daemon saw a card held still on `instanceName`'s screen (remote_card): put it to the people who talk to that
    * instance, with a button per answer. A card already posted for the instance is retired first (the daemon said it
@@ -29810,8 +29841,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const handed = shown.kind === "question" && shown.policyRecourse && this.scheduler?.db.liveness
       ? policyHandoffStatus(this.livenessCards(), this.scheduler.db.liveness, instanceName, shown.identity, key => this.deliveryOutbox?.isOpen ? this.deliveryOutbox.noticeStateByKey(key) : null) : null;
     const prompt = remoteCardPrompt(instanceName, shown, this.shownInstanceName(instanceName), !!handed && handed.total > 0 && handed.done === handed.total);
+    let dashboardOnly = false;
+    const limit = chatLimit(place.adapter.type);
+    if (card.kind === "question" && requiresAdmin && (card.approval || card.acpPermission) && Number.isFinite(limit)) {
+      const tooLong = (step: Parameters<typeof remoteCardChatView>[1]) => {
+        const view = remoteCardChatView(prompt, step);
+        const rendered = this.renderPlaces(place.adapterId, view.message, place.threadId ? { threadId: place.threadId } : undefined);
+        return stripPlaceRefs(rendered.text).length > limit;
+      };
+      if (card.acpOverflow || tooLong("answers") || prompt.choices.some(c => c.confirmation && tooLong({ confirm: c.action }))) {
+        const decision = await this.refuseLongPermission(instanceName, card);
+        if (decision === "handled") return;
+        dashboardOnly = decision === "dashboard";
+      }
+    }
     const nonce = await this.postNonceButtonPrompt({
       prefix: REMOTE_CARD_CALLBACK_PREFIX, alertType: "interactive_prompt", instanceName, ...place,
+      // Keep the original adapter and its admin audience, but bind no chat address or clickable chat action.
+      ...(dashboardOnly ? { deliver: async () => ({ chatId: "web", messageId: newWebMessageId(), retire: async () => {} }) } : {}),
       message: prompt.message, choices: prompt.choices, webInput: prompt.webInput,
       chat: { view: step => remoteCardChatView(prompt, step), move: (at, action, now) => remoteCardChatMove(prompt, at, action, now) }, ...(prompt.view ? { view: prompt.view } : {}),
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
@@ -29819,7 +29866,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(sub ? { dashboardAudience } : {}),
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
         ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
-        ...(card.kind === "question" && (card.approval || card.acpPermission) ? { approval: true as const } : {}),
+        ...(dashboardOnly ? { dashboardOnly: true as const } : {}),
+        ...(card.kind === "question" && (card.approval || card.acpPermission || card.humanOnly || card.policyRecourse || card.usageCreditsPrompt || card.reviewInFull) ? { approval: true as const } : {}),
         ...(card.kind === "question" && card.acpPermission ? { acpPermission: true as const } : {}) } },
     });
     if (nonce) {
@@ -29937,7 +29985,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (entry.chatId !== msg.chatId || entry.messageId !== msg.replyTo || entry.adapter.type !== msg.source) continue;
       if (msg.source === "discord" && entry.threadId !== msg.threadId) continue;
       if (!msg.userId || !this.mayAnswerRemoteCard(msg.userId, entry)) return false;   // not theirs to answer: it is just a message
-      if (entry.chatActions) return true; // A typed reply cannot approve a clipped command.
+      if (entry.chatActions) {
+        this.takenCardReplies.set(key, now + REMOTE_CARD_TAKEN_TTL_MS);
+        try { await entry.adapter.sendText(entry.chatId, t("card.clipped_reply"), { threadId: entry.threadId }); }
+        catch { this.logger.warn("Could not send the clipped prompt reply hint"); }
+        return true;
+      }
       const action = remoteCardAction("text", msg.text ?? "");
       if (!action) return false;
       this.pendingNonceButtons.delete(nonce);

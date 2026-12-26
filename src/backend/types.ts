@@ -446,8 +446,12 @@ export interface RemoteQuestionCard {
    * the agent over the protocol, so the card's closing line and its expiry say that instead of pointing at the pane / View.
    */
   acpPermission?: true;
+  /** The safe permission text exceeded ACP's card budget. Only an unambiguous one-shot refusal may be automated. */
+  acpOverflow?: "deny" | "review";
   /** A command or permission decision. Chat must not offer approval from a partial preview. */
   approval?: true;
+  /** A CLI-owned selection may change trust or policy. Restrict previews without automatically keying it. */
+  reviewInFull?: true;
   /** Safety decisions require a signed-in human; script-token prompt clicks cannot answer them. */
   humanOnly?: true;
   /** M-3757: the usage-credits prompt's models, for the compact card (the agent is named where the card is posted). */

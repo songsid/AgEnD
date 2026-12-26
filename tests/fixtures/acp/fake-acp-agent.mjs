@@ -137,9 +137,10 @@ async function turn(id, sessionId, text) {
     update(sessionId, { sessionUpdate: "tool_call", toolCallId: "w1", title: "write", rawInput: { file_path: "/work/hello.txt", content: "hi" } });
     const answer = await ask("session/request_permission", {
       sessionId,
-      toolCall: { toolCallId: "w1", kind: "edit", title: "Write `/work/hello.txt`", rawInput: { file_path: "/work/hello.txt", content: "hi" } },
+      toolCall: { toolCallId: "w1", kind: "edit", title: text.includes("#longtitle") ? "write ".repeat(40) : "Write `/work/hello.txt`",
+        rawInput: { file_path: text.includes("#longsubject") ? "/work/" + "x".repeat(260) : "/work/hello.txt", content: "hi" } },
       // #onlyalways: the CLI offers no one-shot allow (only "always" and a refusal).
-      options: text.includes("#onlyalways") ? [
+      options: text.includes("#noreject") ? [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }] : text.includes("#onlyalways") ? [
         { optionId: "allow-always", name: "Always", kind: "allow_always" },
         { optionId: "reject-once", name: "No", kind: "reject_once" },
       ] : [
