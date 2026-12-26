@@ -77,7 +77,6 @@ describe("M-5697: Muse 1.5.5 resume picker detection & loading transients (real 
 
       // Never ready or idle-deliverable.
       expect(backend.getReadyPattern().test(pane), `${label} ready`).toBe(false);
-      expect(backend.idleComposerReady(pane), `${label} idleComposerReady`).toBe(false);
       expect(backend.isPeriodicRedrawIdlePane(pane), `${label} periodicIdle`).toBe(false);
 
       // Matched as holdOnly, delivery-blocking, input-blocked, zero keys in both startup & runtime dialogs.
@@ -93,7 +92,7 @@ describe("M-5697: Muse 1.5.5 resume picker detection & loading transients (real 
           humanOnly: true,
           keys: [],
         });
-        if (expectEmpty) expect(match.description).toBe("Muse's resume list has no conversation to pick; restart this agent to start a new one");
+        if (expectEmpty) expect(match.description).toBe("Muse's resume list has no conversation to pick; restart this agent");
         else expect(match.description).toBe("Muse's resume list; pick a conversation in its pane");
       }
     }
@@ -103,7 +102,6 @@ describe("M-5697: Muse 1.5.5 resume picker detection & loading transients (real 
     expect(museResumePickerActive(resumedIdle)).toBe(false);
     expect(museResumePickerEmpty(resumedIdle)).toBe(false);
     expect(backend.getReadyPattern().test(resumedIdle)).toBe(true);
-    expect(backend.idleComposerReady(resumedIdle)).toBe(true);
     expect(backend.isPeriodicRedrawIdlePane(resumedIdle)).toBe(true);
     expect(startupMatches(resumedIdle)).toEqual([]);
     expect(runtimeMatches(resumedIdle)).toEqual([]);
@@ -119,12 +117,12 @@ describe("M-5697: Muse 1.5.5 resume picker detection & loading transients (real 
     ].join("\n");
     expect(museResumePickerActive(quotedInTranscript)).toBe(false);
     expect(runtimeMatches(quotedInTranscript)).toEqual([]);
-    expect(backend.idleComposerReady(quotedInTranscript)).toBe(true);
+    expect(backend.isPeriodicRedrawIdlePane(quotedInTranscript)).toBe(true);
   });
 
   it("treats Muse 1.5.5 loading splash (`Muse Code 1.5.5` + `Preparing workspace`) as not-ready and input-unavailable transient", () => {
     expect(backend.getReadyPattern().test(loadingSplash)).toBe(false);
-    expect(backend.idleComposerReady(loadingSplash)).toBe(false);
+    expect(backend.isPeriodicRedrawIdlePane(loadingSplash)).toBe(false);
     expect(museStartupLoadingActive(loadingSplash)).toBe(true);
     const transients = backend.getInputUnavailableTransients();
     expect(transients).toHaveLength(1);
@@ -285,7 +283,7 @@ describe("M-5697: Daemon never marks loading/picker ready, never pastes into pic
       expect(d.tmux.pasteBuffer).not.toHaveBeenCalled();
       expect(parked.length).toBeGreaterThanOrEqual(1);
       expect(parked[0]).toMatchObject({ holdOnly: true });
-      expect(parked[0]!.description).toBe("Muse's resume list has no conversation to pick; restart this agent to start a new one");
+      expect(parked[0]!.description).toBe("Muse's resume list has no conversation to pick; restart this agent");
     } finally {
       d.freezeRuntimeMonitors?.();
     }

@@ -616,12 +616,12 @@ describe("the lifecycle fence holds across every new wait (#1192 review)", () =>
   });
 });
 
-describe("an unrecognised screen fails closed under idleComposerReady (muse)", () => {
-  it("no keys are sent, and an unrecognised screen without a live composer returns unreadable", async () => {
+describe("an unrecognised screen keeps today's behaviour (muse)", () => {
+  it("no keys are sent, and the delivery proceeds as before", async () => {
     const { daemon, box } = makeDaemon();
     expect(await daemon.clearRestoredInputDraft(false, () => true)).toBe("clear");
     daemon.tmux.capturePane = vi.fn(async () => readFileSync(join(__dirname, "fixtures", "muse-api-key-rejected.pane.txt"), "utf8"));
-    expect(await daemon.clearRestoredInputDraft(false, () => true)).toBe("unreadable");
+    expect(await daemon.clearRestoredInputDraft(false, () => true)).toBe("clear");
     expect(box.keyRounds).toBe(0);
   });
 

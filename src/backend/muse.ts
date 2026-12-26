@@ -1505,7 +1505,7 @@ const MUSE_RESUME_PICKER_EMPTY_DIALOG: RuntimeDialog = {
   blocksDelivery: true,
   inputBlocked: true,
   humanOnly: true,
-  description: "Muse's resume list has no conversation to pick; restart this agent to start a new one",
+  description: "Muse's resume list has no conversation to pick; restart this agent",
 };
 
 const MUSE_RESUME_PICKER_DIALOG: RuntimeDialog = {
@@ -1966,11 +1966,6 @@ export class MuseBackend implements CliBackend {
       description: "Muse startup/resume loading in progress",
       isActive: museStartupLoadingActive,
     }];
-  }
-
-  /** M-5697: idle delivery requires the live `❯` composer between separators above the status footer (never a picker or splash). */
-  idleComposerReady(pane: string): boolean {
-    return museInputBox(pane, this.getBusyPattern(), this.placeholderDebug) !== null && !this.getBusyPattern().test(pane);
   }
 
   /**
