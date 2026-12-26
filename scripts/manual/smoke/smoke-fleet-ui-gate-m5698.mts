@@ -12,7 +12,8 @@
 import { join } from "node:path";
 import { bootFixture, seedIdentityColors } from "../smoke-fixture/index.mts";
 import type { FleetPage } from "../smoke-fixture/gate-pages.mts";
-import { fixAnswers, runPageGate, type GatePage } from "../smoke-fixture/page-gate.mts";
+import { runPageGate, type GatePage } from "../smoke-fixture/page-gate.mts";
+import type { FixedAnswer } from "../smoke-fixture/page-gate-watch.mts";
 
 const REPO = process.env.REPO!;
 const fx = await bootFixture({ port: Number(process.env.HP ?? 19773), instances: 12, classic: false });
@@ -105,7 +106,7 @@ const pending = { id: "R11111111-2222-4333-8444-555555555555", revision: 1, scop
   origin: { kind: "human", people: [asker], receiptIds: [], chain: [A, C] }, message: "Please summarize the release checklist and explain which checks are still pending.\n請整理發佈檢查清單，並說明還有哪些項目需要確認。",
   createdAt: new Date(now - 2 * HOUR).toISOString(), expiresAt: new Date(now + 6 * DAY).toISOString(), canDecide: true };
 const decided = { ...pending, id: "R22222222-2222-4333-8444-555555555555", state: "delivered", canDecide: false, decidedAt: new Date(now - HOUR).toISOString(), decidedBy: asker };
-const asked = fixAnswers(fx, [{ is: (p) => p === "/ui/api/contact-authorizations", type: "application/json", body: JSON.stringify({ items: [pending, decided], nextCursor: null }) }]);
+const ANSWERS: FixedAnswer[] = [{ name: "authorizations", is: (p) => p === "/ui/api/contact-authorizations", type: "application/json", body: JSON.stringify({ items: [pending, decided], nextCursor: null }) }];
 
 // ── Pages ────────────────────────────────────────────────────────────────────────────────────────────────────
 const root = ".panel.p-fleet";
@@ -121,6 +122,4 @@ const PAGES: Record<FleetPage, GatePage> = {
   "host-health": { root, ready: ".p-fleet .host-chart svg", path: "/ui/fleet/host-health" },
 };
 
-await runPageGate({ smoke: "smoke-fleet-ui-gate-m5698", title: "Fleet", list: "scripts/manual/smoke/ui-gate-fleet-allowlist.json", fx, pages: PAGES,
-  // A page whose fixed answer nobody asked for drew something else than what this file says it measures.
-  afterCase: (c, check) => { if (!process.env.PAGES) check(`${c.device}-${c.theme}-${c.lang}:answers`, asked.size === 1, [...asked]); } });
+await runPageGate({ smoke: "smoke-fleet-ui-gate-m5698", title: "Fleet", list: "scripts/manual/smoke/ui-gate-fleet-allowlist.json", fx, pages: PAGES, answers: ANSWERS });
