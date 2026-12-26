@@ -92,7 +92,7 @@ it("retains local and Hub reviews across reloads and independent notice retries"
   await w.inbox.receiveReview(w.notice.id, reviewLink);
   await w.inbox.receiveReview(w.notice.id, reviewLink);
   await w.inbox.receive({ ...w.notice, revoked: true }, w.link);
-  const opened = createHubPairingNoticeInbox({ db: w.db, current: () => true, now: Date.now, audit: { appendInTransaction: w.audit } });
+  const opened = createHubPairingNoticeInbox({ db: w.db, current: () => true, now: () => w.notice.at + 1, audit: { appendInTransaction: w.audit } });
   expect(opened.list()).toEqual([{ ...w.notice, revoked: true, reviewed: true }]);
   expect(w.send).toHaveBeenCalledTimes(5);
   expect(w.send).toHaveBeenCalledWith({ v: 1, type: "pairing.notice-review-ack", requestId: w.notice.id, linkEpoch: 1, payload: { id: w.notice.id } });
