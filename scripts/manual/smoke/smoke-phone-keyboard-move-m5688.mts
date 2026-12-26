@@ -22,7 +22,7 @@ const INIT = `(() => {
   const t = new EventTarget(); let shown = null;
   const vv = { get width() { return innerWidth; }, get height() { return shown ?? innerHeight; }, offsetTop: 0, offsetLeft: 0, pageTop: 0, scale: 1, addEventListener: t.addEventListener.bind(t), removeEventListener: t.removeEventListener.bind(t) };
   Object.defineProperty(window, "visualViewport", { configurable: true, get: () => vv });
-  let kb = null, timer = 0;
+  let kb = null, timer = 0, focused = -1e9; const tap = {};
   const text = (el) => !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|file|button)$/.test(el.type)));
   const keyboard = (up) => {
     if (!kb) { kb = document.createElement("div"); kb.textContent = "imitated keyboard"; const s = kb.style;
@@ -31,15 +31,19 @@ const INIT = `(() => {
     // (1 + 24 t)·e^(−24 t) of its height still to go, t in seconds.
     const left = Array.from({ length: 36 }, (_, i) => i === 35 ? 0 : (1 + 0.24 * i) * Math.exp(-0.24 * i));
     kb.style.transform = up ? "translateY(0)" : "translateY(100%)";
-    // Its start is a time, not "the next frame": on a slow computer that comes late, and the box seemed to be ahead.
-    const from = performance.now(), run = kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 110 : 0, fill: "backwards" });
+    // Its start is a time, not "the next frame": on a slow computer that comes late, and the box seemed to be ahead. And it is
+    // the focus's time, as on a phone: the click can come a frame after it.
+    const from = up && performance.now() - focused < 200 ? focused : performance.now(), run = kb.animate(left.map((x) => ({ transform: "translateY(" + 100 * (up ? x : 1 - x) + "%)" })), { duration: 350, delay: up ? 110 : 0, fill: "backwards" });
     requestAnimationFrame(() => { run.startTime = document.timeline.currentTime - (performance.now() - from); });
-    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? 198 : 100);
+    clearTimeout(timer); timer = setTimeout(() => { shown = up ? ${TOP} : null; t.dispatchEvent(new Event("resize")); }, up ? Math.max(0, 198 - (performance.now() - from)) : 100);
   };
   // As on a phone: a tap on a text field brings it, also on one that has the focus already; a focus the page sets itself does not.
   // Where the finger went down counts: the box may have moved from under it by the click.
   let there = false, finger = null;
-  document.addEventListener("pointerdown", (e) => { finger = e.target; }, true);
+  document.addEventListener("pointerdown", (e) => { finger = e.target; tap.down = performance.now(); }, true);
+  document.addEventListener("focusin", (e) => { if (text(e.target)) tap.focus = focused = performance.now(); }, true);
+  document.addEventListener("click", () => { tap.click = performance.now(); }, true);
+  window.__tap = () => ({ focus: Math.round(tap.focus - tap.down), click: Math.round(tap.click - tap.down), from: Math.round(tap.down - from) });
   document.addEventListener("click", () => { if (!there && text(document.activeElement) && document.activeElement.closest(".dock, .v-filter")?.contains(finger)) { there = true; keyboard(true); } }, true);
   document.addEventListener("focusout", (e) => { if (there && text(e.target) && !text(e.relatedTarget)) { there = false; keyboard(false); } }, true);
   let seen = [], on = false, from = 0;
@@ -92,14 +96,19 @@ try {
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
       still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP + 8) <= 1, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
       // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place.
-      const glued = (d: any, what: string) => {
+      // …and where the longest wait for a frame was, with the tap's own times: a hitch at the first lift is to be seen here (no check).
+      const pace = async (d: any) => {
+        const gaps = d.seen.map((r: any, i: number) => (i ? [r.ms - d.seen[i - 1].ms, d.seen[i - 1].ms] : [0, 0])).sort((a: number[], b: number[]) => b[0] - a[0]), t: any = await call("__tap");
+        return `longest time between two frames ${gaps[0][0]} ms (from ${gaps[0][1]} ms on; the finger down at ${t.from}, focus ${t.focus} and click ${t.click} ms after it)`;
+      };
+      const glued = async (d: any, what: string) => {
         const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
-        console.log(`${caseName(c)}: ${what}, longest time between two frames ${Math.max(...d.seen.map((r: any, i: number) => i ? r.ms - d.seen[i - 1].ms : 0))} ms, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
+        console.log(`${caseName(c)}: ${what}, ${await pace(d)}, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
         need(most <= 20 && Math.abs(off.at(-1)!) <= 1, `${what}: the box goes with the keyboard's edge, 20 px off at most while it moves (${most} px)`);
       };
-      glued(up, "2-box opening");
+      await glued(up, "2-box opening");
       const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
-      const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again"); glued(again, "2-box opening again");
+      const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again"); await glued(again, "2-box opening again");
       const typed = await during(() => page.keyboard.type("one\ntwo\nthree")); await shot("2-box-2-draft");
       still(typed, "2-box typing"); need(Math.abs(typed.last.input[1] - TOP + 8) <= 1 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
       const file = await during(() => page.locator('.dock input[type="file"]').first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") })); await shot("2-box-3-file");
@@ -114,7 +123,7 @@ try {
       await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
       const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r) => Math.abs(gap(r) - gap(go.before)) > 1 || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
       need(bent.length === 0 && Math.abs(go.last.input[1] - TOP + 8) <= 1, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
-      glued(go, "4-chat opening");
+      await glued(go, "4-chat opening");
       const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
       need(covered, "4-chat: the messages go under the header, not over it");
       const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows]) === JSON.stringify([go.before.input, go.before.rows]), "4-chat: all back in place");
