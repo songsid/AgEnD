@@ -28,6 +28,7 @@ import { createServer } from "node:https";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { listenLoopback } from "../smoke-fixture/listen-loopback.mts";
+import { pageMeasure } from "../smoke-fixture/ui-gate-page.mts";
 
 const REPO = process.env.REPO ?? process.cwd(), PW = process.env.PW_DIR ?? REPO;
 const GATE = process.env.GATE === "full" ? "full" : "ci";
@@ -50,60 +51,8 @@ const r: Record<string, unknown> = { gate: GATE };
 const fail: string[] = [];
 const check = (name: string, ok: boolean, detail?: unknown) => { r[name] = ok ? "PASS" : { FAIL: detail ?? true }; if (!ok) fail.push(name); };
 
-// A string, not a function: a named helper inside a compiled function reaches the page as an undefined __name.
-const MEASURE = `(() => {
-  const vis = (el) => { const s = getComputedStyle(el), b = el.getBoundingClientRect(); return s.visibility !== "hidden" && s.display !== "none" && b.width > 0 && b.height > 0 && !el.closest("[hidden], details:not([open]) > :not(summary)"); };
-  const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
-  const path = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(name(e)); return p.join(" > "); };
-  const W = document.documentElement.clientWidth, over = [];
-  for (const el of document.body.querySelectorAll("*")) {
-    if (!vis(el)) continue;
-    const b = el.getBoundingClientRect();
-    if (b.right <= W + 1) continue;
-    let held = false;
-    // The nearest box that doesn't show overflow decides (Fable #3424 F1): held only when it scrolls and fits the window;
-    // a hidden box — even one inside a scroller — cuts the content off.
-    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o === "visible") continue; held = (o === "auto" || o === "scroll") && a.getBoundingClientRect().right <= W + 1; break; }
-    if (!held) over.push(path(el) + " right=" + Math.round(b.right));
-  }
-  // A box that scrolls sideways: its content is wider than the box. Code, pre and tables may scroll on purpose.
-  for (const el of document.body.querySelectorAll("*")) {
-    const o = getComputedStyle(el).overflowX;
-    if ((o !== "auto" && o !== "scroll") || el.scrollWidth <= el.clientWidth + 1 || !vis(el)) continue;
-    if (el.matches("pre, code, table, .codeblock, .table-wrap") || el.closest("pre, .codeblock, .table-wrap")) continue;
-    // S-297: Administration's tab row scrolls sideways on a phone on purpose (six tabs do not fit 390 px). Allowed only for
-    // that row, and only while the row itself fits the window and, scrolled to its end, shows its last tab whole.
-    if (el.matches(".hub-admin-tabs")) {
-      const row = el.getBoundingClientRect(), keep = el.scrollLeft, tabs = [...el.children].filter(vis), last = tabs[tabs.length - 1];
-      el.scrollTo({ left: el.scrollWidth, behavior: "instant" });
-      const end = last ? last.getBoundingClientRect() : null;
-      el.scrollTo({ left: keep, behavior: "instant" });
-      if (row.left >= -1 && row.right <= W + 1 && end && end.left >= row.left - 1 && end.right <= row.right + 1) continue;
-      over.push(path(el) + " scrolls sideways and its last tab cannot be scrolled into view (" + el.scrollWidth + " > " + el.clientWidth + ")");
-      continue;
-    }
-    over.push(path(el) + " scrolls sideways (" + el.scrollWidth + " > " + el.clientWidth + ")");
-  }
-  const kinds = {};
-  for (const el of document.querySelectorAll("button, a.btn")) {
-    if (!vis(el)) continue;
-    const cls = String(el.className || "").split(/\\s+/).filter((c) => /^(btn|icon-btn)/.test(c)).sort().join(".");
-    if (!cls) continue;
-    const h = Math.round(el.getBoundingClientRect().height);
-    (kinds[cls] = kinds[cls] || {})[h] = path(el);
-  }
-  const tap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tap")) || 44;
-  const small = {};
-  for (const el of document.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=switch], [role=tab], [role=checkbox]")) {
-    if (!vis(el) || el.matches(":disabled")) continue;
-    let b = el.getBoundingClientRect(), m = Math.min(b.width, b.height);
-    if (b.bottom <= 0) continue;   // drawn above the page until focused (the keyboard skip link): not a touch target
-    if (el.matches("input[type=checkbox], input[type=radio]")) for (const l of el.labels || []) { if (!vis(l)) continue; const lb = l.getBoundingClientRect(); if (Math.min(lb.width, lb.height) > m) m = Math.min(lb.width, lb.height); }
-    if (m >= tap - 0.5) continue;
-    const k = path(el); small[k] = (small[k] || 0) + 1;
-  }
-  return { pageX: document.documentElement.scrollWidth - W, over: over.slice(0, 12), overCount: over.length, kinds, small, tap };
-})()`;
+// The page-wide measure is shared with the Core gate (ui-gate-page.mts); here it looks at the whole document.
+const MEASURE = pageMeasure();
 
 const { s3bRig } = await import(REPO + "/tests/helpers/hub-s3b-rig.ts");
 const { provisionHubIdentity } = await import(REPO + "/src/hub/tls.ts");
