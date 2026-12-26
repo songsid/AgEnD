@@ -151,24 +151,13 @@ export function tokenLabel(n: number): string {
 }
 
 /**
- * What a permission card asks, in one line: the request's title and the one argument that says what it would touch, both as its step
- * already shows them (`AcpStepStore.permissionText`: masked with the steps' own masking and bounded). The CLI's raw tool data is never read here.
+ * Use only the step store's safe text. The fleet measures the rendered
+ * question with its surrounding chat text, just like a terminal card.
  */
 export function permissionQuestion(text: { title: string; subject?: string } | null): string {
-  return permissionSummary(text).question;
-}
-
-function permissionSummary(text: { title: string; subject?: string } | null) {
-  let clipped = false;
-  const clip = (value: string, max: number): string => {
-    const one = value.replace(/\s+/g, " ").trim();
-    if (one.length <= max) return one;
-    clipped = true;
-    return one.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
-  };
-  const title = clip(text?.title ?? "", 160) || "a tool";
-  const subject = text?.subject ? clip(text.subject, 240) : "";
-  return { clipped, question: `Permission request: ${title}${subject && !title.includes(subject) ? ` — ${subject}` : ""}` };
+  const title = text?.title.replace(/\s+/g, " ").trim() || "a tool";
+  const subject = text?.subject?.replace(/\s+/g, " ").trim();
+  return `Permission request: ${title}${subject && !title.includes(subject) ? ` — ${subject}` : ""}`;
 }
 
 /**
@@ -1334,13 +1323,13 @@ export class AcpRunner extends EventEmitter {
     if (p.options.some(o => o.kind === "allow_once")) add("Allow once", "allow");
     add("Deny", "deny");
     add("Cancel the turn", "cancel");
-    const summary = permissionSummary(this.steps.permissionText(p.stepId));
+    const summary = this.steps.permissionText(p.stepId);
     const rejects = p.options.filter(o => o.kind === "reject_once");
     const canDeny = rejects.length === 1 && p.options.filter(o => o.id === rejects[0]!.id).length === 1;
     this.permissionCards.set(identity, { stepId: p.stepId, choices });
     this.emit("remote_card", { name: this.name, card: {
-      kind: "question", identity, title: "Permission", question: summary.question,
-      ...(summary.clipped ? { acpOverflow: canDeny ? "deny" as const : "review" as const } : {}), page: "options", options, freeText: false,
+      kind: "question", identity, title: "Permission", question: permissionQuestion(summary), acpCanDeny: canDeny,
+      ...(summary?.clipped ? { acpOverflow: canDeny ? "deny" as const : "review" as const } : {}), page: "options", options, freeText: false,
       cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, acpPermission: true,
     } satisfies RemoteQuestionCard });
   }

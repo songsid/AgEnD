@@ -29701,7 +29701,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (daemon.currentRemoteCardIdentity() !== card.identity) return "handled";
     const refusals = card.options.filter(o => card.acpPermission ? o.title === "Deny" : isRefusalTitle(o.title));
     const choice = refusals[0];
-    if (card.page !== "options" || card.acpOverflow === "review" || refusals.length !== 1 || !choice
+    if (card.page !== "options" || (card.acpPermission && !card.acpCanDeny) || refusals.length !== 1 || !choice
         || card.options[choice.n - 1] !== choice || choice.confirmation || choice.usageCredits
         || (choice.submitKey && choice.submitKey !== "Escape")) return "dashboard";
 

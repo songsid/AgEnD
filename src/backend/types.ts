@@ -446,7 +446,9 @@ export interface RemoteQuestionCard {
    * the agent over the protocol, so the card's closing line and its expiry say that instead of pointing at the pane / View.
    */
   acpPermission?: true;
-  /** The safe permission text exceeded ACP's card budget. Only an unambiguous one-shot refusal may be automated. */
+  /** Only a unique reject_once may be automated, including overflow found at chat render time. */
+  acpCanDeny?: boolean;
+  /** The step store could not preserve the full permission preview. */
   acpOverflow?: "deny" | "review";
   /** A command or permission decision. Chat must not offer approval from a partial preview. */
   approval?: true;

@@ -135,10 +135,12 @@ async function turn(id, sessionId, text) {
   } else if (text.includes("#tool")) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "I should write a file." } });
     update(sessionId, { sessionUpdate: "tool_call", toolCallId: "w1", title: "write", rawInput: { file_path: "/work/hello.txt", content: "hi" } });
+    const title = text.includes("#longtitle") ? "write ".repeat(800) : "Write `/work/hello.txt`";
+    const length = text.includes("#longsubject") ? 4500 : text.includes("#medium") ? 2200 : 0;
+    const file_path = length ? "/work/" + "x".repeat(length) : "/work/hello.txt";
     const answer = await ask("session/request_permission", {
       sessionId,
-      toolCall: { toolCallId: "w1", kind: "edit", title: text.includes("#longtitle") ? "write ".repeat(40) : "Write `/work/hello.txt`",
-        rawInput: { file_path: text.includes("#longsubject") ? "/work/" + "x".repeat(260) : "/work/hello.txt", content: "hi" } },
+      toolCall: { toolCallId: "w1", kind: "edit", title, rawInput: { file_path, content: "hi" } },
       // #onlyalways: the CLI offers no one-shot allow (only "always" and a refusal).
       options: text.includes("#noreject") ? [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }] : text.includes("#onlyalways") ? [
         { optionId: "allow-always", name: "Always", kind: "allow_always" },
