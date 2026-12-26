@@ -190,15 +190,14 @@ export class HubMemberJournal {
       AND json_extract(value,'$.at') <= ?`).all(cutoff) as { message_id: string }[];
     if (!candidates.length) return;
     const tables = new Set((this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name));
-    const references = [
-      ["hub_representative_questions", "message_id=@id OR source=@source"],
-      ["hub_execution_queue", "source=@source"],
-      ["hub_execution_contexts", "source=@source"],
-      ["hub_member_direct_rooms", "message_id=@id"],
-      ["hub_owner_questions", "message_id=@id"],
-    ] as const;
-    const checks = references.filter(([table]) => tables.has(table))
-      .map(([table, where]) => this.db.prepare(`SELECT 1 FROM ${table} WHERE ${where} LIMIT 1`));
+    const execution = ["hub_execution_queue", "hub_execution_contexts"].filter(table => tables.has(table))
+      .map(table => this.db.prepare(`SELECT 1 FROM ${table} WHERE source=?`));
+    const representative = tables.has("hub_representative_questions") ? this.db.prepare(
+      "SELECT * FROM hub_representative_questions WHERE message_id=? OR source=?") : null;
+    const room = tables.has("hub_member_direct_rooms") ? this.db.prepare(
+      "SELECT * FROM hub_member_direct_rooms WHERE message_id=?") : null;
+    const decision = tables.has("hub_owner_questions") ? this.db.prepare(
+      "SELECT * FROM hub_owner_questions WHERE scope='direct' AND message_id=?") : null;
     const { outstanding } = this.db.prepare(`SELECT min(json_extract(value,'$.sequence')) AS outstanding
       FROM hub_member_messages WHERE NOT ${FINISHED}
       AND json_extract(value,'$.sequence') > json_extract(value,'$.ackedSequence')`).get() as { outstanding: number | null };
@@ -206,10 +205,29 @@ export class HubMemberJournal {
     let through = cursor;
     const remove = this.db.prepare("DELETE FROM hub_member_messages WHERE message_id=?");
     for (const { message_id: id } of candidates) {
-      if (checks.some(check => check.get({ id, source: this.source(id) }))) continue;
+      const source = this.source(id);
+      if (execution.some(check => check.get(source))) continue;
       const row = this.row(id)!;
       if (outstanding !== null && row.sequence >= outstanding) continue;
-      this.decrypt(row);
+      const { identity } = this.decrypt(row).question;
+      // A released handoff and its per-question records expire together. A held handoff
+      // may still be retried. Never retire partial, mismatched or independently owned evidence.
+      const matches = representative?.all(id, source) as Record<string, unknown>[] | undefined;
+      const rep = matches?.[0];
+      const direct = room?.get(id) as Record<string, unknown> | undefined;
+      const owner = decision?.get(id) as Record<string, unknown> | undefined;
+      if (!rep && (direct || owner)) continue;
+      if (rep) {
+        if (matches?.length !== 1 || rep.state !== "released" || typeof rep.at !== "number" || rep.at > cutoff ||
+            rep.source !== source || rep.message_id !== id || rep.id !== row.deliveryId || rep.digest !== row.contextDigest ||
+            rep.exposure_id !== identity.exposureId || rep.revision !== identity.exposureRevision) continue;
+        if (direct && (direct.room_id !== identity.roomId || direct.exposure_id !== rep.exposure_id || direct.token !== rep.token)) continue;
+        if (owner && (owner.exposure_id !== rep.exposure_id || owner.consent_id !== rep.consent_id ||
+            !["allow", "decline", "expired"].includes(String(owner.outcome)))) continue;
+        if (owner) this.db.prepare("DELETE FROM hub_owner_questions WHERE scope='direct' AND message_id=?").run(id);
+        if (direct) this.db.prepare("DELETE FROM hub_member_direct_rooms WHERE message_id=?").run(id);
+        this.db.prepare("DELETE FROM hub_representative_questions WHERE message_id=?").run(id);
+      }
       remove.run(id);
       through = Math.max(through, row.sequence);
     }

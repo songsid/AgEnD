@@ -293,11 +293,11 @@ describe("member journal capacity and retention", () => {
     f.db.exec(`CREATE TABLE hub_representative_questions(source TEXT,message_id TEXT);
       CREATE TABLE hub_execution_queue(source TEXT);
       CREATE TABLE hub_member_direct_rooms(message_id TEXT);
-      CREATE TABLE hub_owner_questions(message_id TEXT)`);
+      CREATE TABLE hub_owner_questions(message_id TEXT,scope TEXT)`);
     f.db.prepare("INSERT INTO hub_representative_questions VALUES(NULL,?)").run(refs[0]!.receipt.messageId);
     f.db.prepare("INSERT INTO hub_execution_queue VALUES(?)").run(`hub:${f.options.hubId}:${refs[1]!.receipt.messageId}`);
     f.db.prepare("INSERT INTO hub_member_direct_rooms VALUES(?)").run(refs[2]!.receipt.messageId);
-    f.db.prepare("INSERT INTO hub_owner_questions VALUES(?)").run(refs[3]!.receipt.messageId);
+    f.db.prepare("INSERT INTO hub_owner_questions VALUES(?,'direct')").run(refs[3]!.receipt.messageId);
     f.advanceClock(month + 1);
     f.journal.recoverInterruptedInputs();
     expect(f.exists(free.q)).toBe(false);
