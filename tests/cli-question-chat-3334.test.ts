@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
 import { codexPrecaution } from "../src/backend/codex-precaution.js";
@@ -83,6 +84,60 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
     expect(alert.choices.map((c: any) => c.id)).toEqual([1, 2, 3, 4].map(n => `card-answer:${h.currentPrompt().nonce}:opt-${n}`));
     expect(h.currentPrompt().actions.map(a => a.id)).toEqual(["opt-1", "opt-2", "opt-3", "opt-4"]);
     expect(h.keys).toEqual([]); expect(h.answer).not.toHaveBeenCalled();
+  });
+
+  it("keeps only No in a clipped command and blocks hidden actions without consuming the dashboard prompt", async () => {
+    const marker = "important middle";
+    const long = pane.replace("\n touch perm-probe.txt", "\n echo " + "word ".repeat(500) + marker + " end".repeat(650));
+    const h = fleet(type, false, long);
+    await h.fm.postRemoteCard("worker", h.card());
+    const web = h.currentPrompt();
+    expect(web.text).toContain(marker);
+    expect(web.actions.map(a => a.id)).toEqual(["opt-1", "opt-2", "opt-3", "opt-4"]);
+    expect(h.adapter.notifyAlert.mock.calls[0][1]).toMatchObject({
+      clippedApproval: true, choices: [{ id: `card-answer:${web.nonce}:opt-4`, label: "4. No" }],
+    });
+    for (const id of ["opt-1", "opt-2", "opt-3"]) await h.dispatch(h.click(id));
+    expect(await (h.fm as any).takeRemoteCardReply(h.reply("owner-admin"))).toBe(true);
+    expect(h.answer).not.toHaveBeenCalled();
+    expect((await h.fm.clickWebPrompt("worker", web.nonce, "opt-1")).status).toBe(200);
+    expect(h.keys).toEqual(["Enter"]);
+  });
+
+  it.each([false, true])("carries tmux dangerous-command classification to chat (clipped=%s)", async clipped => {
+    const h = fleet(type);
+    const raw = clipped ? pane.replace("\n touch perm-probe.txt", "\n echo " + "arg ".repeat(1300)) : pane;
+    const daemon = Object.create(Daemon.prototype);
+    // Exercise the runtime marker independently of the shell-header marker.
+    const dialog = { interactionKind: "dangerous_command", remoteCard: (text: string) =>
+      ({ ...selectionCard(text, "Claude Code")!, approval: undefined }) };
+    const posted = vi.fn();
+    daemon.on("remote_card", posted);
+    daemon.trackRemoteCard(dialog, raw, 1);
+    daemon.remoteCardShown.since -= 5000;
+    daemon.trackRemoteCard(dialog, raw, 2);
+    await h.fm.postRemoteCard("worker", posted.mock.calls[0][0].card);
+    const alert = h.adapter.notifyAlert.mock.calls[0][1];
+    expect(alert.choices.map((c: { label: string }) => c.label)).toEqual(clipped
+      ? ["4. No"] : ["1. Yes", expect.stringMatching(/^2\. Yes/), expect.stringMatching(/^3\. Yes/), "4. No"]);
+    expect(h.currentPrompt().actions).toHaveLength(4);
+  });
+
+  it("uses whole refusal titles, preserves their option numbers and keeps ordinary questions intact", async () => {
+    const h = fleet(type);
+    const options = ["Allow once", "No, approve later", "Deny", "Cancel the turn"].map((title, i) =>
+      ({ n: i + 1, title, recommended: false, description: null }));
+    const card = { ...permission(), question: "choose ".repeat(800), approval: undefined, options };
+    await h.fm.postRemoteCard("worker", card);
+    expect(h.adapter.notifyAlert.mock.calls[0][1].choices).toHaveLength(4);
+    await h.fm.postRemoteCard("worker", { ...card, acpPermission: true, question: "Use this tool?" });
+    expect(h.adapter.notifyAlert.mock.calls[1][1].choices).toHaveLength(4);
+    await h.fm.postRemoteCard("worker", { ...card, acpPermission: true });
+    expect(h.currentPrompt().actions).toHaveLength(4);
+    expect(h.adapter.notifyAlert.mock.calls[2][1].choices.map((c: { label: string }) => c.label))
+      .toEqual(["3. Deny", "4. Cancel the turn"]);
+    await h.dispatch(h.click("opt-3"));
+    expect(h.answer).toHaveBeenCalledWith(card.identity, { kind: "option", n: 3 });
   });
 
   it("only the owning adapter's current admin can answer, once, even when ordinary chat is open", async () => {

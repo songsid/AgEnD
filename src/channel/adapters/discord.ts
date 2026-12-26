@@ -18,7 +18,7 @@ import { slashLock } from "../../command-table.js";
 import { randomBytes } from "node:crypto";
 import { inboxTempName } from "../inbox-temp-name.js";
 import { t } from "../../locale.js";
-import { alertPreview } from "../alert-preview.js";
+import { alertPreview, DISCORD_MAX_LENGTH } from "../alert-preview.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -108,7 +108,6 @@ function isDiscordNotHere(err: unknown): boolean {
   const message = String((err as { message?: unknown } | null)?.message ?? "");
   return (err as { code?: unknown } | null)?.code === undefined && /is not a text channel|Cannot send to Discord channel/.test(message);
 }
-const DISCORD_MAX_LENGTH = 2000;
 const GATEWAY_WATCHDOG_INTERVAL_MS = 30_000;
 const GATEWAY_STALE_MIN_MS = 180_000;
 const GATEWAY_RECONNECT_WAIT_MS = 30_000;
@@ -2392,7 +2391,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   async notifyAlert(chatId: string, alert: AlertData, opts?: SendOpts): Promise<SentMessage> {
-    if (alert.choices && alert.choices.length > 0) {
+    if (alert.choices && (alert.choices.length > 0 || alert.clippedApproval)) {
       const channelId = opts?.threadId ?? chatId;
       const channel = await this._fetchTextChannel(channelId);
 
@@ -2401,7 +2400,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // Break embedded fences before budgeting the two outer fences and newlines.
       const literal = alert.literalText || text.length > DISCORD_MAX_LENGTH;
       const content = literal
-        ? ["```", alertPreview(text.replace(/``(?=`)/g, "``\u200b"), DISCORD_MAX_LENGTH - 8), "```"].join("\n")
+        ? ["```", alertPreview(text.replace(/``(?=`)/g, "``\u200b"), DISCORD_MAX_LENGTH - 8, alert.clippedApproval), "```"].join("\n")
         : text;
       const msg = await channel.send({
         content,

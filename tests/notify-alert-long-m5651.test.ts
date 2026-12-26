@@ -114,3 +114,23 @@ it.each(["en", "zh-TW"] as const)("marks the gap in %s without splitting astral 
     setLocale(before);
   }
 });
+
+it.each(["en", "zh-TW"] as const)("posts the approval cue in %s even without a known refusal", async locale => {
+  const before = getLocale();
+  setLocale(locale);
+  try {
+    const cue = locale === "en"
+      ? "[… Middle omitted. To approve, read the full prompt on the dashboard. …]"
+      : "[… 已省略中間內容。要允許的話，請到儀表板看完整提示。 …]";
+    const d = discord(), t = telegram();
+    const alert = { ...prompt(4701), clippedApproval: true as const, choices: [] };
+    await d.adapter.notifyAlert("guild", alert);
+    await t.adapter.notifyAlert("-100123", alert);
+    expect(d.send.mock.calls[0][0].content).toContain(cue);
+    expect(d.send.mock.calls[0][0].components).toEqual([]);
+    expect(t.send.mock.calls[0][1]).toContain(cue);
+    expect(t.send.mock.calls[0][2].reply_markup).toBeUndefined();
+  } finally {
+    setLocale(before);
+  }
+});

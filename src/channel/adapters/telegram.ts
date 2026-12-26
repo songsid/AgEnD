@@ -21,7 +21,7 @@ import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-mark
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
-import { alertPreview } from "../alert-preview.js";
+import { alertPreview, TELEGRAM_MAX_LENGTH } from "../alert-preview.js";
 import { promptReason } from "../../prompts/reasons.js";
 import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
@@ -1778,19 +1778,19 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
 
   async notifyAlert(chatId: string, alert: AlertData, opts?: SendOpts): Promise<SentMessage> {
     const threadId = opts?.threadId;
-    if (alert.choices && alert.choices.length > 0) {
+    if (alert.choices && (alert.choices.length > 0 || alert.clippedApproval)) {
       const keyboard = new InlineKeyboard();
       for (const [index, choice] of alert.choices.entries()) {
         if (alert.type === "login" && index > 0 && index % 2 === 0) keyboard.row();
         keyboard.text(choice.label, choice.id);
       }
       const text = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
-      const message = alertPreview(text, 4096);
+      const message = alertPreview(text, TELEGRAM_MAX_LENGTH, alert.clippedApproval);
       // The original offsets may now point into the warning or a different label.
       const links = message === text ? plainTextLinks(message, opts) : undefined;
       const msg = await this.bot.api.sendMessage(Number(chatId), message, {
         ...threadOptions(threadId),
-        reply_markup: keyboard,
+        ...(alert.choices.length ? { reply_markup: keyboard } : {}),
         ...(links ? { entities: links, link_preview_options: { is_disabled: true } } : {}),
       });
       const deliveredThreadId = toThreadId(threadId);

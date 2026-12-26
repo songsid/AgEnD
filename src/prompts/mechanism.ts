@@ -20,6 +20,7 @@ import {
   type PromptCallbackPrefix,
   type SelectionMenuPrefix,
 } from "./registry.js";
+import { DISCORD_MAX_LENGTH, TELEGRAM_MAX_LENGTH } from "../channel/alert-preview.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelAdapter, SendOpts } from "../channel/types.js";
 import type { PromptOutcome } from "./durable-spec.js";
@@ -186,14 +187,26 @@ export abstract class PromptMechanism {
     this.pendingNonceButtons.set(nonce, entry);
 
     try {
-      const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
       const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      // Bind the chat restriction before posting. A callback can name a hidden action using
+      // the same nonce. Use whole option titles, never a clipped label or the option position.
+      const card = entry.remoteCard;
+      const limit = entry.adapter.type === "discord" ? DISCORD_MAX_LENGTH
+        : entry.adapter.type === "telegram" ? TELEGRAM_MAX_LENGTH : Infinity;
+      if (card?.approval && stripPlaceRefs(posted.text).length > limit) {
+        const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i;
+        entry.chatActions = new Set(card.options.filter(o => refusal.test(o.title.trim())).map(o => `opt-${o.n}`));
+      }
+      const allowed = entry.chatActions;
+      const offered = allowed ? opts.choices.filter(c => allowed.has(c.action)) : opts.choices;
+      const choices = offered.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       const posting: Promise<PrivateSentMessage> = opts.deliver ? opts.deliver(choices) : opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
         ...(opts.extra?.policySave ? { literalText: true as const } : {}),
+        ...(entry.chatActions ? { clippedApproval: true as const } : {}),
         choices,
       }, posted.opts);
       if (entry.selection) entry.selectionPost = posting;
@@ -370,6 +383,10 @@ export abstract class PromptMechanism {
     }
 
     const fromWeb = this.webPromptClicks.has(data);
+    if (!fromWeb && pending.chatActions && !pending.chatActions.has(match[2])) {
+      data.ack?.(promptReason("unknown"));
+      return "consumed";
+    }
     const readViewer = fromWeb ? this.webPromptViewers?.get(data) : undefined;
     let webActorLabel: string | undefined;
     if (readViewer) {
