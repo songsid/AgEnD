@@ -69,6 +69,80 @@ function fleet(type: "telegram" | "discord" | "web", classic = false, rawPane = 
     card: () => selectionCard(rawPane, "Claude Code")! };
 }
 
+describe("sub-topic CLI prompts", () => {
+  const notice = "A sub-topic is waiting for an answer. Open Needs you on the dashboard.";
+  function childFleet(type: "discord" | "telegram" = "discord") {
+    const h = fleet(type);
+    const fm = h.fm as any;
+    const cfg = fm.fleetConfig;
+    cfg.channels.unshift({ ...h.channel, id: "other" });
+    cfg.instances = {
+      parent: { topic_id: "parent-topic", channel_id: h.adapterId },
+      worker: { parent: "parent", sub_topic: { title: "private", state: "open", started_at: "2026-01-01" } },
+      other: { general_topic: true, topic_id: "other-general" },
+      general: { general_topic: true, topic_id: "own-general", channel_id: h.adapterId },
+    };
+    const world = fm.worlds.get(h.adapterId);
+    world.type = type;
+    fm.adapters.set(h.adapterId, h.adapter);
+    h.adapter.subTopicChannel = () => ({});
+    const threadOf = vi.fn().mockReturnValue("bound-thread");
+    fm.discordChildren = { threadOf };
+    const viewer = (userId = "owner-admin", adapterId = h.adapterId) => ({
+      actor: { userId, adapterId, platform: type, label: userId },
+    });
+    return { ...h, cfg, viewer, world, threadOf };
+  }
+
+  it("posts only a generic notice to the shared thread and checks the parent's admin on display and press", async () => {
+    const h = childFleet();
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.threadOf).toHaveBeenCalledWith("worker", expect.objectContaining({ adapter: h.adapterId }));
+    expect(h.adapter.sendText.mock.calls).toEqual([["owned-group", notice, { threadId: "bound-thread" }]]);
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    const prompt = h.currentPrompt();
+    expect((h.fm as any).needsYouPrompts()).toMatchObject([{ instance: "worker", nonce: prompt.nonce }]);
+    expect(h.fm.projectWebPrompts(h.viewer())).toMatchObject([{ text: expect.stringContaining("perm-probe.txt") }]);
+    for (const viewer of [h.viewer("visitor"), h.viewer("owner-admin", "other"), { actor: null }]) {
+      expect(h.fm.projectWebPrompts(viewer)).toEqual([]);
+      expect((await h.fm.clickWebPrompt("worker", prompt.nonce, "opt-1", undefined, true, undefined, "", () => viewer)).status).toBe(409);
+    }
+    await h.dispatch(h.click());
+    h.channel.access.allowed_users = [];
+    expect(h.fm.projectWebPrompts(h.viewer())).toEqual([]);
+    expect(h.keys).toEqual([]);
+    h.channel.access.allowed_users = ["owner-admin"];
+    expect((await h.fm.clickWebPrompt("worker", prompt.nonce, "opt-1", undefined, true, undefined, "", h.viewer)).status).toBe(200);
+    expect(h.keys).toEqual(["Enter"]);
+  });
+
+  it.each(["telegram", "unbound", "refused"] as const)("uses only the owner's General when the thread is unavailable (%s)", async why => {
+    const h = childFleet(why === "telegram" ? "telegram" : "discord");
+    if (why === "unbound") h.threadOf.mockReturnValue(undefined);
+    if (why === "refused") h.adapter.sendText.mockRejectedValueOnce(new Error("gone"));
+    await h.fm.postRemoteCard("worker", permission());
+    expect(h.adapter.sendText.mock.calls).toEqual([
+      ...(why === "refused" ? [["owned-group", notice, { threadId: "bound-thread" }]] : []),
+      ["owned-group", notice, { threadId: "own-general" }],
+    ]);
+    expect(h.adapter.notifyAlert).not.toHaveBeenCalled();
+    expect(h.fm.projectWebPrompts(h.viewer())).toHaveLength(1);
+  });
+
+  it("keeps the ordinary channel check, never guesses another General, and invalidates a moved owner", async () => {
+    const h = childFleet();
+    h.cfg.instances.worker.sub_topic.discord = false;
+    delete h.cfg.instances.general;
+    h.world.accessManager.isAllowed = (id: string) => id === "member";
+    await h.fm.postRemoteCard("worker", { ...permission(), webOnly: undefined });
+    expect(h.adapter.sendText).not.toHaveBeenCalled();
+    expect(h.fm.projectWebPrompts(h.viewer("member"))).toHaveLength(1);
+    expect(h.fm.projectWebPrompts(h.viewer("visitor"))).toEqual([]);
+    h.cfg.instances.parent.channel_id = "other";
+    expect(h.fm.projectWebPrompts(h.viewer("member"))).toEqual([]);
+  });
+});
+
 describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fleet", type => {
   it("posts the exact question and choices in the worker's topic and Needs-you, without answering automatically", async () => {
     const h = fleet(type);
