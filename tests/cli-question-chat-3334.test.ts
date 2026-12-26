@@ -116,6 +116,33 @@ describe("sub-topic CLI prompts", () => {
     expect(h.keys).toEqual(["Enter"]);
   });
 
+  it("keeps the same card answerable after fleet.yaml is reparsed", async () => {
+    const h = childFleet();
+    await h.fm.postRemoteCard("worker", permission());
+    const { nonce } = h.currentPrompt();
+    h.fm.fleetConfig = structuredClone(h.cfg);
+    expect(h.fm.projectWebPrompts(h.viewer())).toMatchObject([{ nonce }]);
+    expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", h.viewer)).status).toBe(200);
+    expect(h.keys).toEqual(["Enter"]);
+  });
+
+  it.each(["nonce", "started_at", "parent"] as const)("rejects a different child after reload (%s)", async field => {
+    const h = childFleet();
+    await h.fm.postRemoteCard("worker", permission());
+    const { nonce } = h.currentPrompt();
+    const config = structuredClone(h.cfg);
+    if (field === "nonce") config.instances.worker.agent_nonce = "new";
+    if (field === "started_at") config.instances.worker.sub_topic.started_at = "2026-01-02";
+    if (field === "parent") {
+      config.instances.another = { ...config.instances.parent };
+      config.instances.worker.parent = "another";
+    }
+    h.fm.fleetConfig = config;
+    expect(h.fm.projectWebPrompts(h.viewer())).toEqual([]);
+    expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", h.viewer)).status).toBe(409);
+    expect(h.keys).toEqual([]);
+  });
+
   it.each(["telegram", "unbound", "refused"] as const)("uses only the owner's General when the thread is unavailable (%s)", async why => {
     const h = childFleet(why === "telegram" ? "telegram" : "discord");
     if (why === "unbound") h.threadOf.mockReturnValue(undefined);

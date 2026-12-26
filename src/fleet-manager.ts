@@ -29695,9 +29695,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const sub = !ownPlace && !privateDashboard && !acp && child?.topic_id == null && subTopicOf(child)?.state === "open";
     const owner = sub ? this.subTopicCardWorld(instanceName) : undefined;
     const ownerId = sub && child?.parent ? this.getInstanceAdapterId(child.parent) : undefined;
+    // loadConfig replaces every config object. Pin the child generation and parent, not object identity.
+    const parentName = child?.parent, childNonce = child?.agent_nonce;
+    const childKey = subTopicKeyOf(subTopicOf(child));
     const dashboardAudience = (actor: ContactPerson | null) => {
+      const live = this.fleetConfig?.instances[instanceName];
+      if (!live || live.parent !== parentName || live.agent_nonce !== childNonce || !childKey
+          || subTopicKeyOf(subTopicOf(live)) !== childKey) return false;
       const world = this.subTopicCardWorld(instanceName);
-      return !!actor && !!world && world.id === ownerId && (!owner || world === owner) && this.fleetConfig?.instances[instanceName] === child
+      return !!actor && !!world && world.id === ownerId && (!owner || world === owner)
         && actor.adapterId === world.id && actor.platform === world.adapter.type
         && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
     };
