@@ -2,7 +2,7 @@
 
 [English](ui-style-guide.md)
 
-這份指南寫給所有會修改網頁儀表板或 Hub 頁面的人，包括外部貢獻者。這裡的每條規則都已經定案：來自已合併的 PR、測試或記錄過的決議，並各自註明出處。審查 UI 相關的 pull request 時，會依照這份指南檢查。
+這份指南寫給所有會修改網頁儀表板或 Hub 頁面的人，包括外部貢獻者。這裡的每條規則都已經定案：來自已合併的 PR、測試、記錄過的決議，或（第 15 到 17 條）已合併的程式現在的做法，並各自註明出處。審查 UI 相關的 pull request 時，會依照這份指南檢查。
 
 寫新的標記或 CSS 之前，先找出最接近的現有畫面，照著它的做法來。一項介面修改看起來應該像是產品原本就有的一部分。
 
@@ -51,7 +51,9 @@ html`<section class="s-card">…</section>`   // 沒有這個樣式，結果畫�
 
 頂層的設定卡片就用一般的 `.card`，它提供共用的背景、`--r-md` 圓角和內距（`app.css`）。不要替某一張卡片另外加邊框、內距或圓角：同一個區塊裡的卡片看起來必須一致。卡片裡的東西不能比卡片寬。
 
-這裡兩條分支不一樣。在 2.3.5 線上，#3320 為每個設定區塊加了統一的外框（`.s-section-layout`：1px 的 `--border` 邊框、`--r-md` 圓角、內距 24px（600 px 以下為 16px），並把 select 和輸入框限制在 `max-width: 100%`）。main 沒有這個版面（#3325 刻意沒有帶過來），所以不要把那套外框照搬到 main。
+這裡兩條分支不一樣。在發行線上（2.3.5 之後），#3320 為每個設定區塊加了統一的外框（`.s-section-layout`）：1px 的 `--border` 邊框、`--r-md` 圓角、內距 24px（手機版面為 16px，見第 7 條），並把 select 和輸入框限制在 `max-width: 100%`。main 沒有這個版面（#3325 刻意沒有帶過來），所以不要把那套外框照搬到 main。
+
+`app.css` 裡有兩條規則會設定這個內距。設定頁卡片的 24px 來自 `.p-settings .s-section-layout .card…`。較短的 `.s-section-layout .card` 寫的是 20px，Hub 頁面和 Agent 自己的「設定」頁（`panel-details.js`）不在儀表板的設定頁裡，卻使用同一套版面，所以套用的是它：內距 20px，600 px 以下為 16px。
 
 檢查方式：**CI**。UI 關卡的 `:frame` 檢查以區塊為單位：同一個區塊裡看得到的頂層卡片，內距、邊框和左上圓角必須相同。放在抽屜、展開區塊、`details` 或對話框裡的卡片，以及 `.s-dev` 編輯器和 `.s-access-terminal` 卡片，不列入比對。不同區塊之間的外框不互相比對。
 
@@ -88,6 +90,10 @@ html`<section class="s-card">…</section>`   // 沒有這個樣式，結果畫�
 
 不要這樣寫：`color: #888; padding: 13px;`
 
+**停用的控制項**（M-3842、M-5666）。WCAG 不要求停用的控制項符合對比，但 AgEnD 仍讓它們看得清楚：停用按鈕的文字用一般的 `--text-3`（在頁面、卡片和 `--surface-2` 上都至少 4.5:1，淺色、深色和每組配色都一樣）。它靠外形表示停用，而不是變淡：沒有強調色或危險色的底色、文字較淡、邊框是虛線（ghost 按鈕沒有邊框，聊天的圓形傳送鈕是低調的實心圓）。這是 `app.css` 裡共用的一條規則 `.btn:disabled`，不要用 `opacity` 把按鈕變淡，也不要在各頁另外改樣式。
+
+**外框按鈕的邊框**（M-4819）。外框按鈕的邊框是把 `--border-strong` 以 60% 混入頁面底色（`color-mix(in srgb, var(--border-strong) 60%, var(--bg))`），在每種主題和配色下和頁面的對比約為 2:1。單獨的 `--border` 只用來分隔區域，拿來畫控制項太淡。停用的按鈕保留同樣的邊框顏色，改成虛線。約 2:1 是刻意的，不是沒做到非文字元素的 3:1：那個標準適用於只靠邊框辨認的控制項，外框按鈕則是靠文字辨認，文字已達 4.5:1。60% 的樣子已經核可（Hub 由 Lumen、Fleet 由 AgEnD Art，以及負責人，M-4819），不要為了「修正」比值而改成完整的 `--border-strong`。
+
 檢查方式：**CI**。`tests/web-tokens-1408.test.ts` 檢查變數本身（淺色和深色定義同一組名稱，文字對比至少 4.5:1，焦點框與邊框至少 3:1）。`tests/ui-css-literals-ratchet.test.ts` 則以「只減不增」的方式檢查使用情形：舊規則裡還留著的寫死顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`）和以 px 寫的字級，列在 `tests/ui-css-literals-allowlist.json`；新增一個就會失敗（寫在巢狀規則裡或用大寫也一樣），清單也只會縮小：已經拿掉的值必須從清單移除；`UPDATE_CSS_LITERALS=1` 只會調低清單，不會調高。寫死的間距和圓角沒有掃描，靠**審查**。
 
 ## 5. 不使用行內樣式
@@ -116,9 +122,19 @@ html`<section class="s-card">…</section>`   // 沒有這個樣式，結果畫�
 
 每個頁面都要能在 390 px 的手機、1366 px 的桌面、兩者之間（900–1366 px），以及很長的內容（很長的名稱、很長的選項）下正常顯示，畫面不能出現水平捲動。版面在 899 px 切換成手機版（`max-width: 899px`）。在手機或觸控螢幕上，輸入框字級至少 16px，避免 iOS 自動放大；每個可操作的控制項長寬都至少要有 `--tap`（44px），核取方塊和選項按鈕以它的標籤計算。
 
+手機橫放時寬度會超過 899 px，所以手機版的條件還有後半段。請整段照抄，這是樣式表裡最常用的條件：`(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)`。
+
+**桌面的版面。** 側邊欄寬 260px（`--sidebar-w`），使用者可以拖曳成 200 到 480px，也可以收起來（`shell-core.js` 的 `SIDEBAR_W`、`.sb-collapsed`）。標題列高 52px（`--header-h`）。對話最寬 768px（`--col`），除非使用者開啟「全寬」。設定頁最寬 1200px（`--settings-width`）。這些數值都在 `tokens.css`。
+
+**在手機上：**
+
+- 對話框和抽屜都從畫面底部展開，並有自己的 ×。按鈕平分同一列，每個至少 44px 高。`Dialog` 已經這樣做（`ui-dialog.js`，以及 `app.css` 的 `.dlg`）。
+- 放不下的分頁列維持單列，可以左右滑動。分頁保留名稱，目前的分頁會自動捲進畫面，最後一個分頁也滑得到（`panel-hub.js` 的 `AdminTabs`、`hub-owner.css` 的 `.hub-admin-tabs`）。Fleet 頁是例外（M-3722）：八個分頁都是圖示，全部看得到，每個至少 44px，標題列顯示目前頁面的名稱，螢幕閱讀器仍讀得到每個分頁的名稱（`.fleet-phone-tabs`）。
+- 任何操作都不能只靠滑鼠停留。滑鼠停留才出現的控制項，在觸控螢幕上要一直顯示，或放進 ⋯ 選單（`app.css` 的 `@media (hover: none)`：`.msg-tools`、`.inst-menu-more`）。
+
 已知的不一致：#3320 的部分設定規則在 `max-width: 600px` 切換，而不是 899 px。新的 CSS 不要沿用 600 px 的寫法；統一兩者是另一項修改。
 
-檢查方式：設定頁由 **CI** 檢查：UI 關卡的 `:overflow`（所有展開區塊都打開、每個選單加上一個很長的選項），以及手機寬度下的 `:tap`。`:tap` 也是只減不增：目前偏小的控制項列在 `scripts/manual/smoke/ui-gate-tap-allowlist.json`，新增一個就會失敗，不論它一開始就畫出來，還是要打開展開區塊才出現。停用的控制項不計。清單只會縮小：完整的關卡（`GATE=full`）遇到已經不再對應偏小控制項的項目，也會失敗。16px 的輸入框由 `tests/web-input-zoom-1611.test.ts` 檢查。Hub 自己的頁面（登入、歡迎頁、對話、擁有者的 Agent、管理和群組權限）在 Hub 關卡裡有一樣的 `:overflow` 和 `:tap` 檢查，清單另外放在 `scripts/manual/smoke/ui-gate-hub-tap-allowlist.json`。其他頁面靠**審查**，看截圖確認。
+檢查方式：設定頁由 **CI** 檢查：UI 關卡的 `:overflow`（所有展開區塊都打開、每個選單加上一個很長的選項），以及手機寬度下的 `:tap`。`:tap` 也是只減不增：目前偏小的控制項列在 `scripts/manual/smoke/ui-gate-tap-allowlist.json`，新增一個就會失敗，不論它一開始就畫出來，還是要打開展開區塊才出現。停用的控制項不計。清單只會縮小：完整的關卡（`GATE=full`）遇到已經不再對應偏小控制項的項目，也會失敗。16px 的輸入框由 `tests/web-input-zoom-1611.test.ts` 檢查。Hub 自己的頁面（登入、歡迎頁、對話、擁有者的 Agent、管理和群組權限）在 Hub 關卡裡有一樣的 `:overflow` 和 `:tap` 檢查，清單另外放在 `scripts/manual/smoke/ui-gate-hub-tap-allowlist.json`。Hub 關卡的 `:overflow` 只在滑得到最後一個分頁時，才允許 Hub 管理的分頁列左右滑動。其他頁面靠**審查**，看截圖確認。
 
 ## 8. 每段文字都有英文和繁體中文
 
@@ -204,6 +220,35 @@ Hub 頁面用 Fleet dashboard 的側邊欄和頁面外框，兩者看起來是�
 
 檢查方式：**CI**：`tests/info-tip-m3443.test.ts`（元件本身，以及 `src/ui` 裡沒有只能滑鼠停留的標記）、UI 關卡在手機寬度的 `:tap` 檢查。放什麼內容由**審查**決定。
 
+## 15. 主要按鈕只有一個，危險的動作分開放
+
+- **主要按鈕只有一個。** 對話框、卡片或表單最多顯示一個 `.btn-primary`，也就是大多數人來這裡要做的事。其他按鈕用 `.btn` 或 `.btn-ghost`。`confirmDialog`（`ui-confirm.js`）已經是這樣。
+- **清單裡的危險動作**放在該列 ⋯ 選單的最後一項，用紅字：`Menu` 加上 `danger: true`（`ui-menu.js`）。例如刪除 Agent（`panel-settings.js`）或團隊（`panel-fleet.js`）、撤銷已連接的 Fleet（`hub-admin-manage.js`）。有風險但可以復原的動作，例如停止 Agent，也放在同一個選單、排在它上方，不用紅字，並附上一行說明（`hint`），下方加分隔線（#6026）。有些較舊的列仍直接顯示紅色按鈕，例如已登入的裝置（`settings-devices.js`），不要照著做。
+- **在該項目自己的頁面或對話框裡**，危險動作是看得到的 `.btn-danger`，和主要按鈕分開（`hub-room-settings.js`）。
+- **無法復原的動作要先確認**，使用 `confirmDialog({ danger: true })`。標題說清楚什麼東西會怎樣，按鈕寫動作本身（「撤銷」），不寫「確定」（`settings-muse-door.js`）。可以復原的動作不必確認（第 9 和 13 條）。
+- **操作結果。** `toast()` 在 4 秒後消失，加上 `detail: true` 則是 12 秒（`ui-toast.js`）。它只用於簡短的結果：已儲存，或按一下就完成的動作失敗了。使用者需要再看一次或接著處理的內容，要留在操作旁：表單錯誤用 `.err`，讀取失敗用 `ErrorState`（第 6 條）。
+- **進階選項**放在預設收起的 `details.s-ui-disclosure`（`settings-hub-member-address.js`）。提供選項，不要讓人輸入語法：用量提醒的週期是核取方塊（`settings-quota-notice.js`）。排程表單目前仍要輸入 cron 表示式，並在下方用文字說明（`panel-fleet.js`），不要再新增這種欄位。
+
+檢查方式：**審查**。
+
+## 16. 標題、狀態和很長的名稱
+
+- **標題。** 頁面在畫面上只命名一次，瀏覽器分頁也用同一個名稱，由 `setTitle()` 設定（`shell-core.js`）。屬於某個 Agent 的頁面要寫出 Agent 和頁面名稱：「Ada · 紀錄」（`panel-log.js`、`panel-details.js`）。終端畫面（View）目前只寫 Agent 的名稱（`panel-view.js`）。Hub 的規則見第 13 條。
+- **狀態絕不只靠顏色。** 在圓點旁寫出文字（`panel-settings.js` 的 `.s-agent-status`）。放不下時，把文字設為圓點的無障礙名稱和滑鼠提示（`instance-nav.js` 的 `InstanceAvatar` 和 `InstanceStatusDot`）。
+- **很長的名稱**被截斷時，完整文字放在 `title`。只有結尾能分辨兩個名稱時，要保留結尾：桌面的精簡 Agent 清單顯示識別名稱時，一定會保留最後四個字元（`.inst-id-end`）。在手機上，Hub 一對一對話的標題最多兩行（`hub-chat.css` 的 `.hub-chat-title`）。
+- **精簡清單**省略的是裝飾，不是身分或狀態：每列保留狀態圓點、名稱、上次回覆的時間和上下文用量，不顯示頭像（`instance-nav.js`）。
+
+檢查方式：Hub 由 **CI** 檢查：`tests/hub-shell-parity.test.ts`（標題只有一個，瀏覽器分頁名稱相同）和 `tests/hub-text-wrap-m5666.test.ts`（Hub 頁面文字的換行方式）。其他地方靠**審查**。
+
+## 17. 鍵盤、焦點和動態效果
+
+- **看得到焦點。** 每個控制項都有共用的 2px `--focus` 外框，來自 `:focus-visible`（`app.css`）。不要拿掉它，除非另外畫出焦點。
+- **對話框和選單。** `Dialog` 會把焦點留在裡面，按 Esc 關閉，並把焦點還給開啟它的元素（`ui-dialog.js`）。`Menu` 用方向鍵移動，按 Esc 回到它的按鈕（`ui-menu.js`）。不要自己另做一套。
+- **頁面結構。** 側邊欄的連結放在 `nav` 裡，頁面是 `main`。頁面清單或分頁中，目前所在的項目加上 `aria-current="page"`（`docs/design/1408-app-shell.md` 第 7 節、`panel-hub.js` 的 `AdminTabs`）。
+- **動態效果**的時間取自 `--t-fast`、`--t-med` 和聊天用的 `--t-*` 變數，系統要求減少動態效果時，它們會變成 0（`tokens.css`）。`animation` 或直接寫成數字的時間，要有自己的 `@media (prefers-reduced-motion: reduce)` 規則，就像 `.dlg-drawer`。用程式做的動態效果，要先用 `matchMedia` 確認。Agent 的特效是例外：依使用者的決定，由每台裝置上的開關控制（`fx-motion.js`，#2117）。
+
+檢查方式：**CI**：`tests/web-tokens-1408.test.ts`（焦點顏色的對比，以及會變成 0 的時間）。其他部分靠**審查**。
+
 ## Pull request 要附的證明
 
 新增或修改 UI 的 PR 要附上（決議 3536dae9）：
@@ -219,7 +264,7 @@ Hub 頁面用 Fleet dashboard 的側邊欄和頁面外框，兩者看起來是�
 | 1. 共用元件 | — | 是 |
 | 2. 同一設定區塊的卡片外框一致 | UI 關卡 `:frame`（區塊內） | 跨區塊、其他頁面 |
 | 3. 直的左側色條 | `web-left-bar-2330`、UI 關卡 `:left-accent`（設定頁） | 設定頁以外的頁面 |
-| 4. 變數、淺色與深色 | `web-tokens-1408`（變數集合、對比）、`ui-css-literals-ratchet`（不新增寫死的顏色或 px 字級） | 寫死的間距和圓角 |
+| 4. 變數、淺色與深色 | `web-tokens-1408`（變數集合、對比）、`ui-css-literals-ratchet`（不新增寫死的顏色或 px 字級）、`disabled-contrast-m3842`（停用的按鈕至少 3:1，不用 opacity） | 寫死的間距和圓角 |
 | 5. 不用行內樣式 | `web-csp-1300` | — |
 | 6. 載入中／沒有內容／失敗 | `skeleton-loading-3290` | 新頁面 |
 | 7. 手機和桌面 | UI 關卡 `:overflow` 和 `:tap`（設定頁、Hub 頁面）、`web-input-zoom-1611` | 其他頁面 |
@@ -232,5 +277,8 @@ Hub 頁面用 Fleet dashboard 的側邊欄和頁面外框，兩者看起來是�
 | 沒有頁面錯誤或 CSP 回報（設定頁、Hub 頁面） | UI 關卡 `:no-errors` | — |
 | 13. Hub 的外框就是 dashboard 的外框 | Hub 外框關卡、`hub-shell-parity` | 新的 Hub 頁面 |
 | 14. 資訊圖示：只放次要說明、只用一個元件 | `info-tip-m3443`（元件本身、沒有只能滑鼠停留的標記）、UI 關卡 `:tap` | 放什麼內容 |
+| 15. 主要按鈕只有一個，危險的動作分開放 | — | 是 |
+| 16. 標題、狀態和很長的名稱 | `hub-shell-parity`、`hub-text-wrap-m5666`（Hub 頁面） | 其他頁面 |
+| 17. 鍵盤、焦點和動態效果 | `web-tokens-1408`（焦點對比、會變成 0 的時間） | 其他部分 |
 
 UI 關卡是 `scripts/manual/smoke/smoke-settings-ui-gate.mts`，由 `.github/workflows/ci.yml` 的 `ui-gate` 工作執行：在 `desk-light-en` 和 `phone-dark-zh-TW` 下逐一檢查每個設定區塊，另外加測 1024 px 的桌面寬度。同一個工作也執行 Hub 關卡 `scripts/manual/smoke/smoke-hub-ui-gate.mts`：在真正的 Hub 網頁伺服器（暫用的資料庫和目錄）上跑同樣的情境；頁面顯示讀取失敗而不是內容時也會失敗。接著 Hub 外框關卡 `scripts/manual/smoke/smoke-hub-shell-gate.mts` 在同一個伺服器上檢查規則 13（在本機用 `GATE=full` 跑完整的組合）。
