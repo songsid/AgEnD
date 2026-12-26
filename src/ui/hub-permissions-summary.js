@@ -21,6 +21,12 @@ register("hubPermSummary", {
     pausedNote: "The allowed list is paused: until it is turned back on, nobody can chat with agents or share agents, and a Fleet connects only with a join code, an invitation or a Hub administrator’s approval (except for excluded people).",
     listOne: "Allowed list: 1 entry", listN: "Allowed list: {0} entries", roles: "Roles: {0}", noRoles: "Roles: none",
     excludedOne: "Excluded: 1 person", excludedN: "Excluded: {0} people", codesOne: "Join codes: 1 live", codesN: "Join codes: {0} live",
+    roomAdmins: "Hub administrators",
+    roomChat: "people who can chat with agents",
+    roomPeople: "people on the list",
+    roomTeams: "members of listed teams",
+    roomRoles: "people with a role that allows room creation",
+    roomSources: "Sources",
     admins: "Hub administrators: always", everyone: "Everyone who can chat with agents: {0}", on: "on", off: "off",
     named: "Named list: {0}, {1}", personOne: "1 person", personN: "{0} people", teamOne: "1 team", teamN: "{0} teams",
     entriesOne: "Named list: 1 entry", entriesN: "Named list: {0} entries", allSignIn: "Everyone who can sign in", offAll: "Off for everyone",
@@ -38,6 +44,12 @@ register("hubPermSummary", {
     pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天或分享 Agent；連接 Fleet 只能靠加入碼、邀請或 Hub 管理員核准（已排除的人除外）。",
     listOne: "允許清單：1 個", listN: "允許清單：{0} 個", roles: "角色：{0}", noRoles: "角色：沒有",
     excludedOne: "已排除：1 人", excludedN: "已排除：{0} 人", codesOne: "加入碼：1 組有效", codesN: "加入碼：{0} 組有效",
+    roomAdmins: "Hub 管理員",
+    roomChat: "可以和 Agent 聊天的人",
+    roomPeople: "名單上的人",
+    roomTeams: "名單上團隊的成員",
+    roomRoles: "角色允許開房間的人",
+    roomSources: "權限來源",
     admins: "Hub 管理員：一定可以", everyone: "所有可以和 Agent 聊天的人：{0}", on: "開", off: "關",
     named: "名單：{0}、{1}", personOne: "1 人", personN: "{0} 人", teamOne: "1 個團隊", teamN: "{0} 個團隊",
     entriesOne: "名單：1 個", entriesN: "名單：{0} 個", allSignIn: "所有可以登入的人", offAll: "全部關閉",
@@ -75,7 +87,7 @@ const failed = () => ({ text: hps("unread"), failed: true });
  * The table's rows from the answers read (each `{ok:false}` or null when it could not be read; `rooms`/`apps`/`personal`
  * undefined when this Hub doesn't offer the feature). Pure: the tests pin each row against the server's rules.
  */
-export function permissionRows({ roles = null, list = null, codes = null, rooms, apps, personal } = {}, now = Date.now()) {
+export function permissionRows({ roles, list = null, codes = null, rooms, apps, personal } = {}, now = Date.now()) {
   const view = roles?.ok ? roles.view : null, policy = list?.ok ? list.policy : null;
   const state = policy?.state ?? view?.policy?.state ?? null, rolesActive = view?.policy?.rolesActive === true;
   const rows = [];
@@ -106,11 +118,17 @@ export function permissionRows({ roles = null, list = null, codes = null, rooms,
   }
   if (rooms !== undefined) {
     const r = rooms?.ok ? rooms : null;
-    rows.push({ key: "rooms", sources: [{ text: hps("admins"), to: SOURCE_VIEWS.features },
+    // Reuse the source row's live assignments. Missing data must never imply admins alone.
+    const creators = rolesActive ? roleNames({ ...view, policy: { ...view.policy, roles: view.policy.roles.filter((x) => x.kind !== "admin") } }, ["rooms.create", "hub.admin"], now) : null;
+    const complete = typeof r?.everyone === "boolean" && Array.isArray(r.people) && Array.isArray(r.teams)
+      && (roles === undefined || typeof view?.policy?.rolesActive === "boolean");
+    const summary = complete ? [hps("roomAdmins"), r.everyone && hps("roomChat"), r.people.length && hps("roomPeople"),
+      r.teams.length && hps("roomTeams"), creators?.length && hps("roomRoles")].filter(Boolean).join(hps("sep")) : null;
+    rows.push({ key: "rooms", summary, sources: [{ text: hps("admins"), to: SOURCE_VIEWS.features },
       r ? { text: hps("everyone", hps(r.everyone ? "on" : "off")), to: SOURCE_VIEWS.features } : failed(),
       r ? { text: hps("named", count((r.people ?? []).length, "personOne", "personN"), count((r.teams ?? []).length, "teamOne", "teamN")), to: SOURCE_VIEWS.features } : null,
       // Role grants for rooms count only while roles are on (rooms/admin.ts after S-298); the Administrator role is "Hub administrators".
-      rolesActive ? rolesLine(roleNames({ ...view, policy: { ...view.policy, roles: view.policy.roles.filter((x) => x.kind !== "admin") } }, ["rooms.create", "hub.admin"], now)) : null].filter(Boolean) });
+      rolesLine(creators)].filter(Boolean) });
   }
   if (apps !== undefined) {
     const a = apps?.ok ? apps : null;
@@ -150,7 +168,7 @@ export function PermissionsSummary({ client, features = {}, scope = null }) {
     const has = (m) => typeof client?.[m] === "function";
     // M-5074: roles only where this Hub serves them (session role-settings-v1); a Hub without them (a binding awaiting repair)
     // shows its other sources, not "Couldn't read this". A caller that does not say (an older page) reads them as before.
-    void Promise.all([features.roles !== false && has("roles") ? read(() => client.roles()) : null, has("groupPolicy") ? read(() => client.groupPolicy()) : null,
+    void Promise.all([features.roles !== false && has("roles") ? read(() => client.roles()) : features.roles === false ? undefined : null, has("groupPolicy") ? read(() => client.groupPolicy()) : null,
       has("enrolmentCodes") ? read(() => client.enrolmentCodes()) : null,
       features.rooms ? read(() => client.roomCreators()) : undefined, features.apps ? read(() => client.aiAppsSettings(client.aiAppsScope?.())) : undefined,
       features.personal ? read(() => client.personalAgentSettings(scope)) : undefined])
@@ -161,8 +179,13 @@ export function PermissionsSummary({ client, features = {}, scope = null }) {
   const rows = permissionRows(data), notes = permissionNotes(data);
   return html`<section class="card hub-perm-summary" data-perm-summary="1"><h3>${hps("title")}</h3><p class="note">${hps("lead")}</p>
     <table class="hub-perm-table"><thead><tr><th scope="col">${hps("ability")}</th><th scope="col">${hps("sources")}</th></tr></thead><tbody>
-      ${rows.map((r) => html`<tr key=${r.key} data-ability=${r.key}><th scope="row">${hps(r.key)}</th><td><ul class="hub-perm-sources">
-        ${r.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`} onClick=${open(s.to)}>${s.text}</a>` : html`<span class=${s.failed ? "err" : ""}>${s.text}</span>`}</li>`)}</ul></td></tr>`)}
+      ${rows.map((r) => {
+        const sources = html`<ul class="hub-perm-sources">
+          ${r.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`} onClick=${open(s.to)}>${s.text}</a>` : html`<span class=${s.failed ? "err" : ""}>${s.text}</span>`}</li>`)}</ul>`;
+        return html`<tr key=${r.key} data-ability=${r.key}><th scope="row">${hps(r.key)}</th><td>
+          ${r.summary ? html`<strong>${r.summary}</strong><details><summary>${hps("roomSources")}</summary>${sources}</details>` : sources}
+        </td></tr>`;
+      })}
     </tbody></table>
     ${notes.map((k) => html`<p key=${k} class="note" data-perm-note=${k}>${k === "rootNote" ? hps(k, hr("rootDefaults"), hps("subRoles")) : hps(k)}</p>`)}</section>`;
 }

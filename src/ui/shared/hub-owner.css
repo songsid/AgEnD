@@ -77,6 +77,17 @@
 /* M-5328: a Fleet's shared agents. On a phone the whole name has its own line (names often differ only at the end), then
    the tag and Stop sharing. The owner's own list (#5946) shows the whole name too, beside its tag. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  [data-hub-shared-agents] .hub-agent-item .s-row.hub-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+  .hub-agent-item .hub-row-text { display: contents; }
+  .hub-agent-item .hub-row-text strong { grid-column: 2 / 4; grid-row: 1; }
+  .hub-agent-item .hub-row-text small { grid-column: 2; grid-row: 2; }
+  .hub-agent-item .hub-row-link > .tag { grid-column: 3; grid-row: 2; }
+  .hub-agent-item .hub-row-link > svg { grid-column: 4; grid-row: 1; }
+  .hub-agent-item .hub-row-link > .hub-fleet-version { grid-column: 1 / -1; }
   .hub-fleet-agents .s-row.hub-row { flex-wrap: wrap; }
   .hub-fleet-agents .hub-row > .hub-row-text { flex: 1 1 100%; }
   .hub-fleet-agents .hub-row-text strong, .hub-agent-item .hub-row-text strong { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -189,6 +200,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .hub-ov-range-item:hover { color: var(--text); }
 .hub-ov-range-item.is-current { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); font-weight: var(--fw-semibold); }
+#hub-ov-period-note { margin: 0; }
 .hub-ov-privacy { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); }
 .hub-ov-section { display: flex; flex-direction: column; gap: var(--s-3); }
 .hub-ov-section > h3 { margin: 0; font-size: var(--fs-md); }
@@ -200,6 +212,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-ov-big { font-size: var(--fs-xl); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .hub-ov-big small { font-size: var(--fs-sm); font-weight: normal; color: var(--text-2); }
 .hub-ov-sub { font-size: var(--fs-sm); color: var(--text-2); }
+.hub-ov-card.hub-ov-live { background: transparent; border: 1px solid var(--border-strong); }
 .hub-ov-card.warn .hub-ov-sub { color: var(--warn); }
 .hub-ov-card .note { margin: var(--s-1) 0 0; }
 .hub-ov-kv { margin: 0; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-sm); }
@@ -416,6 +429,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 
 /* S-299: Permissions → "Who can do what": each ability's sources, one link per source (where it is edited). Two columns on a
    desk; on a phone the ability sits above its sources, so nothing scrolls sideways. Then the Roles / Allowed list sub-tabs. */
+.hub-perm-table summary { width: fit-content; cursor: pointer; color: var(--text-2); padding-block: var(--s-2); }
 .hub-perm-table { width: 100%; border-collapse: collapse; margin-top: var(--s-3); }
 .hub-perm-table :is(th, td) { padding: var(--s-3) 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }
 .hub-perm-table thead th { padding-top: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
