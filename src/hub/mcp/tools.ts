@@ -218,7 +218,8 @@ export class HubMcpTools {
       if((post.files as string[]|undefined)?.length&&!p.scopes.includes("files:write"))return FILES_WRITE_MISSING;
       if(/@all\b/iu.test(post.text as string))return {ok:false,code:"all-refused",message:"Not posted: AI apps can't mention all agents."};
       const operationId=(body.operationId as string|undefined)??randomUUID();
-      try{this.reserve(p,ctx,personKey,"post",operationId,post,room.id);}
+      let reservation:CallRow;
+      try{reservation=this.reserve(p,ctx,personKey,"post",operationId,post,room.id);}
       catch(error){if(error instanceof HubMcpLimitError)await this.services.groups.appRateLimited(ctx,room.id).catch(()=>{});throw error;}
       let message:Awaited<ReturnType<HubGroupRooms["post"]>>;
       try{message=await this.services.groups.post(ctx,room.id,{text:post.text,mentions:post.mentions,replyTo:post.replyTo,...(post.files?{files:post.files}:{}),idempotencyKey:operationKey(p.appId,operationId)});}
@@ -227,7 +228,11 @@ export class HubMcpTools {
         if(error instanceof HubRoomRefusal&&error.code==="agents-paced")return {ok:false,code:"agents-paced",retryAt:error.details.retryAt,message:"Not posted: messages to agents are limited to 10 a minute for each person. Wait and try again."};
         throw error;
       }
-      this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=?,created_at=? WHERE app_id=? AND operation_id=? AND message_id IS NULL").run(message.id,this.core.now(),p.appId,operationId));
+      // A settled replay can outlive pruning and reuse of its ID while the room checks access.
+      // Only the original reservation can take this post's receipt.
+      if(!reservation.message_id)this.core.atomic(db=>db.prepare(`UPDATE hub_mcp_calls SET message_id=?,created_at=?
+        WHERE app_id=? AND operation_id=? AND kind='post' AND room_id=? AND digest=? AND message_id IS NULL`)
+        .run(message.id,this.core.now(),p.appId,operationId,room.id,reservation.digest));
       return {ok:true,operationId,messageId:message.id,roomId:room.id,at:message.at};
     }
     if (name === "hub_ask") {
