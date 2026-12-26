@@ -122,6 +122,79 @@ describe("M-5660 Claude's upgrade choice", () => {
   });
 });
 
+describe.each([["discord", 2000], ["telegram", 4096]] as const)("M-5654 an approval too long for one message, in %s", (platform, limit) => {
+  const confirmation = { title: "Sure?", message: "This matters.", confirmLabel: "Do it" };
+  const approval = (over: Partial<RemoteQuestionCard> = {}) => question({
+    approval: true, question: "rm " + "x".repeat(limit), freeText: true, options: [
+      { n: 1, title: "Yes", recommended: false, description: null, confirmation },
+      { n: 2, title: "Always", recommended: false, description: null },
+      { n: 3, title: "No", recommended: false, description: null, confirmation },
+    ], ...over });
+
+  it("the first post offers only the refusal; no hidden answer, confirm or typed-answer button works, and the dashboard keeps them all", async () => {
+    const { fm, adapter, answer, posted, nonce, press } = setup(platform);
+    await fm.postRemoteCard("worker", approval());
+    expect(posted()).toMatchObject({ clippedApproval: true, choices: [{ label: "3. No" }] });
+    for (const action of ["opt-1", "yes-1", "opt-2", "words", "skip"]) {
+      await press(`card-answer:${nonce()}:${action}`);
+      clock += 5_000;
+    }
+    expect(adapter.editAlert).not.toHaveBeenCalled();
+    expect(answer).not.toHaveBeenCalled();
+    expect(fm.listWebPrompts()[0]!.actions.map(a => a.id)).toEqual(expect.arrayContaining(["opt-1", "opt-2", "opt-3"]));
+  });
+
+  it("the refusal's own confirm step and the way back stay limited, and it can still be chosen", async () => {
+    const { fm, answer, shown, press, labelled } = setup(platform);
+    await fm.postRemoteCard("worker", approval());
+    await press(labelled("3. No"));
+    expect(shown().choices.map(c => c.label)).toEqual(["Do it", "↩ Back"]);
+    await press(labelled("↩ Back"));
+    expect(shown()).toMatchObject({ clippedApproval: true, choices: [{ label: "3. No" }] });
+    await press(labelled("3. No"));
+    clock += 5_000;
+    await press(labelled("Do it"));
+    expect(answer).toHaveBeenCalledWith("id-1", { kind: "option", n: 3 });
+  });
+
+  it("a confirm step that is itself too long offers no confirm button, and a forged confirm answers nothing", async () => {
+    const card = approval({ question: "Run it?" });
+    card.options[0]!.confirmation = { ...confirmation, message: "y".repeat(limit) };
+    const { fm, answer, posted, shown, nonce, press, labelled } = setup(platform);
+    await fm.postRemoteCard("worker", card);
+    expect(posted()).not.toHaveProperty("clippedApproval");
+    await press(labelled("1. Yes"));
+    expect(shown()).toMatchObject({ clippedApproval: true, choices: [{ label: "↩ Back" }] });
+    clock += 5_000;
+    await press(`card-answer:${nonce()}:yes-1`);
+    expect(answer).not.toHaveBeenCalled();
+    await press(labelled("↩ Back"));
+    expect(shown().choices.map(c => c.label)).toEqual(["3. No"]);
+    await press(`card-answer:${nonce()}:opt-2`);
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("a hint that makes the chat's text too long counts too", async () => {
+    const card = approval({ question: "?" });
+    card.options[1]!.hint = "uses your plan";
+    const { fm, posted } = setup(platform);
+    await fm.postRemoteCard("worker", card);
+    const spare = limit - fm.listWebPrompts()[0]!.text.length;
+    await fm.postRemoteCard("worker", { ...card, identity: "id-2", question: "z".repeat(spare + 1) });
+    expect(fm.listWebPrompts().at(-1)!.text.length).toBe(limit);          // the card's own text fits exactly
+    expect(posted().message.length).toBeGreaterThan(limit);
+    expect(posted().choices.map(c => c.label)).toEqual(["3. No"]);
+  });
+
+  it("a short approval, and a long question that approves nothing, keep every button", async () => {
+    const { fm, posted } = setup(platform);
+    await fm.postRemoteCard("worker", approval({ question: "Run it?" }));
+    expect(posted().choices.map(c => c.label)).toEqual(expect.arrayContaining(["1. Yes", "2. Always", "3. No"]));
+    await fm.postRemoteCard("worker", approval({ identity: "id-2", approval: undefined }));
+    expect(posted().choices.map(c => c.label)).toEqual(expect.arrayContaining(["1. Yes", "2. Always", "3. No"]));
+  });
+});
+
 describe("M-5654 the confirm step", () => {
   it("Back shows the answers again, as posted; the plan's choice still takes one tap", async () => {
     const { fm, answer, posted, shown, press, labelled } = setup();

@@ -1,0 +1,36 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      rig-model
+   ▄▀▀    ▀▀▄     /work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> WRAP1 please run
+
+● Ran (echo one echo two echo three) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> WRAP2 please run
+
+● Ran (echo 0123456789012345678901234567890123456789012345678901234567890123456789012345678901...) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   echo
+012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123
+456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567
+8901234567890123456789012345678901234567890123456789012345678901234
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'echo'
+  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                    accept-edits · rig-model · ⚑ 1 needs you · alt+[ agents
+

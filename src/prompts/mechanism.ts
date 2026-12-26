@@ -20,6 +20,7 @@ import {
   type PromptCallbackPrefix,
   type SelectionMenuPrefix,
 } from "./registry.js";
+import { DISCORD_MAX_LENGTH, TELEGRAM_MAX_LENGTH } from "../channel/alert-preview.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelAdapter, SendOpts } from "../channel/types.js";
 import type { PromptOutcome } from "./durable-spec.js";
@@ -188,14 +189,16 @@ export abstract class PromptMechanism {
 
     try {
       const chat = opts.chat?.view("answers") ?? opts;
-      const choices = chat.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
       const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, chat.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      // Bind the chat restriction before posting. A callback can name a hidden action using the same nonce.
+      const choices = this.offeredInChat(entry, posted.text, chat.choices).map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       const posting: Promise<PrivateSentMessage> = opts.deliver ? opts.deliver(choices) : opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
         ...(opts.extra?.policySave ? { literalText: true as const } : {}),
+        ...(entry.chatActions ? { clippedApproval: true as const } : {}),
         choices,
       }, posted.opts);
       if (entry.selection) entry.selectionPost = posting;
@@ -374,6 +377,10 @@ export abstract class PromptMechanism {
     }
 
     const fromWeb = this.webPromptClicks.has(data);
+    if (!fromWeb && pending.chatActions && !pending.chatActions.has(match[2])) {
+      data.ack?.(promptReason("unknown"));
+      return "consumed";
+    }
     const readViewer = fromWeb ? this.webPromptViewers?.get(data) : undefined;
     let webActorLabel: string | undefined;
     if (readViewer) {
@@ -474,6 +481,23 @@ export abstract class PromptMechanism {
   }
 
   /**
+   * The choices chat may offer beside `text`, on the first post and on every later step. An approval that does not fit
+   * one message keeps only its refusals (and the way back to them) in chat, from then on: the rest is the dashboard's.
+   */
+  private offeredInChat<C extends { action: string }>(entry: NonceButtonEntry, text: string, choices: readonly C[]): C[] {
+    const card = entry.remoteCard;
+    const limit = entry.adapter.type === "discord" ? DISCORD_MAX_LENGTH
+      : entry.adapter.type === "telegram" ? TELEGRAM_MAX_LENGTH : Infinity;
+    if (card?.approval && !entry.chatActions && stripPlaceRefs(text).length > limit) {
+      // Use whole option titles, never a clipped label or the option position.
+      const refusal = /^(?:no|cancel|deny|decline|reject|cancel the turn|no, reject \(type to add feedback\)|no, and tell Codex what to do differently \(esc\)|否|拒絕|取消)$/i;
+      entry.chatActions = new Set(["options", ...card.options.filter(o => refusal.test(o.title.trim())).flatMap(o => [`opt-${o.n}`, `yes-${o.n}`])]);
+    }
+    const allowed = entry.chatActions;
+    return allowed ? choices.filter(c => allowed.has(c.action)) : [...choices];
+  }
+
+  /**
    * M-5654: show another step of a prompt's chat message (its confirm step, or its answers again). Nothing is answered
    * and the prompt stays open. When the step could not be shown, the presser is told and the old step stands, so a
    * confirm press is never taken for words the person may not have seen.
@@ -486,9 +510,11 @@ export abstract class PromptMechanism {
       if (!entry.adapter.editAlert || !entry.messageId) throw new Error("adapter cannot edit an alert");
       const view = chat.view(step);
       const shown = this.renderPlaces(entry.adapterId, view.message, entry.threadId ? { threadId: entry.threadId } : undefined);
+      const choices = this.offeredInChat(entry, shown.text, view.choices).map(c => ({ id: `${entry.prefix}${entry.nonce}:${c.action}`, label: c.label }));
       await entry.adapter.editAlert(entry.chatId, entry.messageId, {
         type: "interactive_prompt", instanceName: entry.instanceName, message: shown.text,
-        choices: view.choices.map(c => ({ id: `${entry.prefix}${entry.nonce}:${c.action}`, label: c.label })),
+        choices,
+        ...(entry.chatActions ? { clippedApproval: true as const } : {}),
       }, shown.opts);
       chat.step = step;
       chat.shownAt = performance.now();
