@@ -2,6 +2,8 @@
 title: Run an agent on Windows
 ---
 
+<!-- Generated from docs/windows-runtime.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 Choose the computer that owns the agent's files and CLI login. With AgEnD in WSL, **Use this PC's Windows CLIs** runs the agent on the Windows side of this PC. For another Windows PC, enable pairing and install the small Runtime there. In both cases the Fleet host keeps the dashboard, conversations and administrator authority. Both options are off by default.
 
 ## Use this PC

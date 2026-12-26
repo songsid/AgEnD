@@ -2,6 +2,8 @@
 title: Dashboard access and everyday work
 ---
 
+<!-- Generated from docs/dashboard-access.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 ## Sign in on a device
 
 On the AgEnD computer, run `agend web` to open the dashboard. On WSL, enter the device sign-in code it prints. For another browser, `agend web --code` prints a single-use code valid for five minutes. A connected chat offers `/web` in General. A web-only Fleet uses the computer's own sign-in or an enrolled authenticator.
@@ -33,4 +35,4 @@ Choose the model and effort control beside the composer to adjust this agent. Ch
 
 Administrators can scroll to the top of a conversation to load archived messages. Guests can see only recent messages, except Trusted guests can see Claude Code's earlier conversation in **View**. Guests also see each agent's CLI, model, reasoning effort and context in the sidebar and chat header read-only, can pick their own theme and language, and see a read-only notice instead of a message box when guest chat is off. Archived buttons and polls remain readable. In **Settings → Web dashboard**, administrators can check the archived chat files limit. When storage reaches the limit, the oldest files are removed first.
 
-[What’s new in 2.5](../whats-new/) · [What’s new in 2.4](../whats-new-2-4/) · [2.4.0 release notes](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.md) · [Installation and first steps](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.md)
+[What’s new in 2.5](../whats-new/) · [What’s new in 2.4](../whats-new-2-4/) · [2.4.0 release notes](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/release-notes/2.4.0.md) · [Installation and first steps](https://github.com/songsid/AgEnD/blob/v2.5.0/README.md)

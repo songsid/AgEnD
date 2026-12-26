@@ -10,6 +10,8 @@ import { t } from "./locale.js";
 
 /** Buttons per card at most: Discord's 25 less room for Skip / Back. Beyond it the card is answered in words or the pane. */
 export const REMOTE_CARD_MAX_OPTIONS = 20;
+/** M-5654: a confirm press this soon after its step appeared is the tap before it, made twice. */
+const CONFIRM_GUARD_MS = 800;
 /** A button label's length at most (Discord's limit is 80; long ones are clipped with an ellipsis). */
 const LABEL_MAX = 60;
 /** A typed answer's length at most. */
@@ -18,8 +20,11 @@ export const REMOTE_CARD_TEXT_MAX = 4_000;
 const clip = (text: string, max = LABEL_MAX) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 export interface RemoteCardPrompt {
+  /** The dashboard's text. The chat's is remoteCardChatView's, built from `parts`. */
   message: string;
-  /** The platform's buttons: `action` is the id after `<prefix><nonce>:`. */
+  /** The chat's text in parts: `rows` are the options' lines, in order; `hints` what the dashboard shows under their buttons. */
+  parts: { head: string[]; rows: string[]; hints: Array<string | undefined>; foot: string[] };
+  /** The card's answers: `action` is the id after `<prefix><nonce>:`. */
   choices: Array<{ action: string; label: string; webLabel?: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
   /** M-3757: the dashboard's compact form of this card, when it has one. */
   view?: import("./backend/types.js").RemoteCardView;
@@ -37,7 +42,7 @@ function usageCreditsConfirmation(agent: string, u: { model: string; picker: boo
 export function remoteCardPrompt(instance: string, card: RemoteCard, agent = instance, handedOff = false): RemoteCardPrompt {
   if (card.kind === "input") {
     return {
-      message: [t("card.input_intro", card.server, instance), ...card.rows.map(row => `  ${row}`), t("card.input_hint")].join("\n"),
+      ...cardText([t("card.input_intro", card.server, instance), ...card.rows.map(row => `  ${row}`)], [], [t("card.input_hint")]),
       choices: [
         ...(card.actions.includes("Decline") ? [{ action: "decline", label: t("card.decline") }] : []),
         { action: "cancel", label: t("card.cancel") },
@@ -48,7 +53,7 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
   if (card.page === "suboptions") {
     const titles = card.options.map(option => option.title);
     return {
-      message: [t("card.sub_intro", instance), card.question, ...card.options.map(o => `${o.checked ? "☑" : "☐"} ${o.title}`)].join("\n"),
+      ...cardText([t("card.sub_intro", instance), card.question], card.options.map(o => `${o.checked ? "☑" : "☐"} ${o.title}`), []),
       choices: [
         { action: "sub-all", label: clip(t("card.sub_all", titles.join(", "))) },
         ...(card.options.length <= REMOTE_CARD_MAX_OPTIONS && card.options.length > 1
@@ -59,7 +64,7 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
     };
   }
   if (card.policyRecourse && handedOff) return {
-    message: [t("codex.policy_recourse.handed"), t("codex.policy_recourse.agent", agent)].join("\n"),
+    ...cardText([t("codex.policy_recourse.handed"), t("codex.policy_recourse.agent", agent)], [], []),
     choices: [], webInput: null,
   };
   const policy = card.policyRecourse ? policyRecourseChoices(card.options.map(o => o.title)) : null;
@@ -68,20 +73,63 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
     const title = `${o.n}. ${o.title}${o.recommended ? ` ${t("card.recommended")}` : ""}`;
     return o.description ? `${title} — ${o.description}` : title;
   });
-  const buttons = card.options.length <= REMOTE_CARD_MAX_OPTIONS
-    ? card.options.map(o => {
-      const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.confirmation;
-      return { action: `opt-${o.n}`, label: clip(`${o.n}. ${o.title}${o.recommended ? " ★" : ""}`),
-        ...(card.policyRecourse ? { webLabel: `${o.n}. ${o.title}` } : {}), ...(o.hint ? { hint: o.hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
-    }) : [];
+  const buttons = card.options.length > REMOTE_CARD_MAX_OPTIONS ? [] : card.options.map(o => {
+    const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.confirmation;
+    return { action: `opt-${o.n}`, label: clip(`${o.n}. ${o.title}${o.recommended ? " ★" : ""}`),
+      ...(card.policyRecourse ? { webLabel: `${o.n}. ${o.title}` } : {}), ...(o.hint ? { hint: o.hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
+  });
   return {
-    message: [...(card.policyRecourse ? [t("needs.reason.codex_policy_recourse"), t("codex.policy_recourse.next"), t("codex.policy_recourse.agent", agent), ...(handedOff ? [t("codex.policy_recourse.handed")] : []), t("codex.policy_recourse.explain", range) + (policy?.feedback ? " " + t("codex.policy_recourse.feedback") : ""), t("codex.policy_recourse.suggestions")] : [t(card.acpPermission ? "card.permission_intro" : "card.question_intro", instance), card.question]), ...listed,
-      card.acpPermission ? t("card.permission_hint") : card.humanOnly && card.options.length === 0 ? "" : card.noSkip ? t("card.selection_hint") : card.freeText ? t("card.question_hint_text") : t("card.question_hint")].join("\n"),
+    ...cardText(card.policyRecourse ? [t("needs.reason.codex_policy_recourse"), t("codex.policy_recourse.next"), t("codex.policy_recourse.agent", agent), ...(handedOff ? [t("codex.policy_recourse.handed")] : []), t("codex.policy_recourse.explain", range) + (policy?.feedback ? " " + t("codex.policy_recourse.feedback") : ""), t("codex.policy_recourse.suggestions")] : [t(card.acpPermission ? "card.permission_intro" : "card.question_intro", instance), card.question], listed,
+      [card.acpPermission ? t("card.permission_hint") : card.humanOnly && card.options.length === 0 ? "" : card.noSkip ? t("card.selection_hint") : card.freeText ? t("card.question_hint_text") : t("card.question_hint")], card.options.map(o => o.hint),
+      card.freeText && !card.acpPermission ? [t(card.noSkip ? "card.selection_hint" : "card.question_hint"), t("card.words_hint")] : undefined),
     // #2910 D4: a dialog whose Esc is not a skip offers only its own options.
     choices: [...(card.policyRecourse && !handedOff ? [{ action: "handoff", label: t("codex.policy_recourse.handoff") }] : []), ...buttons, ...(card.noSkip ? [] : [{ action: "skip", label: t("card.skip") }])],
     webInput: card.freeText ? { action: "text", label: t("card.answer_in_words") } : null,
     ...(card.usageCreditsPrompt ? { view: { kind: "usage-credits" as const, agent, ...card.usageCreditsPrompt, raw: [card.question, ...card.options.map(o => o.title)].join("\n") } } : {}),
   };
+}
+
+function cardText(head: string[], rows: string[], foot: string[], hints: Array<string | undefined> = [], chatFoot = foot): Pick<RemoteCardPrompt, "message" | "parts"> {
+  return { message: [...head, ...rows, ...foot].join("\n"), parts: { head, rows, hints, foot: chatFoot } };
+}
+
+/** M-5654: what a card's message in chat shows: its answers, or the confirm step of one of them. */
+export type RemoteCardChatStep = "answers" | { confirm: string };
+
+/**
+ * The card as its chat message shows it at `step`. The dashboard has the choices' hints and confirmations beside its
+ * buttons, and a text box; a chat message has only its text and buttons, so there the hint is in the text, a choice
+ * with a confirmation takes a second tap (the confirm step), and "in words" says to reply to the message.
+ */
+export function remoteCardChatView(prompt: RemoteCardPrompt, step: RemoteCardChatStep): { message: string; choices: Array<{ action: string; label: string }> } {
+  const { head, rows, hints, foot } = prompt.parts;
+  if (step !== "answers") {
+    const confirmation = prompt.choices.find(c => c.action === step.confirm)!.confirmation!;
+    return {
+      message: [head[0]!, confirmation.title, confirmation.message, t("card.confirm_hint")].join("\n"),
+      choices: [{ action: step.confirm.replace("opt-", "yes-"), label: clip(confirmation.confirmLabel) }, { action: "options", label: t("card.back") }],
+    };
+  }
+  const closing = prompt.choices.filter(c => c.action === "skip" || c.action === "back");
+  return {
+    message: [...head, ...rows.map((row, i) => (hints[i] ? `${row} — ${hints[i]}` : row)), ...foot].join("\n"),
+    choices: [...prompt.choices.filter(c => !closing.includes(c)), ...(prompt.webInput ? [{ action: "words", label: prompt.webInput.label }] : []), ...closing]
+      .map(({ action, label }) => ({ action, label })),
+  };
+}
+
+/**
+ * What a press in chat does before anything is answered: show another step, say how to answer in words, or nothing
+ * (`ignore`). Null: it is an answer. A choice with a confirmation is one only from its own confirm step (`yes-<n>`),
+ * once that step has been on the message for a moment.
+ */
+export function remoteCardChatMove(prompt: RemoteCardPrompt, at: { step: RemoteCardChatStep; shownAt: number }, action: string, now: number): RemoteCardChatStep | "words" | "ignore" | null {
+  if (action === "words") return prompt.webInput ? "words" : "ignore";
+  if (action === "options") return "answers";
+  const yes = /^yes-(\d{1,2})$/.exec(action), option = yes ? `opt-${yes[1]}` : action;
+  if (!prompt.choices.find(c => c.action === option)?.confirmation) return yes ? "ignore" : null;
+  if (yes && at.step !== "answers" && at.step.confirm === option) return now - at.shownAt >= CONFIRM_GUARD_MS ? null : "ignore";
+  return { confirm: option };
 }
 
 /** The action a button id stands for (null: not one of ours). `text` takes the typed answer. */

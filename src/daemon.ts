@@ -12324,7 +12324,8 @@ export class Daemon extends EventEmitter {
     if (this.remoteCardShown.posted || performance.now() - this.remoteCardShown.since < REMOTE_CARD_STABLE_MS) return;
     this.remoteCardShown.posted = true;
     this.logger.info({ kind: card.kind }, "A card a person can answer from the chat is on screen — posting it");
-    this.emit("remote_card", { name: this.name, card });
+    const approval = dialog?.interactionKind === "permission" || dialog?.interactionKind === "dangerous_command";
+    this.emit("remote_card", { name: this.name, card: approval && card.kind === "question" ? { ...card, approval: true } : card });
   }
 
   /** #2675: the card's post was used up without answering it (refused, stopped part-way): post it again once it holds still. */

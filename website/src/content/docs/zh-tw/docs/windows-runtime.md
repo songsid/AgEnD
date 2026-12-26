@@ -2,6 +2,8 @@
 title: 在 Windows 上執行 Agent
 ---
 
+<!-- Generated from docs/windows-runtime.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 先決定 Agent 要使用哪台電腦的檔案和 CLI 帳號。在 WSL 執行 AgEnD 時，「使用這台電腦的 Windows CLI」會使用同一台電腦 Windows 端的 CLI。若檔案在另一台 Windows 電腦，請啟用配對，在那台電腦安裝 Runtime。兩種方式都由原本的 Fleet 保管儀表板、對話與管理權限，預設都關閉。
 
 ## 使用這台電腦

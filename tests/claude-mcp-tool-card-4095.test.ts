@@ -31,6 +31,7 @@ describe("M-4095 part 2: the MCP tool permission card, answered by a person", ()
   it("the live card names the tool and its target, offers No and Yes on the cursor it shows, never Esc, a person only", () => {
     const card = claudeMcpToolCard(live)!;
     expect(card).not.toBeNull();
+    expect(card.approval).toBe(true);
     expect(card.question).toBe([
       "claude-artifacts — Delete this artifact (MCP)",
       'slug: "00000000-0000-4000-8000-000000000001"',
