@@ -163,6 +163,7 @@ it("M-5675 a physical agent receipt blocks debug models before spawn, including 
   const instanceDir = join(root, "instance");
   const backend = new CodexBackend(instanceDir);
   const config = { instanceDir, instanceName: "w", workingDirectory: root, mcpServers: {}, codexCatalogDataDir: root };
+  expect((backend as any).binaryPath).toBe(join(bin, "codex"));
   const receipt = reserveCodexProcess(root, codexLocation(alias));
   try {
     await expect(backend.refreshModelCatalog(config)).rejects.toThrow("already in use");
@@ -171,4 +172,26 @@ it("M-5675 a physical agent receipt blocks debug models before spawn, including 
   await backend.refreshModelCatalog(config);
   expect(recorded().map(c => c.args)).toEqual(["debug models"]);
   expect(codexProcessHeld(root, codexLocation(shared))).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("M-5700 publishes the exact PID before the vendor can run, and fences a cancelled worker", async () => {
+  stubCodex("refetch");
+  const instanceDir = join(root, "instance");
+  const backend = new CodexBackend(instanceDir);
+  const executable = join(bin, "codex");
+  expect((backend as any).binaryPath).toBe(executable);
+  writeFileSync(executable, [
+    "#!/bin/sh",
+    `echo "$$" > '${calls}'`,
+    `cat '${root}'/codex-holders/*.json >> '${calls}'`,
+  ].join("\n"));
+  registerExecutableFixture(executable);
+  const config = { instanceDir, instanceName: "w", workingDirectory: root, mcpServers: {}, codexCatalogDataDir: root };
+  const catalogState = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.store(catalogState, 0, 2);
+  await expect(runBackendProbe({ mode: "env", backend: "codex", refreshVendorCatalog: true, config, instanceDir, catalogState })).resolves.toBeNull();
+  expect(existsSync(calls)).toBe(false);
+  await backend.refreshModelCatalog(config);
+  const [pid, record] = readFileSync(calls, "utf8").split("\n");
+  expect(JSON.parse(record!)).toMatchObject({ keeper: true, pid: Number(pid) });
 });

@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { spawn } from "./child-process.js";
 import { parseClaudeAuthStatus } from "./claude-auth-status.js";
 import { bindLogin } from "./usage/codex-generation.js";
-import { codexLocation, reserveCodexProcess } from "./codex-holders.js";
+import { codexKeeperGone, codexLocation, reserveCodexProcess } from "./codex-holders.js";
 import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import { isCredentialProfileName } from "./backend/credential-profile.js";
 import { hostIds, type HostCliWith } from "./cli-registry.js";
@@ -305,12 +305,25 @@ function runEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 const KILL_AFTER_MS = 5_000, CODEX_EXIT_GRACE_MS = 5_000;
 type Child = ReturnType<typeof spawn>;
 /** `exited`: the child's exit code once it has exited — never before (null: by a signal, or it never started). `stop()`: SIGINT, then SIGKILL. */
-export function watchChild(child: Child): { exited: Promise<number | null>; stop(): void } {
+export function watchChild(child: Child, keeper = false): { exited: Promise<number | null>; stop(): void } {
   let stopping = false;
+  let poll: NodeJS.Timeout | undefined;
   const exited = new Promise<number | null>(resolve => {
-    child.once("exit", code => resolve(typeof code === "number" ? code : null));
+    const done = (code: number | null) => resolve(typeof code === "number" ? code : null);
+    child.once("exit", done);
+    if (keeper) {
+      child.once("close", done);
+      const pid = child.pid;
+      if (pid) {
+        poll = setInterval(() => {
+          if (child.exitCode != null || child.signalCode != null || codexKeeperGone(pid)) done(child.exitCode);
+        }, 1_000);
+        poll.unref();
+      }
+    }
     child.once("error", () => { if (child.pid === undefined) resolve(null); });   // it never started: nothing to wait for
   });
+  if (poll) void exited.then(() => clearInterval(poll));
   const stop = () => {
     if (stopping) return;
     stopping = true;
@@ -367,7 +380,7 @@ export function makeRunners(bin: { claude: string; codex: string; agy?: string }
     if (signal.aborted) return { answered: false, accountNull: false };
     let child: Child;
     try { child = spawn(bin.codex, ["app-server"], { env: runEnv({ CODEX_HOME: runHome }), cwd: runHome, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }); } catch { return { answered: false, accountNull: false }; }
-    const w = watchChild(child);
+    const w = watchChild(child, true);
     let sent = false;
     let buf = "", answered = false, accountNull = false, grace: NodeJS.Timeout | null = null, ended = false;
     // #3313 review r2: once stopped (withdrawn, stopped, or past its deadline) nothing more is sent — a late answer to
@@ -794,7 +807,7 @@ export class SignInKeepAlive {
     const checked = readCodexMeta(authJson);
     if (checked.state !== "ok" || !checked.hasRefresh || checked.lastRefresh !== before.lastRefresh || !codexDue(checked, now))
       return nextRecord(e.record, "transient", now);
-    const receipt = reserveCodexProcess(this.deps.dataDir, location, true);
+    const receipt = reserveCodexProcess(this.deps.dataDir, location, true, "app-server");
     let r: CodexRefreshRun;
     let after: CodexMeta;
     let running = false;
