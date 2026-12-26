@@ -181,5 +181,5 @@ export function selectionCard(pane: string, title: string): RemoteQuestionCard |
   const optionRows = sourceRows.slice(first, last + 1).map((row, index) => CURSOR_OPTION.test(rows[first + index]!) ? row.replace(/[❯›]/, " ") : row);
   const request = [title, ...identityBody, optionRows];
   const identity = `selection:${createHash("sha256").update(JSON.stringify(request)).digest("hex")}`;
-  return { kind: "question", identity, title, question, page: "options", options, freeText: false, cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true };
+  return { kind: "question", identity, title, question, ...(shell || codexCommand ? { approval: true as const } : {}), page: "options", options, freeText: false, cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true };
 }

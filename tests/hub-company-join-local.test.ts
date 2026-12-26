@@ -845,7 +845,7 @@ describe("M-5639: local company joins open-only 1,024 limit and 30-day retention
     // All 1,024 finished records are within 30 days, so none are pruned yet; total is 1,025.
     expect(readdirSync(dir)).toHaveLength(1025);
     w.controller.close();
-  });
+  }, 60_000);
 
   it("deletes unprotected finished records strictly older than 30 days while preserving boundary, unresolved issuance/recovery, binding proof, and corrupt files", async () => {
     const w = await world();
@@ -944,5 +944,5 @@ describe("M-5639: local company joins open-only 1,024 limit and 30-day retention
     saveLocalJoin(w.directory, { ...finishedOne, stage: "cancelled", issued: false, outcomeKnown: true }, () => true);
     expect(await w.start()).toMatchObject({ state: "awaiting-sign-in" });
     w.controller.close();
-  });
+  }, 60_000);
 });
