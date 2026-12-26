@@ -188,7 +188,7 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
   });
 
   it("refuses a matching long command once and sends only the rewrite note", async () => {
-    const h = fleet(type, false, pane.replace("touch perm-probe.txt", "echo " + "arg ".repeat(1300)));
+    const h = fleet(type, false, pane.replace("\n touch perm-probe.txt", "\n echo " + "arg ".repeat(1300)));
     const card = h.card();
     const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
     h.fm.lifecycle.daemons.get("worker")!.currentRemoteCardIdentity = () => card.identity;
@@ -202,7 +202,7 @@ describe.each(["telegram", "discord"] as const)("#3334 CLI permission on a %s fl
   });
 
   it.each(["changed", "ambiguous", "short", "unmarked"])("does not guess a refusal for a %s request", async mode => {
-    const h = fleet(type, false, mode === "short" ? pane : pane.replace("touch ", "echo " + "arg ".repeat(1300)));
+    const h = fleet(type, false, mode === "short" ? pane : pane.replace("\n touch ", "\n echo " + "arg ".repeat(1300)));
     const card = h.card();
     const note = vi.spyOn(h.fm, "deliverToInstance").mockResolvedValue(true);
     h.fm.lifecycle.daemons.get("worker")!.currentRemoteCardIdentity = () => card.identity;
