@@ -70,6 +70,10 @@ describe("what a screen shows", () => {
     expect(muse.readInputRow(unknown)?.text).toBe("");
     expect(screen(muse, unknown)).toBe("prompt");
   });
+  it("so is a [y/n] question no reader knows", () => {
+    const rows = MUSE_IDLE.trimEnd().split("\n");
+    expect(screen(muse, [...rows.slice(0, -1), "  Overwrite the file? [y/N]"].join("\n"))).toBe("prompt");
+  });
   it("an input box with a person's unsent text is not idle", () => {
     expect(screen(muse, MUSE_IDLE.replace(/^❯\s*$/m, "❯ half a thought"))).toBe("unknown");
     expect(screen(grok, pane("grok-1.0.89-audit/panes/70-never-enter.pane.txt"))).toBe("unknown");
@@ -197,6 +201,14 @@ describe.each(WAYS)("%s", (_way, end) => {
     const r = rig(pane(file), { backend: grok });
     await end(r.d);
     expect(r.keys).toEqual([]);
+    expect(r.signals).toEqual(["SIGTERM"]);
+  });
+  it("a prompt after the first press of a key chord gets no second one", async () => {
+    const r = rig(pane("grok-1.0.112-audit/panes/limit-12.pane.txt"), { backend: grok });
+    const send = r.d.tmux.sendSpecialKey;
+    r.d.tmux.sendSpecialKey = async (k: string) => { r.d.tmux.capturePane = async () => pane("grok-permission-m5231/1.0.46-card.pane.txt"); return send(k); };
+    await end(r.d);
+    expect(r.keys).toEqual(["C-q"]);
     expect(r.signals).toEqual(["SIGTERM"]);
   });
   it("waits for another write into the pane, and types nothing when that one doesn't end", async () => {
