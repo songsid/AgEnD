@@ -238,6 +238,16 @@ describe.each(WAYS)("%s", (_way, end) => {
 });
 
 describe("what a quit command brought with it", () => {
+  it("a pause that had to end the CLI by a signal runs its clean-up (Muse's session host); one that left by itself doesn't need it", async () => {
+    for (const [first, runs] of [[pane("muse-1.5.5/question.pane.txt"), 1], [MUSE_IDLE, 0]] as const) {
+      const afterStop = vi.fn(async () => {});
+      const r = rig(first, { backend: Object.assign(Object.create(muse), { afterStop }) });
+      r.d.instanceState = "idle";
+      await r.d.pause("idle");
+      expect(r.d.isPaused).toBe(true);
+      expect(afterStop).toHaveBeenCalledTimes(runs);
+    }
+  });
   it("the exit menu it opened is still cancelled with Escape, and the ended background work recorded", async () => {
     const r = rig(MUSE_IDLE, { quits: false });
     const send = r.d.tmux.sendSpecialKey;

@@ -8178,6 +8178,9 @@ export class Daemon extends EventEmitter {
             await this.killProcessTree("SIGKILL", `${pauseReason}: the CLI survived SIGTERM`);
             await new Promise(r => setTimeout(r, 200));
           }
+          // M-5706: ended by a signal, the CLI didn't tidy up itself. As in stop(): Muse's session host (M-5697) would
+          // keep the session's lock, and the wake would open its session picker.
+          await this.backend?.afterStop?.().catch(err => { this.logger.debug({ err }, "Backend afterStop cleanup failed"); });
         }
         const finalStatus = await this.tmux?.getPaneStatus();
         if (!finalStatus || finalStatus.alive) {
