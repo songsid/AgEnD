@@ -44,6 +44,7 @@ import { HUB_ROOMS_MIGRATION, HUB_ROOM_AGENTS_MIGRATION, HUB_ROOM_RETRY_MIGRATIO
 import { HUB_FLEET_UPDATES_MIGRATION } from "../fleet-updates.js";
 import { HUB_RECOMMENDATIONS_MIGRATION } from "../recommendations.js";
 import { HUB_FLEET_VERSIONS_MIGRATION } from "../fleet-versions.js";
+import { HUB_TEST_QUESTIONS_MIGRATION } from "../test-questions.js";
 export interface HubHttpMigration { readonly component: string; readonly version: number; up(db: Database.Database): void }
 
 const V1 = `
@@ -263,4 +264,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_ROOM_RESPONSE_MIGRATION,   // S-699: one new table, filled from the answers there are
   HUB_MCP_CLIENT_USAGE_MIGRATION,
   HUB_PREVIEW_SHARES_MIGRATION,   // #5914: preview links kept in the database, and the longest one may last
+  HUB_TEST_QUESTIONS_MIGRATION,   // #5946: three new tables. Every agent shared before it is marked as such: no automatic test
 ]);
