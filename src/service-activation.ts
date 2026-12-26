@@ -355,14 +355,18 @@ function recoverSystemd(
   const completed = (r: CommandResult) => r.status === 0 && r.signal === null;
   // Re-read definition, runtime and disk after every potentially blocking manager/package operation. In particular,
   // package restoration can remove the new Node, so subsequent comparisons use the captured raw tuple, not realpaths.
-  const currentStopped = (bytes: string, want: LoadedUnit): boolean => {
+  const currentStopped = (bytes: string, want: LoadedUnit): SystemdRuntime | null => {
     const loaded = readLoadedUnit(deps.run, manager.user, manager.unit, deps.peerBus);
     const runtime = readSystemdRuntime(deps.run, manager.user, manager.unit, deps.peerBus);
     return !!loaded.ok && !loaded.unit.needDaemonReload && sameLoadedJob(loaded.unit.tuple, want.tuple) &&
-      systemdStopped(runtime) && deps.readFile(path) === bytes;
+      systemdStopped(runtime) && deps.readFile(path) === bytes ? runtime : null;
   };
   try {
-    if (!currentStopped(refreshed, activated)) return failed("The refreshed service is running, pending, changed or unreadable");
+    // Capture the settled outcome before our own stop turns a failed unit into
+    // inactive/dead. A clean stop cannot tell us who stopped the service, so
+    // preserve it. Only failed/failed warrants restarting a previously live unit.
+    const afterRestart = currentStopped(refreshed, activated);
+    if (!afterRestart) return failed("The refreshed service is running, pending, changed or unreadable");
     // Cancel restart jobs before replacing any package file; successful exit alone is insufficient.
     if (!completed(deps.run("systemctl", [...scope, "stop", manager.unit])) || !currentStopped(refreshed, activated)) return failed("A settled stop of the refreshed service could not be proven");
     const back = deps.systemdRecovery.restorePackage();
@@ -374,6 +378,8 @@ function recoverSystemd(
     if (!currentStopped(preimage, before)) return failed("The previous loaded unit or settled stop could not be proven");
     if (systemdStopped(runtimeBefore)) return { ok: false, stopped: true,
       message: "  ✗ Fleet restart failed. The previous package and loaded unit were restored; the previously stopped service was left stopped." };
+    if (afterRestart.active === "inactive") return { ok: false, stopped: true,
+      message: `  ✗ The service stopped during the update. The previous package and loaded unit were restored. The fleet remains stopped. To start it, run systemctl${manager.user ? " --user" : ""} start ${manager.unit}.` };
     if (!deps.isExecutable(before.tuple.program)) return failed("The previous service program is unavailable");
     if (!currentStopped(preimage, before)) return failed("Service ownership changed before the recovery start");
     // The start is the last effect: the old package, exact loaded unit, and stopped runtime were all proven above.

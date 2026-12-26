@@ -22,6 +22,34 @@ describe("#1490 restart outcomes and stopped systemd rollback", () => {
     expect(w.version()).toBe("2.2.0"); expect(existsSync(w.preimage.dir)).toBe(true); expect(existsSync(w.olderBackup)).toBe(true);
     expect(w.calls).not.toContain("restore-package"); expect(w.calls).not.toContain("systemctl --user stop private");
   });
+  it.each([true, false])("respects a stop during restart and prints the right start command (user=%s)", user => {
+    const w = world();
+    const restart = w.deps.restart;
+    w.deps.restart = () => {
+      const result = restart();
+      Object.assign(w.state, { active: "inactive", sub: "dead" });
+      return result;
+    };
+    const start = user ? "systemctl --user start private" : "systemctl start private";
+    expect(activateService({ ...manager(w), user }, w.verified, w.deps)).toMatchObject({
+      ok: false, stopped: true, message: expect.stringContaining(start),
+    });
+    expect(w.version()).toBe("2.1.12");
+    expect(readFileSync(w.unitPath, "utf8")).toBe(w.oldUnit);
+    expect(w.calls.filter(c => c.includes(" start "))).toEqual([]);
+    expect(w.state).toMatchObject({ active: "inactive", sub: "dead", pid: 0, job: 0 });
+  });
+  it("a stop still in progress cannot authorize package replacement", () => {
+    const w = world();
+    w.setHook((cmd, args) => {
+      if (cmd === "busctl" && args.at(-1) === "ActiveState" && w.calls.includes("restart")) {
+        Object.assign(w.state, { active: "inactive", sub: "dead", job: 7 });
+      }
+    });
+    expect(activateService(manager(w), w.verified, w.deps)).toMatchObject({ ok: false, stopped: false });
+    expect(w.calls).not.toContain("restore-package");
+    expect(w.calls).not.toContain("systemctl --user start private");
+  });
   it("a failed verified launch restores the package and loaded unit before restarting the previously running fleet", () => {
     const w = world();
     expect(activateService(manager(w), w.verified, w.deps)).toMatchObject({ ok: false, message: expect.stringContaining("previous service is running") });
