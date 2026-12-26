@@ -26,7 +26,9 @@ import { fileURLToPath } from "node:url";
 /** The keyboard's code: a change to any of these runs the whole suite (and so does a change to the suite itself). */
 export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/app-shell\.js$/,          // the shell's keyboard detector and fit (kb-open, the view, the pan)
-  /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing rules, 100dvh, the dock
+  /^src\/ui\/shared\/hub-shell\.js$/,          // the Hub's own copy of the detector and fit
+  /^src\/ui\/shared\/shell-core\.js$/,         // opening the drawer leaves the text box first
+  /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
   /^src\/ui\/shared\/chat-composer\.js$/,      // the composer's box: IME ownership, its height
   /^src\/ui\/panel-chat\.js$/,                 // the Fleet chat's composer
@@ -39,8 +41,8 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870)\.test\.ts$/,
-  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327)\.mts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645)\.test\.ts$/,
+  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
 ];
@@ -158,6 +160,10 @@ export const CASES = [
       "short-view (<= 500 px) drops scroll-container safe-area padding so sticky .v-filter never lets rows bleed below it, and keeps it bottom-docked via flex: 1 0 auto"] },
     smokes: [],
     revert: { file: "src/ui/shared/app.css", from: ".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; }\n  .kb-open .sidebar.fleet-side .side-foot { display: none; }", to: ".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); }" } },
+  { id: "drawer-half-height", refs: ["M-5645"], what: "Home-screen app: the drawer opened from a chat with the keyboard up stood at the keyboard's height, its last row missing and black below, for half a second, then jumped.",
+    tests: { "tests/phone-drawer-keyboard-m5645.test.ts": ["the box is left first, and the drawer has the whole height at once, not when iOS reports it"] },
+    smokes: [{ file: "smoke-phone-drawer-keyboard-m5645.mts" }],
+    revert: { file: "src/ui/shared/shell-core.js", from: "if (narrow() && !shellStore.get().drawer) leaveTextBox(); ", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */
@@ -168,6 +174,7 @@ export const SMOKES = [
   { file: "smoke-phone-typing-steady-m3265.mts", hp: 19681 },
   { file: "smoke-phone-keyboard-motion-m3327.mts", hp: 49127 },
   { file: "smoke-phone-kb-gap-back-m5152.mts", hp: 19715 },
+  { file: "smoke-phone-drawer-keyboard-m5645.mts", hp: 19737 },
 ];
 
 /** Problems with the manifest against the tree at `root` (empty: fine). */

@@ -79,10 +79,17 @@ describe("M-3357 (#4210 review): --reverts never leaves a fix undone", () => {
 describe("M-3357: which changes run it", () => {
   it("the keyboard's code and the suite itself: yes; elsewhere: no", () => {
     for (const f of ["src/ui/shared/app.js", "src/ui/panel-hub.js", "src/ui/chat-workspace.js", "tests/helpers/mini-dom.ts", "tests/helpers/app-harness.ts",
-      "package.json", "package-lock.json", "src/ui/shared/app-shell.js", "src/ui/shared/app.css", "src/ui/shared/chat-composer.js", "src/ui/panel-chat.js", "src/ui/hub-room-composer.js",
-      "src/ui/shared/text-undo.js", "src/ui/shared/chat-quote.js", "src/ui/app.html", "scripts/ci/keyboard-suite.mjs", "tests/web-keyboard-fit-3111.test.ts",
+      "package.json", "package-lock.json", "src/ui/shared/app-shell.js", "src/ui/shared/hub-shell.js", "src/ui/shared/shell-core.js", "src/ui/shared/app.css", "src/ui/shared/chat-composer.js", "src/ui/panel-chat.js", "src/ui/hub-room-composer.js",
+      "src/ui/shared/text-undo.js", "src/ui/shared/chat-quote.js", "src/ui/app.html", "scripts/ci/keyboard-suite.mjs", "tests/web-keyboard-fit-3111.test.ts", "tests/phone-drawer-keyboard-m5645.test.ts",
+      "scripts/manual/smoke/smoke-phone-drawer-keyboard-m5645.mts",
       "scripts/manual/smoke/smoke-phone-keyboard-motion-m3327.mts", "scripts/manual/smoke-fixture/index.mts", ".github/workflows/ci.yml"]) expect(touches([f]), f).toBe(true);
     for (const f of ["src/hub/rooms/schema.ts", "src/ui/panel-settings.js", "docs/dev/iphone-keyboard-suite.md", "changes/1-x.md"]) expect(touches([f]), f).toBe(false);
+  });
+  it("every file a case or the smoke list names runs it: a test, a smoke or a fix changed alone (#5994 review)", () => {
+    const smoke = (s: { file: string }) => `scripts/manual/smoke/${s.file}`;
+    const used = new Set([...CASES.flatMap((c) => [...Object.keys(c.tests), ...c.smokes.map(smoke), c.revert.file]), ...SMOKES.map(smoke)]);
+    expect(used.size).toBeGreaterThan(20);
+    expect([...used].filter((f) => !touches([f]))).toEqual([]);
   });
   it("--touches: no diff to judge (a push, a tag, a manual run) runs it", () => {
     const run = (env: Record<string, string>) => execFileSync(process.execPath, ["scripts/ci/keyboard-suite.mjs", "--touches"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", ...env } }).trim();

@@ -12,7 +12,7 @@ The reverts are synthetic: each one undoes the fix in the code as it is today. T
 - **A change to the keyboard's code** (`KEYBOARD_PATHS`), or to the suite itself, runs CI's `keyboard-suite` job, which `build` requires. The keyboard's code is the shell's keyboard fit (`app-shell.js`), `app.css`, `app.html`'s viewport, the Fleet and Hub composers, and the document listeners that read the box (`text-undo.js`, `chat-quote.js`). The job runs:
   1. `--unit`: every case's tests pass (each one found and run, never skipped);
   2. `--reverts`: each fix undone, one at a time, turns at least one of its own tests red (about 4 minutes);
-  3. `--smokes`: the five keyboard smokes in WebKit (Safari's engine), from the digest-pinned Playwright image.
+  3. `--smokes`: the keyboard smokes in WebKit (Safari's engine), from the digest-pinned Playwright image.
 - A push, a tag or a manual run has no diff to judge, so the job runs everything (fail closed).
 - The smokes run in the image's node (24) on the node_modules the runner installed with node 22. This works because no native module is on the smokes' path. If one ever is, for example the fixture opening SQLite, run `npm rebuild` in the image or match the runner's node to the image's.
 
@@ -53,8 +53,9 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `gap-outlives-keyboard` | M-5152 | Home-screen app: a keyboard's height of blank under the composer with no keyboard open (seen in the app switcher). On the way back iOS shows no keyboard and the view may report nothing new, so a stand-in or keyboard state from before stayed. Now every return re-measures from scratch. |
 | `composer-drag-pans-page` | M-4055 | A long draft could not be scrolled: a swipe in the box moved the whole page instead, so earlier lines were out of reach. |
 | `drawer-filter-above-keyboard` | M-4870 | Mobile drawer: focusing the agent filter floated the filter row over a safe-area gap where list rows bled below it, with the account footer still underneath. |
+| `drawer-half-height` | M-5645 | Home-screen app: opened from a chat with the keyboard up, the drawer stood at the keyboard's height for half a second, its last row missing and black below, then jumped to the whole screen. |
 
-The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265` and `smoke-phone-keyboard-motion-m3327`. `--list` shows which cases each one covers.
+The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152` and `smoke-phone-drawer-keyboard-m5645`. `--list` shows which cases each one covers.
 
 #2478's own smoke (`smoke-2478-keyboard`) has been retired (M-3362). It measured the bottom tabs in an agent's chat, and M-3115 (#3911) removed the tabs from an agent's pages, so it failed on today's app for a reason that had nothing to do with the keyboard. The `tabs-over-keyboard` case is pinned by its unit tests in `tests/web-keyboard-2478.test.ts`, including the CSS rule that hides the tabs with the keyboard up. The box staying on the keyboard is shown in WebKit by `smoke-phone-kb-steady` and `smoke-phone-keyboard-motion-m3327`.
 
