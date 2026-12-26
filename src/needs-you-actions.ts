@@ -59,6 +59,14 @@ export function decisionOf(item: NeedsYouItem): string {
 /** One line of somebody else's words inside a card: no line breaks or invisible characters, nothing that ends its fence. */
 const plain = (text: string): string => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/```/g, "'''");
 
+/** A path for one line: the start says where, the end which. Never half a character. */
+const PATH_SHOWN = 600;
+const shortPath = (path: string): string => {
+  if (path.length <= PATH_SHOWN) return path;
+  const half = Math.floor((PATH_SHOWN - 1) / 2);
+  return `${path.slice(0, half).replace(/[\uD800-\uDBFF]$/, "")}…${path.slice(-half).replace(/^[\uDC00-\uDFFF]/, "")}`;
+};
+
 const slotOf = (itemId: string, userId: string | undefined): string => JSON.stringify([itemId, userId ?? null]);
 
 export class NeedsYouActions {
@@ -153,7 +161,7 @@ export class NeedsYouActions {
       this.host.log("a sub-topic's uncommitted work is still waiting", { child: pending.child, action });
       return t(result.error === "private_worktree_files" ? "needs.sub_topic_private" : "needs.sub_topic_failed");
     }
-    return action === "keep" ? t("needs.sub_topic_kept", plain(pending.path))
+    return action === "keep" ? t("needs.sub_topic_kept", shortPath(plain(pending.path)))
       : action === "commit" ? t("needs.sub_topic_committed", plain(pending.branch ?? "")) : t("needs.sub_topic_discarded");
   }
 
@@ -176,14 +184,16 @@ export class NeedsYouActions {
     }
     const work = item.subTopicPending;
     if (!work) return null;
-    const head = (note: string) => [
-      t("needs.sub_topic_title", plain(work.title).slice(0, 120), plain(work.path)),
+    const head = (note: string, path = plain(work.path)) => [
+      t("needs.sub_topic_title", plain(work.title).slice(0, 120), path),
       work.branch ? t("needs.sub_topic_branch", plain(work.branch)) : t("needs.sub_topic_no_branch"), note,
     ].join("\n");
     const files = work.files ?? [];
     const full = this.withFiles(head(work.unchecked ? t("needs.sub_topic_unchecked", plain(work.path)) : t("needs.sub_topic_discard_note")), files);
-    // Nobody commits or discards files the card could not name: with a list that is cut, only Keep is offered here.
-    return { ...base(true), message: full.cut ? this.withFiles(head(t("needs.sub_topic_files_cut")), files).text : full.text, choices: [
+    // Nobody commits or discards what the card could not name in full, its folder or its files: then only Keep is offered.
+    const path = shortPath(plain(work.path));
+    const note = t(path === plain(work.path) ? "needs.sub_topic_files_cut" : "needs.sub_topic_path_cut");
+    return { ...base(true), message: full.cut ? this.withFiles(head(note, path), files).text : full.text, choices: [
       { action: "keep", label: t("needs.sub_topic_keep") },
       ...(work.branch && !full.cut ? [{ action: "commit", label: t("needs.sub_topic_commit") }] : []),
       ...(full.cut ? [] : [{ action: "discard", label: t("needs.sub_topic_discard") }]),
@@ -192,7 +202,7 @@ export class NeedsYouActions {
 
   /** The reviewed files under the text, as many as fit; the rest is counted, never dropped in silence. */
   private withFiles(head: string, files: readonly string[]): { text: string; cut: boolean } {
-    if (files.length === 0) return { text: head, cut: false };
+    if (files.length === 0) return { text: head, cut: head.length > NEEDS_CARD_MAX_CHARS };
     let text = `${head}\n\n${this.host.t("needs.sub_topic_files", files.length)}`;
     for (const [i, file] of files.entries()) {
       const line = `\n- ${plain(file)}`, rest = `\n${this.host.t("needs.sub_topic_files_more", files.length - i)}`;
