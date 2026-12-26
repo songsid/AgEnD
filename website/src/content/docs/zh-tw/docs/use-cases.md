@@ -3,6 +3,8 @@ title: 使用情境
 description: 住在 Discord 和 Telegram 裡的 AI 個人助理，實際上被拿來做什麼。
 ---
 
+<!-- Generated from docs/use-cases.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 **AgEnD 是住在 Discord 和 Telegram 裡的 AI 個人助理。**
 
 在聊天室下一句話，你的助理就會在自己的電腦上動手做事，做完回報給你。助理可以不只一個：每個專案一個，彼此還能互相委派、回報。卡住會告警，掛掉會自己恢復。你只要看結論、做決策。
@@ -138,13 +140,13 @@ AgEnD 把每個工作變成聊天室裡的一個頻道。在手機上就找得�
 **一個 Telegram 群組就是你的助理辦公室：每個專案一個 topic，在手機上回一句話就能派工。**
 
 - **一個 bot 管一個 forum 群組**：每個專案對應一個 topic。
-- **topic 的 icon 就是狀態燈**：🔵 處理中、🟢 已回覆、🔴 卡住（超過 10 分鐘沒有進展，同時會推出處置按鈕）。
+- **topic 的 icon 就是狀態燈**：🔵 處理中、🟢 已回覆、🔴 卡住（CLI 尚未就緒，且 pane 內容在設定的逾時期間內持續沒有變化）。
 - **自動封存**：閒置超過 24 小時的 topic 會自動封存，群組不會被塞爆；有新訊息時會自動重新開啟。
-- **inline 核准按鈕**：需要你核准的操作會出現 Allow／Always／Deny 按鈕。
+- **卡住時的處置按鈕**：卡住通知提供 🔄 強制重啟或 ⏳ 繼續等待。
 - **附件**：照片、文件、影片都能直接傳。
 - **一般群組**：在群組裡打 `/start@你的bot`，之後要 @它才會回應；其他對話只做紀錄，觸發時附上最近 5 行當上下文。
 - **加入新群組要核准**：要把 bot 加進新群組時，主人會在 General 收到核准按鈕，避免 bot 被拉進陌生的群組。
-- **分享存取權**：主人到「設定 → 聊天與連線 → 該 bot → **允許使用者**」加入可信任的使用者。沒有需要申請或核准的存取碼。把使用者加進這份名單，也會讓對方能在這個連線上使用 Fleet 管理指令。
+- **分享 bot**：開啟「設定 → 聊天與連線 → 聊天連線 → 該 bot → 允許使用者（主 bot）」，加入對方的平台使用者 ID，再透過原有確認流程套用。若只允許名單內的人使用，請選 `locked`。舊設定的 `pairing` 是僅允許名單存取的相容別名，不再發放存取碼。
 
 ## 同一個 fleet，同時接兩個平台
 
@@ -173,7 +175,7 @@ Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定
 |---|---|
 | 讓助理加入頻道／群組 | `/start [backend]`（Telegram 群組用 `/start@bot`） |
 | 移除 | `/stop` |
-| 工作進行中補充方向 | `/steer <內容>`（claude-code、codex、grok、muse、經驗證的 kiro TUI；不支援的啟動模式會拒絕 `/steer`，請另送一般訊息） |
+| 工作進行中補充方向 | `/steer <內容>`（Claude Code、Codex、Grok、Muse、經驗證的 Kiro TUI；不支援的啟動模式會拒絕 `/steer`，請另送一般訊息） |
 | 插一句話但不打斷它 | `/btw <內容>`（僅 Claude Code） |
 | 中斷目前的動作 | `/cancel` 或取消按鈕 |
 | 查看／壓縮／清空上下文 | `/ctx`、`/compact`、`/clear` |
@@ -181,7 +183,7 @@ Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定
 | 手動暫停／喚醒 | `/pause`、`/wake`（暫停中的 instance 收到訊息也會自動喚醒） |
 | 看狀態、用量、設定 | `/web`（管理員）、`/usage`、`/sysinfo` |
 
-斜線指令由 AgEnD 程式先處理，不是丟給模型猜。例如 `/web` 會私送登入資訊（已淘汰的 `/dashboard` 仍可用；General 會先顯示登入選單）；`/chat`、`/steer` 則會把內容送進助理。Telegram 在群組中請用 `/指令@bot名`。
+斜線指令由 AgEnD 程式先處理，不是丟給模型猜。例如 `/web` 會私送登入資訊（General 會先顯示登入選單）；`/chat`、`/steer` 則會把內容送進助理。Telegram 在群組中請用 `/指令@bot名`。
 
 ---
 

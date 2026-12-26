@@ -1,11 +1,11 @@
 ---
-title: Hub Group Permissions
+title: Hub group permissions
 description: Decide by Active Directory group what members may do on the AgEnD Hub (preview, off by default).
 ---
 
-:::caution
-**Preview. Available from 2.4.0-beta.1, and off by default.** Group permissions let a Hub administrator decide, by Active Directory security group, what signed-in members may do on the AgEnD Hub. Until an administrator turns them on, the Hub behaves as before.
-:::
+<!-- Generated from docs/hub-group-permissions.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
+> **Preview. Available from 2.4.0-beta.1, and off by default.** Group permissions let a Hub administrator decide, by Active Directory security group, what signed-in members may do on the AgEnD Hub. Until an administrator turns them on, the Hub behaves as before.
 
 Everyone in your directory can still **sign in** to the Hub. Group permissions decide what each person can **do** after signing in:
 
@@ -114,13 +114,14 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 - **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now for a reason of its own, such as a lost group or a person exclusion: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Switching group permissions off and on again leaves this list as it was.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
-**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice under the Hub's **Settings → Notifications**, or in the menu on that fleet's row under **My agents → Shared agents**. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
+**Revoke your own fleet:** in the Hub's **My agents → Shared agents**, open the menu on that fleet's row and choose **Revoke this fleet**. Its security notice under **Settings → Notifications** has the same button. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
 
 **Leave from the fleet:** in the fleet's own **Settings → Hub**, choose **Remove this connection** (**Revoke connection** on the pairing card). The fleet stops its connection and every agent it shares stops answering. If the Hub can't be reached at that moment, the Hub may keep listing the fleet as offline; **Revoke this fleet** on the Hub removes it there.
 
 ## See also
 
-- [Web Guide](/AgEnD/docs/web-guide/): signing in to your own fleet's dashboard.
-- [Concepts](https://github.com/songsid/AgEnD/blob/main/docs/concepts.md): host owner, fleet admin and other roles.
+- [Connect a Fleet to a Hub](../hub-join/): the one-box connection and the administrator's **Let members connect Fleets** card.
+- [Web dashboard](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.md): signing in to your own fleet's dashboard.
+- [Concepts](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/concepts.md): host owner, fleet admin and other roles.
 
 - [Share agents, choose who may ask, and paste a list of people](../hub-sharing/)
