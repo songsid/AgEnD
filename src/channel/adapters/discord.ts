@@ -18,6 +18,7 @@ import { slashLock } from "../../command-table.js";
 import { randomBytes } from "node:crypto";
 import { inboxTempName } from "../inbox-temp-name.js";
 import { t } from "../../locale.js";
+import { alertPreview, DISCORD_MAX_LENGTH } from "../alert-preview.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -107,7 +108,19 @@ function isDiscordNotHere(err: unknown): boolean {
   const message = String((err as { message?: unknown } | null)?.message ?? "");
   return (err as { code?: unknown } | null)?.code === undefined && /is not a text channel|Cannot send to Discord channel/.test(message);
 }
-const DISCORD_MAX_LENGTH = 2000;
+
+/** A button prompt's text as one Discord message. */
+function promptBody(alert: AlertData): { content: string; allowedMentions?: { parse: [] } } {
+  const text = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
+  // Keep the warning visible even if the cut crosses a spoiler or a code block.
+  // Break embedded fences before budgeting the two outer fences and newlines.
+  if (!alert.literalText && text.length <= DISCORD_MAX_LENGTH) return { content: text };
+  return {
+    content: ["```", alertPreview(text.replace(/``(?=`)/g, "``\u200b"), DISCORD_MAX_LENGTH - 8, alert.clippedApproval), "```"].join("\n"),
+    allowedMentions: { parse: [] },
+  };
+}
+
 const GATEWAY_WATCHDOG_INTERVAL_MS = 30_000;
 const GATEWAY_STALE_MIN_MS = 180_000;
 const GATEWAY_RECONNECT_WAIT_MS = 30_000;
@@ -2391,14 +2404,12 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   async notifyAlert(chatId: string, alert: AlertData, opts?: SendOpts): Promise<SentMessage> {
-    if (alert.choices && alert.choices.length > 0) {
+    if (alert.choices && (alert.choices.length > 0 || alert.clippedApproval)) {
       const channelId = opts?.threadId ?? chatId;
       const channel = await this._fetchTextChannel(channelId);
 
       const msg = await channel.send({
-        // Policy fields reject embedded fences; the block displays their literal text.
-        content: alert.literalText ? ["```", alert.message, "```"].join("\n") : stripPlaceRefs(alert.message),
-        ...(alert.literalText ? { allowedMentions: { parse: [] } } : {}),
+        ...promptBody(alert),
         components: buttonRows(alert.choices),
       });
       // The address this adapter's own callbacks report for these buttons
@@ -2430,7 +2441,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(opts?.threadId ?? chatId);
     const msg = await channel.messages.fetch(messageId);
     await msg.edit({
-      content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH),
+      // A prompt's next step reads as its first post does: a cut is marked, never silent.
+      ...(alert.type === "interactive_prompt" ? promptBody(alert) : { content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH) }),
       components: buttonRows(alert.choices ?? []),
     });
   }
