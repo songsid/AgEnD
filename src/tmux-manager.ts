@@ -374,14 +374,14 @@ export class TmuxManager implements Pane {
    * 80 columns, while a real 200x50 PTY client does take over — and the size
    * persists after that client detaches.
    */
-  private async applyLogicalSize(): Promise<void> {
+  private async applyLogicalSize(rows = this.logicalSize.rows): Promise<void> {
     this.readPort?.invalidateCaptures?.();
     if (!this.windowId) throw new Error("Cannot size tmux window without a window id");
     const target = tmuxWindowTarget(this.sessionName, this.windowId);
     await exec(tmuxBinary(), TmuxManager.tmuxArgs([
       "resize-window", "-t", target,
       "-x", String(this.logicalSize.columns),
-      "-y", String(this.logicalSize.rows),
+      "-y", String(rows),
     ]), { timeout: LOGIN_TMUX_OP_TIMEOUT_MS });
     await exec(tmuxBinary(), TmuxManager.tmuxArgs([
       "set-window-option", "-t", target, "window-size", "latest",
@@ -516,6 +516,14 @@ export class TmuxManager implements Pane {
       }
     }
     return null;
+  }
+
+  /** M-5671: see Pane.setTemporaryRows. A new or respawned window always starts at the configured size. */
+  async setTemporaryRows(rows: number | null): Promise<boolean> {
+    if (!this.windowId) return false;
+    const want = Math.max(rows ?? 0, this.logicalSize.rows);
+    await this.applyLogicalSize(want);
+    return (await this.getWindowGeometry()).rows === want;
   }
 
   /** Return tmux's effective window geometry and sizing policy (diagnostics/tests). */

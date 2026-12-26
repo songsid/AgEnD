@@ -604,6 +604,23 @@ export function kiroQuestionCardActive(pane: string): boolean {
   return body.filter(row => /^\s*❯\s+\S/.test(row)).length === 1;
 }
 
+/**
+ * M-5671: the bottom of a Question card whose top is off the screen. kiro 3.x puts an empty row between options, so
+ * about 15 of them no longer fit AgEnD's 36 rows (tests/fixtures/kiro-long-question-5665, *-options-25-rows-36). The key
+ * hints and their divider end the pane, nothing above them is the card's own top, and the rows are its options.
+ */
+export function kiroQuestionCutActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
+  let last = rows.length - 1;
+  while (last >= 0 && !rows[last].trim()) last--;
+  if (last < 1 || !KIRO_QUESTION_FOOTER.test(rows[last])) return false;
+  const divider = (row: string) => /^─{3,}$/.test(row.trim());
+  if (!divider(rows[last - 1])) return false;
+  const body = rows.slice(0, last - 1);
+  if (body.some(row => divider(row) || /^›(?:[ \t]|$)/.test(row))) return false;
+  return body.filter(row => KIRO_QUESTION_OPTION_ROW.test(row) || KIRO_QUESTION_SUBOPTION_ROW.test(row)).length >= 2;
+}
+
 /** #2675: the live card's rows — the header row, the body between it and the key hints' divider, and the key hints. */
 function kiroCardRows(pane: string, headerAt: (rows: string[], last: number) => number): { header: string; body: string[]; footer: string; width: number } | null {
   const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
@@ -2443,6 +2460,18 @@ export class KiroBackend implements CliBackend {
         isActive: kiroQuestionCardActive,
         requestIdentity: pane => readKiroQuestionCard(pane)?.identity ?? null,
         remoteCard: readKiroQuestionCard,
+        tallWindow: "keep",
+      },
+      {
+        // M-5671: the same question, taller than the window. The daemon makes the window taller, and the entry above reads it.
+        pattern: KIRO_QUESTION_FOOTER,
+        keys: [],
+        description: "Kiro agent is asking a question too long for its window — answer it in the agent's terminal",
+        blocksDelivery: true,
+        holdOnly: true,
+        inputBlocked: true,
+        isActive: kiroQuestionCutActive,
+        tallWindow: "grow",
       },
       ...kiroTrustPromptDialogs(this.activeTrustAll),
       ...kiroWorkspaceTrustDialogs(this.activeTrustAll),

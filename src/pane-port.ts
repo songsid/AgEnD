@@ -30,6 +30,11 @@ export interface Pane {
   setRemainOnExit(): Promise<void>;
   getPaneStatus(): Promise<PaneStatus | null>;
   getWindowGeometry(): Promise<PaneSize & { mode: string }>;
+  /**
+   * M-5671: make the window this many rows for a while; null puts the configured size back. False: the window did not
+   * take it (a person's own terminal is attached and sizes it). Optional: a pane without it keeps its size.
+   */
+  setTemporaryRows?(rows: number | null): Promise<boolean>;
   getPaneInputMode(): Promise<"raw" | "cooked" | "unknown">;
   /** M-2267: a tmux pane in copy-mode would take the Enter. Optional: a native pane has no tmux mode (absent = not in one). */
   paneInMode?(timeoutMs?: number): Promise<boolean | null>;
