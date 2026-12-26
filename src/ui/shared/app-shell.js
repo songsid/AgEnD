@@ -1636,6 +1636,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       for (const run of queue) run();
     };
     const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
+    // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
+    let drawerOpen = shellStore.get().drawer;
+    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
@@ -1701,6 +1705,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
+      offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

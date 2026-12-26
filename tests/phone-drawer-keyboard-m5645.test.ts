@@ -51,6 +51,28 @@ describe("opening the drawer with the keyboard up", () => {
       await p.pg.unmount(); p.pg.restore(); mounted.pop();
     }
   });
+  // Every render comes after the current task, so the state right after the click's handler is what the drawer's first frame has.
+  it("a tap whose own touch takes the focus first (held until its click, #4894): the drawer's first frame has the whole height too", async () => {
+    const p = await phone(); await p.type(480); const T = { pointerType: "touch" }, go = p.pg.root.querySelector("#go") as any;
+    fire(go, "pointerdown", T); fire(go, "pointerup", T); p.box.blur(); await settle();
+    expect(p.shell.shellStore.get().keyboard, "held: nothing moves under the finger before the click").toBe(true);
+    fire(go, "click"); p.shell.openDrawer();
+    expect([p.shell.shellStore.get().keyboard, p.shell.shellStore.get().drawer]).toEqual([false, true]);
+    await settle(); expect(p.seen()).toEqual(WHOLE);
+  });
+  it("a quick swipe opens it: the touch just before holds nothing back", async () => {
+    const p = await phone(); await p.type(480); fire(p.pg.root.querySelector("#go") as any, "pointerdown", { pointerType: "touch" });
+    p.shell.openDrawer();
+    expect([p.focused(), p.shell.shellStore.get().keyboard]).toEqual([false, false]);
+    await settle(); expect(p.seen()).toEqual(WHOLE);
+  });
+  it("a tap inside the open drawer is still held until its click (#4894)", async () => {
+    const p = await phone(); p.shell.openDrawer(); await settle(); const filter = p.pg.root.querySelector(".v-filter-box input") as any, go = p.pg.root.querySelector("#go") as any;
+    filter.focus(); fire(filter, "focusin"); await p.view(480);
+    fire(go, "pointerdown", { pointerType: "touch" }); filter.blur(); fire(filter, "focusout"); p.shell.shellStore.set({ banner: null });
+    expect(p.shell.shellStore.get().keyboard, "another change of the shell doesn't let it go early").toBe(true);
+    fire(go, "click"); await p.wait(20); expect(p.shell.shellStore.get().keyboard).toBe(false);
+  });
   it("on its side the phone is a short screen with or without the keyboard: the whole height, but the short layout stays", async () => {
     const p = await phone({ width: 844, height: 390 }); await p.type(180);
     p.shell.openDrawer(); await settle();
@@ -89,6 +111,10 @@ describe("the stylesheet", () => {
       [".sidebar.fleet-side .v-filter", "position: relative;"], [".sidebar.fleet-side .side-foot", "padding-bottom: var(--s-2);"], [".sidebar.fleet-side:not(.drawer-narrow) .side-foot", "padding-bottom: var(--s-3);"]] as const) {
       expect(rule(T + sel), sel).toBe(want); expect(css.indexOf(`  ${T}${sel} {`), sel).toBeGreaterThan(last);
     }
+  });
+  it("the Hub's own copy of the keyboard fit takes a held tap at the opening as well", () => {
+    const line = /    let drawerOpen = .*\n    const offDrawer = .*\n/, app = line.exec(src("app-shell.js"))?.[0];
+    expect(app).toBeTruthy(); expect(line.exec(src("hub-shell.js"))?.[0]).toBe(app); expect(src("hub-shell.js").match(/      offDrawer\(\);\n/g)).toHaveLength(1);
   });
   it("the Hub's own copy of the keyboard fit sets the same mark", () => {
     const line = /const kbLeft = .*\n/, app = line.exec(src("app-shell.js"))?.[0];

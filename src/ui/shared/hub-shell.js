@@ -233,6 +233,10 @@ function useKeyboardFit(root) {
     };
     const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
     const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
+    // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
+    let drawerOpen = shellStore.get().drawer;
+    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
     const focusTaken = (e) => {
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
       if (e?.type === "focusin" && isTextEntry(e.target)) {
@@ -267,6 +271,7 @@ function useKeyboardFit(root) {
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       document.removeEventListener("click", clicked, true);
+      offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

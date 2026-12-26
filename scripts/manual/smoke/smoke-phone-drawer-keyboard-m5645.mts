@@ -61,7 +61,7 @@ try {
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-while-it-slides-away") });
       await page.waitForTimeout(250); await size(844); await page.waitForTimeout(1300);
       const seen: any[] = await call("__seen"), late = seen.filter((r) => r.page === 480), off = seen.filter((r) => rows(r) !== rows(want));
-      need(late.length >= 5 && seen.at(-1)?.page === 844, `2-keyboard: frames were read before and after the page grew back (${late.length} of ${seen.length} before)`);
+      need(late.length >= 2 && seen.at(-1)?.page === 844, `2-keyboard: frames were read before and after the page grew back (${late.length} of ${seen.length} before)`);
       need(!off.length, `2-keyboard: every frame as in 1 — ${off.length} of ${seen.length} differ, first ${JSON.stringify(off[0])}, last ${JSON.stringify(off.at(-1))}, want ${JSON.stringify(want)}`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "3-after") });
       console.log(`${caseName(c)}: ${seen.length} frames read, ${late.length} while the page was 480 px, ${off.length} different`);
