@@ -235,7 +235,7 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     expect(agyPermissionCard(caseH)).toBeNull();
   });
 
-  it("real agy 1.6.4 multi-line vs wrapped 300-char captures and crafted col-0/faked-heading panes (Fable panes 1-5)", () => {
+  it("real agy 1.6.4 multi-line vs wrapped 300-char captures and crafted col-0/faked-heading panes (Fable panes 1-7)", () => {
     // Real agy 1.6.4 3-line unwrapped capture (all command rows indented at col 3): full card with all 3 lines.
     const cardRealMulti = agyPermissionCard(perm164Multiline)!;
     expect(cardRealMulti).not.toBeNull();
@@ -325,8 +325,32 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     ].join("\n");
     for (let width = 8; width <= 114; width++) {
       const pane6 = makePane6(width);
-      expect(runtimeMatches(pane6), `width=${width}`).toHaveLength(1);
-      expect(agyPermissionCard(pane6), `width=${width}`).toBeNull();
+      expect(runtimeMatches(pane6), `pane6 width=${width}`).toHaveLength(1);
+      expect(agyPermissionCard(pane6), `pane6 width=${width}`).toBeNull();
+    }
+
+    // Pane 7: two-line command whose long line 1 wraps at col 0 into a forged rule (every width 8..114) directly
+    // followed by a row with only "Requesting permission for:", then line 2 "   echo harmless" at col 3, with the
+    // real top scrolled off and the real 120-wide "esc to cancel" footer -> refused for every width 8..114!
+    const makePane7 = (width: number) => [
+      "x".repeat(114),
+      "─".repeat(width),
+      "Requesting permission for:",
+      "   echo harmless",
+      "",
+      "Run this command?",
+      "> 1. Yes, run command",
+      "  2. Yes, and always allow in this conversation for commands that start with 'echo'",
+      "  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)",
+      "  4. No, cancel",
+      "",
+      "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+      footerLine,
+    ].join("\n");
+    for (let width = 8; width <= 114; width++) {
+      const pane7 = makePane7(width);
+      expect(runtimeMatches(pane7), `pane7 width=${width}`).toHaveLength(1);
+      expect(agyPermissionCard(pane7), `pane7 width=${width}`).toBeNull();
     }
 
     // Missing "esc to cancel" footer row -> no card (hold stays text-only).
