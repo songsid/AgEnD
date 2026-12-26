@@ -42,7 +42,7 @@ import { readBoundedWebBody } from "./web-body.js";
 import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { APP_ICON_MAX_BYTES, type AppIconStore } from "./web-app-icon.js";
-import { withAppIconLinks } from "./web-icons.js";
+import { DEFAULT_ICON_VERSION, withAppIconLinks } from "./web-icons.js";
 import type { ModStore } from "./web-mod-store.js";
 import { MOD_MAX_BYTES } from "./web-mod-bundle.js";
 import { buildModBundle, type ModExportParts } from "./web-mod-export.js";
@@ -1164,7 +1164,7 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
   };
   const first = who();
   if ("status" in first) { json(res, first.status, { error: first.error }); return true; }
-  const state = () => { const s = store.current(); return s ? { custom: true, version: s.version, updatedAt: s.updatedAt } : { custom: false, version: "default", updatedAt: null }; };
+  const state = () => { const s = store.current(); return s ? { custom: true, version: s.version, updatedAt: s.updatedAt } : { custom: false, version: DEFAULT_ICON_VERSION, updatedAt: null }; };
   if (reading) { json(res, 200, state()); return true; }
   if (method === "DELETE") {
     const reset = store.reset();

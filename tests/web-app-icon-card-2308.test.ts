@@ -14,7 +14,7 @@ let pg: AppPage | null = null;
 afterEach(async () => { if (pg) { await pg.unmount(); pg.restore(); pg = null; } });
 
 const V = "0123456789abcdef";
-function fakeFetch(state: { custom: boolean; version: string }, calls: string[], answer: (method: string) => { status: number; body: unknown } = () => ({ status: 200, body: { custom: false, version: "default", updatedAt: null } })) {
+function fakeFetch(state: { custom: boolean; version: string }, calls: string[], answer: (method: string) => { status: number; body: unknown } = () => ({ status: 200, body: { custom: false, version: "default-2", updatedAt: null } })) {
   return async (url: string, init: any = {}) => {
     const method = init.method || "GET";
     if (url === "/ui/app-icon") {
@@ -33,7 +33,7 @@ async function mount(state: { custom: boolean; version: string }, canWrite: bool
   pg = page({ url: "http://127.0.0.1:19280/settings/appearance", storage: { agend_tour_done: "1" } });
   pg.document.body.dataset.mode = "full";
   // The page's head as the host sends it (withAppIconLinks): the bundled set.
-  for (const [rel, href, type] of [["icon", "/favicon.ico?v=default", ""], ["icon", "/favicon.svg?v=default", "image/svg+xml"], ["apple-touch-icon", "/apple-touch-icon.png?v=default", ""], ["manifest", "/manifest.webmanifest?v=default", ""]]) {
+  for (const [rel, href, type] of [["icon", "/favicon.ico?v=default-2", ""], ["icon", "/favicon.svg?v=default-2", "image/svg+xml"], ["apple-touch-icon", "/apple-touch-icon.png?v=default-2", ""], ["manifest", "/manifest.webmanifest?v=default-2", ""]]) {
     const l = pg.document.createElement("link"); l.setAttribute("rel", rel!); l.setAttribute("href", href!); if (type) l.setAttribute("type", type);
     pg.document.head.appendChild(l);
   }
@@ -58,7 +58,7 @@ describe("the App icon card", () => {
   });
 
   it("an admin: Choose image… (PNG, JPG, WebP); Restore default only for a custom icon", async () => {
-    let card = await mount({ custom: false, version: "default" }, true, []);
+    let card = await mount({ custom: false, version: "default-2" }, true, []);
     expect(card.querySelector("input[type=file]").getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
     expect([...card.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Choose image…"]);
     expect(card.querySelector("figcaption").textContent).toBe("The AgEnD icon (default)");
@@ -78,8 +78,8 @@ describe("the App icon card", () => {
     await settle(4);
     expect(calls).toEqual(["GET", "DELETE"]);
     const now = pg!.root.querySelector(".s-app-icon") as any;
-    expect(now.querySelector("img.s-app-icon-big").getAttribute("src")).toBe("/apple-touch-icon.png?v=default");
-    expect(hrefs()).toEqual(["icon /favicon.ico?v=default", "apple-touch-icon /apple-touch-icon.png?v=default", "manifest /manifest.webmanifest?v=default", "icon /favicon.svg?v=default"]);
+    expect(now.querySelector("img.s-app-icon-big").getAttribute("src")).toBe("/apple-touch-icon.png?v=default-2");
+    expect(hrefs()).toEqual(["icon /favicon.ico?v=default-2", "apple-touch-icon /apple-touch-icon.png?v=default-2", "manifest /manifest.webmanifest?v=default-2", "icon /favicon.svg?v=default-2"]);
   });
 
   it("the host's refusal is said in words, and nothing on the page changes", async () => {
@@ -90,6 +90,6 @@ describe("the App icon card", () => {
     const now = pg!.root.querySelector(".s-app-icon") as any;
     expect(now.querySelector("[role=alert]").textContent).toBe("Only an admin's session can change the app icon.");
     expect(now.querySelector("img.s-app-icon-big").getAttribute("src")).toBe(`/apple-touch-icon.png?v=${V}`);
-    expect(hrefs()).toContain("icon /favicon.svg?v=default");
+    expect(hrefs()).toContain("icon /favicon.svg?v=default-2");
   });
 });
