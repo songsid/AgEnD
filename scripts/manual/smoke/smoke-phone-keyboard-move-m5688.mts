@@ -8,7 +8,7 @@
 //               file, closing; the box ends 8 px above the keyboard and stays there.
 //   3-filter  — the sidebar's filter row the same: on the keyboard, no row of the list moves.
 //   4-chat    — "The chat moves with the keyboard": the messages keep their distance to the box on every frame, the header stays;
-//               in a chat with one short message, with room under it, only the box moves.
+//               in a chat with one short message, with room under it, only the box moves; a reply that comes in then stays in view.
 //   5-native  — "The phone moves the page": the app moves and resizes nothing.
 //   6-push    — as ever, the control: there the messages do move, so the readings above can see it.
 // PW_ENGINE=webkit runs it in WebKit (Safari's engine), as CI's keyboard-suite job does. A real iPhone is the last word.
@@ -140,6 +140,13 @@ try {
       const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows]) === JSON.stringify([go.before.input, go.before.rows]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
       need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, a short chat: its message is between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
+      // A reply comes in while the keyboard stays up: first it uses the room, then it is longer than the view. Each time its end is above the box.
+      const said = async (text: string) => { fx.fm.emitSseEvent("message", { instance: short, sender: short, role: "agent", text, ts: new Date().toISOString() }); await page.waitForTimeout(700); return await call("__read") as any; };
+      for (const [n, text] of [["1", "One line.\n\nAnd another one.\n\n- a\n- b\n- c"], ["2", Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of a longer reply.`).join("\n\n")]] as const) {
+        const now = await said(text); await shot(`4-chat-reply-${n}`); const end = now.rows.at(-1);
+        need(now.rows.length === few.last.rows.length + Number(n) && end[1] <= now.input[0] + 1 && (n === "1" || end[1] >= now.input[0] - 120) && Math.abs(now.input[1] - TOP + 8) <= 1,
+          `4-chat, reply ${n} at the same keyboard: its end is in view, above the box (${JSON.stringify([now.rows.length, end, now.input])})`);
+      }
       // 5-native
       await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "5-native opening"); still(await during(leave), "5-native closing");
       // 6-push

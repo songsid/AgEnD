@@ -66,7 +66,7 @@ export function way(px, keyboard, up, steps = 24) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null;
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const r of runs.splice(0)) r.cancel?.(); };
@@ -92,11 +92,35 @@ export function createLift() {
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = () => {
+    eye?.disconnect(); eye = null; seen = null;
     on.host.removeAttribute("data-kb-lifted"); on.host.style.removeProperty("--kb-lift"); on.host.style.removeProperty("--view-h");
     if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
+  const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
+  const rise = (soon) => slide(all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
+  // How far the messages go: the room under a short chat is used up first, so they stay below the header.
+  const chatWant = () => {
+    const list = on.thread.querySelector(".thread");
+    return Math.max(0, Math.round(px - (list ? Math.max(0, on.thread.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom) : 0)));
+  };
+  // The chat grows while the keyboard stays (a reply comes in, a longer draft makes the dock higher): the room is less, and the
+  // newest message would be behind the box with nothing left to scroll (#6024 review, Prism). At once, as a chat at its end goes on.
+  const refit = () => {
+    if (!on?.thread || !px) return;
+    watch();
+    const want = chatWant(); if (want === chat) return;
+    chat = want; put(on.thread, "data-kb-follows", chat);
+    if (rising()) rise(!!frame);
+  };
+  // Both sizes, the list's and its scroller's; the list may be another one later (a kept chat handing over to the live one).
+  const watch = () => {
+    const list = on.thread.querySelector(".thread");
+    if (typeof ResizeObserver !== "function" || (eye && list === seen)) return;
+    eye?.disconnect(); eye = new ResizeObserver(refit); seen = list;
+    eye.observe(on.thread); if (list) eye.observe(list);
+  };
   return {
     /**
      * `view`: how much of the page, from its top, is above the keyboard; `keyboard`: the keyboard's own height. `tapped`: known
@@ -112,16 +136,15 @@ export function createLift() {
       // Its own place: read once, before it is lifted; again only on a page of another height (the phone was turned).
       if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = on.anchor.getBoundingClientRect().bottom + px; }
       const want = Math.max(0, Math.round(own - view + on.gap));
-      on.host.style.setProperty("--view-h", `${view}px`);                      // its menus and its longest draft keep to what is seen
-      if (want === px) return;
+      on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
+      if (want === px) { refit(); return; }
       const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
-      if (on.thread) {                                                         // the room under a short chat is used up first
-        const list = on.thread.querySelector(".thread"), room = list ? Math.max(0, on.thread.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom) : 0;
-        chat = Math.max(0, Math.round(px - room)); put(on.thread, "data-kb-follows", chat);
+      if (on.thread) {
+        chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
         if (on.latest) put(on.latest, "data-kb-follows", px);
       }
       // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-      if (clock() - opened < WAIT_MS + SPRING_MS) slide(all(way(px, keyboard, true), way(chat, keyboard, true)), { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
+      if (rising()) rise(soon);
       else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
     },
     /** Back to its own place, with the keyboard; `now`: at once (the page is going, or came back). */
