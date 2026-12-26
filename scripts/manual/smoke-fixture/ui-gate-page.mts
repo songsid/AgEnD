@@ -71,7 +71,7 @@ export const pageMeasure = (root?: string, on: { scrolls?: string; pans?: string
     if (m >= tap - 0.5) continue;
     const k = path(el); small[k] = (small[k] || 0) + 1;
   }
-  return { pageX: document.documentElement.scrollWidth - W, over: over.slice(0, 12), overCount: over.length, kinds, small, tap };
+  return { pageX: document.documentElement.scrollWidth - W, over: over.slice(0, 12), overAll: over, overCount: over.length, kinds, small, tap };
 })()`;
 
 /** The text sizes WCAG calls large (24px, or 18.66px bold) need 3:1; all other text 4.5:1. */

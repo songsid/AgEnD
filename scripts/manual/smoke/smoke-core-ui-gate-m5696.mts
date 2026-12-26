@@ -60,8 +60,8 @@ for (const [who, text] of [["user", "Please move the nginx reverse proxy on stag
 const now = Date.now();
 const STEPS = [
   { id: "s1", turn: "t1", ts: now - 90_000, kind: "user", body: "請幫我檢查部署前的清單，並標出還沒完成的項目。" },
-  { id: "s2", turn: "t1", ts: now - 80_000, kind: "tool", tool: "Bash", cat: "run", subject: "npm run build --workspace=packages/dashboard -- --mode production", input: "npm run build", status: "ok", durationMs: 42_000, exitCode: 0, body: "built in 41.8s" },
-  { id: "s3", turn: "t1", ts: now - 30_000, kind: "tool", tool: "Read", cat: "read", subject: "/home/demo/projects/dashboard/src/components/ReleaseChecklist.tsx", status: "error", durationMs: 120, body: "File not found" },
+  { id: "s2", turn: "t1", ts: now - 80_000, kind: "tool", tool: "Bash", cat: "run", subject: "npm run build --workspace=packages/dashboard -- --mode production", input: "npm run build", status: "done", durationMs: 42_000, exitCode: 0, body: "built in 41.8s" },
+  { id: "s3", turn: "t1", ts: now - 30_000, kind: "tool", tool: "Read", cat: "read", subject: "/home/demo/projects/dashboard/src/components/ReleaseChecklist.tsx", status: "failed", durationMs: 120, body: "File not found" },
   { id: "s4", turn: "t1", ts: now - 20_000, kind: "assistant", body: "The build passes. Two items are still open: the changelog and the rollback plan." },
 ];
 const TERMINAL = ["$ npm test", " RUN  v4.1.12 /home/demo/projects/dashboard", "", " ✓ src/checklist.test.ts (12 tests) 84ms", " ✓ src/release.test.ts (31 tests) 210ms", "",
@@ -82,7 +82,8 @@ const asked = fixAnswers(fx, [
 // ── Pages ────────────────────────────────────────────────────────────────────
 const PAGES: Record<CorePage, GatePage> = {
   signin: { root: "main.signin-card", ready: "#code", path: "/signin", signedOut: true },
-  chat: { root: ".panel.p-chat", ready: ".p-chat .msg", path: `/ui/chat/${encodeURIComponent(A)}` },
+  chat: { root: ".panel.p-chat", ready: ".p-chat .msg", path: `/ui/chat/${encodeURIComponent(A)}`,
+    scrolls: ".aw-chat_header" },   // the agent's own widget bar
   needs: { root: ".panel.p-needs", ready: ".p-needs .n-item", path: "/ui/needs" },
   notices: { root: ".panel.p-notices", ready: ".p-notices .n-item.notice", path: "/ui/notices" },
   search: { root: "dialog.search-dlg", ready: "dialog.search-dlg [role=option]", path: "/ui/needs", act: async (page, c) => {

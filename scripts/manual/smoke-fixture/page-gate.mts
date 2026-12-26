@@ -57,6 +57,8 @@ export interface PageGateOptions<P extends string> {
   afterCase?: (c: MatrixCase, check: (name: string, ok: boolean, detail?: unknown) => void) => void | Promise<void>;
 }
 const MAX_TABS = 200;
+/** An overflow line of pageMeasure without its numbers: the place. */
+const placeOf = (line: string) => line.replace(/ (right=\d+|scrolls sideways .*)$/, "");
 /** Click, or tap on a phone, the first visible match. */
 export const press = (page: any, c: MatrixCase, selector: string): Promise<void> => {
   const el = page.locator(selector).locator("visible=true").first();
@@ -121,7 +123,7 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
   const root = "#ui-gate-core", m = await page.evaluate(pageMeasure(root, { scrolls: ".gate-named", pans: ".gate-pan" })) as any, k = await page.evaluate(contrastMeasure(root)) as any, f = await focusWalk(page, root);
   await page.evaluate(`document.getElementById("ui-gate-core")?.remove()`);
   const names = (places: string[]) => [...new Set(places.map((p) => /gate-([a-z]+)(?=[^>]*$)/.exec(p)?.[1]).filter(Boolean))].sort();
-  const got = { overflow: names(m.over), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
+  const got = { overflow: names((m.overAll as string[]).map(placeOf)), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
   const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["ringless"], reached: true };
   check("gate:self-test", JSON.stringify(got) === JSON.stringify(want), { got, want });
 }
@@ -148,8 +150,9 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
       await out.addInitScript({ content: `try { localStorage.setItem("agend_lang", ${JSON.stringify(c.lang)}); localStorage.setItem("agend_theme", ${JSON.stringify(c.theme)}); } catch {}` });
       const signedOut = await out.newPage(), outErrors: string[] = [];
       signedOut.on("pageerror", (e: any) => outErrors.push(String(e).slice(0, 200)));
+      // Theme and language are the host's preferences once somebody is signed in (#1665): the last case's go first.
+      fm.webPrefs.write("operator", new Map<string, unknown>(Object.keys(fm.webPrefs.read("operator").values ?? {}).map((k) => [k, null])));
       const signedIn = await freshPage(fx, c, { account: "operator", beforeNavigate: quiet });
-      // Theme and language are the host's preferences once somebody is signed in (#1665).
       fm.webPrefs.write("operator", new Map<string, unknown>([["theme", c.theme], ["lang", c.lang]]));
       for (const name of pages) {
         const s = o.pages[name], tag = `${cn}:${name}`, page = s.signedOut ? signedOut : signedIn.page;
@@ -172,7 +175,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
         const f = await focusWalk(page, s.root);
         const places = (counts: Counts, prefix: string): Counts => Object.fromEntries(Object.entries(counts).map(([p, n]) => [`${prefix} ${name} ${p}`, n]));
         const overflow: Counts = {};
-        for (const x of m.over as string[]) { const p = x.replace(/ (right=\d+|scrolls sideways .*)$/, ""); overflow[p] = (overflow[p] ?? 0) + 1; }
+        for (const x of m.overAll as string[]) { const p = placeOf(x); overflow[p] = (overflow[p] ?? 0) + 1; }
         if (m.pageX > 0) overflow["the page scrolls sideways"] = 1;
         const found: Known = { overflow: places(overflow, c.device), contrast: places(k.low, c.theme), tap: c.device === "phone" ? places(m.small, c.device) : {}, focus: places(f.hidden, c.device) };
         const detail: Record<string, unknown> = { overflow: m.over, contrast: k.detail };
