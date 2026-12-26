@@ -158,7 +158,7 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 
   For two-way messaging, run `node dist/connect/assistant-daemon.js https://YOUR_HOST PRIVATE_DIRECTORY` with the token on standard input. Only one assistant can subscribe at a time. Revoke the old token before switching. A `pending` event means a message is stored locally. Your assistant needs an integration to read it. The MCP connector alone does not wake the assistant. Full walkthrough: [Connect Muse to your AgEnD personal assistant](https://songsid.github.io/AgEnD/docs/personal-assistant/).
 
-  For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
+  For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In **Settings → Access & security → Personal assistant**, the token's last use shows recent activity. Revoke that token to disconnect the helper.
 
 ![Access & security tab in the example Fleet](../website/public/assets/settings-guide/access.en.png)
 
