@@ -4,7 +4,8 @@ import {
 } from "./prompts/registry.js";
 /**
  * #1386: the fleet side of "Needs you". One derivation (needs-you.ts), recomputed on change, rendered to:
- * - each world's live message in its General and, optionally, its admins' DMs — only that world's items (§5.0, §5);
+ * - each world's live message in its General and, optionally, its admins' DMs — only that world's items (§5.0, §5), and
+ *   the fleet's own items in every world that has fleet admins (M-5657);
  * - the web, globally: SSE `needs` and a `needs` field on /ui/poll (§6).
  * Plus Acknowledge for delivery items, from a world's live message (its admins, its items) or from the web (any); and
  * for task board cards (#2246 step 3), Confirm, Send back and Answer from the live message — the two that need words
@@ -29,6 +30,7 @@ import {
   deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
   type BackendSignInInput, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
+import { BACKEND_LABELS } from "./interaction-observation.js";
 import { GroupMembership, topicUrl } from "./topic-link.js";
 import { NeedsYouLiveMessage, canonicalTarget, samePlace, type LiveAcks, type LivePointer, type LiveTarget } from "./needs-you-live.js";
 
@@ -70,6 +72,11 @@ export interface NeedsYouHubContext {
   /** The live world owning an instance, or undefined. */
   ownerOf(instance: string): string | undefined;
   worlds(): NeedsYouWorld[];
+  /**
+   * M-5657: this instance has no chat of its own by design (it runs through the Windows Runtime), so its items are the
+   * fleet's. Never true for one whose bot is not connected: that stays on the web, not in another bot's chat.
+   */
+  withoutChat?(instance: string): boolean;
   /** Where a world's fleet notices go (its General), or null. */
   noticeTarget(world: string): LiveTarget | null;
   /** #2352: an instance's own channel (its topic in its world's group, or its ClassicBot room), or null. */
@@ -191,6 +198,8 @@ interface AckEntry {
   quotaAck?: QuotaGroup;
   card?: { code: string; version: number };
   instance: string;
+  /** The world the item names itself, when it has no instance to ask about (a missed message without one). */
+  itemOwner?: string;
   /** #2352: the lane whose message showed it (absent: General). */
   lane?: string;
 }
@@ -215,7 +224,7 @@ export interface AckCallback {
 }
 
 /** What the web receives: the items without their chat coordinates or internal grouping scratch fields. */
-export type WebNeedsItem = Omit<NeedsYouItem, "promptAt" | "deliveryIds" | "usageAccount">;
+export type WebNeedsItem = Omit<NeedsYouItem, "promptAt" | "deliveryIds" | "usageAccount" | "fleetWide">;
 
 /** What a renderer is built for, besides its adapter: platform and group. */
 function placeKey(place: WorldPlace): string {
@@ -227,6 +236,23 @@ export function liveKey(world: string, lane: string | null): string {
   return lane ? `${world}#lane:${lane}` : world;
 }
 const LANE_SEP = "#lane:";
+
+/** M-5657: the kinds of item without an instance that chats list. A kind that is not named here stays on the web. */
+const FLEET_WIDE_REASONS: ReadonlySet<NeedsYouItem["reason"]> = new Set<NeedsYouItem["reason"]>([
+  "config_invalid", "config_fallback", "compatibility", "backend_signin", "host_health", "tmux_hold",
+  "hub_access", "hub_unavailable", "hub_member_unavailable", "hub_execution_hold",
+  "task_review", "task_blocked", "task_stalled",
+]);
+
+/**
+ * Whether chats list this item without an instance. Two of the named kinds have a case that stays on the web: an offer
+ * to turn on host monitoring (nothing waits), and an update's own "starting agents" (it says why an open page gets no
+ * answer, and is gone in a moment). A failed Runtime update has no reason of its own (`dialog`, for older pages).
+ */
+function chatListsFleetItem(item: NeedsYouItem): boolean {
+  if (item.id === "host:monitoring-suggestion" || item.id.startsWith("tmux-hold:-:update:")) return false;
+  return item.runtimeUpdate === true || FLEET_WIDE_REASONS.has(item.reason);
+}
 
 export class NeedsYouHub {
   private items: NeedsYouItem[] = [];
@@ -392,7 +418,7 @@ export class NeedsYouHub {
   /** The current list for the web (global, §5.0). */
   webItems(): WebNeedsItem[] {
     const digested = deliveryDigest(this.quotaDigestFor(this.items, this.ctx.now()));
-    return digested.map(({ promptAt: _promptAt, deliveryIds, usageAccount: _usageAccount, ...row }) => {
+    return digested.map(({ promptAt: _promptAt, deliveryIds, usageAccount: _usageAccount, fleetWide: _fleetWide, ...row }) => {
       if (row.quotaGroup) {
         this.webQuotaGroups.delete(row.id);
         this.webQuotaGroups.set(row.id, row.quotaGroup);
@@ -435,6 +461,10 @@ export class NeedsYouHub {
 
     this.items.push(...(this.ctx.compatibilityUpdates?.() ?? []));
     this.items.push(...(this.ctx.hostAlerts?.() ?? []));
+    for (const item of this.items) {
+      const home = item.lane ?? item.instance;
+      if (item.owner === undefined && this.isFleets(home) && (home !== "" || chatListsFleetItem(item))) item.fleetWide = true;
+    }
     if (this.seeded) this.pruneQuotaAcks();
     const webSig = renderSignature(this.quotaDigestFor(this.items, now), now);
     if (webSig !== this.webSignature) {
@@ -468,7 +498,7 @@ export class NeedsYouHub {
     this.seeded = true;
     const saved = settings.liveMessage ? Object.keys(this.readPointers()) : [];
     for (const world of worlds) {
-      const mine = this.quotaDigestFor(itemsForWorld(this.items, world.id), now);
+      const mine = this.quotaDigestFor(itemsForWorld(this.items, world.id, this.hasAdmins(world.id)), now);
       if (seeding) this.dmSeen.set(world.id, new Set(mine.map(i => i.id)));
       if (settings.liveMessage) {
         // General, every lane with cards now, and every lane whose message is still out there (from before a restart,
@@ -478,7 +508,7 @@ export class NeedsYouHub {
         for (const [, pinned] of this.live) if (pinned.world === world.id && pinned.lane !== null) lanes.add(pinned.lane);
         for (const lane of [null, ...[...lanes].filter(l => this.laneUsable(l, world.id))]) {
           const key = liveKey(world.id, lane);
-          const listed = this.quotaDigestFor(itemsForLane(this.items, world.id, lane), now);
+          const listed = this.quotaDigestFor(itemsForLane(this.items, world.id, lane, this.listsFleetWide(world)), now);
           if (seeding) this.worldSeen.set(key, new Set(listed.map(i => i.id)));
           const seen = this.worldSeen.get(key) ?? new Set<string>();
           const fresh = listed.filter(i => !i.quiet && !seen.has(i.id));
@@ -488,7 +518,8 @@ export class NeedsYouHub {
             pinned = { renderer: this.makeLive(world, lane), adapter: world.adapter, placeKey: placeKey(world.place), world: world.id, lane };
             this.live.set(key, pinned);
           }
-          const sig = renderSignature(listed, now);
+          // The chat's line names an alert, not its reading: a new sample is no change of the list.
+          const sig = renderSignature(listed.map(({ hostAlert: _hostAlert, ...item }) => item), now);
           if (sig !== this.worldSignature.get(key)) {
             this.worldSignature.set(key, sig);
             pinned.renderer.changed(fresh.length > 0);
@@ -497,6 +528,44 @@ export class NeedsYouHub {
       }
       if (settings.dm) this.queueDms(world, mine, now);
     }
+  }
+
+  // ── Whose item it is (§5.0, M-5657) ────────────────────────────────────────────────────────────────────────
+
+  /** An item placed here is the fleet's, not one bot's: it names no instance, or one without a chat of its own. */
+  private isFleets(home: string): boolean {
+    return home === "" || this.ctx.withoutChat?.(home) === true;
+  }
+
+  /** The fleet's own items are for its admins: a live world whose own list names at least one. */
+  private hasAdmins(world: string): boolean {
+    return this.ctx.worlds().some(w => w.id === world) && this.ctx.fleetAdmins(world).length > 0;
+  }
+
+  /** Two bots may share one room (one group, one General): the first one lists the fleet's items there, once. */
+  private listsFleetWide(world: NeedsYouWorld): boolean {
+    if (!this.hasAdmins(world.id)) return false;
+    const target = this.ctx.noticeTarget(world.id);
+    if (!target) return false;
+    const first = this.ctx.worlds().find(w => {
+      if (w.place.type !== world.place.type || !this.hasAdmins(w.id)) return false;
+      const other = this.ctx.noticeTarget(w.id);
+      return !!other && samePlace(canonicalTarget(other), canonicalTarget(target));
+    });
+    return first?.id === world.id;
+  }
+
+  /**
+   * Whether an item is `world`'s NOW — asked of the fleet at every click, reply and DM, never taken from the last
+   * derivation (#1398 review): its lane's or instance's world; the world it names itself when it has no instance; and
+   * the fleet's own items in any world with fleet admins.
+   */
+  private inWorld(p: { instance: string; lane?: string; owner?: string }, world: string): boolean {
+    const home = p.lane ?? p.instance;
+    if (!home && p.owner !== undefined) return p.owner === world;
+    const owner = home ? this.ctx.ownerOf(home) : undefined;
+    if (owner !== undefined) return owner === world;
+    return this.isFleets(home) && this.hasAdmins(world);
   }
 
   // ── Live messages ──────────────────────────────────────────────────────────────────────────────────────────
@@ -571,6 +640,12 @@ export class NeedsYouHub {
     if (item.hubUnanswered) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_unanswered",
       item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, formatQuotaResetTime(item.since, this.ctx.now())), this.ctx.t("needs.hub_unanswered_step"));
     if (item.reason === "deliveries_held" || item.reason === "unsent_text") return this.ctx.t("needs.deliveries_held_line", this.ctx.t(`needs.reason.${item.reason}`), this.ctx.t(`needs.${item.reason}_step`));
+    if (item.signInChecklist) return this.ctx.t("needs.reason_line", this.ctx.t("needs.reason.backend_signin"), BACKEND_LABELS[item.signInChecklist.backend] ?? item.signInChecklist.backend);
+    if (item.reason === "hub_access") return this.ctx.t("needs.hub_access_line");
+    // A fleet-wide card says which one and why it waits: its title and question are people's own words, for the web.
+    if (item.fleetWide && item.card) return this.ctx.t("needs.reason_line", this.ctx.t(`needs.reason.${item.reason}`), item.card.code);
+    if (item.type === "host" || item.reason === "hub_unavailable" || item.reason === "hub_member_unavailable")
+      return this.ctx.t("needs.reason_line", this.ctx.t(`needs.reason.${item.reason}`), item.detail);
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
       : this.ctx.t(`needs.reason.${item.kiroChoice ? "kiro_choice" : item.reason}`);
@@ -604,10 +679,10 @@ export class NeedsYouHub {
       worldExists: () => ctx.worlds().some(w => w.id === world.id && w.adapter === world.adapter && placeKey(w.place) === placeKey(world.place)),
       content: () => {
         const now = ctx.now();
-        const mine = deliveryDigest(this.quotaDigestFor(itemsForLane(this.items, world.id, lane), now));
+        const mine = deliveryDigest(this.quotaDigestFor(itemsForLane(this.items, world.id, lane, this.listsFleetWide(world)), now));
         const lines = mine.map(item => ({
           item, title: this.lineTitle(item, now),
-          link: item.promptAt ? messageLink(world.place, item.promptAt) : instanceLink(world.place, ctx.instanceTopic(item.instance)),
+          link: item.fleetWide ? undefined : item.promptAt ? messageLink(world.place, item.promptAt) : instanceLink(world.place, ctx.instanceTopic(item.instance)),
           ...(item.instance && ctx.instanceName ? { name: ctx.instanceName(item.instance) } : {}),
         }));
         const rendered = renderLiveMessage(lines, now, (k, ...a) => ctx.t(k, ...a), lane ? "needs.live_header_lane" : "needs.live_header");
@@ -644,6 +719,7 @@ export class NeedsYouHub {
         ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
         ...(item.deliveryIds ? { deliveryIds: item.deliveryIds } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
+        ...(!item.instance && item.owner !== undefined ? { itemOwner: item.owner } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
         ...(item.quotaGroup ? { quotaAck: item.quotaGroup } : {}),
       };
@@ -658,6 +734,7 @@ export class NeedsYouHub {
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
       if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.type !== "task" || !item.card || item.reason === "task_stalled") return [];   // #3647: nothing to answer here
+      if (item.fleetWide && item.reason === "task_blocked") return [];   // its question is not shown here, so neither is Answer
       const code = item.card.code;
       return item.reason === "task_review"
         ? [mint(item, "confirm", this.ctx.t("needs.task_confirm_button", code)), mint(item, "back", this.ctx.t("needs.task_back_button", code))]
@@ -695,12 +772,12 @@ export class NeedsYouHub {
     // §5.0: the item must still belong to this world — for a laned card, its lane's world (#2352);
     // for an account-level quota group, filter agents to those still owned by this world at click time.
     const scopedQuotaAck = entry.quotaAck ? (() => {
-      const agents = entry.quotaAck.agents.filter(agent => this.ctx.ownerOf(agent) === adapterId);
+      const agents = entry.quotaAck.agents.filter(agent => this.inWorld({ instance: agent }, adapterId));
       if (agents.length === 0) return null;
-      const resumeFailedAgents = entry.quotaAck.resumeFailedAgents.filter(agent => this.ctx.ownerOf(agent) === adapterId);
+      const resumeFailedAgents = entry.quotaAck.resumeFailedAgents.filter(agent => this.inWorld({ instance: agent }, adapterId));
       return { ...entry.quotaAck, agents, resumeFailedAgents, stateHash: quotaStateHash(entry.quotaAck.accountKey, agents, resumeFailedAgents) };
     })() : undefined;
-    const ownedByWorld = entry.quotaAck ? scopedQuotaAck !== null : this.ctx.ownerOf(entry.lane ?? entry.instance) === adapterId;
+    const ownedByWorld = entry.quotaAck ? scopedQuotaAck !== null : this.inWorld({ instance: entry.instance, lane: entry.lane, owner: entry.itemOwner }, adapterId);
     if (!ownedByWorld) { data.ack?.(this.ctx.t("needs.ack_not_this_world")); return true; }
     // #2352: and a card must still wait where this button showed it (its lead or dispatcher changed: elsewhere now).
     // #2355 review: read now — the card's route (a lead changed) and the list's place (a lane's topic moved or went).
@@ -779,7 +856,7 @@ export class NeedsYouHub {
    * moved to another world, a replaced connection, a new notice room).
    */
   private stillHere(p: { world: string; instance: string; lane?: string; code?: string; adapter: ChannelAdapter; placeKey: string; chatId: string; threadId?: string }): boolean {
-    if (this.ctx.ownerOf(p.lane ?? p.instance) !== p.world) return false;
+    if (!this.inWorld(p, p.world)) return false;
     const now = this.ctx.worlds().find(w => w.id === p.world);
     if (!now || now.adapter !== p.adapter || placeKey(now.place) !== p.placeKey) return false;
     // #2352: the card still waits in this lane, and the lane's (or General's) place is still where the prompt is.
@@ -1032,7 +1109,7 @@ export class NeedsYouHub {
     const world = this.ctx.worlds().find(w => w.id === worldId);
     if (!world || !world.adapter.sendDirect) return;
     // Owned by this world NOW — asked of the fleet per item, not taken from the last derivation (#1398 review r2).
-    const worldOwned = () => this.quotaDigestFor(this.items.filter(i => this.ctx.ownerOf(i.instance) === worldId), this.ctx.now());
+    const worldOwned = () => this.quotaDigestFor(this.items.filter(i => this.inWorld(i, worldId)), this.ctx.now());
     const still = worldOwned().filter(i => ids.has(i.id));
     if (still.length === 0) return;
     this.dmLastAt.set(worldId, this.ctx.mono());
@@ -1060,7 +1137,7 @@ export class NeedsYouHub {
     const now = this.ctx.now();
     const rows = deliveryDigest(items);
     return [this.ctx.t("needs.dm_header", rows.length), ...rows.slice(0, 10).map(item => {
-      const link = !linked ? undefined
+      const link = !linked || item.fleetWide ? undefined
         : item.promptAt ? messageLink(place, item.promptAt) : topicUrl(place, this.ctx.instanceTopic(item.instance));
       const prefix = item.instance ? `${item.instance} — ` : "";
       return `• ${prefix}${this.lineTitle(item, now)}${item.deliveryCount ? ` (${digestAge(item, now)})` : ""}${link ? ` · ${link}` : ""}`;
