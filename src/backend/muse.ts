@@ -1292,7 +1292,7 @@ export function readMuseApprovalCard(pane: string): RemoteQuestionCard | null {
     const row = screen[i]!.trimEnd();
     if (!row.trim()) continue;
     if (MUSE_OMITTED_BODY_ROW.test(row)) return null;
-    if (!/^ {2}\S/.test(row)) return null;
+    if (!/^ {2,}\S/.test(row)) return null;
     if (/Change approval defaults in \/permissions/.test(row)) return null;
     if (MUSE_CARD_CURSOR_OPT.test(row)) return null;
     rawBodyLines.push(row);
@@ -1385,12 +1385,12 @@ export function readMuseLocalWorkQuitCard(pane: string): RemoteQuestionCard | nu
   }
   if (headingCount !== 1) return null;
 
-  // Every non-blank body row between heading and option 1 must be 2-space indented (zero col-0 rows).
+  // Every non-blank body row between heading and option 1 must be at least 2-space indented (zero col-0 rows).
   const bodyLines: string[] = [];
   for (let i = headIdx + 1; i < opt1Idx; i++) {
     const row = screen[i]!.trimEnd();
     if (!row.trim()) continue;
-    if (!/^ {2}\S/.test(row)) return null;
+    if (!/^ {2,}\S/.test(row)) return null;
     bodyLines.push(row);
   }
   if (bodyLines.length === 0) return null;
