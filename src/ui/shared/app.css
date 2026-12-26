@@ -6263,8 +6263,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
    tap puts away — and none shows while the keyboard is up. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .toasts .toast { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--r-full); padding: var(--s-1) var(--s-3); font-size: var(--fs-sm); cursor: pointer; }
-  .kb-open .toasts { display: none; }
+  .kb-open .toasts, .shell[data-kb-still] .toasts { display: none; }
 }
+/* M-5688 (keyboard-move.js, a trial): the page stays as it is under the keyboard and only the input box moves. The dock keeps
+   its height meanwhile, so a draft that wraps grows the box upwards and no message moves. */
+.shell .composer-box[data-kb-lifted], .shell .sidebar .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); box-shadow: var(--shadow-2); }
+.shell .composer-box[data-kb-lifted] .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 160px))); }
+.dock[data-kb-held] { display: flex; flex-direction: column; justify-content: flex-end; }
+.dock[data-kb-held] > .dock-col { width: 100%; flex: none; }
 
 /* ── M-3339: contact authorizations (contact-permissions.js, contact-authorizations.js, the chat badge, Needs you) ── */
 .contact-pill { display: inline-flex; align-items: center; gap: var(--s-1); padding: 1px var(--s-2); border-radius: 999px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); border: 1px solid transparent; }

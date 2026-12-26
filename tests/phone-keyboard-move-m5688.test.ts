@@ -1,0 +1,125 @@
+/**
+ * M-5688 (the user, iPhone: the page moves after the keyboard, not with it): this browser's choice of what moves when a phone's
+ * keyboard opens. "push" is as ever; "box" lifts only the input box, at the focus, and never resizes the page; "native" leaves
+ * it to the phone. The real Shell on a fake visualViewport that reports the keyboard late, as iOS does. What it looks like on
+ * a real iPhone no test here can say.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
+const Stub = { Component: () => h("div", {}, h("div", { class: "dock", id: "dock" }, h("div", { class: "dock-col" }, h("div", { class: "composer-box", id: "cbox" }, h("textarea", { id: "box" }), h("button", { id: "send", type: "button" }, "Send")))), h("textarea", { id: "other" })) };
+
+async function phone(mode: string | null) {
+  const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1", ...(mode ? { agend_kb_move: mode } : {}) }, matchNarrow: true }); mounted.push(pg);
+  (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || /pointer:\s*coarse/.test(q), addEventListener() {}, removeEventListener() {} });
+  const subs = new Map<string, Set<() => void>>(), on = (n: string) => { if (!subs.has(n)) subs.set(n, new Set()); return subs.get(n)!; };
+  const vv = { width: 390, height: 844, offsetTop: 0, scale: 1, addEventListener: (n: string, f: () => void) => { on(n).add(f); }, removeEventListener: (n: string, f: () => void) => { on(n).delete(f); } };
+  const scrolls: number[] = [];
+  const view = async (px: number, top = 0) => { vv.height = px; vv.offsetTop = top; for (const f of [...on("resize"), ...on("scroll")]) f(); await settle(); };
+  pg.window.visualViewport = vv; pg.window.innerHeight = 844; pg.window.scrollTo = (_x: number, y: number) => { scrolls.push(y); };
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+  const { startRouter } = await import("/assets/app-nav.js"), { applyStatus } = await import("/assets/app-store.js");
+  const shell = await import("/assets/app-shell.js"), move = await import("/assets/keyboard-move.js");
+  shell.shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+  startRouter(pg.window); applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }, { name: "web-two", status: "running", backend: "claude-code" }] });
+  await pg.mount(h(shell.Shell, { panels: new Map(["chat", "view", "fleet", "settings", "needs"].map(k => [k, Stub])), onNewInstance() {} })); await settle(3);
+  const q = (sel: string) => pg.root.querySelector(sel) as any, slides: Array<[string, string, number]> = [];
+  const place = (el: any, bottom: number, height: number) => {
+    // As a browser: the box with the transform it has (app.css), where the lift put it.
+    el.getBoundingClientRect = () => { const b = bottom - (parseFloat(el.style["--kb-lift"]) || 0); return { top: b - height, bottom: b, height, left: 0, right: 390, width: 390 }; };
+    el.animate = (frames: any[], o: any) => { const run = { cancel() {}, onfinish: null as any }; slides.push([frames[0].transform, frames[1].transform, o.duration]); setTimeout(() => run.onfinish?.(), 0); return run; };
+  };
+  place(q("#cbox"), 810, 60); q("#dock").getBoundingClientRect = () => ({ top: 740, bottom: 844, height: 104 });
+  const heights: Array<string | null> = [], el = q(".shell");
+  const look = () => { heights.push(el.style.height || null); };
+  const field = (sel: string) => {
+    const f = q(sel);
+    return { el: f, focus: async () => { f.focus(); fire(f, "focusin"); look(); }, leave: async () => { f.blur(); fire(f, "focusout"); look(); } };
+  };
+  const lifted = (sel = "#cbox") => ({ on: q(sel).getAttribute("data-kb-lifted") !== null, by: q(sel).style["--kb-lift"] || null });
+  const state = () => { look(); return { height: el.style.height || null, kbOpen: el.classList.contains("kb-open"), still: el.getAttribute("data-kb-still") !== null }; };
+  return { pg, q, view, field, lifted, state, slides, scrolls, heights, place, shell, move, wait: (ms: number) => new Promise(r => setTimeout(r, ms)) };
+}
+const STILL = { height: "844px", kbOpen: false, still: true };
+
+describe("box: only the input box moves", () => {
+  it("lifted at the focus, before any reading of the view; the late reading corrects the box; the page never changes its size", async () => {
+    const p = await phone("box"), f = p.field("#box");
+    await f.focus();
+    expect(p.lifted(), "844 − 43 % estimate: 481 px in view, 8 px above it").toEqual({ on: true, by: `${810 - 481 + 8}px` });
+    expect(p.q("#dock").style.height, "the dock keeps its height, so a longer draft moves no message").toBe("104px");
+    await settle(); expect(p.state()).toEqual(STILL);
+    await p.view(500); expect([p.lifted().by, p.state()], "iOS's own reading").toEqual([`${810 - 500 + 8}px`, STILL]);
+    await p.wait(900); expect([p.lifted().by, p.state()]).toEqual(["318px", STILL]);
+    await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
+    await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
+    expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
+    expect(p.slides.map(([a, b]) => [a, b]), "up with the keyboard, a correction, and down with it").toEqual([["translateY(0px)", "translateY(-337px)"], ["translateY(-337px)", "translateY(-318px)"], ["translateY(-318px)", "translateY(0px)"]]);
+  });
+  it("the next time it goes straight to where this phone's keyboard was", async () => {
+    const p = await phone("box"), f = p.field("#box");
+    await f.focus(); await p.view(500); await p.wait(850); await f.leave(); await p.view(844); await p.wait(900);
+    await f.focus(); expect(p.lifted().by).toBe("318px"); await p.view(500); expect(p.slides.length, "nothing left to correct").toBe(4);
+  });
+  it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
+    const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.view(500); await p.wait(850); const n = p.slides.length;
+    for (const [px, top] of [[494, 0], [500, 6], [456, 0], [500, 0]] as const) { await p.view(px, top); expect(p.lifted().by).toBe("318px"); }
+    expect([p.slides.length, p.state()]).toEqual([n, STILL]);
+  });
+  it("no keyboard comes (a hardware one): the box goes back to its own place", async () => {
+    const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.wait(1500);
+    expect(p.lifted().by).toBe("0px");
+  });
+  it("the box stays the same one: the draft, the focus, and Send under the finger", async () => {
+    const p = await phone("box"), f = p.field("#box"), T = { pointerType: "touch" }; f.el.value = "half a sentence";
+    await f.focus(); await p.view(500); await p.wait(850);
+    expect([p.q("#box") === f.el, f.el.value, (p.pg.root.ownerDocument ?? document).activeElement === f.el]).toEqual([true, "half a sentence", true]);
+    const send = p.q("#send"); fire(send, "pointerdown", T); fire(send, "pointerup", T); f.el.blur(); fire(f.el, "focusout"); send.focus();
+    expect(p.lifted().by, "held until the tap's click").toBe("318px"); fire(send, "click"); await p.wait(30); expect(p.lifted().on).toBe(false);
+  });
+  it("the sidebar's filter row is lifted too, and the sidebar keeps its whole height", async () => {
+    const p = await phone("box"); p.shell.openDrawer(); await settle(); p.place(p.q(".v-filter"), 779, 60);
+    await p.field("#filterInput").focus();
+    expect([p.lifted(".v-filter"), p.state(), p.q(".shell").getAttribute("data-kb-left")]).toEqual([{ on: true, by: `${779 - 481}px` }, STILL, "tall"]);
+  });
+  it("any other field: as ever, the page moves up", async () => {
+    const p = await phone("box"), f = p.field("#other"); await f.focus(); await p.view(480); await p.wait(850);
+    expect(p.state()).toEqual({ height: "480px", kbOpen: true, still: false }); expect(p.lifted().on).toBe(false);
+  });
+});
+
+describe("native: the phone moves the page", () => {
+  it("nothing is resized, lifted or scrolled back while typing; a scroll the phone left behind is undone afterwards", async () => {
+    const p = await phone("native"), f = p.field("#box"); await f.focus(); await p.view(500, 340); await p.wait(850); await p.view(500, 300);
+    expect([p.state(), p.lifted().on, p.scrolls]).toEqual([STILL, false, []]);
+    await f.leave(); await p.view(844, 12); expect(p.scrolls).toEqual([]); await p.wait(950);
+    expect([p.state(), p.scrolls]).toEqual([{ height: null, kbOpen: false, still: false }, [0]]);
+  });
+});
+
+describe("the choice", () => {
+  it("none, or one this version doesn't know: the page moves up, as ever", async () => {
+    for (const mode of [null, "sideways"]) {
+      const p = await phone(mode), f = p.field("#box"); await f.focus(); expect(p.lifted().on).toBe(false);
+      await p.view(480); await p.wait(850); expect([p.move.kbMoveStore.get().mode, p.state()], String(mode)).toEqual(["push", { height: "480px", kbOpen: true, still: false }]);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+  it("kept in this browser; the default leaves nothing behind; the page's own size under the keyboard goes with it", async () => {
+    const p = await phone(null), served = "width=device-width, interactive-widget=resizes-content", doc = (globalThis as any).document, was = doc.querySelector, meta = { c: served, getAttribute: () => meta.c, setAttribute: (_: string, v: string) => { meta.c = v; } };
+    doc.querySelector = (s: string) => (s === 'meta[name="viewport"]' ? meta : was.call(doc, s));
+    try {
+      p.move.setKbMove("box"); expect([p.pg.storage.get("agend_kb_move"), meta.c]).toEqual(["box", "width=device-width, interactive-widget=resizes-visual"]);
+      p.move.setKbMove("nonsense"); expect(p.move.kbMoveStore.get().mode).toBe("box");
+      p.move.setKbMove("push"); expect([p.pg.storage.has("agend_kb_move"), meta.c]).toEqual([false, served]);
+    } finally { doc.querySelector = was; }
+  });
+  it("the served page has the size rule the choice swaps", () => {
+    expect(readFileSync(join(import.meta.dirname, "..", "src", "ui", "app.html"), "utf8")).toMatch(/<meta name="viewport" content="[^"]*interactive-widget=resizes-content/);
+  });
+});

@@ -29,6 +29,7 @@ import { UpdateLine } from "./app-update.js";
 import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
+import { createLift, initKbMove, keepsPage, kbMoveStore, liftHost } from "./keyboard-move.js";
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SIDEBAR_W, SidebarResize as CoreSidebarResize, clampSidebarWidth, closeDialog, closeDrawer,
@@ -1334,7 +1335,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   const nav = useStore(navStore);
   const shell = useStore(shellStore);
   const root = useRef(null);
-  useLayoutEffect(() => { initSettingsContentWidth(); }, []);
+  useLayoutEffect(() => { initSettingsContentWidth(); initKbMove(); }, []);
   // M-4381 PR2: a quiet reload says why, once, as the new page shows.
   useEffect(() => { showCarriedNotice(); }, []);
   usePageTheme(root, nav.route);
@@ -1455,12 +1456,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
     const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
       && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX && visible();
+    /** The keyboard this phone last showed in this orientation, or an estimate before one was seen. */
+    const seenHere = {};                                               // M-5688: read on this page, also in a Safari tab (not kept)
+    const kbGuess = () => {
+      const seen = Number(seenHere[orientation()] ?? kbLearned()[orientation()]);
+      return seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+    };
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
       if (!unreported(typing)) return vv.height;
-      const seen = Number(kbLearned()[orientation()]);
-      const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
-      return Math.max(tallest - kb, Math.round(tallest / 4));
+      return Math.max(tallest - kbGuess(), Math.round(tallest / 4));
     };
     // M-3265 (the user, iPhone, beta.9: typing flickers again): with M-3244 the shell follows an IME's candidate bar (the view
     // a bar shorter) mid-composition, and once the composition ended the bar went and the shell grew back after the 300 ms
@@ -1494,8 +1499,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
-    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
+    // M-5688: "still": while a field is typed in, the page keeps its whole size (this browser's choice: keyboard-move.js); what
+    // the fit works out below is then only where the keyboard is, for the lifted box. The page may be short all the same (iOS),
+    // so what data-kb-left says for the sidebar holds there too.
+    let still = false; const lift = createLift();
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", (still ? tallest : fitH) > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1525,13 +1534,21 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // says for the moment: a reading that dips must not hand the height back to the stylesheet for one frame.
       const typingNow = coarse() && isTextEntry(document.activeElement);
       const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
-      if (!on) { unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return; }
+      if (!on) {
+        if (still && kbMoveStore.get().mode === "native") unpan(Number(vv.offsetTop) || 0);   // the phone's own scroll, if it stayed
+        unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return;
+      }
       // M-3244 (the user, iPhone, Zhuyin): while an IME composes, the keyboard's state waits for compositionend (check) — the
       // shell's height does not. The keyboard coming up, or its candidate bar, mid-composition made the view shorter while the
       // shell kept the height it had (the whole screen, or the view before the bar), and the box sat under the keyboard for
       // the whole composition. Composing, the shell follows a view that got shorter; it grows back only once the IME is done.
       const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
-      const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
+      if (typingNow) still = keepsPage(document.activeElement);
+      const host = typingNow && still && kbMoveStore.get().mode === "box" ? liftHost(document.activeElement) : null;
+      // M-5688: no reading yet, the keyboard on its way: the box goes where this phone's keyboard was last.
+      let seen = Math.round(viewHeight(typingNow));
+      if (host && now() < followUntil && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
+      const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
       if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }   // a nudge
@@ -1559,17 +1576,20 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // grown (its reading came first) means the keyboard has gone — at once.
       const left = leaving && !typingNow && !composingNow;
       const gone = left && tallest > h;
-      if (gone && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
+      if (gone && !still && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
-      kbLeft(el, left);
+      kbLeft(el, left || still);
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
       if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
-      el.style.setProperty("height", `${fitH}px`);
-      el.style.setProperty("--view-h", `${fitH}px`);   // M-4055: the composer's box keeps to this view (app.css)
+      const shellH = still ? tallest : fitH;
+      el.style.setProperty("height", `${shellH}px`);
+      el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
-      unpan(top);
+      if (still && typingNow) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
+      if (host) lift.raise(host, fitH); else lift.drop();
+      if (!(still && kbMoveStore.get().mode === "native")) unpan(top);
     };
     const follow = () => {
       if (!frame || !coarse()) return;
@@ -1597,6 +1617,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
       const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
       if (reading) turned = false;
+      if (reading && unzoomed() && kbMoveStore.get().mode === "box") seenHere[orientation()] = Math.round(tallest - h);
       if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
@@ -1615,7 +1636,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         }
       } else downSince = 0;
       upLowest = up ? (was ? Math.min(upLowest, h) : h) : 0;
-      if (up !== was) shellStore.set({ keyboard: up });
+      // M-5688: with the page kept as it is, kb-open is not drawn: what it hides or pads would move the page.
+      const kept = up && typing && keepsPage(document.activeElement);
+      if (up !== was || kept !== !!shellStore.get().kbStill) shellStore.set({ keyboard: up, kbStill: kept });
       fit();
     };
     // #4894 (a phone's first tap on a tab, right after typing in a search, did nothing): a tap moves the focus at its
@@ -1667,6 +1690,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
       if (leaving) follow();
+      // M-5688: the same for a field that takes the focus where the page stays: the box is lifted now, before iOS looks for it.
+      else if (e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       check(); follow();
     };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
@@ -1719,7 +1744,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
-      unfit(root.current);
+      unfit(root.current); lift.drop(true);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
     };
   }, []);
@@ -1730,7 +1755,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   const popout = hub ? shell.hubPopout === true : shell.popout === true && !!openInstanceOf(nav.route);
   // M-3115: an agent's own pages (its chat, View, Log, Details) — a phone shows them without the bottom tabs.
   const inAgent = !!openInstanceOf(nav.route);
-  const cls = ["shell", popout ? "chat-popout" : "", shell.collapsed ? "sb-collapsed" : "", shell.drawer ? "sb-open" : "", shell.keyboard ? "kb-open" : "", guest ? "guest" : "", inAgent ? "in-agent" : ""].filter(Boolean).join(" ");
+  const cls = ["shell", popout ? "chat-popout" : "", shell.collapsed ? "sb-collapsed" : "", shell.drawer ? "sb-open" : "", shell.keyboard && !shell.kbStill ? "kb-open" : "", guest ? "guest" : "", inAgent ? "in-agent" : ""].filter(Boolean).join(" ");
   return html`<div ref=${root} class=${cls}>
     <a data-trust="navigation" class="skip" href="#main">${t("app.skip")}</a>
     ${popout ? null : html`<${Sidebar} route=${nav.route} onNewInstance=${onNewInstance} viewOnly=${viewOnly} />`}

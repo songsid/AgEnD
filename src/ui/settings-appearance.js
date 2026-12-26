@@ -7,6 +7,7 @@ import { recordEdit } from "/assets/text-undo.js";
 import { appStore, useStore } from "/assets/app-store.js";
 // #2978 merge: from their own module, never from the long-lived shell (a stale tab's shell lacks them).
 import { DEFAULT_SETTINGS_CONTENT_WIDTH, SETTINGS_CONTENT_WIDTHS, settingsContentWidthStore, setSettingsContentWidth } from "/assets/settings-width.js";
+import { KB_MOVES, kbMoveStore, setKbMove } from "/assets/keyboard-move.js";
 import { ModsCard } from "./settings-mods.js";
 import * as nav from "/assets/instance-nav.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -27,6 +28,12 @@ import { dateTimeText } from "/assets/clock-text.js";
 import "./settings-strings.js";
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
+register("kbMove", {
+  en: { label: "Phone keyboard", push: "The page moves up (default)", box: "Only the input box moves", native: "The phone moves the page",
+    hint: "What moves when the keyboard opens on a phone. This is a trial: try each one and see which looks best." },
+  "zh-TW": { label: "手機鍵盤", push: "畫面往上移（預設）", box: "只移動輸入框", native: "由手機移動畫面",
+    hint: "在手機上開啟鍵盤時，畫面如何移動。這是試用功能，可以每種都試試看。" },
+});
 register("settingsContentWidth", {
   en: {
     label: "Settings content width",
@@ -128,6 +135,7 @@ function ThemeModeCard() {
       <button type="button" class="btn s-theme-colours" onClick=${() => setColoursOpen(true)}>${t("app.themeChoose")}</button></div>
     ${coloursOpen ? html`<${ThemePicker} onClose=${() => { setColoursOpen(false); setPalette(globalThis.AgendTheme?.getPalette?.() || ""); }} />` : null}
     <${SettingsContentWidth} />
+    <${PhoneKeyboard} />
   </section>`;
 }
 
@@ -140,6 +148,18 @@ function SettingsContentWidth() {
       ${SETTINGS_CONTENT_WIDTHS.map((value) => html`<option key=${value} value=${value}>${t(`settingsContentWidth.${value === DEFAULT_SETTINGS_CONTENT_WIDTH ? "defaultOption" : "option"}`, value)}</option>`)}
     </select>
     <p id="settings-content-width-hint" class="sub">${t("settingsContentWidth.hint")}</p>
+  </div>`;
+}
+
+/** M-5688: what moves when a phone's keyboard opens, this browser's own (keyboard-move.js), as the width above. */
+function PhoneKeyboard() {
+  const { mode } = useStore(kbMoveStore);
+  return html`<div class="s-settings-content-width">
+    <label for="phone-keyboard">${t("kbMove.label")}<span class="s-scope">${t("settingsContentWidth.device")}</span></label>
+    <select id="phone-keyboard" value=${mode} aria-describedby="phone-keyboard-hint" onChange=${(event) => setKbMove(event.currentTarget.value)}>
+      ${KB_MOVES.map((value) => html`<option key=${value} value=${value}>${t(`kbMove.${value}`)}</option>`)}
+    </select>
+    <p id="phone-keyboard-hint" class="sub">${t("kbMove.hint")}</p>
   </div>`;
 }
 
