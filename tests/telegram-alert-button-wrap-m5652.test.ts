@@ -47,7 +47,7 @@ describe("M-5652: Telegram alert keyboards wrap into rows in notifyAlert and edi
   it("wraps 10 short buttons in notifyAlert into multiple rows (max 5/row, never >8) preserving order and labels", async () => {
     const { adapter, sendMessage } = makeTelegram();
     const choices = makeChoices(Array.from({ length: 10 }, (_, i) => String(i + 1)), "opt");
-    const alert: AlertData = { type: "permission", instanceName: "dev", message: "Choose an option", choices };
+    const alert: AlertData = { type: "interactive_prompt", instanceName: "dev", message: "Choose an option", choices };
 
     await adapter.notifyAlert("-100123", alert);
 
@@ -60,7 +60,7 @@ describe("M-5652: Telegram alert keyboards wrap into rows in notifyAlert and edi
   it("wraps 10 medium-label buttons in notifyAlert by label length without cramping", async () => {
     const { adapter, sendMessage } = makeTelegram();
     const choices = makeChoices(Array.from({ length: 10 }, (_, i) => `Option ${i + 1}`), "opt");
-    const alert: AlertData = { type: "permission", instanceName: "dev", message: "Choose an option", choices };
+    const alert: AlertData = { type: "interactive_prompt", instanceName: "dev", message: "Choose an option", choices };
 
     await adapter.notifyAlert("-100123", alert);
 
@@ -125,7 +125,7 @@ describe("M-5652: Telegram alert keyboards wrap into rows in notifyAlert and edi
       "Skip",
       "Back",
     ], "mix");
-    await adapter.notifyAlert("-100123", { type: "permission", instanceName: "dev", message: "Approve?", choices });
+    await adapter.notifyAlert("-100123", { type: "interactive_prompt", instanceName: "dev", message: "Approve?", choices });
 
     const rows = sendMessage.mock.calls[0]![2]!.reply_markup!.inline_keyboard;
     assertPreservedAndBounded(rows, choices, 8);
@@ -157,7 +157,7 @@ describe("M-5652: Telegram alert keyboards wrap into rows in notifyAlert and edi
     const ten = makeChoices(Array.from({ length: 10 }, (_, i) => `Option ${i + 1}`), "opt");
     const twelve = makeChoices(Array.from({ length: 12 }, (_, i) => `Ack ${i + 1}`), "ack");
 
-    await adapter.notifyAlert("g1", { type: "permission", instanceName: "dev", message: "Choose", choices: ten }, { threadId: "c1" });
+    await adapter.notifyAlert("g1", { type: "interactive_prompt", instanceName: "dev", message: "Choose", choices: ten }, { threadId: "c1" });
     await adapter.editAlert("g1", "m1", { type: "needs_you", instanceName: "", message: "Needs you", choices: twelve }, { threadId: "c1" });
 
     const sentRows = send.mock.calls[0]![0].components.map((r) => r.toJSON().components);
