@@ -5,7 +5,7 @@ import { toast } from "/assets/ui-toast.js";
 import { AudienceAdminCard } from "./hub-ai-apps.js";
 import { tp } from "/assets/page-share-strings.js";
 import { navigate } from "/assets/app-nav.js";
-import { SHARED_LINKS_PATH, linkTime } from "./hub-shared-links.js";
+import { SHARED_LINKS_PATH, askStop, linkTime } from "./hub-shared-links.js";
 
 register("hubPreviewShare", {
   en: {
@@ -123,7 +123,7 @@ function HubShareDialog({ preview, onClose, reload, max }) {
   const [atLimit, setAtLimit] = useState(false);   // 20 live links: the way to stop one is their list
   const { client, scope, input } = preview;
   const change = async () => {
-    if (busy) return;
+    if (busy || (result && !(await askStop(result.share)))) return;
     setBusy(true); setError("");
     if (result) {
       let stopped;

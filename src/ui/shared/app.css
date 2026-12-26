@@ -4458,7 +4458,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .os-form .check, .os-form .note { grid-column: 1 / -1; margin: 0; }
 .os-made { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .os-url { flex: 1 1 260px; min-width: 0; min-height: 40px; padding: var(--s-2) var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm);
-  background: var(--bg); color: var(--text); font-size: var(--fs-sm); outline: none; }
+  background: var(--bg); color: var(--text); font-size: var(--fs-sm); outline: none; text-overflow: ellipsis; }
 .os-url:focus { border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-dim); }
 .os-made .note { flex-basis: 100%; margin: 0; }
 .os-head { margin: var(--s-2) 0 0; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-2); }

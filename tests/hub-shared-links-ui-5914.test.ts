@@ -5,11 +5,14 @@ import { fire } from "./helpers/mini-dom.js";
 import { HUB_PREVIEW_SHARE_LIMITS } from "../src/hub/preview-shares.js";
 
 const mounted: AppPage[] = [];
+/** What the page asked, and the answer it gets (the harness answers the app's own dialog with globalThis.confirm). */
+let asked: string[] = [], yes = true;
 afterEach(() => { for (const pg of mounted.splice(0)) pg.restore(); });
 const share = { id: "0a1b2c3d", sharer: "Asker", title: "Q3 report", kind: "group", place: "Sales", createdAt: Date.UTC(2026, 11, 26, 4), expiresAt: Date.UTC(2027, 0, 25, 4) };
 
 async function open(lang = "en") {
-  const pg = page(); mounted.push(pg);
+  const pg = page(); mounted.push(pg); asked = []; yes = true;
+  (globalThis as any).confirm = (message: string) => { asked.push(message); return yes; };
   const i18n = await import("/assets/app-i18n.js");
   i18n.setLang(lang, { store: false });
   return pg;
@@ -37,18 +40,22 @@ describe("the share dialog", () => {
   });
 
   it("says when the link ends, and leads to the sharer's list", async () => {
-    const pg = await open(), { HubShareButton } = await import("/ui/js/hub-preview-sharing.js");
-    await pg.mount(h(HubShareButton, { preview: { client: client(), scope: "scope", input: {}, key: "k" }, Icon: () => null })); await settle(10);
+    const pg = await open(), { HubShareButton } = await import("/ui/js/hub-preview-sharing.js"), api = client();
+    await pg.mount(h(HubShareButton, { preview: { client: api, scope: "scope", input: {}, key: "k" }, Icon: () => null })); await settle(10);
     pg.root.querySelector("button.btn-sm")!.click(); await settle(10);
     (pg.root.querySelector(".dlg-actions .btn-primary") as HTMLElement).click(); await settle(10);
     const made = pg.root.querySelector(".os-made")!;
     expect(made.textContent).toMatch(/Expires Jan 25, 2027/);
     expect(made.querySelector("a")!.getAttribute("href")).toBe("/ui/hub?view=links");
+    // Its own Stop sharing asks first too: No keeps the link and the dialog, Yes ends it.
+    const stop = () => (pg.root.querySelector(".dlg-actions .btn.danger") as HTMLElement).click();
+    yes = false; stop(); await settle(10); expect([asked.length, api.stopped.length, !!pg.root.querySelector(".os-made")]).toEqual([1, 0, true]);
+    yes = true; stop(); await settle(10); expect([asked.length, api.stopped, !!pg.root.querySelector(".os-made")]).toEqual([2, [["scope", share.id]], false]);
   });
 });
 
 describe("the lists", () => {
-  it.each([["en", ["Room: Sales", "Chat with Atlas", "Untitled page"], "Shared by Asker"], ["zh-TW", ["房間：Sales", "和 Atlas 的對話", "未命名的頁面"], "由 Asker 分享"]] as const)(
+  it.each([["en", ["Room: Sales", "Chat with Atlas", "Untitled page"], "Shared by Asker"], ["zh-TW", ["房間：Sales", "和 Atlas 的聊天", "未命名的頁面"], "由 Asker 分享"]] as const)(
     "the sharer's names page, place and times; the administrator's also names who shared (%s)", async (lang, words, by) => {
       const { SharedLinks } = await import("/ui/js/hub-shared-links.js");
       for (const admin of [false, true]) {
@@ -68,8 +75,19 @@ describe("the lists", () => {
     await pg.mount(h(SharedLinks, { client: api, admin })); await settle(10);
     (pg.root.querySelector(".os-row button") as HTMLElement).click(); await settle(15);
     expect(api.stopped).toEqual([["scope", share.id, admin]]);
+    expect(asked).toEqual([`${admin ? "Shared by Asker · " : ""}Room: Sales\n\nThe link stops working at once for everyone who has it, and you can't turn it back on.`]);
     expect(pg.root.querySelectorAll(".os-row")).toHaveLength(1);
     expect(pg.root.querySelector('[role="status"]')!.textContent).toBe("“Q3 report” is no longer shared.");
+  });
+
+  it.each([false, true])("the question before stopping names the page, and Cancel stops nothing (administrator: %s)", async admin => {
+    const pg = await open(), { SharedLinks } = await import("/ui/js/hub-shared-links.js"), { confirmStore } = await import("/assets/ui-confirm.js"), api = client(); yes = false;
+    const titles: string[] = [], off = confirmStore.subscribe((s: any) => { if (s.queue[0]) titles.push(s.queue[0].title); });
+    await pg.mount(h(SharedLinks, { client: api, admin })); await settle(10);
+    for (const button of pg.root.querySelectorAll(".os-row button")) { (button as HTMLElement).click(); await settle(10); }
+    off();
+    expect([...new Set(titles)]).toEqual(["Stop sharing “Q3 report”?", "Stop sharing “Untitled page”?"]);
+    expect([asked.length, api.stopped, pg.root.querySelectorAll(".os-row").length]).toEqual([2, [], 2]);
   });
 
   const rows = (pg: AppPage) => [...pg.root.querySelectorAll(".os-row strong")].map(x => x.textContent);
