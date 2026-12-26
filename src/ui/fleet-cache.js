@@ -161,20 +161,23 @@ export function CacheReport({ report, win, setWin, refresh }) {
   const rest = report.instances.filter((r) => r.status !== "ok");
   const f = report.fleet;
   const anyEstimate = ok.some((r) => r.analysis.estimate);
+  const scanning = !report.scanning.caughtUp || report.scanning.pendingBytes > 0;
+  const hasPrices = ok.some((r) => r.analysis.priced);
   return html`<div class="ch">
     <div class="ch-bar">
       <div class="seg-inline" role="group" aria-label=${tc("window")}>${CACHE_WINDOWS.map((w) => html`<button key=${w} type="button"
         class=${`btn btn-sm${w === win ? " btn-primary" : ""}`} aria-pressed=${w === win ? "true" : "false"} onClick=${() => setWin(w)}>${tc(`w${w}`)}</button>`)}</div>
-      ${!report.scanning.caughtUp || report.scanning.pendingBytes > 0 ? html`<div class="ch-scan" role="status"><span>${report.scanning.pendingBytes > 0
+      ${scanning ? html`<div class="ch-scan" role="status"><span>${report.scanning.pendingBytes > 0
         ? tc("scanning", bytes(report.scanning.pendingBytes)) : tc("scanningFirst")}</span>
         <button type="button" class="btn btn-sm" onClick=${refresh}><${Icon} name="restart" size=${14} />${tc("refresh")}</button></div>` : null}
     </div>
-    ${report.instances.length ? html`<section class="ch-fleet card">
-      <${Metric} label=${tc("fleetExpiry")} value=${money(f.expiryCost)} />
-      <${Metric} label=${tc("fleetSaving")} value=${money(f.saving)} />
+    ${scanning ? null : html`
+    ${ok.length ? html`<section class="ch-fleet card">
+      <${Metric} label=${tc("fleetExpiry")} value=${hasPrices ? money(f.expiryCost) : tc("notPriced")} />
+      <${Metric} label=${tc("fleetSaving")} value=${hasPrices ? money(f.saving) : tc("notPriced")} />
       <${Metric} label=${tc("fleetRecommended")} value=${tc("ofN", f.recommended, f.analysed)} />
       ${f.switchTo1h ? html`<${Metric} label=${tc("fleetSwitch")} value=${tc("ofN", f.switchTo1h, f.analysed)} />` : null}
-    </section>` : html`<${Empty} icon="chart" title=${tc("empty")} hint=${tc("emptyHint")} />`}
+    </section>` : rest.length ? null : html`<${Empty} icon="chart" title=${tc("empty")} hint=${tc("emptyHint")} />`}
     <div class="ch-notes note">
       <p>${tc("pricesNote", report.pricesChecked)} ${tc("quotaNote")}</p>
       ${anyEstimate ? html`<p>${tc("estimateNote")}</p>` : null}
@@ -184,5 +187,6 @@ export function CacheReport({ report, win, setWin, refresh }) {
     ${rest.length ? html`<ul class="rows ch-rest">${rest.map((r) => html`<li key=${r.name} class="row-item">
       <span class="grow strong mono">${r.name}</span><span class="muted">${cliLabel(r.backend)} · ${r.status === "no_data" ? tc("noData")
         : `${tc("unavailable")} (${r.status === "credit_billed" ? tc("creditBilled") : r.status === "shared" ? tc("shared", (r.with || []).join(", ")) : tc("unsupported")})`}</span></li>`)}</ul>` : null}
+    `}
   </div>`;
 }

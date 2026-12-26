@@ -343,6 +343,7 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
   it("the waiting card shows the checklist count; Confirm asks, backing out sends nothing, Confirm anyway sends the note", async () => {
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|wrap|en" }));
     await settle(6);
+    expect(p.root.querySelector(".cmd-ask-quote")).toBeNull();
     expect(p.root.querySelector(".cmd-ask-gap.wrapup").textContent).toBe("0 of 1 checklist items ticked");
     p.root.querySelector("[data-wait] .cmd-btn-ok").click(); await settle(4);
     expect(p.root.querySelector("dialog .dlg-title, dialog h2")?.textContent ?? p.root.querySelector("dialog").textContent).toContain("Confirm M-1?");

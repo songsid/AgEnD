@@ -33,21 +33,23 @@ register("runtimeUpdate", {
 });
 export const runtimeUpdateText = (key, ...args) => t(`runtimeUpdate.${key}`, ...args);
 const reasons = new Set(["unmanaged", "shared", "another-runtime", "recovery", "damaged"]);
-export function RuntimeUpdateNotice({ machine, onRepair }) {
+export function RuntimeUpdateNotice({ machine, onRepair, onRetry, retryLabel, loading, cached }) {
   const report = machine.updateReport, status = report?.status;
-  const fresh = machine.status === "online" && report?.bootId === machine.bootId && report?.generation === machine.generation;
+  const fresh = !cached && machine.status === "online" && !!machine.bootId && report?.bootId === machine.bootId && machine.generation != null && report.generation === machine.generation;
   const state = ["current", "pending", "failed", "manual"].includes(status?.state) ? status.state : "unknown";
-  const reason = state === "manual" && reasons.has(status.reason) ? status.reason : "";
+  const reason = fresh && state === "manual" && reasons.has(status.reason) ? status.reason : "";
   const target = (state === "pending" || state === "failed") && status.target;
   const label = state === "manual" ? reason ? runtimeUpdateText(reason) : runtimeUpdateText("unknown")
     : state === "current" && !fresh ? runtimeUpdateText("unknown")
     : target ? runtimeUpdateText(state, target.version, target.bundleSha256.slice(0, 8)) : runtimeUpdateText(state);
-  const repair = reason && reason !== "another-runtime" || state === "unknown" && machine.status === "online" && !machine.runtimeInfo?.capabilities?.includes("managed-update-status-v1");
+  const repair = reason && reason !== "another-runtime";
+  const retry = !cached && (!fresh || state === "unknown" || (state === "manual" && !reason));
   return html`<section class="runtime-update-notice" role=${state === "failed" ? "alert" : "status"}>
     <p>${label}</p>
     ${report && !fresh ? html`<p class="note">${runtimeUpdateText("last")}</p>` : null}
     ${state === "pending" || state === "failed" ? html`<p class="note">${runtimeUpdateText(`${state}Hint`)}</p>` : null}
     ${target && machine.runtimeInfo ? html`<p class="note">${runtimeUpdateText("running", machine.runtimeInfo.version || "—", machine.runtimeInfo.buildId?.slice(0, 8) || "—")}</p>` : null}
+    ${retry && onRetry ? html`<button type="button" class="btn btn-sm" disabled=${loading} onClick=${onRetry}>${retryLabel}</button>` : null}
     ${repair ? html`<button type="button" class="btn btn-sm" onClick=${onRepair}>${runtimeUpdateText("repair")}</button>` : null}
   </section>`;
 }

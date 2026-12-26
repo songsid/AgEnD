@@ -428,6 +428,14 @@ describe("2. the page", () => {
     expect([waits["M-1"], waits["M-2"], waits["M-3"], waits["M-4"]]).toEqual(["Waiting for alpha", "Waiting for lead", "Waiting for you", null]);
     expect(p.root.querySelectorAll(".tb-tile-waits.you")).toHaveLength(1);
   });
+  it("shows checklist progress instead of Done until every item is ticked", async () => {
+    const C = await import("/ui/js/fleet-task-common.js") as any;
+    for (const done of [false, true]) {
+      await p.mount(h(C.StatusPill, { status: "done", card: { acceptance: [{ done }] } }));
+      await settle(2);
+      expect(p.root.querySelector(".tb-pill").textContent).toBe(done ? "Done" : "0 of 1 checklist items ticked");
+    }
+  });
   it("the status pill with its card: an agent's review names the agent (with a tip); the person's says you; the column is To confirm", async () => {
     const C = await import("/ui/js/fleet-task-common.js") as any;
     await p.mount(h("div", {}, h(C.StatusPill, { status: "review", card: CARDS[1] }), h(C.StatusPill, { status: "review", card: CARDS[2] }), h(C.StatusPill, { status: "review" })));

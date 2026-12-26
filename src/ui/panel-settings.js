@@ -893,6 +893,7 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       await reloadLive();
     },
     async startStop(name, running) {
+      if (running && (!(await ask(tn("confirmStopAgent", name), { confirmLabel: tn("stop"), danger: true })) || !alive())) return;
       const res = await api(running ? `/stop/${encodeURIComponent(name)}` : `/api/instance/${encodeURIComponent(name)}/start`, { method: "POST" }).catch(() => ({ ok: false, body: {} }));
       if (!res.ok) toast(`${tn("actionFailed", running ? tn("stop") : tn("start"))}: ${(res.body && res.body.error) || res.status || ""}`, false);
       else if (res.body && res.body.held) toast(res.body.message);
@@ -970,8 +971,11 @@ function Agents({ ctx, search, clearSearch, openDialog }) {
             <button type="button" class="btn btn-sm" disabled=${working} onClick=${() => openDialog({ kind: "agent", name, inst })}>${tn("settingsButton")}</button>
             ${st === "running" ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "pause", () => ctx.pauseWake(name, "pause"))}>${label("pause", tn("pause"))}</button>` : null}
             ${st === "paused" ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "wake", () => ctx.pauseWake(name, "wake"))}>${label("wake", tn("wake"))}</button>` : null}
-            ${["running", "stopped", "crashed"].includes(st) ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "startStop", () => ctx.startStop(name, st === "running"))}>${label("startStop", st === "running" ? tn("stop") : tn("start"))}</button>` : null}
-            <${Menu} cls="s-agent-menu" fit=${true} label=${t("app.more")} items=${[{ key: "delete", label: tn("deleteAgentMenu"), icon: "trash", danger: true, disabled: working, onSelect: () => ctx.deleteAgent(name) }]} />
+            ${["stopped", "crashed"].includes(st) ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "startStop", () => ctx.startStop(name, false))}>${label("startStop", tn("start"))}</button>` : null}
+            ${doing === "stop" ? html`<span role="status">${tn("working")}</span>` : null}
+            <${Menu} cls="s-agent-menu" fit=${true} disabled=${working} label=${t("app.more")} items=${[
+              st === "running" && { key: "stop", label: tn("stop"), icon: "stop", danger: true, onSelect: () => run(name, "stop", () => ctx.startStop(name, true)) },
+              { key: "delete", label: tn("deleteAgentMenu"), icon: "trash", danger: true, disabled: working, onSelect: () => ctx.deleteAgent(name) }]} />
           </span>
         </div>`;
       })}

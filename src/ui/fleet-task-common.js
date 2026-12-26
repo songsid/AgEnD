@@ -693,6 +693,8 @@ export function PriorityIcon({ priority, size = 14, cls = "", title = undefined,
  * agent that confirms it ("Waiting for atlas").
  */
 export function StatusPill({ status, card = null }) {
+  const gap = card && status === "done" && checklistText(card);
+  if (gap) return html`<span class="tb-pill wrapup">${gap}</span>`;
   const by = card && status === "review" && !waitsForYou(card) && card.confirmer ? card.confirmer : null;
   const label = !card || status !== "review" ? t(`tasks.${status}`) : reviewLabel(card);
   return html`<span class=${`tb-pill st-${status}${by ? " by-agent" : ""}`} title=${by ? t("tasks.reviewByTip", by) : null}><${StatusIcon} status=${status} size=${14} />${label}</span>`;

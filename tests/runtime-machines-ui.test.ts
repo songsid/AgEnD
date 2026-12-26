@@ -107,6 +107,19 @@ describe("remote machine UI",()=>{
       expect(copied).not.toContain("PAIR-TEST-CODE");expect(requests.some(r=>r.path==="/ui/runtimes/installer")).toBe(true);expect(requests.some(r=>r.path==="/ui/runtimes/pairing")).toBe(false);
     } finally {i18n.setLang("en",{store:false});}
   });
+  it("retries unknown or stale update status without recommending reinstallation",async()=>{
+    machines=[machine(idA,"Desktop")];
+    await p.mount(h(Panel,{navKey:"update-retry"}));await settle(12);
+    const notice=()=>p.root.querySelector(".runtime-update-notice");
+    expect(notice().querySelector("button").textContent).toBe("Retry");
+    machines=[{...machines[0],bootId:"new",generation:3,updateReport:{bootId:"old",generation:3,status:{state:"manual",reason:"damaged"}}}];
+    notice().querySelector("button").click();await settle(12);
+    expect(notice().textContent).toContain("Last reported");
+    expect(notice().textContent).not.toMatch(/reinstall/i);
+    machines[0].updateReport.bootId="new";
+    notice().querySelector("button").click();await settle(12);
+    expect(notice().querySelector("button").textContent).toBe("Show reinstall command");
+  });
   it("never labels an offline/old-boot current report as the current connection's build",async()=>{
     const updateUi=await import("/ui/js/runtime-update-status.js");
     machines=[{...machine(idA,"Fake desktop","offline"),bootId:"new",generation:4,updateReport:{bootId:"old",generation:3,reportedAt:1,status:{state:"current"}}}];

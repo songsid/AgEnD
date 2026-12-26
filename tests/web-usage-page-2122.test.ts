@@ -155,7 +155,7 @@ describe("what it shows", () => {
     // #3066 §3: no pill per row — the "—" says why in its tooltip (and to a reader).
     expect(p.root.querySelectorAll(".us-flags, .us-row .ch-tag").length).toBe(0);
     expect(tip(indexer, "Cache write")).toBe("Codex/Muse don't report cache writes");
-    expect(cell(lab, "API-equivalent")).toBe("—");
+    expect(cell(lab, "API-equivalent")).toBe("not priced");
     expect(tip(lab, "API-equivalent")).toBe("Not priced: made-up-model-9");
     expect(p.root.querySelectorAll(".us-totals dt").map((e: any) => e.textContent)).toEqual(["API-equivalent", "Total tokens", "Requests", "Messages"]);
     expect(p.root.querySelectorAll(".us-totals dd")[0].textContent).toMatch(/^\$\d+\.\d\d \(partial\)$/);
