@@ -94,3 +94,10 @@ it("a feature that would push another out fails here: the hello keeps a slot for
     expect(make({ capabilities: memberFull, headerFeatures: ["a-v1", "a-v1"] })).toThrow(/repeated/);
   }
 });
+
+it("a welcome over 16 names goes out when it names a header feature: only a member that reads 64 is told of one; without any such name it is refused", () => {
+  const id = "11111111-2222-4333-8444-555555555555", many = Array.from({ length: 16 }, (_, i) => `name-${i}-v1`);
+  const welcome = (capabilities: string[]) => () => protocol.encodeServerFrame({ v: 1, type: "welcome", requestId: id, linkEpoch: 1, payload: { selectedVersion: 1, hubId: id, fleetId: id, linkEpoch: 1, revocationVersion: 0, capabilities } });
+  for (const feature of protocol.HUB_HEADER_FEATURES) expect(welcome([...many, feature]), feature).not.toThrow();
+  expect(welcome(many)).not.toThrow(); expect(welcome([...many, "one-more-v1"])).toThrow();
+});

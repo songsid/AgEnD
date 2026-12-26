@@ -44,7 +44,7 @@ async function world(running = () => true) {
 
 it("shared without a policy, then with one: ends with that reason, then runs by itself, and both pages say it was answered", async () => {
   const w = await world(); w.share();
-  await w.both({ state: "failed", reason: "policy", at: expect.any(Number) });
+  await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true });
   expect(w.inputs).toEqual([]); expect(w.attention()).toEqual([]);
   w.policy(1);
   await vi.waitFor(() => expect(w.inputs).toHaveLength(1), 10_000);
@@ -61,7 +61,7 @@ it("shared without a policy, then with one: ends with that reason, then runs by 
 }, 30_000);
 
 it("a policy that asks the owner about each question: waits for that approval, then goes on; declined is not an answer", async () => {
-  const w = await world(); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number) }); w.policy(3);
+  const w = await world(); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true }); w.policy(3);
   await w.both({ state: "approval" });
   expect(w.inbox.list()).toMatchObject([{ agent: "notes", test: true }]);
   expect(w.inbox.decide(w.inbox.list()[0]!.id, "decline", () => {})).toBe(true);
@@ -70,7 +70,7 @@ it("a policy that asks the owner about each question: waits for that approval, t
 }, 30_000);
 
 it("an agent that isn't running says so", async () => {
-  const w = await world(() => false); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number) }); w.policy(1);
+  const w = await world(() => false); w.share(); await w.both({ state: "failed", reason: "policy", at: expect.any(Number), runs: true }); w.policy(1);
   await w.both({ state: "failed", reason: "stopped", at: expect.any(Number) });
   expect(w.attention()).toEqual([]);
 }, 30_000);

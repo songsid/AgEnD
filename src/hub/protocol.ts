@@ -311,8 +311,8 @@ export function encodeServerFrame(value: HubServerFrame): string {
   const frame = parseServerFrame(JSON.stringify(value));
   // The Hub echoes receipt-no-reply-v1 only to a member that offered it; only 64-name-parser builds offer it.
   // Like fleet-update-v1, that negotiated marker proves this is not a legacy 16-name welcome reader.
-  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)
-    && !frame.payload.capabilities?.includes(HUB_NO_REPLY_RECEIPT_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
+  // So does a header feature (M-5430): one is named only to a member that sent it on its connect header and reads 64 names.
+  if (frame.type === "welcome" && !frame.payload.capabilities?.some(c => c === HUB_FLEET_UPDATE_CAPABILITY || c === HUB_NO_REPLY_RECEIPT_CAPABILITY || HUB_HEADER_FEATURES.includes(c))) validated(hubWelcomeCapabilities, frame.payload.capabilities);
   return JSON.stringify(frame);
 }
 export const validateAsker = (input: unknown): HubAskerEnvelope => validated(askerSchema, input);

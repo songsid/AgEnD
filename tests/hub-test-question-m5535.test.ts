@@ -140,7 +140,7 @@ describe("why a test didn't work", () => {
   it("no sharing policy: ends at once, and the first test runs by itself once the policy is saved", async () => {
     const w = await shared(), q = w.questions()[0]!;
     await w.receipt(q, "queued"); await w.receipt(q, "failed", "test-no-policy");
-    await both(w, { state: "failed", reason: "policy", at: w.now() });
+    await both(w, { state: "failed", reason: "policy", at: w.now(), runs: true });
     const out = await w.rig.http.owner!({ op: "test", input: { exposureId: w.agent.id, after: "policy" }, operationId: randomUUID() } as never, w.link);
     expect(out.result).toEqual({ ok: true, op: "test", value: { test: { state: "testing" } } });
     await w.settle();
