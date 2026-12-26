@@ -662,7 +662,7 @@ export function readKiroWorkspaceTrustCard(pane: string): RemoteQuestionCard | n
   const match = homeMatch ?? folderMatch;
   if (!match) return null;
   const pathText = match[1]!.replace(/\n/g, "");
-  if (!pathText || /[\x00-\x1f]/.test(pathText)) return null;
+  if (!pathText || pathText.length > 1000 || /[\x00-\x1f]/.test(pathText)) return null;
   const leadText = homeMatch ? KIRO_WORKSPACE_TRUST_HOME : KIRO_WORKSPACE_TRUST_FOLDER;
 
   const options: RemoteCardOption[] = [

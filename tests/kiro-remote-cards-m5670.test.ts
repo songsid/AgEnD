@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   KiroBackend,
+  kiroWorkspaceTrustState,
   readKiro3ChoiceCard,
   readKiroTrustPromptCard,
   readKiroWorkspaceTrustCard,
@@ -168,6 +169,22 @@ describe("M-5670 PR 4: readKiroWorkspaceTrustCard ('Trust this workspace?')", ()
     expect(readKiroWorkspaceTrustCard(ws313_120.replace("   Don't trust, exit", " ❯ Don't trust, exit"))).toBeNull();
     // 7. Live composer below (quoted history) -> null.
     expect(readKiroWorkspaceTrustCard(`${ws313_120.trimEnd()}\n›  hello\n`)).toBeNull();
+  });
+
+  it("holds as text-only (no card) when the workspace path exceeds 1,000 characters (e.g. ~1,800 chars)", () => {
+    const wrapPath = (p: string) => p.match(/.{1,116}/g)!.map(chunk => ` ${chunk}`).join("\n");
+    const longPath = `/home/user/${"nested-dir/".repeat(163)}project`;
+    expect(longPath.length).toBeGreaterThan(1800);
+    const longPane = ws313_120.replace(" /home/user/project", wrapPath(longPath));
+    // Still detected and held as text-only by kiroWorkspaceTrustState, but readKiroWorkspaceTrustCard returns null.
+    expect(kiroWorkspaceTrustState(longPane)).toEqual({ active: true, cursor: 0 });
+    expect(readKiroWorkspaceTrustCard(longPane)).toBeNull();
+
+    // Boundary: 1,000 chars still produces a card; 1,001 chars stays text-only.
+    const path1000 = `/${"a".repeat(999)}`;
+    const path1001 = `/${"a".repeat(1000)}`;
+    expect(readKiroWorkspaceTrustCard(ws313_120.replace(" /home/user/project", wrapPath(path1000)))).not.toBeNull();
+    expect(readKiroWorkspaceTrustCard(ws313_120.replace(" /home/user/project", wrapPath(path1001)))).toBeNull();
   });
 });
 
