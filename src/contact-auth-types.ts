@@ -127,7 +127,7 @@ export interface ContactPermissions {
   nativeGuard: ContactGuardStatus;
   /** M-5516, a restricted room only: its running sub-topics whose CLI hasn't loaded the room's limits yet, by the name people see. */
   subTopicsToRestart?: string[];
-  /** M-5529, a restricted room only: its running sub-topics whose CLI the guard doesn't cover, so it keeps its own tools; and why. */
+  /** M-5529 / M-5640, a restricted room only: its running sub-topics whose CLI the guard doesn't cover or whose guard failed, so the CLI keeps its own tools; and why. */
   subTopicsNotCovered?: { name: string; guard: ContactGuardStatus }[];
   roomTools: ContactRoomTools;
   canManage: boolean;

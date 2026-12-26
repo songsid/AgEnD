@@ -91,6 +91,23 @@ it("M-5529: a running sub-topic whose CLI the guard doesn't cover is named with 
   expect(r.page().subTopicsNotCovered!.map((s: { name: string }) => s.name)).toEqual(["other"]);
 });
 
+it("M-5640 (#5958): a running sub-topic whose guard is failed is listed in subTopicsNotCovered and disappears when stopped", () => {
+  const r = rig();
+  const failedGuard = { state: "failed", backend: "claude-code", version: "2.1.358", reason: "guard-unavailable" };
+  const broken = r.subTopic("broken", "terminal", { display_name: "Broken guard" });
+  broken.backend.classicNativeGuard = () => failedGuard;
+  const ok = r.subTopic("ok", "terminal");
+  ok.backend.classicNativeGuard = () => ({ state: "ready", backend: "claude-code", version: "2.1.358" });
+
+  expect(r.page().subTopicsNotCovered).toBeUndefined();
+  const page = r.change("restricted");
+  expect(page.subTopicsToRestart).toEqual([]);
+  expect(page.subTopicsNotCovered).toEqual([{ name: "Broken guard", guard: expect.objectContaining(failedGuard) }]);
+
+  broken.getProcessStatus = () => "stopped";
+  expect(r.page().subTopicsNotCovered).toEqual([]);
+});
+
 it("a terminal sub-topic starts in a restricted room, with the room's limits", () => {
   const r = rig(true);
   const child = r.subTopic("child", "terminal");

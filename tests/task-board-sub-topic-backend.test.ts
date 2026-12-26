@@ -150,6 +150,85 @@ describe("TaskBoard sub_topic schema, binding, agent tool sync, and waker protec
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.instance).toBe("dev-a-sub1");
   });
+
+  it("M-5640 (#5978): holds and clears stale sub-topic assignment when a sub-topic is gone or its name is reused", () => {
+    const db = openDb();
+    let liveKey: string | null = "k-gen1";
+    let liveTitle = "Old sub1";
+    db.board.setSubTopicResolver((name) => name === "dev-a-sub1" && liveKey
+      ? { parent: "dev-a", title: liveTitle, state: "open", key: liveKey, branch: `sub/dev-a/${liveKey}`, folder: "worktree" }
+      : null);
+
+    const { cards } = db.board.createCards(PERSON, {
+      cards: [
+        { title: "Old card on gen1", assignee: "dev-a" },
+        { title: "New card on gen2", assignee: "dev-a" },
+      ],
+    });
+    const [mOld, mNew] = cards as [typeof cards[0], typeof cards[0]];
+    db.board.bindSubTopic(PERSON, mOld.code, "dev-a-sub1", { parent: "dev-a", branch: "sub/dev-a/k-gen1", key: "k-gen1" });
+    const subActor: Actor = { kind: "instance", name: "dev-a-sub1" };
+    db.board.moveCard(subActor, mOld.code, "claimed");
+    expect(db.board.inProgress("dev-a-sub1").map((c) => c.code)).toEqual([mOld.code]);
+
+    // Reuse the exact same sub-topic name with a new immutable key.
+    liveKey = "k-gen2";
+    liveTitle = "New sub1";
+    db.board.bindSubTopic(PERSON, mNew.code, "dev-a-sub1", { parent: "dev-a", branch: "sub/dev-a/k-gen2", key: "k-gen2" });
+
+    // Reused sub-topic must NOT see mOld as its own in myWork / workOf / task mine / listCards({ assignee }) / inProgress.
+    const work = db.board.myWork("dev-a-sub1");
+    expect([...work.doing, ...work.ready, ...work.blocked, ...work.review].map((c) => c.code)).toEqual([mNew.code]);
+    const batchWork = db.board.workOf(["dev-a-sub1"]).get("dev-a-sub1")!;
+    expect([...batchWork.doing, ...batchWork.ready, ...batchWork.blocked, ...batchWork.review].map((c) => c.code)).toEqual([mNew.code]);
+    const mineText = boardToolAction(db, "dev-a-sub1", { action: "mine" })!;
+    expect(mineText).toContain(mNew.code);
+    expect(mineText).not.toContain(mOld.code);
+
+    const listed = db.board.listCards({ assignee: "dev-a-sub1" });
+    expect(listed.cards.map((c) => c.code)).toEqual([mNew.code]);
+    expect(listed.total).toBe(1);
+
+    // Old claimed card must not consume the reused sub-topic's card limit: gen2 can claim mNew.
+    expect(db.board.inProgress("dev-a-sub1")).toEqual([]);
+    expect(() => db.board.moveCard(subActor, mNew.code, "claimed")).not.toThrow();
+
+    // Reused sub-topic must NOT be allowed to edit, block, move, or reassign mOld.
+    expect(() => db.board.updateCard(subActor, mOld.code, { state: "hijacked" })).toThrow(/cannot|belongs/i);
+    expect(() => db.board.moveCard(subActor, mOld.code, "blocked", { reason: "hijack" })).toThrow(/belongs|cannot/i);
+    expect(() => db.board.moveCard(subActor, mOld.code, "review", { result: "hijack" })).toThrow(/belongs|cannot/i);
+
+    // Live CardView holds the gone assignment so UI swimlanes don't group mOld under the reused sub-topic.
+    const oldView = db.board.view(db.board.getCard(mOld.code));
+    expect(oldView.subTopic).toMatchObject({ name: "dev-a-sub1", state: "gone", key: "k-gen1" });
+    expect(oldView.assignee).toBeNull();
+
+    // wakeHolds refuses waking the reused sub-topic for the gone card.
+    expect(db.board.wakeHolds({
+      instance: "dev-a-sub1",
+      uuid: mOld.uuid,
+      code: mOld.code,
+      title: mOld.title,
+      parent: null,
+      reasons: ["ready", "start", "comment"],
+      by: { comment: "operator" },
+      texts: { comment: "hi" },
+    })).toBeNull();
+
+    // When mNew is finished, liveAssignees no longer lists dev-a-sub1 just because of gone mOld.
+    db.board.moveCard(PERSON, mNew.code, "done", { result: "finished gen2" });
+    expect(db.board.liveAssignees()).not.toContain("dev-a-sub1");
+    // Finished mNew retains historical assignee in its view even if gen2 is later removed.
+    liveKey = null;
+    expect(db.board.view(db.board.getCard(mNew.code)).assignee).toBe("dev-a-sub1");
+    liveKey = "k-gen2";
+
+    // Explicit deletion cleanup clears persisted assignee on mOld (k-gen1) without touching mNew (k-gen2).
+    const cleared = db.board.releaseSubTopic("dev-a-sub1", "k-gen1");
+    expect(cleared).toBe(1);
+    expect(db.board.getCard(mOld.code).assignee).toBeNull();
+    expect(db.board.getCard(mNew.code).assignee).toBe("dev-a-sub1");
+  });
 });
 
 describe("Web API card sub-topic lifecycle, guardrails, and public-link hiding", () => {
@@ -661,9 +740,10 @@ describe("Web API card sub-topic lifecycle, guardrails, and public-link hiding",
     };
     r.db.board.bindSubTopic(PERSON, mNew.code, "dev-a-sub1", { assign: true, parent: "dev-a", branch: "sub/dev-a/brand-new", key: "k-reused-gen2" });
 
-    // 1. Old card MUST show state: "gone" and NEVER show the new sub-topic's title/branch or count mNew in otherOpenCards.
+    // 1. Old card MUST show state: "gone", hold its stale assignee, and NEVER show the new sub-topic's title/branch or count mNew in otherOpenCards.
     const oldDetail = await (await r.admin(`/ui/tasks/cards/${mOld.code}`)).json();
     expect(oldDetail.card.subTopic).toMatchObject({ name: "dev-a-sub1", parent: null, state: "gone" });
+    expect(oldDetail.card.assignee).toBeNull();
     expect(oldDetail.card.subTopic.branch).toBeUndefined();
     expect(oldDetail.card.subTopic.otherOpenCards).toBeUndefined();
 
