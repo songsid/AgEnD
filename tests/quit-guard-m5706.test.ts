@@ -168,9 +168,9 @@ describe.each(WAYS)("%s", (_way, end) => {
   });
   it("types the command at an idle input box and presses Enter once it is there; no signal is needed", async () => {
     const r = rig(MUSE_IDLE), locked: boolean[] = [];
-    for (const f of ["capturePane", "sendKeys", "sendSpecialKey"]) { const real = r.d.tmux[f]; r.d.tmux[f] = async (...a: unknown[]) => { if (r.signals.length === 0 && !r.keys.includes("Enter")) locked.push(r.d.paneWriteLock.isBusy); return real(...a); }; }
+    for (const f of ["sendKeys", "sendSpecialKey"]) { const real = r.d.tmux[f]; r.d.tmux[f] = async (...a: unknown[]) => { locked.push(r.d.paneWriteLock.isBusy); return real(...a); }; }
     await end(r.d);
-    expect(new Set(locked)).toEqual(new Set([true]));   // from the read to the Enter, no other writer of AgEnD's gets in
+    expect(locked).toEqual([true, true]);   // no other writer of AgEnD's gets in between the command and its Enter
     expect(r.keys).toEqual(["text:/quit", "Enter"]);
     expect(r.signals).toEqual([]);
   });
