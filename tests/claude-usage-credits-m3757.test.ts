@@ -105,6 +105,23 @@ describe("the card as people see it (remoteCardPrompt, with the agent's shown na
     } finally { setLocale("en"); }
   });
 
+  it.each([
+    ["en", "Upgrade Lumen's Claude plan?", "A bigger plan costs more, and it applies to the whole Claude account Lumen uses. Claude Code may open the upgrade page in the browser on the AgEnD computer.", "Go to upgrade"],
+    ["zh-TW", "要升級 Lumen 的 Claude 方案嗎？", "較高的方案費用也較高，而且會套用到 Lumen 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 所在的電腦打開升級網頁。", "前往升級"],
+  ] as const)("M-5660, %s: the upgrade choice asks to be confirmed, on the page in the UI's language too; Request and Not now don't", async (lang, title, message, confirmLabel) => {
+    const { setLocale } = await import("../src/locale.js");
+    const i18n = await import("/assets/app-i18n.js");
+    const ui = await import("/ui/js/usage-credits-card.js");
+    const { remoteCardPrompt } = await import("../src/remote-card-prompt.js");
+    setLocale(lang); i18n.setLang(lang);
+    try {
+      const prompt = remoteCardPrompt("x", claudeUsageCreditsPrompt(shape("You've reached your Fable limit", ["Not now", "Request more from your admin", "Upgrade to Max or Ultra for higher session limits every month"]))!.card, "Lumen");
+      expect(prompt.choices.map(c => c.confirmation)).toEqual([undefined, undefined, { title, message, confirmLabel }]);
+      const shown = ui.usageCreditsActions(prompt.view, prompt.choices.map(c => ({ id: c.action, label: c.label, role: c.role })));
+      expect(shown.map((a: any) => a.confirmation)).toEqual([undefined, undefined, { title, message, confirmLabel, even: true }]);
+    } finally { setLocale("en"); i18n.setLang("en"); }
+  });
+
   it("the /model picker's credits choice asks to move the agent, never to keep it", async () => {
     const { remoteCardPrompt } = await import("../src/remote-card-prompt.js");
     const card = claudeUsageCreditsPrompt(shape("Switch to Fable 5.2?", ["No, keep my current model", "Yes, buy usage credits"]))!.card;

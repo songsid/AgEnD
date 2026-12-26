@@ -107,6 +107,21 @@ describe("M-5654 Claude's account question", () => {
   });
 });
 
+describe("M-5660 Claude's upgrade choice", () => {
+  it("takes a second tap", async () => {
+    const card = CREDITS();
+    card.options.push({ n: 3, title: "Upgrade to Max or Ultra", recommended: false, description: null, row: 2, role: "upgrade" });
+    const { fm, answer, shown, press, labelled } = setup();
+    await fm.postRemoteCard("worker", card);
+    await press(labelled("3. Upgrade to Max or Ultra"));
+    expect(answer).not.toHaveBeenCalled();
+    expect(shown().message).toContain("A bigger plan costs more");
+    clock += 5_000;
+    await press(labelled("Go to upgrade"));
+    expect(answer).toHaveBeenCalledWith(card.identity, { kind: "option", n: 3 });
+  });
+});
+
 describe("M-5654 the confirm step", () => {
   it("Back shows the answers again, as posted; the plan's choice still takes one tap", async () => {
     const { fm, answer, posted, shown, press, labelled } = setup();
