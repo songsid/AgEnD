@@ -76,6 +76,8 @@ describe("M-5693: Fleet phone tabs show visible labels", () => {
 
     const css = readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).not.toMatch(/\.fleet-phone-tabs \.seg-item span \{[^}]*clip:/);
+    expect(css).not.toMatch(/\.p-fleet\b[^{]*\.seg-item[^{]*span\s*\{[^}]*clip:/);
+    expect(css).not.toContain(".p-fleet .seg-item:not(.active) > span");
     expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \{[^}]*overflow-x: auto/);
   });
 
