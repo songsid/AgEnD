@@ -6268,7 +6268,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* M-5688 (keyboard-move.js, a trial): the page stays as it is under the keyboard and only the input box moves. The dock keeps
    its height meanwhile, so a draft that wraps grows the box upwards and no message moves. */
 .dock .composer-box[data-kb-lifted], .chat-main > .dock[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
-.dock .composer-box[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { box-shadow: var(--shadow-2); }
+/* Over a chat that stays where it is: a clear edge, and the page's own colour around the box and down to the keyboard, so that no
+   half a line of a message shows in the gap. The filter's row is a solid bar. */
+.dock .composer-box[data-kb-lifted] { box-shadow: 0 0 0 1px var(--border-strong), 0 0 0 9px var(--bg), 0 16px 0 9px var(--bg), var(--shadow-2); }
+.sidebar.fleet-side .v-filter[data-kb-lifted] { background: var(--bg-sidebar); box-shadow: 0 -1px 0 var(--border-strong), var(--shadow-2); }
 /* …or the chat goes with it: its messages move under the header, never over it. */
 .chat-main > [data-kb-follows] { transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
 .chat-main:has(> [data-kb-follows]) { overflow: clip; }
