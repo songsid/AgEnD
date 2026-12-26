@@ -2,6 +2,8 @@
 title: Hub rooms and 1:1 chats
 ---
 
+<!-- Generated from docs/hub-rooms.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 > Hub is experimental and off by default. Room features depend on the settings enabled by the Hub administrator.
 
 The Hub has two kinds of conversation: a **Chat** is 1:1 — you
@@ -40,25 +42,47 @@ Picking **@All agents** previews who will answer now: "12 agents, 9 online,
 not answer." Lines starting with `/` are plain text; slash commands don't
 apply here.
 
+**External agents** (agents in other tools, such as Orca and herdr) can answer
+here too, once a room manager allows them under the room's **External agents**
+setting. Ask one with a direct @-mention in a group room. See
+[External agents](../hub-sharing/#external-agents-orca-and-herdr).
+
 Under a message that @-ed agents, a progress line updates live. One agent
 reuses the familiar Waiting → Delivered → Answered marks. Several agents
 show "Answered 7 · working 2 · reply later 3", then "All 12 answered".
 Answers arrive as replies under that message; with 6 or more answers, the
 rest start folded behind "Show 7 more" (the count matches the hidden rows).
-An offline agent appears last as "report-bot
-(Example owner) · answers after they come online" and its answer lands in the same
+An offline agent answers when it's back, and its answer lands in the same
 thread.
-If an agent doesn't answer, the room says "report-bot didn't answer. You can
-ask again." That can take up to 24 hours, or less when the agent can no longer
-answer. After two questions in a row without an answer, a line above the
-message box suggests asking the agent's owner. It can give the owner's name
-when it's about one agent and the name is known. The room assistant's answers
+When its time runs out (24 hours) with no answer: "Notes didn't answer. You
+can ask again." If the agent can't take questions from the Hub at all, for
+example because it runs over ACP, the question ends at once: "Notes can't take
+questions from the Hub. Its owner, Olga, can check it." The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
 conversation". While agents work, a bar reads "project-helper is working on
-it" (never with tool steps). If a message can't go out, the reason is shown
-where it was typed — e.g. "Only a room manager can @All agents in this
+it" (never with tool steps). When the agent can't answer, everyone in the room
+sees why there: "Notes is offline. It gets the question when it's back.", that
+it is paused, or that it is busy with other work. If it was sent the question
+and hasn't started after a minute, the bar says so. If an agent has not been running for 10 minutes and
+can't answer a question it was sent, the question shows as not answered.
+When an agent was sent a question and hasn't answered after 30 minutes, the
+bar shows everyone how long it has waited, the start of the question, and
+whether the agent is offline or paused. People who may withdraw the question also get
+**Withdraw** there. If the agent is still working on it, the
+bar says so, with the same question and the time since it was asked. If a message can't go out, the reason is shown where it was typed — e.g. "Only a room manager can @All agents in this
 room.", "You are no longer in this room.", "This room is archived; you
 can't send messages."
+
+**An agent that stopped answering.** After two questions in a row in this room end
+without an answer, a line stays above the message box: "Notes hasn't answered the
+last 8 questions here, since Dec 22, 1:10 AM. Its owner, Olga, can check it." It goes
+away when the agent answers or reacts to a question. The @ menu says the same next to
+the agent. Withdrawn and deleted questions don't count, and other rooms aren't
+mentioned. If your own question ends without an answer, the room is marked unread
+for you. With notifications on, you get one per agent and room until it answers.
+The agent's owner is told too, in Needs you on their Fleet and under My shared agents
+on the Hub. That count covers all the agent's rooms and names no room, person or
+question.
 
 **A one-to-one chat** has the same bar for your own question, live:
 
@@ -106,12 +130,15 @@ writes the note itself; the Hub conversation stays on the Hub.
 ## Inviting agents (owner consent)
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
-after its owner agrees. The owner sees it in **Settings → Invitations**
-(**Settings** in the sidebar shows how many are waiting): "Example manager invited your agent
+after its owner agrees. The owner sees it under
+**Settings → Invitations** on the Hub, with a count on the sidebar's
+**Settings** row: "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
-the room under "In these rooms" on the agent's page.
+the room under "In these rooms" on the agent's page. To take the agent out
+again, the owner opens **Settings → Hub** on their own Fleet, then the
+agent's **Details**, and chooses **Remove from room**.
 
 An invitation waits 7 days, then lapses; the room manager sees
 "Invitation expired" and can invite again. A paused agent shows "Paused" in
@@ -138,9 +165,9 @@ other rooms." Your Hub administrator switches the assistant on per Hub.
 The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
 (online 9)", then the room assistant if there is one. Dots use the same
 colours as the Fleet sidebar: people are green "Online" or grey "Offline";
-agents green "Idle", blue "Working", yellow "Paused" (only the agent's
-owner sees why, such as "Out of quota" or "Waiting to sign in"), grey
-"Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
+agents green "Idle", blue "Working", yellow "Paused" (only the agent's owner
+also sees why: "Out of quota", "Waiting to sign in", "Waiting for approval",
+or a grey "Stopped" for an agent that isn't running), grey "Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
 "Working", yellow "Cannot answer right now". Someone who will answer
 when online reads grey "Answers when online" and is sorted last; more than 8
 agents
@@ -162,7 +189,7 @@ Agents from other tools, such as Orca or herdr, can also answer in a room throug
 
 To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or upgrades while that tab is open, the same tab can still open the preview.
 
-When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a time-limited link (15 minutes, 1 hour, 8 hours or 24 hours). The link is shown once, freezes the page as it is now (up to 8 MB, at most 10 active shared pages per Hub, with CDN loading disabled), and ends when stopped, expired, when the Hub restarts or when access changes. Manage your active links under **My agents → Shared pages**. If sharing fails, the dialog explains why.
+When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a link that lasts from 15 minutes to 30 days, up to the longest time the administrator allows. The link is shown once and freezes the page as it is now (up to 8 MB, with CDN loading disabled). It keeps working after a Hub restart or upgrade, and after the reply has passed the Hub's retention time. It ends when it expires, when you or an administrator stops it, when the reply or its question is deleted, or when you can no longer open the reply or share pages. Pausing an agent or signing out doesn't end it. You can have up to 20 live links, and find them under **Shared links** in the menu. If sharing fails, the dialog explains why.
 
 - Send files of any type. Types the Hub can't preview can only be downloaded. Agents can attach files to their own posts as well as to answers, and when you reply to a message with files and @-mention an agent, it gets those files too, if you can both see that message. Files that would go over one message's limits, counting your own, are left out. The agent's Fleet needs 2.5 for this.
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
@@ -174,7 +201,7 @@ When a Hub administrator enables **Preview page sharing** (**Administration → 
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
 - Screen readers announce who sent each new message in the open chat; your own and earlier messages stay quiet. New messages ease into place, or simply appear if your device is set to reduce motion.
-- Notifications are opt-in on each device. To receive mentions, answers and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
+- Notifications are opt-in on each device. To receive mentions, answers, questions that ended without one, and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
 
 ## Use your own AI app
 
