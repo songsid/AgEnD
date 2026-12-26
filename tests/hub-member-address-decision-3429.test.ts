@@ -322,11 +322,6 @@ describe("M-5639: member address notices open-only 1,024 limit and 30-day retent
     r.decision.acknowledge(op1.id, { kind: "person", person: r.bob }, () => true);
     expect(r.decision.notices({ kind: "host" }, () => true).rows).toHaveLength(1);
 
-    // Failed audit on the final acknowledge rolls back both the read update and pruning.
-    r.audit.mockImplementationOnce(() => { throw Error("audit failed"); });
-    expect(() => r.decision.acknowledge(op1.id, { kind: "host" }, () => true)).toThrow("audit failed");
-    expect(r.decision.notices({ kind: "host" }, () => true).rows[0]).toMatchObject({ id: op1.id, state: "unread" });
-
     // Final acknowledge succeeds -> notice + targets deleted atomically, but committed-operation proof stays intact!
     r.decision.acknowledge(op1.id, { kind: "host" }, () => true);
     expect(r.db.prepare("SELECT * FROM hub_member_address_notices WHERE id=?").all(op1.id)).toEqual([]);
@@ -375,5 +370,21 @@ describe("M-5639: member address notices open-only 1,024 limit and 30-day retent
     for (const id of [corruptJsonId, mismatchId, missingPersonId]) {
       expect(r.db.prepare("SELECT id FROM hub_member_address_notices WHERE id=?").get(id)).toEqual({ id });
     }
+  });
+
+  it("a failed audit on the final acknowledge rolls back both the read update and pruning", async () => {
+    const r = await rig();
+    const op = r.operation();
+    r.decision.commit(op, () => true);
+    r.decision.acknowledge(op.id, { kind: "person", person: r.alice }, () => true);
+    r.decision.acknowledge(op.id, { kind: "person", person: r.admin }, () => true);
+    r.decision.acknowledge(op.id, { kind: "person", person: r.bob }, () => true);
+    r.clock.now = op.at + thirtyDays + 1;
+
+    r.audit.mockImplementationOnce(() => { throw Error("audit failed"); });
+    expect(() => r.decision.acknowledge(op.id, { kind: "host" }, () => true)).toThrow("audit failed");
+    expect(r.db.prepare("SELECT id FROM hub_member_address_notices WHERE id=?").get(op.id)).toEqual({ id: op.id });
+    expect(r.db.prepare("SELECT state FROM hub_member_address_targets WHERE notice_id=? AND kind='host'").get(op.id)).toEqual({ state: "unread" });
+    expect(() => r.decision.notices({ kind: "host" }, () => true)).toThrow("uncertain");
   });
 });
