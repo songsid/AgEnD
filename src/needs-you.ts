@@ -329,6 +329,7 @@ const PROMPT_REASON: Record<string, NeedsYouReason> = {
   "oom-retry:": "exited",
   "interactive-assist:": "assist",
   "card-answer:": "question",   // #2675: a card the CLI shows in place of its composer, posted with its answers
+  "hub-policy:": "hub_policy_setup",
 };
 
 const INTERACTION_REASON: Record<string, NeedsYouReason> = {
@@ -779,7 +780,7 @@ export type ChatVerb = "ack" | "confirm" | "back" | "answer" | "retry" | "close"
 
 /** The buttons an item gets on the live message, in order (M-5659); none when there is nothing to answer from the chat. */
 export function chatVerbs(item: NeedsYouItem): ChatVerb[] {
-  if (item.quotaGroup || item.type === "delivery" || item.type === "missed") return ["ack"];
+  if (item.quotaGroup || item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing") return ["ack"];
   if (item.type === "task") return !item.card || item.reason === "task_stalled" ? [] : item.reason === "task_review" ? ["confirm", "back"] : ["answer"];
   if (item.subTopicPending) return ["work"];
   if (item.hubPolicy) return item.hubPolicy.choiceId && item.hubPolicy.choices?.length ? ["policy"] : [];
