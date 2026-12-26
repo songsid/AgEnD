@@ -15,6 +15,12 @@ const rowSchema = z.strictObject({ messageId: uuid, contentDigest: hash, context
   payload: z.string().max(Math.ceil(PAYLOAD_LIMIT * 4 / 3) + 128), stage: z.enum(["preparing", "queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
   sequence: epoch, at: epoch, deliveryId: uuid.nullable(), inputIntent: uuid.nullable(), ackedSequence: epoch });
 type Row = z.infer<typeof rowSchema>;
+const finishedStage = ["answered", "rejected", "cancelled", "failed"];
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+// Use the same predicate for the partial indexes, admission and cleanup. Unknown states stay open.
+const FINISHED = `coalesce(json_extract(value,'$.stage') IN ('${finishedStage.join("','")}')
+  AND json_extract(value,'$.sequence') > 0
+  AND json_extract(value,'$.ackedSequence') = json_extract(value,'$.sequence'), 0)`;
 export interface HubRestrictedOutbox {
   /**
    * Same DB transaction, unique source key. P1: the representative adapter (docs/design/hub-representative-agent.md,
@@ -42,10 +48,14 @@ export interface HubJournalOptions {
 }
 export function migrateHubMemberJournal(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS hub_member_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, receipt_sequence INTEGER NOT NULL, revocation_version INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS hub_member_messages(message_id TEXT PRIMARY KEY, value TEXT NOT NULL);`);
-  if (!(db.pragma("table_info(hub_member_meta)") as { name: string }[]).some(c => c.name === "binding")) db.exec("ALTER TABLE hub_member_meta ADD COLUMN binding TEXT");
+    CREATE TABLE IF NOT EXISTS hub_member_messages(message_id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS hub_member_open ON hub_member_messages(message_id) WHERE NOT ${FINISHED};
+    CREATE INDEX IF NOT EXISTS hub_member_finished ON hub_member_messages(json_extract(value,'$.at')) WHERE ${FINISHED};`);
+  const columns = db.pragma("table_info(hub_member_meta)") as { name: string }[];
+  if (!columns.some(c => c.name === "pruned_through")) db.exec("ALTER TABLE hub_member_meta ADD COLUMN pruned_through INTEGER NOT NULL DEFAULT 0");
+  if (!columns.some(c => c.name === "binding")) db.exec("ALTER TABLE hub_member_meta ADD COLUMN binding TEXT");
 }
-export const HUB_MEMBER_JOURNAL_MIGRATION = Object.freeze({ component: "s1-member-journal", version: 2, up: migrateHubMemberJournal });
+export const HUB_MEMBER_JOURNAL_MIGRATION = Object.freeze({ component: "s1-member-journal", version: 3, up: migrateHubMemberJournal });
 const pairingBindingSchema = z.strictObject({ fleetId: uuid, owner: person, issuerKeyId: hash });
 type PairingBinding = z.infer<typeof pairingBindingSchema>;
 const bindingKey = (b: PairingBinding) => JSON.stringify([b.fleetId, b.owner.realm, b.owner.objectId, b.issuerKeyId]);
@@ -57,6 +67,7 @@ export function questionContextDigest(q: HubQuestion): string {
 }
 export class HubMemberJournal {
   private failed = false;
+  private nextSweep = 0;
   constructor(private readonly db: Database.Database, private readonly options: HubJournalOptions) {
     validated(uuid, options.hubId); if (options.encryptionKey.length !== 32) throw new HubProtocolError();
   }
@@ -161,6 +172,49 @@ export class HubMemberJournal {
       return payload;
     } catch { this.failed = true; throw new HubProtocolError("uncertain"); }
   }
+  // The Hub replays global receipt history. Never ask it to replay a deleted ID, or skip
+  // an outstanding ACK. A single durable cursor suffices because sequences never repeat.
+  replayCursor(): number {
+    const meta = this.meta();
+    const { pruned_through } = this.db.prepare("SELECT pruned_through FROM hub_member_meta WHERE singleton=1").get() as { pruned_through: number };
+    if (!Number.isSafeInteger(pruned_through) || pruned_through < 0 || pruned_through > meta.receipt_sequence)
+      throw new HubProtocolError("uncertain");
+    return pruned_through;
+  }
+
+  /** Called inside change(), after pairing has been established. Never orphan another store's source. */
+  private pruneFinished(): void {
+    if (!this.db.prepare("SELECT 1 FROM hub_member_meta WHERE binding IS NOT NULL").get()) return;
+    const cutoff = this.now() - RETENTION_MS;
+    const candidates = this.db.prepare(`SELECT message_id FROM hub_member_messages WHERE ${FINISHED}
+      AND json_extract(value,'$.at') <= ?`).all(cutoff) as { message_id: string }[];
+    if (!candidates.length) return;
+    const tables = new Set((this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name));
+    const references = [
+      ["hub_representative_questions", "message_id=@id OR source=@source"],
+      ["hub_execution_queue", "source=@source"],
+      ["hub_execution_contexts", "source=@source"],
+      ["hub_member_direct_rooms", "message_id=@id"],
+      ["hub_owner_questions", "message_id=@id"],
+    ] as const;
+    const checks = references.filter(([table]) => tables.has(table))
+      .map(([table, where]) => this.db.prepare(`SELECT 1 FROM ${table} WHERE ${where} LIMIT 1`));
+    const { outstanding } = this.db.prepare(`SELECT min(json_extract(value,'$.sequence')) AS outstanding
+      FROM hub_member_messages WHERE NOT ${FINISHED}
+      AND json_extract(value,'$.sequence') > json_extract(value,'$.ackedSequence')`).get() as { outstanding: number | null };
+    const cursor = this.replayCursor();
+    let through = cursor;
+    const remove = this.db.prepare("DELETE FROM hub_member_messages WHERE message_id=?");
+    for (const { message_id: id } of candidates) {
+      if (checks.some(check => check.get({ id, source: this.source(id) }))) continue;
+      const row = this.row(id)!;
+      if (outstanding !== null && row.sequence >= outstanding) continue;
+      this.decrypt(row);
+      remove.run(id);
+      through = Math.max(through, row.sequence);
+    }
+    if (through > cursor) this.db.prepare("UPDATE hub_member_meta SET pruned_through=? WHERE singleton=1").run(through);
+  }
   prepare(question: HubQuestion): { operationId: string; receipt: HubReceipt | null } {
     const q = validated(questionSchema, question); if (q.identity.issuer !== this.options.hubId || q.identity.contentDigest !== messageContentDigest("question", q.text, { attachments: q.attachments })) throw new HubProtocolError("denied");
     this.checkPairing(q);
@@ -170,7 +224,13 @@ export class HubMemberJournal {
         if (existing.contentDigest !== q.identity.contentDigest || existing.contextDigest !== questionContextDigest(q)) throw new HubProtocolError("conflict");
         this.decrypt(existing); return { operationId: existing.operationId, receipt: this.receipt(existing) };
       }
-      if ((this.db.prepare("SELECT COUNT(*) AS n FROM hub_member_messages").get() as { n: number }).n >= 4096) throw new HubProtocolError("backpressure");
+      if (this.db.prepare(`SELECT 1 FROM hub_member_messages WHERE NOT ${FINISHED} LIMIT 1 OFFSET 4095`).get()) throw new HubProtocolError("backpressure");
+      // A long-lived link may not restart. Avoid rescanning old, still-referenced rows on every admission.
+      const now = this.now();
+      if (now >= this.nextSweep) {
+        this.pruneFinished();
+        this.nextSweep = now + 60 * 60 * 1000;
+      }
       const row: Row = { messageId: q.identity.messageId, contentDigest: q.identity.contentDigest, contextDigest: questionContextDigest(q),
         operationId: randomUUID(), payload: "", stage: "preparing", sequence: 0, at: this.now(), deliveryId: null, inputIntent: null, ackedSequence: 0 };
       row.payload = this.encrypt({ question: q }, row); this.write(row); return { operationId: row.operationId, receipt: null };
@@ -275,6 +335,7 @@ export class HubMemberJournal {
   }
   recoverInterruptedInputs(): readonly HubReceipt[] {
     return this.change(() => {
+      this.pruneFinished();
       const receipts: HubReceipt[] = [];
       for (const r of this.db.prepare("SELECT message_id FROM hub_member_messages").all() as { message_id: string }[]) {
         const row = this.row(r.message_id)!; this.decrypt(row);
