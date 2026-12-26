@@ -31,12 +31,14 @@ import { GATE_KINDS } from "./gate-pages.mts";
 export interface GatePage {
   /** The page's own part of the screen: only what is inside it is measured. */
   root: string;
-  /** On screen once the page has its content (not its loading state). */
+  /** One visible match once the page has its content (not its loading state). */
   ready: string;
   path: string;
   /** Boxes on this page that scroll sideways on purpose, and a surface that is dragged to look around (pageMeasure). */
   scrolls?: string;
   pans?: string;
+  /** Only on this device: the other one has no such page. */
+  only?: MatrixCase["device"];
   /** Opened without a session (the sign-in page). */
   signedOut?: true;
   /** After the page opened: what a person does to get to what is measured (open a dialog, type a search). */
@@ -57,6 +59,8 @@ export interface PageGateOptions<P extends string> {
   afterCase?: (c: MatrixCase, check: (name: string, ok: boolean, detail?: unknown) => void) => void | Promise<void>;
 }
 const MAX_TABS = 200;
+/** An overflow line of pageMeasure without its numbers: the place. */
+const placeOf = (line: string) => line.replace(/ (right=\d+|scrolls sideways .*)$/, "");
 /** Click, or tap on a phone, the first visible match. */
 export const press = (page: any, c: MatrixCase, selector: string): Promise<void> => {
   const el = page.locator(selector).locator("visible=true").first();
@@ -121,7 +125,7 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
   const root = "#ui-gate-core", m = await page.evaluate(pageMeasure(root, { scrolls: ".gate-named", pans: ".gate-pan" })) as any, k = await page.evaluate(contrastMeasure(root)) as any, f = await focusWalk(page, root);
   await page.evaluate(`document.getElementById("ui-gate-core")?.remove()`);
   const names = (places: string[]) => [...new Set(places.map((p) => /gate-([a-z]+)(?=[^>]*$)/.exec(p)?.[1]).filter(Boolean))].sort();
-  const got = { overflow: names(m.over), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
+  const got = { overflow: names((m.overAll as string[]).map(placeOf)), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 4 };   // four buttons; a scrolling box may be a stop too
   const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["ringless"], reached: true };
   check("gate:self-test", JSON.stringify(got) === JSON.stringify(want), { got, want });
 }
@@ -148,15 +152,17 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
       await out.addInitScript({ content: `try { localStorage.setItem("agend_lang", ${JSON.stringify(c.lang)}); localStorage.setItem("agend_theme", ${JSON.stringify(c.theme)}); } catch {}` });
       const signedOut = await out.newPage(), outErrors: string[] = [];
       signedOut.on("pageerror", (e: any) => outErrors.push(String(e).slice(0, 200)));
+      // Theme and language are the host's preferences once somebody is signed in (#1665): the last case's go first.
+      fm.webPrefs.write("operator", new Map<string, unknown>(Object.keys(fm.webPrefs.read("operator").values ?? {}).map((k) => [k, null])));
       const signedIn = await freshPage(fx, c, { account: "operator", beforeNavigate: quiet });
-      // Theme and language are the host's preferences once somebody is signed in (#1665).
       fm.webPrefs.write("operator", new Map<string, unknown>([["theme", c.theme], ["lang", c.lang]]));
       for (const name of pages) {
+        if (o.pages[name].only && o.pages[name].only !== c.device) continue;
         const s = o.pages[name], tag = `${cn}:${name}`, page = s.signedOut ? signedOut : signedIn.page;
         try {
           await page.goto(fx.base + s.path);
           await s.act?.(page, c);
-          await page.waitForSelector(s.ready, { timeout: 15_000 });
+          await page.locator(s.ready).locator("visible=true").first().waitFor({ timeout: 15_000 });
         } catch (e) {
           await page.screenshot({ path: shotPath(smoke, cn, `${name}-not-ready`) }).catch(() => {});
           check(`${tag}:ready`, false, String(e).slice(0, 300)); continue;
@@ -172,7 +178,7 @@ export async function runPageGate<P extends string>(o: PageGateOptions<P>): Prom
         const f = await focusWalk(page, s.root);
         const places = (counts: Counts, prefix: string): Counts => Object.fromEntries(Object.entries(counts).map(([p, n]) => [`${prefix} ${name} ${p}`, n]));
         const overflow: Counts = {};
-        for (const x of m.over as string[]) { const p = x.replace(/ (right=\d+|scrolls sideways .*)$/, ""); overflow[p] = (overflow[p] ?? 0) + 1; }
+        for (const x of m.overAll as string[]) { const p = placeOf(x); overflow[p] = (overflow[p] ?? 0) + 1; }
         if (m.pageX > 0) overflow["the page scrolls sideways"] = 1;
         const found: Known = { overflow: places(overflow, c.device), contrast: places(k.low, c.theme), tap: c.device === "phone" ? places(m.small, c.device) : {}, focus: places(f.hidden, c.device) };
         const detail: Record<string, unknown> = { overflow: m.over, contrast: k.detail };
