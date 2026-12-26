@@ -1,0 +1,36 @@
+
+  Resume a previous session
+  ⟩ Search Name / Description
+  Filter: [Cwd] All  Sort: [Updated] Created
+  1 session open elsewhere was excluded
+⟩ just now    hello m5697 session two
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  that session is already open in another window — pick another session (held by pid 8 on offline-m5697-probe for 3s; if
+  that window is gone, run `kill 8` on offline-m5697-probe)
+  1 / 1 · 100%  enter resume  esc exit  ctrl+c exit  tab focus sort/filter  ←/→ change option
+  ctrl+o comfortable view  ctrl+t transcript  ctrl+e expand  ↑/↓ browse  pgup/pgdn page

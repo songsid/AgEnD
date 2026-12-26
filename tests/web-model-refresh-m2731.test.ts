@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/logger.js", async () => ({ createLogger: (await import("./helpers/probe-worker.js")).fakeProbeLogger, rotateLogIfNeeded: vi.fn() }));
 vi.mock("../src/backend/factory.js", () => ({ createBackend: () => { throw new Error("no backend on fleet loop"); } }));
 import { FakeProbeWorker } from "./helpers/probe-worker.js";
-import { FleetManager } from "../src/fleet-manager.js";
+import { CLI_ENV_PROBE_DEADLINE_MS, FleetManager } from "../src/fleet-manager.js";
 let home: string, previous: string | undefined, fm: any;
 beforeEach(() => {
   previous = process.env.AGEND_HOME; home = mkdtempSync(join(tmpdir(), "web-model-refresh-")); process.env.AGEND_HOME = home;
@@ -127,6 +127,29 @@ describe("M-5675 Codex catalog admission", () => {
       expect((await pending).refreshed).toBe(false);
       expect(FakeProbeWorker.workers).toHaveLength(0);
     } finally { agent.release(); }
+  });
+
+  it.each(["cancel", "exit", "hang"])("M-5700 bounds a timed-out catalog worker (%s)", async scenario => {
+    vi.useFakeTimers();
+    try {
+      fm.fleetConfig.instances.w = named;
+      const pending = fm.refreshModelCatalogFor("codex", "w");
+      const worker = FakeProbeWorker.workers[0];
+      const state = worker.input.catalogState!;
+      if (scenario !== "cancel") Atomics.store(state, 0, 1);
+      await vi.advanceTimersByTimeAsync(CLI_ENV_PROBE_DEADLINE_MS);
+      expect((await pending).refreshed).toBe(false);
+      expect(Atomics.load(state, 0)).toBe(2);
+      if (scenario !== "cancel") {
+        expect(worker.terminate).not.toHaveBeenCalled();
+        expect(fm.keepAliveRenewing.size).toBe(1);
+        if (scenario === "exit") worker.reply({ models });
+        await vi.advanceTimersByTimeAsync(25_000);
+      }
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(fm.keepAliveRenewing.size).toBe(0);
+      expect(fm.modelCatalogFor("codex", "w")).toEqual([]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("holds a racing start until the worker exits even after the answer", async () => {

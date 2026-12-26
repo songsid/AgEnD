@@ -3,7 +3,8 @@
 [繁體中文](ui-style-guide.zh-TW.md)
 
 This guide is for anyone who changes the web dashboard or the Hub pages, including external contributors. Every rule
-here is already settled: it comes from a merged PR, a test or a recorded decision, and each one says where it came from.
+here is already settled: it comes from a merged PR, a test, a recorded decision or, in rules 15 to 17, the way the merged
+code already works, and each one says where it came from.
 Reviewers check UI pull requests against it.
 
 Before writing new markup or CSS, find the closest existing screen and copy what it does. A UI change should look as
@@ -57,9 +58,14 @@ A top-level Settings card is a plain `.card`, which gives the shared background,
 (`app.css`). Don't give one card its own border, padding or radius: the cards in a section must look the same. Nothing
 inside a card is wider than the card.
 
-The two lines differ here. On the 2.3.5 line, #3320 adds one frame for every Settings section (`.s-section-layout`: a
-1px `--border` border, `--r-md` corners, 24px inside (16px at 600 px and below), and `max-width: 100%` on selects and inputs). Main doesn't have
-that layout (#3325 left it out), so don't copy that frame onto main.
+The two lines differ here. On the release line (2.3.5 and later), #3320 adds one frame for every Settings section
+(`.s-section-layout`): a 1px `--border` border, `--r-md` corners, 24px inside (16px in the phone layout, rule 7), and
+`max-width: 100%` on selects and inputs. Main doesn't have that layout (#3325 left it out), so don't copy that frame onto
+main.
+
+Two rules in `app.css` set this padding. `.p-settings .s-section-layout .card…` gives a Settings card its 24px. The shorter
+`.s-section-layout .card`, which says 20px, is what the Hub's pages and an agent's own Settings page (`panel-details.js`) get,
+because they use the same layout outside the dashboard's Settings: 20px inside, and 16px at 600 px and below.
 
 Checked by: **CI** — the UI gate's `:frame` check, per section: the visible top-level cards of one section must share
 the same padding, border and top-left radius. Cards inside a drawer, a disclosure, `details` or a dialog, and the
@@ -154,6 +160,25 @@ a long option). Nothing scrolls sideways. The layout switches to phone at 899 px
 touch screen, inputs are at least 16px so iOS doesn't zoom, and every interactive control is at least the `--tap` size
 (44px) in both directions; a checkbox or radio counts by its label.
 
+A phone held sideways is wider than 899 px, so the phone query has a second half. Copy it whole; it is the most used query
+in the stylesheets: `(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)`.
+
+**The frame on a desktop.** The sidebar is 260px wide (`--sidebar-w`); a person can drag it between 200 and 480px or hide
+it (`SIDEBAR_W` in `shell-core.js`, `.sb-collapsed`). The header row is 52px high (`--header-h`). A conversation is at most
+768px wide (`--col`) unless the person turns on Full width, and a Settings page at most 1200px (`--settings-width`). The
+values are in `tokens.css`.
+
+**On a phone:**
+
+- A dialog, and a drawer, is a sheet at the bottom of the screen with its own ×. Its buttons share the row, each at least
+  44px high. `Dialog` does this (`ui-dialog.js`; `.dlg` in `app.css`).
+- A row of tabs that doesn't fit stays on one line and scrolls sideways. The tabs keep their names, the current one is
+  brought into view, and the last one can be reached (`AdminTabs` in `panel-hub.js`, `.hub-admin-tabs` in `hub-owner.css`).
+  The Fleet page is an exception (M-3722): its eight tabs are icons, all visible, each at least 44px, with the current
+  page's name in the header and each tab's name kept for screen readers (`.fleet-phone-tabs`).
+- Nothing depends on hover. On a touch screen, a control that a mouse reveals is always shown or is in the ⋯ menu
+  (`@media (hover: none)` in `app.css`: `.msg-tools`, `.inst-menu-more`).
+
 A known inconsistency: some Settings rules from #3320 switch at `max-width: 600px` instead of 899 px. Don't copy the
 600 px query into new CSS; unifying the two is a separate change.
 
@@ -164,7 +189,8 @@ disclosure opens. Disabled controls don't count. The list only shrinks: the full
 allowance that no longer matches a small control. `tests/web-input-zoom-1611.test.ts` checks the
 16px inputs. The Hub's own pages (sign-in, the welcome, a chat, the owner's agents, Administration and Group
 permissions) have the same `:overflow` and `:tap` checks in the Hub gate, with their own list,
-`scripts/manual/smoke/ui-gate-hub-tap-allowlist.json`. **Review** for the other pages, using the screenshots.
+`scripts/manual/smoke/ui-gate-hub-tap-allowlist.json`; its `:overflow` check lets Administration's tab row scroll only while
+its last tab can be reached. **Review** for the other pages, using the screenshots.
 
 ## 8. Every string in English and Traditional Chinese
 
@@ -283,6 +309,60 @@ Don't: `` html`<span role="img" aria-label=${words} onMouseEnter=${show}>ⓘ</sp
 Checked by: **CI**: `tests/info-tip-m3443.test.ts` (the component, and no hover-only mark in `src/ui`), the UI gate's
 `:tap` check at phone width. **Review** for what goes in one.
 
+## 15. One main button, and dangerous actions set apart
+
+- **One main button.** A dialog, a card or a form shows at most one `.btn-primary`: what most people came to do. The other
+  buttons are `.btn` or `.btn-ghost`. `confirmDialog` (`ui-confirm.js`) already works this way.
+- **A dangerous action in a list** is the last item of the row's ⋯ menu, in red: `Menu` with `danger: true`
+  (`ui-menu.js`). Examples: deleting an agent (`panel-settings.js`) or a team (`panel-fleet.js`), revoking a connected Fleet
+  (`hub-admin-manage.js`). A risky action that can be undone, such as stopping an agent, is in the same menu above it, not
+  in red, with a line that says what it does (`hint`) and a divider below (#6026).
+  Some older rows still show a red button, such as signed-in devices (`settings-devices.js`); don't copy them.
+- **On the thing's own page or dialog** it is a visible `.btn-danger`, apart from the main button (`hub-room-settings.js`).
+- **What can't be undone asks first**, with `confirmDialog({ danger: true })`. The title says what happens to what, and the
+  button says the action ("Revoke"), not "OK" (`settings-muse-door.js`). What can be undone doesn't ask (rules 9 and 13).
+- **A result.** `toast()` is gone after 4 seconds, 12 with `detail: true` (`ui-toast.js`). Use it for a short result: it was
+  saved, or a one-click action failed. What the person has to read again or act on stays beside the action: a form's error
+  in `.err`, a failed read as `ErrorState` (rule 6).
+- **Advanced options** are in a closed `details.s-ui-disclosure` (`settings-hub-member-address.js`). Offer choices, not a
+  syntax to type: the periods of a quota notice are checkboxes (`settings-quota-notice.js`). The schedule form still asks
+  for a cron expression and shows it in words below (`panel-fleet.js`); don't add another field like it.
+
+Checked by: **Review**.
+
+## 16. Titles, status and long names
+
+- **Title.** A page is named once on screen, and the browser tab has the same name, set with `setTitle()` (`shell-core.js`).
+  A page about one agent gives the agent and the page: "Ada · Log" (`panel-log.js`, `panel-details.js`). View gives only the
+  agent's name today (`panel-view.js`). Rule 13 has the Hub's version.
+- **Status is never colour alone.** Put the word beside the dot (`.s-agent-status` in `panel-settings.js`). Where there is no
+  room, the dot has the word as its accessible name and its tooltip (`InstanceAvatar` and `InstanceStatusDot` in
+  `instance-nav.js`).
+- **A long name** that is cut has its full text in `title`. When only the end tells two names apart, keep the end: when
+  the compact agent list shows ids on a desktop, an id's last four characters always stay (`.inst-id-end`). On a phone, the title of a one-to-one Hub
+  chat takes up to two lines (`.hub-chat-title` in `hub-chat.css`).
+- **A compact list** drops decoration, not identity or state: a row keeps the status dot, the name, the last reply's time and
+  the context share, and leaves out the picture (`instance-nav.js`).
+
+Checked by: **CI** for the Hub: `tests/hub-shell-parity.test.ts` (one title, and the tab named the same) and
+`tests/hub-text-wrap-m5666.test.ts` (how the Hub's page texts wrap). **Review** elsewhere.
+
+## 17. Keyboard, focus and motion
+
+- **Focus is visible.** Every control gets the shared 2px `--focus` ring from `:focus-visible` (`app.css`). Don't remove it
+  without drawing another.
+- **Dialogs and menus.** `Dialog` keeps the focus inside, closes on Esc and gives the focus back to what opened it
+  (`ui-dialog.js`). `Menu` moves with the arrow keys, and Esc returns to its button (`ui-menu.js`). Don't build your own.
+- **Landmarks.** The sidebar's links are in a `nav` and the page is `main`. The current item in a list of pages or tabs has
+  `aria-current="page"` (`docs/design/1408-app-shell.md` §7; `AdminTabs` in `panel-hub.js`).
+- **Motion** takes its time from `--t-fast`, `--t-med` and the chat's `--t-*` tokens, which become 0 when the system asks for
+  reduced motion (`tokens.css`). An `animation`, or a time written as a number, needs its own
+  `@media (prefers-reduced-motion: reduce)` rule, as `.dlg-drawer` has. Motion made in a script asks `matchMedia` first.
+  Agents' effects are the exception: by the user's choice they follow a switch on each device (`fx-motion.js`, #2117).
+
+Checked by: **CI**: `tests/web-tokens-1408.test.ts` (the focus colour's contrast, and the times that become 0). **Review** for
+the rest.
+
 ## Evidence in the pull request
 
 A PR that adds or changes UI includes (decision 3536dae9):
@@ -311,6 +391,9 @@ A PR that adds or changes UI includes (decision 3536dae9):
 | No page errors or CSP reports (Settings, Hub pages) | UI gate `:no-errors` | — |
 | 13. The Hub's shell is the dashboard's | Hub shell gate, `hub-shell-parity` | new Hub places |
 | 14. Info icons: secondary detail, one component | `info-tip-m3443` (the component, no hover-only mark), UI gate `:tap` | what goes in one |
+| 15. One main button, dangerous actions set apart | — | yes |
+| 16. Titles, status and long names | `hub-shell-parity`, `hub-text-wrap-m5666` (Hub pages) | other pages |
+| 17. Keyboard, focus and motion | `web-tokens-1408` (focus contrast, times that become 0) | the rest |
 
 The UI gate is `scripts/manual/smoke/smoke-settings-ui-gate.mts`, run by the `ui-gate` job in
 `.github/workflows/ci.yml` on every Settings section at `desk-light-en` and `phone-dark-zh-TW`, plus a 1024 px desktop

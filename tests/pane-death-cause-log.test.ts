@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,12 +39,15 @@ beforeEach(() => {
     log_level: "silent",
   } as any, dir, false, new CodexBackend(dir) as any, undefined, { child: () => logger } as any);
   pane = { alive: false, exitCode: 0 };
+  // M-5706: the quit command goes only into an idle input box, which shows it before the Enter.
+  let screen = readFileSync("tests/fixtures/codex-audit-0175/01750/approval-escaped.pane.txt", "utf8");
   daemon.tmux = {
     getPaneStatus: vi.fn(async () => pane),
+    capturePane: vi.fn(async () => screen),
     capturePaneWithHistory: vi.fn(async () => DYING_PANE),
     killWindow: vi.fn(async () => {}),
     getWindowId: () => "@7",
-    sendKeys: vi.fn(async () => true),
+    sendKeys: vi.fn(async (text: string) => { screen = screen.replace("› Ask Codex to do anything", `› ${text}`); return true; }),
     sendSpecialKey: vi.fn(async () => true),
   };
 });
