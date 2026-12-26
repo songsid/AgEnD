@@ -61,9 +61,9 @@ afterAll(() => { for (const d of [dir, home, gemini]) rmSync(d, { recursive: tru
 /** The sign-in's saved record (the service's file is shared by these tests: find it by its profile). */
 const recordOf = (ka: InstanceType<typeof SignInKeepAlive>, profile: string | null) => ka.list().find(x => x.backend === "antigravity" && x.profile === profile)!.record;
 const running = (name: string) => fm.daemons.set(name, { getConfigSnapshot: () => fm.fleetConfig.instances[name] });
-function service(folder: (profile: string | null) => string) {
+function service(folder: (profile: string | null) => string, namedProfile = "work") {
   const models = vi.fn(async (launch: unknown) => {
-    tokenFile(join(folder(launch === null ? null : "work"), TOKEN), NOW + 60 * MIN);   // agy models renewed the account's own file
+    tokenFile(join(folder(launch === null ? null : namedProfile), TOKEN), NOW + 60 * MIN);   // agy models renewed the account's own file
     return { code: 0, signedOut: false };
   });
   const runners = { claudeStatus: vi.fn(), claudeFallback: vi.fn(), codexRefresh: vi.fn(), antigravityModels: models };
@@ -137,5 +137,69 @@ describe("#5741: an Antigravity sign-in its agents use is still renewed", () => 
   it("Codex is unchanged: a sign-in a running agent uses is never refreshed beside it (single-use refresh tokens)", () => {
     running("gpt");
     expect(fm.acquireKeepAliveRun("codex", null)).toBe("in_use");
+  });
+});
+
+describe("M-5625: ClassicBot and a named Antigravity account", () => {
+  const room = "classic-room";
+  const backend = "antigravity";
+  const profile = "Han";
+  const config = { backend, backend_options: { antigravity: { credential_profile: profile } } };
+  const file = () => join(dir, "classicBot.yaml");
+  const bind = (instance = room) => writeFileSync(file(), [
+    "channels:", "  room1:", "    channelId: '1'", "    adapterId: telegram", "    instanceName: " + instance,
+    "    backend: antigravity", "    backend_options:", "      antigravity:", "        credential_profile: Han",
+  ].join("\n") + "\n");
+  afterEach(() => { rmSync(file(), { force: true }); vi.restoreAllMocks(); });
+
+  it.each(["stopped", "running"])("renews the account beside running agents and a %s room", async state => {
+    bind();
+    const account = credentialProfileHome(dir, backend, profile);
+    mkdirSync(account, { recursive: true, mode: 0o700 });
+    tokenFile(join(account, TOKEN), NOW - MIN);
+    vi.spyOn(fm, "isClassicInstance").mockImplementation(name => name === room);
+    const users = state === "running" ? ["one", "two", room] : ["one", "two"];
+    for (const name of users) {
+      const home = join(fm.getInstanceDir(name), "agy-home");
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      linkAntigravityAuthFile(home, account);
+      agyRenewsItsOwnCopy(home, NOW + 40 * MIN);
+      const lease = await fm.admitCredentialUse(name, config, backend, () => {});
+      fm.daemons.set(name, { getConfigSnapshot: () => config });
+      lease.published();
+    }
+    const { ka, models } = service(p => p === profile ? account : shared, profile);
+    expect(ka.set(backend, profile, true)).toEqual({ ok: true });
+    await ka.tick({ only: { backend, profile } });
+    expect(recordOf(ka, profile)).toMatchObject({ outcome: "refreshed", expiresAt: NOW + 60 * MIN });
+    expect(models).toHaveBeenCalledWith(expect.objectContaining({ args: ["--app_data_dir", expect.stringContaining(profile)] }), expect.anything(), expect.anything());
+    expect(readAntigravityStoreMeta(account)).toMatchObject({ expiresAt: NOW + 60 * MIN });
+    for (const name of users) expect(readAntigravityStoreMeta(join(fm.getInstanceDir(name), "agy-home"))).toMatchObject({ expiresAt: NOW + 40 * MIN });
+  });
+
+  it("holds a room mid-start and a running room without an isolated home", async () => {
+    bind("legacy-room");
+    vi.spyOn(fm, "isClassicInstance").mockReturnValue(true);
+    const lease = await fm.admitCredentialUse("legacy-room", config, backend, () => {});
+    expect(fm.acquireKeepAliveRun(backend, profile)).toBe("in_use");
+    fm.daemons.set("legacy-room", { getConfigSnapshot: () => config });
+    lease.published();
+    expect(fm.acquireKeepAliveRun(backend, profile)).toBe("in_use");
+    lease.release();
+  });
+
+  it("still holds for an active sign-in, an orphan, or unreadable room configuration", () => {
+    bind();
+    const original = fm.profileSignInsInstance;
+    try {
+      fm.profileSignInsInstance = { signingIn: () => true };
+      expect(fm.acquireKeepAliveRun(backend, profile)).toBe("in_use");
+    } finally { fm.profileSignInsInstance = original; }
+    const id = Symbol();
+    fm.credentialOrphans.set(id, { key: fm.credentialKey(backend, profile), ended: async () => false });
+    try { expect(fm.acquireKeepAliveRun(backend, profile)).toBe("in_use"); }
+    finally { fm.credentialOrphans.delete(id); }
+    writeFileSync(file(), "channels: []\n");
+    expect(fm.acquireKeepAliveRun(backend, profile)).toBe("in_use");
   });
 });
