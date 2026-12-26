@@ -1032,7 +1032,11 @@ export class NeedsYouHub {
     const world = this.ctx.worlds().find(w => w.id === worldId);
     if (!world || !world.adapter.sendDirect) return;
     // Owned by this world NOW — asked of the fleet per item, not taken from the last derivation (#1398 review r2).
-    const worldOwned = () => this.quotaDigestFor(this.items.filter(i => this.ctx.ownerOf(i.instance) === worldId), this.ctx.now());
+    // Fleet-level items with no instance/lane carry their owning world directly (`i.owner`).
+    const worldOwned = () => this.quotaDigestFor(this.items.filter(i => {
+      const home = i.lane || i.instance;
+      return home ? this.ctx.ownerOf(home) === worldId : i.owner === worldId;
+    }), this.ctx.now());
     const still = worldOwned().filter(i => ids.has(i.id));
     if (still.length === 0) return;
     this.dmLastAt.set(worldId, this.ctx.mono());
