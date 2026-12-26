@@ -180,6 +180,31 @@ describe("M-5657: the fleet's own items in chat", () => {
     expect(r.tg.a.notifyAlert).not.toHaveBeenCalled();
   });
 
+  it("a kind nobody chose for chat stays on the web", async () => {
+    const r = rig();
+    r.state.host = [{ id: "request-context-cutover", type: "config", reason: "request_context_cutover", instance: "", detail: "NEW-KIND", since: 1 }];
+    r.hub.start(); await r.advance(0);
+    expect(r.hub.webItems()).toHaveLength(1);
+    expect(r.dc.a.notifyAlert).not.toHaveBeenCalled();
+  });
+
+  it("a card shows its number and why it waits; its title, its question and Answer stay on the web", async () => {
+    const r = rig();
+    r.state.dm = true;
+    r.hub.start(); await r.advance(0);
+    r.state.tasks = [card({ status: "blocked", note: "SECRET-QUESTION" }), card({ uuid: "u2", code: "M-2", assignee: NATIVE }), card({ uuid: "u3", code: "M-3", assignee: "alpha" })];
+    r.hub.poke(); await r.advance(10_000);
+    for (const text of [r.tg.shown.text, r.tg.dms[0]!.text]) {
+      expect(text).toContain("Blocked: asks you: M-1");
+      expect(text).toContain("Waiting for your confirmation: M-2");
+      expect(text).not.toMatch(/Weekly report|SECRET-QUESTION|M-3/);
+    }
+    expect(r.tg.shown.choices.map(c => c.label).join()).not.toContain("M-1");
+    expect(r.tg.shown.choices.map(c => c.label).join()).toContain("M-2");
+    expect(r.dc.shown.text).toContain("M-3 Weekly report");   // an agent's own card, in its own bot's chat, as before
+    expect(r.hub.webItems().find(i => i.card?.code === "M-1")!.card).toMatchObject({ title: "Weekly report", question: "SECRET-QUESTION" });
+  });
+
   it("a world gains them with its first admin and loses them with its last", async () => {
     const r = rig();
     r.state.host = [hostAlert(99)];
@@ -339,7 +364,8 @@ describe("M-5657 through the real FleetManager", () => {
     for (const id of ["one", "second"]) {
       const text = bots[id]!.shown.text;
       expect(lines(text)).toHaveLength(5);
-      for (const part of ["Running on stored configuration", "Codex · default sign-in", "Host health: Urgent · CPU", "M-1 Weekly report", "win — Crashed"]) expect(text).toContain(part);
+      for (const part of ["Running on stored configuration", "Codex · default sign-in", "Host health: Urgent · CPU", "Waiting for your confirmation: M-1", "win — Crashed"]) expect(text).toContain(part);
+      expect(text).not.toContain("Weekly report");
     }
     expect(bots.noadmin!.a.notifyAlert).not.toHaveBeenCalled();
     expect(gone.a.notifyAlert).not.toHaveBeenCalled();

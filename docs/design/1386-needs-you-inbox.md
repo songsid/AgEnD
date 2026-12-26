@@ -278,6 +278,8 @@ work is added to any endpoint the web calls on a timer.
   - Two bots that share one room list it there once.
   - A button on it works for an admin of the world whose message shows it, checked again at the click.
   - It carries no link: the reader's platform may have no place for it.
+  - A card shows its number and why it waits. Its title and question stay on the web, and so does answering a question.
+  - The kinds are named in a list (`FLEET_WIDE_REASONS`): a new kind without an instance stays on the web until it is added.
   - Web only: the offer to turn on host monitoring, and an update's own "starting agents".
 - **No owning world** (a web-only fleet, or an instance whose bound world is gone): the item appears **only in
   `/ui`**, never in another bot's chat.

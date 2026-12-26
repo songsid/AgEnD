@@ -237,12 +237,21 @@ export function liveKey(world: string, lane: string | null): string {
 }
 const LANE_SEP = "#lane:";
 
+/** M-5657: the kinds of item without an instance that chats list. A kind that is not named here stays on the web. */
+const FLEET_WIDE_REASONS: ReadonlySet<NeedsYouItem["reason"]> = new Set<NeedsYouItem["reason"]>([
+  "config_invalid", "config_fallback", "compatibility", "backend_signin", "host_health", "tmux_hold",
+  "hub_access", "hub_unavailable", "hub_member_unavailable", "hub_execution_hold",
+  "task_review", "task_blocked", "task_stalled",
+]);
+
 /**
- * M-5657: fleet-wide items that stay on the web — an offer to turn on host monitoring (nothing waits), and an update's
- * own "starting agents" (it says why an open page gets no answer, and is gone in a moment).
+ * Whether chats list this item without an instance. Two of the named kinds have a case that stays on the web: an offer
+ * to turn on host monitoring (nothing waits), and an update's own "starting agents" (it says why an open page gets no
+ * answer, and is gone in a moment). A failed Runtime update has no reason of its own (`dialog`, for older pages).
  */
-function webOnly(item: NeedsYouItem): boolean {
-  return item.id === "host:monitoring-suggestion" || item.id.startsWith("tmux-hold:-:update:");
+function chatListsFleetItem(item: NeedsYouItem): boolean {
+  if (item.id === "host:monitoring-suggestion" || item.id.startsWith("tmux-hold:-:update:")) return false;
+  return item.runtimeUpdate === true || FLEET_WIDE_REASONS.has(item.reason);
 }
 
 export class NeedsYouHub {
@@ -452,7 +461,10 @@ export class NeedsYouHub {
 
     this.items.push(...(this.ctx.compatibilityUpdates?.() ?? []));
     this.items.push(...(this.ctx.hostAlerts?.() ?? []));
-    for (const item of this.items) if (item.owner === undefined && !webOnly(item) && this.isFleets(item.lane ?? item.instance)) item.fleetWide = true;
+    for (const item of this.items) {
+      const home = item.lane ?? item.instance;
+      if (item.owner === undefined && this.isFleets(home) && (home !== "" || chatListsFleetItem(item))) item.fleetWide = true;
+    }
     if (this.seeded) this.pruneQuotaAcks();
     const webSig = renderSignature(this.quotaDigestFor(this.items, now), now);
     if (webSig !== this.webSignature) {
@@ -630,6 +642,8 @@ export class NeedsYouHub {
     if (item.reason === "deliveries_held" || item.reason === "unsent_text") return this.ctx.t("needs.deliveries_held_line", this.ctx.t(`needs.reason.${item.reason}`), this.ctx.t(`needs.${item.reason}_step`));
     if (item.signInChecklist) return this.ctx.t("needs.reason_line", this.ctx.t("needs.reason.backend_signin"), BACKEND_LABELS[item.signInChecklist.backend] ?? item.signInChecklist.backend);
     if (item.reason === "hub_access") return this.ctx.t("needs.hub_access_line");
+    // A fleet-wide card says which one and why it waits: its title and question are people's own words, for the web.
+    if (item.fleetWide && item.card) return this.ctx.t("needs.reason_line", this.ctx.t(`needs.reason.${item.reason}`), item.card.code);
     if (item.type === "host" || item.reason === "hub_unavailable" || item.reason === "hub_member_unavailable")
       return this.ctx.t("needs.reason_line", this.ctx.t(`needs.reason.${item.reason}`), item.detail);
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
@@ -720,6 +734,7 @@ export class NeedsYouHub {
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
       if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.type !== "task" || !item.card || item.reason === "task_stalled") return [];   // #3647: nothing to answer here
+      if (item.fleetWide && item.reason === "task_blocked") return [];   // its question is not shown here, so neither is Answer
       const code = item.card.code;
       return item.reason === "task_review"
         ? [mint(item, "confirm", this.ctx.t("needs.task_confirm_button", code)), mint(item, "back", this.ctx.t("needs.task_back_button", code))]
