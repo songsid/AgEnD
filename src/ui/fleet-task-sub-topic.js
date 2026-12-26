@@ -594,16 +594,12 @@ export function SubTopicMoveHost() {
 
 // ── UI Components ──────────────────────────────────────────────
 
-const repoCache = new Map();
 async function checkParentRepo(parent) {
   if (!parent) return null;
-  if (repoCache.has(parent)) return repoCache.get(parent);
   try {
     const res = await fetch(`/ui/workspace?instance=${encodeURIComponent(parent)}&op=changes`);
     const body = res.ok ? await res.json() : null;
-    const repo = body && typeof body.repo === "boolean" ? body.repo : null;
-    if (repo !== null) repoCache.set(parent, repo);
-    return repo;
+    return body && typeof body.repo === "boolean" ? body.repo : null;
   } catch { return null; }
 }
 
@@ -617,7 +613,7 @@ export function CardSubTopicStartDialog({ card, instances = [], boardOff = [], l
   const [busy, setBusy] = useState(false);
   const [missingTitle, setMissingTitle] = useState(false);
   const [refusal, setRefusal] = useState(null);
-  const [repo, setRepo] = useState(() => (parent && repoCache.has(parent) ? repoCache.get(parent) : null));
+  const [repo, setRepo] = useState(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -628,7 +624,7 @@ export function CardSubTopicStartDialog({ card, instances = [], boardOff = [], l
   useEffect(() => {
     if (!parent) { setRepo(null); return undefined; }
     let live = true;
-    setRepo(repoCache.has(parent) ? repoCache.get(parent) : null);
+    setRepo(null);
     void checkParentRepo(parent).then((r) => { if (live && mounted.current) setRepo(r); });
     return () => { live = false; };
   }, [parent]);
