@@ -6164,6 +6164,17 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
     .sidebar.fleet-side .side-foot { padding-bottom: max(var(--s-2), env(safe-area-inset-bottom)); }
     .sidebar.fleet-side:not(.drawer-narrow) .side-foot { padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
   }
+  /* M-5645: the keyboard is going (data-kb-left: app-shell.js, hub-shell.js). On iOS the page, and what is fixed to its bottom,
+     is still a keyboard short then, so the drawer takes the shell's height, which is the full one already. On a "tall" screen
+     the short-page rules above (max-height: 500px) match for that moment too: they are undone, or its rows would jump. */
+  .shell[data-kb-left] .sidebar { bottom: auto; height: var(--view-h, 100dvh); }
+  .shell[data-kb-left="tall"] .sidebar { padding-bottom: env(safe-area-inset-bottom); overflow-y: visible; }
+  .shell[data-kb-left="tall"] .sidebar:not(.fleet-side) .side-nav { display: flex; }
+  .shell[data-kb-left="tall"] .sidebar:not(.fleet-side) .view-roster { flex: 1; }
+  .shell[data-kb-left="tall"] .sidebar.fleet-side #instanceList { flex: 1; min-height: 0; overflow-y: auto; }
+  .shell[data-kb-left="tall"] .sidebar.fleet-side .v-filter { position: relative; }
+  .shell[data-kb-left="tall"] .sidebar.fleet-side .side-foot { padding-bottom: var(--s-2); }
+  .shell[data-kb-left="tall"] .sidebar.fleet-side:not(.drawer-narrow) .side-foot { padding-bottom: var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
   /* Every Fleet-side footer's controls keep the 44 px tap (the guest's footer has no account row: agy review). */
   .sidebar.fleet-side .side-foot .session > .side-row, .sidebar.fleet-side .account-row .side-settings, .sidebar.fleet-side .account-row .session > .icon-btn { min-height: var(--tap); }

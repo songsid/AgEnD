@@ -140,7 +140,11 @@ function useKeyboardFit(root) {
     };
     const unpan = (top) => { if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
+    // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
+    // then (app.css's max-height: 500px), whatever that page height says.
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
@@ -171,6 +175,7 @@ function useKeyboardFit(root) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      kbLeft(el, left);
       el.style.setProperty("height", `${fitH}px`);
       el.style.setProperty("--view-h", `${fitH}px`);
       el.style.removeProperty("transform");

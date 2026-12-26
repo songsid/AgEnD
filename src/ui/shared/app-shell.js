@@ -1491,7 +1491,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const CLOSE_MS = 320;
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
+    // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
+    // then (app.css's max-height: 500px), whatever that page height says.
+    const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1559,6 +1563,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      kbLeft(el, left);
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
       if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       el.style.setProperty("height", `${fitH}px`);
