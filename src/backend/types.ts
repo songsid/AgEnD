@@ -553,6 +553,11 @@ export interface RuntimeDialog {
    * carry one; the daemon answers it on a verified cursor, one key at a time, never with `keys`.
    */
   remoteCard?(pane: string): RemoteCard | null;
+  /**
+   * M-5671: this dialog can be taller than the window. "grow": its top is off the screen, so the daemon makes the
+   * window taller and reads it again; "keep": it is on screen in full, and the window stays as it is until it closes.
+   */
+  tallWindow?: "grow" | "keep";
   /** Optional static presentation category; only structural predicates qualify. */
   interactionKind?: InteractionKind;
   /**

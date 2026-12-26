@@ -200,6 +200,20 @@ describe("TmuxManager", () => {
     expect(await tm.getWindowGeometry()).toEqual({ columns: 100, rows: 30, mode: "latest" });
   });
 
+  it("M-5671: rows for a while, then the configured size again; never below it, and a respawn resets it", async () => {
+    const tm = new TmuxManager(session, "", { columns: 100, rows: 30 });
+    await tm.createWindow("sleep 30", "/tmp", "tall-for-a-while");
+    expect(await tm.setTemporaryRows(120)).toBe(true);
+    expect(await tm.getWindowGeometry()).toEqual({ columns: 100, rows: 120, mode: "latest" });
+    expect(await tm.setTemporaryRows(null)).toBe(true);
+    expect(await tm.getWindowGeometry()).toEqual({ columns: 100, rows: 30, mode: "latest" });
+    expect(await tm.setTemporaryRows(10)).toBe(true);
+    expect((await tm.getWindowGeometry()).rows).toBe(30);
+    await tm.setTemporaryRows(120);
+    await tm.respawnWindow("sleep 30", "/tmp");
+    expect((await tm.getWindowGeometry()).rows).toBe(30);
+  });
+
   it("sends keys and captures pane", async () => {
     const tm = new TmuxManager(session, "");
     await tm.createWindow("cat", "/tmp");

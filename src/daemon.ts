@@ -782,6 +782,8 @@ interface CodexSwitchBefore { rollout: { path: string; offset: number } | null; 
 const DIALOG_PARKED_NOTIFY_MS = 60_000;
 /** #5906: one AgEnD never answers (`holdOnly`) has nothing to wait for: reported after this long, once it is no repaint. */
 const DIALOG_HELD_NOTIFY_MS = 10_000;
+/** M-5671: the window's rows while a question that does not fit is open: the most a person can configure (terminal.rows). */
+const TALL_WINDOW_ROWS = 120;
 /** #5906: a reported dialog still on screen is said again this long after the report, then each time after the last one. */
 const DIALOG_REMINDER_MS = [15 * 60_000, 60 * 60_000];
 /** #5906 (leader 12-24): a prompt no table knows is a reading of the screen's shape, which can be wrong: this many reminders at most. */
@@ -1727,6 +1729,8 @@ export class Daemon extends EventEmitter {
    * neither clear, restart nor confirm (#1695 r4).
    */
   private unrecognisedPromptReadAt = -Infinity;
+  /** M-5671: this window was made taller for a question that did not fit; `clearReads` scans in a row no longer show it. */
+  private tallWindow: { tmux: Pane; spawn: number; clearReads: number } | null = null;
   /**
    * #1691: the catch-all for that prompt, as a hold-only runtime dialog — so the delivery hold, awaiting_input, the
    * Needs-you item and the single parked report are the existing ones. Never answered (hold-only, no keys).
@@ -5962,6 +5966,11 @@ export class Daemon extends EventEmitter {
         if (!answersBackedOff && this.dialogAnswers) { this.dialogAnswers = null; this.retireParkedNotice("answer"); }
         this.trackDialogParked(blockingSeen, pane);
         this.trackRemoteCard(blockingSeen, pane, captureMono);
+        if (this.tallWindow || blockingSeen?.tallWindow === "grow") {
+          endScan();
+          await this.fitWindow(blockingSeen);
+          if (stale()) return;
+        }
         if (!blockingSeen && this.pendingDialogNotice) {
           endScan();
           await this.paneWriteLock.tryRun(() => this.deliverPendingDialogNotice());
@@ -11645,6 +11654,10 @@ export class Daemon extends EventEmitter {
     if ((this.backend?.getRuntimeDialogs?.() ?? []).some(dialog => Daemon.dialogMatches(dialog, pane))) return null;
     if (LOGIN_FLOWS[this.config.backend ?? "claude-code"]?.loginScreenActive?.(pane)) return null;
     if (this.cliComposerShowing(pane, shape)) return null;
+    if (shape.kind === "hints") {   // the weakest shape: not while the CLI's own input row is anywhere on screen
+      const ready = this.backend?.getReadyPattern?.() ?? null;
+      if (ready) { ready.lastIndex = 0; if (ready.test(pane)) return null; }
+    }
     return shape;
   }
 
@@ -12326,6 +12339,31 @@ export class Daemon extends EventEmitter {
     this.logger.info({ kind: card.kind }, "A card a person can answer from the chat is on screen — posting it");
     const approval = dialog?.interactionKind === "permission" || dialog?.interactionKind === "dangerous_command";
     this.emit("remote_card", { name: this.name, card: approval && card.kind === "question" ? { ...card, approval: true } : card });
+  }
+
+  /**
+   * M-5671: a dialog taller than the window can't be read, so nobody would be asked. The window is made taller while it
+   * is open (the next scan reads it in full) and goes back to its configured size once two scans no longer show it. A
+   * window that would not grow is left alone for that question: the held dialog is reported to a person as any other.
+   */
+  private async fitWindow(dialog: RuntimeDialog | null): Promise<void> {
+    const tmux = this.tmux;
+    if (!tmux?.setTemporaryRows) return;
+    if (this.tallWindow && (this.tallWindow.tmux !== tmux || this.tallWindow.spawn !== this.spawnGeneration)) this.tallWindow = null;   // a new window has its own size
+    let fits = false;
+    const resize = (rows: number | null) => this.paneWriteLock.tryRun(async () => { fits = await tmux.setTemporaryRows!(rows).catch(() => false); });
+    if (dialog?.tallWindow) {
+      if (this.tallWindow) { this.tallWindow.clearReads = 0; return; }
+      if (dialog.tallWindow !== "grow") return;
+      if (!await resize(TALL_WINDOW_ROWS)) return;   // something is being typed: the next scan tries again
+      this.tallWindow = { tmux, spawn: this.spawnGeneration, clearReads: 0 };
+      this.logger.info({ dialog: dialog.description, rows: TALL_WINDOW_ROWS, grown: fits }, "A question is taller than the window — making the window taller while it is open");
+      return;
+    }
+    if (!this.tallWindow || ++this.tallWindow.clearReads < 2) return;
+    if (!await resize(null)) return;
+    this.tallWindow = null;
+    this.logger.info({ resized: fits }, "The long question is gone — putting the window back to its configured size");
   }
 
   /** #2675: the card's post was used up without answering it (refused, stopped part-way): post it again once it holds still. */
