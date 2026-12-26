@@ -16,7 +16,7 @@ import { runPageGate, type GatePage } from "../smoke-fixture/page-gate.mts";
 import type { FixedAnswer } from "../smoke-fixture/page-gate-watch.mts";
 
 const REPO = process.env.REPO!;
-const fx = await bootFixture({ port: Number(process.env.HP ?? 19773), instances: 12, classic: false });
+const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 19773), instances: 12, classic: false });
 const fm = fx.fm;
 const agents = fx.instances.filter((i) => !i.general).map((i) => i.name);
 const [A, B, C, D] = agents as [string, string, string, string];
@@ -112,10 +112,10 @@ const ANSWERS: FixedAnswer[] = [{ name: "authorizations", is: (p) => p === "/ui/
 const root = ".panel.p-fleet";
 const PAGES: Record<FleetPage, GatePage> = {
   tasks: { root, ready: ".p-fleet .tb-home .tb-project", path: "/ui/fleet" },
-  "task-board": { root, scrolls: ".tb-scroll", ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
+  "task-board": { root, scrolls: ".tb-scroll, .tb-status-seg", ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
   schedules: { root, ready: ".p-fleet .row-item.sched", path: "/ui/fleet/schedules" },
   teams: { root, ready: ".p-fleet .row-item .team-edit", path: "/ui/fleet/teams" },
-  org: { root, pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
+  org: { root, scrolls: ".oc-tools", pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
   cache: { root, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
   usage: { root, scrolls: ".us-scroll", ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
   authorizations: { root, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations" },
