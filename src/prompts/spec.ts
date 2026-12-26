@@ -23,6 +23,8 @@ export interface NonceButtonEntry {
   /** Resolves to the saved card's text (M-4353: with how many questions were waiting for the policy). */
   policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<string>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
+  /** M-5659: a Needs you decision taken from the chat, exactly as this card shows it. */
+  needsAction?: import("../needs-you-actions.js").NeedsActionCard;
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
   /** S-229: the same card's CAS snapshot as posted; a click decides exactly this image through RequestContactCards. */
@@ -178,7 +180,7 @@ export interface PostNonceButtonPromptOptions {
   deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
   /** M-5654: what the chat message shows, when that differs from the dashboard's `message` and `choices`. */
   chat?: Pick<NonNullable<NonceButtonEntry["chat"]>, "view" | "move">;
-  extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+  extra?: Pick<NonceButtonEntry, "contactChange" | "needsAction" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
   timeoutMs?: number;
   /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
   webInput?: { action: string; label: string } | null;

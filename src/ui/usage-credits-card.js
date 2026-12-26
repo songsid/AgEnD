@@ -14,6 +14,7 @@ register("ucard", {
     showRaw: "Show Claude's text",
     confirmTitle: "Keep {0} on {1}?", confirmTitlePicker: "Move {0} to {1}?",
     confirmMessage: "{0}'s replies may be billed to usage credits, separate from your plan.", confirmLabel: "Continue on credits",
+    upgradeTitle: "Upgrade {0}'s Claude plan?", upgradeMessage: "A bigger plan costs more, and it applies to the whole Claude account {0} uses. Claude Code may open the upgrade page in the browser on the AgEnD computer.", upgradeLabel: "Go to upgrade",
   },
   "zh-TW": {
     title: "{0}：{1} 要另外收費，要換模型嗎？", titleStay: "{0}：{1} 要另外收費。", titlePicker: "{0}：改用 {1} 要另外收費。",
@@ -24,6 +25,7 @@ register("ucard", {
     showRaw: "看 Claude 原文",
     confirmTitle: "讓 {0} 繼續用 {1}？", confirmTitlePicker: "讓 {0} 改用 {1}？",
     confirmMessage: "{0} 之後的回覆可能會另外從用量點數扣款（不在方案內）。", confirmLabel: "繼續（用點數）",
+    upgradeTitle: "要升級 {0} 的 Claude 方案嗎？", upgradeMessage: "較高的方案費用也較高，而且會套用到 {0} 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 所在的電腦打開升級網頁。", upgradeLabel: "前往升級",
   },
 });
 const tu = (k, ...a) => t(`ucard.${k}`, ...a);
@@ -65,14 +67,16 @@ function kindOf(role) {
 
 /**
  * The card's actions as this page shows them: each named by its role (Claude's own label kept for any other), with
- * its weight (`kind`), and the credits choice confirmed in these words. The action ids are the server's, unchanged.
+ * its weight (`kind`), and the credits and upgrade choices confirmed in these words. The action ids are the server's, unchanged.
  */
 export function usageCreditsActions(view, actions) {
   return (actions || []).map((a) => {
     const words = label(view, a.role);
     const confirmation = a.role === "credits"
       ? { title: tu(view.picker ? "confirmTitlePicker" : "confirmTitle", view.agent, view.model), message: tu("confirmMessage", view.agent), confirmLabel: tu("confirmLabel"), even: true }
-      : a.confirmation;
+      : a.role === "upgrade"
+        ? { title: tu("upgradeTitle", view.agent), message: tu("upgradeMessage", view.agent), confirmLabel: tu("upgradeLabel"), even: true }
+        : a.confirmation;
     const { hint: _hint, ...rest } = a;
     return { ...rest, label: words || a.label, kind: kindOf(a.role), ...(confirmation ? { confirmation } : {}) };
   });

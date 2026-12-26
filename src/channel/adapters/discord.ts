@@ -2410,6 +2410,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
 
       const msg = await channel.send({
         ...promptBody(alert),
+        // The Needs you list carries names and titles people chose: it never pings anybody.
+        ...(alert.type === "needs_you" ? { allowedMentions: { parse: [] } } : {}),
         components: buttonRows(alert.choices),
       });
       // The address this adapter's own callbacks report for these buttons
@@ -2420,7 +2422,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // (guildId is then "" in both places).
       return { messageId: msg.id, chatId: this.guildId, threadId: channelId };
     }
-    return this.sendText(chatId, alert.message, opts);
+    return this.sendText(chatId, alert.message, alert.type === "needs_you" ? { ...opts, allowedMentions: { parse: [] } } : opts);
   }
 
   /**
@@ -2444,6 +2446,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // A prompt's next step reads as its first post does: a cut is marked, never silent.
       ...(alert.type === "interactive_prompt" ? promptBody(alert) : { content: truncatePreview(stripPlaceRefs(alert.message), DISCORD_MAX_LENGTH) }),
       components: buttonRows(alert.choices ?? []),
+      ...(alert.type === "needs_you" ? { allowedMentions: { parse: [] } } : {}),
     });
   }
 

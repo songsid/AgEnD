@@ -25,6 +25,7 @@ import {
   LOGIN_CONFIRM_CALLBACK_PREFIX,
   LOGIN_TOKEN_RESEND_PREFIX,
   MODEL_SELECT_CALLBACK_PREFIX,
+  NEEDS_CARD_CALLBACK_PREFIX,
   OFFICE_PACK_CALLBACK_PREFIX,
   OOM_RETRY_CALLBACK_PREFIX,
   REMOTE_CARD_CALLBACK_PREFIX,
@@ -603,6 +604,7 @@ import { isFleetStartCommandLine, readProcessCommandLine, captureProcessFleetLea
 import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
+import { NeedsYouActions } from "./needs-you-actions.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
@@ -3740,9 +3742,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
-  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string; text?: string }> {
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null, from: "web" | "chat" = "web"): Promise<{ status: number; code: string; text?: string }> {
     let text: string;
-    try { text = this.saveHubPolicyFallback(agent, id, level, actor); }
+    try { text = this.saveHubPolicyFallback(agent, id, level, actor, from); }
     catch (err) {
       const code = (err as Error)?.message;
       if (code === "verification-required" || code === "forbidden") return { status: 403, code };
@@ -10169,7 +10171,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Returns the saved outcome's text (M-4353: how many questions were waiting), as the card press shows it. */
-  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): string {
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null, from: "web" | "chat" = "web"): string {
     const person = verifiedActor();
     if (!person) throw Error("verification-required");
     if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
@@ -10190,7 +10192,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     assertCurrent();
     const { waiting } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
-      level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+      level: choice.level, text: choice.text}, from === "chat" && (person.platform === "discord" || person.platform === "telegram") ? {platform: person.platform, id: person.userId}
+      : {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
     const text = hubPolicySavedText(waiting);
     const nonce = this.hubPolicyCards.get(agent);
     if (nonce) this.retireHubPolicyOffer(nonce, text);
@@ -10308,17 +10311,72 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       && this.fleetAdminGate(actor.userId, actor.adapterId) === "ok";
   }
 
+  /** The person the platform vouches for behind this very press (its own event, on this message), or null. Read again for each check. */
+  private pressActor(data: AdapterCallbackData, adapterId: string, adapter: ChannelAdapter | undefined): ContactPerson | null {
+    if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
+      || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
+    const origin = data.humanOrigin;
+    if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
+      || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
+    return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
+  }
+
+  /** M-5659: the decisions of the chat's Needs you list that need a card (needs-you-actions.ts). */
+  private readonly needsYouActions = new NeedsYouActions({
+    t: (key, ...args) => t(key, ...args),
+    now: () => Date.now(),
+    current: (id, adapterId) => this.shuttingDown ? undefined : this.needsYou?.currentItem(id, adapterId),
+    instanceName: instance => this.needsYouInstanceName(instance),
+    post: async (card, place) => {
+      const adapter = this.adapters.get(place.adapterId);
+      if (!adapter || this.shuttingDown) return null;
+      try {
+        const { to } = card;
+        return await this.postNonceButtonPromptOrThrow({ prefix: NEEDS_CARD_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: card.instance, adapter, adapterId: place.adapterId,
+          // A direct message has no topic: its press comes from the private chat alone.
+          chatId: to ?? place.chatId, ...(to === undefined && place.threadId !== undefined ? { threadId: place.threadId } : {}),
+          message: card.message, choices: card.choices, timeoutMs: card.timeoutMs, expiredText: t("needs.action_expired"),
+          extra: { needsAction: card.card, ...(to !== undefined ? { requesterUserId: to } : {}) },
+          ...(to !== undefined ? { deliver: async choices => {
+            if (!adapter.sendDirect) throw new Error("DM unavailable");
+            const text = adapter.type === "discord" ? ["```", card.message, "```"].join("\n") : card.message;
+            return withinBudget(adapter.sendDirect(to, text, { choices, disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 10_000);
+          } } : {}) });
+      } catch (err) { this.logger.warn({ err: (err as Error).message, kind: card.card.kind }, "Could not post a Needs you card"); return null; }
+    },
+    retire: (nonce, text) => {
+      const entry = this.pendingNonceButtons.get(nonce);
+      if (!entry || entry.prefix !== NEEDS_CARD_CALLBACK_PREFIX) return;
+      this.pendingNonceButtons.delete(nonce); clearTimeout(entry.timer);
+      void this.retireNonceButtons(entry, entry.messageId ?? "", text);
+    },
+    retryHub: id => this.retryHubHeld(id).code,
+    closeHub: async (id, actor) => (await this.closeHubHeld(id, actor)).code,
+    savePolicy: (agent, id, level, actor) => this.saveHubPolicyChoice(agent, id, level, actor, "chat"),
+    resolveWork: (child, action, id, stillAdmitted) => this.subTopicsCtl?.resolvePendingDelete(child, action, id, stillAdmitted) ?? Promise.resolve({ error: "unavailable" }),
+    log: (message, extra) => this.logger.warn(extra, `Needs you: ${message}`),
+  });
+  /** M-5659: a press on a Needs you card: a Fleet administrator of the bot that posted it, vouched for by the platform. */
+  protected async handleNeedsCardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    if (!data.callbackData.startsWith(NEEDS_CARD_CALLBACK_PREFIX)) return false;
+    const actor = (): ContactPerson | null => {
+      const person = this.shuttingDown ? null : this.pressActor(data, adapterId, adapter);
+      return person && this.isHubPolicyAdmin(person) ? person : null;
+    };
+    if (!actor()) { data.ack?.(promptReason("verified-admin")); return true; }
+    const claimed = this.consumeNonceCallback(NEEDS_CARD_CALLBACK_PREFIX, promptCallbackPattern(NEEDS_CARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(close|cancel|level-[123]|keep|commit|discard)$/), data, adapterId, adapter,
+      undefined, (_user, entry) => !!entry.messageId && !!entry.needsAction && actor() !== null);
+    if (claimed === null) return false;
+    if (claimed === "consumed") return true;
+    const { entry, action } = claimed;
+    const text = await this.needsYouActions.decide(entry.needsAction!, entry.nonce ?? "", action, adapterId, actor);
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    return true;
+  }
+
   protected async handleHubPolicyCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
     if (!data.callbackData.startsWith(HUB_POLICY_CALLBACK_PREFIX)) return false;
-    const actor = (): ContactPerson | null => {
-      if (this.webPromptClicks.has(data)) return this.policyWebActors.get(data)?.() ?? null;
-      if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
-        || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
-      const origin = data.humanOrigin;
-      if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
-        || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
-      return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
-    };
+    const actor = (): ContactPerson | null => this.webPromptClicks.has(data) ? this.policyWebActors.get(data)?.() ?? null : this.pressActor(data, adapterId, adapter);
     const person = actor();
     const current = () => {
       const latest = actor();
@@ -10664,6 +10722,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         reason: "contact_restricted_suggestion" as const, instance: room.instanceName,
         since: service.host.store.suggestionRaisedAt(room.instanceName), detail: "", contactSuggestion: { instance: room.instanceName } }))];
   }
+  /** M-5659: where General's card for a held request is (it carries the buttons), when that same bot posted it: the list links to it. */
+  private contactCardAt(ticket: ContactTicket): Pick<WebNeedsItem & { promptAt?: import("./needs-you.js").NeedsYouItem["promptAt"] }, "promptAt"> {
+    const owner = this.getAdapterForInstance(ticket.target)?.id;
+    const card = [...(this.pendingNonceButtons?.values() ?? [])].find(e => e.prefix === CONTACT_TICKET_PREFIX && e.contactTicketId === ticket.id && !e.generalName && e.messageId && e.adapterId === owner);
+    return card ? { promptAt: { adapterId: card.adapterId, chatId: card.chatId, ...(card.threadId !== undefined ? { threadId: card.threadId } : {}), messageId: card.messageId! } } : {};
+  }
   /**
    * The chat's contact items. M-3381 (the user, beta.14): the restricted-mode suggestions are ONE low-key line per world —
    * "N existing ClassicBot rooms can switch to restricted mode", saying where to act (the dashboard's Needs you, or a
@@ -10674,7 +10738,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const store = this.contactService().host.store;
     const pending: WebNeedsItem[] = store.pending().map(ticket => ({ id: `contact:${ticket.id}`, type: "contact",
       reason: "contact_request", instance: ticket.target, owner: this.getAdapterForInstance(ticket.target)?.id,
-      since: Date.parse(ticket.createdAt), detail: "", contactTicket: { id: ticket.id, source: ticket.source, target: ticket.target } }));
+      since: Date.parse(ticket.createdAt), detail: "", contactTicket: { id: ticket.id, source: ticket.source, target: ticket.target }, ...this.contactCardAt(ticket) }));
     const byWorld = new Map<string, { count: number; since: number }>();
     for (const room of rooms) {
       if (store.suggestionDismissed(room.instanceName)) continue;
@@ -27456,6 +27520,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return Promise.race([hub.stop(), new Promise<void>(resolve => setTimeout(resolve, 5_000).unref?.())]);
   }
 
+  private needsYouInstanceName(instance: string): string {
+    return resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[instance], profile: profileIdentities(this.dataDir).get(instance) }).display_name || instance;
+  }
   private startNeedsYou(): void {
     if (this.needsYou) return;
     const ownerOf = (instance: string): string | undefined => {
@@ -27487,7 +27554,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return target ? { chatId: target.chatId, ...(target.opts.threadId !== undefined ? { threadId: String(target.opts.threadId) } : {}) } : null;
       },
       // The name the web page shows for the instance (its View alias, else its own name), never the raw id alone.
-      instanceName: instance => resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[instance], profile: profileIdentities(this.dataDir).get(instance) }).display_name || instance,
+      instanceName: instance => this.needsYouInstanceName(instance),
       instanceTopic: instance => {
         const topic = this.fleetConfig?.instances[instance]?.topic_id;
         if (topic != null) return String(topic);
@@ -27535,6 +27602,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...issue, detail: configIssueText(issue, t),
       })),
       taskAction: action => this.taskActionFromChat(action),
+      itemAction: (verb, itemId, place) => this.needsYouActions.press(verb, itemId, place),
+      itemsChanged: items => this.needsYouActions.reconcile(items),
       settings: () => ({
         liveMessage: this.fleetConfig?.needs_you?.live_message !== false,
         dm: this.fleetConfig?.needs_you?.dm === true,

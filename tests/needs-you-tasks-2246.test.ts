@@ -111,7 +111,7 @@ describe("the board's cards as Needs you items", () => {
 });
 
 describe("the chat's live list: Confirm, Send back, Answer", () => {
-  it("each card's line names it; a card to confirm gets Confirm and Send back, a blocked one Answer — three cards at most", async () => {
+  it("each card's line names it; a card to confirm gets Confirm and Send back, a blocked one Answer — every card shown (M-5659)", async () => {
     const r = rig();
     r.state.tasks = [1, 2, 3, 4].map(k => task({ uuid: `u${k}`, code: `M-${k}`, since: 990_000 + k }));
     r.state.tasks[3] = task({ uuid: "u4", code: "S-4", status: "blocked", note: "which?", since: 990_000 });
@@ -120,7 +120,7 @@ describe("the chat's live list: Confirm, Send back, Answer", () => {
     expect(r.calls[0]).toBe("post needs.live_header(4) | • alpha — needs.reason.task_blocked: S-4 Weekly leaderboard — which? (<1m) | "
       + "• alpha — needs.reason.task_review: M-1 Weekly leaderboard (<1m) | • alpha — needs.reason.task_review: M-2 Weekly leaderboard (<1m) | "
       + "• alpha — needs.reason.task_review: M-3 Weekly leaderboard (<1m) "
-      + "[needs.task_answer_button(S-4), needs.task_confirm_button(M-1), needs.task_back_button(M-1), needs.task_confirm_button(M-2), needs.task_back_button(M-2)]");
+      + "[needs.task_answer_button(S-4), needs.task_confirm_button(M-1), needs.task_back_button(M-1), needs.task_confirm_button(M-2), needs.task_back_button(M-2), needs.task_confirm_button(M-3), needs.task_back_button(M-3)]");
   });
 
   it("Confirm: the person's move at the version shown; another admin may, someone else may not", async () => {
