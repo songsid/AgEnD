@@ -169,6 +169,11 @@ describe("groups of one's own", () => {
     await edit(p); expect(Object.keys(p.groups()), "outside Edit it is hidden").toEqual(["General", "web"]);
     await edit(p); await p.move(p.row("a"), p.root.querySelector(".v-group-empty")); expect(p.groups()).toEqual({ General: ["boss"], ops: ["a"], web: ["d", "e"] });
   });
+  it("a phone, where nothing can be dragged, doesn't show an empty group (app.css, in the phone's own query)", async () => {
+    const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8"), at = css.indexOf(".sidebar.fleet-side .v-group:has(> .v-group-empty) { display: none; }");
+    expect(at).toBeGreaterThan(0);
+    expect(css.slice(css.lastIndexOf("\n@media ", at)).split("\n")[1]).toBe("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {");
+  });
   it("Escape leaves the name as it was", async () => {
     const p = await list(); await edit(p); fire(p.button("New group"), "click"); await settle(3);
     const f = p.root.querySelector(".v-group-name input"); f.value = "Nope"; fire(f, "input"); fire(f, "keydown", { key: "Escape" }); await settle(3);

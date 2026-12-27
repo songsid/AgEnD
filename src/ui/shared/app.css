@@ -6227,6 +6227,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .kb-open .sidebar.fleet-side .side-foot { display: none; }
   .sidebar.fleet-side .side-foot { order: 5; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
+  .sidebar.fleet-side .v-group:has(> .v-group-empty) { display: none; }   /* M-5731: nothing can be dragged into an empty group here */
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }
