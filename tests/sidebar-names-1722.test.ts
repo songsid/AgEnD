@@ -247,8 +247,8 @@ describe("the row: one actions slot, the CLI on the avatar", () => {
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-star")).toBeNull();
     expect(appCss).toMatch(/\.v-li \{ display: flex;/);
     const lifted = [...appCss.matchAll(/([^{}]*\.inst-row-menu[^{}]*)\{([^}]*)\}/g)].filter((m) => /position:\s*(absolute|fixed)/.test(m[2])).map((m) => m[1].trim());
-    expect(lifted, "only the agent rows' own, inside @media (hover: hover) and (min-width: 900px)").toEqual([".v-li[data-agent-row] > .inst-row-menu"]);
-    expect(appCss).toMatch(/@media \(hover: hover\) and \(min-width: 900px\) \{\s*\.v-li\[data-agent-row\] \{ position: relative; \}/);
+    expect(lifted, "only the agent rows' own, on a desktop with a mouse").toEqual([".v-li[data-agent-row] > .inst-row-menu"]);
+    expect(appCss).toMatch(/\(min-width: 1024px\) \{\s*@media \(hover: hover\) \{\s*\.v-li\[data-agent-row\] \{ position: relative; \}/);
     expect(appCss).toContain('.v-li:is(:hover, :focus-within) .inst-menu-more');
     expect(rowOf(pg, "agend-reviewer-t1").children.map((c: any) => c.className.split(" ")[0]).at(-1), "nothing after the row's text").toBe("inst-text");
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).filter((c: string) => c !== "inst-item"), "the name, and at most one item").toEqual(["inst-name"]);
