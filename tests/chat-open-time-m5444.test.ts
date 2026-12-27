@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request, type Server } from "node:http";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
-import { CHAT_OPENED_PER_MINUTE, chatOpenedLimiter, chatOpenedLine, parseChatOpened } from "../src/chat-open-log.js";
+import { CHAT_OPENED_PER_MINUTE, chatOpenedLimiter, chatOpenedLine, ownTimeHeader, parseChatOpened, requestArrived } from "../src/chat-open-log.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -32,6 +32,23 @@ describe("the line", () => {
       const { pageParts } = await import("/ui/js/chat-open-time.js") as any;
       expect(pageParts({ requestStart: 180.4, responseStart: 370.2, responseEnd: 410.4 })).toEqual({ connect: 180, server: 190, download: 40 });
       for (const none of [null, undefined, {}, { requestStart: 0, responseStart: 370, responseEnd: 410 }, { requestStart: 180, responseStart: 0, responseEnd: 410 }, { requestStart: 180, responseStart: 370 }]) expect(pageParts(none)).toEqual({});
+    } finally { pg.restore(); }
+  });
+  // S-958: how much of "server" is AgEnD's own work. Only beside the three parts, and never more than the whole wait.
+  it("the server's own time, beside the parts; one that can't be right is left out, and the rest stays", () => {
+    const PARTS = { connect: 180, server: 190, download: 40 }, line = "Chat opened how=load first=1290 page=410 connect=180 server=190 download=40";
+    expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own: 15 })!, "fixed")).toBe(`${line} own=15 reload=0 device=phone app=1 link=fixed copy=0`);
+    expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own: 0 })!, "fixed")).toContain(" own=0 ");
+    for (const own of [undefined, null, "15", -1, 1.5, 191, NaN, "15\nfake"]) expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own })!, "fixed")).toBe(`${line} reload=0 device=phone app=1 link=fixed copy=0`);
+    expect(parseChatOpened({ ...GOOD, own: 15 })).toEqual(GOOD);
+  });
+  it("in the page: from AgEnD's own entry, not from one a proxy added; an older server or browser gives none", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/" });
+    try {
+      const { pageParts } = await import("/ui/js/chat-open-time.js") as any, nav = { requestStart: 180.4, responseStart: 370.2, responseEnd: 410.4 }, parts = { connect: 180, server: 190, download: 40 };
+      expect(pageParts({ ...nav, serverTiming: [{ name: "cfEdge", duration: 9 }, { name: "agend", duration: 15 }] })).toEqual({ ...parts, own: 15 });
+      for (const serverTiming of [undefined, [], [{ name: "cfEdge", duration: 9 }], [{ name: "agend", duration: -1 }], [{ name: "agend" }]]) expect(pageParts({ ...nav, serverTiming })).toEqual(parts);
+      expect(pageParts({ serverTiming: [{ name: "agend", duration: 15 }] })).toEqual({});
     } finally { pg.restore(); }
   });
   it("at most so many a minute", () => {
@@ -76,6 +93,30 @@ describe("POST /ui/chat-opened", () => {
   it("is served over the public link for an admin, and is not a guest's route", () => {
     expect(isPublicWebRoute("POST", "/ui/chat-opened")).toBe(true); expect(isPublicWebRoute("GET", "/ui/chat-opened")).toBe(false);
     expect(GUEST_ROUTES.some((r) => (r.methods as readonly string[]).includes("POST") && r.pattern.test("/ui/chat-opened"))).toBe(false);
+  });
+});
+
+describe("the server's own time on a page's answer (S-958)", () => {
+  const servers: Server[] = [];
+  afterEach(async () => { for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r())); });
+  it("counts from when the request came in, first call only, and says nothing for one it never saw", () => {
+    let now = 100; const req = {} as Parameters<typeof requestArrived>[0], clock = () => now;
+    expect(ownTimeHeader(req, clock)).toEqual({}); requestArrived(req, clock); now = 112.6; requestArrived(req, clock); now = 115.4;
+    expect(ownTimeHeader(req, clock)).toEqual({ "Server-Timing": "agend;dur=15" });
+  });
+  it("a chat's page of a full sign-in has it; other pages, a guest and a refused request don't", async () => {
+    const token = "scratch-token", sessions = new WebSessionStore({});
+    const ctx = { webToken: token, webSessions: sessions, fleetConfig: { instances: {} }, logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as WebApiContext;
+    const server = createServer((req, res) => { requestArrived(req); if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
+    servers.push(server); await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const get = (path: string, tier?: "admin" | "guest") => new Promise<{ status: number; timing: unknown }>((resolve, reject) => {
+      const made = tier ? sessions.create({ tier, surface: "local", label: "Phone", tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "100000000000000001" } } : {}) } as Parameters<WebSessionStore["create"]>[0]) : null;
+      const r = request(`${origin}${path}`, { headers: made ? { cookie: `agend_session=${made.sessionId}` } : {} }, (res) => { res.resume(); res.on("end", () => resolve({ status: res.statusCode!, timing: res.headers["server-timing"] })); }); r.on("error", reject); r.end();
+    });
+    const chat = await get("/ui/chat/atlas", "admin"); expect(chat.status).toBe(200); expect(chat.timing).toMatch(/^agend;dur=\d{1,5}$/);
+    expect(await get("/ui/needs", "admin")).toEqual({ status: 200, timing: undefined });
+    expect((await get("/ui/chat/atlas", "guest")).timing).toBeUndefined(); expect((await get("/ui/chat/atlas")).timing).toBeUndefined();
   });
 });
 
