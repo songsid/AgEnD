@@ -77,7 +77,7 @@ function uiFiles(dir = UI): string[] {
 }
 
 describe("HTML uses the reviewed preview factory; file PDFs use the exact authenticated endpoint", () => {
-  it("only the reviewed HTML factory and narrow PDF component create frames", () => {
+  it("only the reviewed HTML factory, dashboard launcher and narrow PDF component create frames", () => {
     const hits = uiFiles().flatMap(f => {
       // Code only: comments may name these words.
       // Strip until nothing changes, so a comment that removal joins up is stripped too.
@@ -88,7 +88,18 @@ describe("HTML uses the reviewed preview factory; file PDFs use the exact authen
       } while (src !== before);
       return [...src.matchAll(/createElement\(\s*["'`]iframe["'`]\s*\)|<iframe\b|["'`]sandbox["'`]|\.sandbox\b/gi)].map(m => `${f.slice(UI.length + 1)}: ${m[0]}`);
     });
-    expect(hits.sort()).toEqual([`${join("shared", "preview.js")}: createElement("iframe")`, `${join("shared", "preview.js")}: "sandbox"`, "reply-file-preview.js: <iframe"].sort());
+    // The dashboard launcher requires an admin session plus the switch. Pin its sandbox="allow-scripts" srcdoc frame.
+    expect(hits.sort()).toEqual([
+      'dashboard-preview.html: createElement("iframe")', 'dashboard-preview.html: "sandbox"',
+      `${join("shared", "preview.js")}: createElement("iframe")`, `${join("shared", "preview.js")}: "sandbox"`, "reply-file-preview.js: <iframe"].sort());
+    const launcher = readFileSync(join(UI, "dashboard-preview.html"), "utf8");
+    const sandbox = launcher.indexOf('frame.setAttribute("sandbox","allow-scripts")');
+    expect(sandbox).toBeGreaterThan(-1);
+    expect(launcher.indexOf("frame.srcdoc =")).toBeGreaterThan(sandbox);
+    expect(launcher).not.toMatch(/allow-same-origin|frame\.src\b|setAttribute\(["']src["']/);
+    expect(launcher).toContain("default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'");
+    expect(launcher).toContain('event.source !== frame.contentWindow || event.origin !== "null"');
+    expect(launcher).toContain('d?.nonce !== nonce');
     expect(PREVIEW.indexOf('createElement("iframe")')).toBeGreaterThan(PREVIEW.indexOf("function mountPreview("));
     const pdf = readFileSync(join(UI, "reply-file-preview.js"), "utf8");
     expect(pdf).toContain('state.body?.kind === "pdf"');

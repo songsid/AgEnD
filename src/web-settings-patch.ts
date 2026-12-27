@@ -12,7 +12,7 @@ import type { WebConfig, WebGuestsConfig, WebVerifiedAuthorityConfig } from "./t
 
 export const WEB_TERMINAL_TTL_MINUTES = { min: 1, max: 20 } as const;
 /** What Settings → Web may write; everything else under web: / web_terminal: is fleet.yaml's. */
-export const WEB_SETTINGS_BODY_KEYS = ["notify_login", "experimental", "echo_to_channel", "log_tab", "log_thinking", "usage_report_on_public_link", "office_levels", "preview_cdn", "login_qr", "public_link", "session", "web_terminal", "guests", "verified_authority", "chat_archive", "upload_max_file_mb", "upload_max_total_mb", "upload_confirm_lower"] as const;
+export const WEB_SETTINGS_BODY_KEYS = ["dashboard_preview", "notify_login", "experimental", "echo_to_channel", "log_tab", "log_thinking", "usage_report_on_public_link", "office_levels", "preview_cdn", "login_qr", "public_link", "session", "web_terminal", "guests", "verified_authority", "chat_archive", "upload_max_file_mb", "upload_max_total_mb", "upload_confirm_lower"] as const;
 
 export type WebSettingsBody = {
   echo?: boolean;
@@ -23,6 +23,7 @@ export type WebSettingsBody = {
   logThinking?: boolean;
   /** #2122: the usage report over the public link (web.usage_report_on_public_link; M-3278: on by default). */
   usageOnPublicLink?: boolean;
+  dashboardPreview?: boolean;
   /** #2661: Office levels (web.office_levels). */
   officeLevels?: boolean;
   /** #2911 (7): CDN libraries in HTML previews (web.preview_cdn). */
@@ -66,6 +67,7 @@ export function parseWebSettingsBody(body: unknown): WebSettingsBody | { error: 
   if (patch.notify_login !== undefined && typeof patch.notify_login !== "boolean" && patch.notify_login !== "dm") return { error: "notify_login must be a boolean" };
   if (patch.echo_to_channel !== undefined && typeof patch.echo_to_channel !== "boolean") return { error: "echo_to_channel must be a boolean" };
   if (patch.log_tab !== undefined && typeof patch.log_tab !== "boolean") return { error: "log_tab must be a boolean" };
+  if (patch.dashboard_preview !== undefined && typeof patch.dashboard_preview !== "boolean") return { error: "dashboard_preview must be a boolean" };
   if (patch.log_thinking !== undefined && typeof patch.log_thinking !== "boolean") return { error: "log_thinking must be a boolean" };
   if (patch.usage_report_on_public_link !== undefined && typeof patch.usage_report_on_public_link !== "boolean") return { error: "usage_report_on_public_link must be a boolean" };
   if (patch.office_levels !== undefined && typeof patch.office_levels !== "boolean") return { error: "office_levels must be a boolean" };
@@ -99,6 +101,7 @@ export function parseWebSettingsBody(body: unknown): WebSettingsBody | { error: 
     ...(patch.notify_login !== undefined ? { notifyLogin: patch.notify_login as WebConfig["notify_login"] } : {}),
     ...(patch.echo_to_channel !== undefined ? { echo: patch.echo_to_channel as boolean } : {}),
     ...(patch.log_tab !== undefined ? { logTab: patch.log_tab as boolean } : {}),
+    ...(patch.dashboard_preview !== undefined ? { dashboardPreview: patch.dashboard_preview as boolean } : {}),
     ...(patch.log_thinking !== undefined ? { logThinking: patch.log_thinking as boolean } : {}),
     ...(patch.usage_report_on_public_link !== undefined ? { usageOnPublicLink: patch.usage_report_on_public_link as boolean } : {}),
     ...(patch.office_levels !== undefined ? { officeLevels: patch.office_levels as boolean } : {}),

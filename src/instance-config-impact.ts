@@ -123,6 +123,7 @@ const FLEET_FIELD_IMPACTS: Readonly<Record<string, ConfigImpact>> = {
   "web.notice_delivery": "now",
   "defaults.reply_triggers": "now",
   "web.experimental.canvas_worker": "now",
+  "web.dashboard_preview": "now",
   "web.echo_to_channel": "now",
   "web.log_tab": "now",
   "web.chat_copy": "now",

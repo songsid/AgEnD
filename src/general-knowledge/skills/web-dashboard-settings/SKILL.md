@@ -6,6 +6,8 @@ roles: [general, worker, classic]
 
 ## Settings
 
+**Settings → Web dashboard → Dashboard previews** (`web.dashboard_preview`) is off by default. Enabling it requires confirmation. While the local development helper runs, an admin can open `/preview` on the same dashboard link to try the sidebar with live agent status. List and theme changes stay in the preview on this browser. It cannot send messages or operate agents.
+
 On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.

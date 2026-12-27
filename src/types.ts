@@ -497,6 +497,8 @@ export interface FleetTemplate {
 export interface WebConfig {
   /** Canvas Worker effects are experimental and off unless explicitly enabled. Ambient effects are independent. */
   experimental?: { canvas_worker?: boolean };
+  /** Reviewed internal sidebar builds, only while the local preview helper is running. */
+  dashboard_preview?: boolean;
   /**
    * Only menu availability; every exposure requires explicit admin consent. `ttl_minutes`: 1..480 for a quick tunnel;
    * with a fixed `hostname` (named tunnel) 1..10080, or 0 = no expiry. `auto_open` (named only, default false): reopen

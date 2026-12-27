@@ -137,7 +137,7 @@ export function isViewPage(path: string): boolean {
  * sign-in page instead of a JSON 401.
  */
 export function isWebPageNavigation(path: string): boolean {
-  return shellRoute("GET", path) !== null;
+  return path === "/preview" || shellRoute("GET", path) !== null;
 }
 
 /** The app's client-side paths, for links the server builds (#1386 links, the tour). */

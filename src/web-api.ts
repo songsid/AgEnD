@@ -1,3 +1,4 @@
+import { dashboardPreview } from "./dashboard-preview.js";
 import { setupLine } from "./setup-check.js";
 import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
@@ -748,7 +749,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly fleetConfig: {
     channel?: { group_id?: number | string; mode?: string };
     health_port?: number;
-    web?: { echo_to_channel?: boolean; usage_panel?: boolean; usage_report_on_public_link?: boolean; office_levels?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { enabled?: boolean; public_link?: boolean } };
+    web?: { dashboard_preview?: boolean; echo_to_channel?: boolean; usage_panel?: boolean; usage_report_on_public_link?: boolean; office_levels?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { enabled?: boolean; public_link?: boolean } };
     defaults?: { backend?: string; effort?: string; task_board?: { archive_after_days?: number } };
     instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: import("./types.js").InstanceConfig["runtime"]; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write"; parent?: string; sub_topic?: import("./sub-topic.js").SubTopicRecord }>;
     teams?: Record<string, { members: string[]; description?: string }>;
@@ -3269,6 +3270,10 @@ export function handleWebRequest(
       if(!current())return json(res,403,{error:'admin_session_required'});
       json(res,ok?200:409,{ok:!!ok,...(!ok?{error:'host_alert_stale'}:{})});
     }).catch(()=>{if(!res.headersSent)json(res,503,{error:'host_alert_unavailable'});});return true;
+  }
+  if (["/preview", "/preview/bundle", "/preview/status"].includes(path)) {
+    void dashboardPreview(req, res, url, ctx, () => recentUiStatus(ctx));
+    return true;
   }
   if (path === "/ui/host-health") {
     res.setHeader("Cache-Control", "private, no-store");

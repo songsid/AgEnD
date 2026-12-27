@@ -195,6 +195,17 @@ function harness(fleet: Record<string, unknown> = {}, extra: Record<string, unkn
 const admin = () => ({ label: "F", current: () => true });
 
 describe("through the gate and the real handler", () => {
+  it("requires confirmation to enable previews and applies disabling immediately", async () => {
+    const h = harness();
+    expect(parseWebSettingsBody({ dashboard_preview: "true" })).toHaveProperty("error");
+    const r = await h.request({ dashboard_preview: true });
+    expect([r.status, r.body.result]).toEqual([202, "pending_confirmation"]);
+    expect(h.save).not.toHaveBeenCalled();
+    expect((await h.store.decide(r.body.pending_change.id, "confirm", admin())).state).toBe("applied");
+    expect(h.raw().web.dashboard_preview).toBe(true);
+    expect((await h.request({ dashboard_preview: false }, { key: "disable-preview" })).status).toBe(200);
+    expect(h.config.web.dashboard_preview).toBe(false);
+  });
   it("tightening is written at once — fleet.yaml and the live config", async () => {
     const h = harness();
     const r = await h.request({ session: { local: { absolute_hours: 6, idle_hours: 1 } }, web_terminal: { enabled: false, ttl_minutes: 5 } });
