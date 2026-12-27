@@ -52,16 +52,18 @@ function toOc2TwoOption(ansi: string, highlight: 0 | 1): string {
   return ansi.replace(fromOpt, toOpt);
 }
 
-describe("M-5670: OpenCode 1 stays text-only (no remoteCardStyled)", () => {
+describe("M-5670 / S-871: OpenCode 1 manual mode gets remoteCardStyled (auto mode stays unchanged)", () => {
   const oc1ExtAnsi = readFixture("opencode-1.18.34-permission-external-directory.pane.ansi.txt");
   const oc1ExtPlain = stripSgr(oc1ExtAnsi);
 
-  it("keeps manual-mode OpenCode 1 held text-only with no remoteCardStyled", () => {
+  it("wires manual-mode OpenCode 1 to remoteCardStyled (Allow once + Reject, standing Allow always dropped)", () => {
     const hits = oc1ManualMatches(oc1ExtPlain);
     expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({ holdOnly: true, keys: [], interactionKind: "permission" });
+    expect(hits[0]).toMatchObject({ holdOnly: true, humanOnly: true, keys: [], interactionKind: "permission" });
     expect(hits[0]!.remoteCard).toBeUndefined();
-    expect(hits[0]!.remoteCardStyled).toBeUndefined();
+    expect(typeof hits[0]!.remoteCardStyled).toBe("function");
+    const card = hits[0]!.remoteCardStyled!(oc1ExtAnsi);
+    expect(card).toMatchObject({ kind: "question", title: "OpenCode", webOnly: true, humanOnly: true, horizontal: true });
   });
 
   it("keeps auto-mode OpenCode 1 unchanged (no remoteCardStyled when skipPermissions is enabled)", () => {
@@ -309,7 +311,7 @@ describe("M-5670: Daemon emits remote_card via capturePaneStyled for OpenCode 2 
     }
   });
 
-  it("OpenCode 1 manual mode: stays held text-only (emits 0 remote_cards, sends 0 auto keys)", async () => {
+  it("OpenCode 1 manual mode: emits remote_card via capturePaneStyled with humanOnly + webOnly + horizontal, sends 0 auto keys (S-871)", async () => {
     vi.useFakeTimers();
     const work = mkdtempSync(join(tmpdir(), "agend-oc1-5670-"));
     dirs.push(work);
@@ -338,7 +340,8 @@ describe("M-5670: Daemon emits remote_card via capturePaneStyled for OpenCode 2 
     d.startErrorMonitor();
     try {
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(cards).toHaveLength(0);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ kind: "question", title: "OpenCode", humanOnly: true, webOnly: true, horizontal: true });
       expect(d.tmux.sendSpecialKey).not.toHaveBeenCalled();
       expect(d.tmux.sendKeys).not.toHaveBeenCalled();
     } finally {

@@ -1,0 +1,40 @@
+
+  ┃
+  ┃  NORM1
+  ┃
+
+     $ touch /tmp/s871-oc1-nope && echo ran
+
+     ▣  Build · Mock model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  △ Permission required
+  ┃    ← Access external directory /tmp
+  ┃
+  ┃  Patterns
+  ┃
+  ┃  - /tmp/*
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
+
