@@ -95,9 +95,9 @@ async function focusWalk(page: any, root: string): Promise<{ hidden: Counts; rea
 
 /**
  * The measures, on boxes with known answers drawn into a real page (styles through the CSSOM: the page's CSP refuses
- * inline ones). Flagged: a box cut off at the edge, and a box that scrolls sideways without being named for it; 3:1 text, and dark text faded by opacity; a 30px button; a button whose
+ * inline ones). Flagged: a box cut off at the edge, a shape cut off by its own drawing, and a box that scrolls sideways without being named for it; 3:1 text, and dark text faded by opacity; a 30px button; a button whose
  * focus outline is taken away, a drawn (SVG) node without a ring, and a link that appears during the walk without one.
- * Not flagged: their two counterparts, whose ring is on the node's shape or on the new link itself; a box named as scrolling on purpose, and what lies on a panning surface; text that is readable, large 3.5:1 text, disabled text; a 44px button; a
+ * Not flagged: their two counterparts, whose ring is on the node's shape or on the new link itself; a box named as scrolling on purpose, an icon further along in it, and what lies on a panning surface; text that is readable, large 3.5:1 text, disabled text; a 44px button; a
  * button with the normal ring, and one that only changes its border.
  */
 async function selfTest(page: any, check: (name: string, ok: boolean, detail?: unknown) => void): Promise<void> {
@@ -121,6 +121,12 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
       node.style.setProperty("outline", "none", "important");
       if (ringed) { node.addEventListener("focus", () => shape.setAttribute("stroke", "rgb(0,0,200)")); node.addEventListener("blur", () => shape.setAttribute("stroke", "rgb(120,120,120)")); }
     }
+    // Two drawings far along in the box that scrolls on purpose: a shape inside its drawing, and one its drawing cuts off.
+    for (const [cls, width] of [["icon", "4"], ["cut", "900"]]) {
+      const icon = svg("svg", { width: "4", height: "4" }, box.querySelector(".gate-innamed"));
+      icon.style.setProperty("display", "block", "important"); icon.style.setProperty("margin-left", "2000px", "important");
+      svg("rect", { class: "gate-" + cls, width, height: "4" }, icon);
+    }
     // Two links that are only there once the button before them has focus.
     const opener = add("button", "opener", btn, "e");
     opener.addEventListener("focus", () => { for (const [cls, css] of [["late", {}], ["latebare", { outline: "none" }]]) { const link = add("a", cls, { ...btn, display: "inline-block", ...css }, "f"); link.href = "#"; } }, { once: true });
@@ -130,7 +136,7 @@ async function selfTest(page: any, check: (name: string, ok: boolean, detail?: u
   await page.evaluate(`document.getElementById("ui-gate-core")?.remove()`);
   const names = (places: string[]) => [...new Set(places.map((p) => /gate-([a-z]+)(?=[^>]*$)/.exec(p)?.[1]).filter(Boolean))].sort();
   const got = { overflow: names((m.overAll as string[]).map(placeOf)), contrast: names(Object.keys(k.low)), tap: names(Object.keys(m.small)), focus: names(Object.keys(f.hidden)), reached: f.reached >= 9 };   // five buttons, two drawn nodes, two late links; a scrolling box may be a stop too
-  const want = { overflow: ["slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["latebare", "ringless", "undrawn"], reached: true };
+  const want = { overflow: ["cut", "slides", "wide"], contrast: ["faded", "pale"], tap: ["small"], focus: ["latebare", "ringless", "undrawn"], reached: true };
   check("gate:self-test", JSON.stringify(got) === JSON.stringify(want), { got, want });
 }
 

@@ -4,5 +4,9 @@
 export const CORE_PAGES = ["signin", "chat", "needs", "notices", "search", "details", "details-list", "log", "view", "windows-agent", "setup-wizard"] as const;
 export type CorePage = (typeof CORE_PAGES)[number];
 
+/** M-5698: the eight Fleet pages (24 to 31), tasks as both its overview and a project's board. */
+export const FLEET_PAGES = ["tasks", "task-board", "schedules", "teams", "org", "cache", "usage", "authorizations", "host-health"] as const;
+export type FleetPage = (typeof FLEET_PAGES)[number];
+
 /** What a page gate counts and lists as known gaps, by kind. */
 export const GATE_KINDS = ["overflow", "contrast", "tap", "focus"] as const;

@@ -70,6 +70,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
 });
 
 import { FleetManager } from "../src/fleet-manager.js";
+import { writeLastInboundAt } from "../src/auto-pause.js";
 import { hasPausedMarker, writePausedMarker } from "../src/pause-marker.js";
 import { writeSessionOomStop, readSessionOomStop } from "../src/session-oom-stop.js";
 
@@ -293,6 +294,65 @@ describe("explicit wake under the hard cap (design §1.6)", () => {
     writePausedMarker(dir, 1_000, "idle");
     await expect(fm.explicitWake("worker")).rejects.toThrow(/No warm slot is free/);
     expect(fm.lifecycle.daemons.has("worker")).toBe(false);
+  });
+
+  describe("M-5711: an idle agent that puts its pause off", () => {
+    /** Three warm agents at the cap, all idle; first = least recently active. `declines` keep running when asked to pause. */
+    async function full(declines: string[]) {
+      const f = fleet("wake_only", { warm_cap: 3, warm_overflow: 0 }), fm = f.fm as any, names = ["first", "second", "third"];
+      for (const [i, name] of names.entries()) {
+        fm.fleetConfig.instances[name] = f.config(name);
+        await f.fm.startInstance(name, f.config(name), false);
+        fm.instanceStateCache.set(name, { state: "idle" });
+        writeLastInboundAt(f.fm.getInstanceDir(name), 1_000 + i);
+      }
+      const daemon = (name: string) => fake.created.find(d => d.name === name)!;
+      for (const name of declines) daemon(name).pause = async function (this: any, reason: string) { this.pauses.push(reason); };
+      writePausedMarker(f.dir, 1_000, "idle");
+      return { ...f, daemon, asked: () => names.map(name => daemon(name).pauses.length), paused: () => names.filter(name => f.fm.lifecycle.isPaused(name)) };
+    }
+
+    it("the next idle one makes room, and nobody else is asked", async () => {
+      const f = await full(["first"]);
+      await f.fm.explicitWake("worker");
+      expect(f.asked()).toEqual([1, 1, 0]);
+      expect(f.paused()).toEqual(["second"]);
+      expect(f.fm.lifecycle.isPaused("worker")).toBe(false);
+      expect(f.fm.lifecycle.daemons.has("worker")).toBe(true);
+      expect(f.fm.wakeCoordinator!.reservedCount).toBe(0);
+    });
+
+    it("the first one still pays when it can be paused", async () => {
+      const f = await full([]);
+      await f.fm.explicitWake("worker");
+      expect(f.paused()).toEqual(["first"]);
+      expect(f.asked()).toEqual([1, 0, 0]);
+    });
+
+    it("all put it off: each is asked once, and the wake is refused as before", async () => {
+      const f = await full(["first", "second", "third"]);
+      await expect(f.fm.explicitWake("worker")).rejects.toThrow("No warm slot is free for 'worker' (warm_cap + overflow reached and no idle instance can be paused); try again when one goes idle");
+      expect(f.asked()).toEqual([1, 1, 1]);
+      expect(f.paused()).toEqual([]);
+      expect(f.fm.lifecycle.isPaused("worker")).toBe(true);
+      expect(f.fm.wakeCoordinator!.reservedCount).toBe(0);
+    });
+
+    it("one was paused but its slot went to another wake: no second agent is paused for this one", async () => {
+      const f = await full([]), c = f.fm.wakeCoordinator!, d = f.daemon("first"), pause = d.pause.bind(d);
+      d.pause = async (reason: string) => { await pause(reason); expect(c.tryReserve("sender")).not.toBeNull(); };
+      await expect(f.fm.explicitWake("worker")).rejects.toThrow(/No warm slot is free/);
+      expect(f.asked()).toEqual([1, 0, 0]);
+      expect(f.paused()).toEqual(["first"]);
+    });
+
+    it("the target was woken by somebody else meanwhile: nobody else is asked, and the wake is not refused", async () => {
+      const f = await full(["first", "second", "third"]), d = f.daemon("first");
+      d.pause = async (reason: string) => { d.pauses.push(reason); await f.fm.lifecycle.wake("worker", 30_000); };
+      await f.fm.explicitWake("worker");
+      expect(f.asked()).toEqual([1, 0, 0]);
+      expect(f.fm.lifecycle.isPaused("worker")).toBe(false);
+    });
   });
 
   it("an explicit wake clears the coordinator's park for that target", async () => {
