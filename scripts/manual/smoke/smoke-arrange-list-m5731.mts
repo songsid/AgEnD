@@ -2,7 +2,8 @@
 // fixture (in-process FleetManager, scratch home, loopback only, made-up agents). Headless Chromium, a desk of 1366×900. Per case:
 //   1 the list as it comes; 2 an agent held over another group: the line shows where it lands; dropped, it is there, with Undo;
 //   3 a folded group opens under a held agent; 4 Alt + ↓ moves the focused row over a group's edge and keeps the focus;
-//   5 in Edit a group of one's own is added, and an agent dragged into it; a reload and another admin's page have the same list;
+//   5 in Edit a group of one's own is added, and an agent dragged into it; a reload has the same list, and so has the page a
+//     second admin (an account of their own) has had open since the start;
 //   6 "Reset to automatic…" asks, says it is for everyone, and brings the first list back.
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [CASES=light-en,dark-zh-TW] npx tsx scripts/manual/smoke/smoke-arrange-list-m5731.mts
 // ui-gate: {"name": "Arrange the agent list by hand (drag, keyboard, own groups, reset)", "hp": 19775}
@@ -33,16 +34,16 @@ try {
     const [theme, ...l] = look.split("-"), lang = l.join("-") as "en" | "zh-TW", zh = lang === "zh-TW", failed: string[] = [], errs: string[] = [];
     const need = (ok: unknown, what: string) => { if (!ok) failed.push(what); };
     clear();
-    const open = async () => {
-      const p = await freshPage(fx, { device: "desk", theme: theme as "light" | "dark", lang }, { account: "operator", path: "/ui/chat/general", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f" }); } });
+    const open = async (account?: "operator") => {
+      const p = await freshPage(fx, { device: "desk", theme: theme as "light" | "dark", lang }, { account, path: "/ui/chat/general", beforeNavigate: async (ctx: any) => { await ctx.addInitScript({ content: "window.__name = (f) => f" }); } });
       p.page.on("pageerror", (e: any) => errs.push(String(e).slice(0, 200)));
       need(await mounted(p.page, 30000), "the app mounted"); await p.page.waitForSelector('#instanceList [data-agent-row="web-dev"]'); await p.page.waitForTimeout(500);
       return p;
     };
-    const { page, ctx } = await open();
+    const { page, ctx } = await open("operator"), other = await open();   // both before anything is arranged: freshPage takes no other state
     const shot = (n: string) => page.screenshot({ path: shotPath(SMOKE, look, n), clip: { x: 0, y: 0, width: 420, height: 820 } });
     const row = (n: string) => page.locator(`#instanceList [data-agent-row="${n}"] a.inst`), head = (n: string) => page.locator("#instanceList .v-group-head[data-group]", { hasText: n });
-    const shows = async (want: Record<string, string[]>, what: string) => { let got = {}; for (let i = 0; i < 20; i++) { got = await groupsOf(page); if (same(got, want)) return; await page.waitForTimeout(100); } need(false, `${what}: ${JSON.stringify(got)}`); };
+    const shows = async (want: Record<string, string[]>, what: string, on = page, ms = 2000) => { let got = {}; for (let i = 0; i < ms / 100; i++) { got = await groupsOf(on); if (same(got, want)) return; await on.waitForTimeout(100); } need(false, `${what}: ${JSON.stringify(got)}`); };
     /** Hold `from` with the mouse over `to`: its upper (0.2) or lower (0.8) part. */
     const hold = async (from: any, to: any, part: number) => {
       const a = (await from.boundingBox())!, b = (await to.boundingBox())!;
@@ -82,7 +83,9 @@ try {
       const arranged = { Platform: ["billing"], Product: ["data-pipeline", "docs-site", "mobile-app", "api-gateway"], [mine]: ["web-dev"] };
       await shows(arranged, "5. an agent dragged into a group of one's own"); await shot("5-own-group");
       await page.waitForTimeout(700); await page.reload(); await page.waitForSelector('#instanceList [data-agent-row="web-dev"]'); await shows(arranged, "5. the same after a reload");
-      const other = await open(); need(same(await groupsOf(other.page), arranged), `5. another admin's page has the same: ${JSON.stringify(await groupsOf(other.page))}`); await other.ctx.close();
+      // Another page reads the preferences again when a status frame says they changed. The fleet sends one every few seconds; here by hand.
+      (fx as any).fm.emitSseEvent("status", (fx as any).fm.getUiStatus());
+      await shows(arranged, "5. a second admin's open page follows", other.page, 12000);
 
       await page.locator("#instanceList .nav-sort-btn").click(); await page.locator("#instanceList .nav-reset").scrollIntoViewIfNeeded(); await shot("6-menu"); await page.locator("#instanceList .nav-reset").click();
       const ask = page.locator("dialog[open]"); await ask.waitFor();
@@ -95,7 +98,7 @@ try {
     } catch (err) {
       failed.push(`threw: ${String(err).slice(0, 300)}`); await page.screenshot({ path: shotPath(SMOKE, look, "error") }).catch(() => {});
     }
-    results.push({ name: look, ok: failed.length === 0, failed }); await ctx.close();
+    results.push({ name: look, ok: failed.length === 0, failed }); await ctx.close(); await other.ctx.close();
   }
 } finally {
   clear();
