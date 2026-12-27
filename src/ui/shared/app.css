@@ -2146,13 +2146,14 @@ img.amb-p { object-fit: contain; }
   .inst-item > .inst-when-short { display: inline; }
 }
 /* With a mouse the row's ⋯ lies over that item on hover or keyboard focus, so it takes no width of its own and nothing moves.
+   The item is only see-through there, never hidden: a screen reader still has it on the focused row (Prism on #6054).
    Not in the drawer of a narrow window: its rows have no ⋯. */
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
   @media (hover: hover) {
     .v-li[data-agent-row] { position: relative; }
     .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 6px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
-    .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { visibility: hidden; }
+    .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { opacity: 0; }
   }
 }
 /* The Hub's room rows keep the dot alone. */

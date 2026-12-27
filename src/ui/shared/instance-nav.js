@@ -1011,7 +1011,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const share = ctxText(it), model = modelText(it);
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」); M-4884: "No info" when neither.
-    const desc = compact ? ([facet === "needs" ? t("app.needsYou") : null, act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
+    // M-5731: and "needs you", and the model when that is the chosen item: the link's name has neither.
+    const desc = compact ? ([facet === "needs" ? t("app.needsYou") : null, act?.text, share ? tn("tooltipContext", { value: share }) : null, shows === "model" && model ? tn("tooltipModel", { value: model }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
     // Each part encoded so no two rows can meet (group "a-b" with agent "c" is never group "a" with agent "b-c").
     const descId = desc ? `inst-desc-${listId.current}--${idHex(g)}--${idHex(name)}` : undefined;
     const menuItems = [
@@ -1053,11 +1054,14 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       : shown1 === "model" ? (model ? html`<span class="inst-model" title=${model}>${rowModelName(model)}</span>` : null) : null;
     // Detailed: the name has its line to itself; the item ends the second line, after the other name (or, when another item
     // is chosen, after "needs you": the badge takes that name's place, so the row stays as high as the others).
+    // On hover the ⋯ lies over the item (app.css): what the item's own tooltip says is in the row's too — why it waits, and
+    // each kind of activity with its time (Prism on #6054).
+    const tip = [instanceTooltip(it), needs ? `${t("app.needsYou")} · ${waiting || t("app.approxNote")}` : "", act?.title, reporting].filter(Boolean).join("\n");
     const slot = item ? html`<span class="inst-item">${item}</span>` : null, needsToo = needs && shown1 !== "needs";
     const two = !!secondary || !!item || needsToo;
     const nameContent = splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
-        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
+        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${tip}
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       <${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${!compact && icons.avatar} />

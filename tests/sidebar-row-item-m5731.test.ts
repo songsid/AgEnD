@@ -23,7 +23,7 @@ afterEach(async () => {
 
 const AGENTS = [
   { name: "asks", backend: "codex", model: "gpt-5.5", status: "running", state: "awaiting_input", interaction_summary: "Permission prompt", context_pct: 12, last_reply: ago(4) },
-  { name: "host", backend: "claude-code", model: "claude-opus-5-6", status: "running", context_pct: 88, last_reply: ago(20) },
+  { name: "host", backend: "claude-code", model: "claude-opus-5-6", status: "running", context_pct: 88, last_reply: ago(20), last_agent_turn: ago(10) },
   { name: "topic", parent: "host", sub_topic: { title: "Plan", state: "open" }, backend: "claude-code", status: "running", last_reply: ago(5) },
   { name: "quiet", backend: "grok", status: "running" },
 ];
@@ -85,7 +85,30 @@ describe("M-5731: a row shows one thing after the name", () => {
     const described = pg!.root.querySelector(`[id="${row("asks").getAttribute("aria-describedby")}"]`)!.textContent;
     expect(described).toBe("needs you · 4 min ago · Context: 12%");
     expect(row("host").getAttribute("title")).toContain("Context: 88%");
+    await pick("model");
+    const desc = (n: string) => pg!.root.querySelector(`[id="${row(n).getAttribute("aria-describedby")}"]`)!.textContent;
+    expect([desc("host"), desc("quiet")]).toEqual(["10 min ago · Context: 88% · Model: claude-opus-5-6", "No info"]);
     expect(row("topic").getAttribute("aria-label")).toContain("Unread");
+  });
+
+  // Prism on #6054: on hover or focus the ⋯ lies over the item, so nothing may be told by the item alone.
+  it.each(["compact", "detailed"])("%s: the row's own tooltip says why it waits and each kind of activity with its time, whatever is chosen", async (density) => {
+    const { row, pick } = await list({}, density);
+    const lines = (n: string) => row(n).getAttribute("title").split("\n");
+    for (const chosen of ["auto", "reply", "none"]) {
+      await pick(chosen);
+      expect(lines("asks"), chosen).toContain("needs you · Permission prompt");
+      const both = lines("host").filter((l: string) => /^Last /.test(l));
+      expect(both.map((l: string) => l.split(":")[0]), chosen).toEqual(["Last turn another agent started (send_to_instance, a task, a report, a broadcast)", "Last reply to a person"]);
+      for (const l of both) expect(l, chosen).toMatch(/: .*\d/);
+      expect(row("quiet").getAttribute("title"), chosen).not.toMatch(/needs you|Last /);
+    }
+  });
+
+  it("the covered item stays in the accessibility tree: see-through on hover and focus, never hidden", async () => {
+    const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).toContain(":has(> .inst-row-menu) .inst-item { opacity: 0; }");
+    expect(css).not.toMatch(/\.inst-item \{[^}]*visibility: hidden/);
   });
 
   it("Detailed: the name has its own line, the item ends the second; needs-you stays there when another item is chosen", async () => {
