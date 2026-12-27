@@ -75,7 +75,7 @@ describe("#1655 advertises /web while keeping the old alias", () => {
   });
 
   it.each(["docs/commands.md", "docs/command-surface.md", "docs/command-surface.zh-TW.md",
-    "docs/features.md", "docs/features.zh-TW.md", "docs/reference/cli.md", "docs/reference/cli.zh-TW.md"])("reference table puts /web before its retained alias: %s", file => {
+    "docs/reference/features.md", "docs/reference/features.zh-TW.md", "docs/reference/cli.md", "docs/reference/cli.zh-TW.md"])("reference table puts /web before its retained alias: %s", file => {
     const rows = source(file).split("\n").filter(line => /^\|/.test(line) && line.includes("`/dashboard`"));
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toMatch(/^\| (?:🔒 )?`\/web` \(`\/dashboard`(?: alias| 別名)?\) \|/);

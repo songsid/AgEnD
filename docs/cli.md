@@ -8,7 +8,7 @@ This page is the short version. More commands, and the edge cases, are in the [f
 
 ## Service
 
-Start, stop, or restart the installed system service:
+<a name="service-management"></a>Start, stop, or restart the installed system service:
 
 ```bash
 agend start
