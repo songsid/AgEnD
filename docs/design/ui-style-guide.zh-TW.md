@@ -129,7 +129,7 @@ html`<section class="s-card">…</section>`   // 沒有這個樣式，結果畫�
 **在手機上：**
 
 - 對話框和抽屜都從畫面底部展開，並有自己的 ×。按鈕平分同一列，每個至少 44px 高。`Dialog` 已經這樣做（`ui-dialog.js`，以及 `app.css` 的 `.dlg`）。
-- 放不下的分頁列維持單列，可以左右滑動。分頁保留名稱，目前的分頁會自動捲進畫面，最後一個分頁也滑得到（`panel-hub.js` 的 `AdminTabs`、`hub-owner.css` 的 `.hub-admin-tabs`）。Fleet 頁是例外（M-3722）：八個分頁都是圖示，全部看得到，每個至少 44px，標題列顯示目前頁面的名稱，螢幕閱讀器仍讀得到每個分頁的名稱（`.fleet-phone-tabs`）。
+- 放不下的分頁列維持單列，可以左右滑動。分頁保留名稱，目前的分頁會自動捲進畫面，最後一個分頁也滑得到（`panel-hub.js` 的 `AdminTabs`、`hub-owner.css` 的 `.hub-admin-tabs`）。
 - 任何操作都不能只靠滑鼠停留。滑鼠停留才出現的控制項，在觸控螢幕上要一直顯示，或放進 ⋯ 選單（`app.css` 的 `@media (hover: none)`：`.msg-tools`、`.inst-menu-more`）。
 
 已知的不一致：#3320 的部分設定規則在 `max-width: 600px` 切換，而不是 899 px。新的 CSS 不要沿用 600 px 的寫法；統一兩者是另一項修改。

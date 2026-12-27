@@ -16,6 +16,8 @@ import {
   opencodePermissionPromptActive,
   opencodePermissionRequest,
   probeOpencodeAutoSupport,
+  readOpencodeAlwaysConfirmCard,
+  readOpencodePermissionCard,
 } from "./opencode-permission.js";
 
 /** M-4232: this instance's connector wrapper (0700, in its own directory), as Kiro, Grok and Muse use. */
@@ -377,11 +379,13 @@ export class OpenCodeBackend implements CliBackend {
     // M-5231 (decision e836a515): that net is for a launch that skips prompts. In manual mode, or when the launch is
     // unknown, both pages wait for a person. No buttons: the pane's text doesn't show which choice is highlighted.
     if (!this.skipsPermissions) {
-      const held = { keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" } as const;
+      const held = { keys: [], holdOnly: true, humanOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" } as const;
       return [
         { ...held, keys: [], pattern: /Permission required/i, isActive: opencodePermissionPromptActive, requestIdentity: opencodePermissionRequest,
+          remoteCardStyled: readOpencodePermissionCard,
           description: "OpenCode is asking for permission — waiting for a person" },
         { ...held, keys: [], pattern: /Always allow/i, isActive: opencodeAlwaysConfirmActive, requestIdentity: opencodeAlwaysRequest,
+          remoteCardStyled: readOpencodeAlwaysConfirmCard,
           description: "OpenCode 'Always allow' confirmation — waiting for a person" },
       ];
     }

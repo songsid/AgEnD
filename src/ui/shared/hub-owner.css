@@ -431,6 +431,10 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 
 /* S-299: Permissions → "Who can do what": each ability's sources, one link per source (where it is edited). Two columns on a
    desk; on a phone the ability sits above its sources, so nothing scrolls sideways. Then the Roles / Allowed list sub-tabs. */
+.hub-access > summary { cursor: pointer; padding-block: var(--s-2); min-height: var(--tap); }
+.hub-access-page { overflow-wrap: anywhere; }
+.hub-access-page > div { margin-block: var(--s-2); }
+.hub-access-page small { display: block; color: var(--text-2); }
 .hub-perm-table summary { width: fit-content; cursor: pointer; color: var(--text-2); padding-block: var(--s-2); }
 .hub-perm-table { width: 100%; border-collapse: collapse; margin-top: var(--s-3); }
 .hub-perm-table :is(th, td) { padding: var(--s-3) 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }

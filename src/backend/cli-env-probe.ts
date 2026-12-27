@@ -5,6 +5,8 @@ export type BackendProbeInput = {
   backend: string;
   instanceDir: string;
   config: CliBackendConfig;
+  /** Shared with the pool only for guarded Codex discovery. */
+  catalogState?: Int32Array;
 } & ({ mode: "models" } | { mode: "env"; refreshVendorCatalog: boolean });
 
 export type BackendProbeResult = Omit<CliEnv, "backend" | "probedAt"> | ModelOption[];
@@ -17,6 +19,10 @@ export async function runBackendProbe(input: BackendProbeInput): Promise<Backend
   const backend = createBackend(input.backend, input.instanceDir);
   if (input.mode === "models") return await backend.listModels?.(input.config) ?? [];
   if (!backend.probeCLIEnv) return null;
-  if (input.refreshVendorCatalog && backend.refreshModelCatalog) await backend.refreshModelCatalog(input.config);
+  if (input.refreshVendorCatalog && backend.refreshModelCatalog) {
+    // Only start if the pool has not cancelled us during worker startup.
+    if (input.catalogState && Atomics.compareExchange(input.catalogState, 0, 0, 1) !== 0) return null;
+    await backend.refreshModelCatalog(input.config);
+  }
   return backend.probeCLIEnv(input.refreshVendorCatalog ? { ...input.config, catalogDiscovery: true } : input.config);
 }

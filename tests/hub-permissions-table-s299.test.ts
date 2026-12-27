@@ -109,8 +109,8 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
   it("summarizes active room grants without inferring access from missing reads", () => {
     const rooms = { ok: true, everyone: false, people: [], teams: [] };
     const summary = (data: unknown, lang = "en") => rowsFor(lang, data).find((r: any) => r.key === "rooms").summary;
-    expect(summary({ rooms, roles: rolesView({ rolesActive: false }) })).toBe("Hub administrators");
-    expect(summary({ rooms, roles: rolesView({ assignments: [] }) })).toBe("Hub administrators");
+    expect(summary({ rooms, roles: rolesView({ rolesActive: false }) })).toBe("Hub administrators only");
+    expect(summary({ rooms, roles: rolesView({ assignments: [] }) })).toBe("Hub administrators only");
     expect(summary({ rooms, roles: null })).toBeNull();
     expect(summary({ rooms: { ok: false }, roles: rolesView() })).toBeNull();
     expect(summary({ rooms: { ...rooms, everyone: true, people: [{}], teams: [{}] }, roles: rolesView() }, "zh-TW"))
@@ -267,7 +267,7 @@ describe("S-299 the Permissions tab", () => {
     const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: o.admin !== false, csrf: "c", features: o.features ?? ALL, ...(o.management ? { management: o.management } : {}) };
     const c: any = { stub: false, web: true, onSignedOut: () => () => {}, session: vi.fn(async () => session), rooms: async () => ({ ok: true, rooms: [] }), catalog: async () => ({ ok: true, askable: [] }),
       adminOverview: vi.fn(async () => ({ ok: true, fleets: [], pairings: [], permissions: [] })), adminDashboard: vi.fn(no), teamsLive: () => true, teams: vi.fn(async () => ({ ok: true, teams: [] })),
-      roomsLive: () => true, roomCreators: vi.fn(async () => ({ ok: true, everyone: false, people: [], teams: [] })), adminRooms: vi.fn(no),
+      permissionPage: vi.fn(no), roomsLive: () => true, roomCreators: vi.fn(async () => ({ ok: true, everyone: false, people: [], teams: [] })), adminRooms: vi.fn(no),
       aiAppsScope: () => "c", aiAppsSettings: vi.fn(async () => ({ ok: true, revision: 1, enabled: true, everyone: true, subjects: [] })),
       enrolmentCodes: vi.fn(async () => ({ ok: true, codes: [] })), thisHubV1: true, thisHub: vi.fn(no), directoryEditorV1: true,
       groupPolicyV1: true, groupPolicy: vi.fn(async () => list({ state: o.state ?? "enabled" })), roleSettingsV1: o.roles !== false, roles: vi.fn(async () => rolesView({ state: o.state ?? "enabled" })) };
@@ -285,9 +285,9 @@ describe("S-299 the Permissions tab", () => {
     expect([...table.querySelectorAll("tbody th")].map((x: any) => x.textContent)).toEqual(["Chat with agents", "Share agents", "Connect a Fleet", "Create rooms", "Use their own AI app"]);
     const room = table.querySelector('tr[data-ability="rooms"]');
     expect(room.querySelector("strong").textContent).toContain("Hub administrators");
-    expect(room.querySelector("details").open).toBe(true);
-    expect(room.querySelector("details summary").textContent).toBe("Sources");
-    expect(room.querySelectorAll("details a").length).toBeGreaterThanOrEqual(3);
+    expect(room.querySelectorAll("details").length).toBe(1);
+    expect(room.querySelector("details summary").textContent).toBe("Who has access?");
+    expect(room.querySelectorAll(".hub-perm-sources a").length).toBeGreaterThanOrEqual(3);
     expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => [a.textContent, a.getAttribute("href")]))
       .toEqual([["Roles: Administrator, Chat only", "/ui/hub/admin?view=permissions"], ["Allowed list: 3 entries", "/ui/hub/admin?view=allowed-list"], ["Excluded: 1 person", "/ui/hub/admin?view=allowed-list"]]);
     expect(table.querySelector('tr[data-ability="apps"] a').getAttribute("href")).toBe("/ui/hub/admin?view=features");
@@ -375,4 +375,72 @@ describe("S-299 the Permissions tab", () => {
     await until(() => p.root.querySelector(".hub-groups") && p.root.querySelector("[data-perm-summary]"));
     expect(p.root.querySelector("[data-perm-subtabs]")).toBeNull();
   });
+});
+
+it("keeps conditional connections and unknowns separate and lists only applicable room sources", () => {
+  words.setLang("en");
+  const view = { connect: { outcome: "legacy", sources: [{ kind: "legacy" }] }, chat: { outcome: "deny" },
+    rooms: { everyone: true, sources: [{ kind: "team", teamId: "team" }] } };
+  const people = [{ login: "Member", view }, { login: "Unknown", view: null }];
+  const connect = sum.accessGroups(people, "connect");
+  expect(connect.granted).toEqual([]);
+  expect(connect.conditional[0].login).toBe("Member");
+  expect(connect.unknown[0].login).toBe("Unknown");
+  const rooms = sum.accessGroups(people, "rooms", new Map([["team", "Design"]]));
+  expect(rooms.granted[0].reasons).toEqual(["Named list: team Design"]);
+});
+
+it("does not offer paging for settled rows and never infers admins only from missing role data", async () => {
+  const p = page(); pages.push(p);
+  const client = { permissionPage: vi.fn(), groupPolicy: async () => list({ state: "suspended" }),
+    roles: async () => rolesView({ rolesActive: false }), roomCreators: async () => ({ ok: true, everyone: false, people: [], teams: [] }),
+    aiAppsSettings: async () => ({ ok: true, enabled: false }) };
+  await p.mount(h(sum.PermissionsSummary, { client, features: { rooms: true, apps: true } }));
+  await until(() => p.root.querySelector('[data-ability="rooms"]'));
+  for (const key of ["chat", "share", "rooms", "apps"])
+    expect(p.root.querySelector(`[data-ability="${key}"] .hub-access`)).toBeNull();
+  expect(p.root.querySelector('[data-ability="connect"] .hub-access')).toBeTruthy();
+  expect(client.permissionPage).not.toHaveBeenCalled();
+  expect(sum.permissionRows({ roles: null, rooms: await client.roomCreators() }).find((r: any) => r.key === "rooms").settled).toBe(false);
+});
+
+it("keeps matches across an empty batch, orders by name and finishes with no more button", async () => {
+  const p = page(); pages.push(p);
+  words.setLang("en");
+  const entry = (login: string, outcome: string) => ({ login, person: login, view: { chat: { outcome } } });
+  const permissionPage = vi.fn(async (after: string | null) => ({ ok: true, total: 42,
+    next: !after ? "first" : after === "first" ? "second" : null,
+    people: !after ? Array.from({ length: 20 }, (_, i) => entry("Skip" + i, "deny"))
+      : after === "first" ? Array.from({ length: 20 }, (_, i) => entry("Zed" + i, "allow"))
+      : [entry("Amy", "allow"), entry("Pending", "unknown")] }));
+  await p.mount(h(sum.EffectiveAccess, { client: { permissionPage }, ability: "chat" }));
+  const details = p.root.querySelector("details")!;
+  details.open = true; fire(details, "toggle"); await settle(20);
+  expect(details.textContent).toContain("Checked 20 of 42 people");
+  expect(details.textContent).toContain("No one has confirmed access yet. Some people haven't been checked.");
+  expect(details.querySelector("button").textContent).toBe("Check more");
+  fire(details.querySelector("button"), "click"); await settle(20);
+  expect(details.textContent).toContain("Checked 40 of 42 people");
+  expect(details.querySelectorAll("li").length).toBe(20);
+  fire(details.querySelector("button"), "click"); await settle(20);
+  expect(details.textContent).toContain("Checked 42 of 42 people");
+  const granted = details.querySelector('[data-access="granted"]');
+  expect(granted.querySelectorAll("li").length).toBe(21);
+  expect(granted.querySelector("li").textContent).toContain("Amy");
+  expect(granted.textContent).not.toContain("Pending");
+  expect(details.querySelector("button")).toBeNull();
+  expect(permissionPage.mock.calls).toEqual([[null], ["first"], ["second"]]);
+});
+
+it("does not present partial results as final when the known population changes", async () => {
+  const p = page(); pages.push(p);
+  const permissionPage = async (after: string | null) => after
+    ? { ok: true, total: 1, people: [], next: null }
+    : { ok: true, total: 2, people: [{ person: "one", login: "Example", view: null }], next: "one" };
+  await p.mount(h(sum.EffectiveAccess, { client: { permissionPage }, ability: "chat" }));
+  const details = p.root.querySelector("details");
+  details.open = true; fire(details, "toggle"); await settle(20);
+  fire(details.querySelector("button"), "click"); await settle(20);
+  expect(details.querySelector('[role="alert"]')).toBeTruthy();
+  expect(details.querySelector('[data-access="granted"]')).toBeNull();
 });

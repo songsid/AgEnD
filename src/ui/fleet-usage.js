@@ -179,10 +179,11 @@ export function dayTotals(report) {
   const m = new Map();
   for (const d of report.daily || []) {
     let e = m.get(d.date);
-    if (!e) { e = { tokens: 0, amount: 0, unpriced: false, zones: new Map() }; m.set(d.date, e); }
+    if (!e) { e = { tokens: 0, amount: 0, hasPrice: false, unpriced: false, zones: new Map() }; m.set(d.date, e); }
     const t = tokensOf(d);
     e.tokens += t;
-    if (d.amount === null) e.unpriced = true; else e.amount += d.amount;
+    if (d.amount == null) e.unpriced = true;
+    else { e.hasPrice = true; e.amount += d.amount; }
     const z = e.zones.get(d.zone) || { tokens: 0, amount: 0 };
     z.tokens += t; z.amount += d.amount || 0; e.zones.set(d.zone, z);
   }
@@ -191,8 +192,9 @@ export function dayTotals(report) {
 /** A day in words: its tokens, its API-equivalent where priced, what is not priced, and each zone's part. */
 export function dayText(date, e) {
   const parts = [tu("dayTokens", tokens(e.tokens))];
-  if (e.amount > 0) parts.push(money(e.amount));
-  if (e.unpriced) parts.push(tu(e.amount > 0 ? "partNotPriced" : "notPriced"));
+  const priced = e.hasPrice || e.amount > 0;
+  if (priced) parts.push(money(e.amount));
+  if (e.unpriced) parts.push(tu(priced ? "partNotPriced" : "notPriced"));
   const zones = e.zones.size > 1 ? ` (${[...e.zones].map(([z, p]) => `${z}: ${tokens(p.tokens)}`).join(", ")})` : "";
   return tu("h_day", date, parts.join(" · ") + zones);
 }
@@ -341,7 +343,7 @@ function Heatmap({ report, dates }) {
  */
 const mark = (sign, words, cls = "us-mark") => html`<span class=${cls} role="img" title=${words} aria-label=${words}>${sign}</span>`;
 /** "—" that says why there is no number (nameable the same way). */
-const dash = (words) => html`<span class="us-none" role="img" title=${words} aria-label=${words}>—</span>`;
+const dash = (words, label = "—") => html`<span class="us-none" role="img" title=${words} aria-label=${words}>${label}</span>`;
 /** The marks a row's numbers carry (#3066 §3): ◐ partly priced, † the CLI's own amount, ≈ estimated. */
 export function rowMarks(r) {
   const flags = r.flags || [];
@@ -362,7 +364,7 @@ function Row({ r, group, max, measure, cols }) {
     <th scope="row" class="us-name"><span class="mono">${key}</span>
       <svg class="us-bar" aria-hidden="true"><rect class="us-bar-bg" width="100%" height="6" rx="3" /><rect class="us-bar-fg" width=${`${Math.round(share * 100)}%`} height="6" rx="3" /></svg>
       ${group !== "instance" || meta ? html`<span class="us-meta">${meta}</span>` : null}</th>
-    <td data-label=${tu("amount")} class=${`num${m.unpriced ? " muted" : ""}`}>${m.unpriced ? dash(tu("t_not_priced", (r.unpriced || []).join(", "))) : html`${num(money(r.amount))}${m.partial ? mark("◐", tu("t_partial")) : null}${m.cost ? mark("†", tu("t_cost_reported")) : null}`}</td>
+    <td data-label=${tu("amount")} class=${`num${m.unpriced ? " muted" : ""}`}>${m.unpriced ? dash(tu("t_not_priced", (r.unpriced || []).join(", ")), tu("notPriced")) : html`${num(money(r.amount))}${m.partial ? mark("◐", tu("t_partial")) : null}${m.cost ? mark("†", tu("t_cost_reported")) : null}`}</td>
     <td data-label=${tu("input")} class="num">${num(tokens(r.input))}</td>
     <td data-label=${tu("output")} class="num">${num(tokens(r.output))}</td>
     ${cols.reasoning ? html`<td data-label=${tu("reasoning")} class="num">${r.reasoningReported === false ? dash(tu("t_reasoning_none")) : num(tokens(r.reasoning || 0))}</td>` : null}

@@ -3065,18 +3065,40 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const home = this.discoveryHome(config);
     // Worker termination can outlive the caller and leave the CLI running.
     // Publish its own keeper receipt before spawn so even a new Fleet sees it.
-    const receipt = config?.codexCatalogDataDir
-      ? reserveCodexProcess(config.codexCatalogDataDir, codexLocation(home), true) : undefined;
+    const gated = !!config?.codexCatalogDataDir && process.platform !== "win32";
+    const data = config?.codexCatalogDataDir;
+    let receipt = data && !gated ? reserveCodexProcess(data, codexLocation(home), true) : undefined;
     let child: import("node:child_process").ChildProcess | undefined;
     try {
-      const run = execFileAsync(this.binaryPath, ["debug", "models"], {
+      // A terminated isolate closes stdin. Only exec after the receipt
+      // identifies this exact PID. No paths or arguments enter shell source.
+      const args = gated
+        ? ["-c", 'IFS= read -r start && [ "$start" = go ] && exec "$@"', "agend", this.binaryPath, "debug", "models"]
+        : ["debug", "models"];
+      const run = execFileAsync(gated ? "/bin/sh" : this.binaryPath, args, {
         env: { ...process.env, CODEX_HOME: home },
         timeout: CODEX_CATALOG_REFRESH_TIMEOUT_MS,
         maxBuffer: CODEX_MODELS_CACHE_MAX_BYTES * 2,
       });
       child = run.child;
-      try { receipt?.started(child.pid); }
-      finally { await run; }
+      try {
+        if (gated && data) {
+          if (!child.pid) throw Error("Codex launcher did not start");
+          // Publish once with the final PID. No worker-owned pid-less file,
+          // even if the worker dies during spawn or the admission check.
+          receipt = reserveCodexProcess(data, codexLocation(home), true, child.pid);
+        } else receipt?.started(child.pid);
+        if (receipt) {
+          child.once("exit", receipt.exited);
+          child.once("close", receipt.exited);
+        }
+        if (gated) child.stdin?.end("go\n");
+      } catch (error) {
+        if (gated) child.stdin?.destroy();
+        await run.catch(() => {});
+        throw error;
+      }
+      await run;
     } finally {
       // A failed kill is not proof that the child exited. Leave its receipt
       // for the normal holder sweep in that case or if this isolate dies.

@@ -60,7 +60,7 @@ export function keepLook(name, view, theme, mode) {
     if (!head || !box) return;
     const old = read(), h = (el) => Math.round(el.getBoundingClientRect().height);
     const paint = { ...(old?.name === name ? old.paint : {}), [mode]: { palette: document.documentElement.getAttribute("data-palette") || "", head: painted(head), main: painted(main), box: painted(box), text: getComputedStyle(main).color } };
-    const size = h(head) > 0 && !document.querySelector(".shell.kb-open") ? sizes(main, head, foot, box) : old?.name === name ? old.size : undefined;
+    const size = h(head) > 0 && !document.querySelector(".shell.kb-open") && !document.querySelector(".shell[data-kb-still]") ? sizes(main, head, foot, box) : old?.name === name ? old.size : undefined;
     localStorage.setItem(KEY, JSON.stringify({ v: 1, name, theme: look(theme), paint, ...(size ? { size } : {}) }));
   } catch { /* no storage: the next page starts with AgEnD's own look */ }
 }

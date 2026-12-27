@@ -6,12 +6,17 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { navigate } from "/assets/app-nav.js";
 import { Skeleton } from "/assets/ui-states.js";
+import { personRows } from "./hub-person-permissions.js";
 import { roleName } from "./hub-role-view.js";
 import { hr } from "./hub-roles-strings.js";
 import { policyRows } from "./hub-policy-subjects.js";
 
 register("hubPermSummary", {
   en: {
+    access: "Who has access?", known: "Based on people the Hub knows. People with unknown access are listed separately.",
+    granted: "Has access", empty: "No one has confirmed access.", conditional: "Needs a code or approval",
+    unknown: "Unknown", progress: "Checked {0} of {1} people", more: "Check more",
+    incomplete: "No one has confirmed access yet. Some people haven't been checked.",
     title: "Who can do what", lead: "Each ability lists every place that grants it. Any one of them is enough.", ability: "Ability", sources: "Granted by", sep: ", ",
     chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
     legacyChat: "No limits yet: everyone who can sign in (the agent’s owner must still allow them)", legacyShare: "No limits yet: everyone who can sign in, from their own Fleet",
@@ -26,7 +31,7 @@ register("hubPermSummary", {
     roomPeople: "people on the list",
     roomTeams: "members of listed teams",
     roomRoles: "people with a role that allows room creation",
-    roomSources: "Sources",
+    adminsOnly: "Hub administrators only",
     admins: "Hub administrators: always", everyone: "Everyone who can chat with agents: {0}", on: "on", off: "off",
     named: "Named list: {0}, {1}", personOne: "1 person", personN: "{0} people", teamOne: "1 team", teamN: "{0} teams",
     entriesOne: "Named list: 1 entry", entriesN: "Named list: {0} entries", allSignIn: "Everyone who can sign in", offAll: "Off for everyone",
@@ -35,6 +40,10 @@ register("hubPermSummary", {
     sub: "Permission settings", subRoles: "Roles and assignments", subAllowed: "Allowed list",
   },
   "zh-TW": {
+    access: "誰有權限？", known: "依 Hub 已知的人員列出，無法判斷權限的人會另外列出。",
+    granted: "有權限", empty: "沒有確認有權限的人。", conditional: "需要加入碼或核准",
+    unknown: "無法判斷", progress: "已檢查 {0} 人，共 {1} 人", more: "繼續檢查",
+    incomplete: "目前還沒有人確認有權限，還有人尚未檢查。",
     title: "誰可以做什麼", lead: "每一種能力列出所有給它的地方。任何一個來源允許，就算允許。", ability: "能力", sources: "從哪裡來", sep: "、",
     chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
     legacyChat: "目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
@@ -49,7 +58,7 @@ register("hubPermSummary", {
     roomPeople: "名單上的人",
     roomTeams: "名單上團隊的成員",
     roomRoles: "角色允許開房間的人",
-    roomSources: "權限來源",
+    adminsOnly: "僅限 Hub 管理員",
     admins: "Hub 管理員：一定可以", everyone: "所有可以和 Agent 聊天的人：{0}", on: "開", off: "關",
     named: "名單：{0}、{1}", personOne: "1 人", personN: "{0} 人", teamOne: "1 個團隊", teamN: "{0} 個團隊",
     entriesOne: "名單：1 個", entriesN: "名單：{0} 個", allSignIn: "所有可以登入的人", offAll: "全部關閉",
@@ -114,7 +123,7 @@ export function permissionRows({ roles, list = null, codes = null, rooms, apps, 
       const live = codes.ok && Array.isArray(codes.codes) ? codes.codes.filter((c) => c?.state === "live").length : null;
       if (live === null) sources.push(failed()); else if (live) sources.push({ text: count(live, "codesOne", "codesN"), to: SOURCE_VIEWS.codes });
     }
-    rows.push({ key, sources });
+    rows.push({ key, sources, settled: state === "suspended" && key !== "connect" });
   }
   if (rooms !== undefined) {
     const r = rooms?.ok ? rooms : null;
@@ -124,7 +133,8 @@ export function permissionRows({ roles, list = null, codes = null, rooms, apps, 
       && (roles === undefined || typeof view?.policy?.rolesActive === "boolean");
     const summary = complete ? [hps("roomAdmins"), r.everyone && hps("roomChat"), r.people.length && hps("roomPeople"),
       r.teams.length && hps("roomTeams"), creators?.length && hps("roomRoles")].filter(Boolean).join(hps("sep")) : null;
-    rows.push({ key: "rooms", summary, sources: [{ text: hps("admins"), to: SOURCE_VIEWS.features },
+    const adminsOnly = complete && !r.everyone && !r.people.length && !r.teams.length && !creators?.length;
+    rows.push({ key: "rooms", summary: adminsOnly ? hps("adminsOnly") : summary, settled: adminsOnly, sources: [{ text: hps("admins"), to: SOURCE_VIEWS.features },
       r ? { text: hps("everyone", hps(r.everyone ? "on" : "off")), to: SOURCE_VIEWS.features } : failed(),
       r ? { text: hps("named", count((r.people ?? []).length, "personOne", "personN"), count((r.teams ?? []).length, "teamOne", "teamN")), to: SOURCE_VIEWS.features } : null,
       // Role grants for rooms count only while roles are on (rooms/admin.ts after S-298); the Administrator role is "Hub administrators".
@@ -132,11 +142,11 @@ export function permissionRows({ roles, list = null, codes = null, rooms, apps, 
   }
   if (apps !== undefined) {
     const a = apps?.ok ? apps : null;
-    rows.push({ key: "apps", sources: [!a ? failed() : { text: !a.enabled ? hps("offAll") : a.everyone ? hps("allSignIn") : count((a.subjects ?? []).length, "entriesOne", "entriesN"), to: SOURCE_VIEWS.features }] });
+    rows.push({ key: "apps", settled: a?.enabled === false, sources: [!a ? failed() : { text: !a.enabled ? hps("offAll") : a.everyone ? hps("allSignIn") : count((a.subjects ?? []).length, "entriesOne", "entriesN"), to: SOURCE_VIEWS.features }] });
   }
   if (personal !== undefined) {
     const p = personal?.ok ? personal : null;
-    rows.push({ key: "personal", sources: !p ? [failed()] : !p.enabled ? [{ text: hps("offAll"), to: SOURCE_VIEWS.features }]
+    rows.push({ key: "personal", settled: p?.enabled === false, sources: !p ? [failed()] : !p.enabled ? [{ text: hps("offAll"), to: SOURCE_VIEWS.features }]
       : [{ text: hps("admins"), to: SOURCE_VIEWS.features }, { text: hps("named", count((p.people ?? []).length, "personOne", "personN"), count((p.teams ?? []).length, "teamOne", "teamN")), to: SOURCE_VIEWS.features }] });
   }
   return rows;
@@ -150,6 +160,83 @@ export function permissionNotes({ roles = null, list = null } = {}) {
   const viewerIsRoot = !!view?.root && !!view?.actor && view.root.realm === view.actor.realm && view.root.objectId === view.actor.objectId;
   return [state === "never-enabled" ? "legacyNote" : state === "suspended" ? "pausedNote" : null,
     state === "enabled" && viewerIsRoot && view.rootSelfUsed === false ? "rootNote" : null].filter(Boolean);
+}
+
+// Keep conditional connections and missing directory answers out of the confirmed list.
+export function accessGroups(people, ability, teams, previous) {
+  const groups = { granted: [], conditional: [], unknown: [] };
+  if (previous) for (const key of Object.keys(groups)) groups[key] = previous[key].slice();
+  for (const person of people) {
+    const row = personRows(person.view, teams).find(r => r.key === ability);
+    if (row?.outcome === "deny") continue;
+    const group = row?.outcome === "allow" || row?.outcome === "legacy" ? "granted"
+      : row?.outcome === "code" ? "conditional" : "unknown";
+    groups[group].push({ person: person.person, displayName: person.displayName, login: person.login, reasons: group === "granted" ? row.sources.map(s => s.text) : [] });
+  }
+  // Keep the stable server cursor even when names change. Sort each growing list in the reader’s locale.
+  for (const list of Object.values(groups)) list.sort((a, b) =>
+    (a.displayName || a.login).localeCompare(b.displayName || b.login) || a.login.localeCompare(b.login));
+  return groups;
+}
+
+function AccessPage({ client, ability }) {
+  const [after, setAfter] = useState(null), [page, setPage] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const read = async () => {
+      const r = await client.permissionPage(after);
+      if (!live || !r?.ok || !Array.isArray(r.people) || !Number.isSafeInteger(r.total)) return null;
+      let teams = new Map();
+      if (!after && ability === "rooms" && client.teams) {
+        try {
+          const names = await client.teams();
+          if (names?.ok) teams = new Map(names.teams.map(team => [team.id ?? team.teamId, team.name]));
+        } catch { /* The source still says "a team" if its name is unavailable. */ }
+      }
+      return { ...r, teams };
+    };
+    read().catch(() => null).then(r => {
+      if (!live) return;
+      setPage(previous => {
+        if (!r) return { failed: true };
+        const checked = (previous?.checked ?? 0) + r.people.length;
+        // Don't present an incomplete check as final when the number of known people changes.
+        if ((previous && previous.total !== r.total) || (r.next ? checked >= r.total : checked !== r.total))
+          return { failed: true };
+        const teams = previous?.teams ?? r.teams;
+        const groups = accessGroups(r.people, ability, teams, previous?.groups);
+        return { groups, checked, total: r.total, next: r.next, after, teams };
+      });
+    });
+    return () => { live = false; };
+  }, [client, ability, after]);
+  if (!page) return html`<div aria-busy="true"><${Skeleton} variant="rows" lines=${2} /></div>`;
+  if (page.failed) return html`<p role="alert" class="err">${hps("unread")}</p>`;
+  const groups = page.groups;
+  return html`<div class="hub-access-page">
+    <p class="note">${hps("known")}</p>
+    <p role="status">${hps("progress", page.checked, page.total)}</p>
+    ${Object.entries(groups).map(([key, people]) => !people.length && key !== "granted" ? null : html`
+      <div key=${key} data-access=${key}><strong>${hps(key)}</strong>
+        ${!people.length ? html`<p class="note">${hps(page.next ? "incomplete" : "empty")}</p>` : html`
+          <ul class="hub-perm-sources">${people.map(p => html`<li key=${p.person}>
+            <bdi>${p.displayName || p.login}</bdi>
+            ${p.displayName && p.displayName !== p.login ? html`<small><bdi>${p.login}</bdi></small>` : null}
+            ${p.reasons.length ? html`<div class="note">${p.reasons.join(hps("sep"))}</div>` : null}
+          </li>`)}</ul>`}
+      </div>`)}
+    ${page.next ? html`<div><button type="button" class="btn" disabled=${page.after !== after}
+      onClick=${() => setAfter(page.next)}>${hps("more")}</button></div>` : null}
+  </div>`;
+}
+
+export function EffectiveAccess({ client, ability, revision }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!client?.permissionPage) return null;
+  return html`<details class="hub-access" onToggle=${e => setExpanded(e.currentTarget.open)}>
+    <summary>${hps("access")}</summary>
+    ${expanded ? html`<${AccessPage} key=${revision} client=${client} ability=${ability} />` : null}
+  </details>`;
 }
 
 const open = (view) => (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(`/ui/hub/admin?view=${view}`); };
@@ -183,7 +270,9 @@ export function PermissionsSummary({ client, features = {}, scope = null }) {
         const sources = html`<ul class="hub-perm-sources">
           ${r.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`} onClick=${open(s.to)}>${s.text}</a>` : html`<span class=${s.failed ? "err" : ""}>${s.text}</span>`}</li>`)}</ul>`;
         return html`<tr key=${r.key} data-ability=${r.key}><th scope="row">${hps(r.key)}</th><td>
-          ${r.summary ? html`<strong>${r.summary}</strong><details open><summary>${hps("roomSources")}</summary>${sources}</details>` : sources}
+          ${r.summary ? html`<strong>${r.summary}</strong>` : null}
+          ${sources}
+          ${r.settled ? null : html`<${EffectiveAccess} key=${scope} client=${client} ability=${r.key} revision=${tick} />`}
         </td></tr>`;
       })}
     </tbody></table>

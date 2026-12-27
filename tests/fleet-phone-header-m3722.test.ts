@@ -46,7 +46,7 @@ describe("M-3722: Fleet's header on a phone names the page", () => {
     const pg = await shell();
     expect(title(pg)).toBe("Fleet");
   });
-  it("#4453 capture check: each tab its own icon (the row is icons only) and its own name", async () => {
+  it("#4453 / M-5693: each tab keeps its own icon and visible label on a scrollable phone row", async () => {
     const pg = await shell({ narrow: true });
     const tabs = [...pg.root.querySelectorAll(".p-fleet .panel-head nav.fleet-phone-tabs > a")] as any[];
     const icons = tabs.map((a) => a.querySelector("svg")?.innerHTML ?? ""), names = tabs.map((a) => a.textContent.trim());
@@ -56,14 +56,13 @@ describe("M-3722: Fleet's header on a phone names the page", () => {
     const css = readFileSync("src/ui/shared/app.css", "utf8");
     // #4453 (the user: "立體的按鈕"): flat — an accent-tinted pill and the accent icon, no line, border or shadow.
     expect(css).toMatch(/\.fleet-phone-tabs \.seg-item\.active \{ color: var\(--accent\); background: var\(--surface-2\); background: color-mix\(in srgb, var\(--accent\) 14%, var\(--bg\)\); box-shadow: none; border-color: transparent; \}/);
+    // M-5693: labels stay visible (not sr-only hidden) so phone users don't guess icon-only tabs.
+    expect(css).not.toMatch(/\.fleet-phone-tabs \.seg-item span \{[^}]*clip:/);
   });
-  it("the phone rules: the tab row spans the width in equal columns, each a --tap target; the page's name shows", () => {
+  it("the phone rules: the tab row scrolls horizontally with labelled --tap targets; the page's name shows", () => {
     const css = readFileSync("src/ui/shared/app.css", "utf8");
-    expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \{[^}]*flex: 1 0 100%;[^}]*display: grid;[^}]*grid-auto-columns: minmax\(0, 1fr\)/);
-    expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \.seg-item \{[^}]*min-height: var\(--tap\)/);
-    // #4453 review: under 384 px edge to edge, under 352 px two rows of four (eight 44 px tabs need 352 px).
-    expect(css).toMatch(/@media \(max-width: 383px\) \{\s*\.p-fleet > \.panel-head \.fleet-phone-tabs \{ margin-left: calc\(-1 \* max\(var\(--s-4\)/);
-    expect(css).toMatch(/@media \(max-width: 351px\) \{\s*\.p-fleet > \.panel-head \.fleet-phone-tabs \{ grid-auto-flow: row; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); \}/);
+    expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \{[^}]*flex: 1 0 100%;[^}]*display: flex;[^}]*overflow-x: auto/);
+    expect(css).toMatch(/\.p-fleet > \.panel-head \.fleet-phone-tabs \.seg-item \{[^}]*min-height: var\(--tap\);[^}]*min-width: var\(--tap\)/);
     expect(css).not.toMatch(/\.p-fleet > \.panel-head \.panel-title h1, \.p-fleet > \.panel-head \.panel-actions \{ display: none/);
   });
 });

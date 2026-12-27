@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/app-shell\.js$/,          // the shell's keyboard detector and fit (kb-open, the view, the pan)
   /^src\/ui\/shared\/hub-shell\.js$/,          // the Hub's own copy of the detector and fit
+  /^src\/ui\/shared\/keyboard-move\.js$/,      // what moves when it opens: this browser's choice, the lifted box
   /^src\/ui\/shared\/shell-core\.js$/,         // opening the drawer leaves the text box first
   /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
@@ -41,8 +42,8 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645)\.test\.ts$/,
-  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645)\.mts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
+  /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
 ];
@@ -83,7 +84,7 @@ export const CASES = [
   { id: "band-under-composer", refs: ["M-3111", "#3900"], what: "A black band between the composer and the keyboard; the box snapped on the way down. With the keyboard up the shell is the view.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts" }, { file: "smoke-phone-kb-steady.mts", cases: ["1-typing"] }],
-    revert: { file: SHELL, from: "el.style.setProperty(\"height\", `${fitH}px`);", to: "el.style.removeProperty(\"height\");" } },
+    revert: { file: SHELL, from: "el.style.setProperty(\"height\", `${shellH}px`);", to: "el.style.removeProperty(\"height\");" } },
   { id: "realign-per-key", refs: ["#4011"], what: "beta.4: one reading per key said \"no keyboard\"; the keyboard state went down and up, the page re-aligned on every key.",
     tests: { [T2478]: ["keystrokes with the keyboard up: bars, pans and a one-reading full height — kb-open never drops"],
       [T3111]: ["typing: a keyboard state that dips for a moment leaves the shell as the view (no re-align on a keystroke)"] },
@@ -114,7 +115,7 @@ export const CASES = [
   { id: "open-header-drop", refs: ["M-3327", "#4171"], what: "Opening: the shell chased iOS's pan with a transform; the header dropped mid-screen over a black band, then snapped back.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts", cases: ["open (both orders)"] }],
-    revert: { file: SHELL, from: "el.style.removeProperty(\"transform\");\n      unpan(top);", to: "el.style.setProperty(\"transform\", `translateY(${top}px)`);" } },
+    revert: { file: SHELL, from: "if (!(still && kbMoveStore.get().mode === \"native\")) unpan(top);", to: "el.style.setProperty(\"transform\", `translateY(${top}px)`);" } },
   { id: "close-midair", refs: ["M-3327", "#4171"], what: "Closing: the box hung mid-air over a band for ~350 ms (iOS reports the taller view late), then dropped in one frame.",
     tests: { [T3111]: ["down: leaving the field, the shell takes its full height at once (easing: data-kb-closing), then its stylesheet's",
       "close — the taller view first, focusout 50 ms later: the full height at the focusout (not held 300 ms), not eased"] },
@@ -150,7 +151,7 @@ export const CASES = [
       "a composition open when the app was left, never ended: back with the box focused, the whole screen",
     ] },
     smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
-    revert: { file: SHELL, from: "turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
+    revert: { file: SHELL, from: "coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
   { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],
@@ -164,6 +165,10 @@ export const CASES = [
     tests: { "tests/phone-drawer-keyboard-m5645.test.ts": ["the box is left first, and the drawer has the whole height at once, not when iOS reports it"] },
     smokes: [{ file: "smoke-phone-drawer-keyboard-m5645.mts" }],
     revert: { file: "src/ui/shared/shell-core.js", from: "if (narrow() && !shellStore.get().drawer) leaveTextBox(); ", to: "" } },
+  { id: "box-moves-page-stays", refs: ["M-5688"], what: "The page moved after the keyboard, not with it. With this browser's choice \"Only the input box moves\" the box starts with the focus and the page is never resized.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["lifted at the focus, before any reading of the view; the late reading corrects the box; the page never changes its size"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: SHELL, from: "const shellH = still ? tallest : fitH;", to: "const shellH = fitH;" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */
@@ -175,6 +180,7 @@ export const SMOKES = [
   { file: "smoke-phone-keyboard-motion-m3327.mts", hp: 49127 },
   { file: "smoke-phone-kb-gap-back-m5152.mts", hp: 19715 },
   { file: "smoke-phone-drawer-keyboard-m5645.mts", hp: 19737 },
+  { file: "smoke-phone-keyboard-move-m5688.mts", hp: 19741 },
 ];
 
 /** Problems with the manifest against the tree at `root` (empty: fine). */

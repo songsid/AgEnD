@@ -86,7 +86,7 @@ export function personRows(view, teams = new Map()) {
   if (view.rooms) {
     const chat = view.chat?.outcome, r = view.rooms, sources = (r.sources ?? []).map((s) => named(s, teams)).filter(Boolean);
     for (const s of r.roles?.sources ?? []) sources.push(selfSource("rooms", s));
-    if (r.everyone) sources.push({ text: tp("roomsEveryone"), to: PERSON_SOURCE_VIEWS.features });
+    if (r.everyone && (chat === "allow" || chat === "legacy")) sources.push({ text: tp("roomsEveryone"), to: PERSON_SOURCE_VIEWS.features });
     const allowed = (r.sources ?? []).length > 0 || r.roles?.outcome === "allow" || (r.everyone && (chat === "allow" || chat === "legacy"));
     const unknown = !allowed && (r.roles?.outcome === "unknown" || (r.everyone && chat === "unknown"));
     rows.push({ key: "rooms", outcome: allowed ? "allow" : unknown ? "unknown" : "deny", sources });

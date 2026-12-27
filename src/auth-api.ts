@@ -251,6 +251,8 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "identity-color.js",
     // #2936 / #2978 merge: Settings' content width (this device's), shared by the shell and the lazy Settings panel.
     "settings-width.js",
+    // M-5688: what moves when a phone's keyboard opens (this browser's), shared by the shell and the lazy Settings panel.
+    "keyboard-move.js",
     "connector-prompt.js",
     // The computer's display name, in a module of its own so a tab opened before an upgrade loads it fresh (Chat imports it).
     "machine-name.js",

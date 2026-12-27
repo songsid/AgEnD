@@ -1828,7 +1828,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/daemon.ts",
-     "line": 1267,
+     "line": 1272,
      "symbol": "detectMalformedClaudeToolCall.closingTags"
     },
     {
@@ -3516,11 +3516,27 @@
      "symbol": "CodexBackend.plannedCommand"
     },
     {
+     "text": "IFS= read -r start",
+     "kind": "regex",
+     "surface": "other",
+     "file": "src/backend/codex.ts",
+     "line": 3076,
+     "symbol": "CodexBackend.refreshModelCatalog.args"
+    },
+    {
+     "text": "IFS= read -r start && [ \"$start\" = go ] && exec \"$@\"",
+     "kind": "string",
+     "surface": "other",
+     "file": "src/backend/codex.ts",
+     "line": 3076,
+     "symbol": "CodexBackend.refreshModelCatalog.args"
+    },
+    {
      "text": "no conversation found",
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3528,7 +3544,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3536,7 +3552,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3544,7 +3560,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 7153,
+     "line": 7198,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3624,6 +3640,14 @@
      "symbol": "OPENCODE_COMPOSER_BELOW"
     },
     {
+     "text": "Allow always",
+     "kind": "regex",
+     "surface": "other",
+     "file": "src/backend/opencode-permission.ts",
+     "line": 202,
+     "symbol": "OPENCODE_BODY_FORGED_OPTION"
+    },
+    {
      "text": "Allow once",
      "kind": "regex",
      "surface": "other",
@@ -3660,7 +3684,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 214,
+     "line": 216,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3668,7 +3692,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 214,
+     "line": 216,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3676,7 +3700,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 223,
+     "line": 225,
      "symbol": "OpenCodeBackend.getErrorPatterns.pattern"
     },
     {
@@ -3684,7 +3708,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 224,
+     "line": 226,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3692,7 +3716,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 230,
+     "line": 232,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3700,7 +3724,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 382,
+     "line": 384,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3708,7 +3732,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 384,
+     "line": 387,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3716,7 +3740,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3724,7 +3748,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3732,7 +3756,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3740,7 +3764,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17706,
+     "line": 17788,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3748,7 +3772,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3756,7 +3780,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3764,7 +3788,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3772,7 +3796,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3780,7 +3804,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3788,7 +3812,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17707,
+     "line": 17789,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3796,7 +3820,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17708,
+     "line": 17790,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3804,7 +3828,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17810,
+     "line": 17892,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3812,7 +3836,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17949,
+     "line": 18031,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3820,7 +3844,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17949,
+     "line": 18031,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -4940,7 +4964,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 124,
+     "line": 125,
      "symbol": "readKiroComposer"
     },
     {
@@ -4948,7 +4972,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 124,
+     "line": 125,
      "symbol": "readKiroComposer"
     },
     {
@@ -4956,7 +4980,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 124,
+     "line": 125,
      "symbol": "readKiroComposer"
     },
     {
@@ -4964,7 +4988,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 124,
+     "line": 125,
      "symbol": "readKiroComposer"
     },
     {
@@ -4972,7 +4996,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 124,
+     "line": 125,
      "symbol": "readKiroComposer"
     },
     {
@@ -4980,7 +5004,7 @@
      "kind": "template",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 141,
+     "line": 142,
      "symbol": "kiroPlaceholderMode.working"
     },
     {
@@ -4988,7 +5012,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 142,
+     "line": 143,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -4996,7 +5020,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 142,
+     "line": 143,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -5004,7 +5028,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 143,
+     "line": 144,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -5012,7 +5036,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 143,
+     "line": 144,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -5020,7 +5044,7 @@
      "kind": "template",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 144,
+     "line": 145,
      "symbol": "kiroPlaceholderMode.idle"
     },
     {
@@ -5028,7 +5052,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 146,
+     "line": 147,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -5036,7 +5060,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 147,
+     "line": 148,
      "symbol": "kiroPlaceholderMode"
     },
     {
@@ -5044,7 +5068,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 178,
+     "line": 179,
      "symbol": "readKiroCommandComposer"
     },
     {
@@ -5052,7 +5076,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 178,
+     "line": 179,
      "symbol": "readKiroCommandComposer"
     },
     {
@@ -5060,7 +5084,7 @@
      "kind": "string",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 211,
+     "line": 212,
      "symbol": "readKiroSessionIdAlert"
     },
     {
@@ -5068,7 +5092,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 215,
+     "line": 216,
      "symbol": "readKiroSessionIdAlert.one"
     },
     {
@@ -5076,7 +5100,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 215,
+     "line": 216,
      "symbol": "readKiroSessionIdAlert.one"
     },
     {
@@ -5084,7 +5108,7 @@
      "kind": "template",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 217,
+     "line": 218,
      "symbol": "readKiroSessionIdAlert.hint"
     },
     {
@@ -5092,7 +5116,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 220,
+     "line": 221,
      "symbol": "readKiroSessionIdAlert.id"
     },
     {
@@ -5100,7 +5124,7 @@
      "kind": "template",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 221,
+     "line": 222,
      "symbol": "readKiroSessionIdAlert"
     },
     {
@@ -5108,7 +5132,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 234,
+     "line": 235,
      "symbol": "readKiroCollapsedPasteLines.m"
     },
     {
@@ -5116,7 +5140,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 262,
+     "line": 263,
      "symbol": "kiroTakeoverActive",
      "retiredAfter": "3.5.0"
     },
@@ -5125,7 +5149,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 265,
+     "line": 266,
      "symbol": "kiroTakeoverActive"
     },
     {
@@ -5133,7 +5157,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 320,
+     "line": 321,
      "symbol": "fullScreenProgramAtBottom"
     },
     {
@@ -5141,7 +5165,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 320,
+     "line": 321,
      "symbol": "fullScreenProgramAtBottom"
     },
     {
@@ -5149,7 +5173,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 320,
+     "line": 321,
      "symbol": "fullScreenProgramAtBottom"
     },
     {
@@ -5157,7 +5181,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 323,
+     "line": 324,
      "symbol": "fullScreenProgramAtBottom"
     },
     {
@@ -5165,7 +5189,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 323,
+     "line": 324,
      "symbol": "fullScreenProgramAtBottom"
     },
     {
@@ -5173,7 +5197,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 371,
+     "line": 372,
      "symbol": "KIRO_MODEL_PICKER_HEADER",
      "embeddedIn": "tui.js"
     },
@@ -5182,7 +5206,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 371,
+     "line": 372,
      "symbol": "KIRO_MODEL_PICKER_HEADER",
      "embeddedIn": "tui.js"
     },
@@ -5191,7 +5215,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 389,
+     "line": 390,
      "symbol": "KIRO_TRUST_HEADER"
     },
     {
@@ -5199,7 +5223,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 390,
+     "line": 391,
      "symbol": "KIRO_TRUST_PATTERN"
     },
     {
@@ -5207,7 +5231,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 391,
+     "line": 392,
      "symbol": "KIRO_TRUST_OPTIONS"
     },
     {
@@ -5215,15 +5239,39 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 391,
+     "line": 392,
      "symbol": "KIRO_TRUST_OPTIONS"
+    },
+    {
+     "text": "In this mode, Kiro will execute all tool calls — including shell commands, file operations, and MCP tools — without asking for your approval.",
+     "kind": "string",
+     "surface": "trust",
+     "file": "src/backend/kiro.ts",
+     "line": 393,
+     "symbol": "KIRO_TRUST_BODY_1"
+    },
+    {
+     "text": "This mode is intended for sandboxed or disposable environments only. Do not use it on a machine with access to sensitive data or production systems.",
+     "kind": "string",
+     "surface": "trust",
+     "file": "src/backend/kiro.ts",
+     "line": 394,
+     "symbol": "KIRO_TRUST_BODY_2"
+    },
+    {
+     "text": "By proceeding, you confirm that you understand the risks and accept responsibility for all actions taken during this session.",
+     "kind": "string",
+     "surface": "trust",
+     "file": "src/backend/kiro.ts",
+     "line": 395,
+     "symbol": "KIRO_TRUST_BODY_3"
     },
     {
      "text": "to navigate",
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 429,
+     "line": 515,
      "symbol": "kiroTrustPromptState"
     },
     {
@@ -5231,7 +5279,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 462,
+     "line": 550,
      "symbol": "KIRO_WORKSPACE_TRUST_HEADER"
     },
     {
@@ -5239,7 +5287,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 463,
+     "line": 551,
      "symbol": "KIRO_WORKSPACE_TRUST_PATTERN"
     },
     {
@@ -5247,7 +5295,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 464,
+     "line": 552,
      "symbol": "KIRO_WORKSPACE_TRUST_OPTIONS"
     },
     {
@@ -5255,7 +5303,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 464,
+     "line": 552,
      "symbol": "KIRO_WORKSPACE_TRUST_OPTIONS"
     },
     {
@@ -5263,7 +5311,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 465,
+     "line": 553,
      "symbol": "KIRO_WORKSPACE_TRUST_GRANT"
     },
     {
@@ -5271,7 +5319,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 467,
+     "line": 555,
      "symbol": "KIRO_WORKSPACE_TRUST_FOLDER"
     },
     {
@@ -5279,7 +5327,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 468,
+     "line": 556,
      "symbol": "KIRO_WORKSPACE_TRUST_HOME"
     },
     {
@@ -5287,7 +5335,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 469,
+     "line": 557,
      "symbol": "KIRO_WORKSPACE_TRUST_TAIL"
     },
     {
@@ -5295,7 +5343,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 470,
+     "line": 558,
      "symbol": "KIRO_WORKSPACE_TRUST_REVOKE"
     },
     {
@@ -5303,7 +5351,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 490,
+     "line": 578,
      "symbol": "kiroWorkspaceTrustState"
     },
     {
@@ -5311,7 +5359,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/kiro.ts",
-     "line": 492,
+     "line": 580,
      "symbol": "kiroWorkspaceTrustState"
     },
     {
@@ -5319,7 +5367,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 549,
+     "line": 717,
      "symbol": "KIRO_MCP_INPUT_HEADER"
     },
     {
@@ -5327,7 +5375,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 550,
+     "line": 718,
      "symbol": "KIRO_MCP_INPUT_FOOTER"
     },
     {
@@ -5335,7 +5383,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 550,
+     "line": 718,
      "symbol": "KIRO_MCP_INPUT_FOOTER"
     },
     {
@@ -5343,7 +5391,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 579,
+     "line": 747,
      "symbol": "KIRO_QUESTION_FOOTER"
     },
     {
@@ -5351,7 +5399,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 579,
+     "line": 747,
      "symbol": "KIRO_QUESTION_FOOTER"
     },
     {
@@ -5359,7 +5407,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 579,
+     "line": 747,
      "symbol": "KIRO_QUESTION_FOOTER"
     },
     {
@@ -5367,7 +5415,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 579,
+     "line": 747,
      "symbol": "KIRO_QUESTION_FOOTER"
     },
     {
@@ -5375,7 +5423,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 635,
+     "line": 803,
      "symbol": "KIRO_QUESTION_FREE_ROW"
     },
     {
@@ -5383,7 +5431,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 635,
+     "line": 803,
      "symbol": "KIRO_QUESTION_FREE_ROW"
     },
     {
@@ -5391,7 +5439,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 694,
+     "line": 862,
      "symbol": "KIRO_MCP_INPUT_ACTIONS"
     },
     {
@@ -5399,7 +5447,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 694,
+     "line": 862,
      "symbol": "KIRO_MCP_INPUT_ACTIONS"
     },
     {
@@ -5407,7 +5455,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 694,
+     "line": 862,
      "symbol": "KIRO_MCP_INPUT_ACTIONS"
     },
     {
@@ -5415,7 +5463,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 711,
+     "line": 879,
      "symbol": "readKiroMcpInputCard.body"
     },
     {
@@ -5423,7 +5471,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 751,
+     "line": 919,
      "symbol": "kiroUnavailableModelPickerActive",
      "retiredAfter": "3.5.0"
     },
@@ -5432,7 +5480,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 758,
+     "line": 926,
      "symbol": "kiroUnavailableModelPickerActive"
     },
     {
@@ -5440,7 +5488,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 758,
+     "line": 926,
      "symbol": "kiroUnavailableModelPickerActive"
     },
     {
@@ -5448,7 +5496,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 760,
+     "line": 928,
      "symbol": "kiroUnavailableModelPickerActive.cursorRow"
     },
     {
@@ -5456,7 +5504,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 868,
+     "line": 1036,
      "symbol": "KIRO_V3_EASE_IN.header",
      "retiredAfter": "3.0.0"
     },
@@ -5465,7 +5513,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 869,
+     "line": 1037,
      "symbol": "KIRO_V3_EASE_IN.options",
      "retiredAfter": "3.0.0"
     },
@@ -5474,7 +5522,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 869,
+     "line": 1037,
      "symbol": "KIRO_V3_EASE_IN.options",
      "retiredAfter": "3.5.0"
     },
@@ -5483,7 +5531,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 869,
+     "line": 1037,
      "symbol": "KIRO_V3_EASE_IN.options",
      "retiredAfter": "3.0.0"
     },
@@ -5492,7 +5540,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 872,
+     "line": 1040,
      "symbol": "KIRO_AGENT_UPGRADE.header"
     },
     {
@@ -5500,7 +5548,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 873,
+     "line": 1041,
      "symbol": "KIRO_AGENT_UPGRADE.options"
     },
     {
@@ -5508,7 +5556,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 873,
+     "line": 1041,
      "symbol": "KIRO_AGENT_UPGRADE.options"
     },
     {
@@ -5516,7 +5564,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 884,
+     "line": 1052,
      "symbol": "KIRO_CLASSIC_NUDGE.header",
      "retiredAfter": "3.5.0"
     },
@@ -5525,7 +5573,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 885,
+     "line": 1053,
      "symbol": "KIRO_CLASSIC_NUDGE.options"
     },
     {
@@ -5533,7 +5581,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 898,
+     "line": 1066,
      "symbol": "KIRO_CLASSIC_NUDGE_V3.options",
      "retiredAfter": "3.5.0"
     },
@@ -5542,7 +5590,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 901,
+     "line": 1069,
      "symbol": "KIRO_V3_EASE_IN_V2_USER.header",
      "retiredAfter": "3.0.0"
     },
@@ -5551,7 +5599,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 902,
+     "line": 1070,
      "symbol": "KIRO_V3_EASE_IN_V2_USER.options",
      "retiredAfter": "3.0.0"
     },
@@ -5560,63 +5608,63 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 905,
+     "line": 1073,
      "symbol": "KIRO_AGENT_UPGRADE_V2_FORMAT.header"
-    },
-    {
-     "text": "Continue with V3",
-     "kind": "string",
-     "surface": "onboarding",
-     "file": "src/backend/kiro.ts",
-     "line": 943,
-     "symbol": "kiro3ChoiceActive"
-    },
-    {
-     "text": "Switch to V3",
-     "kind": "string",
-     "surface": "onboarding",
-     "file": "src/backend/kiro.ts",
-     "line": 944,
-     "symbol": "kiro3ChoiceActive"
-    },
-    {
-     "text": "Switch to the terminal UI and launch",
-     "kind": "string",
-     "surface": "onboarding",
-     "file": "src/backend/kiro.ts",
-     "line": 945,
-     "symbol": "kiro3ChoiceActive"
-    },
-    {
-     "text": "Stay on V2, don't ask again",
-     "kind": "string",
-     "surface": "onboarding",
-     "file": "src/backend/kiro.ts",
-     "line": 946,
-     "symbol": "kiro3ChoiceActive"
-    },
-    {
-     "text": "Stay on V2, remind me later",
-     "kind": "string",
-     "surface": "onboarding",
-     "file": "src/backend/kiro.ts",
-     "line": 946,
-     "symbol": "kiro3ChoiceActive"
     },
     {
      "text": "Kiro CLI 3.0 is here.",
      "kind": "string",
-     "surface": "onboarding",
+     "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 947,
-     "symbol": "kiro3ChoiceActive.header"
+     "line": 1108,
+     "symbol": "KIRO3_CHOICE_HEADER"
+    },
+    {
+     "text": "Stay on V2, don't ask again",
+     "kind": "string",
+     "surface": "dialog",
+     "file": "src/backend/kiro.ts",
+     "line": 1109,
+     "symbol": "KIRO3_CHOICE_STANDING_OPT"
+    },
+    {
+     "text": "Continue with V3",
+     "kind": "string",
+     "surface": "dialog",
+     "file": "src/backend/kiro.ts",
+     "line": 1111,
+     "symbol": "KIRO3_CHOICE_VARIANTS"
+    },
+    {
+     "text": "Switch to V3",
+     "kind": "string",
+     "surface": "dialog",
+     "file": "src/backend/kiro.ts",
+     "line": 1112,
+     "symbol": "KIRO3_CHOICE_VARIANTS"
+    },
+    {
+     "text": "Switch to the terminal UI and launch",
+     "kind": "string",
+     "surface": "dialog",
+     "file": "src/backend/kiro.ts",
+     "line": 1113,
+     "symbol": "KIRO3_CHOICE_VARIANTS"
+    },
+    {
+     "text": "Stay on V2, remind me later",
+     "kind": "string",
+     "surface": "dialog",
+     "file": "src/backend/kiro.ts",
+     "line": 1114,
+     "symbol": "KIRO3_CHOICE_VARIANTS"
     },
     {
      "text": "Kiro CLI 3.0 is here",
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 951,
+     "line": 1215,
      "symbol": "kiro3ChoiceDialog.pattern"
     },
     {
@@ -5624,7 +5672,7 @@
      "kind": "string",
      "surface": "onboarding",
      "file": "src/backend/kiro.ts",
-     "line": 952,
+     "line": 1216,
      "symbol": "kiro3ChoiceDialog.interactionKind"
     },
     {
@@ -5632,7 +5680,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1076,
+     "line": 1342,
      "symbol": "KIRO_NO_AUTO_UPDATE"
     },
     {
@@ -5640,7 +5688,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/kiro.ts",
-     "line": 1229,
+     "line": 1495,
      "symbol": "readActiveKiroAgent"
     },
     {
@@ -5648,7 +5696,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 1401,
+     "line": 1667,
      "symbol": "KIRO_RATE_LIMIT_SCREEN",
      "retiredAfter": "3.5.0"
     },
@@ -5657,7 +5705,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 1402,
+     "line": 1668,
      "symbol": "KIRO_RATE_LIMIT_SCREEN",
      "retiredAfter": "3.5.0"
     },
@@ -5666,7 +5714,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 1402,
+     "line": 1668,
      "symbol": "KIRO_RATE_LIMIT_SCREEN",
      "retiredAfter": "3.5.0"
     },
@@ -5675,7 +5723,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 1408,
+     "line": 1674,
      "symbol": "KIRO_REQUEST_LIMIT_SCREEN",
      "retiredAfter": "3.5.0"
     },
@@ -5684,7 +5732,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 1408,
+     "line": 1674,
      "symbol": "KIRO_REQUEST_LIMIT_SCREEN",
      "retiredAfter": "3.5.0"
     },
@@ -5693,7 +5741,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 1414,
+     "line": 1680,
      "symbol": "KIRO_AMBIGUOUS_RESUME_SCREEN"
     },
     {
@@ -5701,7 +5749,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/kiro.ts",
-     "line": 1414,
+     "line": 1680,
      "symbol": "KIRO_AMBIGUOUS_RESUME_SCREEN",
      "embeddedIn": "tui.js + engine tar"
     },
@@ -5710,7 +5758,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1967,
+     "line": 2233,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -5718,7 +5766,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1967,
+     "line": 2233,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -5726,7 +5774,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1968,
+     "line": 2234,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -5734,7 +5782,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1969,
+     "line": 2235,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -5742,7 +5790,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1972,
+     "line": 2238,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -5750,7 +5798,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 1975,
+     "line": 2241,
      "symbol": "KiroBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -5758,7 +5806,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/kiro.ts",
-     "line": 2123,
+     "line": 2389,
      "symbol": "KiroBackend.agentSwitch.command",
      "retiredAfter": "3.5.0"
     },
@@ -5767,7 +5815,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/kiro.ts",
-     "line": 2161,
+     "line": 2427,
      "symbol": "KiroBackend.getReadyPattern"
     },
     {
@@ -5775,7 +5823,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/kiro.ts",
-     "line": 2161,
+     "line": 2427,
      "symbol": "KiroBackend.getReadyPattern"
     },
     {
@@ -5783,7 +5831,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/kiro.ts",
-     "line": 2206,
+     "line": 2472,
      "symbol": "KiroBackend.getPaneActivity.announcements",
      "embeddedIn": "tui.js"
     },
@@ -5792,7 +5840,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/kiro.ts",
-     "line": 2214,
+     "line": 2480,
      "symbol": "KiroBackend.getPaneActivity",
      "embeddedIn": "tui.js"
     },
@@ -5801,7 +5849,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2227,
+     "line": 2493,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5809,7 +5857,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2227,
+     "line": 2493,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5817,7 +5865,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2227,
+     "line": 2493,
      "symbol": "KiroBackend.getErrorPatterns.type"
     },
     {
@@ -5825,7 +5873,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2227,
+     "line": 2493,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5833,7 +5881,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2228,
+     "line": 2494,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5841,7 +5889,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2278,
+     "line": 2544,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5849,7 +5897,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2278,
+     "line": 2544,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5857,7 +5905,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2278,
+     "line": 2544,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5865,7 +5913,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2279,
+     "line": 2545,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5873,7 +5921,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2279,
+     "line": 2545,
      "symbol": "KiroBackend.getErrorPatterns.pattern",
      "embeddedIn": "engine tar"
     },
@@ -5882,7 +5930,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2280,
+     "line": 2546,
      "symbol": "KiroBackend.getErrorPatterns.pattern",
      "retiredAfter": "3.5.0"
     },
@@ -5891,7 +5939,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2281,
+     "line": 2547,
      "symbol": "KiroBackend.getErrorPatterns.pattern",
      "retiredAfter": "3.5.0"
     },
@@ -5900,7 +5948,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2282,
+     "line": 2548,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5908,7 +5956,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2282,
+     "line": 2548,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5916,7 +5964,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2286,
+     "line": 2552,
      "symbol": "KiroBackend.getErrorPatterns.type"
     },
     {
@@ -5924,7 +5972,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2307,
+     "line": 2573,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5932,7 +5980,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2307,
+     "line": 2573,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5940,7 +5988,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2337,
+     "line": 2603,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5948,7 +5996,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2337,
+     "line": 2603,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5956,7 +6004,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2337,
+     "line": 2603,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5964,7 +6012,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2360,
+     "line": 2626,
      "symbol": "KiroBackend.getErrorPatterns.type"
     },
     {
@@ -5972,7 +6020,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2382,
+     "line": 2648,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5980,7 +6028,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2382,
+     "line": 2648,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5988,7 +6036,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2382,
+     "line": 2648,
      "symbol": "KiroBackend.getErrorPatterns.pattern"
     },
     {
@@ -5996,7 +6044,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/kiro.ts",
-     "line": 2393,
+     "line": 2659,
      "symbol": "KiroBackend.getErrorPatterns.pattern",
      "retiredAfter": "3.5.0"
     },
@@ -6005,7 +6053,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 2574,
+     "line": 2840,
      "symbol": "KiroBackend.getClearConfirmationDialog.pattern"
     },
     {
@@ -6013,7 +6061,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 2574,
+     "line": 2840,
      "symbol": "KiroBackend.getClearConfirmationDialog.pattern",
      "retiredAfter": "3.5.0"
     },
@@ -6022,7 +6070,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6030,7 +6078,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6038,7 +6086,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6682,7 +6730,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6690,7 +6738,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6698,7 +6746,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -7318,7 +7366,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -7326,7 +7374,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -7334,7 +7382,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 888,
+     "line": 893,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {

@@ -565,7 +565,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
   const archivedBound = isQuestion ? archivedAssignedSubTopic(card, instances) : null;
   const quote = isQuestion
     ? (card.blockedReason || t("taskcmd.noQuestion"))
-    : (card.result || card.state || t("taskcmd.noSummary"));
+    : (card.result || card.state || (gapLabel ? "" : t("taskcmd.noSummary")));
 
   async function submitReply() {
     const text = draft.trim();
@@ -594,7 +594,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, kbd
     </div>
     <h4 class="cmd-ask-head"><button type="button" class="cmd-ask-title" onClick=${() => onPeek(card.id)}>${card.title}</button></h4>
     <div class="cmd-ask-body">
-      <p class="cmd-ask-quote">${quote}</p>
+      ${quote ? html`<p class="cmd-ask-quote">${quote}</p>` : null}
       <${CardSubTopicBadge} card=${card} instances=${instances} />
       ${!writable && gapLabel ? html`<div class="cmd-ask-check-warn">
         <span class="tb-tag wrapup cmd-ask-gap">${gapLabel}</span>

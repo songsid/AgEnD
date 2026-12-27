@@ -46,6 +46,7 @@ const ROWS = [
   ["device.css-off", "look", "#css-off-here", "settings.cssDeviceOff", null, ["custom css", "css off", "this device", "safe"], ["自訂 CSS", "關閉 CSS", "這個裝置"]],
   // You · Look
   ["device.settings-width", "look", "#settings-content-width", null, null, ["settings width", "content width", "layout", "wide", "compact", "this device"], ["設定寬度", "內容寬度", "版型", "寬版", "窄版", "此裝置"], L("Settings content width", "設定頁內容寬度")],
+  ["device.phone-keyboard", "look", "#phone-keyboard", null, null, ["phone keyboard", "keyboard", "mobile", "iphone", "input box", "this device"], ["手機鍵盤", "鍵盤", "手機", "輸入框", "此裝置"], L("Phone keyboard", "手機鍵盤")],
   ["look.avatarCli", "look", "#look-cli-avatar", "settings.lookAvatarCli", "nav.avatarCli", ["cli", "badge", "avatar"], ["頭像", "圖示"]],
   ["look.compactCli", "look", "#look-cli-compact", "settings.lookCompactCli", "nav.compactCli", ["cli", "compact", "sidebar"], ["精簡", "圖示"]],
   ["look.themes", "look", "#fx-show-themes", "settings.themesShow", "fx.show", ["agent themes", "themes", "effects", "widgets"], ["主題", "Agent 的主題", "特效", "小工具"]],

@@ -79,7 +79,7 @@ describe("M-3357 (#4210 review): --reverts never leaves a fix undone", () => {
 describe("M-3357: which changes run it", () => {
   it("the keyboard's code and the suite itself: yes; elsewhere: no", () => {
     for (const f of ["src/ui/shared/app.js", "src/ui/panel-hub.js", "src/ui/chat-workspace.js", "tests/helpers/mini-dom.ts", "tests/helpers/app-harness.ts",
-      "package.json", "package-lock.json", "src/ui/shared/app-shell.js", "src/ui/shared/hub-shell.js", "src/ui/shared/shell-core.js", "src/ui/shared/app.css", "src/ui/shared/chat-composer.js", "src/ui/panel-chat.js", "src/ui/hub-room-composer.js",
+      "package.json", "package-lock.json", "src/ui/shared/app-shell.js", "src/ui/shared/hub-shell.js", "src/ui/shared/shell-core.js", "src/ui/shared/keyboard-move.js", "src/ui/shared/app.css", "src/ui/shared/chat-composer.js", "src/ui/panel-chat.js", "src/ui/hub-room-composer.js",
       "src/ui/shared/text-undo.js", "src/ui/shared/chat-quote.js", "src/ui/app.html", "scripts/ci/keyboard-suite.mjs", "tests/web-keyboard-fit-3111.test.ts", "tests/phone-drawer-keyboard-m5645.test.ts",
       "scripts/manual/smoke/smoke-phone-drawer-keyboard-m5645.mts",
       "scripts/manual/smoke/smoke-phone-keyboard-motion-m3327.mts", "scripts/manual/smoke-fixture/index.mts", ".github/workflows/ci.yml"]) expect(touches([f]), f).toBe(true);

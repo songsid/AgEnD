@@ -160,6 +160,7 @@ import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
 import { unrecognisedPromptShape, type PromptShape } from "./unrecognised-prompt.js";
+import { quitCommandTyped, quitScreen, type QuitScreen } from "./quit-guard.js";
 import { selectionCard } from "./selection-card.js";
 import type { InteractionKind, InteractionOwner, InteractionSnapshot } from "./backend/types.js";
 import type { KiroLogLaunch } from "./kiro-log-gate.js";
@@ -831,6 +832,10 @@ const KIRO_STOP_IDLE_BUDGET_MS = 15_000;
 const QUIT_RELAUNCH_WATCH_MS = 90_000;
 const KIRO_STOP_QUIT_GRACE_MS = 5_000;
 const KIRO_STOP_SIGTERM_GRACE_MS = 2_000;
+/** M-5706: how long a typed quit command may take to appear in the input box; without it there no Enter follows. */
+const QUIT_ECHO_WAIT_MS = 1_000;
+/** M-5706: how long a stop waits for another write into the pane to end before it goes on without a quit command. */
+const QUIT_LOCK_WAIT_MS = 2_000;
 /**
  * How recently AgEnD must have asked the CLI to stop for a pane death to be
  * attributed to AgEnD rather than to the CLI itself (#927). Covers the longest
@@ -7103,11 +7108,27 @@ export class Daemon extends EventEmitter {
     opts?: { watchRelaunch?: boolean; watchMs?: number },
   ): Promise<boolean> {
     if (!this.tmux || !this.backend) return false;
+    // M-5706: the screen is read and the keys follow under the pane's write lock, so no other writer of AgEnD's gets in
+    // between. One that doesn't end in time (or a caller that holds the lock itself) leaves the CLI without a quit command.
+    if (!await this.paneWriteLock.waitForIdle(QUIT_LOCK_WAIT_MS) || this.paneWriteLock.isBusy) {
+      this.logger.info({ reason, caller }, "No quit command typed: another write into the pane is still running — the process is stopped instead");
+      return false;
+    }
+    return this.paneWriteLock.run(() => this.typeQuitSequence(reason, caller, opts));
+  }
 
+  private async typeQuitSequence(reason: string, caller: string, opts?: { watchRelaunch?: boolean; watchMs?: number }): Promise<boolean> {
+    if (!this.tmux || !this.backend) return false;
     const backend = this.backend.binaryName;
     const quitCmd = this.backend.getQuitCommand();
     const quitKey = this.backend.getQuitKey?.();
     const quitVia = quitCmd ? `quit command ${quitCmd}` : quitKey ? `quit key ${quitKey}` : "no quit sequence";
+    // M-5706: every key below is also an answer to a prompt. A fresh read must show the CLI's own idle input box.
+    const before = quitCmd || quitKey ? await this.readForQuit() : null;
+    if (before && before.screen !== "idle") {
+      this.logger.info({ backend, reason, caller, screen: before.screen }, "No quit command typed: the pane does not show an idle input box — the process is stopped instead");
+      return false;
+    }
     this.logger.info({ backend, quit: quitCmd ?? quitKey ?? null, reason, caller }, `Sending backend quit sequence (${reason} via ${caller})`);
     if (quitCmd || quitKey) this.noteStopRequest(quitVia, reason);
     let sent = false;
@@ -7117,14 +7138,17 @@ export class Daemon extends EventEmitter {
         // Delay before Enter to prevent tmux server races when instances stop in
         // parallel (same pattern as pasteText).
         await new Promise(r => setTimeout(r, 150));
-        step = "enter";
-        sent = await this.tmux.sendSpecialKey("Enter");
+        const typed = await this.quitCommandShown(before!.pane, quitCmd);
+        step = typed === "typed" ? "enter" : `no enter: ${typed}`;
+        sent = typed === "typed" && await this.tmux.sendSpecialKey("Enter");
       }
     } else if (quitKey) {
       step = "quit key";
       sent = true;
       const presses = Math.max(1, Math.floor(this.backend.getQuitKeyPresses?.() ?? 1));
       for (let i = 0; i < presses; i++) {
+        // The CLI answers the first press itself ("press again to exit"); a prompt that came up instead ends it here.
+        if (i > 0 && (await this.readForQuit()).screen === "prompt") { step = "quit key: a prompt came up"; sent = false; break; }
         if (!await this.tmux.sendSpecialKey(quitKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c" | "C-q")) {
           sent = false;
           break;
@@ -7142,6 +7166,27 @@ export class Daemon extends EventEmitter {
       this.logger.warn({ backend, quit: quitCmd ?? quitKey, reason, caller, step }, "Backend quit sequence failed to send");
     }
     return sent;
+  }
+
+  /** M-5706: one fresh capture and what it shows; a capture that fails shows nothing that may be typed into. */
+  private async readForQuit(): Promise<{ screen: QuitScreen; pane: string }> {
+    let pane = "";
+    try { pane = await this.tmux!.capturePane(); } catch (err) { this.logger.debug({ err }, "capture-pane failed before a quit command"); }
+    try { return { screen: this.inputTransientInPane(pane) ? "unknown" : quitScreen(this.backend!, this.runtimeDialogs(), pane), pane }; }
+    catch (err) { this.logger.warn({ err }, "The screen could not be read before a quit command"); return { screen: "unknown", pane }; }
+  }
+
+  /** M-5706: waits for the typed command to show in the input box. "absent" (never shown, or unreadable) and "prompt" get no Enter. */
+  private async quitCommandShown(before: string, command: string): Promise<"typed" | "prompt" | "absent"> {
+    const deadline = performance.now() + QUIT_ECHO_WAIT_MS;
+    for (;;) {
+      try {
+        const seen = quitCommandTyped(this.backend!, this.runtimeDialogs(), before, await this.tmux!.capturePane(), command);
+        if (seen !== "absent") return seen;
+      } catch (err) { this.logger.debug({ err }, "capture-pane failed after typing a quit command"); }
+      if (performance.now() >= deadline) return "absent";
+      await new Promise(r => setTimeout(r, 100));
+    }
   }
 
   /**
@@ -7221,6 +7266,10 @@ export class Daemon extends EventEmitter {
     if (readiness === "ready") return true;
     if (readiness !== "busy") return false;
 
+    // M-5706: "busy" also stands for a prompt that still moves and a screen that can't be read. The cancel key could
+    // answer the one and says nothing about the other: it goes out only at a turn, or an input box, that is really shown.
+    const { screen } = await this.readForQuit();
+    if (screen !== "busy" && screen !== "idle") return false;
     const cancelKey = this.backend.getCancelKey?.() ?? "Escape";
     const sent = await this.tmux?.sendSpecialKey(
       cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c" | "C-q",
@@ -7248,9 +7297,23 @@ export class Daemon extends EventEmitter {
     // #1716: the background work is about to be ended — record it where the
     // stop/restart reply and the instance topic notice can report it, so the
     // kill is never silent.
-    try { writeBackgroundWorkEndedMarker(this.instanceDir, reason, Date.now(), reason === "stop" ? this.idleAtStop : null); } catch { /* reporting only */ }
+    this.recordBackgroundWorkEnded(reason);
     await this.tmux.sendSpecialKey("Escape").catch(() => false);
     return true;
+  }
+
+  private recordBackgroundWorkEnded(reason: string): void {
+    try { writeBackgroundWorkEndedMarker(this.instanceDir, reason, Date.now(), reason === "stop" ? this.idleAtStop : null); } catch { /* reporting only */ }
+  }
+
+  /** M-5706: a stop that typed nothing gets no exit menu to learn it from: background work the screen shows is recorded here. */
+  private async noteBackgroundWorkBeforeKill(reason: string): Promise<void> {
+    const backend = this.backend;
+    if (!this.tmux || (!backend?.backgroundWorkRunning && !backend?.quitBlockedByDialog)) return;
+    try {
+      const pane = await this.tmux.capturePane();
+      if (backend.backgroundWorkRunning?.(pane) || backend.quitBlockedByDialog?.(pane)) this.recordBackgroundWorkEnded(reason);
+    } catch { /* reporting only */ }
   }
 
   /** M-5443: this agent as it was when its stop began, if it was idle: the quit command itself makes the CLI work. */
@@ -7324,13 +7387,23 @@ export class Daemon extends EventEmitter {
           if (await this.cancelQuitConfirmation("stop")) break;
         }
       }
+      if (!quitSent) {   // nothing was waited for yet: a CLI that is gone already needs no signal
+        killed = (await this.tmux.getPaneStatus())?.alive === false;
+      }
       if (!killed) {
-        this.logger.warn(
-          { quitSent, quitGraceMs },
-          "CLI did not exit gracefully within its bounded quit grace — falling back to SIGTERM",
-        );
-        await this.killProcessTree("SIGTERM", "graceful stop: the CLI outlived its quit grace");
-        for (let elapsed = 0; elapsed < sigtermGraceMs; elapsed += 200) {
+        if (quitSent) {
+          this.logger.warn(
+            { quitSent, quitGraceMs },
+            "CLI did not exit gracefully within its bounded quit grace — falling back to SIGTERM",
+          );
+        } else {
+          await this.noteBackgroundWorkBeforeKill("stop");
+          this.logger.info("Stopping the CLI process without a quit command");
+        }
+        await this.killProcessTree("SIGTERM", quitSent ? "graceful stop: the CLI outlived its quit grace" : "stop: no quit command was typed");
+        // Without a quit command SIGTERM is the CLI's one chance to leave by itself: it gets the whole of both waits.
+        const graceMs = quitSent ? sigtermGraceMs : quitGraceMs + sigtermGraceMs;
+        for (let elapsed = 0; elapsed < graceMs; elapsed += 200) {
           await new Promise(r => setTimeout(r, 200));
           const status = await this.tmux.getPaneStatus();
           if (!status || !status.alive) { killed = true; break; }
@@ -8019,6 +8092,16 @@ export class Daemon extends EventEmitter {
     try { await flight; } finally { admissions.delete(flight); }
   }
 
+  /**
+   * M-5708: does this screen show a prompt that ending the CLI would lose? The dialogs that hold deliveries or own the
+   * input, and a prompt none of them knows (#1691), at once and not after its minute. Never a list quoted in the
+   * conversation: such an agent would not be paused again.
+   */
+  private promptWaitsForPerson(pane: string): boolean {
+    return this.runtimeDialogs().some(d => (d.holdOnly || d.blocksDelivery || d.inputBlocked) && Daemon.dialogMatches(d, pane))
+      || this.unrecognisedPromptCandidate(pane) !== null;
+  }
+
   private async pauseInner(reason: PauseReason, admission?: CapacityNudgePauseGuard): Promise<void> {
     if (admission && !admission.current()) return;
     if (this.pauseWakeState === "paused") return;
@@ -8046,7 +8129,10 @@ export class Daemon extends EventEmitter {
     // this cycle while the backend reports background work; the next idle
     // tick retries once the task ends. A pane-capture failure proceeds (the
     // quit-menu handler below stays the backstop), never wedges unpaused.
-    if ((admission || this.backend?.backgroundWorkRunning) && this.tmux) {
+    // M-5708: the same for a prompt that waits for a person. Ending the CLI would lose it, and with it the turn. Only for
+    // the pauses AgEnD starts by itself on an idle agent: a person's own, and one for a failed sign-in or turn, go on.
+    const automatic = reason === "idle" || reason === "warm_cap";
+    if ((admission || automatic || this.backend?.backgroundWorkRunning) && this.tmux) {
       const tmux = this.tmux;
       const windowId = tmux.getWindowId?.();
       const generation = this.spawnGeneration;
@@ -8074,6 +8160,19 @@ export class Daemon extends EventEmitter {
         this.pauseRequested = false;
         return;
       }
+      if (pane !== null && automatic && this.promptWaitsForPerson(pane)) {
+        this.logger.info({ reason }, "Deferring auto-pause: a prompt is waiting for a person");
+        this.pauseRequested = false;
+        return;
+      }
+      // Just answered: the state stays "idle" until the next dialog scan, but the screen already shows the turn it set off.
+      const busy = automatic ? this.backend?.getBusyPattern?.() : null;
+      if (busy) busy.lastIndex = 0;
+      if (pane !== null && busy?.test(pane)) {
+        this.logger.info({ reason }, "Deferring auto-pause: a turn is running");
+        this.pauseRequested = false;
+        return;
+      }
     }
 
     this.pauseWakeState = "pausing";
@@ -8082,23 +8181,32 @@ export class Daemon extends EventEmitter {
     const transition = (async () => {
       try {
         await this.checkpointSessionId();
-        await this.sendQuitSequence(pauseReason, "pause", { watchRelaunch: true });
+        const quitSent = await this.sendQuitSequence(pauseReason, "pause", { watchRelaunch: true });
 
         let exited = false;
-        for (let i = 0; i < 15; i++) {
+        for (let i = 0; quitSent && i < 15; i++) {
           await new Promise(r => setTimeout(r, 200));
           const status = await this.tmux?.getPaneStatus();
           if (status && !status.alive) { exited = true; break; }
           if (await this.cancelQuitConfirmation(pauseReason)) break;
         }
+        if (!quitSent) exited = (await this.tmux?.getPaneStatus())?.alive === false;
         if (!exited) {
-          await this.killProcessTree("SIGTERM", `${pauseReason}: the CLI outlived its quit grace`);
+          if (!quitSent) await this.noteBackgroundWorkBeforeKill(pauseReason);
+          await this.killProcessTree("SIGTERM", quitSent ? `${pauseReason}: the CLI outlived its quit grace` : `${pauseReason}: no quit command was typed`);
           await new Promise(r => setTimeout(r, 1_000));
-          const status = await this.tmux?.getPaneStatus();
+          let status = await this.tmux?.getPaneStatus();
+          for (let i = 0; !quitSent && status?.alive && i < 15; i++) {   // both waits, as in stop()
+            await new Promise(r => setTimeout(r, 200));
+            status = await this.tmux?.getPaneStatus();
+          }
           if (status?.alive) {
             await this.killProcessTree("SIGKILL", `${pauseReason}: the CLI survived SIGTERM`);
             await new Promise(r => setTimeout(r, 200));
           }
+          // M-5706: ended by a signal, the CLI didn't tidy up itself. As in stop(): Muse's session host (M-5697) would
+          // keep the session's lock, and the wake would open its session picker.
+          await this.backend?.afterStop?.().catch(err => { this.logger.debug({ err }, "Backend afterStop cleanup failed"); });
         }
         const finalStatus = await this.tmux?.getPaneStatus();
         if (!finalStatus || finalStatus.alive) {
@@ -8445,7 +8553,9 @@ export class Daemon extends EventEmitter {
     // not be put back to sleep before that work reaches it. The auth-deferred
     // pause above and operator pauses never consult it.
     if (!this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
-      && !this.workLeaseActive()) {
+      && !this.workLeaseActive()
+      // M-5708: not while a prompt waits for a person. pauseInner reads the screen again; this only keeps the request from repeating.
+      && !(typeof pane === "string" && this.promptWaitsForPerson(pane))) {
       this.pauseRequested = true;
       this.emit("auto_pause_requested", { name: this.name, idleSince: snapshot.stateChangedAt, reason: "idle" satisfies PauseReason });
     }

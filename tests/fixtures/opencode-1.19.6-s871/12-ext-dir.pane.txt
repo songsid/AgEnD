@@ -1,0 +1,40 @@
+       echo line-27
+       echo line-28
+       echo line-29
+       echo line-30
+       echo line-31
+       echo line-32
+       echo line-33
+       echo line-34
+       echo line-35
+       echo line-36
+       echo line-37
+       echo line-38
+       echo line-39
+       echo line-40
+       echo line-41
+       echo line-42
+       echo line-43
+       echo line-44
+       echo line-45
+
+  ┃
+  ┃  EXT1
+  ┃
+
+     ⠸ Read /tmp/oc1-ext-probe/a.txt
+
+     ▣  Build · Mock model
+
+  ┃
+  ┃  △ Permission required
+  ┃    ← Access external directory /tmp/oc1-ext-probe
+  ┃
+  ┃  Patterns
+  ┃
+  ┃  - /tmp/oc1-ext-probe/*
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
+

@@ -12896,6 +12896,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return daemon.getInteractionSnapshot?.() ?? null;
   }
 
+  /** M-5708: an open prompt is waiting for a person on this agent's screen: pausing it to free a slot would lose it. */
+  private waitsForPerson(name: string): boolean {
+    return presentationState(this.getInstanceExecutionState(name), this.getInstanceInteraction(name)) === "awaiting_input";
+  }
+
   private instancePresentation(name: string) {
     const execution_state = this.getInstanceExecutionState(name);
     const interaction = this.getInstanceInteraction(name);
@@ -13301,7 +13306,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       isGeneral: name => isGeneralInstance(this.fleetConfig, name),
       // A work lease (Phase 2a) keeps a just-woken or mid-submission instance
       // out of the eviction candidates; it is not idle in the sense that matters.
-      isIdle: name => this.getInstanceExecutionState(name) === "idle" && !this.lifecycle.hasWorkLease(name),
+      // M-5708: one that waits for a person's answer is not either; it would only decline the pause, every time.
+      isIdle: name => this.getInstanceExecutionState(name) === "idle" && !this.lifecycle.hasWorkLease(name) && !this.waitsForPerson(name),
       lastInboundAt: name => readLastInboundAt(this.getInstanceDir(name)) ?? 0,
     });
     for (const victim of victims) {
@@ -15261,7 +15267,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         && !this.warmCapEvicting.has(name)
         && !isGeneralInstance(this.fleetConfig, name)
         && this.getInstanceExecutionState(name) === "idle"
-        && !this.lifecycle.hasWorkLease(name))
+        && !this.lifecycle.hasWorkLease(name)
+        && !this.waitsForPerson(name))
       .sort((a, b) => (readLastInboundAt(this.getInstanceDir(a)) ?? 0) - (readLastInboundAt(this.getInstanceDir(b)) ?? 0))[0];
   }
 
@@ -35313,7 +35320,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return { promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} };
       }
       try {
-        const handle = this.startCliEnvProbeWorker({ ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir } });
+        const handle = this.startCliEnvProbeWorker({
+          ...input, config: { ...input.config, codexCatalogDataDir: this.dataDir },
+          catalogState: new Int32Array(new SharedArrayBuffer(4)),
+        });
         // The response deadline may elapse before the worker actually exits.
         void handle.stopped.then(hold.release, () => { /* no proof of exit */ });
         return handle;
@@ -35341,6 +35351,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       )
       : new Worker(new URL("./backend/cli-env-probe-worker.js", import.meta.url), { execArgv: [], workerData });
     let settled = false;
+    let drain: NodeJS.Timeout | undefined;
     let resolveProbe!: (value: BackendProbeResult | null) => void;
     let markStopped!: () => void;
     const stopped = new Promise<void>(resolve => { markStopped = resolve; });
@@ -35348,6 +35359,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const finish = (value: BackendProbeResult | null) => {
       if (settled) return;
       settled = true;
+      clearTimeout(drain);
       resolveProbe(value);
       // Admission stays occupied until terminate resolves or an exit is seen.
       // A rejected termination does not prove the isolate has stopped.
@@ -35375,7 +35387,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.warn({ backend, code }, "CLI env worker exited without a result");
       finish(null);
     });
-    return { promise, stopped, terminate: () => { finish(null); } };
+    return { promise, stopped, terminate: () => {
+      if (settled || drain) return;
+      // The pool has already returned the cached answer. Let an admitted
+      // debug models call (20 s timeout) reap its child before tearing down
+      // libuv. At the hard limit the durable receipt still fences admission.
+      if (input.catalogState && Atomics.exchange(input.catalogState, 0, 2) === 1) {
+        drain = setTimeout(() => finish(null), 25_000);
+        drain.unref();
+      } else finish(null);
+    } };
   }
 
   /**

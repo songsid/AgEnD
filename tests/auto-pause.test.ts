@@ -155,8 +155,9 @@ describe("Daemon auto-pause lifecycle", () => {
 
     await TmuxManager.ensureSession(session);
     const tmux = new TmuxManager(session, "");
-    const windowId = await tmux.createWindow("bash --noprofile --norc", "/tmp", "auto-pause");
+    const windowId = await tmux.createWindow("env PS1='> ' bash --noprofile --norc", "/tmp", "auto-pause");
     await tmux.setRemainOnExit();
+    await vi.waitFor(async () => expect((await tmux.capturePane()).trim()).toBe(">"), { timeout: 5_000 });   // M-5706: its idle prompt
 
     const daemon = new Daemon("auto-pause", {
       working_directory: "/tmp",
@@ -210,8 +211,9 @@ describe("Daemon auto-pause lifecycle", () => {
 
     await TmuxManager.ensureSession(session);
     const tmux = new TmuxManager(session, "");
-    await tmux.createWindow("bash --noprofile --norc", "/tmp", "pause-soak");
+    await tmux.createWindow("env PS1='> ' bash --noprofile --norc", "/tmp", "pause-soak");
     await tmux.setRemainOnExit();
+    await vi.waitFor(async () => expect((await tmux.capturePane()).trim()).toBe(">"), { timeout: 5_000 });   // M-5706: its idle prompt
 
     const backend = {
       getQuitCommand: () => "exit",

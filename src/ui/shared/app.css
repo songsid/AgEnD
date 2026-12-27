@@ -954,6 +954,22 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   /* And the switch of "Main tasks wait for you to confirm them" (#4625, ui-gate). */
   .p-settings #g-confirm .s-switch { min-height: var(--tap); }
   .p-settings #g-confirm .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* M-5693: phone tap targets >= --tap (44px) for agent-defaults, look and web-dashboard (85 of 112 Settings exemptions). */
+  .p-settings .s-section-layout:is([data-section="agent-defaults"], [data-section="look"], [data-section="web-dashboard"]) :is(.field input:not([type="checkbox"]):not([type="radio"]):not(.sr-only), .field select, .chips-box input, .s-settings-content-width select) { min-height: var(--tap); }
+  .p-settings .s-section-layout:is([data-section="agent-defaults"], [data-section="look"], [data-section="web-dashboard"]) :is(label.check, label.s-switch) { min-height: var(--tap); min-width: var(--tap); align-items: center; }
+  .p-settings .s-section-layout[data-section="agent-defaults"] .s-checks .check input { margin-top: 0; }
+  .p-settings .s-section-layout[data-section="agent-defaults"] .s-switch input[type="checkbox"] { width: var(--tap); }
+  .p-settings .s-section-layout[data-section="agent-defaults"] .s-seg-opt { min-height: var(--tap); min-width: var(--tap); }
+  .p-settings .s-section-layout[data-section="agent-defaults"] .s-use .s-tipbtn { min-height: var(--tap); min-width: var(--tap); display: inline-flex; align-items: center; padding: 0 var(--s-3); }
+  .p-settings .s-section-layout[data-section="agent-defaults"] .s-info a { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); }
+  .p-settings .s-section-layout[data-section="look"] .card-size .seg-item { min-height: var(--tap); min-width: var(--tap); }
+  .p-settings .s-section-layout[data-section="look"] .s-look-toggle-line > label { min-height: var(--tap); min-width: var(--tap); display: flex; align-items: center; }
+  .p-settings .s-section-layout[data-section="look"] .s-mod-export > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
+  .p-settings .s-section-layout[data-section="look"] .s-mod-import > .btn { min-height: var(--tap); }
+  .p-settings .s-section-layout[data-section="web-dashboard"] :is(.s-setting-details, .s-app-icon-help) > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
+  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-ap-title { padding-right: 13px; }
+  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn { position: relative; width: var(--tap); height: var(--tap); margin: calc((18px - var(--tap)) / 2); border: 0; color: var(--text-2); }
+  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn::before { content: ""; position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border-radius: var(--r-full); border: 1px solid var(--border-strong); pointer-events: none; }
   /* Settings' dialogs are full-screen sheets (§7): an agent's or a connection's fields get the whole screen, the title on
      top and the actions at the bottom, inside it. The app's own questions (ask()) stay bottom sheets. */
   .p-settings .dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
@@ -3642,10 +3658,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .oo-sheet .oo-sheet-bar > .btn, .oo-sheet .oo-people > .btn { width: 100%; justify-content: flex-start; }
 .oo-sheet .oo-sheet-bar > :is(.btn, .oo-people, .oo-carousel, .oo-note) { margin-top: var(--s-1); }
 .oo-sheet .oo-carousel { flex-wrap: wrap; }
-/* A phone: Fleet's five tabs fit when only the open one shows its label (the others keep theirs for screen readers). */
-@media (max-width: 479px) {
-  .p-fleet .seg-item:not(.active) > span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-}
 
 /* ── Cache analysis (#1468): Fleet → Cache. Bars are SVG attributes; nothing here is an inline style. ── */
 .ch { display: flex; flex-direction: column; gap: var(--s-4); }
@@ -6245,36 +6257,39 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px; line-height: 16px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-cli { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }
-  /* M-3722: two rows — ☰ and this page's name (a host-memory warning, its subtitle, under it, #4008 review), then every tab
-     as an icon across the whole width, each a full touch target: eight no longer fit beside ☰ at 390 px. A tab's name stays
-     its accessible name (visually hidden). */
+  /* M-3722 / M-5693: two rows — ☰ and this page's name, then a horizontally scrollable row of labelled tabs (icon + short
+     label), each a full --tap touch target so phone users can read every tab without guessing icons. */
   .p-fleet > .panel-head { flex-wrap: wrap; }
   .p-fleet > .panel-head .panel-title { flex: 1 1 0; min-width: 0; }
   .p-fleet > .panel-head .panel-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .p-fleet > .panel-head .panel-title .panel-sub:has(.host-mem) { flex: 1 1 auto; width: auto; }
-  .p-fleet > .panel-head .fleet-phone-tabs { order: 20; flex: 1 0 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; min-width: 0; padding: 0; margin: 0; overflow: visible; }
-  .p-fleet > .panel-head .fleet-phone-tabs .seg-item { min-height: var(--tap); min-width: 0; padding: 0; justify-content: center; }
+  .p-fleet > .panel-head .fleet-phone-tabs { order: 20; flex: 1 0 100%; display: flex; align-items: center; gap: var(--s-1); min-width: 0; padding: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .p-fleet > .panel-head .fleet-phone-tabs .seg-item { flex: none; min-height: var(--tap); min-width: var(--tap); padding: 0 var(--s-3); gap: var(--s-2); justify-content: center; white-space: nowrap; }
   /* The tab you are on: a flat accent-tinted pill and the accent icon (≥ 3:1: the cue). The grey tile alone was about 1.2:1; a
      line under it read as a raised key (the user, #4453). No line, border or shadow; the same in dark. */
   .p-fleet > .panel-head .fleet-phone-tabs .seg-item.active { color: var(--accent); background: var(--surface-2); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); box-shadow: none; border-color: transparent; }
-  .p-fleet > .panel-head .fleet-phone-tabs .seg-item span { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .p-fleet .oc-bar > span:first-child, .p-fleet .oc-bar .org-counts { display: none; }
   .p-fleet .oc-bar .oc-tools { flex-wrap: nowrap; overflow-x: auto; width: 100%; }
-}
-/* M-3722 (#4453 review): eight 44 px tabs need 352 px. Under 384 px (the gutters would leave less: 360 px phones, 375 px
-   ones) the row runs edge to edge; under 352 px it is two rows of four. Every tab stays a 44 × 44 target. */
-@media (max-width: 383px) {
-  .p-fleet > .panel-head .fleet-phone-tabs { margin-left: calc(-1 * max(var(--s-4), env(safe-area-inset-left))); margin-right: calc(-1 * max(var(--s-4), env(safe-area-inset-right))); }
-}
-@media (max-width: 351px) {
-  .p-fleet > .panel-head .fleet-phone-tabs { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 /* M-3166 (Argon 2, the user's OK of round 2): on a phone a toast (an agent waiting for you, a result) is one line — a pill that a
    tap puts away — and none shows while the keyboard is up. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .toasts .toast { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--r-full); padding: var(--s-1) var(--s-3); font-size: var(--fs-sm); cursor: pointer; }
-  .kb-open .toasts { display: none; }
+  .kb-open .toasts, .shell[data-kb-still] .toasts { display: none; }
 }
+/* M-5688 (keyboard-move.js, a trial): the page stays as it is under the keyboard and only the input box moves. The dock keeps
+   its height meanwhile, so a draft that wraps grows the box upwards and no message moves. */
+.dock .composer-box[data-kb-lifted], .chat-main > .dock[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
+/* Over a chat that stays where it is: a clear edge, and the page's own colour around the box and down to the keyboard, so that no
+   half a line of a message shows in the gap. The filter's row is a solid bar. */
+.dock .composer-box[data-kb-lifted] { box-shadow: 0 0 0 1px var(--border-strong), 0 0 0 9px var(--bg), 0 16px 0 9px var(--bg), var(--shadow-2); }
+.sidebar.fleet-side .v-filter[data-kb-lifted] { background: var(--bg-sidebar); box-shadow: 0 -1px 0 var(--border-strong), var(--shadow-2); }
+/* …or the chat goes with it: its messages move under the header, never over it. */
+.chat-main > [data-kb-follows] { transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
+.chat-main:has(> [data-kb-follows]) { overflow: clip; }
+[data-kb-lifted] .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 160px))); }
+.dock[data-kb-held] { display: flex; flex-direction: column; justify-content: flex-end; }
+.dock[data-kb-held] > .dock-col { width: 100%; flex: none; }
 
 /* ── M-3339: contact authorizations (contact-permissions.js, contact-authorizations.js, the chat badge, Needs you) ── */
 .contact-pill { display: inline-flex; align-items: center; gap: var(--s-1); padding: 1px var(--s-2); border-radius: 999px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); border: 1px solid transparent; }

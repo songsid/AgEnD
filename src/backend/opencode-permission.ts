@@ -199,21 +199,21 @@ const OPENCODE_DIALOG_MAX_UNCLIPPED_HEIGHT = 15;
 const OPENCODE_MIN_CARD_WIDTH = 40;
 const OPENCODE_FOOTER_RIGHT_PAD_MAX = 4;
 const OPENCODE_COMPOSER_BELOW = /Ask anything|ctrl\+p commands|shift\+tab agents|\besc\s+(?:again\s+to\s+)?interrupt/i;
-const OPENCODE_BODY_FORGED_OPTION = /\b(?:Allow once|Always allow|Reject)\b.*⇆\s*select/;
+const OPENCODE_BODY_FORGED_OPTION = /\b(?:Allow once|Allow always|Always allow|Reject|Confirm|Cancel)\b.*⇆\s*select/;
 const OPENCODE_2_ALWAYS_PREVIEW = "This will always allow the following patterns for this project.";
 const OPENCODE_WRAPPED_HINT = /^  ┃  (?:ctrl\+f fullscreen {2,})?⇆ select {2,}enter confirm$/;
-const OPENCODE_2_PERM_OPTIONS = /^  ┃   Allow once   (?:Always allow   )?Reject(?: {2,}\S.*)?$/;
+const OPENCODE_PERM_OPTIONS = /^  ┃   Allow once   (?:(?:Always allow|Allow always)   )?Reject(?: {2,}\S.*)?$/;
 
 /**
- * M-5670 / M-5662 reusable detector: returns true when a live OpenCode 2 permission box has reached
- * OpenCode 2.5.1's maxHeight: 15 (8-row body) silent-clip ceiling or is in fullscreen-minimized mode, meaning
- * additional command lines may be hidden by the terminal itself. Accepts either plain or ANSI-styled pane captures.
+ * M-5670 / M-5662 reusable detector: returns true when a live OpenCode 1 or OpenCode 2 permission box has reached
+ * the maxHeight: 15 (7–8-row body) silent-clip ceiling or is in fullscreen-minimized mode, meaning additional
+ * command lines may be hidden by the terminal itself. Accepts either plain or ANSI-styled pane captures.
  */
 export function opencodePermissionBodyCapped(pane: string): boolean {
   const lines = pane.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r/g, "").split("\n").map(l => l.trimEnd());
   let optionIdx = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (OPENCODE_2_PERM_OPTIONS.test(lines[i]!)) { optionIdx = i; break; }
+    if (OPENCODE_PERM_OPTIONS.test(lines[i]!)) { optionIdx = i; break; }
   }
   if (optionIdx < 3) return false;
   let headingIdx = -1;
@@ -310,10 +310,19 @@ interface ParsedOptionSpan {
   end: number;
 }
 
-function matchOpenCode2OptionSpans(optLine: string): ParsedOptionSpan[] | null {
-  const m = /^  ┃   (Allow once)   (?:(Always allow)   )?(Reject)(?: {2,}\S.*)?$/.exec(optLine);
-  if (!m) return null;
-  const labels = m[2] ? [m[1]!, m[2], m[3]!] : [m[1]!, m[3]!];
+function matchOpenCodeOptionSpans(optLine: string, variant: "opencode2-permission" | "opencode1-permission" | "opencode1-always"): ParsedOptionSpan[] | null {
+  let labels: string[] | null = null;
+  if (variant === "opencode2-permission") {
+    const m = /^  ┃   (Allow once)   (?:(Always allow)   )?(Reject)(?: {2,}\S.*)?$/.exec(optLine);
+    if (m) labels = m[2] ? [m[1]!, m[2], m[3]!] : [m[1]!, m[3]!];
+  } else if (variant === "opencode1-permission") {
+    const m = /^  ┃   (Allow once)   (?:(Allow always)   )?(Reject)(?: {2,}\S.*)?$/.exec(optLine);
+    if (m) labels = m[2] ? [m[1]!, m[2], m[3]!] : [m[1]!, m[3]!];
+  } else {
+    const m = /^  ┃   (Confirm)   (Cancel)(?: {2,}\S.*)?$/.exec(optLine);
+    if (m) labels = [m[1]!, m[2]!];
+  }
+  if (!labels) return null;
   const spans: ParsedOptionSpan[] = [];
   let pos = 6; // "  ┃   "
   for (const label of labels) {
@@ -325,14 +334,16 @@ function matchOpenCode2OptionSpans(optLine: string): ParsedOptionSpan[] | null {
 }
 
 interface OpenCodeStyledCardSpec {
-  title: "OpenCode 2";
+  title: "OpenCode" | "OpenCode 2";
   idPrefix: string;
-  headingText: "Permission required";
+  headingText: "Permission required" | "Always allow";
   headingAny: RegExp;
   plainActive: (plainPane: string) => boolean;
+  variant?: "opencode2-permission" | "opencode1-permission" | "opencode1-always";
 }
 
 export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyledCardSpec): RemoteQuestionCard | null {
+  const variant = spec.variant ?? "opencode2-permission";
   if (styledPane.length > STYLED_PANE_MAX) return null;
   const rawLines = styledPane.replace(/\r/g, "").split("\n");
   const rows: StyledRow[] = [];
@@ -348,7 +359,7 @@ export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyled
   // Locate the anchored option row from the bottom.
   let optionIdx = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
-    if (matchOpenCode2OptionSpans(plainLines[i]!)) { optionIdx = i; break; }
+    if (matchOpenCodeOptionSpans(plainLines[i]!, variant)) { optionIdx = i; break; }
   }
   if (optionIdx < 3) return null;
 
@@ -419,7 +430,7 @@ export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyled
   if (barBg === null || optRow.rev[3] === true || optRow.text.length < cardWidth) return null;
   const optLine = optRow.text.slice(0, cardWidth).trimEnd();
   if (/ctrl\+f\s+minimize\b/.test(optLine)) fullscreenExpanded = true;
-  const spans = matchOpenCode2OptionSpans(optLine);
+  const spans = matchOpenCodeOptionSpans(optLine, variant);
   if (!spans) return null;
 
   const hasInlineHints = HINT_INLINE.test(optLine);
@@ -485,17 +496,26 @@ export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyled
   // ceiling or fullscreen-minimized mode, per M-5670 ruling (M-5662 will later auto-refuse via opencodePermissionBodyCapped).
   if (capped) return null;
 
-  // Build real options per OpenCode 2 semantics:
-  // - Reject always uses submitKey: "Escape" (directly rejects without walking across Always allow).
-  // - On 3-option prompts ("Allow once", "Always allow", "Reject"), moving onto "Always allow" replaces the
-  //   command body with wildcard patterns; never blindly approve unseen patterns or walk across index 1. Require
-  //   cursor === 0 ("Allow once", real command visible) and offer Allow once (row 0) + Reject (Escape).
-  if (spans.length === 3 && selectedIndex !== 0) return null;
-  const options: RemoteCardOption[] = [
-    { n: 1, title: "Allow once", recommended: false, description: null, row: 0 },
-    { n: 2, title: "Reject", recommended: false, description: null, submitKey: "Escape" },
-  ];
-  const cursor = spans.length === 3 ? 0 : selectedIndex;
+  // Build real options per OpenCode semantics (standing "Always allow" / "Allow always" / Page-2 "Confirm" stay in terminal):
+  // - OpenCode 1 Page 2 ("Always allow" Confirm / Cancel): chat offers Cancel ONLY (Escape -> returns to Page 1).
+  // - OpenCode 2 3-option prompts ("Allow once", "Always allow", "Reject"): focusing "Always allow" replaces the
+  //   command body with wildcard patterns, so require cursor === 0 and offer Allow once (row 0) + Reject (Escape).
+  // - OpenCode 1 Page 1 ("Allow once", "Allow always", "Reject"): verified on real OpenCode 1.18.34 / 1.19.6 that
+  //   moving focus across cursors 0/1/2 keeps the real command body intact; offer Allow once (row 0, horizontal
+  //   walk via Left + Enter) + Reject (Escape), dropping Allow always.
+  let options: RemoteCardOption[];
+  let cursor: number | null;
+  if (variant === "opencode1-always") {
+    options = [{ n: 1, title: "Cancel", recommended: true, description: null, submitKey: "Escape" }];
+    cursor = null;
+  } else {
+    if (variant === "opencode2-permission" && spans.length === 3 && selectedIndex !== 0) return null;
+    options = [
+      { n: 1, title: "Allow once", recommended: false, description: null, row: 0 },
+      { n: 2, title: "Reject", recommended: false, description: null, submitKey: "Escape" },
+    ];
+    cursor = variant === "opencode2-permission" && spans.length === 3 ? 0 : selectedIndex;
+  }
 
   const question = [`△ ${spec.headingText}`, ...bodyTexts].join("\n");
   const identity = `${spec.idPrefix}:${createHash("sha256").update(
@@ -519,4 +539,35 @@ export function parseOpenCodeStyledCard(styledPane: string, spec: OpenCodeStyled
     webOnly: true,
     humanOnly: true,
   };
+}
+
+/**
+ * S-871 / M-5670: ANSI-styled remoteCard reader for OpenCode 1's held `△ Permission required` prompt
+ * (verified on OpenCode 1.18.34 and 1.19.6). Drops standing `Allow always`, offers Allow once (row 0) + Reject (Escape),
+ * and fails closed when the 15-row silent-clip ceiling is hit.
+ */
+export function readOpencodePermissionCard(styledPane: string): RemoteQuestionCard | null {
+  return parseOpenCodeStyledCard(styledPane, {
+    title: "OpenCode",
+    idPrefix: "opencode1-permission",
+    headingText: "Permission required",
+    headingAny: /△\s*Permission required/,
+    plainActive: opencodePermissionPromptActive,
+    variant: "opencode1-permission",
+  });
+}
+
+/**
+ * S-871 / M-5670: ANSI-styled remoteCard reader for OpenCode 1's held `△ Always allow` confirmation page.
+ * Offers Cancel ONLY (Escape -> returns to Page 1); Confirm (standing session-wide allow) stays in the terminal.
+ */
+export function readOpencodeAlwaysConfirmCard(styledPane: string): RemoteQuestionCard | null {
+  return parseOpenCodeStyledCard(styledPane, {
+    title: "OpenCode",
+    idPrefix: "opencode1-always",
+    headingText: "Always allow",
+    headingAny: /△\s*Always allow/,
+    plainActive: opencodeAlwaysConfirmActive,
+    variant: "opencode1-always",
+  });
 }
