@@ -36,7 +36,6 @@ function fixture() {
     ["nav.order", [{ item_type: "group", item_name: GROUP, sort_index: 0, group_name: null }, { item_type: "instance", item_name: SECRET, sort_index: 0, group_name: GROUP }]],
     ["nav.favorites", [SECRET]],
     ["nav.collapsed", [GROUP]],
-    ["nav.groups", { own: [{ id: "k3x9", name: GROUP }], placed: [{ name: SECRET, group: "\u0001own:k3x9" }] }],   // M-5731
     ["card.sizeByInstance", { [SECRET]: "l" }],
   ]));
   expect(written.ok).toBe(true);

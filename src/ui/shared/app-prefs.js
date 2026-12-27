@@ -29,7 +29,6 @@ export const SYNCED = {
   theme: { ls: "agend_theme", toLocal: (v) => (v === "light" || v === "dark" ? v : null), fromLocal: (s) => (s === "light" || s === "dark" ? s : undefined) },
   lang: { ls: "agend_lang", toLocal: (v) => (v === "en" || v === "zh-TW" ? v : null), fromLocal: (s) => (s === "en" || s === "zh-TW" ? s : undefined) },
   "nav.order": { ls: "agend_view_sidebar_order", ...json },
-  "nav.groups": { ls: "agend_nav_groups", ...json },     // M-5731: arranged by hand, and the groups an admin made
   "nav.collapsed": { ls: "agend_instance_collapsed", ...json },
   "nav.filter": { ls: "agend_instance_filter", ...json },
   "nav.favorites": { ls: "agend_favorites", ...json },   // #1664

@@ -2030,21 +2030,6 @@ img.amb-p { object-fit: contain; }
   color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; text-align: left;
 }
 .v-group-head:hover { color: var(--text); }
-/* M-5731: arranging by hand — a group's own ⋯ (Edit), its name typed in place, an empty group's place, and where a drag lands. */
-.v-group-row { display: flex; align-items: center; }
-.v-group-row > .v-group-head { flex: 1; min-width: 0; }
-.v-group-menu { flex: none; position: relative; margin-top: var(--s-1); }
-.fav-editing .v-group-row > .v-group-head:only-child { margin-inline-end: calc(var(--s-5) + var(--s-2)); }   /* the place of an own group's ⋯: the counts stay in one column */
-.v-group-menu > .icon-btn { width: 28px; height: 28px; padding: 0; color: var(--text-3); }
-.v-group-name { padding: var(--s-1) var(--s-3); }
-.v-group-name input { width: 100%; min-width: 0; height: 32px; padding: 0 var(--s-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
-.v-group-name .note { margin: var(--s-1) 0 0; }
-.v-group-empty { margin: 0 var(--s-3) var(--s-1); padding: var(--s-1) var(--s-2); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); color: var(--text-3); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.v-group-new, .nav-reset { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 32px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; }
-.v-group-new:hover, .nav-reset:hover { background: var(--surface-2); }
-.nav-reset { align-self: flex-start; padding: 0 var(--s-1); }
-.drop-into { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: var(--r-sm); color: var(--text); }
-@media (max-width: 899px), (pointer: coarse) { .v-group-new, .nav-reset, .v-group-name input { min-height: var(--tap); } .v-group-menu > .icon-btn { width: var(--tap); height: var(--tap); } }
 /* #2172: what a group is — a team's icon, or "#" before a tag — muted, before its name (sidebar and Settings). */
 .v-group-kind { display: inline-flex; align-items: center; flex: none; color: var(--text-3); font-weight: var(--fw-medium); }
 .v-group-kind.tag { min-width: 0.7em; justify-content: center; }
@@ -2169,7 +2154,6 @@ img.amb-p { object-fit: contain; }
     .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 6px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { opacity: 0; }
-    .v-li[data-agent-row]:has(> .dragging) > .inst-row-menu { opacity: 0; }   /* the held row is only a faded copy: no button on it */
   }
 }
 /* The Hub's room rows keep the dot alone. */
@@ -2219,10 +2203,8 @@ img.amb-p { object-fit: contain; }
 body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-select: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .side-resize { display: none; } }
 .dragging { opacity: 0.4; }
-/* M-5731: where a held row or group lands — a straight line (an inset shadow curled round the row's corners, like an outline). */
-.inst.drop-before, .inst.drop-after, .v-group-head.drop-before, .v-group-head.drop-after { background-image: linear-gradient(var(--accent), var(--accent)); background-size: 100% 2px; background-repeat: no-repeat; border-radius: 0; }
-:is(.inst, .v-group-head).drop-before { background-position: top; }
-:is(.inst, .v-group-head).drop-after { background-position: bottom; }
+.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 /* M-4827: one row (the field, the filter button, on a phone sort and +). Here, before the short view's sticky rule below
    (agy review): a later .v-filter rule of the same weight would turn its position: sticky back into relative. */
 .v-filter { flex: none; padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--border); display: flex; align-items: center; gap: var(--s-1); position: relative; }
@@ -6227,7 +6209,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .kb-open .sidebar.fleet-side .side-foot { display: none; }
   .sidebar.fleet-side .side-foot { order: 5; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
-  .sidebar.fleet-side .v-group:has(> .v-group-empty) { display: none; }   /* M-5731: nothing can be dragged into an empty group here */
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }
