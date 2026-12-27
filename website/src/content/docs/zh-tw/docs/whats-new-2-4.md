@@ -1,10 +1,12 @@
 ---
 title: "2.4 更新重點"
-description: "寫給從 AgEnD 2.3.x 升級的人：升級前要做的事與回退方式，再依功能區分列出新功能：AgEnD Hub（實驗性）、聯絡核准、任務板、辦公室、更新卡片與手機版面。"
+description: 寫給從 AgEnD 2.3.x 升級的人：升級前要做的事與回退方式，再依功能區分列出新功能：AgEnD Hub（實驗性）、聯絡核准、任務板、辦公室、更新卡片與手機版面。
 ---
 
+<!-- Generated from docs/whats-new-2.4.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
 </p>
 
@@ -31,7 +33,7 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 ## 升級前
 
 - **先停止 Fleet，再備份 `~/.agend`。** 這是 AgEnD 的主資料夾。`agend rollback` 會保留資料，但萬一出了問題，這份備份就是你的退路，所以要在升級前備份，不要等升級後才做。如果你有執行 Hub，請先停止 Hub 再備份。
-- **從 2.3.5 升級。** 在網頁或聊天裡按「更新」，或在主機上執行 `agend update`。AgEnD 現在改用自己的 tmux 3.8，每個 Agent 會重新啟動一次，並接續原本的對話。`tmux attach` 不會再看到 Agent：請用 `agend attach <名稱>`，其他操作用 `agend tmux <指令>`。你的 `~/.tmux.conf` 不會套用到 AgEnD 的 tmux。請保留系統的 `tmux`，回退到 2.3.5 時需要它。
+- **從 2.3.5 升級。** 在網頁或聊天裡按「更新」，或在主機上執行 `agend update`。AgEnD 現在改用自己的 tmux 3.8，每個 Agent 會重新啟動一次，並接續原本的對話。`tmux attach` 不會再看到 Agent：請用 `agend attach <名稱>`，其他操作用 `agend tmux <指令>`。你的 `~/.tmux.conf` 不會套用到 AgEnD 的 tmux。請保留系統的 `tmux`，回退到 2.3.5 時需要它。詳情：[AgEnD 自己的 tmux](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.zh-TW.md)。
 - **使用 npm 12 時。** 請用 `npm install -g --allow-scripts=@songsid/agend @songsid/agend` 安裝或更新。如果一般的 `npm install -g` 略過了 AgEnD 的安裝腳本，AgEnD 會說明原因並顯示這個指令。
 - **Hub 與 Fleet。** 兩者不必同時升級。較舊的 Fleet 仍可以連新版 Hub，反之亦然。房間的檔案和由 Hub 執行的更新，則需要兩邊都是 2.4。Hub 升級後，請把連上它的每個 Fleet 重新啟動一次，才能用到 Hub 的全部功能。
 - **預設值有改變。** Hub、Hub 人員搜尋和 Windows 個人 Agent 預設關閉。任務板叫醒 Agent 預設開啟，包括你已經在跑的 Fleet；不想要的話，可以到「設定 → Agent 共用設定 → 進階」關閉。既有的 ClassicBot 房間會保留原本的模式。固定公開連結的「以你的身分發言」預設開啟，但升級會保留你先前關閉的選擇。
@@ -59,6 +61,8 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **管理。** 「管理 → 總覽」只顯示數字，不會顯示誰問了什麼。管理員可以設定登入時間（1 小時到 7 天）與閒置多久後登出（15 分鐘到 24 小時），也可以建議 AgEnD 版本。Hub 只有在 Fleet 的擁有者同意後，才能更新那個 Fleet。「已連線的 Fleet」會顯示每個 Fleet 的 AgEnD 版本，並標示是否需要更新。「房間助理用量」只計算 Hub 房間助理的回答次數，房間助理沒開啟時只顯示一行說明；分享的 Agent 收到的提問算在「總覽」。AD 群組的長名稱會自己換行，不再蓋住旁邊的設定。
 - **Hub 主機更省力。** Hub 處理每則訊息的工作少了很多：只重畫有變動的那則訊息；重複使用的資料庫查詢不再每次重新準備；房間、Agent 和 Fleet 頁面載入時也少做很多重複的工作。在合成測量中，前兩項各自省下每則訊息約三分之一的工作量。連續送出兩則訊息，即時更新不會中斷；同一個登入最多可以同時開 4 個即時更新的分頁。每次請求仍會檢查存取權、撤銷與版本。這裡並未宣稱一個 Hub 能同時使用的人數有所提高，請見「已知問題」。
 
+更多：[把 Fleet 連接到 Hub](../hub-join/)、[Hub 房間與一對一聊天](../hub-rooms/)、[Hub 群組權限](../hub-group-permissions/)、[加入 Hub 與信任試行 Hub](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/hub-join-trust.zh-TW.md)。
+
 ### 辦公室
 
 - **拖曳與拍拍。** 把人拖到別的座位，放開後會走回原本的座位（手機上要長按才能拖曳）。每個人的卡片上都有「拍拍」和「餵食」。
@@ -69,6 +73,8 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **外觀包。** 外觀包可以使用最大 5120 px 的 WebP 圖片，一張圖裡可以排很多角色，每個角色有拍拍、左走、站立等動作，也能設定自己的畫布大小。還可以加上自訂點心：拖到角色身上就會餵食，放在空地則讓附近閒著的角色去搶。名片可以用預設、RPG、精簡或檔案夾樣式。
 - **顯示選項。** 可以隱藏名字、等級或小地圖，也能替某個 Agent 設定一個只有你看得到的名字。在「編輯辦公室」裡可以打開「待命只在自己的區域走動」（預設關閉）。
 - **手機。** 辦公室的工具收在一個 ⋯ 面板裡，區域按鈕可以一鍵移到該區域。離線的成員會變暗，並加上關機標記。
+
+更多：[辦公室畫面](../office/)。
 
 ### 任務板
 
@@ -86,6 +92,8 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **手機與狀態。** 手機上一次只顯示一個狀態，卡片的 ⋯ 選單裡有「移到…」。Agent 正在處理某張卡時，卡片會標示「進行中」。
 
 *留言討論串、留言進度、未讀標記、子任務狀態與主任務收尾，來自 #4569、#4573、#4574 和 #4605 的貢獻。*
+
+更多：[任務看板](../features/#任務板)。
 
 ### 更新
 
@@ -120,6 +128,8 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **安裝成應用程式。** 在「等你處理 → 這台裝置 → 安裝成應用程式」，Chrome 或 Edge 會把儀表板安裝成在自己的視窗開啟，可從開始選單、Dock 或主畫面啟動；Hub 在鈴鐺旁也有同樣的按鈕。安裝成應用程式的 Hub 有自己的圖示和名稱「AgEnD Hub」，和儀表板分得開。iPhone 請用「分享 → 加入主畫面」。內容不會被存下來離線使用。
 - **外觀與側欄。** 主題選單的「其他…」多了四組內建配色：晴空、青草、夜紫和薄荷，每組都有淺色和深色。側欄的「詳細」與「精簡」在電腦和手機上分開記錄。在側欄的 Agent 上按右鍵，會出現和聊天 ⋯ 相同的選單，並可以「加到我的最愛」。
 
+更多：[Web dashboard](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.zh-TW.md)。
+
 ### Agent 與 CLI
 
 - **帳號集中管理。** 「設定 → AI 帳號與金鑰」列出所有 AI 帳號，包括登入狀態、用量和預設帳號，並可以替 Agent 換帳號。移除帳號前會列出還在用它的 Agent。Codex、Kiro 和 Antigravity 的具名帳號都能從網頁登入；每天自動維持登入是可選的。Agent 的模型清單會在登入完成後自動重新讀取。用量旁的 ⓘ 會列出使用這個帳號的 Agent，以及各自是執行中、已暫停還是已停止。
@@ -141,6 +151,8 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **指令。** `agend build-info` 顯示安裝的是哪個組建；`agend shortcuts` 在 Linux 桌面上也會加上儀表板和重新啟動的捷徑。
 - **npm 12。** 安裝程式、`agend update`、Hub 更新和 install.sh 都會允許 AgEnD 自己的安裝腳本，因此在 npm 12 上也能安裝和更新。
 - **不需要聊天平台。** 純網頁 Fleet 不必接 Discord 或 Telegram，可以指定其中一個 Agent 當 General。
+
+更多：[已配對的 Windows Runtime](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/remote-runtime.zh-TW.md)、[Windows CLI task preview](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/windows-cli-preview.md)（英文）、[AgEnD 自己的 tmux](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/bundled-tmux.zh-TW.md)。
 
 ## 修正
 
@@ -198,4 +210,10 @@ AgEnD 2.4 重點在於一起工作，同時把控制權留在自己手上。組�
 - **iPhone 打字。** 從主畫面打開的網頁 App，用輸入法（例如注音）打中文時，選字列可能會閃爍；用 Safari 分頁就不會。
 - **Hub 同時使用人數。** Hub 目前的容量適合小規模的試用群組。很多人同時使用同一個 Hub 時可能會變慢，目前請維持小規模試用。
 
-2.3 新增的內容請見[2.3 更新重點](/AgEnD/zh-tw/docs/whats-new-2-3/)。完整的變更清單請見[發佈說明](https://github.com/songsid/AgEnD/releases)。
+2.3 新增的內容請見[2.3 更新重點](../whats-new-2-3/)。
+
+## 完整變更紀錄
+
+- [發佈說明](https://github.com/songsid/AgEnD/releases)
+- [CHANGELOG.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.md)
+- [CHANGELOG.zh-TW.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.zh-TW.md)

@@ -10,17 +10,21 @@
     { "source": "hub-sharing" },
     { "source": "settings-guide", "description": { "en": "Find each dashboard setting, its built-in default and who can change it.", "zh-TW": "依照儀表板分頁順序，查找設定的位置、預設值與所需權限。" } },
     { "source": "use-cases", "description": { "en": "What people actually do with an AI personal assistant that lives in Discord and Telegram.", "zh-TW": "住在 Discord 和 Telegram 裡的 AI 個人助理，實際上被拿來做什麼。" } },
+    { "source": "whats-new-2.3", "slug": "whats-new-2-3", "description": { "en": "What changes for people coming from AgEnD 2.2.x: how to update and what to check first, the command renames, and the new features by area: task board, global search, Office view, custom domains for public links, and steadier updates and restarts.", "zh-TW": "從 AgEnD 2.2.x 升級會注意到的變化：升級前要先做的事、指令改名，以及依功能區分的新功能：任務看板、全域搜尋、辦公室檢視、自己網域的公開連結，以及更穩的更新與重啟。" } },
+    { "source": "whats-new-2.4", "slug": "whats-new-2-4", "description": { "en": "What changes for people coming from AgEnD 2.3.x: what to do before you upgrade and how to roll back, then the new features by area: the AgEnD Hub (experimental), contact approvals, the task board, the office, the update card and the phone layout.", "zh-TW": "寫給從 AgEnD 2.3.x 升級的人：升級前要做的事與回退方式，再依功能區分列出新功能：AgEnD Hub（實驗性）、聯絡核准、任務板、辦公室、更新卡片與手機版面。" } },
+    { "source": "whats-new-2.5", "slug": "whats-new", "description": { "en": "What changes for people coming from AgEnD 2.4.x: what to do before you upgrade and how to go back, then the new features by area: sub-topics and quick replies in the web chat, encrypted agent secrets, Needs you read state, a faster Hub with external agents, the personal assistant and shorter agent instructions.", "zh-TW": "寫給從 AgEnD 2.4.x 升級的人：升級前要做的事與退回方式，再依功能區分列出新功能：網頁聊天室的子主題與常用訊息、加密的 Agent 機密、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub、個人助理，以及更精簡的 Agent 指示。" } },
     { "source": "windows-runtime" }
   ],
-  "linkTo": {
-    "whats-new-2.5": "whats-new",
-    "whats-new-2.4": "whats-new-2-4",
-    "whats-new-2.3": "whats-new-2-3"
-  },
   "handWritten": [
     "assistant-setup", "claude-credentials", "cli", "configuration", "docker", "features", "getting-started",
     "hub-ai-apps", "hub-orca-bridge",
     "learning-path", "office", "personal-assistant", "web-guide",
-    "whats-new", "whats-new-2-2", "whats-new-2-3", "whats-new-2-4"
-  ]
+    "whats-new-2-2"
+  ],
+  "anchors": {
+    "features": {
+      "en": { "task-board": "the-task-board" },
+      "zh-TW": { "任務看板-task-board": "任務板" }
+    }
+  }
 }

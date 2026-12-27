@@ -1,11 +1,11 @@
-# What's new in AgEnD 2.5
+# What's new in 2.5
 
 [繁體中文](whats-new-2.5.zh-TW.md)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.webp">
-    <img src="assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
+    <source media="(prefers-color-scheme: dark)" srcset="../website/public/assets/readme/hero-dark.webp">
+    <img src="../website/public/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
   </picture>
 </p>
 
@@ -37,6 +37,14 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ## New and changed
 
 ### Web chat and dashboard
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../website/public/assets/whats-new-2.5/hero-dark.webp">
+    <img src="../website/public/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="The AgEnD web dashboard, with made-up demo data: in the chat with the agent Web dev, two jobs go to sub-topics, which are listed below it in the sidebar.">
+  </picture>
+  <br><small>Web dev splits the header fix and the release check into two sub-topics, then reports back in the main chat.</small>
+</p>
 
 - **Sub-topics.** On a message, choose **Branch into a sub-topic**, or press **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch (or its own folder outside git), started from the recent messages and your brief. **Archive sub-topic** first asks it to write a conclusion for its agent, and you can reopen it later. An agent can propose a sub-topic, and only a person's **Start** opens it. When the agent's Discord text channel has **Web echo** on, you can share one to a thread, or start one there with `/subtopic`. Idle sub-topics pause after 2 hours and are archived after 7 days, unless you choose **Keep open** in the ⋯ menu. Up to 6 can be open per agent and 30 per Fleet, and guests can't open them. See [Sub-topics](https://songsid.github.io/AgEnD/docs/web-guide/#sub-topics) for cleanup and Discord.
 - **Quick replies.** Save up to three messages in an agent's or team's settings. They sit in one row above that agent's message box; scroll the row sideways if they don't all fit. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message; in Discord, type `/q` and choose one. Admins can set the list size from 1 to 10.
@@ -141,6 +149,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ## Fixes
 
 - An Antigravity agent no longer looks finished when one step runs past a minute or its conversation is being compacted.
+- Messages reach an Antigravity agent while its subagents are running, instead of waiting until the work ends.
 - Messages to a Grok agent wait while its memory panel is open.
 - Worktrees stay inside the configured project folders.
 - Accounts stay visible during a partial usage refresh, waiting accounts show usage sooner, and a usage reading never moves to a recreated account.

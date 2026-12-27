@@ -1,10 +1,12 @@
 ---
 title: "2.5 更新重點"
-description: "寫給從 AgEnD 2.4.x 升級的人：升級前要做的事與退回方式，再依功能區分列出新功能：網頁聊天室的子主題與常用訊息、加密的 Agent 機密、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub、個人助理，以及更精簡的 Agent 指示。"
+description: 寫給從 AgEnD 2.4.x 升級的人：升級前要做的事與退回方式，再依功能區分列出新功能：網頁聊天室的子主題與常用訊息、加密的 Agent 機密、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub、個人助理，以及更精簡的 Agent 指示。
 ---
 
+<!-- Generated from docs/whats-new-2.5.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 Agent 和各自的狀態，與 Agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 Agent 和各自的狀態，與 Agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 Agent 和各自的狀態，與 Agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
 </p>
 
@@ -38,12 +40,12 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 ### 網頁聊天室與儀表板
 
 <p align="center">
-  <a class="dark:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero.webp"><img src="/AgEnD/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。" loading="lazy"></a>
-  <a class="light:sl-hidden" href="/AgEnD/assets/whats-new-2.5/hero-dark.webp"><img src="/AgEnD/assets/whats-new-2.5/hero-dark.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。" loading="lazy"></a>
+  <img class="dark:sl-hidden" src="/AgEnD/assets/whats-new-2.5/hero.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.5/hero-dark.webp" width="760" height="475" alt="AgEnD 網頁儀表板（示範資料）：在和 Web dev 的聊天裡，兩件工作交給了子主題，側欄中它的下方列出這兩個子主題。">
   <br><small>Web dev 把標題列修正和發布檢查分成兩個子主題，再回到原本的聊天回報。（英文畫面）</small>
 </p>
 
-- **子主題。** 在訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」。子主題是這個 Agent 的副本，有自己的 worktree 和分支（資料夾不在 git 裡時，則是自己的資料夾），從最近的訊息和你的說明開始。按「封存子主題」時，會先請它為原本的 Agent 寫一份結論，之後也可以重新開啟。Agent 可以提議開子主題，要等人按「開始」才會開。Agent 的 Discord 文字頻道開啟「Web 同步」時，子主題可以分享到討論串，也可以在那裡用 `/subtopic` 開。閒置 2 小時會暫停，7 天沒有活動會封存，在「⋯」選單選「保持開啟」就不會封存。每個 Agent 最多 6 個進行中，每個 Fleet 最多 30 個。訪客不能開子主題。清除規則和 Discord 的用法請見[子主題](/AgEnD/zh-tw/docs/web-guide/#子主題)。
+- **子主題。** 在訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」。子主題是這個 Agent 的副本，有自己的 worktree 和分支（資料夾不在 git 裡時，則是自己的資料夾），從最近的訊息和你的說明開始。按「封存子主題」時，會先請它為原本的 Agent 寫一份結論，之後也可以重新開啟。Agent 可以提議開子主題，要等人按「開始」才會開。Agent 的 Discord 文字頻道開啟「Web 同步」時，子主題可以分享到討論串，也可以在那裡用 `/subtopic` 開。閒置 2 小時會暫停，7 天沒有活動會封存，在「⋯」選單選「保持開啟」就不會封存。每個 Agent 最多 6 個進行中，每個 Fleet 最多 30 個。訪客不能開子主題。清除規則和 Discord 的用法請見[子主題](../web-guide/#子主題)。
 - **常用訊息。** 在 Agent 或團隊的設定中最多可以儲存 3 則訊息。它們排成一列，放在那個 Agent 的訊息輸入框上方，放不下時可以左右捲動。在 Telegram，bot 在 Agent 主題下一次發訊息後，常用訊息會以按鈕顯示在輸入框下方。在 Discord 輸入 `/q` 再選擇即可。管理員可以把每個清單的數量設為 1 到 10。
 - **CLI 標示。** 側欄、聊天標題列和 Fleet 概覽都會顯示每個 Agent 的 CLI。手機上，聊天標題列的 Agent 名稱旁會顯示小的 CLI 圖示，點一下就能看到 CLI 和模型。在「設定」→「外觀」可以選擇 Agent 清單的哪些位置顯示圖示。
 - **更精簡的側欄底部。** 一列放搜尋欄和篩選按鈕，「狀態」和「CLI」收在它的選單裡，按鈕上的數字顯示設了幾個篩選。手機上排序和 + 也在這一列，選單從底部滑出。底部改為「設定」是寬按鈕，「已登入」是旁邊的小按鈕。精簡 Agent 清單中沒有資訊可顯示的列會顯示「無資訊」，讓每一列的 CLI 圖示都在同一欄。AgEnD 啟動期間設的篩選也會保留。
@@ -172,4 +174,4 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 備份之後在 2.5 上做的事，例如子主題、常用訊息和新的機密，都不在還原的備份裡。
 
-2.4 新增的內容請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new-2-4/)。
+2.4 新增的內容請見[2.4 更新重點](../whats-new-2-4/)。

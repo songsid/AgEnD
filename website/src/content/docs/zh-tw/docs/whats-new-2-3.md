@@ -1,14 +1,16 @@
 ---
 title: "2.3 更新重點"
-description: "從 AgEnD 2.2.x 升級會注意到的變化：升級前要先做的事、指令改名，以及依功能區分的新功能：任務看板、全域搜尋、辦公室檢視、自己網域的公開連結，以及更穩的更新與重啟。"
+description: 從 AgEnD 2.2.x 升級會注意到的變化：升級前要先做的事、指令改名，以及依功能區分的新功能：任務看板、全域搜尋、辦公室檢視、自己網域的公開連結，以及更穩的更新與重啟。
 ---
 
+<!-- Generated from docs/whats-new-2.3.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機，顯示同一段對話，附 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
 </p>
 
-AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)）。這一頁寫給從 2.2.x（尤其是 2.2.5 與 2.2.6）升級的人。先講升級時要做的事，再列指令的改名，最後依功能區分列出新功能。已經在用 2.3.4 或 2.3.5 beta？請從 [2.3.5 新增](#235-新增) 開始。還在 2.3.3？也請看 [2.3.4 新增](#234-新增)。還在 2.3.1 或 2.3.2？另請看 [2.3.2 新增](#232-新增)；2.3.3 的變更在 [CHANGELOG](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.zh-TW.md)。2.2 新增了什麼，請看[2.2 更新重點](/AgEnD/zh-tw/docs/whats-new-2-2/)。
+AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.5（見[2.5 更新重點](../whats-new/)）。這一頁寫給從 2.2.x（尤其是 2.2.5 與 2.2.6）升級的人。先講升級時要做的事，再列指令的改名，最後依功能區分列出新功能。已經在用 2.3.4 或 2.3.5 beta？請從 [2.3.5 新增](#235-新增) 開始。還在 2.3.3？也請看 [2.3.4 新增](#234-新增)。還在 2.3.1 或 2.3.2？另請看 [2.3.2 新增](#232-新增)；2.3.3 的變更在 [CHANGELOG](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.zh-TW.md)。2.2 新增了什麼，請看[2.2 更新重點](../whats-new-2-2/)。
 
 ## 2.3.5 新增
 
@@ -51,11 +53,11 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
 - **Agent 與後端：** Codex 每個 agent 可選 **速度**（快速／標準）；Codex 會接回清單裡找不到的舊對話；`/login` 安裝 CLI 時進度直接串流到聊天；刪除 agent 會一起刪它的 topic；General 是 AgEnD 的管理員，有完整管理工具；Office 新增冒險者公會、學校風格。
 - **訊息不遺失：** 送給忙碌 agent 的訊息要等 CLI 接走才打 ✅，重啟後會補送或標記；AgEnD 停止或重啟期間傳到 Telegram 的訊息之後只收一次（超過 2 小時的放進 **等你處理**）。
 - **安全：** 送訊息時遇到權限、危險指令或附檔送出的確認框，絕不按 Enter（改放進 **等你處理**）；權限確認卡顯示並比對完整指令；停在捲動模式的視窗會等待；`agend export` 檔案只有自己能讀，不會覆蓋。
-- **其他：** 新增 [AgEnD 名詞與定義](https://github.com/songsid/AgEnD/blob/main/docs/concepts.zh-TW.md)（agent 也讀得到）；Claude Code 2.1.318 與 kiro-cli 3.0.0 盤點完成；多項穩定性修正（登入不再卡住 fleet、放了好幾小時的分頁能補上、Claude `/exit` 不算當機、Muse 1.4.14 閒置不再跳動）。
+- **其他：** 新增 [AgEnD 名詞與定義](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/concepts.zh-TW.md)（agent 也讀得到）；Claude Code 2.1.318 與 kiro-cli 3.0.0 盤點完成；多項穩定性修正（登入不再卡住 fleet、放了好幾小時的分頁能補上、Claude `/exit` 不算當機、Muse 1.4.14 閒置不再跳動）。
 
 ## 2.3.2 新增
 
-2.3.2 收齊 2.3.2-beta.1 到 beta.16 的所有內容。完整清單見 [CHANGELOG](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.zh-TW.md)。
+2.3.2 收齊 2.3.2-beta.1 到 beta.16 的所有內容。完整清單見 [CHANGELOG](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.zh-TW.md)。
 
 **從 2.3.1 升級：**
 
@@ -70,18 +72,18 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
 **新功能：**
 
 - **設定：** 依你會去找的位置分組（你自己；整個 Fleet：Agent、Agent 預設值、聊天與連線、網頁儀表板、存取與安全、進階），一套儲存方式，每個欄位都顯示生效中的值，可搜尋所有設定（`/` 或 Ctrl K），還有手機版面。
-- **[辦公室](/AgEnD/zh-tw/docs/office/)：** 畫師的外觀包、溫馨風格、編輯配置、所有辦公室、只放指定的人或沒有人的辦公室、任何人都能開的分享連結、等級與名片。
+- **[辦公室](../office/)：** 畫師的外觀包、溫馨風格、編輯配置、所有辦公室、只放指定的人或沒有人的辦公室、任何人都能開的分享連結、等級與名片。
 - **訪客：** 管理員為每個人指定能看到的 agent（或 ClassicBot 聊天室），並可傳送登入碼；每次變更都有紀錄。
 - **用量報告：** 涵蓋 AgEnD 執行的每個 backend，新增推理欄；Kiro 的數字是估算值。
 - **kiro：** 搬到 TUI、在聊天裡回答 V3 的提問卡片、忙碌中的 kiro 幾秒內就收到訊息、不會把訊息打進佔用畫面的編輯器或 `!` 指令，以及重啟時會接上 `/compact` 之後的對話。
 - **Windows 安裝程式：** 用瀏覽器登入 Kiro、Claude Code 與 Codex，在 Windows Terminal 開啟，可選 WSL 磁碟，網路檢查會說明哪裡失敗，有安裝紀錄，會在裝到錯的帳號之前停下，並可選擇檢查與修復既有安裝。見 [Windows 安裝說明](/AgEnD/zh-tw/install-windows/)。
-- **[Docker](/AgEnD/zh-tw/docs/docker/)：** 一份讓 agent 照著在容器裡架設並維護 AgEnD 的操作手冊。
+- **[Docker](../docker/)：** 一份讓 agent 照著在容器裡架設並維護 AgEnD 的操作手冊。
 - **其他：** 重啟後接續中斷的任務工作；agent 沒帶著對話重新開始時會通知你；設定頁的工作目錄可以留空，也有繁體中文；在聊天連線上設定的第一個 agent，若工作目錄留空，就是 fleet 的 General；「待你處理」只列真正等你的卡。
 
 
 ## 從 2.2.x 升級
 
-依順序的步驟請看[升級指南](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.zh-TW.md)。重點如下：
+依順序的步驟請看[升級指南](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/upgrade-2.3.zh-TW.md)。重點如下：
 
 - **怎麼升級：** 在 General 傳 `/update`，或在主機上執行 `agend update`。更新會安裝 2.3、檢查它，然後重啟 fleet。聊天會顯示每一步，失敗時會說明是哪一步失敗。
 - **root 或 WSL 類主機（#2369）：** 如果你在沒有 `XDG_RUNTIME_DIR` 的 shell 裡執行 `agend update`（一般的 `wsl` shell、`docker exec`、cron，或 root），2.2.x 連不到 systemd 使用者服務，會自動退回 2.2.x。請改用這個指令：
@@ -91,7 +93,7 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
   ```
 
   或重跑官方安裝指令。升上 2.3 之後就不需要這一步了。
-- **更新失敗會自動退回（#2420）：** 新版的 service 起不來時，更新會試著裝回前一版：它的套件、service 設定，以及（如果原本在跑）它的 service。只有在能確認原本是什麼狀態時才會這麼做；否則它會保留復原用的副本，並告訴你要檢查什麼。訊息會說明前一版是否已重新在跑、這次更新沒有成功；如果復原不完整，照它印出的步驟處理。從 2.3 起，macOS（launchd）要等 fleet 真的跑起來，才算更新成功。從 2.2.x 升級的 Mac 是例外：2.2.x 自己的更新程式可能在 2.3 沒起來時也回報成功，而且不會退回，所以請確認 fleet 有起來；沒有的話，執行 `npm i -g @songsid/agend@2.2.6` 再 `agend restart`（[詳細說明](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.zh-TW.md#mac確認-fleet-有起來2481)，#2481）。
+- **更新失敗會自動退回（#2420）：** 新版的 service 起不來時，更新會試著裝回前一版：它的套件、service 設定，以及（如果原本在跑）它的 service。只有在能確認原本是什麼狀態時才會這麼做；否則它會保留復原用的副本，並告訴你要檢查什麼。訊息會說明前一版是否已重新在跑、這次更新沒有成功；如果復原不完整，照它印出的步驟處理。從 2.3 起，macOS（launchd）要等 fleet 真的跑起來，才算更新成功。從 2.2.x 升級的 Mac 是例外：2.2.x 自己的更新程式可能在 2.3 沒起來時也回報成功，而且不會退回，所以請確認 fleet 有起來；沒有的話，執行 `npm i -g @songsid/agend@2.2.6` 再 `agend restart`（[詳細說明](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/upgrade-2.3.zh-TW.md#mac確認-fleet-有起來2481)，#2481）。
 - **磁碟空間：** 除了安裝本身需要的空間，請再多留約 235 MB。新版安裝期間，退回機制會保留你升級前那個版本的一份副本，連同它的 Node 約有這麼大。這份副本存不下來時，更新會在改動任何東西之前停下（#2420）；安裝本身需要的空間不會事先檢查。
 - **之後的更新改用新版本自己的安裝程式（#2264）：** `/update` 和 `agend update` 會執行目標版本的 `agend-install --upgrade`，安裝、升級、修復走同一條路。被打斷的安裝，再跑一次安裝指令就能修好。如果另一個安裝或更新還占著安裝鎖，新的這個會在改動任何東西之前停下並說明原因：等前一個完成，再執行一次。
 - **升級時會修好 service 設定：** 在 Linux 上，unit 會寫入 `NotifyAccess=all`（#2331）。沒有它，fleet 會每 15 分鐘被重啟一次。`OOMPolicy` 也會檢查（#2446）。更新會回報 systemd 實際載入的值。
@@ -128,8 +130,8 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
 ### fleet 與任務
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題。">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/office.webp" width="760" height="442" alt="Office 檢視（示範資料）：有 Work、Lounge、Help desk、Nap corner 幾間房的像素風辦公室；桌子都空著，三個示範 agent 在 Lounge 等著。"><br><small>英文畫面</small>
+  <img src="/AgEnD/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題。">
+  <img src="/AgEnD/assets/whats-new-2.3/office.webp" width="760" height="442" alt="Office 檢視（示範資料）：有 Work、Lounge、Help desk、Nap corner 幾間房的像素風辦公室；桌子都空著，三個示範 agent 在 Lounge 等著。"><br><small>英文畫面</small>
 </p>
 
 - **任務看板**（`Fleet → Tasks`）：以專案、主任務（M-n）和子任務（S-n）組成的看板。主任務會跟著子任務的進度走。卡片支援依賴關係、留言和歷史紀錄，可以拖拉與篩選。公開連結只能看。
@@ -150,8 +152,8 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
 ### 網頁儀表板
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/chat-sending.webp" width="460" height="100" alt="網頁聊天裡送出途中、標示「Sending…」的訊息。">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/usage-compact.webp" width="300" height="525" alt="精簡模式的用量面板（示範資料）：Claude、Codex、Kiro 共五個帳號。"><br><small>英文畫面</small>
+  <img src="/AgEnD/assets/whats-new-2.3/chat-sending.webp" width="460" height="100" alt="網頁聊天裡送出途中、標示「Sending…」的訊息。">
+  <img src="/AgEnD/assets/whats-new-2.3/usage-compact.webp" width="300" height="525" alt="精簡模式的用量面板（示範資料）：Claude、Codex、Kiro 共五個帳號。"><br><small>英文畫面</small>
 </p>
 
 - **全域搜尋**（Ctrl+K，或 ⌘K）：搜尋聊天訊息、agent 之間的訊息和任務，依 agent 分組。點一下結果就會跳到原訊息。在聊天裡按 Ctrl+F，只搜那一個 agent。可以依 agent 或 team、時間、來源篩選，也可以只看自己說的。fleet 管理員可以搜尋，在本機或透過公開連結都行（`web.search.public_link: false` 會在公開連結上關閉）；訪客不能用（#2486）。從 2.3.1 起索引預設不限天數（`web.search.retention_days` 未設定或 0；上限 30 萬筆）；2.3.0 仍保留 90 天。
@@ -211,6 +213,6 @@ AgEnD 2.3 的最後一版是 2.3.5；目前的正式版系列是 2.4（見[2.4 �
 ## 2.2 起仍然成立
 
 - `gemini-cli` backend 已移除（自 2.1.12 起）。請改用 `backend: antigravity`。
-- 不支援 musl Linux（例如 Alpine）、沒有 systemd 的 Linux，以及原生 Windows。Windows 請改用開啟 systemd 的 WSL。見[快速開始](/AgEnD/zh-tw/docs/getting-started/#安裝)。
+- 不支援 musl Linux（例如 Alpine）、沒有 systemd 的 Linux，以及原生 Windows。Windows 請改用開啟 systemd 的 WSL。見[快速開始](../getting-started/#安裝)。
 
-所有變更請見[變更紀錄](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.zh-TW.md)。
+所有變更請見[變更紀錄](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.zh-TW.md)。

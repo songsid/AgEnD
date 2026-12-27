@@ -1,14 +1,16 @@
 ---
-title: "What's new in 2.3"
+title: What's new in 2.3
 description: "What changes for people coming from AgEnD 2.2.x: how to update and what to check first, the command renames, and the new features by area: task board, global search, Office view, custom domains for public links, and steadier updates and restarts."
 ---
 
+<!-- Generated from docs/whats-new-2.3.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
+  <img class="dark:sl-hidden" src="/AgEnD/assets/readme/hero-light.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
   <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.">
 </p>
 
-AgEnD 2.3's last release is 2.3.5; the current stable line is 2.4 ([What's new in 2.4](/AgEnD/docs/whats-new/)). This page is for people coming from 2.2.x (2.2.5 and 2.2.6 in particular). It starts with what to do when you upgrade, then lists the command changes, then the new features grouped by area. Already on 2.3.4 or a 2.3.5 beta? Start with [New in 2.3.5](#new-in-235). On 2.3.3? Read [New in 2.3.4](#new-in-234) too. On 2.3.1 or 2.3.2? Read [New in 2.3.2](#new-in-232) as well; 2.3.3's changes are in the [CHANGELOG](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.md). For what 2.2 added, see [What's new in 2.2](/AgEnD/docs/whats-new-2-2/).
+AgEnD 2.3's last release is 2.3.5; the current stable line is 2.5 ([What's new in 2.5](../whats-new/)). This page is for people coming from 2.2.x (2.2.5 and 2.2.6 in particular). It starts with what to do when you upgrade, then lists the command changes, then the new features grouped by area. Already on 2.3.4 or a 2.3.5 beta? Start with [New in 2.3.5](#new-in-235). On 2.3.3? Read [New in 2.3.4](#new-in-234) too. On 2.3.1 or 2.3.2? Read [New in 2.3.2](#new-in-232) as well; 2.3.3's changes are in the [CHANGELOG](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.md). For what 2.2 added, see [What's new in 2.2](../whats-new-2-2/).
 
 ## New in 2.3.5
 
@@ -51,11 +53,11 @@ AgEnD 2.3's last release is 2.3.5; the current stable line is 2.4 ([What's new i
 - **Agents and backends:** Codex **Speed** per agent (Fast / Standard); Codex picks up an older conversation missing from its list; `/login` streams the CLI install into the chat; deleting an agent deletes its topic; General is AgEnD's admin with the full management tools; Office styles Guild and School.
 - **Messages kept:** a message to a busy agent is ✅ only once the CLI has taken it and is re-sent or flagged after a restart; Telegram messages sent while AgEnD is stopped or restarting arrive once afterwards (over 2 hours old, they wait in **Needs you**).
 - **Safety:** Enter is never pressed on a permission, dangerous-command or file-send question that comes up while a message is sent (they go to **Needs you**); permission cards show and match the whole command; a pane left in scroll mode is waited for; `agend export` files are owner-only and never overwrite.
-- **Also:** [Concepts](https://github.com/songsid/AgEnD/blob/main/docs/concepts.md) explains AgEnD's terms (and agents can read it); Claude Code 2.1.318 and kiro-cli 3.0.0 checked; many stability fixes (sign-in no longer blocks the fleet, tabs left open for hours catch up, Claude `/exit` is not a crash, Muse 1.4.14 idles quietly).
+- **Also:** [Concepts](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/concepts.md) explains AgEnD's terms (and agents can read it); Claude Code 2.1.318 and kiro-cli 3.0.0 checked; many stability fixes (sign-in no longer blocks the fleet, tabs left open for hours catch up, Claude `/exit` is not a crash, Muse 1.4.14 idles quietly).
 
 ## New in 2.3.2
 
-2.3.2 gathers everything from 2.3.2-beta.1 to beta.16. The full list is in the [CHANGELOG](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.md).
+2.3.2 gathers everything from 2.3.2-beta.1 to beta.16. The full list is in the [CHANGELOG](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.md).
 
 **Upgrading from 2.3.1:**
 
@@ -70,18 +72,18 @@ AgEnD 2.3's last release is 2.3.5; the current stable line is 2.4 ([What's new i
 **What's new:**
 
 - **Settings:** grouped by where you'd look (You, and Fleet: Agents, Agent defaults, Chat & connections, Web dashboard, Access & security, Advanced), one Save model, the value in effect on every field, search across every setting (`/` or Ctrl K), and a phone layout.
-- **[Office](/AgEnD/docs/office/):** artists' skin packs, the Cozy style, Edit layout, All offices, offices for picked people or for nobody, share links anyone can open, levels and profile cards.
+- **[Office](../office/):** artists' skin packs, the Cozy style, Edit layout, All offices, offices for picked people or for nobody, share links anyone can open, levels and profile cards.
 - **Guests:** an admin grants each person the agents (or ClassicBot rooms) they may see and can send their sign-in code; every change is recorded.
 - **Usage report:** every backend AgEnD runs, with a Reasoning column; Kiro's numbers are estimated.
 - **kiro:** the move to the TUI, V3 question cards answered from the chat, messages to a busy kiro within seconds, nothing typed into an editor or `!` command that owns the pane, and restarts that follow a `/compact`.
 - **Windows installer:** browser sign-in for Kiro, Claude Code and Codex, Windows Terminal, a choice of WSL drive, network checks that say what failed, an install log, a stop before installing for the wrong account, and an opt-in check and repair of an existing install. See the [Windows guide](/AgEnD/install-windows/).
-- **[Docker](/AgEnD/docs/docker/):** a runbook an agent follows to set AgEnD up in a container and maintain it.
+- **[Docker](../docker/):** a runbook an agent follows to set AgEnD up in a container and maintain it.
 - **Also:** interrupted task work continues after a restart; you're told when an agent starts over without its conversation; the setup page leaves the working directory optional and comes in 繁體中文; the first agent set up on a chat connection, with its working directory left empty, is the fleet's General; Waiting for you lists only cards that wait on you.
 
 
 ## Upgrade from 2.2.x
 
-The steps, in order, are in the [upgrade guide](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.md). In short:
+The steps, in order, are in the [upgrade guide](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/upgrade-2.3.md). In short:
 
 - **How to update:** send `/update` in General, or run `agend update` on the host. The update installs 2.3, checks it, and restarts the fleet. The chat shows each step, and a failure says which step failed.
 - **Root or WSL-style hosts (#2369):** if you run `agend update` from a shell with no `XDG_RUNTIME_DIR` (a plain `wsl` shell, `docker exec`, cron, or root), 2.2.x cannot reach the systemd user service and rolls itself back to 2.2.x. Run this instead:
@@ -91,7 +93,7 @@ The steps, in order, are in the [upgrade guide](https://github.com/songsid/AgEnD
   ```
 
   Or re-run the official install command. Once you are on 2.3 you no longer need this step.
-- **Automatic rollback (#2420):** if the new service does not start, the update tries to put the previous version back: its package, its service settings and, if it was running, its service. It does so only where it can prove what was there before; otherwise it keeps the recovery copies and tells you what to check. Its message says whether the previous version is running again and that the update did not succeed; if the recovery was incomplete, follow the steps it prints. From 2.3 on, an update on macOS (launchd) counts as successful only once the fleet is actually running. Upgrading a Mac from 2.2.x is the exception: 2.2.x's own updater can report success without 2.3 running and does not roll back, so check that the fleet came up; if not, `npm i -g @songsid/agend@2.2.6` then `agend restart` ([details](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.md#on-a-mac-check-that-the-fleet-came-up-2481), #2481).
+- **Automatic rollback (#2420):** if the new service does not start, the update tries to put the previous version back: its package, its service settings and, if it was running, its service. It does so only where it can prove what was there before; otherwise it keeps the recovery copies and tells you what to check. Its message says whether the previous version is running again and that the update did not succeed; if the recovery was incomplete, follow the steps it prints. From 2.3 on, an update on macOS (launchd) counts as successful only once the fleet is actually running. Upgrading a Mac from 2.2.x is the exception: 2.2.x's own updater can report success without 2.3 running and does not roll back, so check that the fleet came up; if not, `npm i -g @songsid/agend@2.2.6` then `agend restart` ([details](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/upgrade-2.3.md#on-a-mac-check-that-the-fleet-came-up-2481), #2481).
 - **Disk space:** keep about 235 MB free on top of what the install itself needs. The rollback keeps a copy of the version you are upgrading from while the new one installs, and a copy with its Node is about that size. If that copy cannot be made, the update stops before it changes anything (#2420); the install's own space is not checked in advance.
 - **Later updates use the new version's own installer (#2264):** `/update` and `agend update` run the target version's `agend-install --upgrade`, so install, upgrade and repair take the same path. An interrupted install is repaired by running the install command again. If another install or update holds the install lock, the new one stops before changing anything and says why: let the other one finish, then run it again.
 - **Service settings are fixed on upgrade:** on Linux, the unit gets `NotifyAccess=all` (#2331), without which the fleet was restarted every 15 minutes. `OOMPolicy` is checked too (#2446). The update reports the values systemd actually loaded.
@@ -128,8 +130,8 @@ Typing a removed command prints the new one.
 ### Fleet and tasks
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question.">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/office.webp" width="760" height="442" alt="The Office view, with made-up demo data: a pixel-art office with rooms called Work, Lounge, Help desk and Nap corner; the desks are free and three demo agents wait in the Lounge.">
+  <img src="/AgEnD/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question.">
+  <img src="/AgEnD/assets/whats-new-2.3/office.webp" width="760" height="442" alt="The Office view, with made-up demo data: a pixel-art office with rooms called Work, Lounge, Help desk and Nap corner; the desks are free and three demo agents wait in the Lounge.">
 </p>
 
 - **Task board** (`Fleet → Tasks`): a board of projects, main tasks (M-n) and subtasks (S-n). A main task follows its subtasks' progress. Cards support dependencies, comments and history, and you can drag and filter them. The public link shows the board read-only.
@@ -150,8 +152,8 @@ Typing a removed command prints the new one.
 ### Web dashboard
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/chat-sending.webp" width="460" height="100" alt="A message in the web chat marked “Sending…” while it is on its way.">
-  <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.3/usage-compact.webp" width="300" height="525" alt="The usage panel in compact mode, with made-up demo data: five accounts across Claude, Codex and Kiro.">
+  <img src="/AgEnD/assets/whats-new-2.3/chat-sending.webp" width="460" height="100" alt="A message in the web chat marked “Sending…” while it is on its way.">
+  <img src="/AgEnD/assets/whats-new-2.3/usage-compact.webp" width="300" height="525" alt="The usage panel in compact mode, with made-up demo data: five accounts across Claude, Codex and Kiro.">
 </p>
 
 - **Global search** (Ctrl+K, or ⌘K): finds chat messages, messages between agents and tasks, grouped by agent. Click a result to jump to the message. In a chat, Ctrl+F searches only that agent. You can filter by agent or team, time and source, or show only what you said. Fleet admins can search, on this machine or over the public link (`web.search.public_link: false` keeps it off the link); guests cannot (#2486). From 2.3.1 the index has no age limit by default (`web.search.retention_days` unset or 0; 300,000-row cap); 2.3.0 keeps 90 days.
@@ -211,6 +213,6 @@ Typing a removed command prints the new one.
 ## Still true from 2.2
 
 - The `gemini-cli` backend is gone (since 2.1.12). Use `backend: antigravity`.
-- musl Linux such as Alpine, Linux without systemd, and native Windows are not supported. On Windows, run AgEnD in WSL with systemd. See [Getting Started](/AgEnD/docs/getting-started/#install).
+- musl Linux such as Alpine, Linux without systemd, and native Windows are not supported. On Windows, run AgEnD in WSL with systemd. See [Getting Started](../getting-started/#install).
 
-For every change, see the [changelog](https://github.com/songsid/AgEnD/blob/main/docs/CHANGELOG.md).
+For every change, see the [changelog](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/CHANGELOG.md).
