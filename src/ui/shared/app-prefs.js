@@ -37,10 +37,9 @@ export const SYNCED = {
   "nav.density": { ls: "agend_nav_density", toLocal: (v) => (v === "compact" || v === "detailed" ? v : null), fromLocal: (s) => (s === "compact" || s === "detailed" ? s : undefined) },
   "nav.densityPhone": { ls: "agend_nav_density_phone", toLocal: (v) => (v === "compact" || v === "detailed" ? v : null), fromLocal: (s) => (s === "compact" || s === "detailed" ? s : undefined) },
   "nav.avatarCli": { ls: "agend_nav_avatar_cli", toLocal: (v) => v === false ? "off" : null, fromLocal: (s) => s === "off" ? false : undefined },
-  "nav.compactCli": { ls: "agend_nav_compact_cli", toLocal: (v) => v === true ? "on" : null, fromLocal: (s) => s === "on" ? true : undefined },
+  "nav.compactCli": { ls: "agend_nav_compact_cli", toLocal: (v) => v === false ? "off" : null, fromLocal: (s) => s === "off" ? false : undefined },
   "nav.compactName": { ls: "agend_nav_compact_name", toLocal: (v) => (v === "nickname" || v === "instance" ? v : null), fromLocal: (s) => (s === "nickname" || s === "instance" ? s : undefined) },
   "nav.sort": { ls: "agend_nav_sort", ...json },          // #2179
-  "nav.rowItem": { ls: "agend_nav_row_item", toLocal: (v) => (typeof v === "string" && v !== "auto" ? v : null), fromLocal: (s) => (s ? s : undefined) },   // M-5731
   "preview.optIn": { ls: "agend_html_preview", toLocal: (v) => (v ? "on" : null), fromLocal: (s) => (s === "on" ? true : undefined) },
   "names.primary": { ls: "agend_names_primary", toLocal: (v) => (v === "instance" ? v : null), fromLocal: (s) => (s === "instance" ? s : undefined) },   // #1722
   // #1629 r2 (d): "Show agents' themes and effects" — on unless turned off (only "off" is cached).
@@ -145,7 +144,7 @@ if (host) {
  * #2855: the preferences a guest keeps as its own, on the host under its account (the same list as web-prefs.ts
  * GUEST_OWN_PREF_KEYS); the rest of a guest's page follows the host's look and stays on this browser.
  */
-export const GUEST_OWN_PREF_KEYS = Object.freeze(["theme", "lang", "nav.favorites", "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName", "nav.rowItem"]);
+export const GUEST_OWN_PREF_KEYS = Object.freeze(["theme", "lang", "nav.favorites", "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName"]);
 const GUEST_OWN = new Set(GUEST_OWN_PREF_KEYS);
 /**
  * This page may change a preference on the host: the signed-in app, not over the public link (#1920). A guest's page

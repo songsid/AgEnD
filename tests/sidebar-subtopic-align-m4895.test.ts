@@ -53,7 +53,7 @@ async function mountCompact(instances: any[], { lang = "en", favorites = [] as s
 describe("M-4927 (variant C): always-listed sub-topics, no row toggle, ⋯ menu collapse, unread dot, and aligned CLI/meta", () => {
   it("lists open sub-topics with in-row indent class, no inline toggle, unread dot independent of status, and 'No info'/'無資訊' when empty", async () => {
     const now = Date.now();
-    const { pg, i18n } = await mountCompact([
+    const { pg, i18n, nav } = await mountCompact([
       { name: "normal-row", display_name: "General Bot", backend: "claude-code", status: "running", last_reply: new Date(now - 3 * 86_400_000).toISOString(), context_pct: 17 },
       { name: "parent-row", display_name: "網站助手", backend: "claude-code", status: "running", last_reply: new Date(now - 20 * 60_000).toISOString(), context_pct: 39 },
       { name: "sub-with-meta", parent: "parent-row", sub_topic: { title: "升級計畫", state: "open" }, backend: "claude-code", status: "running", last_reply: new Date(now - 5 * 60_000).toISOString(), last_agent_turn: null, context_pct: 5 },
@@ -65,18 +65,21 @@ describe("M-4927 (variant C): always-listed sub-topics, no row toggle, ⋯ menu 
     expect(rowLi("sub-with-meta").classList.contains("is-subtopic")).toBe(true);
     expect(rowLi("sub-with-meta").getAttribute("data-reporting-depth")).toBe("1");
     expect(rowLi("sub-with-meta").querySelector(".inst-branch")?.textContent).toBe("↳");
-        // Unread blue dot independent of status dot
-    expect(rowLi("sub-with-meta").querySelector(".av > .dot.ok")).toBeTruthy();
-    expect(rowLi("sub-with-meta").querySelector(".inst-item > .inst-unread")).toBeTruthy();
-    expect(rowLi("sub-with-meta").querySelector(".inst-name.has-unread")).toBeTruthy();
+    expect(rowLi("sub-with-meta").querySelector(".inst-line > .inst-cli")).toBeTruthy();
+    expect(rowLi("sub-with-meta").querySelector(".inst-meta > .inst-ctx")?.textContent).toBe("5%");
+    expect(rowLi("sub-with-meta").querySelector(".inst-meta-empty")).toBeNull();
+    // Unread blue dot independent of status dot
+    expect(rowLi("sub-with-meta").querySelector(".inst-status.ok")).toBeTruthy();
+    expect(rowLi("sub-with-meta").querySelector(".inst-name.has-unread .inst-unread")).toBeTruthy();
     expect(rowLi("sub-with-meta").querySelector("a.v-inst").getAttribute("aria-label")).toContain("Unread");
     expect(rowLi("sub-empty").querySelector(".inst-unread")).toBeNull();
 
-    // An empty row shows nothing after the name; its description says "No info" / 「無資訊」
+    // Empty sub-topic row follows the exact same "No info" / 「無資訊」 rule
     const emptySub = rowLi("sub-empty");
     expect(emptySub.classList.contains("is-subtopic")).toBe(true);
     expect(emptySub.querySelector(".inst-branch")?.textContent).toBe("↳");
-    expect(emptySub.querySelector(".inst-item, .inst-cli")).toBeNull();
+    expect(emptySub.querySelector(".inst-line > .inst-cli")).toBeTruthy();
+    expect(emptySub.querySelector(".inst-line2 > .inst-meta > .inst-meta-empty")?.textContent).toBe("No info");
     const descId = emptySub.querySelector("a.v-inst").getAttribute("aria-describedby");
     expect(descId).toBeTruthy();
     expect(pg.root.querySelector(`[id="${descId}"]`)?.textContent).toBe("No info");
@@ -96,7 +99,7 @@ describe("M-4927 (variant C): always-listed sub-topics, no row toggle, ⋯ menu 
     expect(rowLi("sub-empty")).toBeNull();
     expect(JSON.parse(localStorage.getItem("agend_closed_topics")!)).toEqual(["parent-row"]);
     // Collapsed parent keeps unread indicator when a hidden child is unread
-    expect(rowLi("parent-row").querySelector(".inst-item > .inst-unread")).toBeTruthy();
+    expect(rowLi("parent-row").querySelector(".inst-name.has-unread .inst-unread")).toBeTruthy();
 
     // zh-TW menu wording & expand back
     i18n.setLang("zh-TW", { store: false });
@@ -106,9 +109,15 @@ describe("M-4927 (variant C): always-listed sub-topics, no row toggle, ⋯ menu 
     expect(expandBtn).toBeTruthy();
     fire(expandBtn, "click");
     await settle(4);
+    expect(rowLi("sub-empty").querySelector(".inst-line2 > .inst-meta > .inst-meta-empty")?.textContent).toBe("無資訊");
     expect(pg.root.querySelector(`[id="${rowLi("sub-empty").querySelector("a.v-inst").getAttribute("aria-describedby")}"]`)?.textContent).toBe("無資訊");
     const zhOpenItems = await openParentMenu();
     expect(zhOpenItems.some(b => b.textContent.trim() === "收合子主題")).toBe(true);
+
+    // Detailed mode stays untouched (no .inst-meta / .inst-meta-empty)
+    nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" });
+    await settle(4);
+    expect(pg.root.querySelectorAll(".inst-meta, .inst-meta-empty").length).toBe(0);
   });
 
   it("CSS removes the #5646 --topic-w reserve and .topic-toggle, keeps uniform .inst-text gap, and uses in-row indent on sub-topics", () => {

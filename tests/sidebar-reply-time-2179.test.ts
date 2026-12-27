@@ -107,7 +107,6 @@ describe("the sidebar", () => {
       const { CliProductMark } = await import("/ui/js/cli-picker.js");
       appStore.set({ cliProductMark: CliProductMark });
       nav.sidebarDensityStore.set({ value: narrow ? "detailed" : "compact", layout: narrow ? "phone" : "desk" });
-      nav.rowItemStore.set({ value: "cli" });   // M-5731: a compact row shows its CLI when chosen
       await settle();
       expect(pg.root.querySelector(".topic-toggle")).toBeNull();
       const marked = () => rows(pg).filter(name =>
@@ -117,14 +116,13 @@ describe("the sidebar", () => {
       expect(marked()).toEqual(["atlas"]);
       await toggleTopicsViaMenu(pg);
       expect(marked()).toEqual(["atlas", "first", "second"]);
-      nav.rowItemStore.set({ value: "auto" });
     });
     it("sorts parents independently and keeps a starred child under its parent, excluding archived stars", async () => {
       const { pg } = await sidebar([topic("old", 9), I("atlas", 30), topic("fresh", 1), I("other", 5),
         topic("busy", null, { last_agent_turn: ago(0) }), topic("gone", 0, { sub_topic: { state: "archived" } })],
         { favorites: ["old", "gone"], sort: { mode: "recent", favs: "recent" } });
       expect(rows(pg)).toEqual(["other", "atlas", "busy", "fresh", "old"]);
-      expect(pg.root.querySelector(".v-fav"), "a starred sub-topic opens no Favorites group of its own").toBeNull();
+      expect(pg.root.querySelector('[data-agent-row="old"] .inst-favorite')).toBeTruthy();
       expect(pg.root.querySelector('[data-agent-row="old"]')?.getAttribute("data-reporting-depth")).toBe("1");
     });
     it.each([false, true])("remembers collapse, keeps unread mark and opens matching children when filtering (phone=%s)", async narrow => {
@@ -170,26 +168,24 @@ describe("the sidebar", () => {
 
   const sortBtn = (pg: AppPage) => pg.root.querySelector("#instanceList .nav-sort-btn") as any;
 
-  it("M-5731: a compact row shows one item (the time, or the share when chosen); its description still has both", async () => {
+  it("M-4428: a compact row shows its context share after the time, in one left-aligned column; a share alone when there is no reply yet; none for a Windows agent", async () => {
     const { pg, nav } = await sidebar([I("two", 2), I("hours", 11 * 60, { context_pct: 99.4 }), I("never", null), I("win", 3, { runtime: "windows" })]);
     nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
-    const item = (name: string) => [...(rowOf(pg, name).querySelector(".inst-line > .inst-item")?.children || [])].map((c: any) => [c.className.replace(/ fresh$/, ""), c.textContent]);
-    expect(item("two")).toEqual([["inst-when", "2 min ago"], ["inst-when inst-when-short", "2 min"]]);
-    expect(item("hours")).toEqual([["inst-when", "11 h ago"], ["inst-when inst-when-short", "11 h"]]);
-    expect(rowOf(pg, "never").querySelector(".inst-item")).toBeNull();        // no reply yet: nothing
+    const meta = (name: string) => [...(rowOf(pg, name).querySelector(".inst-line2 > .inst-meta")?.children || [])].map((c: any) => [c.className.replace(/ fresh$/, ""), c.textContent]);   // a recent reply is highlighted too
+    expect(meta("two")).toEqual([["inst-when", "2 min ago"], ["inst-when inst-when-short", "2 min"], ["inst-ctx", "40%"]]);
+    expect(meta("hours")).toEqual([["inst-when", "11 h ago"], ["inst-when inst-when-short", "11 h"], ["inst-ctx", "99%"]]);
+    expect(meta("never")).toEqual([["inst-ctx", "40%"]]);                      // no reply yet: the share still shows
+    expect(meta("win")).toEqual([["inst-when", "3 min ago"], ["inst-when inst-when-short", "3 min"]]);   // no share for a Windows agent
     // Prism on #5167: the link is named by its names (aria-label); its description is one time and the labelled share.
     const described = (name: string) => { const a = rowOf(pg, name), id = a.getAttribute("aria-describedby"); return id ? pg.root.querySelector(`[id="${id}"]`)?.textContent : null; };
     expect([described("two"), described("hours"), described("never"), described("win")]).toEqual(["2 min ago · Context: 40%", "11 h ago · Context: 99%", "Context: 40%", "3 min ago"]);
     // The short time keeps the full one's hover text (which kind of activity, and when).
-    const times = rowOf(pg, "hours").querySelectorAll(".inst-item > .inst-when");
+    const times = rowOf(pg, "hours").querySelectorAll(".inst-meta > .inst-when");
     expect(times[1].getAttribute("title")).toBe(times[0].getAttribute("title"));
     expect(times[1].getAttribute("title")).toBeTruthy();
-    nav.rowItemStore.set({ value: "context" }); await settle(3);
-    expect([item("hours"), item("never"), item("win")]).toEqual([[["inst-ctx", "99%"]], [["inst-ctx", "40%"]], []]);   // no share for a Windows agent
-    nav.rowItemStore.set({ value: "auto" });
-    // zh-TW: 「11 小時前」, and 「11 小時」 for a narrow row.
+    // zh-TW: 「11 小時前 99%」, and 「11 小時」 for a narrow row.
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
-    expect(item("hours")).toEqual([["inst-when", "11 小時前"], ["inst-when inst-when-short", "11 小時"]]);
+    expect(meta("hours")).toEqual([["inst-when", "11 小時前"], ["inst-when inst-when-short", "11 小時"], ["inst-ctx", "99%"]]);
     expect(described("hours")).toBe("11 小時前 · 上下文：99%");
     // The desk's detailed rows keep their own text as the link's name: no description is added there.
     nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
@@ -206,11 +202,14 @@ describe("the sidebar", () => {
     expect([text(ids[0]!), text(ids[1]!)]).toEqual(["2 min ago · Context: 10%", "30 min ago · Context: 90%"]);
     expect(pg.root.querySelectorAll(`[id="${ids[0]}"]`).length).toBe(1);
   });
-  it("M-5731 (app.css): the item sits at the row's right and never gives way; a narrow row shows the short time", async () => {
+  it("M-4428 (app.css): the column is left-aligned and wide enough for the longest; a narrow row shows the short time; the phone's detailed rows show the share after the time", async () => {
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
-    expect(css).toMatch(/\.inst-item \{ flex: none; max-width: 50%;/);
-    expect(css).toMatch(/@container nav-row \(max-width: 170px\) \{\s*\.inst-item > \.inst-when:not\(\.inst-when-short\) \{ display: none; \}\s*\.inst-item > \.inst-when-short \{ display: inline; \}/);
-    expect(css).not.toMatch(/\.inst-meta\b|--inst-meta-w/);                    // the measured time + % column is gone
+    expect(css).toContain(".inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }");   // M-4452
+    expect(css).toMatch(/@container nav-row \(max-width: 170px\) \{\s*\.inst-nav\.compact \.inst-meta > \.inst-when:not\(\.inst-when-short\) \{ display: none; \}\s*\.inst-nav\.compact \.inst-meta > \.inst-when-short \{ display: inline; \}/);
+    expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-meta { min-width: var(--inst-meta-w, 7em); }");
+    expect(css).not.toContain(".inst-nav:not(.compact) .inst-meta");          // M-4456: the phone's detailed rows are the desk's
+    expect(css).not.toContain("data-m4428-narrow");                            // the prototype's variant B is gone
   });
   it("M-4428 PR2: the % turns amber at 85 % of where it last compacted on its own — compact rows and the phone's detailed rows; never without a point", async () => {
     const W = { context_window: 1_000_000 };
@@ -221,16 +220,16 @@ describe("the sidebar", () => {
       I("nopoint", 2, { ...W, context_pct: 99, context_used: 990_000 }),                           // 99 %, but no point: never guessed
       I("grok", 2, { backend: "grok", context_pct: 90 }),
     ]);
-    const ctx = (name: string) => rowOf(pg, name).querySelector(".inst-item > .inst-ctx")?.className;
-    nav.rowItemStore.set({ value: "context" });
+    const ctx = (name: string) => rowOf(pg, name).querySelector(".inst-meta > .inst-ctx")?.className;
     nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
     expect(["near", "far", "past", "nopoint", "grok"].map(ctx)).toEqual(["inst-ctx near", "inst-ctx", "inst-ctx near", "inst-ctx", "inst-ctx"]);
     // M-4456: a detailed row's % (the desk's and, now, the phone's) turns amber the same way; a Windows agent's word never does.
     nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
-    expect(["near", "far", "past", "nopoint", "grok"].map(ctx)).toEqual(["inst-ctx near", "inst-ctx", "inst-ctx near", "inst-ctx", "inst-ctx"]);
-    nav.rowItemStore.set({ value: "auto" });
+    const vmeta = (name: string) => rowOf(pg, name).querySelector(".inst-line > .v-meta")?.className;
+    expect(["near", "far", "past", "nopoint", "grok"].map(vmeta)).toEqual(["v-meta near", "v-meta", "v-meta near", "v-meta", "v-meta"]);
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
-    expect(css).toContain(".inst-item > .inst-ctx.near { color: var(--warn); }");
+    expect(css).toContain(".inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }");
+    expect(css).toContain(".v-meta.near { color: var(--warn); }");
   });
   it("honors Settings → Look → Turn off colours in both sidebar densities on desktop and phone", async () => {
     const { pg, nav } = await sidebar([I("alpha", 3, { color: { person: "preset:teal" } })]);
@@ -242,7 +241,7 @@ describe("the sidebar", () => {
           colors.setColorsOff(off);
           await settle(4);
           const row = rowOf(pg, "alpha");
-          expect(row.classList.contains("id-chip"), layout + " " + value).toBe(!off);
+          expect(row.classList.contains("id-name"), layout + " " + value).toBe(!off);
           for (const mode of ["light", "dark"]) {
             expect(Boolean(row.style["--id-name-" + mode])).toBe(!off);
           }
@@ -280,7 +279,7 @@ describe("the sidebar", () => {
     expect(css).toContain(".inst-nav:not(.compact) .v-li { gap: var(--s-2); }");
     expect(css).toMatch(/#instanceList\[data-more-below\][^{]*\{[^}]*mask-image: linear-gradient/);
   });
-  it("M-4456 (the user 12-13): the phone's detailed rows are the desk's — the name on a line of its own, the other name and the one item on the second", async () => {
+  it("M-4456 (the user 12-13): the phone's detailed rows are the desk's — the % on the name's line, the other name and the time on the second; compact stays", async () => {
     const W = { context_window: 1_000_000 };
     const { pg, nav } = await sidebar([
       I("two", 30, { display_name: "Two", context_pct: 40 }),
@@ -290,17 +289,21 @@ describe("the sidebar", () => {
     const line = (name: string, sel: string) => [...(rowOf(pg, name).querySelector(sel)?.children ?? [])].map((c: any) => [c.className, c.textContent]);
     nav.sidebarDensityStore.set({ value: "detailed", layout: "phone" }); await settle(3);
     expect(pg.root.querySelector(".inst-nav.compact")).toBeNull();
-    // M-5731: the name has its line; the other name and the one item share the second.
-    const both = (name: string) => [line(name, ".inst-line").map(([, text]) => text), rowOf(pg, name).querySelector(".inst-line2 > .inst-alt")?.textContent, rowOf(pg, name).querySelector(".inst-line2 > .inst-item > .inst-when")?.textContent];
-    expect([both("Two"), both("near"), both("win")]).toEqual([[["Two"], "two", "30 min ago"], [["near"], "", "6 h ago"], [["win"], "Claude Code", "3 min ago"]]);
+    expect(line("Two", ".inst-line")).toEqual([["inst-name", "Two"], ["v-meta", "40%"]]);
+    expect(line("Two", ".inst-line2")).toEqual([["inst-alt", "two"], ["inst-when", "30 min ago"]]);
+    expect(line("near", ".inst-line")).toEqual([["inst-name", "near"], ["v-meta near", "35%"]]);
+    expect(line("near", ".inst-line2")).toEqual([["inst-alt", ""], ["inst-when", "6 h ago"]]);
+    expect(line("win", ".inst-line")).toEqual([["inst-name", "win"], ["v-meta", "Windows"]]);
+    expect(pg.root.querySelectorAll(".inst-meta, .inst-ctx").length).toBe(0);
     expect(rowOf(pg, "Two").querySelector(".av .av-cli")).toBeTruthy();   // the CLI on the avatar, as the desk draws it
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
-    expect(both("near")).toEqual([["near"], "", "6 小時前"]);
+    expect(line("near", ".inst-line2")).toEqual([["inst-alt", ""], ["inst-when", "6 小時前"]]);
+    // Compact on the phone keeps its time-and-% column.
     nav.sidebarDensityStore.set({ value: "compact", layout: "phone" }); await settle(3);
-    expect(line("near", ".inst-item").map(([c]) => c)).toEqual(["inst-when", "inst-when inst-when-short"]);
+    expect(line("near", ".inst-meta").map(([c]) => c)).toEqual(["inst-when", "inst-when inst-when-short", "inst-ctx near"]);
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }");
-    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-item, .inst-machine, .v-meta) { font-size: var(--fs-sm);");
+    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: var(--fs-sm);");
     expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px;");
   });
   it("M-4428 PR2: the row's tooltip says the window and the tokens in use, then where it last compacted on its own or that its CLI decides; EN and zh-TW", async () => {
@@ -321,15 +324,17 @@ describe("the sidebar", () => {
     expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["上下文：12%", "上下文視窗 200k · 已用約 24k", "自動壓縮點：由 Claude Code 決定"]);
     expect(tip({ backend: "codex", context_pct: 40, context_window_none: true })).toEqual(["上下文：40%", "上下文視窗：這個 CLI 沒有提供"]);
   });
-  it("B5: the time at the end of the second line; fresh ones highlighted and fading", async () => {
+  it("B5: the name and its % on the first line; the time at the end of the second; fresh ones highlighted and fading", async () => {
     const { pg } = await sidebar([I("fresh", 0.4), I("two", 2), I("old", 25), I("hours", 180), I("days", 4 * 1440), I("never", null)]);
-    expect([".inst-line", ".inst-line2"].map((sel) => [...rowOf(pg, "two").querySelector(sel).children].map((c: any) => c.className))).toEqual([["inst-name"], ["inst-alt", "inst-item"]]);
-    expect(rowOf(pg, "two").parentNode.className).toContain("two-line");
+    const line = (name: string, sel: string) => [...rowOf(pg, name).querySelector(sel).children].map((c: any) => [c.className.split(" ")[0], c.textContent]);
+    expect(line("two", ".inst-line")).toEqual([["inst-name", "two"], ["v-meta", "40%"]]);
+    expect(line("two", ".inst-line2")).toEqual([["inst-alt", ""], ["inst-when", "2 min ago"]]);
     expect(["fresh", "old", "hours", "days"].map((n) => rowOf(pg, n).querySelector(".inst-when").textContent)).toEqual(["just now", "25 min ago", "3 h ago", "4 d ago"]);
-    expect(rowOf(pg, "never").querySelector(".inst-item"), "no reply kept: nothing").toBeNull();
+    expect(rowOf(pg, "never").querySelector(".inst-line2"), "no reply kept: one line").toBeNull();
     // The highlight: under 10 minutes, its strength falling with age; a reply under a minute pulses once.
     const state = (n: string) => { const a = rowOf(pg, n); return [a.classList.contains("replied"), a.classList.contains("just"), (a.style["--reply-a"] ?? ""), a.querySelector(".inst-when")?.classList.contains("fresh") ?? null]; };
     expect([state("fresh"), state("two"), state("old")]).toEqual([[true, true, "0.960", true], [true, false, "0.800", true], [false, false, "", false]]);
+    expect(rowOf(pg, "two").parentNode.className).toContain("two-line");
   });
   it("the times and the highlight move on by themselves (a tick every 30 s): two minutes later, 4 min ago and fainter", async () => {
     const { pg } = await sidebar([I("two", 2)]);
@@ -339,7 +344,7 @@ describe("the sidebar", () => {
   it("zh-TW", async () => {
     const { pg } = await sidebar([I("a", 0.2), I("b", 7), I("c", 120), I("d", 1500), I("e", 3000)], { lang: "zh-TW" });
     expect(["a", "b", "c", "d", "e"].map((n) => rowOf(pg, n).querySelector(".inst-when").textContent)).toEqual(["剛剛", "7 分鐘前", "2 小時前", "昨天", "2 天前"]);
-    expect(sortBtn(pg).textContent).toBe("檢視");
+    expect(sortBtn(pg).textContent).toBe("自訂");
   });
   it("Custom (the default): a new reply never moves a row", async () => {
     const list = [I("alpha", 50), I("beta", 40), I("gamma", 30)];
@@ -348,13 +353,13 @@ describe("the sidebar", () => {
     expect(before).toEqual([["Favorites", ["gamma", "alpha"]], ["ops", ["beta"]]]);
     applyStatus({ instances: [I("alpha", 0), I("beta", 0.5), I("gamma", 30)] }); await settle(3);
     expect(groups(pg), "the same order").toEqual(before);
-    expect(sortBtn(pg).getAttribute("title")).toBe("Sort the list: Custom");
+    expect(sortBtn(pg).textContent).toBe("Custom");
   });
   it("Recent replies: favorites keep their order; the rest is one list, the last reply first (none last, in their order)", async () => {
     const { pg } = await sidebar([I("fav-old", 300), I("fav-new", 1), I("x", 20), I("y", 3), I("z", null), I("w", 600, { tags: ["other"] })],
       { favorites: ["fav-old", "fav-new"], sort: { mode: "recent", favs: "fixed" } });
     expect(groups(pg)).toEqual([["Favorites", ["fav-old", "fav-new"]], ["Recent replies first", ["y", "x", "w", "z"]]]);
-    expect([sortBtn(pg).textContent, sortBtn(pg).classList.contains("on")]).toEqual(["View", true]);
+    expect([sortBtn(pg).textContent, sortBtn(pg).classList.contains("on")]).toEqual(["Recent replies", true]);
     expect(pg.root.querySelector("#instanceList .v-recent [draggable]"), "nothing is dragged while sorted by reply").toBeNull();
   });
   it("…and with 'sorted by last reply too', the favorites as well", async () => {
@@ -380,7 +385,7 @@ describe("the sidebar", () => {
     expect(groups(pg)).toEqual([["Favorites", ["fav"]], ["ops", ["x", "y"]]]);
     host["nav.sort"] = { mode: "recent", favs: "fixed" }; rev++;
     await (await import("/assets/app-prefs.js")).refresh(); await settle(3);
-    expect([groups(pg), sortBtn(pg).getAttribute("title")]).toEqual([[["Favorites", ["fav"]], ["Recent replies first", ["y", "x"]]], "Sort the list: Recent replies"]);
+    expect([groups(pg), sortBtn(pg).textContent]).toEqual([[["Favorites", ["fav"]], ["Recent replies first", ["y", "x"]]], "Recent replies"]);
   });
   it("Escape or a click elsewhere closes the menu", async () => {
     const { pg } = await sidebar([I("x", 20)]);
@@ -411,7 +416,7 @@ describe("the sidebar", () => {
   it("#2855 a guest: its own sort — reply times (its status carries only the replies its channel showed), the sort button, sorted by reply; never dragged", async () => {
     const { pg } = await sidebar([I("a", 20), I("b", 1)], { sort: { mode: "recent", favs: "fixed" }, guest: true });
     expect(groups(pg)).toEqual([["Recent replies first", ["b", "a"]]]);
-    expect([!!pg.root.querySelector(".inst-when"), sortBtn(pg)?.getAttribute("title")]).toEqual([true, "Sort the list: Recent replies"]);
+    expect([!!pg.root.querySelector(".inst-when"), sortBtn(pg)?.textContent]).toEqual([true, "Recent replies"]);
     expect(pg.root.querySelector("#instanceList [draggable]"), "a guest never reorders").toBeNull();
   });
 });

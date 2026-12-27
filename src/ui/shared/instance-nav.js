@@ -423,35 +423,18 @@ export function setCompactName(value) {
 }
 onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set({ value: readCompactName() }); });
 
-// M-5731 (the user, from the 12-27 proposals): a row is its colour chip, its name and ONE thing after it — this person's choice.
-// "auto", the default: what matters now — it needs you, else something unread, else when it last answered.
-export const ROW_ITEMS = Object.freeze(["auto", "reply", "context", "cli", "model", "none"]);
-function readRowItem() {
-  const p = prefInForce("nav.rowItem"), v = p ? p.value : stored("agend_nav_row_item");
-  return ROW_ITEMS.includes(v) ? v : "auto";
-}
-export const rowItemStore = createStore({ value: readRowItem() });
-export function setRowItem(value) {
-  if (!ROW_ITEMS.includes(value)) return;
-  rowItemStore.set({ value });
-  savePref("nav.rowItem", value === "auto" ? null : value);
-}
-onPrefsChanged((keys) => { if (keys.has("nav.rowItem")) rowItemStore.set({ value: readRowItem() }); });
-
 // #5704: only the agent list. Other surfaces choose their own CLI marks.
 function readListIcons() {
   const shown = (key, local) => {
     const pref = prefInForce(key);
     return pref ? pref.value !== false : stored(local) !== "off";
   };
-  // M-5731: a compact row is chip, name and one item, so its CLI icon beside them is only for who asks for it.
-  const asked = () => { const pref = prefInForce("nav.compactCli"); return pref ? pref.value === true : stored("agend_nav_compact_cli") === "on"; };
-  return { avatar: shown("nav.avatarCli", "agend_nav_avatar_cli"), compact: asked() };
+  return { avatar: shown("nav.avatarCli", "agend_nav_avatar_cli"), compact: shown("nav.compactCli", "agend_nav_compact_cli") };
 }
 export const listIconsStore = createStore(readListIcons());
 export function setListIcon(place, shown) {
   listIconsStore.set({ [place]: shown });
-  if (place === "avatar") savePref("nav.avatarCli", shown ? null : false); else savePref("nav.compactCli", shown ? true : null);
+  savePref(place === "avatar" ? "nav.avatarCli" : "nav.compactCli", shown ? null : false);
 }
 onPrefsChanged((keys) => {
   if (keys.has("nav.avatarCli") || keys.has("nav.compactCli")) listIconsStore.set(readListIcons());
@@ -535,6 +518,12 @@ export function InstanceAvatar({ it, state, cli = false }) {
       ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}><${CliMark} backend=${it.backend} size=${12} /></span>` : null}</span>`;
 }
 
+function InstanceStatusDot({ state }) {
+  const [cls] = DOT[state] || DOT.stopped;
+  const label = dotLabel(state);
+  return html`<span class=${`inst-status dot ${cls}`} role="img" aria-label=${label} title=${label}></span>`;
+}
+
 // ── The list ──
 
 const statusText = (facet) => (facet === "needs" ? t("app.needsYou") : facet === "starting" ? t("app.statusStarting") : facet === "working" ? t("app.statusWorking") : facet === "idle" ? t("app.statusIdle")
@@ -550,12 +539,6 @@ export function replyAge(it, now = Date.now()) {
 }
 /** "just now", "2 min ago", "3 h ago", "yesterday", "4 d ago" — in the page's language. */
 /** M-4428: a compact (or phone) row's context share after its time (「11 小時前 99%」); none for a Windows agent or no share. */
-/** M-5731: a model's short name in a row ("claude-opus-5-6" → "Opus 5.6"), by the chat's rule (panel-chat.js shortModelName, which a public page can't load). */
-export function rowModelName(label) {
-  const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
-  const family = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?(?![\d.])/i.exec(s);
-  return family ? `${family[1][0].toUpperCase()}${family[1].slice(1).toLowerCase()} ${family[2]}${family[3] ? `.${family[3]}` : ""}` : s;
-}
 const ctxText = (it) => (it && it.runtime !== "windows" && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : "");
 /** M-4428: the time without its "ago" word, for a narrow row (the % is never the one cut). */
 const shortWhen = (text) => String(text || "").replace(/\s*ago$/, "").replace(/前$/, "");
@@ -593,6 +576,26 @@ export function activityText(it, replyMins, agentMins) {
 }
 /** How strong the highlight is: 1 just after a reply, down to 0 at REPLY_FRESH_MIN minutes. */
 export function replyFade(mins) { return mins == null || mins >= REPLY_FRESH_MIN ? 0 : 1 - mins / REPLY_FRESH_MIN; }
+/**
+ * M-4452 (the user 12-12): the time + % column as wide as the widest row's own time and %, not the 8.6em kept for the
+ * longest possible ("yesterday 100%"): the column sits right before the ★ (the name takes the rest), and every row's time
+ * still starts at the same x. Measured from what each row shows (its children, left-aligned, so the column's own width
+ * never feeds back), set on the list as --inst-meta-w; until measured, or with nothing to measure, the CSS keeps 8.6em.
+ */
+export function sizeMetaColumn(listEl) {
+  if (!listEl || !listEl.querySelectorAll || !listEl.style || typeof listEl.style.setProperty !== "function") return;
+  let widest = 0;
+  for (const meta of listEl.querySelectorAll(".inst-meta")) {
+    const shown = [...meta.children].filter(k => typeof k.getClientRects === "function" && k.getClientRects().length > 0);
+    if (!shown.length) continue;
+    const first = shown[0].getBoundingClientRect(), last = shown[shown.length - 1].getBoundingClientRect();
+    widest = Math.max(widest, last.right - first.left);
+  }
+  const value = widest > 0 ? `${Math.ceil(widest)}px` : "";
+  const now = typeof listEl.style.getPropertyValue === "function" ? listEl.style.getPropertyValue("--inst-meta-w") : null;
+  if (now === value) return;
+  if (value) listEl.style.setProperty("--inst-meta-w", value); else listEl.style.removeProperty("--inst-meta-w");
+}
 /** The highlight's strength on the row, through the CSSOM (style-src has no 'unsafe-inline'). */
 function paintReply(el, fade) {
   if (!el) return;
@@ -650,13 +653,8 @@ function FilterMenu({ groups, flip, reset }) {
   </div>`;
 }
 
-/** M-5731: how high the View menu may be, of the `room` below its button: a bit over half, so the list shows what a choice does; never under 240 px while there is room, so what a row shows is offered whole. */
-export const viewMenuHeight = (room) => Math.max(0, Math.min(room, Math.max(240, Math.round(room * 0.55))));
-/**
- * M-5731: the View menu — what each row shows, and (as the sort menu it was since #2179) how the list sorts and is drawn. The
- * button is coloured while the list is sorted by reply, as before.
- */
-function ViewMenu({ sort, phone = false }) {
+/** #2179: the sort button and its menu — how the list sorts, said on the button. */
+function SortMenu({ sort, phone = false }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   const popup = useRef(null);
@@ -669,7 +667,7 @@ function ViewMenu({ sort, phone = false }) {
       if (menu.ownerDocument.defaultView?.getComputedStyle?.(menu).position === "fixed") { menu.style.removeProperty("max-height"); return; }
       const clip = menu.closest(".side-section")?.getBoundingClientRect();
       const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
-      menu.style.maxHeight = `${viewMenuHeight(bottom - menu.getBoundingClientRect().top - 8)}px`;
+      menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`;
     };
     fit(); window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
     return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
@@ -696,7 +694,6 @@ function ViewMenu({ sort, phone = false }) {
   const leadingName = useStore(namesStore).primary;
   const compactName = useStore(compactNameStore).value ?? leadingName;
   const drawer = useStore(phoneDrawerStore).value;   // M-3212
-  const shows = useStore(rowItemStore).value;
   const drawerRadio = (value, label) => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-drawer" value=${value}
       checked=${drawer === value} onChange=${() => setPhoneDrawer(value)} /><span>${label}</span></label>`;
   const densityRadio = (value, label) => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-density" value=${value}
@@ -706,28 +703,25 @@ function ViewMenu({ sort, phone = false }) {
   // M-3212: `phone` — the same menu from an icon beside the phone drawer's filter (its list header, with the chip, is hidden there).
   return html`<div class=${`nav-sort${phone ? " nav-sort-phone" : ""}`} ref=${box}>
     ${phone ? html`<button type="button" class=${`icon-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
-      aria-label=${`${tn("viewMenu")} · ${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("viewMenu")} onClick=${() => setOpen(!open)}><${Icon} name="eye" /></button>`
+      aria-label=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" /></button>`
     : html`<button type="button" class=${`chip-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
-      title=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} onClick=${() => setOpen(!open)}><${Icon} name="eye" size=${12} /><span>${tn("viewMenu")}</span></button>`}
+      title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" size=${12} /><span>${tn(recent ? "sortRecent" : "sortCustom")}</span></button>`}
     ${open && phone ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>` : null}
-    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("viewMenu")}>
-      <fieldset class="nav-row-shows nav-sort-pairs"><legend>${tn("rowShows")}</legend>
-        ${ROW_ITEMS.map((value) => html`<label key=${value} class="nav-sort-opt"><input type="radio" name="nav-row-item" value=${value}
-          checked=${shows === value} onChange=${() => setRowItem(value)} /><span>${tn(`rowItem_${value}`)}${value === "auto" ? html`<span class="nav-sort-hint">${tn("rowItemAutoHint")}</span>` : null}</span></label>`)}</fieldset>
+    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("sortTitle")}>
       <fieldset><legend>${tn("sortTitle")}</legend>
         ${radio("mode", "custom", tn("sortCustom"), tn("sortCustomHint"))}
         ${radio("mode", "recent", tn("sortRecent"), tn("sortRecentHint"))}</fieldset>
       <fieldset><legend>${tn("sortFavs")}</legend>
         ${radio("favs", "fixed", tn("sortFavsFixed"), "")}
         ${radio("favs", "recent", tn("sortFavsRecent"), "")}</fieldset>
-      <fieldset class="nav-sort-pairs"><legend>${tn("sortDisplay")}</legend>
+      <fieldset><legend>${tn("sortDisplay")}</legend>
         ${densityRadio("detailed", tn("sortDisplayDetailed"))}
         ${densityRadio("compact", tn("sortDisplayCompact"))}
-        <fieldset class="nav-sort-sub nav-sort-pairs"><legend>${t("app.compactName")}</legend>
+        <fieldset class="nav-sort-sub"><legend>${t("app.compactName")}</legend>
           ${["nickname", "instance"].map(value => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-compact-name" value=${value}
             checked=${compactName === value} onChange=${() => setCompactName(value)} /><span>${t(value === "nickname" ? "app.compactNickname" : "app.compactInstance")}</span></label>`)}</fieldset>
         ${/* M-3212: a phone's only (app.css hides it from 900 px): the drawer's width, this browser's own. */ ""}
-        <fieldset class="nav-sort-sub nav-sort-pairs nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
+        <fieldset class="nav-sort-sub nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
           ${drawerRadio("full", tn("sortPhoneDrawerFull"))}
           ${drawerRadio("narrow", tn("sortPhoneDrawerNarrow"))}</fieldset></fieldset>
     </div>` : null}
@@ -838,7 +832,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const compact = density.value === "compact";
   const icons = useStore(listIconsStore);
   const compactName = useStore(compactNameStore).value;
-  const shows = useStore(rowItemStore).value;   // M-5731: the one thing a row shows after the name
   useIdentityColors();                  // #1958: repaint when the host's colour settings or the themes switch change
   const filterRef = useRef(null);
   const list = useRef(null);
@@ -921,14 +914,17 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     group, names: [...new Set(names.map(n => parentOf.get(n) || n))].filter(n => n !== pinned),
   })).filter(x => x.names.length);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
+  // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
+  // list's width changes (a narrow row shows the short time).
   const updateEdge = el => {
     if (el) el.toggleAttribute("data-more-below", el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 1);
   };
-  useLayoutEffect(() => { updateEdge(list.current); });
+  const measure = el => { sizeMetaColumn(el); updateEdge(el); };
+  useLayoutEffect(() => { measure(list.current); });
   useLayoutEffect(() => {
     const el = list.current;
     if (!el || typeof ResizeObserver !== "function") return undefined;
-    const ro = new ResizeObserver(() => updateEdge(el));
+    const ro = new ResizeObserver(() => measure(el));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -999,20 +995,22 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const waiting = own(awaiting, name) ? awaiting[name] : null;
     const on = name === active;
     const fav = g === FAV_GROUP && !subOf, starred = favSet.has(name);
-    // #1958: its identity colour, painted through the CSSOM. M-5731: in this list on the chip alone, wherever else it shows
-    // (a coloured name read as an error, and the bar said the same thing twice); none where it is set to show nowhere.
-    const resolved = identityOf(it, { sidebar: true }), id = { ...resolved, show: resolved.show.length ? ["chip"] : [] };
+    // #1958: its identity colour — the ring, a left bar and/or the name, as resolved; painted through the CSSOM.
+    const id = identityOf(it, { sidebar: true });
     const full = !starred && favSet.size >= MAX_FAVORITES;
-    // #2179: a reply's time is highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
+    // #2179 (B5, the user's pick): the % (and the ★ beside the row) on the name's line; the time of the last reply at the
+    // end of the second line, highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
     const mins = ageOf(name), fade = replyFade(mins);
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    const share = ctxText(it), model = modelText(it);
+    // Detailed rows share one layout: name and context above the secondary label and time.
+    const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null;
+    const share = compact ? ctxText(it) : "";
+    const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」); M-4884: "No info" when neither.
-    // M-5731: and "needs you", and the model when that is the chosen item: the link's name has neither.
-    const desc = compact ? ([facet === "needs" ? t("app.needsYou") : null, act?.text, share ? tn("tooltipContext", { value: share }) : null, shows === "model" && model ? tn("tooltipModel", { value: model }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
+    const desc = compact ? ([act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
     // Each part encoded so no two rows can meet (group "a-b" with agent "c" is never group "a" with agent "b-c").
     const descId = desc ? `inst-desc-${listId.current}--${idHex(g)}--${idHex(name)}` : undefined;
     const menuItems = [
@@ -1043,39 +1041,28 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const topicItem = menuItems.find(item => item.key === "topics");
     const contextTopics = topicItem ? { ...topicItem, onSelect: () => { setContext(null); topicItem.onSelect(); } } : null;
     const hasUnread = !viewOnly && ((!!subOf && !on && topics.unread(it)) || !!topicControl?.unread);
-    // M-5731: the one thing after the name. Nothing it leaves out is lost: the tooltip and the row's description have it all.
-    const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>
-      <span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null;
-    const needs = facet === "needs", shown1 = shows !== "auto" ? shows : needs ? "needs" : hasUnread ? "unread" : "reply";
-    const badge = html`<span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span>`;
-    const item = shown1 === "needs" ? badge : shown1 === "unread" ? html`<span class="inst-unread" aria-hidden="true"></span>` : shown1 === "reply" ? when
-      : shown1 === "context" ? (share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null)
-      : shown1 === "cli" ? (it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null)
-      : shown1 === "model" ? (model ? html`<span class="inst-model" title=${model}>${rowModelName(model)}</span>` : null) : null;
-    // Detailed: the name has its line to itself; the item ends the second line, after the other name (or, when another item
-    // is chosen, after "needs you": the badge takes that name's place, so the row stays as high as the others).
-    // On hover the ⋯ lies over the item (app.css): what the item's own tooltip says is in the row's too — why it waits, and
-    // each kind of activity with its time (Prism on #6054).
-    const tip = [instanceTooltip(it), needs ? `${t("app.needsYou")} · ${waiting || t("app.approxNote")}` : "", act?.title, reporting].filter(Boolean).join("\n");
-    const slot = item ? html`<span class="inst-item">${item}</span>` : null, needsToo = needs && shown1 !== "needs";
-    const two = !!secondary || !!item || needsToo;
     const nameContent = splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label;
-    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
-        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${tip}
+    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
+        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
-      <${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${!compact && icons.avatar} />
-      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${nameContent}</span>
+      ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
+        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${icons.avatar} />`}
+      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${hasUnread ? html`<span class="inst-name-text">${nameContent}</span><span class="inst-unread" aria-hidden="true"></span>` : nameContent}</span>
           ${it.cli_adapter === "acp" ? (() => {
             const unverified = unverifiedTitle(it);
             return unverified
               ? html`<span class="mode-badge unverified" title=${unverified}>${acpText("badgeUnverified")}</span>`
-              : compact ? null : html`<span class="mode-badge" title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
+              : html`<span class="mode-badge" title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
           })() : null}
-          ${compact && icons.compact && it.backend && shown1 !== "cli" ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
-          ${compact ? slot : null}</span>
-        ${!compact && two ? html`<span class="inst-line inst-line2">${needsToo ? badge : html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>`}${slot}</span>` : null}
+          ${compact && icons.compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
+          ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
+        ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">
+          ${act || share ? html`${when}${act ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}`
+            : html`<span class="inst-meta-empty">${t("agentRow.noInfo")}</span>`}</span></span>`
+          : two ? html`<span class="inst-line inst-line2"><span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>${when}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
+        ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         ${!compact && hasUnread ? html`<span class="sr-only">${t("subTopicNav.unread")}</span>` : null}
@@ -1083,8 +1070,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         ${it.backend ? html`<span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span>` : null}</span>
     </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
-      trigger=${styledMenus ? html`<span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
-      : null}
+      trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
+      : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
       ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} topics=${contextTopics} onClose=${() => setContext(null)} />` : null}</li>`;
   };
   const activityAge = n => Math.min(ageOf(n) ?? Infinity, agentTurnAge(byName.get(n), now) ?? Infinity);
@@ -1104,7 +1091,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
     <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
     <div class="inst-head"><h2 class="side-label">${tn("instancesLabel")}</h2>
-      ${canStar && items.length ? html`<${ViewMenu} sort=${nav.sort} />`
+      ${canStar && items.length ? html`<${SortMenu} sort=${nav.sort} />`
         : recent ? html`<span class="chip-btn nav-sort-btn on nav-sort-static"><${Icon} name="sort" size=${12} /><span>${tn("sortRecent")}</span></span>` : null}
       ${canStar && items.length ? html`<button type="button" class="chip-btn fav-edit" aria-pressed=${editing ? "true" : "false"} onClick=${() => setEditing(!editing)}>
         ${editing ? tn("favDone") : html`<${Icon} name="star" size=${12} />${tn("favEdit")}`}</button>` : null}</div>
@@ -1154,7 +1141,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
           shown.active ? html`<span class="note nav-shown" aria-live="polite">${shown.shown} / ${shown.total}<span class="nav-shown-word"> ${tn("filterShown")}</span></span>` : null}
       </label>
       ${filterGroups.length ? html`<${FilterMenu} groups=${filterGroups} flip=${flip} reset=${() => setNavFilter({ status: [], cli: [] })} />` : null}
-      ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${ViewMenu} sort=${nav.sort} phone=${true} />` : null}
+      ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${SortMenu} sort=${nav.sort} phone=${true} />` : null}
       ${/* M-3217 (the user, beta.6, a Fleet in a Hub): + on a phone is in the filter's own row (app.css shows it in the phone
           drawer only). It was placed at a fixed height under the brand, so the Hub switch's row put it on top of the switch. */
         onNew ? html`<button type="button" class="icon-btn v-filter-new" aria-label=${t("app.newAgent")} title=${t("app.newAgent")} onClick=${onNew}><${Icon} name="plus" /></button>` : null}

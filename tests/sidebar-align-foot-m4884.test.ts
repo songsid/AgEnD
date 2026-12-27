@@ -1,6 +1,8 @@
 /**
  * M-4884:
- * Sidebar bottom row (.side-foot.account-row) makes Settings the wide button on the left (gear + label) and the
+ * 1. Compact sidebar agent rows without meta (no reply time, no context %) keep a fixed meta column so the backend
+ *    icon stays in the same column across all rows, and show "No info" (en) / 「無資訊」 (zh-TW).
+ * 2. Sidebar bottom row (.side-foot.account-row) makes Settings the wide button on the left (gear + label) and the
  *    account control a compact square person-icon + corner status-dot button on the right (accessible name & tooltip
  *    "Signed in" / 「已登入」 when signed in, "Sign in" / 「登入」 when signed out; popover opens upward across the
  *    row) while preserving M-4870 .kb-open / safe-area rules.
@@ -45,6 +47,64 @@ async function mountSidebar(instances: any[], { lang = "en", path = "/ui", sessi
   await settle(6);
   return { pg, i18n, nav };
 }
+
+describe("M-4884: compact row fixed meta column and placeholder", () => {
+  it("renders the fixed .inst-meta column with 'No info' (en) and '無資訊' (zh-TW) on rows without meta, and keeps normal rows unchanged", async () => {
+    const now = Date.now();
+    const { pg, i18n, nav } = await mountSidebar([
+      { name: "with-meta", backend: "claude-code", status: "running", last_reply: new Date(now - 6 * 86_400_000).toISOString(), context_pct: 22 },
+      { name: "paused-empty", backend: "claude-code", status: "paused", last_reply: null, last_agent_turn: null, context_pct: null },
+      { name: "codex-empty", backend: "codex", status: "paused", last_reply: null, last_agent_turn: null, context_pct: null },
+      { name: "time-only", backend: "codex", status: "running", last_reply: new Date(now - 18 * 86_400_000).toISOString(), context_pct: null },
+    ]);
+
+    const rowOf = (n: string) => pg.root.querySelector(`[data-agent-row="${n}"] a.v-inst`) as any;
+    const emptyRow = rowOf("paused-empty");
+    expect(emptyRow.querySelector(".inst-line > .inst-cli")).toBeTruthy();
+    expect(emptyRow.querySelector(".inst-line2 > .inst-meta > .inst-meta-empty")?.textContent).toBe("No info");
+    const descId = emptyRow.getAttribute("aria-describedby");
+    expect(descId).toBeTruthy();
+    expect(pg.root.querySelector(`[id="${descId}"]`)?.textContent).toBe("No info");
+
+    // Normal rows keep their meta and never show the placeholder
+    expect(rowOf("with-meta").querySelector(".inst-meta-empty")).toBeNull();
+    expect(rowOf("with-meta").querySelector(".inst-meta > .inst-ctx")?.textContent).toBe("22%");
+    expect(rowOf("time-only").querySelector(".inst-meta-empty")).toBeNull();
+    expect(rowOf("time-only").querySelector(".inst-meta > .inst-when")?.textContent).toBe("18 d ago");
+
+    // Switch to zh-TW: exact Leader copy PASS string 「無資訊」
+    i18n.setLang("zh-TW", { store: false });
+    await settle(4);
+    expect(rowOf("paused-empty").querySelector(".inst-line2 > .inst-meta > .inst-meta-empty")?.textContent).toBe("無資訊");
+    expect(rowOf("codex-empty").querySelector(".inst-line2 > .inst-meta > .inst-meta-empty")?.textContent).toBe("無資訊");
+    expect(pg.root.querySelector(`[id="${rowOf("paused-empty").getAttribute("aria-describedby")}"]`)?.textContent).toBe("無資訊");
+
+    // Detailed mode never adds .inst-meta or .inst-meta-empty
+    nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" });
+    await settle(4);
+    expect(pg.root.querySelectorAll(".inst-meta, .inst-meta-empty").length).toBe(0);
+  });
+
+  it("sizeMetaColumn includes .inst-meta-empty rows in --inst-meta-w measurement", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
+    mounted.push(pg);
+    const { sizeMetaColumn } = await import("/assets/instance-nav.js");
+    const vars = new Map<string, string>();
+    const fakeEl = {
+      querySelectorAll: (sel: string) => sel === ".inst-meta" ? [
+        { children: [{ getClientRects: () => [{ left: 140, right: 184 }], getBoundingClientRect: () => ({ left: 140, right: 184 }) }] }, // "No info" = 44px
+        { children: [{ getClientRects: () => [{ left: 140, right: 176 }], getBoundingClientRect: () => ({ left: 140, right: 176 }) }] }, // "無資訊" = 36px
+      ] : [],
+      style: {
+        getPropertyValue: (k: string) => vars.get(k) ?? "",
+        setProperty: (k: string, v: string) => { vars.set(k, v); },
+        removeProperty: (k: string) => { vars.delete(k); },
+      },
+    };
+    sizeMetaColumn(fakeEl);
+    expect(vars.get("--inst-meta-w")).toBe("44px");
+  });
+});
 
 describe("M-4884: sidebar bottom row makes Settings wide on the left and account a small square dot button on the right", () => {
   it("renders wide Settings button first and dot-only account button second with intact accessible labels, tooltips, and popover (en and zh-TW)", async () => {
@@ -108,8 +168,9 @@ describe("M-4884: sidebar bottom row makes Settings wide on the left and account
     expect(dotBtn.getAttribute("title")).toBe("登入");
   });
 
-  it("keeps swapped account-row sizing, and M-4870 .kb-open / safe-area rules intact in app.css", () => {
+  it("keeps .inst-meta-empty styling, swapped account-row sizing, and M-4870 .kb-open / safe-area rules intact in app.css", () => {
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8");
+    expect(css).toContain(".inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }");
     expect(css).toContain(".account-row > .session { flex: none; }");
     expect(css).toContain(".account-row .session > .icon-btn { width: 36px; height: 36px; }");
     expect(css).toContain(".side-session-ic > .dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }");

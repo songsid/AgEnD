@@ -39,7 +39,7 @@ it("Look stages each list icon independently, discards, saves and follows host c
       await settle(4);
     };
     const count = (selector: string) => p.root.querySelectorAll(".inst-nav " + selector).length;
-    expect([toggle("avatar").checked, toggle("compact").checked]).toEqual([true, false]);   // M-5731: never touched, the compact list has none
+    expect([toggle("avatar").checked, toggle("compact").checked]).toEqual([true, true]);
     for (const place of ["avatar", "compact"]) {
       expect(toggle(place).closest("label.s-look-toggle-line")).toBeTruthy();
     }
@@ -49,26 +49,24 @@ it("Look stages each list icon independently, discards, saves and follows host c
     expect(count(".av")).toBe(2);
     expect(p.root.querySelector("#outside .av-cli")).toBeTruthy();
     nav.setSidebarDensity("compact"); await settle();
-    expect(count(".inst-cli")).toBe(0);
-    await change("compact", true);
     expect(count(".inst-cli")).toBe(2);
+    await change("compact", false);
+    expect(count(".inst-cli")).toBe(0);
     expect(count(".inst-name")).toBe(2);
     expect(writes).toEqual([]);
     prefs.discardHeldPrefs(); await settle(4);
     expect(count(".av-cli")).toBe(2);
-    expect(toggle("compact").checked).toBe(false);
-    await change("compact", true);
+    expect(toggle("compact").checked).toBe(true);
+    await change("compact", false);
     expect(count(".av-cli")).toBe(2);
     await prefs.savePrefsHeld();
-    expect(writes).toEqual([{ "nav.compactCli": true }]);
+    expect(writes).toEqual([{ "nav.compactCli": false }]);
     values["nav.density"] = "compact"; rev++;
     await prefs.refresh(); await settle(4);
-    expect(count(".inst-cli"), "saved on: stays on").toBe(2);
-    for (const [stored, shown] of [[false, 0], [true, 2], [undefined, 0]] as const) {   // off (saved before M-5731), on, never touched
-      if (stored === undefined) delete values["nav.compactCli"]; else values["nav.compactCli"] = stored;
-      rev++; await prefs.refresh(); await settle(4);
-      expect([stored, count(".inst-cli"), toggle("compact").checked]).toEqual([stored, shown, shown === 2]);
-    }
+    expect(count(".inst-cli")).toBe(0);
+    values["nav.compactCli"] = true; rev++;
+    await prefs.refresh(); await settle(4);
+    expect(count(".inst-cli")).toBe(2);
     await change("avatar", false);
     await prefs.savePrefsHeld();
     expect(writes.at(-1)).toEqual({ "nav.avatarCli": false });

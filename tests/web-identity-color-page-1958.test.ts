@@ -126,14 +126,14 @@ const prop = (name: string, k: string) => (row(name).style as any)[k] ?? row(nam
 
 describe("the sidebar row", () => {
   afterEach(async () => { await setHost({ "color.show": null, "color.off": null, "fx.show": null }); themes.setThemesShown(true); });
-  it("M-5731: on the chip alone, whatever places are set; a person's choice; the agent's; nowhere — and both modes' colours set through the CSSOM", async () => {
+  it("default places (#2056: all three); a person's choice; the agent's; nowhere — and both modes' colours set through the CSSOM", async () => {
     await mountNav();
-    expect(cls("alpha")).toEqual(["id-chip", "idc"]);
+    expect(cls("alpha")).toEqual(["id-bar", "id-name", "id-ring", "idc"]);
     expect([prop("alpha", "--id-light"), prop("alpha", "--id-dark")]).toEqual(["#3f7286", "#92c2d4"]);
-    expect(cls("beta")).toEqual(["id-chip", "idc"]);
+    expect(cls("beta")).toEqual(["id-name", "idc"]);
     expect([prop("beta", "--id-light"), prop("beta", "--id-name-light")]).toEqual(["#cf222e", "#ab131e"]);
     for (const bg of ["#ffffff", "#f9f9f9", "#ececec", "#c2ddfa"]) expect(C.contrast(prop("beta", "--id-name-light"), bg)).toBeGreaterThanOrEqual(4.5);
-    expect(cls("gamma")).toEqual(["id-chip", "idc"]);
+    expect(cls("gamma")).toEqual(["id-ring", "idc"]);
     expect(prop("gamma", "--id-dark")).toBe("#d2a8ff");                       // the agent's preset, while themes are shown
     expect(cls("delta"), "shown nowhere: nothing painted").toEqual([]);
     expect(prop("delta", "--id-light")).toBeFalsy();
@@ -151,20 +151,20 @@ describe("the sidebar row", () => {
   it("the host's default places, and Turn off colours: nothing painted, the picks kept", async () => {
     await setHost({ "color.show": ["name", "ring"] });
     await mountNav();
-    expect(cls("alpha")).toEqual(["id-chip", "idc"]);
-    expect(cls("beta"), "a person's choice still wins").toEqual(["id-chip", "idc"]);
+    expect(cls("alpha")).toEqual(["id-name", "id-ring", "idc"]);
+    expect(cls("beta"), "a person's choice still wins").toEqual(["id-name", "idc"]);
     await setHost({ "color.off": true });
     await settle(2);
     for (const n of ["alpha", "beta", "gamma"]) { expect(cls(n), n).toEqual([]); expect(prop(n, "--id-light"), n).toBeFalsy(); }
     await setHost({ "color.off": null });
     await settle(2);
-    expect(cls("beta"), "back again").toEqual(["id-chip", "idc"]);
+    expect(cls("beta"), "back again").toEqual(["id-name", "idc"]);
   });
   it("themes hidden: the agent's colour and places are skipped (its bot's colour and the host's places show)", async () => {
     await mountNav();
     themes.setThemesShown(false);
     await settle(2);
-    expect(cls("gamma")).toEqual(["id-chip", "idc"]);
+    expect(cls("gamma")).toEqual(["id-bar", "id-name", "id-ring", "idc"]);
     expect(prop("gamma", "--id-light")).toBe("#123456");
   });
 });

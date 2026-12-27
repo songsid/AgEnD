@@ -93,10 +93,9 @@ const FAVORITES = "nav.favorites";
  * #2855: the preferences a guest keeps as its own — on the host, in its account's bucket (`person:<connection>:<user>`),
  * the same on every device, and gone when the admin removes the guest. The rest of a guest's page follows the host's look.
  */
-export const GUEST_OWN_PREF_KEYS: readonly string[] = Object.freeze(["theme", "lang", FAVORITES, "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName", "nav.rowItem"]);
+export const GUEST_OWN_PREF_KEYS: readonly string[] = Object.freeze(["theme", "lang", FAVORITES, "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName"]);
 const GUEST_OWN: ReadonlySet<string> = new Set(GUEST_OWN_PREF_KEYS);
 
-const ROW_ITEMS: ReadonlySet<string> = new Set(["auto", "reply", "context", "cli", "model", "none"]);
 /** The status chips of the sidebar filter (src/ui/shared/instance-nav.js STATUS_FACETS). */
 const STATUS_FACETS = new Set(["working", "needs", "starting", "idle", "stopped", "crashed"]);
 
@@ -211,8 +210,6 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   ["nav.density", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.density: detailed or compact"))],
   // M-3252: the phone drawer's own (nav.density is the desktop sidebar's); unset: each layout's default (desktop compact, phone detailed).
   ["nav.densityPhone", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.densityPhone: detailed or compact"))],
-  // M-5731: the one thing a row of the agent list shows after the name (instance-nav.js ROW_ITEMS); unset: what matters now.
-  ["nav.rowItem", (v) => (ROW_ITEMS.has(v as string) ? v : bad("nav.rowItem: auto, reply, context, cli, model or none"))],
   ["nav.compactName", (v) => (v === "nickname" || v === "instance" ? v : bad("nav.compactName: nickname or instance"))],
   // #1722: which name leads where the web shows an instance — its nickname (display name) or its real instance name.
   ["names.primary", (v) => (v === "nickname" || v === "instance" ? v : bad("names.primary: nickname or instance"))],

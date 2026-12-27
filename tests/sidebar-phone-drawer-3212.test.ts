@@ -45,7 +45,7 @@ describe("M-3212: 手機側欄 — 滿版 or 窄版, this browser's own", () => 
   it("滿版 by default; the phone's 自訂 icon sits in the filter row and opens the menu; 顯示 holds the density and 手機側欄", async () => {
     const a = await app();
     expect(a.narrow()).toBe(false);
-    expect(a.phoneBtn()?.getAttribute("aria-label")).toBe("View · Sort the list: Custom");
+    expect(a.phoneBtn()?.getAttribute("aria-label")).toBe("Sort the list: Custom");
     fire(a.phoneBtn(), "click"); await settle(2);
     const display = [...a.menu().querySelectorAll("fieldset")].find((f: any) => f.querySelector("legend")?.textContent === "Display") as any;
     const drawer = display.querySelector("fieldset.nav-sort-drawer");
