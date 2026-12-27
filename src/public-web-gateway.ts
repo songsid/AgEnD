@@ -30,6 +30,7 @@ export const PUBLIC_GATEWAY_WAIT_MS = 4_000;
 
 /** Reviewed panel routes. No health, agent, issue-code, preview, legacy restart or SSE. */
 export function isPublicWebRoute(method: string, path: string): boolean {
+  if (method === "GET" && ["/preview", "/preview/bundle", "/preview/status"].includes(path)) return true;
   if (path === "/ui/claude-credentials/setup-token") return method === "GET" || method === "POST";
   const reads = method === "GET" || method === "HEAD";
   if (method === "POST" && path === "/ui/host-alert-action") return true;

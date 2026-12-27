@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgEnD · Preview</title>
+<style nonce="__NONCE__">
+* { box-sizing:border-box }
+body { margin:0; display:flex; flex-direction:column; height:100dvh; background:#edf0f3; font:15px/1.45 system-ui,sans-serif }
+header { padding:10px 16px; display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; background:#153651; color:white }
+strong { color:#ffe498 }
+#state { font-size:13px }
+iframe { flex:1; border:0; width:100%; min-height:0 }
+</style>
+<header><strong id="title"></strong><span id="scope"></span><small id="pin"></small><span id="state" role="status"></span></header>
+<script nonce="__NONCE__">
+"use strict";
+const zh = /^zh/i.test(navigator.language);
+const text = (en, tw) => zh ? tw : en;
+const byId = id => document.getElementById(id);
+document.documentElement.lang = zh ? "zh-TW" : "en";
+byId("title").textContent = text("Preview · live Fleet", "預覽 · 即時 Fleet");
+byId("scope").textContent = text("List only · changes stay here", "僅預覽清單 · 調整不影響正式儀表板");
+const state = byId("state");
+
+// No open-ended storage RPC. Keep these shapes independent of the live settings API.
+const string = s => typeof s === "string" && s.length <= 256;
+const list = (a, valid) => Array.isArray(a) && a.length <= 2048 && a.every(valid);
+const strings = a => list(a, string);
+const record = (v, keys) => !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(k => keys.includes(k));
+const choices = (...items) => v => items.includes(v);
+const density = choices("detailed", "compact");
+const nameMode = choices("nickname", "instance");
+const types = {
+  theme: choices("light", "dark", "system"),
+  "nav.order": v => list(v, r => record(r, ["item_type","item_name","sort_index","group_name"]) &&
+    ["group","instance"].includes(r.item_type) && string(r.item_name) && Number.isSafeInteger(r.sort_index) &&
+    (r.group_name === null || string(r.group_name))),
+  "nav.groups": v => record(v, ["own","placed"]) &&
+    list(v.own, g => record(g, ["id","name"]) && string(g.id) && string(g.name)) &&
+    list(v.placed, p => record(p, ["name","group"]) && string(p.name) && string(p.group)),
+  "nav.sort": v => record(v, ["mode","favs"]) && ["custom","recent"].includes(v.mode) && ["fixed","recent"].includes(v.favs),
+  "nav.favorites": strings, "nav.collapsed": strings,
+  "nav.filter": v => record(v, ["q","status","cli"]) && string(v.q) && strings(v.status) && strings(v.cli),
+  "nav.density": density, "nav.densityPhone": density,
+  "nav.compactName": nameMode, "names.primary": nameMode,
+  "nav.avatarCli": choices(true,false), "nav.compactCli": choices(true,false),
+  "nav.rowItem": choices("auto","reply","context","cli","model","none"),
+};
+const valid = (k,v) => typeof k === "string" && Object.hasOwn(types,k) && (v === null || types[k](v));
+let key, values = {}, generation, frame, timer, ended = false;
+const nonce = crypto.getRandomValues(new Uint32Array(6)).join("-");
+function remember(event) {
+  const d = event.data;
+  if (!frame || event.source !== frame.contentWindow || event.origin !== "null" ||
+      d?.nonce !== nonce || d.type !== "pref" || !valid(d.key,d.value)) return;
+  const next = { ...values, [d.key]: d.value };
+  if (d.value === null) delete next[d.key];
+  const raw = JSON.stringify(next);
+  if (raw.length > 131072) { state.textContent = text("Layout too large to save", "排列過大，無法儲存"); return; }
+  values = next;
+  try {
+    localStorage.setItem(key,raw);
+    state.textContent = text("Saved in this browser", "已儲存在這個瀏覽器");
+  } catch { state.textContent = text("This tab only", "僅限這個分頁"); }
+}
+function stop() {
+  ended = true;
+  clearTimeout(timer);
+  window.removeEventListener("message",remember);
+  frame?.remove();
+  frame = null;
+  state.textContent = text("Preview ended. Check your sign-in and reload.", "預覽已結束。請確認登入狀態後重新整理。");
+}
+async function read(part) {
+  const response = await fetch("/preview/" + part, { cache:"no-store", redirect:"error", signal:AbortSignal.timeout(8000) });
+  if (!response.ok) throw Error();
+  const result = await response.json();
+  if (ended || (generation && (generation !== result.generation || key !== "agend.preview:" + result.viewerKey))) throw Error();
+  return result;
+}
+async function poll() {
+  try {
+    const { items } = await read("status");
+    frame.contentWindow.postMessage({ type:"list", items, nonce }, "*");
+    timer = setTimeout(poll, 3000);
+  } catch { stop(); }
+}
+async function start() {
+  const pin = await read("bundle");
+  generation = pin.generation;
+  key = "agend.preview:" + pin.viewerKey;
+  const { items } = await read("status");
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw && raw.length <= 131072) values = Object.fromEntries(Object.entries(JSON.parse(raw)).filter(([k,v]) => valid(k,v)));
+  } catch { /* missing or unavailable storage */ }
+  byId("pin").textContent = pin.commit.slice(0,10);
+  frame = document.createElement("iframe");
+  frame.title = text("Agent list preview","Agent 清單預覽");
+  frame.setAttribute("sandbox","allow-scripts");
+  // The iframe inherits our nonce CSP. Restrict it further: no network,
+  // forms, workers or nested frames. Only the trusted launcher polls.
+  const css = pin.bundle.css.replace(/<\/style/gi, "<\\/style");
+  const js = pin.bundle.js.replace(/<\/script/gi, "<\\/script");
+  frame.srcdoc = `<!doctype html><html lang="${document.documentElement.lang}"><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-__NONCE__'; script-src 'nonce-__NONCE__'">
+    <style nonce="__NONCE__">${css}
+    body{display:flex;flex-direction:column;height:100dvh}
+    #root{min-height:0;flex:1;display:flex}
+    #root .sidebar{position:relative;transform:none;visibility:visible;max-width:100%;height:100%;border-right:1px solid var(--border)}
+    @media(max-width:899px){#root .sidebar{width:100%}}
+    footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px solid var(--border)}
+    select{font:inherit;min-height:44px;background:var(--bg);color:var(--text)}
+    </style>
+    <div id="root" class="sb-open"></div>
+    <footer><label for="theme">${text("Theme","主題")}</label><select id="theme">
+      <option value="system">${text("System","跟隨系統")}</option>
+      <option value="light">${text("Light","淺色")}</option><option value="dark">${text("Dark","深色")}</option>
+    </select><span id="note"></span></footer>
+    <script nonce="__NONCE__">globalThis.previewNonce="${nonce}";${js}<\/script>`;
+  window.addEventListener("message", remember);
+  frame.addEventListener("load", () => {
+    frame.contentWindow.postMessage({ type:"init", items, values, nonce, lang:document.documentElement.lang }, "*");
+    timer = setTimeout(poll, 3000);
+    frame.addEventListener("load", stop, { once:true });
+  }, { once:true });
+  document.body.append(frame);
+}
+window.addEventListener("pagehide",stop);
+start().catch(stop);
+</script>
+</html>

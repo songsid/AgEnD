@@ -107,6 +107,14 @@ describe("Settings → Web, as rendered", () => {
     expect(w.webWrites().map(s => s.body)).toEqual([{ session: { local: { absolute_hours: 24, idle_hours: 6 } }, web_terminal: { enabled: false, ttl_minutes: 5 } }]);
   });
 
+  it("keeps dashboard previews off until explicitly enabled", async () => {
+    const w = await open({}, "web-dashboard");
+    expect(w.$("webDashboardPreview").checked).toBe(false);
+    await w.check(w.$("webDashboardPreview"), true);
+    await w.review(); await w.apply();
+    expect(w.webWrites().map(s => s.body)).toEqual([{ dashboard_preview: true }]);
+  });
+
   it("#2122 / M-3278: Usage report over the public link — on by default; unticking it stages exactly that key; it says it applies at once", async () => {
     const w = await open({}, "web-dashboard");
     expect(w.$("webUsagePublic").checked).toBe(true);

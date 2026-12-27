@@ -45,7 +45,7 @@ export interface ValidationIssue {
 }
 
 /** Every key `web:` takes (WebConfig, checked both ways at compile time): anything else is a typo or a guess, ignored. */
-const WEB_KEYS = ["experimental", "public_link", "echo_to_channel", "usage_panel", "usage_report_on_public_link", "log_tab", "log_thinking", "provider_secrets", "allowed_hosts", "view_access",
+const WEB_KEYS = ["dashboard_preview", "experimental", "public_link", "echo_to_channel", "usage_panel", "usage_report_on_public_link", "log_tab", "log_thinking", "provider_secrets", "allowed_hosts", "view_access",
   "notify_login", "notice_delivery", "session", "preview", "preview_port", "preview_origin", "preview_on_public_link", "preview_cdn", "themes", "appearance", "upload_max_file_mb", "upload_max_total_mb", "guests", "verified_authority", "search", "chat_archive", "office_share", "page_share", "office_levels", "login_qr", "chat_copy"] as const satisfies ReadonlyArray<keyof WebConfig>;
 const WEB_KEYS_COMPLETE: Exclude<keyof WebConfig, typeof WEB_KEYS[number]> extends never ? true : never = true;
 void WEB_KEYS_COMPLETE;
@@ -453,6 +453,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
         ? "web.access is not a setting; fleet admins come from channel(s).access.allowed_users — ignored"
         : `unknown key (known: ${WEB_KEYS.join(", ")}) — ignored`);
     }
+    if (config.web.dashboard_preview !== undefined && typeof config.web.dashboard_preview !== "boolean") err("web.dashboard_preview", "must be a boolean");
     if (config.web.experimental !== undefined) {
       if (!isObj(config.web.experimental)) err("web.experimental", "must be a mapping");
       else {
