@@ -85,11 +85,13 @@ describe("DeliveryOutbox.lastAgentTurn", () => {
 describe("the compact sidebar's time and context share (app.css)", () => {
   // M-4428 (the user 12-12): the time and the context share keep their room, left-aligned in one column; the name takes
   // what is left and ellipsizes (it no longer keeps 40 % at the time's cost).
-  it("the row's one item keeps its room; the name gives way", async () => {
+  it("the time and % keep their room in a left-aligned column; the name gives way", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8");
-    expect(css).toContain(".inst-nav.compact .inst-line { flex: 1; min-width: 0; }");
-    expect(css).toMatch(/\.inst-item \{ flex: none;/);   // M-5731: one item, no measured column
+    expect(css).toContain(".inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }");
+    expect(css).toContain(".inst-nav.compact .inst-line { min-width: 0; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }");   // M-4452: the rows' own, measured
+    expect(css).toContain(".inst-nav.compact .inst-meta > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }");
   });
 });
 

@@ -44,12 +44,7 @@ const name = (v: unknown): v is string => typeof v === "string" && v.length >= 1
  * control character is refused as before, and an instance's own name never takes it.
  */
 export const TEAM_GROUP_PREFIX = "\u0001team:";
-/** M-5731: a group an admin made, by its id (instance-nav.js OWN_GROUP): no tag or team can be it; its name is in nav.groups. */
-export const OWN_GROUP_PREFIX = "\u0001own:";
-const ownGroupId = (v: unknown): v is string => typeof v === "string" && /^[a-z0-9]{1,16}$/.test(v);
-export const MAX_OWN_GROUPS = 50, MAX_GROUP_NAME = 60;
-const groupName = (v: unknown): v is string => name(v) || (typeof v === "string" && ((v.startsWith(TEAM_GROUP_PREFIX) && name(v.slice(TEAM_GROUP_PREFIX.length)))
-  || (v.startsWith(OWN_GROUP_PREFIX) && ownGroupId(v.slice(OWN_GROUP_PREFIX.length)))));
+const groupName = (v: unknown): v is string => name(v) || (typeof v === "string" && v.startsWith(TEAM_GROUP_PREFIX) && name(v.slice(TEAM_GROUP_PREFIX.length)));
 /** Only the listed fields, each present: an extra field is a value this version does not understand. */
 function exactly(v: Record<string, unknown>, fields: string[]): boolean {
   const keys = Object.keys(v);
@@ -98,10 +93,9 @@ const FAVORITES = "nav.favorites";
  * #2855: the preferences a guest keeps as its own — on the host, in its account's bucket (`person:<connection>:<user>`),
  * the same on every device, and gone when the admin removes the guest. The rest of a guest's page follows the host's look.
  */
-export const GUEST_OWN_PREF_KEYS: readonly string[] = Object.freeze(["theme", "lang", FAVORITES, "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName", "nav.rowItem"]);
+export const GUEST_OWN_PREF_KEYS: readonly string[] = Object.freeze(["theme", "lang", FAVORITES, "nav.sort", "nav.filter", "nav.density", "nav.densityPhone", "nav.compactName"]);
 const GUEST_OWN: ReadonlySet<string> = new Set(GUEST_OWN_PREF_KEYS);
 
-const ROW_ITEMS: ReadonlySet<string> = new Set(["auto", "reply", "context", "cli", "model", "none"]);
 /** The status chips of the sidebar filter (src/ui/shared/instance-nav.js STATUS_FACETS). */
 const STATUS_FACETS = new Set(["working", "needs", "starting", "idle", "stopped", "crashed"]);
 
@@ -121,25 +115,6 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
       if (groupRow ? row.group_name !== null : !groupName(row.group_name)) return bad("nav.order: group_name null for a group, the group's name for an instance");
     }
     return v;
-  }],
-  // M-5731: set once an admin has arranged the list by hand. `own`: the groups they made. `placed`: the agents they put into a
-  // group other than their automatic one, and only those: every other agent goes on following its team or tag. Shared by all
-  // admins, as nav.order; no guest gets it.
-  ["nav.groups", (v) => {
-    if (!plain(v) || !exactly(v, ["own", "placed"]) || !Array.isArray(v.own) || v.own.length > MAX_OWN_GROUPS || !Array.isArray(v.placed) || v.placed.length > 1000) return bad(`nav.groups: { own, placed }, at most ${MAX_OWN_GROUPS} own groups and 1000 agents`);
-    const ids = new Set<string>(), names = new Set<string>();
-    for (const g of v.own) {
-      if (!plain(g) || !exactly(g, ["id", "name"]) || !ownGroupId(g.id) || ids.has(g.id)) return bad("nav.groups: own groups of id and name, each id once (1–16 of a–z and 0–9)");
-      if (!noCtrl(g.name, MAX_GROUP_NAME) || !g.name || g.name.trim() !== g.name || names.has(g.name.toLowerCase())) return bad(`nav.groups: each name once, 1–${MAX_GROUP_NAME} characters, no spaces around it`);
-      ids.add(g.id); names.add(g.name.toLowerCase());
-    }
-    const agents = new Set<string>();
-    for (const p of v.placed) {
-      if (!plain(p) || !exactly(p, ["name", "group"]) || !name(p.name) || agents.has(p.name) || !groupName(p.group)) return bad("nav.groups: placed agents of name and group, each agent once");
-      if (p.group.startsWith(OWN_GROUP_PREFIX) && !ids.has(p.group.slice(OWN_GROUP_PREFIX.length))) return bad("nav.groups: an agent placed in an own group that isn't there");
-      agents.add(p.name);
-    }
-    return { own: v.own.map((g) => ({ id: g.id, name: g.name })), placed: v.placed.map((p) => ({ name: p.name, group: p.group })) };
   }],
   ["nav.collapsed", (v) => uniqueStrings(v, 200, groupName, "nav.collapsed")],
   // #2179: how the sidebar sorts — the person's own order (custom, the default), or the last reply first (recent); in
@@ -235,8 +210,6 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   ["nav.density", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.density: detailed or compact"))],
   // M-3252: the phone drawer's own (nav.density is the desktop sidebar's); unset: each layout's default (desktop compact, phone detailed).
   ["nav.densityPhone", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.densityPhone: detailed or compact"))],
-  // M-5731: the one thing a row of the agent list shows after the name (instance-nav.js ROW_ITEMS); unset: what matters now.
-  ["nav.rowItem", (v) => (ROW_ITEMS.has(v as string) ? v : bad("nav.rowItem: auto, reply, context, cli, model or none"))],
   ["nav.compactName", (v) => (v === "nickname" || v === "instance" ? v : bad("nav.compactName: nickname or instance"))],
   // #1722: which name leads where the web shows an instance — its nickname (display name) or its real instance name.
   ["names.primary", (v) => (v === "nickname" || v === "instance" ? v : bad("names.primary: nickname or instance"))],

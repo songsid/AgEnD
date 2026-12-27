@@ -423,16 +423,12 @@ describe("the sidebar", () => {
   it("an ACP agent's row carries the ACP badge and says so in its tooltip; a terminal agent's does not", async () => {
     stepAnswers = [ON()];
     const pg = await logApp([live("agy"), live("plain", { cli_adapter: "tmux", pane_view: true })]);
-    const nav = await import("/assets/instance-nav.js"), before = nav.sidebarDensityStore.get();
-    expect(pg.root.querySelector("#instanceList .mode-badge"), "M-5731: a compact row leaves it to the tooltip").toBeNull();
-    nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
     const rows = pg.root.querySelectorAll("#instanceList a.inst");
     const by = (name: string) => rows.find((a: any) => a.getAttribute("href").endsWith(`/${name}`)) as any;
     expect(text(by("agy").querySelector(".mode-badge"))).toBe("ACP");
     expect(by("agy").getAttribute("title")).toContain("Mode: ACP (no terminal)");
     expect(by("plain").querySelector(".mode-badge")).toBeNull();
     expect(by("plain").getAttribute("title")).not.toContain("Mode:");
-    nav.sidebarDensityStore.set(before);
   });
   it("an ACP agent with unverified behaviours shows the unverified badge in the sidebar and ModeBadge with translated gate labels (never raw gate IDs)", async () => {
     stepAnswers = [ON()];

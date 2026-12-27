@@ -35,9 +35,9 @@ afterEach(async () => { prefs.discardHeldPrefs(); releasePrefs(); await p.unmoun
 afterAll(() => { p.restore(); vi.unstubAllGlobals(); });
 
 describe("M-3164 Display in the sort popover", () => {
-  it("is the section below Sort and Favorites, with Detailed and Compact as radios like theirs", async () => {
+  it("is the third section, below Sort and Favorites, with Detailed and Compact as radios like theirs", async () => {
     await p.mount(h(Preview)); await openMenu();
-    expect([...menu().querySelectorAll("legend")].map((l: any) => l.textContent)).toEqual(["Each row shows", "Sort the list", expect.any(String), "Display", "Compact row name", "Phone sidebar"]);
+    expect([...menu().querySelectorAll("legend")].map((l: any) => l.textContent)).toEqual(["Sort the list", expect.any(String), "Display", "Compact row name", "Phone sidebar"]);
     expect(own(section())).toEqual(["Detailed", "Compact"]);
     expect(radio("detailed").checked).toBe(true); expect(radio("compact").checked).toBe(false);
   });

@@ -28,9 +28,6 @@ import { identityClasses, identityOf, paintIdentity, useIdentityColors } from ".
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
 import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
-import { asSeen, handDepths, placeAgent, placeSection, sameArrangement, sectionOf, stepAgent, stepSection, takeBack, takeBackSection } from "./nav-arrange.js";
-import { confirmDialog } from "./ui-confirm.js";
-import { toast } from "./ui-toast.js";
 export { MAX_FAVORITES, firstCharacter };
 
 // M-4827: the filter button's name, here with its only reader (never in the shared view strings a stale tab may hold).
@@ -71,8 +68,6 @@ const nameOf = (it) => (it && (it.name != null ? it.name : it.instance_name)) ||
 // ── Groups, labels, the filter ──
 /** A team's group key: no tag can be it (a group name is never a control character), so a tag named like a team stays apart. */
 export const TEAM_GROUP = "\u0001team:";
-/** M-5731: a group an admin made, by its id; its name is in nav.groups (web-prefs.ts OWN_GROUP_PREFIX). */
-export const OWN_GROUP = "\u0001own:";
 /**
  * #2172: an agent in a team (fleet.yaml `teams.<name>.members`; `teams` on a status or roster row, in fleet.yaml's
  * order) sits under its first team, whatever its tags say; one in no team under its first tag; a ClassicBot room under
@@ -92,9 +87,8 @@ export function groupKind(g) {
   if (g.startsWith(TEAM_GROUP)) return "team";
   return g === "Other" || g === "Classic" || g.charCodeAt(0) < 32 ? null : "tag";
 }
-const isOwnGroup = (g) => typeof g === "string" && g.startsWith(OWN_GROUP);
 /** A group's heading: a team's name; the fallback group ("Other") in the page's language; a tag as it is. */
-export function groupLabel(g) { return isOwnGroup(g) ? navStore.get().groups.own.find((o) => OWN_GROUP + o.id === g)?.name ?? "" : g === "Other" ? tn("groupOther") : groupKind(g) === "team" ? g.slice(TEAM_GROUP.length) : g; }
+export function groupLabel(g) { return g === "Other" ? tn("groupOther") : groupKind(g) === "team" ? g.slice(TEAM_GROUP.length) : g; }
 /** #2172: what a group is, said on its heading — a team's icon, or "#" before a tag — so the grouping can be read. */
 export function GroupMark({ group }) {
   const kind = groupKind(group);
@@ -207,7 +201,6 @@ export function instanceTooltip(it) {
 // ── The order (drag), folded groups and filter: host preferences since #1665 (nav.*), cached in this browser ──
 const SIDEBAR_ORDER_KEY = "agend_view_sidebar_order";   // View's key since #999: everyone's arrangement carries over
 const COLLAPSED_KEY = "agend_instance_collapsed";
-const GROUPS_KEY = "agend_nav_groups";     // M-5731
 const FILTER_KEY = "agend_instance_filter";
 const FAVORITES_KEY = "agend_favorites";   // #1664
 const SORT_KEY = "agend_nav_sort";         // #2179
@@ -231,19 +224,6 @@ function readOrder() {
   } catch { /* ignore invalid browser-local state */ }
   return { groups, insts };
 }
-const NOT_ARRANGED = Object.freeze({ arranged: false, own: Object.freeze([]), placed: new Map() });
-/** M-5731: { arranged, own: [{ id, name }], placed: Map(agent → group key) }; `arranged`: an admin has arranged the list by hand.
- *  Never on a guest's page: this browser may still keep what an admin saw in it before, own groups' names included. */
-function readGroups() {
-  if (guestPage()) return NOT_ARRANGED;
-  try {
-    const g = JSON.parse(inForce("nav.groups", GROUPS_KEY) || "null");
-    if (!g || typeof g !== "object") return NOT_ARRANGED;
-    const own = (Array.isArray(g.own) ? g.own : []).filter((o) => o && typeof o.id === "string" && typeof o.name === "string").map(({ id, name }) => ({ id, name }));
-    const placed = (Array.isArray(g.placed) ? g.placed : []).filter((p) => p && typeof p.name === "string" && typeof p.group === "string");
-    return { arranged: true, own, placed: new Map(placed.map((p) => [p.name, p.group])) };
-  } catch { return NOT_ARRANGED; }
-}
 function readCollapsed() {
   try { const a = JSON.parse(inForce("nav.collapsed", COLLAPSED_KEY) || "[]"); return new Set(Array.isArray(a) ? a.filter((x) => typeof x === "string") : []); } catch { return new Set(); }
 }
@@ -264,20 +244,12 @@ function readSort() {
 function readFavorites() {
   try { const a = JSON.parse(inForce("nav.favorites", FAVORITES_KEY) || "[]"); return Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === "string"))] : []; } catch { return []; }
 }
-/** Display order: this browser's saved order first, then new groups/instances by tag and name. M-5731: `arrangement` (readGroups):
- *  an agent placed by hand is in that group, and every group an admin made is there, empty ones too. */
-export function computeOrder(roster, order, arrangement = null) {
+/** Display order: this browser's saved order first, then new groups/instances by tag and name. */
+export function computeOrder(roster, order) {
   const groups = new Map();
   // M-4350 PR 2: a sub-topic sits in its parent's group (nested under it there), whatever its own tags say.
   const rosterBy = new Map(roster.map((it) => [nameOf(it), it]));
-  const own = new Set((arrangement?.own || []).map((o) => OWN_GROUP + o.id));
-  const groupFor = (it) => {
-    const p = rosterBy.get(subTopicParent(it)), root = p && !subTopicParent(p) ? p : it, placed = arrangement?.placed.get(nameOf(root));
-    return placed && (!isOwnGroup(placed) || own.has(placed)) ? placed : groupOf(root);
-  };
-  for (const g of own) groups.set(g, []);
-  // An automatic group whose agents were all placed elsewhere is still there to put one back (drawn in Edit).
-  if (arrangement?.placed.size) for (const it of roster) if (!subTopicParent(it) && !groups.has(groupOf(it))) groups.set(groupOf(it), []);
+  const groupFor = (it) => { const p = rosterBy.get(subTopicParent(it)); return groupOf(p && !subTopicParent(p) ? p : it); };
   for (const it of roster) { const g = groupFor(it); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
   const gidx = (g) => (order.groups.has(g) ? order.groups.get(g) : Infinity);
   const groupNames = [...groups.keys()].sort((a, b) => {
@@ -298,11 +270,22 @@ export function computeOrder(roster, order, arrangement = null) {
   }
   return { groupNames, instByGroup };
 }
+function moveIn(arr, moving, target, before) {
+  if (!arr) return;
+  const from = arr.indexOf(moving);
+  if (from === -1) return;
+  arr.splice(from, 1);
+  let to = arr.indexOf(target);
+  if (to === -1) { arr.push(moving); return; }
+  if (!before) to += 1;
+  arr.splice(to, 0, moving);
+}
+
 /** The list's state for the page's life: this browser's order, folded groups and filter (each also kept in storage). */
-export const navStore = createStore({ order: readOrder(), groups: readGroups(), collapsed: readCollapsed(), filter: readFilter(), favorites: readFavorites(), sort: readSort() });
+export const navStore = createStore({ order: readOrder(), collapsed: readCollapsed(), filter: readFilter(), favorites: readFavorites(), sort: readSort() });
 /** Read them again from this browser's storage — what a page load does (the store above is made that way). */
 export function loadNavPrefs() {
-  navStore.set({ order: readOrder(), groups: readGroups(), collapsed: readCollapsed(), filter: readFilter(), favorites: readFavorites(), sort: readSort() });
+  navStore.set({ order: readOrder(), collapsed: readCollapsed(), filter: readFilter(), favorites: readFavorites(), sort: readSort() });
   namesStore.set({ primary: readNamesPrimary() });
 }
 /** #2179: change how the list sorts ({ mode?, favs? }): the same on every page and device. */
@@ -319,7 +302,7 @@ export function setNavFilter(patch) {
 }
 function setCollapsed(collapsed) { navStore.set({ collapsed }); savePref("nav.collapsed", [...collapsed]); }
 // Another device rearranged, folded or filtered: this page's list follows (its cache is already updated).
-onPrefsChanged((keys) => { if (keys.has("nav.order") || keys.has("nav.groups") || keys.has("nav.collapsed") || keys.has("nav.filter") || keys.has("nav.favorites") || keys.has("nav.sort")) loadNavPrefs(); });
+onPrefsChanged((keys) => { if (keys.has("nav.order") || keys.has("nav.collapsed") || keys.has("nav.filter") || keys.has("nav.favorites") || keys.has("nav.sort")) loadNavPrefs(); });
 
 // ── #1664: favorites — starred instances, pinned at the top in the order they were starred (or moved) ──
 /** The favorites that are instances now (`known`: the names listed): what is shown, and the base of every change — so
@@ -349,27 +332,12 @@ const FAV_GROUP = "\u0000favorites";
 const GENERAL_GROUP = "\u0000general";
 /** #1936: the open instance, pinned on top while a filter is on. */
 const PINNED_GROUP = "\u0000pinned";
-/**
- * M-5731: save the list as arranged by hand (nav-arrange.js: { sections, members }) — the order, the groups admins made, and
- * the agents placed outside their automatic group. `autoOf`: an agent's automatic group. `orderOnly`: a reader who isn't signed
- * in keeps an order in this browser, within the automatic groups.
- */
-function saveArrangement({ sections, members }, own, autoOf, orderOnly = false) {
-  const rows = [], placed = new Map();
-  sections.forEach((g, i) => rows.push({ item_type: "group", item_name: g, sort_index: i, group_name: null }));
-  for (const g of sections) (members.get(g) || []).forEach((n, j) => {
-    rows.push({ item_type: "instance", item_name: n, sort_index: j, group_name: g });
-    if (autoOf(n) !== g) placed.set(n, g);
-  });
+function persistOrder(groupNames, instByGroup) {
+  const rows = [];
+  groupNames.forEach((g, i) => rows.push({ item_type: "group", item_name: g, sort_index: i, group_name: null }));
+  for (const g of groupNames) (instByGroup.get(g) || []).forEach((n, j) => rows.push({ item_type: "instance", item_name: n, sort_index: j, group_name: g }));
   savePref("nav.order", rows);
-  if (!orderOnly) savePref("nav.groups", { own, placed: [...placed].map(([name, group]) => ({ name, group })) });
-  navStore.set({ order: { groups: new Map(sections.map((g, i) => [g, i])), insts: new Map(rows.filter((r) => r.item_type === "instance").map((r) => [r.item_name, r.sort_index])) },
-    ...(orderOnly ? {} : { groups: { arranged: true, own, placed } }) });
-}
-/** "Reset to automatic": no order, no own groups, no agent placed by hand; the favorites stay. */
-export function resetArrangement() {
-  savePref("nav.order", null); savePref("nav.groups", null);
-  navStore.set({ order: { groups: new Map(), insts: new Map() }, groups: NOT_ARRANGED });
+  navStore.set({ order: { groups: new Map(groupNames.map((g, i) => [g, i])), insts: new Map(rows.filter((r) => r.item_type === "instance").map((r) => [r.item_name, r.sort_index])) } });
 }
 
 // ── #1630: what stands for an instance (design: the comment on #1630) ──
@@ -455,35 +423,18 @@ export function setCompactName(value) {
 }
 onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set({ value: readCompactName() }); });
 
-// M-5731 (the user, from the 12-27 proposals): a row is its colour chip, its name and ONE thing after it — this person's choice.
-// "auto", the default: what matters now — it needs you, else something unread, else when it last answered.
-export const ROW_ITEMS = Object.freeze(["auto", "reply", "context", "cli", "model", "none"]);
-function readRowItem() {
-  const p = prefInForce("nav.rowItem"), v = p ? p.value : stored("agend_nav_row_item");
-  return ROW_ITEMS.includes(v) ? v : "auto";
-}
-export const rowItemStore = createStore({ value: readRowItem() });
-export function setRowItem(value) {
-  if (!ROW_ITEMS.includes(value)) return;
-  rowItemStore.set({ value });
-  savePref("nav.rowItem", value === "auto" ? null : value);
-}
-onPrefsChanged((keys) => { if (keys.has("nav.rowItem")) rowItemStore.set({ value: readRowItem() }); });
-
 // #5704: only the agent list. Other surfaces choose their own CLI marks.
 function readListIcons() {
   const shown = (key, local) => {
     const pref = prefInForce(key);
     return pref ? pref.value !== false : stored(local) !== "off";
   };
-  // M-5731: a compact row is chip, name and one item, so its CLI icon beside them is only for who asks for it.
-  const asked = () => { const pref = prefInForce("nav.compactCli"); return pref ? pref.value === true : stored("agend_nav_compact_cli") === "on"; };
-  return { avatar: shown("nav.avatarCli", "agend_nav_avatar_cli"), compact: asked() };
+  return { avatar: shown("nav.avatarCli", "agend_nav_avatar_cli"), compact: shown("nav.compactCli", "agend_nav_compact_cli") };
 }
 export const listIconsStore = createStore(readListIcons());
 export function setListIcon(place, shown) {
   listIconsStore.set({ [place]: shown });
-  if (place === "avatar") savePref("nav.avatarCli", shown ? null : false); else savePref("nav.compactCli", shown ? true : null);
+  savePref(place === "avatar" ? "nav.avatarCli" : "nav.compactCli", shown ? null : false);
 }
 onPrefsChanged((keys) => {
   if (keys.has("nav.avatarCli") || keys.has("nav.compactCli")) listIconsStore.set(readListIcons());
@@ -567,6 +518,12 @@ export function InstanceAvatar({ it, state, cli = false }) {
       ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}><${CliMark} backend=${it.backend} size=${12} /></span>` : null}</span>`;
 }
 
+function InstanceStatusDot({ state }) {
+  const [cls] = DOT[state] || DOT.stopped;
+  const label = dotLabel(state);
+  return html`<span class=${`inst-status dot ${cls}`} role="img" aria-label=${label} title=${label}></span>`;
+}
+
 // ── The list ──
 
 const statusText = (facet) => (facet === "needs" ? t("app.needsYou") : facet === "starting" ? t("app.statusStarting") : facet === "working" ? t("app.statusWorking") : facet === "idle" ? t("app.statusIdle")
@@ -582,12 +539,6 @@ export function replyAge(it, now = Date.now()) {
 }
 /** "just now", "2 min ago", "3 h ago", "yesterday", "4 d ago" — in the page's language. */
 /** M-4428: a compact (or phone) row's context share after its time (「11 小時前 99%」); none for a Windows agent or no share. */
-/** M-5731: a model's short name in a row ("claude-opus-5-6" → "Opus 5.6"), by the chat's rule (panel-chat.js shortModelName, which a public page can't load). */
-export function rowModelName(label) {
-  const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
-  const family = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?(?![\d.])/i.exec(s);
-  return family ? `${family[1][0].toUpperCase()}${family[1].slice(1).toLowerCase()} ${family[2]}${family[3] ? `.${family[3]}` : ""}` : s;
-}
 const ctxText = (it) => (it && it.runtime !== "windows" && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : "");
 /** M-4428: the time without its "ago" word, for a narrow row (the % is never the one cut). */
 const shortWhen = (text) => String(text || "").replace(/\s*ago$/, "").replace(/前$/, "");
@@ -625,6 +576,26 @@ export function activityText(it, replyMins, agentMins) {
 }
 /** How strong the highlight is: 1 just after a reply, down to 0 at REPLY_FRESH_MIN minutes. */
 export function replyFade(mins) { return mins == null || mins >= REPLY_FRESH_MIN ? 0 : 1 - mins / REPLY_FRESH_MIN; }
+/**
+ * M-4452 (the user 12-12): the time + % column as wide as the widest row's own time and %, not the 8.6em kept for the
+ * longest possible ("yesterday 100%"): the column sits right before the ★ (the name takes the rest), and every row's time
+ * still starts at the same x. Measured from what each row shows (its children, left-aligned, so the column's own width
+ * never feeds back), set on the list as --inst-meta-w; until measured, or with nothing to measure, the CSS keeps 8.6em.
+ */
+export function sizeMetaColumn(listEl) {
+  if (!listEl || !listEl.querySelectorAll || !listEl.style || typeof listEl.style.setProperty !== "function") return;
+  let widest = 0;
+  for (const meta of listEl.querySelectorAll(".inst-meta")) {
+    const shown = [...meta.children].filter(k => typeof k.getClientRects === "function" && k.getClientRects().length > 0);
+    if (!shown.length) continue;
+    const first = shown[0].getBoundingClientRect(), last = shown[shown.length - 1].getBoundingClientRect();
+    widest = Math.max(widest, last.right - first.left);
+  }
+  const value = widest > 0 ? `${Math.ceil(widest)}px` : "";
+  const now = typeof listEl.style.getPropertyValue === "function" ? listEl.style.getPropertyValue("--inst-meta-w") : null;
+  if (now === value) return;
+  if (value) listEl.style.setProperty("--inst-meta-w", value); else listEl.style.removeProperty("--inst-meta-w");
+}
 /** The highlight's strength on the row, through the CSSOM (style-src has no 'unsafe-inline'). */
 function paintReply(el, fade) {
   if (!el) return;
@@ -682,25 +653,8 @@ function FilterMenu({ groups, flip, reset }) {
   </div>`;
 }
 
-/** M-5731: a group's name, typed in its place: Enter saves, Escape leaves it as it was; a name in use says so and stays open. */
-function GroupNameField({ value, save, done }) {
-  const [text, setText] = useState(value), [why, setWhy] = useState("");
-  const field = useRef(null), closed = useRef(false);      // leaving the page, the field may still lose its focus: once is enough
-  useLayoutEffect(() => { field.current?.focus(); field.current?.select?.(); }, []);
-  const close = () => { closed.current = true; done(); };
-  const finish = () => { if (closed.current) return; const no = save(text); if (no) setWhy(no); else close(); };
-  return html`<div class="v-group-name"><input ref=${field} type="text" maxlength="60" autocomplete="off" value=${text} aria-label=${tn("arrGroupName")} placeholder=${tn("arrGroupName")}
-      aria-invalid=${why ? "true" : undefined} onInput=${(e) => { setText(e.target.value); setWhy(""); }} onBlur=${finish}
-      onKeyDown=${(e) => { if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); finish(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} />
-    ${why ? html`<p class="note err" role="alert">${why}</p>` : null}</div>`;
-}
-/** M-5731: how high the View menu may be, of the `room` below its button: a bit over half, so the list shows what a choice does; never under 240 px while there is room, so what a row shows is offered whole. */
-export const viewMenuHeight = (room) => Math.max(0, Math.min(room, Math.max(240, Math.round(room * 0.55))));
-/**
- * M-5731: the View menu — what each row shows, and (as the sort menu it was since #2179) how the list sorts and is drawn. The
- * button is coloured while the list is sorted by reply, as before.
- */
-function ViewMenu({ sort, phone = false }) {
+/** #2179: the sort button and its menu — how the list sorts, said on the button. */
+function SortMenu({ sort, phone = false }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   const popup = useRef(null);
@@ -713,7 +667,7 @@ function ViewMenu({ sort, phone = false }) {
       if (menu.ownerDocument.defaultView?.getComputedStyle?.(menu).position === "fixed") { menu.style.removeProperty("max-height"); return; }
       const clip = menu.closest(".side-section")?.getBoundingClientRect();
       const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
-      menu.style.maxHeight = `${viewMenuHeight(bottom - menu.getBoundingClientRect().top - 8)}px`;
+      menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`;
     };
     fit(); window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
     return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
@@ -740,9 +694,6 @@ function ViewMenu({ sort, phone = false }) {
   const leadingName = useStore(namesStore).primary;
   const compactName = useStore(compactNameStore).value ?? leadingName;
   const drawer = useStore(phoneDrawerStore).value;   // M-3212
-  const shows = useStore(rowItemStore).value;
-  const { groups, order } = useStore(navStore), arranged = groups.arranged || order.groups.size > 0;
-  const reset = async () => { setOpen(false); if (await confirmDialog({ message: tn("arrResetAsk"), confirmLabel: tn("arrResetYes") })) resetArrangement(); };
   const drawerRadio = (value, label) => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-drawer" value=${value}
       checked=${drawer === value} onChange=${() => setPhoneDrawer(value)} /><span>${label}</span></label>`;
   const densityRadio = (value, label) => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-density" value=${value}
@@ -752,29 +703,25 @@ function ViewMenu({ sort, phone = false }) {
   // M-3212: `phone` — the same menu from an icon beside the phone drawer's filter (its list header, with the chip, is hidden there).
   return html`<div class=${`nav-sort${phone ? " nav-sort-phone" : ""}`} ref=${box}>
     ${phone ? html`<button type="button" class=${`icon-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
-      aria-label=${`${tn("viewMenu")} · ${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("viewMenu")} onClick=${() => setOpen(!open)}><${Icon} name="eye" /></button>`
+      aria-label=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" /></button>`
     : html`<button type="button" class=${`chip-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
-      title=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} onClick=${() => setOpen(!open)}><${Icon} name="eye" size=${12} /><span>${tn("viewMenu")}</span></button>`}
+      title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" size=${12} /><span>${tn(recent ? "sortRecent" : "sortCustom")}</span></button>`}
     ${open && phone ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>` : null}
-    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("viewMenu")}>
-      <fieldset class="nav-row-shows nav-sort-pairs"><legend>${tn("rowShows")}</legend>
-        ${ROW_ITEMS.map((value) => html`<label key=${value} class="nav-sort-opt"><input type="radio" name="nav-row-item" value=${value}
-          checked=${shows === value} onChange=${() => setRowItem(value)} /><span>${tn(`rowItem_${value}`)}${value === "auto" ? html`<span class="nav-sort-hint">${tn("rowItemAutoHint")}</span>` : null}</span></label>`)}</fieldset>
+    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("sortTitle")}>
       <fieldset><legend>${tn("sortTitle")}</legend>
         ${radio("mode", "custom", tn("sortCustom"), tn("sortCustomHint"))}
-        ${radio("mode", "recent", tn("sortRecent"), tn("sortRecentHint"))}
-        ${arranged && prefsWritable("nav.order") ? html`<button type="button" class="nav-reset" onClick=${() => void reset()}>${tn("arrReset")}</button>` : null}</fieldset>
+        ${radio("mode", "recent", tn("sortRecent"), tn("sortRecentHint"))}</fieldset>
       <fieldset><legend>${tn("sortFavs")}</legend>
         ${radio("favs", "fixed", tn("sortFavsFixed"), "")}
         ${radio("favs", "recent", tn("sortFavsRecent"), "")}</fieldset>
-      <fieldset class="nav-sort-pairs"><legend>${tn("sortDisplay")}</legend>
+      <fieldset><legend>${tn("sortDisplay")}</legend>
         ${densityRadio("detailed", tn("sortDisplayDetailed"))}
         ${densityRadio("compact", tn("sortDisplayCompact"))}
-        <fieldset class="nav-sort-sub nav-sort-pairs"><legend>${t("app.compactName")}</legend>
+        <fieldset class="nav-sort-sub"><legend>${t("app.compactName")}</legend>
           ${["nickname", "instance"].map(value => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-compact-name" value=${value}
             checked=${compactName === value} onChange=${() => setCompactName(value)} /><span>${t(value === "nickname" ? "app.compactNickname" : "app.compactInstance")}</span></label>`)}</fieldset>
         ${/* M-3212: a phone's only (app.css hides it from 900 px): the drawer's width, this browser's own. */ ""}
-        <fieldset class="nav-sort-sub nav-sort-pairs nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
+        <fieldset class="nav-sort-sub nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
           ${drawerRadio("full", tn("sortPhoneDrawerFull"))}
           ${drawerRadio("narrow", tn("sortPhoneDrawerNarrow"))}</fieldset></fieldset>
     </div>` : null}
@@ -885,7 +832,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const compact = density.value === "compact";
   const icons = useStore(listIconsStore);
   const compactName = useStore(compactNameStore).value;
-  const shows = useStore(rowItemStore).value;   // M-5731: the one thing a row shows after the name
   useIdentityColors();                  // #1958: repaint when the host's colour settings or the themes switch change
   const filterRef = useRef(null);
   const list = useRef(null);
@@ -917,10 +863,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
   const { roots, children, parentOf } = topicFamilies(items, byName);
-  // M-5731: only an admin's page is arranged. A guest or a reader who isn't signed in has the automatic groups, whatever an admin's
-  // page left in this browser.
-  const arrangement = viewOnly || guestPage() ? NOT_ARRANGED : nav.groups;
-  const { groupNames, instByGroup } = computeOrder(roots, nav.order, arrangement);
+  const { groupNames, instByGroup } = computeOrder(roots, nav.order);
   const topics = useTopicState(route?.panel === "chat" && parentOf.has(active) ? byName.get(active) : null);
   // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
   // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
@@ -970,20 +913,18 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const listed = shown.groups.map(({ group, names }) => ({
     group, names: [...new Set(names.map(n => parentOf.get(n) || n))].filter(n => n !== pinned),
   })).filter(x => x.names.length);
-  // M-5731: an admin's own group is there without agents too, to drag one into; in Edit also an automatic group
-  // that has none left because they were placed elsewhere (not one that only holds the General or favorites).
-  const leftBy = editing && canStar ? new Set([...arrangement.placed.keys()].filter((n) => byName.has(n)).map((n) => groupOf(byName.get(n)))) : new Set();
-  const drawn = shown.active || recent || guest || viewOnly ? listed
-    : shownGroups.map((g) => listed.find((x) => x.group === g) || (isOwnGroup(g) || leftBy.has(g) ? { group: g, names: [] } : null)).filter(Boolean);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
+  // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
+  // list's width changes (a narrow row shows the short time).
   const updateEdge = el => {
     if (el) el.toggleAttribute("data-more-below", el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 1);
   };
-  useLayoutEffect(() => { updateEdge(list.current); });
+  const measure = el => { sizeMetaColumn(el); updateEdge(el); };
+  useLayoutEffect(() => { measure(list.current); });
   useLayoutEffect(() => {
     const el = list.current;
     if (!el || typeof ResizeObserver !== "function") return undefined;
-    const ro = new ResizeObserver(() => updateEdge(el));
+    const ro = new ResizeObserver(() => measure(el));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -991,103 +932,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const toggle = (g) => { const c = new Set(navStore.get().collapsed); if (c.has(g)) c.delete(g); else c.add(g); setCollapsed(c); };
   // From the store, not this render's copy: two clicks before the next render must both count.
   const flip = (key, value) => { const cur = new Set(navStore.get().filter[key]); if (cur.has(value)) cur.delete(value); else cur.add(value); setNavFilter({ [key]: [...cur] }); };
-  // M-5731: arranging by hand — an agent to any place in any group, a group among the groups; by drag or with Alt + ↑ ↓ (and
-  // Shift: a whole group further). Only the full list in its own order: a filtered one, or one sorted by reply, would be
-  // ambiguous (#2179). Favorites and the General keep their own places. Sub-topics travel with their agent.
-  const canOrder = !shown.active && !guest && !recent, movable = (n) => !favSet.has(n) && n !== generalName;
-  const managerOf = (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined);
-  const autoOf = (name) => groupOf(byName.get(name));
-  // The list as it stands: arranged by hand, its own order; until then what is seen, reports under their manager.
-  const standingNow = () => ({ sections: [...groupNames], members: new Map(groupNames.map((g) => { const names = instByGroup.get(g) || [];
-    // What is seen is the tree of the rows drawn here: a favorite's or the General's place in it is their own.
-    return [g, arrangement.arranged ? [...names] : asSeen(names, movable, reportingTree(names.filter(movable), (n) => n, managerOf).ordered.map((x) => x.item))]; })) });
-  const latest = useRef(null), opener = useRef(null), stepped = useRef(null), refocus = useRef(null);
-  latest.current = { standingNow, own: arrangement.own, autoOf };
-  const [said, setSaid] = useState("");
-  const [naming, setNaming] = useState(null);           // { key: the group renamed, or null: a new one }
-  useLayoutEffect(() => {                               // a row moved to another group is a new element: the keyboard stays on it
-    const at = refocus.current;
-    if (!at) return;
-    refocus.current = null;
-    const el = [...(list.current?.querySelectorAll(at.type === "group" ? "[data-group]" : "[data-agent-row]") || [])]
-      .find((x) => x.getAttribute(at.type === "group" ? "data-group" : "data-agent-row") === at.name && !x.closest(".v-pinned"));
-    (el?.matches("button") ? el : el?.querySelector("a.inst"))?.focus({ preventScroll: true });
-    el?.scrollIntoView?.({ block: "nearest" });
-  });
-  const save = (next) => saveArrangement(next, latest.current.own, latest.current.autoOf, viewOnly);
-  const isDrawn = (g) => drawn.some((x) => x.group === g);
-  /** What Undo needs of the list before a move: also the saved values, so taking back the very first move leaves the list automatic. */
-  const beforeMove = () => ({ list: standingNow(), order: nav.order, groups: arrangement, saved: inForce("nav.order", SIDEBAR_ORDER_KEY) });
-  const undo = (item, before) => {
-    const now = latest.current.standingNow(), back = item.type === "group" ? takeBackSection(now, before.list, item.name) : takeBack(now, before.list, item.name);
-    if (!back) return;
-    if (before.groups.arranged || !sameArrangement(back, before.list)) { save(back); return; }
-    savePref("nav.order", before.saved ? JSON.parse(before.saved) : null); if (!viewOnly) savePref("nav.groups", null);
-    navStore.set({ order: before.order, ...(viewOnly ? {} : { groups: before.groups }) });
-  };
-  const nameText = (n) => { const it = byName.get(n); return it ? namesOf(it, names.primary).primary : n; };
-  const offerUndo = (item, before, next) => {
-    const to = item.type === "group" ? null : sectionOf(next, item.name), from = item.type === "group" ? null : sectionOf(before.list, item.name);
-    toast(item.type === "group" ? tn("arrGroupMoved", { group: groupLabel(item.name) }) : to !== from ? tn("arrMovedTo", { name: nameText(item.name), group: groupLabel(to) }) : tn("arrMoved", { name: nameText(item.name) }),
-      true, { duration: 8000, action: { label: tn("arrUndo"), onClick: () => undo(item, before) } });
-  };
-  const step = (e, item) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    e.preventDefault(); e.stopPropagation();
-    if (!canOrder) { if (!guest) toast(tn(recent ? "arrRecent" : "arrFiltered"), false); return; }
-    const delta = e.key === "ArrowUp" ? -1 : 1, before = beforeMove();
-    const next = item.type === "group" ? stepSection(before.list, item.name, delta, isDrawn) : stepAgent(before.list, item.name, delta, { jump: e.shiftKey, shown: movable, drawn: isDrawn });
-    if (!next || (viewOnly && item.type !== "group" && sectionOf(next, item.name) !== sectionOf(before.list, item.name))) return;
-    refocus.current = item;
-    if (item.type !== "group") {
-      const g = sectionOf(next, item.name), inGroup = next.members.get(g).filter(movable);
-      if (nav.collapsed.has(g)) toggle(g);
-      setSaid(tn("arrStanding", { name: nameText(item.name), group: groupLabel(g), place: inGroup.indexOf(item.name) + 1, of: inGroup.length }));
-    } else setSaid(tn("arrGroupMoved", { group: groupLabel(item.name) }));
-    save(next);
-    // One Undo for a run of steps, back to where the run began.
-    const run = stepped.current?.item.name === item.name && stepped.current.item.type === item.type ? stepped.current : { item, before };
-    if (stepped.current && stepped.current !== run) { clearTimeout(stepped.current.timer); }
-    clearTimeout(run.timer);
-    run.timer = setTimeout(() => { stepped.current = null; if (!sameArrangement(next, run.before.list)) offerUndo(item, run.before, next); }, 1200);
-    stepped.current = run;
-  };
-  const marks = ["drop-before", "drop-after", "drop-into"], unmark = (el) => { el.classList.remove(...marks); clearTimeout(opener.current); opener.current = null; };
-  /** Where a drop on `item` puts what is dragged; null: not here. item: an agent's row, a group's heading, or an empty group. */
-  const landing = (d, item, before) => {
-    if (!d || !canOrder) return null;
-    if (d.type === "group") return item.type === "group" ? placeSection(standingNow(), d.name, item.name, before) : null;
-    if (viewOnly && d.group !== (item.type === "instance" ? item.group : item.name)) return null;   // not signed in: within its group
-    if (item.type === "instance") return placeAgent(standingNow(), d.name, item.group, item.name, before);
-    const first = nav.collapsed.has(item.name) ? undefined : (standingNow().members.get(item.name) || []).filter(movable).find((n) => n !== d.name);
-    return first === undefined ? placeAgent(standingNow(), d.name, item.name) : placeAgent(standingNow(), d.name, item.name, first, true);
-  };
-  const dropProps = (item) => ({
-    onDragOver: (e) => {
-      const d = drag.current, el = e.currentTarget;
-      if (!d || (d.type === "group" && item.type !== "group") || (d.type === item.type && d.name === item.name)
-        || (viewOnly && d.type === "instance" && (item.type !== "instance" || d.group !== item.group))) return;
-      e.preventDefault();
-      const r = el.getBoundingClientRect(), before = e.clientY < r.top + r.height / 2, into = d.type === "instance" && item.type !== "instance";
-      el.classList.toggle("drop-into", into);
-      el.classList.toggle("drop-before", !into && before);
-      el.classList.toggle("drop-after", !into && !before);
-      if (into && opener.current === null && item.type === "group" && nav.collapsed.has(item.name)) opener.current = setTimeout(() => { if (drag.current && navStore.get().collapsed.has(item.name)) toggle(item.name); }, 600);
-    },
-    onDragLeave: (e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) unmark(e.currentTarget); },
-    onDrop: (e) => {
-      const d = drag.current, before = e.currentTarget.classList.contains("drop-before"), marked = marks.some((c) => e.currentTarget.classList.contains(c));
-      unmark(e.currentTarget);
-      if (!d) return;
-      e.preventDefault();
-      const next = marked ? landing(d, item, before) : null;
-      if (!next) return;
-      const was = beforeMove();
-      save(next); offerUndo(d, was, next);
-    },
-  });
+  // Drag to reorder: only the full list (a filtered subset would be ambiguous), groups among groups, instances within
+  // their group.
   const dragProps = (item, allowOrder = true) => {
-    const reorder = allowOrder && canOrder;
+    const reorder = allowOrder && !shown.active && !guest && !recent; // #2179: not while sorted by reply
     const dock = item.type === "instance" && !guest && workspace?.dragStart;
     if (!reorder && !dock) return {};
     return {
@@ -1098,36 +946,32 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       drag.current = reorder ? item : null; e.currentTarget.classList.add("dragging");
       try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", item.name); } catch { /* Firefox needs data */ }
     },
-    onDragEnd: (e) => { workspace?.dragEnd?.(); e.currentTarget.classList.remove("dragging"); clearTimeout(opener.current); opener.current = null; drag.current = null; },
-    ...(reorder ? dropProps(item) : {}),
+    onDragEnd: (e) => { workspace?.dragEnd?.(); e.currentTarget.classList.remove("dragging"); drag.current = null; },
+    onDragOver: (e) => {
+      if (!reorder) return;
+      const d = drag.current;
+      if (!d || d.type !== item.type || d.name === item.name || (item.type === "instance" && d.group !== item.group)) return;
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      const before = e.clientY < r.top + r.height / 2;
+      e.currentTarget.classList.toggle("drop-before", before);
+      e.currentTarget.classList.toggle("drop-after", !before);
+    },
+    onDragLeave: (e) => e.currentTarget.classList.remove("drop-before", "drop-after"),
+    onDrop: (e) => {
+      if (!reorder) return;
+      e.preventDefault();
+      const before = e.currentTarget.classList.contains("drop-before");
+      e.currentTarget.classList.remove("drop-before", "drop-after");
+      const d = drag.current;
+      if (!d || d.type !== item.type) return;
+      const names = [...groupNames], insts = new Map([...instByGroup].map(([g, n]) => [g, [...n]]));
+      if (item.type === "group") moveIn(names, d.name, item.name, before);
+      else if (d.group === item.group) moveIn(insts.get(item.group), d.name, item.name, before);
+      else return;
+      persistOrder(names, insts);
+    },
     };
-  };
-  // Pulling a row that can't be moved now says why (a filter, or sorted by reply). Not where the row can be docked: that is a drag.
-  const pull = useRef(null);
-  const pulled = (e) => {
-    if (e.type === "pointerdown") { pull.current = e.pointerType === "mouse" && e.button === 0 && !canOrder && !guest && !workspace?.dragStart && e.target.closest?.("a.inst, .v-group-head") ? { x: e.clientX, y: e.clientY } : null; return; }
-    if (!pull.current || Math.hypot(e.clientX - pull.current.x, e.clientY - pull.current.y) < 16) return;
-    pull.current = null;
-    toast(tn(recent ? "arrRecent" : "arrFiltered"), false);
-  };
-  /** Name a new group or rename one: "" when done, else why not. */
-  const nameGroup = (key, value) => {
-    const name = value.trim().slice(0, 60);
-    if (!name) return "";
-    if (groupNames.some((g) => g !== key && groupLabel(g).toLowerCase() === name.toLowerCase())) return tn("arrNameTaken");
-    const own = key === null ? [...arrangement.own, { id: Math.random().toString(36).slice(2, 10) || "g", name }] : arrangement.own.map((o) => (OWN_GROUP + o.id === key ? { ...o, name } : o));
-    const now = standingNow();
-    if (key === null) { const g = OWN_GROUP + own.at(-1).id; now.sections.push(g); now.members.set(g, []); }
-    saveArrangement(now, own, autoOf);
-    return "";
-  };
-  const deleteGroup = async (key) => {
-    const count = (instByGroup.get(key) || []).length;
-    if (count && !(await confirmDialog({ message: tn("arrDeleteAsk", { group: groupLabel(key), n: count }), confirmLabel: tn("arrDelete"), danger: true }))) return;
-    const { standingNow: at, own, autoOf: auto } = latest.current, now = at(), back = now.members.get(key) || [];
-    now.sections = now.sections.filter((g) => g !== key); now.members.delete(key);
-    for (const n of back) { const g = auto(n); if (!now.members.has(g)) { now.sections.push(g); now.members.set(g, []); } now.members.get(g).push(n); }
-    saveArrangement(now, own.filter((o) => OWN_GROUP + o.id !== key), auto);
   };
   const statusFacets = guest ? STATUS_FACETS.filter((s) => s !== "needs") : STATUS_FACETS;
   // M-4827: the filter menu's groups — 狀態 (not on a read-only view) and CLI (with more than one backend, or one picked).
@@ -1151,20 +995,22 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const waiting = own(awaiting, name) ? awaiting[name] : null;
     const on = name === active;
     const fav = g === FAV_GROUP && !subOf, starred = favSet.has(name);
-    // #1958: its identity colour, painted through the CSSOM. M-5731: in this list on the chip alone, wherever else it shows
-    // (a coloured name read as an error, and the bar said the same thing twice); none where it is set to show nowhere.
-    const resolved = identityOf(it, { sidebar: true }), id = { ...resolved, show: resolved.show.length ? ["chip"] : [] };
+    // #1958: its identity colour — the ring, a left bar and/or the name, as resolved; painted through the CSSOM.
+    const id = identityOf(it, { sidebar: true });
     const full = !starred && favSet.size >= MAX_FAVORITES;
-    // #2179: a reply's time is highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
+    // #2179 (B5, the user's pick): the % (and the ★ beside the row) on the name's line; the time of the last reply at the
+    // end of the second line, highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
     const mins = ageOf(name), fade = replyFade(mins);
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    const share = ctxText(it), model = modelText(it);
+    // Detailed rows share one layout: name and context above the secondary label and time.
+    const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null;
+    const share = compact ? ctxText(it) : "";
+    const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」); M-4884: "No info" when neither.
-    // M-5731: and "needs you", and the model when that is the chosen item: the link's name has neither.
-    const desc = compact ? ([facet === "needs" ? t("app.needsYou") : null, act?.text, share ? tn("tooltipContext", { value: share }) : null, shows === "model" && model ? tn("tooltipModel", { value: model }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
+    const desc = compact ? ([act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
     // Each part encoded so no two rows can meet (group "a-b" with agent "c" is never group "a" with agent "b-c").
     const descId = desc ? `inst-desc-${listId.current}--${idHex(g)}--${idHex(name)}` : undefined;
     const menuItems = [
@@ -1195,39 +1041,28 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const topicItem = menuItems.find(item => item.key === "topics");
     const contextTopics = topicItem ? { ...topicItem, onSelect: () => { setContext(null); topicItem.onSelect(); } } : null;
     const hasUnread = !viewOnly && ((!!subOf && !on && topics.unread(it)) || !!topicControl?.unread);
-    // M-5731: the one thing after the name. Nothing it leaves out is lost: the tooltip and the row's description have it all.
-    const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>
-      <span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null;
-    const needs = facet === "needs", shown1 = shows !== "auto" ? shows : needs ? "needs" : hasUnread ? "unread" : "reply";
-    const badge = html`<span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span>`;
-    const item = shown1 === "needs" ? badge : shown1 === "unread" ? html`<span class="inst-unread" aria-hidden="true"></span>` : shown1 === "reply" ? when
-      : shown1 === "context" ? (share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null)
-      : shown1 === "cli" ? (it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null)
-      : shown1 === "model" ? (model ? html`<span class="inst-model" title=${model}>${rowModelName(model)}</span>` : null) : null;
-    // Detailed: the name has its line to itself; the item ends the second line, after the other name (or, when another item
-    // is chosen, after "needs you": the badge takes that name's place, so the row stays as high as the others).
-    // On hover the ⋯ lies over the item (app.css): what the item's own tooltip says is in the row's too — why it waits, and
-    // each kind of activity with its time (Prism on #6054).
-    const tip = [instanceTooltip(it), needs ? `${t("app.needsYou")} · ${waiting || t("app.approxNote")}` : "", act?.title, reporting].filter(Boolean).join("\n");
-    const slot = item ? html`<span class="inst-item">${item}</span>` : null, needsToo = needs && shown1 !== "needs";
-    const two = !!secondary || !!item || needsToo;
     const nameContent = splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label;
-    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
-        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${tip}
+    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
+        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
-        aria-current=${on ? "page" : undefined} onClick=${onPick} onKeyDown=${fav || subOf || g === GENERAL_GROUP ? undefined : (e) => step(e, { type: "instance", name })} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf && movable(name))}>
-      <${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${!compact && icons.avatar} />
-      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${nameContent}</span>
+        aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
+      ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
+        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${icons.avatar} />`}
+      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${hasUnread ? html`<span class="inst-name-text">${nameContent}</span><span class="inst-unread" aria-hidden="true"></span>` : nameContent}</span>
           ${it.cli_adapter === "acp" ? (() => {
             const unverified = unverifiedTitle(it);
             return unverified
               ? html`<span class="mode-badge unverified" title=${unverified}>${acpText("badgeUnverified")}</span>`
-              : compact ? null : html`<span class="mode-badge" title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
+              : html`<span class="mode-badge" title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
           })() : null}
-          ${compact && icons.compact && it.backend && shown1 !== "cli" ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
-          ${compact ? slot : null}</span>
-        ${!compact && two ? html`<span class="inst-line inst-line2">${needsToo ? badge : html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>`}${slot}</span>` : null}
+          ${compact && icons.compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
+          ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
+        ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">
+          ${act || share ? html`${when}${act ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}`
+            : html`<span class="inst-meta-empty">${t("agentRow.noInfo")}</span>`}</span></span>`
+          : two ? html`<span class="inst-line inst-line2"><span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>${when}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
+        ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         ${!compact && hasUnread ? html`<span class="sr-only">${t("subTopicNav.unread")}</span>` : null}
@@ -1235,8 +1070,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         ${it.backend ? html`<span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span>` : null}</span>
     </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
-      trigger=${styledMenus ? html`<span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
-      : null}
+      trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
+      : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
       ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} topics=${contextTopics} onClose=${() => setContext(null)} />` : null}</li>`;
   };
   const activityAge = n => Math.min(ageOf(n) ?? Infinity, agentTurnAge(byName.get(n), now) ?? Infinity);
@@ -1254,9 +1089,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   };
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
-    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)} onPointerDown=${pulled} onPointerMove=${pulled}>
+    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
     <div class="inst-head"><h2 class="side-label">${tn("instancesLabel")}</h2>
-      ${canStar && items.length ? html`<${ViewMenu} sort=${nav.sort} />`
+      ${canStar && items.length ? html`<${SortMenu} sort=${nav.sort} />`
         : recent ? html`<span class="chip-btn nav-sort-btn on nav-sort-static"><${Icon} name="sort" size=${12} /><span>${tn("sortRecent")}</span></span>` : null}
       ${canStar && items.length ? html`<button type="button" class="chip-btn fav-edit" aria-pressed=${editing ? "true" : "false"} onClick=${() => setEditing(!editing)}>
         ${editing ? tn("favDone") : html`<${Icon} name="star" size=${12} />${tn("favEdit")}`}</button>` : null}</div>
@@ -1264,7 +1099,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     ${pinned ? html`<div key=${PINNED_GROUP} class="v-group v-pinned" role="group" aria-label=${tn("pinnedLabel")}>
       <div class="v-group-head pinned-head"><span class="grow">${tn("pinnedCurrent")}</span></div>
       <ul class="inst-list">${family(pinned, PINNED_GROUP, 0, 1)}</ul></div>` : null}
-    ${drawn.map(({ group: g, names }) => {
+    ${listed.map(({ group: g, names }) => {
       // #2179: in "recent" mode every other row is one list — open, not dragged, not saved as a group.
       if (g === RECENT_GROUP) return html`<div key=${g} class="v-group v-recent" role="group" aria-label=${tn("recentOthers")}>
         <div class="v-group-head recent-head"><${Icon} name="clock" size=${14} /><span class="grow">${tn("recentOthers")}</span><span class="count">${names.length}</span></div>
@@ -1280,24 +1115,15 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       const omitGroupHead = guest && listed.length === 1 && g === "Other";
       const forceGroup = omitGroupHead || names.some(n => children.has(n) && (shown.active || selectedParent === n));
       const folded = nav.collapsed.has(g) && !forceGroup;
-      const tree = folded ? [] : arrangement.arranged ? handDepths(names, managerOf).map((depth, i) => ({ item: names[i], depth }))
-        : reportingTree(names, (name) => name, managerOf).ordered;
-      const own = isOwnGroup(g) && editing && canStar;
+      const tree = folded ? [] : reportingTree(names, (name) => name,
+        (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
       return html`<div key=${g} class="v-group">
-        ${omitGroupHead ? null : own && naming?.key === g ? html`<${GroupNameField} value=${groupLabel(g)} save=${(v) => nameGroup(g, v)} done=${() => setNaming(null)} />`
-        : html`<div class="v-group-row"><button type="button" class="v-group-head" data-group=${g} aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
-          title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} onKeyDown=${(e) => step(e, { type: "group", name: g })} ...${dragProps({ type: "group", name: g })}>
-          <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>
-          ${own ? html`<${Menu} cls="v-group-menu agent-menu" fit=${true} topLayer=${true} ownerKey=${g} label=${t("agentRow.actions", groupLabel(g))} items=${[
-            { key: "rename", label: tn("arrRename"), icon: "edit", onSelect: () => setNaming({ key: g }) }, { key: "delete", label: tn("arrDelete"), icon: "trash", onSelect: () => void deleteGroup(g) }]} />` : null}</div>`}
-        ${folded ? null : names.length ? html`<ul class="inst-list">${tree.map(({ item, depth }, i) => family(item, g, i, tree.length, depth))}</ul>`
-        : html`<p class="v-group-empty" ...${canOrder ? dropProps({ type: "empty", name: g }) : {}}>${tn("arrEmpty")}</p>`}
+        ${omitGroupHead ? null : html`<button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
+          title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>
+          <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>`}
+        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => family(item, g, i, tree.length, depth))}</ul>`}
       </div>`;
     })}
-    ${editing && canStar && canOrder && items.length ? naming?.key === null
-      ? html`<${GroupNameField} value="" save=${(v) => nameGroup(null, v)} done=${() => setNaming(null)} />`
-      : arrangement.own.length < 50 ? html`<button type="button" class="v-group-new" onClick=${() => setNaming({ key: null })}><${Icon} name="plus" size=${12} /> ${tn("arrNewGroup")}</button>` : null : null}
-    <span class="sr-only" aria-live="polite">${said}</span>
     ${loaded && shown.active && !shown.groups.length ? html`<p class="side-empty">${tn("filterNone")}</p>` : null}
     </div>
     ${html`<div class="v-filter">
@@ -1315,7 +1141,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
           shown.active ? html`<span class="note nav-shown" aria-live="polite">${shown.shown} / ${shown.total}<span class="nav-shown-word"> ${tn("filterShown")}</span></span>` : null}
       </label>
       ${filterGroups.length ? html`<${FilterMenu} groups=${filterGroups} flip=${flip} reset=${() => setNavFilter({ status: [], cli: [] })} />` : null}
-      ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${ViewMenu} sort=${nav.sort} phone=${true} />` : null}
+      ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${SortMenu} sort=${nav.sort} phone=${true} />` : null}
       ${/* M-3217 (the user, beta.6, a Fleet in a Hub): + on a phone is in the filter's own row (app.css shows it in the phone
           drawer only). It was placed at a fixed height under the brand, so the Hub switch's row put it on top of the switch. */
         onNew ? html`<button type="button" class="icon-btn v-filter-new" aria-label=${t("app.newAgent")} title=${t("app.newAgent")} onClick=${onNew}><${Icon} name="plus" /></button>` : null}

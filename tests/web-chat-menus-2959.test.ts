@@ -70,7 +70,7 @@ describe("the pane menu uses the same icon rows as the sidebar", () => {
     expect(p.root.querySelectorAll(".inst-star, .inst-gear")).toHaveLength(0);
     const row = p.root.querySelector(".v-li"), trigger: any = row.querySelector(".inst-row-menu > button");
     expect(trigger).not.toBeNull(); expect(row.querySelectorAll(".inst-row-menu")).toHaveLength(1);
-    expect(row.closest(".v-fav")).not.toBeNull();
+    expect(row.querySelector("a.inst").classList.contains("inst-favorite")).toBe(true);
     const color = await import("/assets/identity-color.js") as any;
     expect(color.contrast(row.querySelector("a.inst").style["--id-name-light"], "#ececec")).toBeGreaterThanOrEqual(4.5);
     fire(trigger, "keydown", { key: "ArrowDown" }); await settle(4);
@@ -105,7 +105,7 @@ describe("the pane menu uses the same icon rows as the sidebar", () => {
   it("offers no mutating menu on the read-only public roster", async () => {
     roster.navStore.set({ favorites: ["alpha"] }); p.document.body.dataset.publicLink = "1";
     await p.mount(h(roster.InstanceNav, { route: pane.route, items: [inst], loaded: true, viewOnly: true }));
-    expect(p.root.querySelector(".inst-row-menu")).toBeNull(); expect(p.root.querySelector(".v-fav a.inst")).not.toBeNull();
+    expect(p.root.querySelector(".inst-row-menu")).toBeNull(); expect(p.root.querySelector(".inst-favorite-mark")).not.toBeNull();
   });
   it("a guest keeps their own favourite action and gets no Agent settings action", async () => {
     p.document.body.dataset.tier = "guest";

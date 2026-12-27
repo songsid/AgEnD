@@ -144,12 +144,10 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
     expect(row?.querySelector(".cli-product-mark")?.getAttribute("data-cli")).toBe("codex");
     expect(row?.querySelector('[title="Codex"]')).toBeTruthy();
     const { sidebarDensityStore } = await import("/assets/instance-nav.js");
-    const { rowItemStore } = await import("/assets/instance-nav.js");
-    sidebarDensityStore.set({ value: "compact", layout: "desk" }); rowItemStore.set({ value: "cli" }); await settle();
+    sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle();
     const compact = pg.root.querySelector('[data-agent-row="api-server"] a.inst');
     expect(compact?.getAttribute("aria-label")).toContain("Codex");
     expect(compact?.querySelector(".inst-cli .cli-product-mark")?.getAttribute("data-cli")).toBe("codex");
-    rowItemStore.set({ value: "auto" }); await settle();
     expect(group(pg, "CLI").querySelectorAll(".cli-product-mark").map((m: any) => m.getAttribute("data-cli")))
       .toEqual(["claude-code", "codex", "grok", "kiro-cli"]);
     const labels = group(pg, "CLI").querySelectorAll(".nav-chip").map((c: any) => c.textContent);

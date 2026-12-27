@@ -75,11 +75,11 @@ try {
             const av = row.querySelector(".av"), img = av?.querySelector(":scope > img"), txt = av?.querySelector(".av-text"), dot = row.querySelector(".av-dot, .inst-status");
             return { av: av && shown(av) ? box(av) : null, img: img && shown(img) ? { ...box(img), loaded: (img as HTMLImageElement).naturalWidth > 0 } : null,
               txt: txt && shown(txt) ? (txt.textContent || "").trim() : null, dot: dot && shown(dot) ? box(dot) : null,
-              dotAbs: dot ? getComputedStyle(dot).position === "absolute" : false };
+              dotAbs: dot ? getComputedStyle(dot).position === "absolute" : false, compactDot: !!dot?.classList.contains("inst-status") };
           }) };
       });
       need(r.open && r.rows.length >= 8, `the drawer is open with the agents (${r.open}, ${r.rows.length} rows)`);
-      {
+      if (d === "detailed") {
         const bad = r.rows.map((x, i) => {
           if (!x.av) return `row ${i}: no avatar`;
           const why: string[] = [];
@@ -95,8 +95,11 @@ try {
           }
           return why.length ? `row ${i}: ${why.join(", ")}` : "";
         }).filter(Boolean);
-        need(!bad.length, `${d}: each row's whole avatar (Compact: a small chip, M-5731) with its dot on its corner (${bad.slice(0, 3).join(" | ")})`);
+        need(!bad.length, `detailed: each row's whole avatar with its dot on its corner (${bad.slice(0, 3).join(" | ")})`);
         need(r.rows.filter((x) => x.img).length >= 6 && r.rows.some((x) => x.txt), `pictures, an emoji and a letter all drawn (${r.rows.filter((x) => x.img).length} pictures, letters ${JSON.stringify(r.rows.map((x) => x.txt).filter(Boolean))})`);
+      } else {
+        const bad = r.rows.map((x, i) => x.av ? `row ${i}: an avatar ${x.av.w}×${x.av.h}` : !x.dot || !x.compactDot || x.dot.w > 12 ? `row ${i}: dot ${JSON.stringify(x.dot)}` : "").filter(Boolean);
+        need(!bad.length, `compact: the dot alone, no avatar (${bad.slice(0, 3).join(" | ")})`);
       }
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), `drawer-${d}`) });

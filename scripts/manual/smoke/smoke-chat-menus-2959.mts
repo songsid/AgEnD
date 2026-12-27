@@ -132,7 +132,7 @@ try {
       if (!retain) {
         const slot = await button.boundingBox(); assert.ok(slot);
         assert.equal(await r.locator(".inst-star, .inst-gear").count(), 0);
-        assert.equal(await button.locator(".inst-menu-star").count(), 0);   // M-5731: no star in a row
+        assert.equal(await button.locator(".inst-menu-star").isVisible(), !phone);
         if (phone) assert.ok(slot.width >= 44 && slot.height >= 44);
       }
       await r.hover(); await shot("sidebar-hover"); await button.focus(); await button.press("ArrowDown");
@@ -143,7 +143,7 @@ try {
       if (!retain && !phone) {
         const target = row(b); await target.locator(".inst-row-menu > button").click();
         await target.getByRole("menuitem", { name: tr("Add to favorites", "加入最愛"), exact: true }).click();
-        await page.waitForFunction((name: string) => [...document.querySelectorAll(".v-li")].some(el => el.querySelector(".inst-name") && el.closest(".v-fav") && el.querySelector(`a.inst[href$="/${encodeURIComponent(name)}"]`)), b);
+        await page.waitForFunction((name: string) => [...document.querySelectorAll(".v-li")].some(el => el.querySelector(".inst-name") && el.querySelector(`a.inst.inst-favorite[href$="/${encodeURIComponent(name)}"]`)), b);
         assert.equal(await row(b).locator(".inst-row-menu > button").evaluate((el: HTMLElement) => document.activeElement === el), true);
         await row(b).locator(".inst-row-menu > button").click(); await row(b).getByRole("menuitem", { name: tr("Remove from favorites", "移出最愛"), exact: true }).click();
         check("favourites", "actual own preference add/remove through the first menu item");
