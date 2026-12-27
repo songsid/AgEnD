@@ -11,7 +11,8 @@
  *          (ownTimeHeader). The rest of server is the way there and back, and any time the request waited because AgEnD was busy with something else;
  * - code:  ms until the app's code was there and running (S-958), of a page that was opened: after an update a browser downloads all of it again;
  * - app:   the installed app; link: local, fixed or temporary, from the connection itself, never from the page;
- * - copy:  shown from the copy kept on the device; miss, when it wasn't: none (nothing kept here of this chat) or late (the server's answer was there first).
+ * - copy:  shown from the copy kept on the device; miss, when it wasn't: none (nothing kept here of this chat) or late (messages from the server were there
+ *          first); left out when this opening looked for no copy, because its messages were on the page already.
  *
  * Numbers and yes/no only, each checked here: nothing the page sends is written down as text, and no agent, person or address.
  */
