@@ -81,7 +81,7 @@ import { createReadStream, createWriteStream, existsSync, readFileSync, closeSyn
 import { open as openFile } from "node:fs/promises";
 import { servedAssets } from "./auth-api.js";
 import { statusFrameFor, statusRevision, streamTakesChanges } from "./web-status-changes.js";
-import { chatOpenedLimiter, chatOpenedLine, parseChatOpened } from "./chat-open-log.js";
+import { chatOpenedLimiter, chatOpenedLine, ownTimeHeader, parseChatOpened } from "./chat-open-log.js";
 import { assetIntact, assetsUnchanged, assetVersion, assetVersionMark, answerStaleAsset, buildModuleGraph, staticClosure, versionShell, IMMUTABLE_PRIVATE, type ModuleGraph } from "./web-asset-version.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7976,7 +7976,7 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the
     // plain one (no-store files, as before this change), never one that names <V> over files it does not describe.
     const shell = assetsUnchanged() ? versionShell(page, assetVersion(), preload, mode === "full" && !guest ? appModuleGraph() : undefined) : page;
-    sendPanelHtml(res, chatPage ? withEarlyReads(withFirstPaint(shell)) : shell, 200, {},
+    sendPanelHtml(res, chatPage ? withEarlyReads(withFirstPaint(shell)) : shell, 200, chatPage ? ownTimeHeader(req) : {},
       { ...(frameSrc ? { frameSrc } : {}), mediaSrc });
   } catch {
     json(res, 500, { error: "app.html not found" });

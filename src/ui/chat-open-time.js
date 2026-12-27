@@ -21,12 +21,13 @@ export function resetChatOpenTime() { reports = 0; pageStart(); }
 const NOT_TIMED = Object.freeze({ stop() {}, settled() {} });
 
 const media = (q) => { try { return typeof matchMedia === "function" && matchMedia(q).matches; } catch { return false; } };
-/** The page's own time in three parts (src/chat-open-log.ts), or nothing where the browser doesn't tell all of them. */
+/** The page's own time in three parts (src/chat-open-log.ts), or nothing where the browser doesn't tell all of them; with them, what the server says it needed itself. */
 export function pageParts(nav) {
   const { requestStart: asked, responseStart: began, responseEnd: ended } = nav ?? {};
   if (!(asked > 0 && began >= asked && ended >= began)) return {};
   const at = [asked, began, ended].map(Math.round);
-  return { connect: at[0], server: at[1] - at[0], download: at[2] - at[1] };
+  const own = nav.serverTiming?.find?.((x) => x.name === "agend")?.duration;
+  return { connect: at[0], server: at[1] - at[0], download: at[2] - at[1], ...(own >= 0 ? { own: Math.round(own) } : {}) };
 }
 function report(first, load, copy) {
   const nav = load ? performance.getEntriesByType?.("navigation")?.[0] : null;

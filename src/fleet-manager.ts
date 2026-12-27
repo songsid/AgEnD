@@ -636,6 +636,7 @@ import {
 } from "./tool-permissions.js";
 import { authorizeSession, decideWebGate, evaluateWebRequest, loadOrCreateWebToken, readSessionCookies, readWebToken, sessionCookieUpgrade, type WebGateRequest } from "./web-auth.js";
 import { takeAssetVersion, warmAssetVersion } from "./web-asset-version.js";
+import { requestArrived } from "./chat-open-log.js";
 import { WebSigninFailures } from "./web-signin-failures.js";
 import { bypassesWebGate, handleAuthRequest, serveGuestRefusedPage, serveSigninPage, type AuthApiContext, type TotpSignInResult } from "./auth-api.js";
 import { isWebPageNavigation } from "./web-shell-routes.js";
@@ -41018,6 +41019,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // M-3314: a versioned asset path goes through every check below as its plain path (the public link's gateway did
       // this already for its own requests; once per request).
       takeAssetVersion(req);
+      requestArrived(req);                               // S-958: a chat page's answer says how long it took from here
       const requestPath = new URL(req.url ?? "/", `http://localhost:${port}`).pathname;
       const publicUrl = new URL(req.url ?? "/",`http://localhost:${port}`);
       if(remoteRuntimeEnabled() && !gatewayRequestContext(req)

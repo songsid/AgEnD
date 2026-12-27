@@ -10,6 +10,7 @@ import { isWebIconPath } from "./web-icons.js";
 import { UPLOAD_REQUEST_TIMEOUT_MS } from "./web-upload.js";
 import { LIBAVOID_PATHS } from "./web-libavoid.js";
 import { takeAssetVersion } from "./web-asset-version.js";
+import { requestArrived } from "./chat-open-log.js";
 
 /** #1937: how long a public-link request other than an upload may take to arrive whole (the gateway's old requestTimeout). */
 export const PUBLIC_GATEWAY_RECEIVE_MS = 10_000;
@@ -360,6 +361,7 @@ export function createPublicWebGateway(opts: {
     // M-3331: while connections wait for a slot, a served one closes after its response, so the next one gets it now
     // rather than after the keep-alive timeout. Under the cap nothing waits: connections stay kept alive.
     if (waiting.length) res.shouldKeepAlive = false;
+    requestArrived(req);
     applyWebSecurityHeaders(res);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
