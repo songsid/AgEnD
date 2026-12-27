@@ -39,9 +39,9 @@ describe("M-3280 guest sidebar uses the shared controls", () => {
     expect(p.root.querySelector('a[href="/settings"]')).toBeNull();
     expect(rowNames()).toEqual(["agent-alpha", "agent-beta", "shared-room"]);
   });
-  it("allows only the existing guest keys plus the three density/name choices", () => {
+  it("allows only the existing guest keys plus the four density/name/row choices", () => {
     expect([...prefs.GUEST_OWN_PREF_KEYS].sort()).toEqual([...GUEST_OWN_PREF_KEYS].sort());
-    for (const k of ["nav.filter", "nav.sort", "nav.density", "nav.densityPhone", "nav.compactName"]) expect(prefs.prefsWritable(k), k).toBe(true);
+    for (const k of ["nav.filter", "nav.sort", "nav.density", "nav.densityPhone", "nav.compactName", "nav.rowItem"]) expect(prefs.prefsWritable(k), k).toBe(true);
     for (const k of ["nav.order", "nav.collapsed", "names.primary"]) expect(prefs.prefsWritable(k), k).toBe(false);
   });
   it("filters by either name and never creates a row outside the projected roster", async () => {

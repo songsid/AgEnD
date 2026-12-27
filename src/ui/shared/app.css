@@ -141,6 +141,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .idc.id-bar { position: relative; }
 .idc.id-bar::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 3px; background: var(--id); pointer-events: none; }
 .idc.id-name .inst-name { color: var(--id-name); }
+/* M-5731: the agent list shows the colour on the chip alone — a tint behind the initial or emoji, a ring round a picture. */
+.idc.id-chip .av { background: color-mix(in srgb, var(--id) 24%, var(--bg-sidebar)); color: var(--id-name); }
+.idc.id-chip .av:not(.av-emoji):has(> img) { box-shadow: 0 0 0 1.5px var(--id); }
 /* #2330: the same straight bar for every other coloured left edge (a 3px border-left curved into a rounded box's
    corners). `.lbar` is the utility; the places below join its selector list instead of carrying a class. A place sets
    --lbar-color (status variants too) and adds the 3px the border took to its own padding-left, so its text stays put.
@@ -2052,8 +2055,7 @@ img.amb-p { object-fit: contain; }
 .v-li.is-subtopic[data-reporting-depth] { margin-inline-start: 0; }
 .inst-nav .v-li.is-subtopic > .v-inst { padding-inline-start: calc(var(--s-3) + var(--s-2)); }
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
-.inst-name.has-unread { display: inline-flex; align-items: center; gap: 5px; }
-.inst-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.inst-name.has-unread { font-weight: var(--fw-semibold); }
 .inst-unread { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; }
 /* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
@@ -2081,7 +2083,7 @@ img.amb-p { object-fit: contain; }
 @media (hover: hover) { .inst-nav:not(.fav-editing) .v-li:hover .inst-star, .inst-nav:not(.fav-editing) .v-li:focus-within .inst-star { visibility: inherit; } }
 @media (hover: none) { .inst-nav:not(.fav-editing) .inst-star { display: none; } }
 /* Edit: room for ↑ ↓ ☆ — the context and CLI marks step aside so the name keeps its width. */
-.fav-editing .v-li .v-meta { display: none; }
+.fav-editing .v-li :is(.v-meta, .inst-item) { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .fav-editing .inst-star, .fav-editing .inst-move { width: 36px; height: 36px; } }
 .v-inst .dot { margin-top: 0; }
 .v-meta { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
@@ -2103,7 +2105,7 @@ img.amb-p { object-fit: contain; }
   .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
   .inst-nav.compact .inst-branch { margin-right: 0; }
 }
-.inst-nav.compact .inst-name:has(.inst-id-start), .inst-nav.compact .inst-name-text:has(.inst-id-start) { display: flex; min-width: 0; }
+.inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
 .inst-id-start { overflow: hidden; text-overflow: ellipsis; }
 .inst-id-end { flex: none; }
 .inst-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
@@ -2117,44 +2119,39 @@ img.amb-p { object-fit: contain; }
 .inst.just:not(.active) { animation: inst-just 2.4s ease-out 1; }
 @keyframes inst-just { from { box-shadow: inset 0 0 0 1.5px var(--accent); } to { box-shadow: inset 0 0 0 1.5px transparent; } }
 @media (prefers-reduced-motion: reduce) { .inst.just:not(.active) { animation: none; } }   /* as specific as the rule it stops */
-/* M-3129: v4 compact sidebar. Same tokens, links, hover/selection and group headers; no avatar. */
+/* M-3129: v4 compact sidebar. Same tokens, links, hover/selection and group headers. M-5731: a small chip carries the state dot. */
 .inst-nav.compact .v-li { height: 30px; }
 .inst-nav.compact .v-inst { height: 30px; min-height: 30px; padding-block: 0; gap: var(--s-2); }
 .inst-nav.compact .inst-text { flex-direction: row; align-items: center; gap: var(--s-2); }
 .inst-nav.compact .inst-line { flex: 1; min-width: 0; }
-.inst-nav.compact .inst-line2 { flex: 0 1 auto; min-width: 0; }
-/* M-3674: the name keeps room beside two times (a person's and an agent's); the times ellipsize, the title has them whole. */
-.inst-nav.compact .inst-line { min-width: 40%; }
-.inst-nav.compact .inst-meta > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.inst-nav.compact .v-inst .av { width: 20px; height: 20px; margin-top: 0; border-radius: 6px; font-size: var(--fs-xs); }
+.inst-nav.compact .v-inst .av > img { border-radius: 6px; }
+.inst-nav.compact .v-inst .av.av-emoji { font-size: 14px; }
+.inst-nav.compact .v-inst .av.av-emoji > img { width: 16px; height: 16px; border-radius: 0; }
+/* M-5731 (the user, 12-27): one thing after the name (instance-nav.js ROW_ITEMS). It never gives way, except a long model
+   name; the name takes the rest. A narrow row says the time without "ago". */
+.inst-nav .inst-text { container-type: inline-size; container-name: nav-row; }
+.inst-item { flex: none; max-width: 50%; align-self: center; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 0;
+  color: var(--text-3); font-size: var(--fs-xs); line-height: var(--lh-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inst-item > .inst-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inst-item > .inst-ctx.near { color: var(--warn); }   /* M-4428: at or past 85 % of where it last compacted on its own */
 .inst-nav.compact .inst-when { color: var(--text-3); font-weight: var(--fw-normal); }
-/* M-4428 (the user 12-12): a compact row's context share after its time (「11 小時前 99%」), never shrunk, wrapped or
-   pushed out; a narrow row drops the time's "ago" word first (「11 小時 99%」), never the %. */
-.inst-nav.compact .inst-text { container-type: inline-size; container-name: nav-row; }
-.inst-ctx { display: none; }
-.inst-nav.compact .inst-ctx { display: inline; flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
-/* M-4428: at or past 85 % of where it last compacted on its own. */
-.inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }
-.inst-nav.compact .inst-when-short { display: none; }
+.inst-when-short { display: none; }
 @container nav-row (max-width: 170px) {
-  .inst-nav.compact .inst-meta > .inst-when:not(.inst-when-short) { display: none; }
-  .inst-nav.compact .inst-meta > .inst-when-short { display: inline; }
-  /* A narrow row keeps a narrower column, still left-aligned: room for 「11 小時 100%」 (M-4452: or the rows' own, measured). */
-  .inst-nav.compact .inst-line2 > .inst-meta { min-width: var(--inst-meta-w, 7em); }
+  .inst-item > .inst-when:not(.inst-when-short) { display: none; }
+  .inst-item > .inst-when-short { display: inline; }
 }
-.inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }
-/* M-4428 (the user 12-12): the time and % LEFT-aligned in the row's meta area — a column wide enough for the longest
-   ("yesterday 100%", 「11 小時前 100%」), so every row's time starts at the same place. */
-.inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }
-/* M-4452 (the user 12-12): the column is as wide as the widest row's own time and % (--inst-meta-w, measured by the list:
-   instance-nav.js sizeMetaColumn), so it sits right before the ★ and the name takes the rest; 8.6em until measured. */
-.inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }
-.inst-nav.compact .inst-meta > * { font-size: inherit; }
-/* The time and % never give way: the name takes what is left and ellipsizes. */
-.inst-nav.compact .inst-line { min-width: 0; }
-.inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
+/* With a mouse the row's ⋯ lies over that item on hover or keyboard focus, so it takes no width of its own and nothing moves. */
+@media (hover: hover) {
+  .v-li[data-agent-row] { position: relative; }
+  .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 2px; top: 50%; translate: 0 -50%; opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
+  .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
+  .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { visibility: hidden; }
+}
+/* The Hub's room rows keep the dot alone. */
 .inst-status.off { background: var(--text-2); }
 .inst-status.hollow { box-sizing: border-box; background: var(--bg-sidebar); border: 2px solid var(--text-2); }
+.inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
 @media (max-width: 899px), (pointer: coarse) {
   /* New Settings controls meet the phone tap minimum; existing smaller controls are grandfathered by the UI gate. */
   .p-settings .prefs.labelled #pref-density { min-height: var(--tap); }
@@ -6118,14 +6115,15 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-dot { right: 0; bottom: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-when { font-size: var(--fs-md); line-height: var(--lh-sm); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-meta-empty { font-size: var(--fs-md); line-height: var(--lh-sm); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-item { font-size: var(--fs-md); line-height: var(--lh-sm); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av { width: 32px; height: 32px; border-radius: 10px; font-size: var(--fs-md); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av > img { border-radius: 10px; }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av.av-emoji { font-size: var(--fs-xl); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av.av-emoji > img { width: 26px; height: 26px; border-radius: 0; }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-item, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-line2 { margin-top: 2px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-li, .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst { height: 52px; min-height: 52px; padding-block: 0; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-li.is-subtopic > .v-inst { padding-inline-start: calc(var(--s-3) + var(--s-2)); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .inst-status { width: 10px; height: 10px; }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .inst-line2 { margin-top: 0; }
   /* M-3222 (the user, iPhone, beta.6): the reminders were big boxes — a fresh reply tinted its row (and pulsed), and a
      finger's left-over hover tinted another, blocks of uneven height with a lighter band between neighbours. In the drawer
      (either width) a fresh reply is a quiet marker at the row's own height, its reply time in the accent (.inst-when.fresh);

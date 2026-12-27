@@ -80,15 +80,13 @@ describe("the roster row: the CLI on the avatar (#1722), the context figure", ()
     expect(appCss, "the old colour-only dot is gone").not.toMatch(/\.cli-icon|\.cli-claude-code/);
   });
 
-  it("nothing after the context figure takes the row's width; an unknown backend gets a '·'", async () => {
+  it("nothing after the row's text takes its width; an unknown backend gets a '·'", async () => {
     roster = [base({ instance_name: "alpha", backend: "codex", context_pct: 40 }), base({ instance_name: "beta", backend: "mystery", context_pct: null })];
     await mountView();
     const alpha = rowOf("alpha");
     const kids = alpha.children.map((c: any) => c.className.split(" ")[0]);
-    // #2179 (B5): the figure ends the name's line, inside the row's text; nothing after that text.
     expect(kids[kids.length - 1]).toBe("inst-text");
-    expect(alpha.querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).at(-1)).toBe("v-meta");
-    expect(alpha.querySelector(".v-meta").textContent).toBe("40%");
+    expect(alpha.querySelector(".v-meta"), "M-5731: a figure only when chosen").toBeNull();
     expect([rowOf("beta").querySelector(".av-cli").textContent, rowOf("beta").querySelector(".av-cli").getAttribute("title")]).toEqual(["·", "mystery"]);
   });
 
