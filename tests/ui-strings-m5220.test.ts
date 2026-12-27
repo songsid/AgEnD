@@ -77,17 +77,21 @@ describe("M-5220: the dashboard's zh-TW strings", () => {
 
 describe("M-5220: menu paths name sections that exist", () => {
   // The names before #2347's regrouping and AGEND-288's "AI accounts & keys".
-  const OLD = /(Settings|設定)\*{0,2} ?→ ?(Agents? → (Accounts|Sign-ins|AI accounts|帳號|登入)|Accounts\b|帳號(?!與)|Update\b|更新|Quick replies|Windows CLI|Web appearance|網頁外觀)/;
+  // M-5725 restored Updates / 更新 as a top-level Settings section; singular "Settings → Update" stays stale.
+  const OLD = /(Settings|設定)\*{0,2} ?→ ?(Agents? → (Accounts|Sign-ins|AI accounts|帳號|登入)|Accounts\b|帳號(?!與)|Update\b|Quick replies|Windows CLI|Web appearance|網頁外觀)/;
   // A comment is code's: in Markdown a leading * is a list item or bold text.
   const comment = (l: string) => /^\s*(\/\/|\*|\/\*)/.test(l) || /\/\*\*? .*(Settings|設定) → .*\*\/|\/\/ .*(Settings|設定) →/.test(l);
 
   const stale = (path: string, l: string) => OLD.test(l) && (path.endsWith(".md") || !comment(l));
 
   it("control: an old path is caught in a message and in any Markdown line; a code comment is not a message", () => {
-    expect(["**Settings → Update**", "* Settings → Windows CLI", "設定 → 更新"].map((l) => stale("docs/x.md", l))).toEqual([true, true, true]);
+    expect(["**Settings → Update**", "* Settings → Windows CLI", "設定 → 網頁外觀"].map((l) => stale("docs/x.md", l))).toEqual([true, true, true]);
     expect(['"see Settings → Update"', " * Settings → Update", "// Settings → Update"].map((l) => stale("src/x.ts", l))).toEqual([true, false, false]);
     expect(stale("docs/x.md", "**Settings → AI accounts & keys**")).toBe(false);
     expect(["Settings → Accounts", "設定 → 帳號", "設定 → AI 帳號與金鑰"].map((l) => stale("docs/x.md", l))).toEqual([true, true, false]);   // M-5228
+    expect(["Settings → Updates", "**Settings → Updates**", "Settings › Updates", "設定 → 更新", "**設定 → 更新**", "設定 › 更新"].map((l) => stale("docs/x.md", l))).toEqual([false, false, false, false, false, false]);   // M-5725
+    expect(['"see Settings → Updates"', '"到「設定 → 更新」"'].map((l) => stale("src/x.ts", l))).toEqual([false, false]);   // M-5725
+    expect(["Settings → Update", "**Settings → Update**"].map((l) => stale("docs/x.md", l))).toEqual([true, true]);   // old singular EN form stays stale
   });
 
   it("in messages, skills and docs", () => {
