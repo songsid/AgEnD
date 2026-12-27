@@ -1,7 +1,7 @@
-// M-2738 (the leader's D4): Settings → Advanced → "Version and update" — the running version, its update line, the last
+// M-2738 (the leader's D4) / M-5725: Settings → Updates ("Version and update") — the running version, its update line, the last
 // check and its offer, with Update now (the app-wide confirmation) and Check for updates. An alpha told of a newer stable
 // sees it with no Update (D2). Admins only (a read session sees the version alone); hidden on a server without
-// /ui/update. The search registry's "advanced.update" entry finds it.
+// /ui/update. The search registry's "updates.update" entry finds it.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { useStore } from "/assets/app-store.js";

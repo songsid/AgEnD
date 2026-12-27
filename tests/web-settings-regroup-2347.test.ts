@@ -207,7 +207,7 @@ describe("#2347 §7: the list of sections and a section on its own (phone)", () 
     const back = p.root.querySelector(".p-settings .panel-body .s-back");   // M-3245: no "‹ Settings" bar — the header's ← (phone)
     expect([atList, panel().getAttribute("class"), panel().getAttribute("data-view"), back]).toEqual([
       // #1629: the root's class is the effects producer's, exactly — which view is shown is data-view.
-      ["panel p-settings", "index", ["/settings/preferences", "/settings/look", "/settings/agents", "/settings/runtimes", "/settings/accounts", "/settings/connectors", "/settings/agent-defaults", "/settings/notifications", "/settings/chat", "/settings/web-dashboard", "/settings/access", "/settings/hub", "/settings/advanced"]],
+      ["panel p-settings", "index", ["/settings/preferences", "/settings/look", "/settings/agents", "/settings/runtimes", "/settings/accounts", "/settings/connectors", "/settings/agent-defaults", "/settings/notifications", "/settings/chat", "/settings/web-dashboard", "/settings/access", "/settings/hub", "/settings/updates", "/settings/advanced"]],
       "panel p-settings", "section", null]);
     nav.navigate("/settings");
   });

@@ -261,7 +261,7 @@ it("recovers from an AgEnD failure only once the running version meets the origi
   host.idle = true;
   d.update = vi.fn(async () => "install" as const);
   await c.check(rules);
-  expect(c.notices[0].text).toMatch(/Version and update|版本與更新/);
+  expect(c.notices[0].text).toMatch(/Settings → Updates|「設定」→「更新」/);
   c.verifiedInstall("Codex", "9.9.9");
   expect(c.notices).toHaveLength(1);
   host.current = "2.5.0-alpha.4";

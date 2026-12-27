@@ -141,7 +141,7 @@ agend health
 
 ## 更新
 
-在 General 或任何網頁聊天傳 `/update`（fleet 管理員），或在主機上執行。儀表板也會有 **Update now** 橫幅，**設定 → 進階** 的版本與更新區可以 **Check for updates**。
+在 General 或任何網頁聊天傳 `/update`（fleet 管理員），或在主機上執行。儀表板也會有 **Update now** 橫幅，**設定 → 更新** 可以 **Check for updates**。
 
 ```bash
 agend update

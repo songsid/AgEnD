@@ -24,7 +24,7 @@ agend update
 
 Pick a different target with `--beta`, `--alpha`, `--stable`, `--version 2.1.2`, or force a reinstall you already have with `--force`. Run from a fleet agent's session requires `--yes`; otherwise the command is refused.
 
-An update starts right away and may interrupt work in progress; on the web you can still choose **Update when idle**. To try trial updates instead, set `AGEND_UPDATE_TX=1`: the update first starts the new version with no agents running and keeps it only once it proves healthy; otherwise AgEnD puts the previous version and its data back. For 7 days afterwards, **Settings → Advanced → Version and update** offers **Go back** to the version before it. A Fleet started by hand, a macOS service install, and a Fleet with request-based contact approvals on keep the default way.
+An update starts right away and may interrupt work in progress; on the web you can still choose **Update when idle**. To try trial updates instead, set `AGEND_UPDATE_TX=1`: the update first starts the new version with no agents running and keeps it only once it proves healthy; otherwise AgEnD puts the previous version and its data back. For 7 days afterwards, **Settings → Updates** offers **Go back** to the version before it. A Fleet started by hand, a macOS service install, and a Fleet with request-based contact approvals on keep the default way.
 
 If an update was interrupted, see what happened and what to do next:
 

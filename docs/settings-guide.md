@@ -172,11 +172,16 @@ The Hub is experimental and off by default. Use this tab to connect a Fleet, or 
 
 ![Hub tab in the example Fleet](../website/public/assets/settings-guide/hub.en.png)
 
-## Advanced
+## Updates
 
-Check for an update or inspect configuration. Fleet administrators can change update policy and edit supported settings. The example installation's version number is fixture data.
+Check for new versions of AgEnD and control when updates run. Fleet administrators can change update policy here.
 
 - **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. By default an update starts right away, as in 2.4.x, and may interrupt work in progress; **Update when idle** avoids that. Administrators can turn on **Automatic compatibility updates** (off by default) for serious Claude Code compatibility issues and unsupported Codex versions; a version pin pauses them. Trial updates and **Go back** are an opt-in: with `AGEND_UPDATE_TX=1` set, an update first runs as a trial, and for 7 days afterwards **Go back** returns to the version before it. Settings explains when it isn't offered: Fleets started by hand, macOS service installs, and Fleets with **Request-based contact approvals** on. [Fleet operations](fleet-operations.md)
+
+## Advanced
+
+Inspect and edit fleet configuration, with effective values kept separate. Fleet administrators can edit supported settings. The example installation's version number is fixture data.
+
 - **Configuration editor** starts read-only. Choose YAML or JSON, copy or download the file, or choose Edit. **Apply** stages an edit; **Save** writes it. Staged raw changes lock overlapping forms and the setup wizard until saved or discarded.
 - **Effective settings (read only)** shows the value and its source. Defaults include an empty host allowlist, open View, preview enabled, preview port derived from the dashboard port, no fixed preview origin, preview on public links and usage enabled. Search has no age limit and caps at 300,000 rows. Provider key management is off. Upload limits are 50 MB per file and 100 MB total. Archived messages have no default age limit and share 5 GB of attachments. The browser terminal binds to loopback without a tunnel.
 

@@ -10,7 +10,7 @@ AgEnD 的 web dashboard 是 fleet 自己跑的一個小型 web server，上面�
 |---|---|
 | **`/ui`**：網頁 app | 跟 agent 對話（聊天、檔案、停止回覆）、看誰正在工作，管理 instance、task、排程與 team。每個聊天都有自己的網址 `/ui/chat/<name>`；Fleet 在 `/ui/fleet`（`/ui/fleet/schedules`、`…/teams`、`…/org`、`…/cache`、`…/usage`；舊的 `…/config` 會打開設定 → Agent 共用設定的專案資料夾）；**等你處理** 在 `/ui/needs` |
 | **`/view`** | 以讀取為主的總覽：每個 agent 的即時終端、名單、用量，也可以編輯 agent 的個人檔案與頭像 |
-| **`/settings`** | 設定分成兩組——**你自己**（偏好、外觀）與 **整個 Fleet**（Agent、Runtime、AI 帳號與金鑰、AgEnD 連接器、Agent 共用設定、通知、聊天與連線、網頁儀表板、存取與安全、Hub、進階）——用同一個列儲存，需要時重新啟動。每一區都有自己的網址：`/settings/preferences`、`…/look`、`/settings`（Agent）、`…/runtimes`、`…/accounts`、`…/connectors`、`…/agent-defaults`、`…/notifications`、`…/chat`、`…/web-dashboard`、`…/access`、`…/hub`、`…/advanced`；舊網址（`/settings/device`、`…/appearance`、`…/bots`、`…/classic`、`…/general`、`…/web`）會帶你到那裡 |
+| **`/settings`** | 設定分成兩組——**你自己**（偏好、外觀）與 **整個 Fleet**（Agent、Runtime、AI 帳號與金鑰、AgEnD 連接器、Agent 共用設定、通知、聊天與連線、網頁儀表板、存取與安全、Hub、更新、進階）——用同一個列儲存，需要時重新啟動。每一區都有自己的網址：`/settings/preferences`、`…/look`、`/settings`（Agent）、`…/runtimes`、`…/accounts`、`…/connectors`、`…/agent-defaults`、`…/notifications`、`…/chat`、`…/web-dashboard`、`…/access`、`…/hub`、`…/updates`、`…/advanced`；舊網址（`/settings/device`、`…/appearance`、`…/bots`、`…/classic`、`…/general`、`…/web`、`…/update`）會帶你到那裡 |
 
 `/ui`、`/view` 和 `/settings` 是同一個有側欄的 app：**Fleet 概覽**、**等你處理**、**搜尋**、instance 清單、**設定**和你的登入狀態（**已登入**）選單都在側欄。Agent 的**檢視**、**紀錄**與**設定**是它標頭下方的分頁。在裡面切換不會重新載入頁面，上一頁／下一頁也可以用。打開 `/` 會進入 `/ui`，並回到你上次開著的聊天。舊的 `/ui#instance=<name>` 連結仍然有效，登入後也會帶到正確的聊天。
 
@@ -687,7 +687,7 @@ General（以及 coordinator 或 full profile 的 instance）可以替你修改 
 
 ## 更新 AgEnD
 
-你的安裝線上有新版 AgEnD 時，Fleet 管理員會看到**整個 Fleet 共用的一張更新卡片**（M-3770）。同一張卡片出現在網頁上方、**設定 → 進階 → 版本與更新**，以及 General 聊天主題裡的一則訊息；在任一處回覆，其他地方都會一起更新。有更新的版本時會修改同一張卡片。訪客和 Agent 無法更新。
+你的安裝線上有新版 AgEnD 時，Fleet 管理員會看到**整個 Fleet 共用的一張更新卡片**（M-3770）。同一張卡片出現在網頁上方、**設定 → 更新**，以及 General 聊天主題裡的一則訊息；在任一處回覆，其他地方都會一起更新。有更新的版本時會修改同一張卡片。訪客和 Agent 無法更新。
 
 - **「AgEnD X 可以更新了。」**，加上一行只寫這台機器上屬實的說明。以服務方式安裝時：「工作不會中斷；新版起不來時，AgEnD 會嘗試退回 Y。」（盡力而為：會放回套件和服務設定，不包含 AgEnD 的資料）。
 - 「**立即更新**」會先問一次，列出正在工作的 Agent，再立刻更新。

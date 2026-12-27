@@ -102,10 +102,10 @@ register("settingsYamlEditor", {
   en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
   "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
 });
-// Keep the confirmation with its caller for tabs that cached older settings strings.
+// Keep the confirmation and new section label with their caller for tabs that cached older settings strings.
 register("settings", {
-  en: { confirmStopAgent: "Stop {0}? This interrupts any work in progress." },
-  "zh-TW": { confirmStopAgent: "要停止 {0} 嗎？進行中的工作會中斷。" },
+  en: { confirmStopAgent: "Stop {0}? This interrupts any work in progress.", sec_updates: "Updates" },
+  "zh-TW": { confirmStopAgent: "要停止 {0} 嗎？進行中的工作會中斷。", sec_updates: "更新" },
 });
 register("accountSave", {
   en: { suffix: " · Account: {0}" },
@@ -130,7 +130,7 @@ const APPLY_ERRORS = new Set(["unsupported_sensitive_effect", "confirmation_diff
 export const applyErrorText = (code, message) => (code === "unsupported_sensitive_identity" && typeof message === "string" && message ? message
   : code === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink")
   : APPLY_ERRORS.has(code) ? tn(`applyError_${code}`) : tn("applyErrorOther", hostText(String(code), lang())));
-const ICONS = { preferences: "user", look: "palette", agents: "bot", notifications: "bell", runtimes: "view", accounts: "idcard", connectors: "link", "agent-defaults": "sliders", chat: "chat", "web-dashboard": "globe", access: "key", hub: "plug", advanced: "code" };
+const ICONS = { preferences: "user", look: "palette", agents: "bot", notifications: "bell", runtimes: "view", accounts: "idcard", connectors: "link", "agent-defaults": "sliders", chat: "chat", "web-dashboard": "globe", access: "key", hub: "plug", updates: "download", advanced: "code" };
 
 /** GET under the panel's lease → { ok, status, body }. */
 async function read(lease, path) {
@@ -511,7 +511,9 @@ export function SettingsPanel({ route, navKey }) {
     : section === "access" ? html`<${RequestContextSettings} /><${WebSection} key=${formKey} ctx=${ctx} staged=${staged} part="access" />`
     // alpha.6 feedback (#2): the Hub cards have their own section (they were under Access & security, unfound by search).
     : section === "hub" ? html`<${HubSection} hubHost=${!!ctx.fleet.hub?.hubId} hubOrigin=${ctx.fleet.hub?.webOrigin} />`
-    : html`<${UpdateSection} /><${AdvancedSettings} ctx=${ctx} staged=${staged} formKey=${formKey} draftEpoch=${draftEpoch} />`;
+    // M-5725: AgEnD update controls have their own top-level section (fallback in Advanced only for skew-cached app-route.js).
+    : section === "updates" ? html`<${UpdateSection} />`
+    : html`${!SETTINGS_SECTIONS.includes("updates") ? html`<${UpdateSection} />` : null}<${AdvancedSettings} ctx=${ctx} staged=${staged} formKey=${formKey} draftEpoch=${draftEpoch} />`;
   // #2347 §6: the setting a search result opened — brought into view once its section is drawn (its data may still be
   // on its way), focused, and flashed for 2 s.
   const wanted = useRef(null);

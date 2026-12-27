@@ -60,7 +60,7 @@ describe("the web-dashboard skill", () => {
     }
     expect(SKILL).toMatch(/^\| any Settings control[^\n]+\| load the `web-dashboard-settings` skill \|$/m);
     expect(Buffer.byteLength(SKILL)).toBeLessThan(110_000);
-    for (const tab of ["Preferences", "Look", "Agents", "Shared agent settings", "Chat & connections", "Web dashboard", "Access & security", "Advanced"]) expect(SETTINGS, tab).toContain(`**${tab}**`);
+    for (const tab of ["Preferences", "Look", "Agents", "Shared agent settings", "Chat & connections", "Web dashboard", "Access & security", "Updates", "Advanced"]) expect(SETTINGS, tab).toContain(`**${tab}**`);
     for (const t of ["Tasks", "Schedules", "Teams", "Org chart", "Cache"]) expect(SKILL, t).toContain(`**${t}**`);
   });
 

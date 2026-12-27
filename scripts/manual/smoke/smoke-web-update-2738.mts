@@ -87,9 +87,9 @@ try {
       return b.getBoundingClientRect().height;
     }, zh ? "重新載入" : "Reload");
     check(`${name}:reload`, rl.includes(zh ? "AgEnD 已更新到 v2.3.5-beta.3" : "AgEnD is updated to v2.3.5-beta.3") && reloadBox < 40, { rl, reloadBox });
-    // 6. Settings → 進階: the card (offer, current, alpha-stable) and the pill
+    // 6. Settings → 更新: the card (offer, current, alpha-stable) and the pill
     reset();
-    await page.goto(fx.base + "/settings/advanced"); await page.waitForSelector(".s-update", { timeout: 15000 });
+    await page.goto(fx.base + "/settings/updates"); await page.waitForSelector(".s-update", { timeout: 15000 });
     await page.evaluate(`document.querySelector(".s-update").scrollIntoView({ block: "start" })`); await page.waitForTimeout(300);
     await page.screenshot({ path: join(OUT, `${name}-6-settings-available.png`) });
     const card = await page.evaluate(`document.querySelector(".s-update").innerText`);
@@ -144,7 +144,7 @@ try {
     await page.screenshot({ path: join(OUT, "skew-old-css-banner.png") });
     await page.click(`.update-line button:text-is("立即更新")`); await page.waitForSelector("[data-confirm=yes]", { timeout: 8000 });
     await page.click("dialog[open] .btn:not([data-confirm])");
-    await page.goto(fx.base + "/settings/advanced"); await page.waitForSelector(".s-update", { timeout: 15000 });
+    await page.goto(fx.base + "/settings/updates"); await page.waitForSelector(".s-update", { timeout: 15000 });
     await page.screenshot({ path: join(OUT, "skew-old-css-settings.png") });
     check("skew:old-css", errs.length === 0 && (await csp()).length === 0, errs);
     await ctx.close();
