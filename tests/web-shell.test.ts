@@ -239,11 +239,14 @@ describe("/ and the shared assets", () => {
 describe("the panels adopt the shell", () => {
   // #1408 step 3: /settings is the app shell on its Settings panel (settings.html is gone, as view.html went in step 2),
   // so no page loads the old shell.js or places its own nav any more.
-  it("no page of the app is its own page any more: no HTML file under src/ui but the shell and the gate's own pages", () => {
+  it("only the app shell, gate pages and isolated dashboard preview launcher have HTML pages", () => {
     const pages = readdirSync(join(process.cwd(), "src", "ui")).filter(f => f.endsWith(".html")).sort();
     // The gate's own pages: unified sign-in (including the authenticator entry),
     // and what a guest's browser gets for a page it cannot open (#2449).
-    expect(pages).toEqual(["app.html", "guest-refused.html", "signin.html"]);
+    // Admin session plus opt-in switch. Only the sandbox="allow-scripts" srcdoc frame runs candidate code.
+    expect(pages).toEqual(["app.html", "dashboard-preview.html", "guest-refused.html", "signin.html"]);
+    const launcher = ui("dashboard-preview.html");
+    expect(launcher).not.toMatch(/<script[^>]*\bsrc\s*=|\/assets\/app\.js/i);
     for (const file of pages) {
       expect(ui(file), file).not.toContain("/assets/shell.js");
       expect(ui(file), file).not.toContain("data-agend-nav");
