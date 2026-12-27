@@ -31,8 +31,8 @@ send is never retried automatically, and an operation ID no longer retained afte
 
 Sections (`/settings/<section>`, #2347), in two groups. **You**: **Preferences**, **Look**. **Fleet**: **Agents**,
 **Runtime** (Windows computers), **AI accounts & keys**, **AgEnD connectors**, **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
-**Access & security** (request-based approvals: `concepts`), **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
-`web`, `windows-cli`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub-share-agents` skill, or `hub-admin` for **Run this Hub** and setting one up. **Search settings** (top of the sections, **/**;
+**Access & security** (request-based approvals: `concepts`), **Hub**, **Updates**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
+`web`, `windows-cli`, `update`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub-share-agents` skill, or `hub-admin` for **Run this Hub** and setting one up. **Search settings** (top of the sections, **/**;
 also Ctrl K → Settings) finds a setting by name, `fleet.yaml` key or synonym in either language and goes to the field.
 Header: version, **Setup wizard**, **Help**.
 
@@ -251,12 +251,14 @@ Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `prev
 300,000-row cap), `provider_secrets`, `upload_max_file_mb`,
 `upload_max_total_mb` (changed in Web dashboard → Chat uploads), `web_terminal.bind`, `web_terminal.tunnel`.
 
-**Advanced** — on top, **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
+**Updates** (`/settings/updates`) — **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
 **Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
 during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). The default updater doesn't offer Go back.
-For up to seven days after a trial update, **Settings → Advanced → Version and update** offers
+For up to seven days after a trial update, **Settings → Updates** offers
 **Go back** to the previous version. Settings explains why this option is unavailable on Fleets
-started by hand, macOS service installs and Fleets with request-based contact approvals enabled. Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
+started by hand, macOS service installs and Fleets with request-based contact approvals enabled.
+
+**Advanced** — fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
 (edit mode) adds the edit to the bar, and Save writes it. While it waits, Agents, Shared agent settings and the
 connections are off (and the setup wizard); while those have unsaved changes, the editor only reads.
 

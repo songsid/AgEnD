@@ -61,8 +61,8 @@ try {
     await page.click(`.update-line button:text-is("${zh ? "稍後" : "Later"}")`); await page.waitForTimeout(300);
     check(`${name}:later`, (await page.$(".update-line")) === null);
     await page.evaluate(`localStorage.removeItem("agend_update_later_hub")`);
-    // 4. Settings → Advanced: "Recommended by hub.example"
-    await page.goto(fx.base + "/settings/advanced"); await page.waitForSelector(".s-update", { timeout: 15000 });
+    // 4. Settings → Updates: "Recommended by hub.example"
+    await page.goto(fx.base + "/settings/updates"); await page.waitForSelector(".s-update", { timeout: 15000 });
     await page.evaluate(`document.querySelector(".s-update").scrollIntoView({ block: "start" })`); await page.waitForTimeout(300);
     await page.screenshot({ path: join(OUT, `${name}-4-settings.png`) });
     const card = await page.evaluate(`document.querySelector(".s-update").innerText`);

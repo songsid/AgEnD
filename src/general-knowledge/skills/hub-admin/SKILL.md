@@ -369,7 +369,7 @@ a Fleet whose owner allows it (**Updating a Fleet from the Hub**, below).
   "*n* Fleets will be asked to update." A Fleet that is behind is told; its row then reads "Owner notified · *when*",
   or "Not notified yet" (too old to be told, or not online since). Nothing is updated without the owner.
 - **The fix is the owner's Update**: on their AgEnD dashboard, the update banner's **Update now**, or Settings →
-  Advanced → **Version and update**; in chat, `/update`.
+  **Updates**; in chat, `/update`.
 - **Updating a Fleet from the Hub** needs its owner's yes first: on the Fleet, Settings → Hub, under Shared agents,
   **Let this Hub's administrator update this Fleet** (允許這個 Hub 的管理員更新這個 Fleet). Off by default; turning it on
   asks once; it is greyed out on a Fleet started by hand ("a failed update could not be undone automatically"). Then

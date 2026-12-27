@@ -7,7 +7,7 @@ import { useLease } from "/assets/app-ctx.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { answerConfirm, confirmDialog, confirmStore } from "/assets/ui-confirm.js";
 import { toast } from "/assets/ui-toast.js";
-import { detailsPath, settingsPath } from "/assets/app-route.js";
+import { detailsPath, settingsPath, SETTINGS_SECTIONS } from "/assets/app-route.js";
 import { AuthorizeChip } from "/assets/web-authorize.js";
 
 register("requestContextControl", {
@@ -289,7 +289,7 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
         ? null   // S-272: one Authorizations link, for earlier held requests only; agents and the update have their own links below
         : state.canChange && onResolve && blocker.action ? html`<button key=${blocker.id} type="button" class=${`btn btn-sm ${["stop-work", "stop-waiting", "retire"].includes(blocker.action) ? "btn-danger" : ""}`} disabled=${busy}
           title=${requestContextBlockerText(blocker)} onClick=${() => onResolve(blocker)}>${requestContextControlText(blocker.action)}${blocker.kind === "work" && blocker.families?.length && blocker.labels?.length ? ` · ${blocker.labels.join(lang() === "zh-TW" ? "、" : ", ")}` : ""}</button>` : null)}
-      ${(state.blockers || []).some(b => b.kind === "update") ? html`<a class="btn btn-sm" href=${settingsPath("advanced") + "#settings-update"}>${requestContextControlText("viewUpdate")}</a>` : null}
+      ${(state.blockers || []).some(b => b.kind === "update") ? html`<a class="btn btn-sm" href=${settingsPath(SETTINGS_SECTIONS.includes("updates") ? "updates" : "advanced") + "#settings-update"}>${requestContextControlText("viewUpdate")}</a>` : null}
       ${ownerAgents.map(agent => html`<a class="btn btn-sm" key=${agent.id} href=${detailsPath(agent.id)}>${requestContextControlText("viewOwners")}${ownerAgents.length > 1 ? ` · ${agent.label}` : ""}</a>`)}
       ${onCheck ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${onCheck}>${requestContextControlText("check")}</button>` : null}
       ${settingsLink ? html`<a class="btn btn-sm" href="/settings/access#request-context">${requestContextControlText("open")}</a>` : null}

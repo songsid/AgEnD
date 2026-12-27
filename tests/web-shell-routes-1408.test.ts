@@ -89,6 +89,7 @@ const CASES: Array<[string, string]> = [
   ["/settings/chat", "settings:chat"],
   ["/settings/web-dashboard", "settings:web-dashboard"],
   ["/settings/access", "settings:access"],
+  ["/settings/updates", "settings:updates"],
   ["/settings/advanced", "settings:advanced"],
   // …and their names before it: still pages, of the section each went to.
   ["/settings/device", "settings:preferences"],
@@ -97,6 +98,7 @@ const CASES: Array<[string, string]> = [
   ["/settings/classic", "settings:chat"],
   ["/settings/general", "settings:agent-defaults"],
   ["/settings/web", "settings:access"],          // #1620
+  ["/settings/update", "settings:updates"],      // M-5725
   ["/settings/bogus", "none"],
   ["/settings/", "none"],
   ["/settings/general/x", "none"],

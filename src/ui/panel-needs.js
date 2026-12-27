@@ -21,7 +21,7 @@ import { t, register } from "/assets/app-i18n.js";
 import { appStore, createStore, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
 import { PanelHeader, setTitle } from "/assets/app-shell.js";
-import { fleetPath, chatPath, settingsPath, sectionPath } from "/assets/app-route.js";
+import { fleetPath, chatPath, settingsPath, sectionPath, SETTINGS_SECTIONS } from "/assets/app-route.js";
 import { namesOf, namesStore } from "/assets/instance-nav.js";
 import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -344,7 +344,7 @@ export function NeedsPanel({ navKey }) {
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
       ${verify ? html`<${ContactVerifyNeed} item=${verify} footer=${html`<${PersonalRead} item=${verify} />`} />` : null}
-      ${updateNeed ? html`<div class="n-update-wrap"><${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} /></div>` : null}
+      ${updateNeed ? html`<div class="n-update-wrap"><${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath(SETTINGS_SECTIONS.includes("updates") ? "updates" : "advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} /></div>` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
         : !items.length && !asks.length && !decidedHere.length ? updateNeed || hasHidden ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
         : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config", g.items[0]?.type === "host", !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub", !g.instance && g.items[0]?.type === "backend"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? nameFor(g.instance) : g.items[0]?.type === "backend" ? tn("fleetSignIns") : g.items[0]?.type === "hub" ? tn("hubGroup") : ""}>

@@ -837,7 +837,7 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 ## Updating AgEnD
 
 **One update card per fleet**. The same card shows in three places, and an answer in one shows in the others:
-the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
+the web's top line, Settings → **Updates** (「更新」), and a message in General's chat topic.
 It always shows the newest version on the install's own line. Only a fleet admin answers
 it; guests and agents can't update.
 In **Needs you**, an admin can **Dismiss** a failed update. The warning clears by itself once the target version runs.

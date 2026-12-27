@@ -152,7 +152,7 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // M-3770 Phase 1 (design #4480): the one update card; a topic line, the details in the web-dashboard skill. `since` is
   // this line's next beta (2.4.0-beta.26 is published without it).
   { id: "2.4-update-card", since: "2.4.0-beta.27", audience: ["general"],
-    text: "AgEnD updates: one update card per fleet, in your chat topic, on the web's top line and in Settings → Advanced → Version and update, with Update when idle, Pick a time and Not now; and \"Updates on this machine\" says whether AgEnD can update itself here, with Keep AgEnD running after sign-out and Install as a service where AgEnD can fix that. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
+    text: "AgEnD updates: one update card per fleet, in your chat topic, on the web's top line and in Settings → Updates, with Update when idle, Pick a time and Not now; and \"Updates on this machine\" says whether AgEnD can update itself here, with Keep AgEnD running after sign-out and Install as a service where AgEnD can fix that. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
   // M-3973: agents were not told what changed for them in beta.28–35 (General said list_instances could not show an agent's
   // account, without trying it). Topic lines naming the skill; `since` is this line's next beta (beta.35 is published without them).
   { id: "2.4-instance-profile", since: "2.4.0-beta.36", tools: ["list_instances", "describe_instance"],

@@ -41,7 +41,7 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
     // M-4267: This computer's clock (Linux).
     if (path === "/api/settings/host-clock?windows=1") return { platform: "linux", autoSync: { on: true, synchronized: true }, canSet: false, command: "sudo hwclock -s", syncing: false };
     if (path === "/ui/owner-css/state") return { active: null, pending: null, text: "", versions: [], assets: [], limits: { maxAssets: 16 } };
-    // M-2738: an admin's page — Advanced draws its "Version and update" card (advanced.update).
+    // M-2738 / M-5725: an admin's page — Updates draws its "Version and update" card (updates.update).
     if (path === "/ui/update") return { admin: true, current: "2.4.0", offer: null, checked_at: null, check_failed: false, progress: null, now: Date.now() };
     if (path === "/ui/chat-copy") return { offered: true, on: true, scope: "device" };   // M-5444: where a copy is offered, the switch is drawn
     if (path.startsWith("/ui/")) return {};
@@ -73,7 +73,7 @@ const open = async (section: string) => {
   await settle(20);
   if (section === "look") for (let i = 0; i < 40 && !p.root.querySelector(".s-effects"); i++) await new Promise((r) => setTimeout(r, 25));
 };
-const SECTIONS = ["preferences", "look", "agents", "accounts", "connectors", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "advanced"];
+const SECTIONS = ["preferences", "look", "agents", "accounts", "connectors", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "updates", "advanced"];
 
 /** What a section draws that no entry covers, and the entries whose element it does not draw. */
 async function coverage(sections: string[], skipAbsent: (e: any) => boolean = () => false) {

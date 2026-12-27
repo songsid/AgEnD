@@ -133,8 +133,8 @@ describe("#2910 D2 the fleet: what would have gone to General is a Notice", () =
     registry.tags = { "@songsid/agend": "2.3.5" };
     await f.any.checkForUpdates();
     expect(f.notices().map(n => [n.kind, n.text])).toEqual([
-      ["update", "AgEnD v2.3.5 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Advanced → Version and update."],
-      ["update", "AgEnD v2.3.4 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Advanced → Version and update."]]);
+      ["update", "AgEnD v2.3.5 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Updates."],
+      ["update", "AgEnD v2.3.4 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Updates."]]);
   });
   it("a fleet with a chat connection: unchanged — nothing kept or pushed, no feed (General says them)", async () => {
     const f = fleet(CHAT);
@@ -336,6 +336,6 @@ describe("#2925 review P3-2: a web-only fleet with a General instance still gets
     vi.spyOn(f.any, "findGeneralInstance").mockReturnValue("general");
     registry.tags = { "@songsid/agend": "2.3.4" };
     await f.any.checkForUpdates(); await f.any.checkForUpdates();
-    expect(f.notices().map(n => [n.kind, n.text])).toEqual([["update", "AgEnD v2.3.4 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Advanced → Version and update."]]);
+    expect(f.notices().map(n => [n.kind, n.text])).toEqual([["update", "AgEnD v2.3.4 is available (current: v2.3.3). Update it from the web: Update now on the banner, or Settings → Updates."]]);
   });
 });

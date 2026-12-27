@@ -141,7 +141,7 @@ agend health
 
 ## Updating
 
-Send `/update` in General or any web chat (fleet admins), or run this on the host. The dashboard also shows an **Update now** banner, with **Check for updates** under **Settings → Advanced → Version and update**.
+Send `/update` in General or any web chat (fleet admins), or run this on the host. The dashboard also shows an **Update now** banner, with **Check for updates** under **Settings → Updates**.
 
 ```bash
 agend update

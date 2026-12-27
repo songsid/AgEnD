@@ -6,11 +6,11 @@ export const FLEET_TABS = ["tasks", "schedules", "teams", "org", "cache", "usage
 // #2347: two groups — "You" changes only you or this browser; "Fleet" changes AgEnD for everyone.
 export const SETTINGS_GROUPS = Object.freeze([
   Object.freeze({ id: "you", sections: Object.freeze(["preferences", "look"]) }),
-  Object.freeze({ id: "fleet", sections: Object.freeze(["agents", "runtimes", "accounts", "connectors", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "advanced"]) }),
+  Object.freeze({ id: "fleet", sections: Object.freeze(["agents", "runtimes", "accounts", "connectors", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "updates", "advanced"]) }),
 ]);
 export const SETTINGS_SECTIONS = Object.freeze(SETTINGS_GROUPS.flatMap((g) => g.sections));
 /** #2347: the sections' names before the regrouping (links and bookmarks keep working) and where each one went. */
-export const LEGACY_SETTINGS = Object.freeze({ device: "preferences", appearance: "look", general: "agent-defaults", bots: "chat", classic: "chat#classicbot", web: "access", "windows-cli":"runtimes" });
+export const LEGACY_SETTINGS = Object.freeze({ device: "preferences", appearance: "look", general: "agent-defaults", bots: "chat", classic: "chat#classicbot", web: "access", "windows-cli":"runtimes", update: "updates" });
 const legacySection = (name) => (Object.prototype.hasOwnProperty.call(LEGACY_SETTINGS, name) ? LEGACY_SETTINGS[name] : null);
 const MAX_INSTANCE_NAME = 128;
 const PATH_SEPARATOR_OR_CONTROL = /[/\\\u0000-\u001f\u007f]/;
@@ -107,11 +107,13 @@ export function sectionPath(name) {
   return path === "/settings" ? "/settings/agents" : path;
 }
 /** #2347: an old /settings/<name> address as its new one (with the place in it), or null. */
-export function legacySettingsTarget(pathname, search = "") {
+export function legacySettingsTarget(pathname, search = "", hash = "") {
   // AGEND-288: the installer's sign-in list (`?backend_signins=`) used to open on Agents; its accounts moved to their own section.
   if ((pathname === "/settings/agents" || pathname === "/settings") && new URLSearchParams(search || "").has("backend_signins")) return "/settings/accounts" + search;
   // #2347 §10: Fleet → Config's settings live in Settings now; its project folders are in Agent defaults.
   if (pathname === "/ui/fleet/config") return "/settings/agent-defaults#project-roots";
+  // M-5725: Updates moved out of Advanced into its own top-level Settings section; old deep links still land on it.
+  if (pathname === "/settings/advanced" && (hash === "#settings-update" || hash === "#update")) return "/settings/updates#settings-update";
   const m = /^\/settings\/([^/]+)$/.exec(pathname || "");
   const moved = m && legacySection(m[1]);
   return moved ? settingsPath(moved) : null;
