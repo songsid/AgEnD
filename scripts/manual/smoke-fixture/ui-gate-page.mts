@@ -30,8 +30,10 @@ export const pageMeasure = (root?: string, on: { scrolls?: string; pans?: string
     if (b.right <= W + 1 || inPan(el)) continue;
     let held = false;
     // The nearest box that doesn't show overflow decides (Fable #3424 F1): held only when it scrolls and fits the window;
-    // a hidden box — even one inside a scroller — cuts the content off.
-    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o === "visible") continue; held = (o === "auto" || o === "scroll") && a.getBoundingClientRect().right <= W + 1; break; }
+    // a hidden box — even one inside a scroller — cuts the content off. An SVG always hides what is outside it: a shape that
+    // lies inside its own drawing isn't cut off by that, so the drawing's place decides.
+    const art = el.ownerSVGElement;
+    for (let a = art && b.right <= art.getBoundingClientRect().right + 1 ? art.parentElement : el.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o === "visible") continue; held = (o === "auto" || o === "scroll") && a.getBoundingClientRect().right <= W + 1; break; }
     if (!held) over.push(path(el) + " right=" + Math.round(b.right));
   }
   // A box that scrolls sideways: its content is wider than the box. Code, pre and tables may scroll on purpose.

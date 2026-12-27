@@ -109,18 +109,19 @@ const decided = { ...pending, id: "R22222222-2222-4333-8444-555555555555", state
 const ANSWERS: FixedAnswer[] = [{ name: "authorizations", is: (p) => p === "/ui/api/contact-authorizations", type: "application/json", body: JSON.stringify({ items: [pending, decided], nextCursor: null }) }];
 
 // ── Pages ────────────────────────────────────────────────────────────────────────────────────────────────────
-const root = ".panel.p-fleet";
+// On a phone every page starts with the row of Fleet tabs, which scrolls sideways on purpose (#6034).
+const root = ".panel.p-fleet", tabs = ".fleet-phone-tabs";
 const PAGES: Record<FleetPage, GatePage> = {
-  tasks: { root, ready: ".p-fleet .tb-home .tb-project", path: "/ui/fleet" },
-  "task-board": { root, scrolls: ".tb-scroll, .tb-status-seg", ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
-  schedules: { root, ready: ".p-fleet .row-item.sched", path: "/ui/fleet/schedules" },
-  teams: { root, ready: ".p-fleet .row-item .team-edit", path: "/ui/fleet/teams" },
-  org: { root, scrolls: ".oc-tools", pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
-  cache: { root, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
-  usage: { root, scrolls: ".us-scroll", ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
+  tasks: { root, scrolls: tabs, ready: ".p-fleet .tb-home .tb-project", path: "/ui/fleet" },
+  "task-board": { root, scrolls: `${tabs}, .tb-scroll, .tb-status-seg`, ready: ".p-fleet .tb-board-page [data-tile]", path: `/ui/fleet?tp=${project.id}` },
+  schedules: { root, scrolls: tabs, ready: ".p-fleet .row-item.sched", path: "/ui/fleet/schedules" },
+  teams: { root, scrolls: tabs, ready: ".p-fleet .row-item .team-edit", path: "/ui/fleet/teams" },
+  org: { root, scrolls: `${tabs}, .oc-tools`, pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
+  cache: { root, scrolls: tabs, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
+  usage: { root, scrolls: `${tabs}, .us-scroll`, ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
   // The fixture has no requests from outside agents: the page asks, gets a 404, and shows no section for them.
-  authorizations: { root, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations", expected404: "/ui/api/request-contact-authorizations" },
-  "host-health": { root, ready: ".p-fleet .host-chart svg", path: "/ui/fleet/host-health" },
+  authorizations: { root, scrolls: tabs, ready: ".p-fleet .contact-ticket", path: "/ui/fleet/authorizations", expected404: "/ui/api/request-contact-authorizations" },
+  "host-health": { root, scrolls: tabs, ready: ".p-fleet .host-chart svg", path: "/ui/fleet/host-health" },
 };
 
 await runPageGate({ smoke: "smoke-fleet-ui-gate-m5698", title: "Fleet", list: "scripts/manual/smoke/ui-gate-fleet-allowlist.json", fx, pages: PAGES, answers: ANSWERS });
