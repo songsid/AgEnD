@@ -1496,6 +1496,33 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (eligible) await guard(() => core.recheckGroups(target));
       return send(res, 200, { eligible, sessionsEnded });
     }
+    // Keyset page over known people, never a directory search. Bound explanations (including team
+    // and role checks), not just matches: a rare permission must not force a scan of the whole Hub.
+    if (path === "/hub/v1/admin/people/permissions-page") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(), permit = await guard(() => core.management(ctx, "hub.admin"));
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "after") throw new HubProtocolError("invalid");
+      const after = (input as { after: unknown }).after;
+      if (after !== null && (typeof after !== "string" || !after.includes("/") || personKeyString(personFromString(after)) !== after)) throw new HubProtocolError("invalid");
+      permit.assertCurrent();
+      const limit = 20;
+      const { rows, total } = core.readAtomic(db => ({
+        total: (db.prepare("SELECT COUNT(*) AS n FROM hub_people WHERE status != 'disabled'").get() as { n: number }).n,
+        rows: db.prepare(`SELECT person, realm, object_id, display_name, login_label
+          FROM hub_people WHERE person > ? AND status != 'disabled' ORDER BY person LIMIT ?`).all(after ?? "", limit + 1) as
+          { person: string; realm: string; object_id: string; display_name: string; login_label: string }[],
+      }));
+      const people = await guard(async () => rows.slice(0, limit).map(row => {
+        const who = personFromRow(row);
+        // A stale eligibility answer cannot prove access even for a direct grant.
+        const view = core.peekKeptEligibility(who).eligible
+          ? explainPersonPermissions({ core, who, store: deps.grantDirectory?.policy(), mcp: mcp.policy, roomsOffered: true }) : null;
+        return { person: row.person, displayName: row.display_name, login: row.login_label, view };
+      }));
+      permit.assertCurrent();
+      return send(res, 200, { ok: true, people, total, next: rows.length > limit ? rows[limit - 1]!.person : null });
+    }
     // S-300 (S-293 §3, batch D): what one person can do, and from where — read-only for a Hub administrator. Never a
     // directory read (kept answers only: HubCore.peekKeptGroups / peekKeptEligibility), never a write or a session change
     // (leader). Each ability's sources come from the same rule its decision uses.
