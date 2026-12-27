@@ -937,7 +937,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 /* Layer 3: Open editorial body — zero box-in-box, zero grey left line, flat sub-topic row, thumbnails, pre-footer checkbox */
 .cmd-ask-body { display: flex; flex-direction: column; gap: var(--s-3); margin-top: var(--s-2); flex: 1 1 auto; min-width: 0; }
 .cmd-ask-quote { margin: 0; padding: 0; border: 0; background: none; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.58; overflow-wrap: anywhere; }
-.cmd-ask-gap { align-self: flex-start; padding: 2px var(--s-2); border: 0; border-radius: 6px; }
+.cmd-ask-gap { padding: 2px var(--s-2); border: 0; border-radius: 6px; }
 .cmd-ask-files { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .cmd-ask-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
 .cmd-ask-thumb { display: block; flex: none; width: 76px; height: 50px; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); transition: border-color var(--t-fast) var(--ease); }

@@ -327,6 +327,18 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
   };
   const stopLabel = (el: any) => el?.querySelector(".menu-item-body span")?.textContent ?? "";
 
+  it("cancelling Stop sends nothing and leaves the agent controls available", async () => {
+    withAgents(() => ok({}));
+    (globalThis as any).confirm = vi.fn(() => false);
+    await mountSettings();
+    await vi.waitFor(() => expect(row("alpha")).toBeDefined());
+    await press(await stopItem("alpha"));
+    await settle();
+    expect((globalThis as any).confirm).toHaveBeenCalledWith(tn("confirmStopAgent", "alpha"));
+    expect(calls.filter(c => c.method === "POST")).toEqual([]);
+    expect((await stopItem("alpha")).disabled).toBe(false);
+  });
+
   it("disables the pressed agent's buttons and labels the pressed one while the request is in flight", async () => {
     let release!: () => void; const gate = new Promise<void>(r => { release = r; });
     withAgents(async () => { await gate; return ok({}); });
