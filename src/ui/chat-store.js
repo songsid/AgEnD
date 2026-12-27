@@ -295,15 +295,18 @@ export function createChatStore(deps) {
     s.historyRead.add(mine.instance);
     applyHistory(mine.instance, r, null);
   });
+  /** S-958: why a chat's copy wasn't shown, the first time it was looked for: nothing kept, or the server's answer was there first. For the log only. */
+  const keptMiss = new Map(), missed = (name, why) => { if (deps.chatCopy && !s.kept[name] && !keptMiss.has(name)) keptMiss.set(name, why); };
   /**
    * M-5444: what this device kept of a chat (chat-copy-keep.js), shown until the server's answer is there, and only where nothing else is: its rows are
    * marked `kept` (chat-thread.js offers nothing on them), and the answer replaces them whole. Whether the copy is on screen now.
    */
   async function showKept(name) {
     const nothing = () => !s.historyLoaded.has(name) && !(s.msgs[name] || []).length;
-    if (!deps.chatCopy || !nothing()) return !!s.kept[name];
+    if (!deps.chatCopy || !nothing()) { missed(name, "late"); return !!s.kept[name]; }
     let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
-    if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return !!s.kept[name];
+    if (!c || !Array.isArray(c.messages) || !c.messages.length) { missed(name, "none"); return !!s.kept[name]; }
+    if (!nothing()) { missed(name, "late"); return !!s.kept[name]; }
     s.kept[name] = { saved: c.saved, below: c.below ?? null, head: c.head?.name === name ? c.head : null };
     s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { keptNote: files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files) } : {}) }));
     changed(name, "msgs"); changed(name, "history");
@@ -1223,7 +1226,7 @@ export function createChatStore(deps) {
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, sendNow,
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
-    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
+    startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptMiss: (name) => keptMiss.get(name) ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, hold, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
   };
