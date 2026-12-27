@@ -15,6 +15,41 @@ const SMOKE = process.env.SMOKE_NAME ?? "smoke-density-split-m3252";
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49000), instances: 6 });
 const names = fx.instances.map((i: any) => i.name);
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
+// M-5731 (Prism on #6054): one agent that waits and one with both kinds of activity, for the check of a covered item below.
+const realStatus = fx.fm.getUiStatus.bind(fx.fm), minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+fx.fm.getUiStatus = (...args: unknown[]) => {
+  const s = realStatus(...args);
+  for (const it of s.instances ?? []) {
+    if (it.name === names[0]) Object.assign(it, { state: "awaiting_input", interaction_summary: "Permission prompt" });
+    if (it.name === names[1]) Object.assign(it, { last_reply: minutesAgo(30), last_agent_turn: minutesAgo(12) });
+  }
+  return s;
+};
+/** The row's ⋯ lies over its item on keyboard focus and on hover: the item is see-through, still there for a screen reader,
+ *  and the row's own tooltip says what the item's said. */
+async function covered(page: any, layout: string, need: (ok: unknown, what: string) => void) {
+  const waits = /needs you|等你回應/;
+  await page.waitForFunction(([waiting, busy]: string[]) => document.querySelector(`#sidebar [data-agent-row="${waiting}"] .inst-item .badge-await`)
+    && document.querySelector(`#sidebar [data-agent-row="${busy}"] .inst-item .inst-when`), [names[0], names[1]], { timeout: 15000 });
+  for (const [name, what] of [[names[0], "waits"], [names[1], "both kinds of activity"]] as const) {
+    const link = page.locator(`#sidebar [data-agent-row="${name}"] a.inst`).first();
+    for (const how of ["focus", "hover"]) {
+      await page.mouse.move(900, 700); await page.keyboard.press("Tab");
+      if (how === "focus") await link.focus(); else { await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await link.hover(); }
+      await page.waitForTimeout(200);
+      const got = await link.evaluate((a: HTMLElement) => {
+        const item = a.querySelector(".inst-item") as HTMLElement, cs = getComputedStyle(item), more = a.parentElement!.querySelector(":scope > .inst-row-menu") as HTMLElement;
+        const inner = (item.querySelector("[title]") as HTMLElement).title, id = a.getAttribute("aria-describedby");
+        return { opacity: cs.opacity, visibility: cs.visibility, more: more ? getComputedStyle(more).opacity : null, told: inner.split("\n").every((l) => a.title.includes(l)), lines: inner.split("\n").length,
+          desc: id ? document.getElementById(id)?.textContent ?? "" : null };
+      });
+      need(got.opacity === "0" && got.more === "1", `${layout}, ${what}, ${how}: the ⋯ lies over the item (${JSON.stringify(got)})`);
+      need(got.visibility === "visible" && got.told && (name === names[0] || got.lines === 2), `${layout}, ${what}, ${how}: nothing is lost under it (${JSON.stringify(got)})`);
+      if (name === names[0]) need(got.desc === null ? await page.locator("#sidebar").getByRole("link", { name: waits }).count() > 0 : waits.test(got.desc), `${layout}, ${how}: a screen reader hears that it waits (${JSON.stringify(got.desc)})`);
+    }
+  }
+  await page.mouse.move(900, 700);
+}
 const READ = () => {
   const list = document.querySelector("#sidebar .inst-nav");
   const rows = [...document.querySelectorAll("#sidebar .v-inst")].filter((e) => (e as HTMLElement).getBoundingClientRect().width > 0);
@@ -51,8 +86,10 @@ try {
     try {
       await ready(desk, false);
       const a = await desk.page.evaluate(READ);
-      need(a.compact && a.rows > 0 && a.avatars === 0 && !a.wide, `1. the desk: 精簡 by default (${JSON.stringify(a)})`);
+      need(a.compact && a.rows > 0 && a.avatars === a.rows && !a.wide,   // M-5731: Compact has a small chip
+        `1. the desk: 精簡 by default (${JSON.stringify(a)})`);
       await desk.page.screenshot({ path: shotPath(SMOKE, look, "1-desk-default") });
+      await covered(desk.page, "compact", need);
 
       await ready(phone, true);
       const b = await phone.page.evaluate(READ);
@@ -61,7 +98,7 @@ try {
 
       await pick(phone.page, true, "compact"); await openDrawer(phone.page);
       const c = await phone.page.evaluate(READ);
-      need(c.compact && c.avatars === 0, `3. the phone's ⋯ → 精簡: its drawer compact (${JSON.stringify(c)})`);
+      need(c.compact && c.avatars === c.rows, `3. the phone's ⋯ → 精簡: its drawer compact (${JSON.stringify(c)})`);
       await phone.page.screenshot({ path: shotPath(SMOKE, look, "3-phone-compact") });
 
       await desk.page.reload(); await ready(desk, false);
@@ -71,6 +108,7 @@ try {
       const d = await desk.page.evaluate(READ);
       need(!d.compact && d.avatars === d.rows, `4. the desk's ⋯ → 詳細: its sidebar detailed (${JSON.stringify(d)})`);
       await desk.page.screenshot({ path: shotPath(SMOKE, look, "4-desk-detailed") });
+      await covered(desk.page, "detailed", need);
 
       await phone.page.reload(); await ready(phone, true);
       const e = await phone.page.evaluate(READ);

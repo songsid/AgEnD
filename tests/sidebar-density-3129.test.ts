@@ -35,15 +35,15 @@ describe("M-3129 sidebar density", () => {
     await p.mount(h(Preview));
     const select = p.root.querySelector("#pref-density") as any;
     expect(select).not.toBeNull(); expect(select.value).toBe("detailed");
-    expect(row("alpha").querySelector(".av")).not.toBeNull(); expect(row("alpha").textContent).toContain("48%");
+    expect(row("alpha").querySelector(".av")).not.toBeNull(); expect(row("alpha").querySelector(".inst-item").textContent).toContain("3");
     select.value = "compact"; fire(select, "change"); await settle(4);
     expect(p.root.querySelector(".inst-nav.compact")).not.toBeNull();
-    expect(row("alpha").querySelector(".av")).toBeNull(); expect(row("alpha").querySelector(".dot.busy")).not.toBeNull();
+    expect(row("alpha").querySelector(".av > .dot.busy")).not.toBeNull();
     expect(row("alpha").querySelector(".dot").getAttribute("aria-label")).toBe("working");
     expect(row("alpha").querySelector(".inst-when").textContent).toContain("3");
     expect(row("alpha").querySelector(".v-meta,.inst-alt,.inst-sub")).toBeNull();
     expect(row("alpha").getAttribute("title")).toContain("48%");
-    expect(row("beta").querySelector(".badge-await")).toBeNull();
+    expect(row("beta").querySelector(".inst-item > .badge-await")).not.toBeNull();   // M-5731: what matters now
     expect(p.root.querySelector(".v-filter")).not.toBeNull(); expect(p.root.textContent).toContain("Dev");
     select.value = "detailed"; fire(select, "change"); await settle(3);
     expect(row("alpha").querySelector(".av")).not.toBeNull(); expect(row("beta").querySelector(".badge-await")).not.toBeNull();

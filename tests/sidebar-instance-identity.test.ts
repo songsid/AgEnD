@@ -77,15 +77,15 @@ describe("sidebar instance identity", () => {
     expect(row!.getAttribute("title")!.split("\n").slice(0, 2)).toEqual(["Mira｜奇蹟網頁企劃", "(classic-rd1web-miraculous-agent)"]);
   });
 
-  it("an instance waiting on a terminal prompt gets a 'needs you' badge on the second line, its summary as the tooltip (#1307)", async () => {
+  it("an instance waiting on a terminal prompt gets a 'needs you' badge as its one item (M-5731), its summary as the tooltip (#1307)", async () => {
     const pg = await sidebar([awaiting(dashboardPayload.name, "Permission prompt for 12s")]);
     const [row] = rows(pg);
     const badge = row!.querySelector(".badge-await")!;
     expect(badge.textContent).toBe("needs you");
     expect(badge.getAttribute("title")).toBe("Permission prompt for 12s");
-    // Its own line: the name keeps its line to itself, and the badge sits in the sub-line under it (#1408 rough edge 6).
-    expect(row!.querySelector(".inst-name")!.querySelector(".badge-await"), "not on the name line").toBeNull();
-    expect(badge.parentNode!.getAttribute("class")).toBe("inst-sub");
+    // At the row's right, never inside the name.
+    expect(row!.querySelector(".inst-name")!.querySelector(".badge-await"), "not in the name").toBeNull();
+    expect(badge.parentNode!.getAttribute("class")).toBe("inst-item");
   });
 
   it("a waiting instance with no summary gets the generic note as its tooltip (#1307)", async () => {

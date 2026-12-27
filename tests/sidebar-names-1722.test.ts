@@ -240,18 +240,18 @@ describe("review r1: the avatar's initial follows the leading name", () => {
 });
 
 describe("the row: one actions slot, the CLI on the avatar", () => {
-  it("the star and actions share one slot after the row link — never inside it, never placed over it", async () => {
+  it("the star and actions share one slot after the row link — never inside it; with a mouse it lies over the row's one item (M-5731)", async () => {
     const pg = await app("/ui");
     const li = rowOf(pg, "agend-reviewer-t1").parentNode;
     expect(li.children.map((c: any) => c.className.split(" ").find((k: string) => k === "inst" || k === "inst-row-menu"))).toEqual(["inst", "inst-row-menu"]);
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-star")).toBeNull();
     expect(appCss).toMatch(/\.v-li \{ display: flex;/);
-    const slotRules = [...appCss.matchAll(/([^{}]*\.inst-row-menu[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
-    expect(slotRules.some((r) => /position:\s*(absolute|fixed)/.test(r)), "no rule lifts the slot out of the row").toBe(false);
+    const lifted = [...appCss.matchAll(/([^{}]*\.inst-row-menu[^{}]*)\{([^}]*)\}/g)].filter((m) => /position:\s*(absolute|fixed)/.test(m[2])).map((m) => m[1].trim());
+    expect(lifted, "only the agent rows' own, on a desktop with a mouse").toEqual([".v-li[data-agent-row] > .inst-row-menu"]);
+    expect(appCss).toMatch(/\(min-width: 1024px\) \{\s*@media \(hover: hover\) \{\s*\.v-li\[data-agent-row\] \{ position: relative; \}/);
     expect(appCss).toContain('.v-li:is(:hover, :focus-within) .inst-menu-more');
-    // #2179 (B5): the context figure ends the name's line (the reply time ends the second); nothing after the row's text.
     expect(rowOf(pg, "agend-reviewer-t1").children.map((c: any) => c.className.split(" ")[0]).at(-1), "nothing after the row's text").toBe("inst-text");
-    expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).at(-1), "nothing after the context figure").toBe("v-meta");
+    expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).filter((c: string) => c !== "inst-item"), "the name, and at most one item").toEqual(["inst-name"]);
   });
 
   it("sizes the avatar image separately from its nested CLI badge in the phone drawer", () => {

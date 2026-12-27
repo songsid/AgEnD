@@ -90,14 +90,14 @@ describe("the avatar", () => {
 
 describe("the ring", () => {
   // #1958: the ring is the instance's identity colour (its own bot's colour is the frame's `color.role` tier), painted on
-  // the row through the CSSOM for every face; a malformed colour is never drawn (the automatic one shows instead).
-  it("its bot's colour, through the CSSOM on the row; a malformed one falls through; an emoji face is ringed too", async () => {
+  // the row through the CSSOM for every face (M-5731: on the chip, .id-chip); a malformed colour is never drawn (the automatic one shows instead).
+  it("its bot's colour, through the CSSOM on the row; a malformed one falls through; an emoji face has it too", async () => {
     const pg = await sidebar([
       base("bot", { avatar: { kind: "image", src: "/ui/img/bot/discord-2?v=a" }, color: { role: "#e91e63", auto: "auto:sea" } }),
       base("bad", { avatar: { kind: "image", src: "/ui/img/bot/discord-3?v=a" }, color: { role: "red; background: url(x)", auto: "auto:sea" } }),
       base("fox", { avatar: { kind: "emoji", text: "🦊" }, color: { role: "#e91e63", auto: "auto:sea" } }),
     ]);
-    const ringed = (n: string) => [row(pg, n).className.split(/\s+/).includes("id-ring"), row(pg, n).style["--id-light"]];
+    const ringed = (n: string) => [row(pg, n).className.split(/\s+/).includes("id-chip"), row(pg, n).style["--id-light"]];
     expect(ringed("bot")).toEqual([true, "#e91e63"]);
     expect(ringed("bad")).toEqual([true, "#3f7286"]);
     expect(ringed("fox")).toEqual([true, "#e91e63"]);

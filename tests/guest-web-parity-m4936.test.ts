@@ -282,8 +282,11 @@ describe("M-4936 guest sidebar & shell drift fixes (D1, D2, D3, D4, D5, D6, D10)
     const bareRow = pg.root.querySelector('[data-agent-row="bare"]');
 
     // Real values shown on alpha in compact layout
-    expect(alphaRow.querySelector(".inst-cli")).not.toBeNull();
-    expect(alphaRow.querySelector(".inst-ctx")?.textContent).toBe("42%");
+    navMod.rowItemStore.set({ value: "cli" }); await settle(3);
+    expect(alphaRow.querySelector(".inst-item > .inst-cli")).not.toBeNull();
+    expect(bareRow.querySelector(".inst-item")).toBeNull();
+    navMod.rowItemStore.set({ value: "context" }); await settle(3);
+    expect(alphaRow.querySelector(".inst-item > .inst-ctx")?.textContent).toBe("42%");
     const alphaTip = alphaRow.querySelector("a.inst").getAttribute("title");
     expect(alphaTip).toContain("Backend: Claude Code");
     expect(alphaTip).toContain("Model: claude-opus-5-5");
@@ -317,7 +320,9 @@ describe("M-4936 guest sidebar & shell drift fixes (D1, D2, D3, D4, D5, D6, D10)
     const alphaRow = pg.root.querySelector('[data-agent-row="alpha"]');
     const bareRow = pg.root.querySelector('[data-agent-row="bare"]');
     expect(alphaRow.querySelector(".av-cli")).not.toBeNull();
-    expect(alphaRow.querySelector(".v-meta")?.textContent).toBe("42%");
+    navMod.rowItemStore.set({ value: "context" }); await settle(3);   // M-5731: shown when chosen
+    expect([alphaRow, bareRow].map((r: any) => r.querySelector(".inst-item")?.textContent ?? null)).toEqual(["42%", null]);
+    navMod.rowItemStore.set({ value: "auto" });
     expect(bareRow.querySelector(".av-cli")).toBeNull();
     expect(bareRow.textContent).not.toContain("Backend: Unknown");
   });
