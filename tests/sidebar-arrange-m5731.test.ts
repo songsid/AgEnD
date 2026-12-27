@@ -162,6 +162,13 @@ describe("groups of one's own", () => {
     expect(p.groups()).toEqual({ ops: ["a", "c", "b"], web: ["d", "e"] });
     expect((await p.saved())["nav.groups"]).toEqual({ own: [], placed: [] });
   });
+  it("in Edit an automatic group emptied by hand is there to put an agent back; one that only holds the General is not", async () => {
+    const p = await list([agent("boss", null, { general: true }), agent("a", "ops"), agent("d", "web"), agent("e", "web")]);
+    await edit(p); expect([Object.keys(p.groups()), p.root.querySelectorAll(".v-group-empty").length]).toEqual([["General", "ops", "web"], 0]);
+    await p.move(p.row("a"), p.row("d")); expect(p.groups()).toEqual({ General: ["boss"], ops: [], web: ["d", "a", "e"] });
+    await edit(p); expect(Object.keys(p.groups()), "outside Edit it is hidden").toEqual(["General", "web"]);
+    await edit(p); await p.move(p.row("a"), p.root.querySelector(".v-group-empty")); expect(p.groups()).toEqual({ General: ["boss"], ops: ["a"], web: ["d", "e"] });
+  });
   it("Escape leaves the name as it was", async () => {
     const p = await list(); await edit(p); fire(p.button("New group"), "click"); await settle(3);
     const f = p.root.querySelector(".v-group-name input"); f.value = "Nope"; fire(f, "input"); fire(f, "keydown", { key: "Escape" }); await settle(3);

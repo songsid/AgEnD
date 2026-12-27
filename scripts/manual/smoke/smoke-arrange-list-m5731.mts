@@ -56,7 +56,7 @@ try {
       await shows(START, "1. the list as it comes"); await shot("1-automatic");
 
       await hold(row("billing"), row("mobile-app"), 0.2);
-      need(await row("mobile-app").evaluate((e: Element) => e.classList.contains("drop-before") && getComputedStyle(e).boxShadow !== "none"), "2. a line shows where it lands");
+      need(await row("mobile-app").evaluate((e: Element) => e.classList.contains("drop-before") && getComputedStyle(e).backgroundImage !== "none"), "2. a line shows where it lands");
       await shot("2-held"); await drop();
       await shows({ Platform: ["api-gateway", "data-pipeline"], Product: ["docs-site", "billing", "mobile-app", "web-dev"] }, "2. dropped between two agents of another group");
       need(new URL(page.url()).pathname === "/ui/chat/general", "2. a drag opens no chat");

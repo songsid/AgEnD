@@ -963,9 +963,11 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const listed = shown.groups.map(({ group, names }) => ({
     group, names: [...new Set(names.map(n => parentOf.get(n) || n))].filter(n => n !== pinned),
   })).filter(x => x.names.length);
-  // M-5731: an admin's own group is there without agents too, to drag one into; in Edit, an emptied automatic group as well.
+  // M-5731: an admin's own group is there without agents too, to drag one into; in Edit also an automatic group
+  // that has none left because they were placed elsewhere (not one that only holds the General or favorites).
+  const leftBy = editing && canStar ? new Set([...nav.groups.placed.keys()].filter((n) => byName.has(n)).map((n) => groupOf(byName.get(n)))) : new Set();
   const drawn = shown.active || recent || guest || viewOnly ? listed
-    : shownGroups.map((g) => listed.find((x) => x.group === g) || (isOwnGroup(g) || (editing && canStar && g !== FAV_GROUP) ? { group: g, names: [] } : null)).filter(Boolean);
+    : shownGroups.map((g) => listed.find((x) => x.group === g) || (isOwnGroup(g) || leftBy.has(g) ? { group: g, names: [] } : null)).filter(Boolean);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
   const updateEdge = el => {
     if (el) el.toggleAttribute("data-more-below", el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 1);
