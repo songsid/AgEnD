@@ -762,7 +762,7 @@ Show the live Office to people outside the fleet for a while: a link they open i
 - **What a viewer sees:** the office as the dashboard draws it (names, identity colours and states, every 5 seconds) and nothing else: no chat and no settings; a click on a person shows only their name, title, state, office and level.
 - **Its own address:** each link runs on a quick tunnel of its own, never the dashboard's; at most 10 are open at once.
 - **Ending one:** at its time, or **Revoke** in **Settings → Access & security → Office share links**; `web.office_share.enabled: false` ends them all.
-- The details (limits, what a link carries, Cloudflare's limit on new tunnels) are in the Office guide: [Share a view](office.md#share-a-view).
+- The details (limits, what a link carries, Cloudflare's limit on new tunnels) are in the Office guide: [Share a view](reference/office.md#share-a-view).
 
 ## The three ways in, compared
 

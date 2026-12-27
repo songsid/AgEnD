@@ -2,7 +2,7 @@
 
 ## What ships
 
-One document: [docker.md](../docker.md), with [docker.zh-TW.md](../docker.zh-TW.md). It is a runbook an agent follows to
+One document: [docker.md](../reference/docker.md), with [docker.zh-TW.md](../reference/docker.zh-TW.md). It is a runbook an agent follows to
 set up AgEnD in Docker for a person and to maintain it. The `docker-install` General skill points agents to it.
 Nothing in AgEnD's code is specific to Docker.
 

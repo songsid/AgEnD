@@ -148,7 +148,7 @@ agend start                     # 3. 啟動 fleet 🎉（quickstart 已安裝成
 
 打開網頁儀表板 `http://localhost:19280/`，用這台機器上 `agend web --code` 印出的登入碼登入——只用網頁的 fleet 這樣就夠了。如果接了 Telegram 或 Discord bot，傳訊息給它就能用手機工作，傳 `/web` 給它也能拿到登入碼。
 
-或用 Docker：把 [在 Docker 中執行 AgEnD](docs/docker.zh-TW.md) 交給 agent（General，或你機器上的 Claude Code）。這是一份操作手冊，agent 會依它替你在容器裡架設 AgEnD 並持續維護。
+或用 Docker：把 [在 Docker 中執行 AgEnD](docs/reference/docker.zh-TW.md) 交給 agent（General，或你機器上的 Claude Code）。這是一份操作手冊，agent 會依它替你在容器裡架設 AgEnD 並持續維護。
 
 > **用 Discord？** `agend quickstart` 也支援 Discord，已內建，不用另外安裝。詳見 [Discord 設定說明](docs/features.zh-TW.md#discord-adapter)。
 
@@ -232,7 +232,7 @@ graph LR
 - [CLI 參考](docs/cli.zh-TW.md) — 所有指令與選項
 - [Configuration](docs/configuration.zh-TW.md) — fleet.yaml 完整設定參考
 - [辦公室指南](docs/office.zh-TW.md) — 像素辦公室畫面：辦公室、外觀包、配置、分享連結
-- [在 Docker 中執行 AgEnD](docs/docker.zh-TW.md) — 讓 agent 架設並維護 Docker 版 AgEnD 的操作手冊
+- [在 Docker 中執行 AgEnD](docs/reference/docker.zh-TW.md) — 讓 agent 架設並維護 Docker 版 AgEnD 的操作手冊
 - [Security](docs/SECURITY.zh-TW.md) — 信任模型與安全強化
 - [開發環境設定](docs/development.md) — 開發 AgEnD 本身
 

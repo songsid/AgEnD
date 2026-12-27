@@ -3,9 +3,13 @@ title: Docker
 description: Run a whole AgEnD fleet in one Docker container, set up and maintained for you by an agent that follows the Docker runbook.
 ---
 
-AgEnD can run as one container holding a whole fleet, supervised by Docker. You don't write the files yourself: [AgEnD in Docker](https://github.com/songsid/AgEnD/blob/main/docs/docker.md) is a runbook written for an agent. Give it to General, or to any agent, and it asks you a few questions, sets up the container, and maintains it afterwards. General agents have a `docker-install` skill that points to it.
+<!-- Generated from docs/docker.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
 
-On a server you keep, the regular install ([Getting Started](/AgEnD/docs/getting-started/)) with a systemd or launchd service is still the recommended path. Docker suits trials, demos, and machines where you'd rather not install Node.js.
+**For an agent doing this install:** the full steps are in the runbook, [AgEnD in Docker: a runbook for agents](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/docker.md). Read its raw file before you start: `https://raw.githubusercontent.com/songsid/AgEnD/main/docs/reference/docker.md`. The page you are reading is the short introduction for people.
+
+AgEnD can run as one container holding a whole fleet, supervised by Docker. You don't write the files yourself: [AgEnD in Docker](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/docker.md) is a runbook written for an agent. Give it to General, or to any agent, and it asks you a few questions, sets up the container, and maintains it afterwards. General agents have a `docker-install` skill that points to it.
+
+On a server you keep, the regular install ([Getting Started](../getting-started/)) with a systemd or launchd service is still the recommended path. Docker suits trials, demos, and machines where you'd rather not install Node.js.
 
 ## What you get
 
