@@ -74,9 +74,9 @@ describe.each(["idle", "warm_cap"] as const)("a pause for %s", (reason) => {
   });
   it.each([
     ["only its last row, as the end of an answer", (live: string) => live.replace(/^ Do you want to proceed\?[^]*?(?=^ {2}Send or clear)/m, "● Claude shows this row while text is unsent:\n\n")],
-    ["all of it, quoted in an answer", (live: string) => live.split("\n").map((row, i, all) => (i < all.findIndex((r) => r.startsWith("❯")) - 1 && row ? `  ${row}` : row)).join("\n")],
+    ["all of it, quoted in an answer", (live: string) => { const rows = live.split("\n"), box = rows.findLastIndex((row) => row.startsWith("❯")); return rows.map((row, i) => (i < box - 1 && row ? `  ${row}` : row)).join("\n"); }],
     ["with an answer below it", (live: string) => live.replace(/^( {2}Send or clear[^\n]*)$/m, "$1\n\n● Done.")],
-    ["with nothing left in the input box", (live: string) => live.replace(/^❯.*$/m, "❯ ")],
+    ["with nothing left in the input box", (live: string) => live.replace(/^❯ typed meanwhile.*$|^❯\u00a0typed meanwhile.*$/m, "❯ ")],
   ])("isn't held up by Claude's waiting row %s", async (_what, change) => {
     const live = pane("claude-2.1.346-perm-unsent-waiting.pane.txt"), shown = change(live);
     expect(shown).not.toBe(live); expect(shown).toContain("Send or clear your message to answer"); expect(shown).toMatch(/^❯/m);
