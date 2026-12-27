@@ -1517,7 +1517,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     // Up to date, at the reader's place (the bottom unless they had scrolled up); a kept one's cards say what they can do.
     thread.render(rowsOf(name), { restore: store.state.scrollMemo[name] ?? null });
     if (kept) thread.refreshCards();
-    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name, () => store.keptAt?.(name) != null); // M-5444: a kept one is there at once
+    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name, () => store.keptAt?.(name) != null, () => store.keptLookup?.(name) ?? null); // M-5444: a kept one is there at once
     const unfollow = follow(name, thread);
     // After `follow`, which draws what a change brought: by now an empty list is an empty chat, or one that couldn't be read.
     const settled = () => { if (store.state.historyLoaded.has(name) || store.state.historyFailed.has(name)) opening?.settled(); };

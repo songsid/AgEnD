@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request, type Server } from "node:http";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
-import { CHAT_OPENED_PER_MINUTE, chatOpenedLimiter, chatOpenedLine, parseChatOpened } from "../src/chat-open-log.js";
+import { CHAT_OPENED_PER_MINUTE, chatOpenedLimiter, chatOpenedLine, ownTimeHeader, parseChatOpened, requestArrived } from "../src/chat-open-log.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -33,6 +33,31 @@ describe("the line", () => {
       expect(pageParts({ requestStart: 180.4, responseStart: 370.2, responseEnd: 410.4 })).toEqual({ connect: 180, server: 190, download: 40 });
       for (const none of [null, undefined, {}, { requestStart: 0, responseStart: 370, responseEnd: 410 }, { requestStart: 180, responseStart: 0, responseEnd: 410 }, { requestStart: 180, responseStart: 370 }]) expect(pageParts(none)).toEqual({});
     } finally { pg.restore(); }
+  });
+  // S-958: how much of "server" is AgEnD's own work. Only beside the three parts, and never more than the whole wait.
+  it("the server's own time, beside the parts; one that can't be right is left out, and the rest stays", () => {
+    const PARTS = { connect: 180, server: 190, download: 40 }, line = "Chat opened how=load first=1290 page=410 connect=180 server=190 download=40";
+    expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own: 15 })!, "fixed")).toBe(`${line} own=15 reload=0 device=phone app=1 link=fixed copy=0`);
+    expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own: 0 })!, "fixed")).toContain(" own=0 ");
+    for (const own of [undefined, null, "15", -1, 1.5, 191, NaN, "15\nfake"]) expect(chatOpenedLine(parseChatOpened({ ...GOOD, ...PARTS, own })!, "fixed")).toBe(`${line} reload=0 device=phone app=1 link=fixed copy=0`);
+    expect(parseChatOpened({ ...GOOD, own: 15 })).toEqual(GOOD);
+  });
+  it("in the page: from AgEnD's own entry, not from one a proxy added; an older server or browser gives none", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/" });
+    try {
+      const { pageParts } = await import("/ui/js/chat-open-time.js") as any, nav = { requestStart: 180.4, responseStart: 370.2, responseEnd: 410.4 }, parts = { connect: 180, server: 190, download: 40 };
+      expect(pageParts({ ...nav, serverTiming: [{ name: "cfEdge", duration: 9 }, { name: "agend", duration: 15 }] })).toEqual({ ...parts, own: 15 });
+      for (const serverTiming of [undefined, [], [{ name: "cfEdge", duration: 9 }], [{ name: "agend", duration: -1 }], [{ name: "agend" }]]) expect(pageParts({ ...nav, serverTiming })).toEqual(parts);
+      expect(pageParts({ serverTiming: [{ name: "agend", duration: 15 }] })).toEqual({});
+    } finally { pg.restore(); }
+  });
+  // S-958: when the app's code was ready, and why no copy was shown.
+  it("code only for a page that was opened, miss only without a copy, in fixed words", () => {
+    const line = (o: object) => chatOpenedLine(parseChatOpened({ ...GOOD, ...o })!, "fixed");
+    expect(line({ code: 820, miss: "none" })).toBe("Chat opened how=load first=1290 page=410 code=820 reload=0 device=phone app=1 link=fixed copy=0 miss=none");
+    expect(line({ connect: 180, server: 190, download: 40, own: 15, code: 820, miss: "late" })).toBe("Chat opened how=load first=1290 page=410 connect=180 server=190 download=40 own=15 code=820 reload=0 device=phone app=1 link=fixed copy=0 miss=late");
+    expect(chatOpenedLine(parseChatOpened({ how: "switch", first: 310, reload: false, phone: false, app: false, copy: false, miss: "none" })!, "local")).toBe("Chat opened how=switch first=310 reload=0 device=desk app=0 link=local copy=0 miss=none");
+    for (const bad of [{ code: "820" }, { code: -1 }, { code: 60_001 }, { how: "switch", page: undefined, code: 820 }, { miss: "none\nfake" }, { miss: "atlas" }, { miss: true }, { copy: true, miss: "none" }]) expect(parseChatOpened({ ...GOOD, ...bad }), JSON.stringify(bad)).toBeNull();
   });
   it("at most so many a minute", () => {
     let now = 0; const allow = chatOpenedLimiter(() => now);
@@ -79,6 +104,30 @@ describe("POST /ui/chat-opened", () => {
   });
 });
 
+describe("the server's own time on a page's answer (S-958)", () => {
+  const servers: Server[] = [];
+  afterEach(async () => { for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r())); });
+  it("counts from when the request came in, first call only, and says nothing for one it never saw", () => {
+    let now = 100; const req = {} as Parameters<typeof requestArrived>[0], clock = () => now;
+    expect(ownTimeHeader(req, clock)).toEqual({}); requestArrived(req, clock); now = 112.6; requestArrived(req, clock); now = 115.4;
+    expect(ownTimeHeader(req, clock)).toEqual({ "Server-Timing": "agend;dur=15" });
+  });
+  it("a chat's page of a full sign-in has it; other pages, a guest and a refused request don't", async () => {
+    const token = "scratch-token", sessions = new WebSessionStore({});
+    const ctx = { webToken: token, webSessions: sessions, fleetConfig: { instances: {} }, logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as WebApiContext;
+    const server = createServer((req, res) => { requestArrived(req); if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
+    servers.push(server); await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const get = (path: string, tier?: "admin" | "guest") => new Promise<{ status: number; timing: unknown }>((resolve, reject) => {
+      const made = tier ? sessions.create({ tier, surface: "local", label: "Phone", tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "100000000000000001" } } : {}) } as Parameters<WebSessionStore["create"]>[0]) : null;
+      const r = request(`${origin}${path}`, { headers: made ? { cookie: `agend_session=${made.sessionId}` } : {} }, (res) => { res.resume(); res.on("end", () => resolve({ status: res.statusCode!, timing: res.headers["server-timing"] })); }); r.on("error", reject); r.end();
+    });
+    const chat = await get("/ui/chat/atlas", "admin"); expect(chat.status).toBe(200); expect(chat.timing).toMatch(/^agend;dur=\d{1,5}$/);
+    expect(await get("/ui/needs", "admin")).toEqual({ status: 200, timing: undefined });
+    expect((await get("/ui/chat/atlas", "guest")).timing).toBeUndefined(); expect((await get("/ui/chat/atlas")).timing).toBeUndefined();
+  });
+});
+
 describe("the page", () => {
   let p: AppPage, m: any, nav: any, app: any, chat: any, now = 0, frames: Array<() => void> = [], sent: Array<{ url: string; body: any }> = [], keptCopy: any = null, change: () => void = () => {}, watching = 0, reads: Array<(messages: unknown[] | null) => void> = [];
   const g = globalThis as any, saved: Record<string, unknown> = {};
@@ -110,6 +159,16 @@ describe("the page", () => {
     await vi.advanceTimersByTimeAsync(200); expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ url: "/ui/chat-opened", body: { how: "load", first: 1316, phone: false, app: false, copy: false } });
     expect(parseChatOpened(sent[0]!.body)).not.toBeNull();
+  });
+  it("says when the app's code was ready, for the page's first chat only, and why there was no copy as it is known when it reports", async () => {
+    now = 820; m.resetChatOpenTime(); const looked: { at: number; why: string | null } = { at: 830, why: null };
+    const l = list(); m.timeChatOpen(l.el, "atlas", () => false, () => looked); now = 1300; l.draw(); paint(); looked.why = "late";
+    now = 2_000; choose("bo"); const k = list(); m.timeChatOpen(k.el, "bo", () => true, () => ({ at: 2_000, why: "none" })); k.draw(); paint();
+    choose("cy"); const o = list(); m.timeChatOpen(o.el, "cy"); o.draw(); paint();
+    now = 3_000; choose("di"); const q = list(); m.timeChatOpen(q.el, "di", () => false, () => ({ at: 2_999, why: "none" })); q.draw(); paint();   // looked up before this opening: not its reason
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent.map((s) => [s.body.how, s.body.code, s.body.copy, s.body.miss])).toEqual([["load", 820, false, "late"], ["switch", undefined, true, undefined], ["switch", undefined, false, undefined], ["switch", undefined, false, undefined]]);
+    for (const s of sent) expect(parseChatOpened(s.body)).not.toBeNull();
   });
   it("counts another chat from when it was chosen; one that is there already counts too", async () => {
     m.timeChatOpen(list().el, "atlas").stop(); const l = list(); l.draw(); now = 5_000; choose("bo"); now = 5_010; m.timeChatOpen(l.el, "bo"); now = 5_040; paint();
@@ -146,7 +205,7 @@ describe("the page", () => {
     const show = async (name: string | null) => { choose(name); const drawn = p.mount(h(chat.ChatPanel, { route: { panel: "chat", ...(name ? { instance: name } : {}) }, navKey: `chat:${name}|1|en` })); await turns(); await drawn; };
     const turns = async () => { for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(1); for (const f of frames.splice(0)) f(); } };
     beforeEach(() => { app.applyStatus({ uptime: 1, connections: 0, instances: ["dot", "eve", "fay", "gus"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) }); });
-    afterEach(async () => { const gone = p.unmount(); await turns(); await gone; });   // the harness waits on the timers this test turns
+    afterEach(async () => { keptCopy = null; const gone = p.unmount(); await turns(); await gone; });   // the harness waits on the timers this test turns
     const answer = async (messages: unknown[] | null) => { for (const f of reads.splice(0)) f(messages); await turns(); };
     const seen = async () => { change(); await turns(); await vi.advanceTimersByTimeAsync(5_000); return sent.filter((x) => x.url === "/ui/chat-opened").map((x) => x.body); };
     it("the picker, then a chat 15 s later: 'switch', from the pick", async () => {
@@ -157,6 +216,29 @@ describe("the page", () => {
       const drawn = p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: "ida" }, navKey: "chat:ida|1|en" })); for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1); await drawn; expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); change();
       app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ida", status: "running", state: "idle", execution_state: "idle" }] }); for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1); now = 640; await turns(); now = 4_400; keptCopy = null; await answer([row("ida", 1), row("ida", 2)]);
       expect(await seen()).toEqual([expect.objectContaining({ how: "load", first: 640, copy: true })]);
+    });
+    const waitingCopy = () => { let give: (v: any) => void = () => {}; const p = new Promise((ok) => { give = ok; }); return { p, give }; };
+    it("no copy of this chat: miss=none, also when the server answers while the copy is still being looked up", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: ["hal", "kit"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) });
+      keptCopy = null; await show("hal"); await answer([row("hal", 1)]); expect(await seen()).toEqual([expect.objectContaining({ copy: false, miss: "none" })]); sent.length = 0;
+      const slow = waitingCopy(); keptCopy = slow.p; await show("kit"); await answer([row("kit", 1)]); slow.give(null); expect(await seen()).toEqual([expect.objectContaining({ copy: false, miss: "none" })]);
+    });
+    it("a copy that came after the server's answer: miss=late, and it is not shown", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "lou", status: "running", state: "idle", execution_state: "idle" }] });
+      const slow = waitingCopy(); keptCopy = slow.p; await show("lou"); await answer([row("lou", 2)]);
+      slow.give({ saved: Date.now(), below: null, messages: [{ boot: "b0", id: 1, role: "agent", sender: "lou", text: "kept", ts: "2026-12-24T08:00:00.000Z" }] });
+      expect(await seen()).toEqual([expect.objectContaining({ copy: false, miss: "late" })]); expect(p.root.querySelector(".p-chat .thread")?.textContent ?? "").not.toContain("kept");
+    });
+    it("the reason is one opening's: back in a chat that is drawn anew without a lookup, there is none, and the first opening keeps its own", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: ["mia", "dot"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) });
+      const slow = waitingCopy(); keptCopy = slow.p; now = 1_000; await show("mia"); now = 1_100; await answer([row("mia", 1)]); change(); await turns();
+      now = 1_300; await show(null); now = 1_500; await show("mia"); expect(reads).toEqual([]);           // under THREAD_PASS_MS: a new list, the same messages
+      slow.give(null); expect((await seen()).map((b) => [b.how, b.copy, b.miss])).toEqual([["switch", false, "none"], ["switch", false, undefined]]);
+    });
+    it("a chat that held a live message before it was opened: no lookup, no reason", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "nia", status: "running", state: "idle", execution_state: "idle" }] });
+      chat.store.ingest(row("nia", 5)); now = 1_000; await show("nia"); await answer([row("nia", 5)]);
+      const [body, ...more] = await seen(); expect(more).toEqual([]); expect(body).toMatchObject({ how: "switch", copy: false }); expect(body).not.toHaveProperty("miss");
     });
     it("an empty chat, and the first message sent 20 s later: nothing", async () => {
       await show("eve"); expect(watching).toBe(1); await answer([]); expect(watching).toBe(0); now = 20_000; chat.store.ingest(row("eve", 1)); await turns(); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
