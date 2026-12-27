@@ -89,17 +89,21 @@ describe("#2675 reading kiro V3's MCP input card", () => {
     expect(readKiroMcpInputCard(mcpPane(name))).toBeNull();
   });
 
-  it("the kiro backend gives both held cards their reader and an identity (and nothing else gets one)", () => {
+  it("the kiro backend gives its held remote-card dialogs their reader and an identity (and nothing else gets one)", () => {
     const help = readFileSync(join(import.meta.dirname, "fixtures", "kiro-help", "chat-help-2.34.0.txt"), "utf-8");
     const b = new KiroBackend("/tmp/kiro-2675", probeKiroCliCompatibility("/fake/kiro-cli", (_b, args) => (args[0] === "--version" ? "kiro-cli 2.34.0\n" : help)));
     const withReader = b.getRuntimeDialogs().filter(d => d.remoteCard);
     expect(withReader.map(d => d.description)).toEqual([
+      "Kiro is waiting for a V2/V3 choice. AgEnD has blocked message delivery and will not answer the menu. Open the agent to inspect it. To keep using Classic, use Kiro CLI 2.x.",
       "Kiro MCP server is asking for input — answer it in the instance pane",
       "Kiro agent is asking a question — answer it in the instance pane",
+      "Kiro trust confirmation — unsafe or unverified choice; holding for a human",
+      "Kiro workspace trust (V3) — answer 'Trust this workspace?' in the instance pane",
     ]);
     expect(withReader.every(d => d.holdOnly && d.keys.length === 0)).toBe(true);
     const question = qPane("2.34.0-120-50-question-rich");
-    expect(withReader[1].requestIdentity!(question)).toBe(readKiroQuestionCard(question)!.identity);
+    const questionDialog = withReader.find(d => d.description.startsWith("Kiro agent is asking a question"))!;
+    expect(questionDialog.requestIdentity!(question)).toBe(readKiroQuestionCard(question)!.identity);
   });
 });
 

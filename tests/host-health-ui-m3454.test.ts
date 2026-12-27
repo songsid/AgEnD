@@ -26,7 +26,7 @@ const reply=(value:any,status=200)=>({ok:status===200,status,json:async()=>value
 describe('real Host health UI',()=>{
  it.each(['en','zh-TW'])('shows WSL and its separate backing drive with real numeric charts (%s)',async language=>{
   const p=await view(health(),language);const text=p.root.textContent;expect(text).toContain(language==='en'?'Windows backing drive':'存放 WSL 的 Windows 磁碟');expect(text).toContain('40.0\u00a0GiB');expect(p.root.querySelectorAll('.host-volume')).toHaveLength(2);expect(p.root.querySelectorAll('.host-chart svg polyline')).toHaveLength(2);
-  expect(text).toContain(language==='en'?'not all Windows RAM':'不是整台 Windows 電腦的 RAM');expect(text).toContain(language==='en'?'Gaps mean no sample':'缺口代表沒有記錄取樣');expect(p.root.querySelector('a[href="/settings/notifications#host-monitoring"]')).not.toBeNull();
+  expect(text).toContain(language==='en'?'not all Windows RAM':'不是整台 Windows 電腦的 RAM');expect(p.root.querySelector('.host-chart').textContent).toContain('0.0%');expect(p.root.querySelector('.host-chart').textContent).toContain(language==='en'?'Gaps mean no sample':'缺口代表沒有記錄取樣');expect(p.root.querySelector('a[href="/settings/notifications#host-monitoring"]')).not.toBeNull();
  });
  it.each(['en','zh-TW'])('keeps the drive suffix and pressure value readable (%s)',async language=>{
   const p=await view(health(),language);expect(p.root.querySelector('.host-volume h4')?.textContent).toBe(language==='en'?'Windows backing drive (D:)':'存放 WSL 的 Windows 磁碟（D:）');expect(p.root.querySelector('.host-pressure-value')?.textContent).toBe(language==='en'?'Normal':'正常');

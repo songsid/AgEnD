@@ -230,7 +230,7 @@ register("settings", {
     deleteBot: "Delete this bot",
     noAllowedUsers: "no allowed users",
     searchAll: "Search agents, bots, channels…",
-    searchSettings: "Search settings — token, 語言, session…", searchNone: "No setting matches.", searchFoot: "↑↓ move · Enter go there · Esc close · also under Ctrl K → Settings",
+    searchSettings: "Search settings", searchNone: "No setting matches.", searchFoot: "↑↓ move · Enter go there · Esc close · also under Ctrl K → Settings",
     accessMovedHint: "Who may use the bot is set on the connection itself — open Settings on \"{0}\" under Connections.",
     applyRestartNeeded: "Saved — restart AgEnD to apply",
     applyNoChange: "no change needed",

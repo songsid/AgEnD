@@ -174,8 +174,6 @@ values are in `tokens.css`.
   44px high. `Dialog` does this (`ui-dialog.js`; `.dlg` in `app.css`).
 - A row of tabs that doesn't fit stays on one line and scrolls sideways. The tabs keep their names, the current one is
   brought into view, and the last one can be reached (`AdminTabs` in `panel-hub.js`, `.hub-admin-tabs` in `hub-owner.css`).
-  The Fleet page is an exception (M-3722): its eight tabs are icons, all visible, each at least 44px, with the current
-  page's name in the header and each tab's name kept for screen readers (`.fleet-phone-tabs`).
 - Nothing depends on hover. On a touch screen, a control that a mouse reveals is always shown or is in the ⋯ menu
   (`@media (hover: none)` in `app.css`: `.msg-tools`, `.inst-menu-more`).
 

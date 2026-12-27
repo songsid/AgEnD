@@ -150,8 +150,8 @@ function rig(first: string | Error, o: { backend?: any; typed?: string; quits?: 
   d.killProcessTree = async (signal: string) => { signals.push(signal); alive = false; };
   return { d, keys, signals, instanceDir };
 }
-/** The two ways AgEnD ends a running CLI: stop (and restart, replace, delete, shutdown), and pause. */
-const WAYS: Array<[string, (d: any) => Promise<void>]> = [["stop", (d) => d.stop()], ["pause", async (d) => { d.instanceState = "idle"; await d.pause("idle"); }]];
+/** The two ways AgEnD ends a running CLI: stop (and restart, replace, delete, shutdown), and a pause somebody asked for (an automatic one waits: M-5708). */
+const WAYS: Array<[string, (d: any) => Promise<void>]> = [["stop", (d) => d.stop()], ["pause", async (d) => { d.instanceState = "idle"; await d.pause("operator"); }]];
 
 describe.each(WAYS)("%s", (_way, end) => {
   it.each([...MUSE_APPROVALS, ...MUSE_QUESTIONS])("sends no key and no paste while %s is on screen, and ends the process", async (file) => {
@@ -243,7 +243,7 @@ describe("what a quit command brought with it", () => {
       const afterStop = vi.fn(async () => {});
       const r = rig(first, { backend: Object.assign(Object.create(muse), { afterStop }) });
       r.d.instanceState = "idle";
-      await r.d.pause("idle");
+      await r.d.pause("operator");
       expect(r.d.isPaused).toBe(true);
       expect(afterStop).toHaveBeenCalledTimes(runs);
     }

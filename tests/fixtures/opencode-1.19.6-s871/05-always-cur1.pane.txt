@@ -1,0 +1,40 @@
+
+  ┃
+  ┃  NORM1
+  ┃
+
+     $ touch /tmp/s871-oc1-nope && echo ran
+
+     ▣  Build · Mock model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  △ Always allow
+  ┃
+  ┃  This will allow the following patterns until OpenCode is restarted
+  ┃
+  ┃  - /tmp/*
+  ┃
+  ┃
+  ┃   Confirm   Cancel                                                                      ⇆ select  enter confirm
+  ┃
+

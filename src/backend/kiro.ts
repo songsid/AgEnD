@@ -21,6 +21,7 @@ import {
   kiroEngineFloor, kiroCarryCandidate,
 } from "./kiro-identity.js";
 import { readKiroLedger, kiroHasNoLaunchRecord } from "./kiro-engine-ledger.js";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync, statSync } from "node:fs";
 import { type BackendAgentSwitch, type BackendLaunchWarning, type BackendSessionProof, type CliBackend, type CliBackendConfig, type ErrorPattern, type StartupDialog, type RuntimeDialog, type RemoteCardOption, type RemoteInputCard, type RemoteQuestionCard, type SteerComposerMode, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError, resolveBinary, shellQuote, validateEffort, validateModel, warnIfModelMismatch } from "./types.js";
@@ -389,6 +390,91 @@ function kiroModelPickerAtTail(pane: string): boolean {
 const KIRO_TRUST_HEADER = "Warning: Kiro is running in trust all tools mode";
 const KIRO_TRUST_PATTERN = /^\s*(?:Warning: Kiro is running in trust all tools mode|Do you trust the files\?)\s*$/m;
 const KIRO_TRUST_OPTIONS = ["No, exit", "Yes, I accept", "Yes, and don't ask again"] as const;
+const KIRO_TRUST_BODY_1 = "In this mode, Kiro will execute all tool calls — including shell commands, file operations, and MCP tools — without asking for your approval.";
+const KIRO_TRUST_BODY_2 = "This mode is intended for sandboxed or disposable environments only. Do not use it on a machine with access to sensitive data or production systems.";
+const KIRO_TRUST_BODY_3 = "By proceeding, you confirm that you understand the risks and accept responsibility for all actions taken during this session.";
+const KIRO_CARD_MIN_DIV_WIDTH = 40;
+
+function kiroMaxRowWidth(rows: readonly string[]): number {
+  let max = 0;
+  for (const row of rows) {
+    const len = row.length;
+    if (len > max) max = len;
+  }
+  return max;
+}
+
+/**
+ * M-5670: strict remoteCard reader for Kiro's held "Warning: Kiro is running in trust all tools mode" dialog.
+ * Only activates via the holdOnly entry when auto-answer does not apply (non-trust-all launch, cursor on standing
+ * "Yes, and don't ask again", or after the one-shot launch fence). Drops the standing "Yes, and don't ask again"
+ * choice so chat offers only Escape refusal ("No, exit") and per-session "Yes, I accept".
+ */
+export function readKiroTrustPromptCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000) return null;
+  const state = kiroTrustPromptState(pane);
+  if (!state.active || state.cursor === null) return null;
+  const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
+  let header = -1;
+  let headerCount = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (KIRO_TRUST_PATTERN.test(rows[i]!)) { header = i; headerCount++; }
+  }
+  if (header < 1 || headerCount !== 1) return null;
+  if (rows[header] !== ` ${KIRO_TRUST_HEADER}`) return null;
+
+  const body = rows.slice(header + 1);
+  const divTop = rows[header - 1]!;
+  const divMid = body[0] ?? "";
+  if (!/^ ─{40,}$/.test(divTop) || divTop !== divMid) return null;
+  const divWidth = divTop.length - 1;
+  if (divWidth < KIRO_CARD_MIN_DIV_WIDTH || divWidth + 2 < kiroMaxRowWidth(rows)) return null;
+
+  const choice = (row: string, label: string) => {
+    if (row.trim() === label) return true;
+    const hit = /^\s*(\S)\s+(.+)$/.exec(row);
+    return hit?.[2] === label;
+  };
+  const first = body.findIndex(row => choice(row, KIRO_TRUST_OPTIONS[0]));
+  if (first < 1) return null;
+  const tail = body.slice(first).filter(row => row.trim());
+  if (tail.length !== 5 || tail[3] !== divTop) return null;
+
+  // Every non-blank row inside the dialog frame must keep Kiro's leading space (zero col-0 rows).
+  for (let i = header - 1; i < rows.length; i++) {
+    if (rows[i]!.trim() && !rows[i]!.startsWith(" ")) return null;
+  }
+
+  // Verify the exact three warning paragraphs (wrap-tolerant) so a forged body never passes.
+  const descText = body.slice(1, first).map(row => row.trim()).filter(Boolean).join("\n");
+  const expectedBody = new RegExp(`^${wrapTolerant(KIRO_TRUST_BODY_1)}\\n${wrapTolerant(KIRO_TRUST_BODY_2)}\\n${wrapTolerant(KIRO_TRUST_BODY_3)}$`);
+  if (!expectedBody.test(descText)) return null;
+
+  // Standing "Yes, and don't ask again" (row 2) is intentionally omitted; real pane row/cursor stay aligned.
+  const options: RemoteCardOption[] = [
+    { n: 1, title: KIRO_TRUST_OPTIONS[0], recommended: false, description: null, submitKey: "Escape" },
+    { n: 2, title: KIRO_TRUST_OPTIONS[1], recommended: false, description: null, row: 1 },
+  ];
+  const question = [KIRO_TRUST_HEADER, KIRO_TRUST_BODY_1, KIRO_TRUST_BODY_2, KIRO_TRUST_BODY_3].join("\n\n");
+  const identity = `kiro-trust-all-tools:${createHash("sha256").update(JSON.stringify([KIRO_TRUST_HEADER, ...KIRO_TRUST_OPTIONS])).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Kiro",
+    question,
+    approval: true,
+    page: "options",
+    options,
+    freeText: false,
+    cursor: state.cursor,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
 
 /**
  * #849A: only the captured 2.27.1 TUI trust-all-tools layout can receive a
@@ -455,6 +541,8 @@ function kiroTrustPromptDialogs(trustAll: boolean): RuntimeDialog[] {
       pattern: KIRO_TRUST_PATTERN, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
       description: "Kiro trust confirmation — unsafe or unverified choice; holding for a human",
       isActive: pane => kiroTrustPromptState(pane).active,
+      requestIdentity: pane => readKiroTrustPromptCard(pane)?.identity ?? null,
+      remoteCard: readKiroTrustPromptCard,
     },
   ];
 }
@@ -525,6 +613,84 @@ function kiroWorkspaceTrustRevoke(rows: string[]): boolean {
 }
 
 /**
+ * M-5670: strict remoteCard reader for Kiro V3's held "Trust this workspace?" dialog.
+ * Only activates via the holdOnly entry when auto-answer does not apply (non-trust-all launch, cursor moved to
+ * "Don't trust, exit", or after the one-shot launch fence).
+ */
+export function readKiroWorkspaceTrustCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000) return null;
+  const state = kiroWorkspaceTrustState(pane);
+  if (!state.active || state.cursor === null) return null;
+  const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
+  let header = -1;
+  let headerCount = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (KIRO_WORKSPACE_TRUST_PATTERN.test(rows[i]!)) { header = i; headerCount++; }
+  }
+  if (header < 1 || headerCount !== 1) return null;
+  if (rows[header] !== ` ${KIRO_WORKSPACE_TRUST_HEADER}`) return null;
+
+  const body = rows.slice(header + 1);
+  const divTop = rows[header - 1]!;
+  const divMid = body[0] ?? "";
+  if (!/^ ─{40,}$/.test(divTop) || divTop !== divMid) return null;
+  const divWidth = divTop.length - 1;
+  if (divWidth < KIRO_CARD_MIN_DIV_WIDTH || divWidth + 2 < kiroMaxRowWidth(rows)) return null;
+
+  const choice = (row: string, label: string) => {
+    if (row.trim() === label) return true;
+    const hit = /^\s*(\S)\s+(.+)$/.exec(row);
+    return hit?.[2] === label;
+  };
+  const first = body.findIndex(row => choice(row, KIRO_WORKSPACE_TRUST_OPTIONS[0]));
+  if (first < 1) return null;
+  const rest = body.slice(first).filter(row => row.trim());
+  if (rest.length < 4 || rest[2] !== divTop) return null;
+
+  // Every non-blank row from the top divider through the end of the prompt must stay indented (zero col-0 rows).
+  for (let i = header - 1; i < rows.length; i++) {
+    if (rows[i]!.trim() && !rows[i]!.startsWith(" ")) return null;
+  }
+
+  // Separate the wrapped workspace path from Kiro's known folder/home explanation.
+  const descRows = body.slice(1, first).map(row => row.trim()).filter(Boolean);
+  const descText = descRows.join("\n");
+  const extract = (lead: string) =>
+    new RegExp(`^([^\\n]+(?:\\n[^\\n]+)*?)\\n(${wrapTolerant(lead)})\\n(${wrapTolerant(KIRO_WORKSPACE_TRUST_GRANT)})$`).exec(descText);
+  const homeMatch = extract(KIRO_WORKSPACE_TRUST_HOME);
+  const folderMatch = homeMatch ? null : extract(KIRO_WORKSPACE_TRUST_FOLDER);
+  const match = homeMatch ?? folderMatch;
+  if (!match) return null;
+  const pathText = match[1]!.replace(/\n/g, "");
+  if (!pathText || pathText.length > 1000 || /[\x00-\x1f]/.test(pathText)) return null;
+  const leadText = homeMatch ? KIRO_WORKSPACE_TRUST_HOME : KIRO_WORKSPACE_TRUST_FOLDER;
+
+  const options: RemoteCardOption[] = [
+    { n: 1, title: KIRO_WORKSPACE_TRUST_OPTIONS[0], recommended: false, description: null, row: 0 },
+    { n: 2, title: KIRO_WORKSPACE_TRUST_OPTIONS[1], recommended: false, description: null, submitKey: "Escape" },
+  ];
+  const question = [KIRO_WORKSPACE_TRUST_HEADER, pathText, leadText, KIRO_WORKSPACE_TRUST_GRANT].join("\n\n");
+  const identity = `kiro-workspace-trust:${createHash("sha256").update(JSON.stringify([KIRO_WORKSPACE_TRUST_HEADER, pathText, homeMatch ? "home" : "folder"])).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Kiro",
+    question,
+    approval: true,
+    page: "options",
+    options,
+    freeText: false,
+    cursor: state.cursor,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
+}
+
+/**
  * #2345: under --trust-all-tools the operator already lets kiro run every tool in this folder, and the trust-all
  * confirmation that follows is answered on the same opt-in — so the captured prompt with the cursor on its default
  * "Trust, continue" gets Enter. A cursor on "Don't trust, exit" was moved there by someone: held, not overridden. Without
@@ -542,6 +708,8 @@ function kiroWorkspaceTrustDialogs(trustAll: boolean): RuntimeDialog[] {
       pattern: KIRO_WORKSPACE_TRUST_PATTERN, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
       description: "Kiro workspace trust (V3) — answer 'Trust this workspace?' in the instance pane",
       isActive: pane => kiroWorkspaceTrustState(pane).active,
+      requestIdentity: pane => readKiroWorkspaceTrustCard(pane)?.identity ?? null,
+      remoteCard: readKiroWorkspaceTrustCard,
     },
   ];
 }
@@ -937,19 +1105,117 @@ function kiroLaunchPromptDialogs(spec: KiroLaunchPromptSpec, name: string, key: 
   ];
 }
 
+const KIRO3_CHOICE_HEADER = "Kiro CLI 3.0 is here.";
+const KIRO3_CHOICE_STANDING_OPT = "Stay on V2, don't ask again";
+const KIRO3_CHOICE_VARIANTS: ReadonlyArray<readonly string[]> = [
+  ["Continue with V3", "Exit"],
+  ["Switch to V3", "Keep V2"],
+  ["Switch to the terminal UI and launch", "Exit"],
+  ["Continue with V3", "Stay on V2, remind me later", KIRO3_CHOICE_STANDING_OPT],
+];
+
 /** 3.0 keeps the old flags in help, but these menus cannot preserve Classic. Never answer them. */
 export function kiro3ChoiceActive(pane: string): boolean {
-  return [
-    ["Continue with V3", "Exit"],
-    ["Switch to V3", "Keep V2"],
-    ["Switch to the terminal UI and launch", "Exit"],
-    ["Continue with V3", "Stay on V2, remind me later", "Stay on V2, don't ask again"],
-  ].some(options => kiroLaunchPromptState(pane, { header: "Kiro CLI 3.0 is here.", options }).active);
+  return KIRO3_CHOICE_VARIANTS.some(options => kiroLaunchPromptState(pane, { header: KIRO3_CHOICE_HEADER, options }).active);
+}
+
+/**
+ * M-5670: strict remoteCard reader for Kiro's held "Kiro CLI 3.0 is here." launch choice dialog.
+ * Drops standing "Stay on V2, don't ask again" so chat never persists a standing opt-out.
+ */
+export function readKiro3ChoiceCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > 256_000) return null;
+  let matchedOptions: readonly string[] | null = null;
+  let cursor: number | null = null;
+  for (const variant of KIRO3_CHOICE_VARIANTS) {
+    const state = kiroLaunchPromptState(pane, { header: KIRO3_CHOICE_HEADER, options: variant });
+    if (state.active && state.cursor !== null) {
+      matchedOptions = variant;
+      cursor = state.cursor;
+      break;
+    }
+  }
+  if (!matchedOptions || cursor === null) return null;
+
+  const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
+  let header = -1;
+  let headerCount = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]!.includes(KIRO3_CHOICE_HEADER)) { header = i; headerCount++; }
+  }
+  if (header < 0 || headerCount !== 1) return null;
+  // Launch screen must start cleanly at column 0 with zero non-blank lines above it (rejects transcript quotes).
+  if (!rows[header]!.startsWith(KIRO3_CHOICE_HEADER)) return null;
+  for (let i = 0; i < header; i++) {
+    if (rows[i]!.trim()) return null;
+  }
+
+  const exactOptionRow = (row: string, label: string): { glyph: string | null } | null => {
+    const cur = /^ {0,2}([❯›>]) (.+)$/.exec(row);
+    if (cur && cur[2] === label) return { glyph: cur[1]! };
+    const plain = /^ {2,4}(\S.*)$/.exec(row);
+    if (plain && plain[1] === label) return { glyph: null };
+    return null;
+  };
+
+  const body = rows.slice(header + 1);
+  const first = body.findIndex(row => exactOptionRow(row, matchedOptions![0]!) !== null);
+  if (first < 0) return null;
+
+  // Validate exact option rows in screen order with exactly one cursor and no forged suffixes.
+  const afterFirst = body.slice(first).filter(row => row.trim());
+  if (afterFirst.length < matchedOptions.length) return null;
+  let exactCursor = -1;
+  for (let i = 0; i < matchedOptions.length; i++) {
+    const hit = exactOptionRow(afterFirst[i]!, matchedOptions[i]!);
+    if (!hit) return null;
+    if (hit.glyph !== null) {
+      if (exactCursor >= 0) return null;
+      exactCursor = i;
+    }
+  }
+  if (exactCursor !== cursor) return null;
+
+  // Description lines (header + paragraph rows before options): bounded, zero cursor/composer rows.
+  const descLines = [rows[header]!, ...body.slice(0, first)].map(row => row.trim()).filter(Boolean);
+  if (descLines.length === 0 || descLines.length > 12) return null;
+  if (descLines.some(row => /^[❯›>]\s/.test(row) || KIRO_COMPOSER_ROW.test(row))) return null;
+
+  // Filter out standing "Stay on V2, don't ask again" while keeping real pane row indices for walking.
+  const options: RemoteCardOption[] = [];
+  for (let i = 0; i < matchedOptions.length; i++) {
+    const label = matchedOptions[i]!;
+    if (label === KIRO3_CHOICE_STANDING_OPT) continue;
+    options.push({ n: options.length + 1, title: label, recommended: false, description: null, row: i });
+  }
+  if (options.length < 2) return null;
+
+  const question = descLines.join("\n");
+  const identity = `kiro-3-choice:${createHash("sha256").update(JSON.stringify([descLines, matchedOptions])).digest("hex")}`;
+
+  return {
+    kind: "question",
+    identity,
+    title: "Kiro",
+    question,
+    approval: true,
+    page: "options",
+    options,
+    freeText: false,
+    cursor: exactCursor,
+    typed: null,
+    rowWidth: 0,
+    noSkip: true,
+    webOnly: true,
+    humanOnly: true,
+  };
 }
 
 function kiro3ChoiceDialog(): RuntimeDialog {
   return { pattern: /Kiro CLI 3\.0 is here\./, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
-    interactionKind: "kiro_choice", description: t("kiro3.running"), isActive: kiro3ChoiceActive };
+    interactionKind: "kiro_choice", description: t("kiro3.running"), isActive: kiro3ChoiceActive,
+    requestIdentity: pane => readKiro3ChoiceCard(pane)?.identity ?? null,
+    remoteCard: readKiro3ChoiceCard };
 }
 
 /** Advertised compatibility aliases do not prove the retired V1 engine exists. */

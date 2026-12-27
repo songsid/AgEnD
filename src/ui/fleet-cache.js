@@ -174,7 +174,7 @@ export function CacheReport({ report, win, setWin, refresh }) {
     ${report.instances.length ? html`<section class="ch-fleet card">
       <${Metric} label=${tc("fleetExpiry")} value=${calculating ? tc("calculating") : money(f.expiryCost)} />
       <${Metric} label=${tc("fleetSaving")} value=${calculating ? tc("calculating") : money(f.saving)} />
-      <${Metric} label=${tc("fleetRecommended")} value=${tc("ofN", f.recommended, f.analysed)} />
+      <${Metric} label=${tc("fleetRecommended")} value=${calculating ? tc("calculating") : tc("ofN", f.recommended, f.analysed)} />
       ${f.switchTo1h ? html`<${Metric} label=${tc("fleetSwitch")} value=${tc("ofN", f.switchTo1h, f.analysed)} />` : null}
     </section>` : html`<${Empty} icon="chart" title=${tc("empty")} hint=${tc("emptyHint")} />`}
     <div class="ch-notes note">

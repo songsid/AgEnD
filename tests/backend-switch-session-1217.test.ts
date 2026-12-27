@@ -300,19 +300,19 @@ describe("(d) Claude's \"Background work is running\" exit prompt", () => {
     const d = makeDaemon();
     const keys: string[] = [];
     const killed: string[] = [];
-    let alive = true;
+    let alive = true, screen = "";   // the menu is the CLI's answer to its quit command
     const getPaneStatus = vi.fn(async () => ({ alive }));
     d["backend"] = standingIn<CliBackend>({ binaryName: "claude", quitBlockedByDialog: claudeBackgroundWorkExitActive });
     d["tmux"] = standingIn<TmuxManager>({
       getWindowId: () => "@1",
-      capturePane: vi.fn(async () => PROMPT),
+      capturePane: vi.fn(async () => screen),
       getPaneStatus,
       sendSpecialKey: vi.fn(async (k: string) => { keys.push(k); return true; }),
     });
     d["instanceState"] = "idle";
     d["freezeRuntimeMonitors"] = vi.fn();
     d["checkpointSessionId"] = vi.fn(async () => {});
-    d["sendQuitSequence"] = vi.fn(async () => true);
+    d["sendQuitSequence"] = vi.fn(async () => { screen = PROMPT; return true; });
     d["killProcessTree"] = vi.fn(async (...args: unknown[]) => { killed.push(String(args[0])); alive = false; });
     const pausing = d.pause("idle" as never).catch(() => {});
     await vi.advanceTimersByTimeAsync(5_000);

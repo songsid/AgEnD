@@ -253,8 +253,8 @@ export function ModsCard() {
   return html`<section class="card s-appearance s-mods"><${CardTitle} title=${tn("modsTitle")} topic="mods" />
     <p class="sub">${tn("modsLead")}</p>
     ${state.staged ? html`<${Plan} key=${state.staged.stage} staged=${state.staged} onDone=${load} />` : html`<div class="s-mod-import">
-      <label class="btn"><${Icon} name="attach" size=${16} /><span>${tn("modChoose")}</span>
-        <input ref=${file} type="file" accept=".json,application/json" class="sr-only" disabled=${busy} onChange=${stage} /></label></div>`}
+      <input ref=${file} type="file" accept=".json,application/json" hidden disabled=${busy} onChange=${stage} />
+      <button type="button" class="btn" disabled=${busy} onClick=${() => file.current && file.current.click()}><${Icon} name="attach" size=${16} /><span>${tn("modChoose")}</span></button></div>`}
     ${error ? html`<p class="err s-mod-err" role="alert">${error}</p>` : null}
     ${!state.staged && (state.proposals || []).length ? html`<div class="s-mod-proposals"><h4>${tn("modProposals")}</h4><ul class="s-mod-list">${state.proposals.map((p) => html`<li key=${p.instance}>
       <span class="grow">${tn("modProposedBy", p.instance)} <strong>${p.title}</strong> <span class="muted">${p.name} ${p.version}</span></span>

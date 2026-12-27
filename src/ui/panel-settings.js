@@ -102,6 +102,11 @@ register("settingsYamlEditor", {
   en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
   "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
 });
+// Keep the confirmation with its caller for tabs that cached older settings strings.
+register("settings", {
+  en: { confirmStopAgent: "Stop {0}? This interrupts any work in progress." },
+  "zh-TW": { confirmStopAgent: "要停止 {0} 嗎？進行中的工作會中斷。" },
+});
 register("accountSave", {
   en: { suffix: " · Account: {0}" },
   "zh-TW": { suffix: " · 帳號：{0}" },
@@ -893,6 +898,10 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       await reloadLive();
     },
     async startStop(name, running) {
+      if (running) {
+        const confirmed = await ask(tn("confirmStopAgent", name), { confirmLabel: tn("stop"), danger: true });
+        if (!confirmed || !alive()) return;
+      }
       const res = await api(running ? `/stop/${encodeURIComponent(name)}` : `/api/instance/${encodeURIComponent(name)}/start`, { method: "POST" }).catch(() => ({ ok: false, body: {} }));
       if (!res.ok) toast(`${tn("actionFailed", running ? tn("stop") : tn("start"))}: ${(res.body && res.body.error) || res.status || ""}`, false);
       else if (res.body && res.body.held) toast(res.body.message);
