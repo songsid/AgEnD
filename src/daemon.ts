@@ -8092,6 +8092,16 @@ export class Daemon extends EventEmitter {
     try { await flight; } finally { admissions.delete(flight); }
   }
 
+  /**
+   * M-5708: does this screen show a prompt that ending the CLI would lose? The dialogs that hold deliveries or own the
+   * input, and a prompt none of them knows (#1691), at once and not after its minute. Never a list quoted in the
+   * conversation: such an agent would not be paused again.
+   */
+  private promptWaitsForPerson(pane: string): boolean {
+    return this.runtimeDialogs().some(d => (d.holdOnly || d.blocksDelivery || d.inputBlocked) && Daemon.dialogMatches(d, pane))
+      || this.unrecognisedPromptCandidate(pane) !== null;
+  }
+
   private async pauseInner(reason: PauseReason, admission?: CapacityNudgePauseGuard): Promise<void> {
     if (admission && !admission.current()) return;
     if (this.pauseWakeState === "paused") return;
@@ -8119,7 +8129,10 @@ export class Daemon extends EventEmitter {
     // this cycle while the backend reports background work; the next idle
     // tick retries once the task ends. A pane-capture failure proceeds (the
     // quit-menu handler below stays the backstop), never wedges unpaused.
-    if ((admission || this.backend?.backgroundWorkRunning) && this.tmux) {
+    // M-5708: the same for a prompt that waits for a person. Ending the CLI would lose it, and with it the turn. Only for
+    // the pauses AgEnD starts by itself on an idle agent: a person's own, and one for a failed sign-in or turn, go on.
+    const automatic = reason === "idle" || reason === "warm_cap";
+    if ((admission || automatic || this.backend?.backgroundWorkRunning) && this.tmux) {
       const tmux = this.tmux;
       const windowId = tmux.getWindowId?.();
       const generation = this.spawnGeneration;
@@ -8144,6 +8157,19 @@ export class Daemon extends EventEmitter {
       }
       if (pane !== null && this.backend?.backgroundWorkRunning?.(pane)) {
         this.logger.info("Deferring auto-pause: background work is still running");
+        this.pauseRequested = false;
+        return;
+      }
+      if (pane !== null && automatic && this.promptWaitsForPerson(pane)) {
+        this.logger.info({ reason }, "Deferring auto-pause: a prompt is waiting for a person");
+        this.pauseRequested = false;
+        return;
+      }
+      // Just answered: the state stays "idle" until the next dialog scan, but the screen already shows the turn it set off.
+      const busy = automatic ? this.backend?.getBusyPattern?.() : null;
+      if (busy) busy.lastIndex = 0;
+      if (pane !== null && busy?.test(pane)) {
+        this.logger.info({ reason }, "Deferring auto-pause: a turn is running");
         this.pauseRequested = false;
         return;
       }
@@ -8527,7 +8553,9 @@ export class Daemon extends EventEmitter {
     // not be put back to sleep before that work reaches it. The auth-deferred
     // pause above and operator pauses never consult it.
     if (!this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
-      && !this.workLeaseActive()) {
+      && !this.workLeaseActive()
+      // M-5708: not while a prompt waits for a person. pauseInner reads the screen again; this only keeps the request from repeating.
+      && !(typeof pane === "string" && this.promptWaitsForPerson(pane))) {
       this.pauseRequested = true;
       this.emit("auto_pause_requested", { name: this.name, idleSince: snapshot.stateChangedAt, reason: "idle" satisfies PauseReason });
     }

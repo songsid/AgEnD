@@ -1303,6 +1303,7 @@ OpenCode 2（`backend: opencode2`）是獨立於 OpenCode 1.x 的 Fleet 主機�
 - **自動暫停**：instance 連續 `auto_pause_after` 分鐘沒有活動就會暫停（保留 tmux 視窗，CLI 會結束）
 - **自動喚醒**：使用者傳訊息給暫停中的 instance 時，它會自動醒來（大約 30 秒恢復）
 - **工作中保護**：正在產生回應的 instance 絕不會被暫停
+- **等你回答的提示**：畫面上有提示在等人回答時，instance 不會被自動暫停，等提示消失才會。閒置暫停和 `warm_cap` 都一樣。你自己按的暫停或停止仍會照做，那個提示就會消失。
 
 ### 設定
 
@@ -1354,7 +1355,7 @@ instances:
 
 - 用 `defaults.warm_cap` 設定（數字，預設 `0` 代表不限制）。
 - 執行中的 instance 數量超過上限時，**最久沒有活動的閒置 instance** 會被自動暫停（LRU 淘汰），騰出空間。
-- `general` instance（以及任何正在工作的 instance）絕不會被淘汰，只有閒置且不是 general 的 instance 才會列入候選。
+- `general` instance（以及任何正在工作的 instance）絕不會被淘汰，只有閒置且不是 general 的 instance 才會列入候選。正在等人回答的 instance 也不列入。如果其他 instance 都在忙或也在等人回答，fleet 會暫時超過 `warm_cap`，直到其中一個做完工作。
 - 它和 `auto_pause_after` 互補：後者是在*某個 instance 自己*閒置夠久之後才暫停它；`warm_cap` 則是在全 fleet 的常駐數量一超出預算時，立刻暫停*閒置最久*的那個，即使還沒有任何 instance 達到自己的閒置門檻。
 - 因淘汰而暫停的 instance，喚醒方式和其他暫停的 instance 一樣，見[自動暫停與喚醒](#自動暫停與喚醒-auto-pause--wake)。
 
