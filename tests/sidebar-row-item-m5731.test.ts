@@ -10,9 +10,11 @@ import { fire } from "./helpers/mini-dom.js";
 const NOW = Date.parse("2026-12-27T08:00:00.000Z");
 const ago = (mins: number) => new Date(NOW - mins * 60_000).toISOString();
 const realFetch = globalThis.fetch;
-let pg: AppPage | null = null, rev = 1;
+let pg: AppPage | null = null, rev = 1, picked = false;
 afterEach(async () => {
   const nav = await import("/assets/instance-nav.js");
+  // A choice is saved 400 ms later, and the preferences outlive a test: put it back and let that save go out first.
+  if (picked) { nav.setRowItem("auto"); await new Promise((done) => setTimeout(done, 450)); await settle(2); picked = false; }
   nav.rowItemStore.set({ value: "auto" }); nav.listIconsStore.set({ avatar: true, compact: false });
   (await import("/assets/app-i18n.js")).setLang("en", { store: false });
   await pg?.unmount(); pg?.restore(); pg = null;
@@ -48,7 +50,7 @@ async function list(values: Record<string, unknown> = {}, density = "compact", l
   const pick = async (value: string) => {
     if (!pg!.root.querySelector(".nav-sort-menu")) { fire(pg!.root.querySelector(".nav-sort-btn")!, "click"); await settle(2); }
     const r = ([...pg!.root.querySelectorAll(".nav-row-shows input")] as any[]).find((i) => i.value === value);
-    r.checked = true; fire(r, "change"); await settle(3);
+    picked = true; r.checked = true; fire(r, "change"); await settle(3);
   };
   return { nav, prefs, host, writes, row, item, pick };
 }
