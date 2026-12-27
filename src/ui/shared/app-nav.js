@@ -57,10 +57,23 @@ export function startRouter(w = window) {
   if (navigation) publish(target(new URL(w.location.href), "restore"));
   else navStore.set({ route: parseRoute(w.location.pathname), seq: 1 });
   w.addEventListener("popstate", () => {
-    const next = target(new URL(w.location.href), "restore");
+    const moved = legacySettingsTarget(w.location.pathname, w.location.search, w.location.hash);
+    let legacy = legacyHashTarget(w.location.pathname, w.location.hash) || moved;
+    if (legacy && w.location.hash && !legacy.includes("#") && moved) legacy += w.location.hash;
+    const dest = legacy ? new URL(legacy, w.location.href) : new URL(w.location.href);
+    const next = target(dest, "restore");
     if (!mayLeave(next.route, next.path, null, next)) { w.history.pushState(null, "", here); return; }
+    if (legacy) w.history.replaceState(null, "", dest.pathname + dest.search + dest.hash);
     here = next.path;
     if (navigation) publish(next); else navStore.set(s => ({ route: next.route, seq: s.seq + 1 }));
+  });
+  w.addEventListener("hashchange", () => {
+    const moved = legacySettingsTarget(w.location.pathname, w.location.search, w.location.hash);
+    if (!moved) return;
+    const dest = new URL(moved, w.location.href);
+    if (!dest.hash && w.location.hash) dest.hash = w.location.hash;
+    if (dest.pathname === w.location.pathname && dest.search === w.location.search && dest.hash === w.location.hash) return;
+    navigate(dest.pathname + dest.search + dest.hash, { replace: true });
   });
   w.document.addEventListener("click", onLinkClick);
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { shellRoute, SETTINGS_SECTIONS as SERVER_SECTIONS, LEGACY_SETTINGS as SERVER_LEGACY } from "../src/web-shell-routes.js";
 import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { MiniEvent } from "./helpers/mini-dom.js";
 
 const schema = buildSettingsImpactSchema();
 const mounted: AppPage[] = [];
@@ -88,6 +89,48 @@ describe("M-5725: Settings → Updates section & deep-link compatibility", () =>
     expect(pg.window.location.pathname).toBe("/settings/updates");
     expect(pg.window.location.hash).toBe("#settings-update");
     expect(nav.navStore.get().route).toEqual({ panel: "settings", section: "updates" });
+
+    // Same-document popstate to /settings/advanced#settings-update redirects cleanly without looping.
+    nav.navigate("/settings/advanced");
+    pg.window.history.pushState(null, "", "/settings/advanced#settings-update");
+    const seqBeforePop = nav.navStore.get().seq;
+    pg.window.dispatchEvent(new MiniEvent("popstate"));
+    expect(pg.window.location.pathname).toBe("/settings/updates");
+    expect(pg.window.location.hash).toBe("#settings-update");
+    expect(nav.navStore.get().route).toEqual({ panel: "settings", section: "updates" });
+    expect(nav.navStore.get().seq).toBe(seqBeforePop + 1);
+
+    // Same-document hashchange to /settings/advanced#settings-update redirects once; subsequent hashchange is a no-op.
+    nav.navigate("/settings/advanced");
+    pg.window.history.replaceState(null, "", "/settings/advanced#settings-update");
+    const seqBeforeHash = nav.navStore.get().seq;
+    pg.window.dispatchEvent(new MiniEvent("hashchange"));
+    expect(pg.window.location.pathname).toBe("/settings/updates");
+    expect(pg.window.location.hash).toBe("#settings-update");
+    expect(nav.navStore.get().seq).toBe(seqBeforeHash + 1);
+    pg.window.dispatchEvent(new MiniEvent("hashchange"));
+    expect(nav.navStore.get().seq).toBe(seqBeforeHash + 1);
+
+    // Non-legacy hashes on /settings/advanced are untouched by hashchange (no redirect, no navStore bump).
+    nav.navigate("/settings/advanced");
+    pg.window.history.replaceState(null, "", "/settings/advanced#other");
+    const seqNonLegacy = nav.navStore.get().seq;
+    pg.window.dispatchEvent(new MiniEvent("hashchange"));
+    expect(pg.window.location.pathname).toBe("/settings/advanced");
+    expect(pg.window.location.hash).toBe("#other");
+    expect(nav.navStore.get().seq).toBe(seqNonLegacy);
+
+    // Leave guard still blocks popstate redirect when there are unsaved changes.
+    const dropGuard = nav.setLeaveGuard(() => false);
+    try {
+      nav.navigate("/settings/advanced", { force: true });
+      pg.window.history.pushState(null, "", "/settings/advanced#settings-update");
+      pg.window.dispatchEvent(new MiniEvent("popstate"));
+      expect(pg.window.location.pathname).toBe("/settings/advanced");
+      expect(nav.navStore.get().route).toEqual({ panel: "settings", section: "advanced" });
+    } finally {
+      dropGuard();
+    }
   });
 
   it("renders Version and update in Updates (EN + zh-TW) and removes it from Advanced", async () => {
