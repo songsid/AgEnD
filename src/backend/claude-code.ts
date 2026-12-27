@@ -869,6 +869,24 @@ export function readClaudeInputBox(pane: string): InputBox | null {
 }
 
 /**
+ * M-5712: a permission prompt that waits behind text somebody left in the input box. Claude then takes the cursor off its
+ * answers, so no dialog matches, and says so in its own footer, the row right above the box. Read from there and by exact
+ * indent (footer 2, answers 3): the same rows quoted in the conversation are indented further, or not next to the box.
+ * Real frames: perm-unsent-waiting, perm-then-paste and danger-then-paste, 2.1.339 to 2.1.346.
+ */
+export function claudePromptBehindUnsentText(pane: string): boolean {
+  const frame = claudeInputBoxFrame(pane);
+  if (!frame || !readClaudeInputBox(pane)?.text.trim()) return false;
+  const rows = claudeRows(pane).map(row => row.trimEnd());
+  const above = (from: number): number => { let i = from - 1; while (i >= 0 && rows[i] === "") i--; return i; };
+  const footer = above(frame.top);
+  if (footer < 0 || !/^ {2}Send or clear your message to answer(?: · |$)/.test(rows[footer]!)) return false;
+  let answer = above(footer);
+  while (answer >= 0 && /^ {5,}\S/.test(rows[answer]!)) answer--;   // a long answer goes on in the next rows
+  return answer >= 0 && /^ {3}\d+\. \S/.test(rows[answer]!);
+}
+
+/**
  * Whether Claude's own queue block is attached to the box whose upper rule is rows[top] (#1169): walking up from the
  * box, past at most one spinner/retry row and its `⎿` tip rows, the next row is the queue marker. Paired with the
  * placeholder only Claude paints in the box while it holds a queue, this is a queue the CLI owns — never a reply that
@@ -2444,6 +2462,10 @@ export class ClaudePaneDetectors {
    */
   composerFaint(): ComposerFaint {
     return { frame: claudeInputBoxFrame, keep: (text: string) => text.trim() === CLAUDE_QUEUED_PLACEHOLDER };
+  }
+
+  promptBehindUnsentText(pane: string): boolean {
+    return claudePromptBehindUnsentText(pane);
   }
 
   /** #1200: the live input box, read structurally (readClaudeInputBox). */

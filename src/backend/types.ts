@@ -938,6 +938,9 @@ export interface CliBackend {
    */
   tellsEndedBackgroundWork?(): boolean;
 
+  /** M-5712: a prompt for a person waits on this screen, and no dialog matches it because text was left in the input box. */
+  promptBehindUnsentText?(pane: string): boolean;
+
   /**
    * #1717: true while the CLI has background work running that an
    * AgEnD-initiated silent pause must not kill. The pause flow defers that
