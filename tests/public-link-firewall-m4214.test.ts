@@ -223,7 +223,7 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
     }
     // Fable's probes (unanchored, a later segment, a suffix, a prefix of ours), RE2-only syntax, and doubt of any kind.
     for (const refused of ["/events", "^/ui/.+", "\\.js$", "^/assets/.", "^/view/.", "blog", "\\A/ui", "[[:alpha:]]", "^/(?i)UI",
-      "^/", "^/$", "^/ui", "^/signin", "^/api/", "^/auth", "^/view", "^/sw\\.js", "^/favicon", "^/a", "^/u/", "^/s", "^/settings", "^/stop/",
+      "^/", "^/$", "^/ui", "^/signin", "^/api/", "^/auth", "^/view", "^/sw\\.js", "^/favicon", "^/a", "^/u/", "^/s", "^/settings", "^/stop/", "^/pre", "^/preview$", "^/preview(/.*)?$", "^/preview/status",
       "^/dujie|ui", "^/dujie(/a|b)", "^/dujie.*", "^/dujie?", "^/du[j]ie", "^\\/dujie", ".*", "(", `^/dujie${"x".repeat(1030)}`]) {
       expect(before(refused), refused).toBe("path");
     }
