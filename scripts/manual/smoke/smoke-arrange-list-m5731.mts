@@ -15,6 +15,10 @@ const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 19775)
   A("api-gateway", "API gateway", "codex", "Platform"), A("billing", "Billing", "claude-code", "Platform"), A("data-pipeline", "Data pipeline", "kiro-cli", "Platform"),
   A("docs-site", "Docs site", "claude-code", "Product"), A("mobile-app", "Mobile app", "grok", "Product"), A("web-dev", "Web dev", "claude-code", "Product"),
 ] as any });
+// A small roster gets no teams from the fixture: the agents' groups are their tags.
+const TAG: Record<string, string> = { "api-gateway": "Platform", billing: "Platform", "data-pipeline": "Platform", "docs-site": "Product", "mobile-app": "Product", "web-dev": "Product" };
+for (const [n, tag] of Object.entries(TAG)) (fx as any).fm.fleetConfig.instances[n].tags = [tag];
+(fx as any).fm.saveFleetConfig();
 const KEYS = ["nav.order", "nav.groups", "nav.collapsed", "nav.density", "nav.sort", "nav.filter"];
 const clear = () => (fx as any).fm.webPrefs.writeForViewer("operator", new Map<string, unknown>(KEYS.map((k) => [k, null])));
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
@@ -43,7 +47,9 @@ try {
     const hold = async (from: any, to: any, part: number) => {
       const a = (await from.boundingBox())!, b = (await to.boundingBox())!;
       await page.mouse.move(a.x + 60, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + 66, a.y + a.height / 2 + 6, { steps: 3 });
-      await page.mouse.move(b.x + 60, b.y + b.height * part, { steps: 8 }); await page.waitForTimeout(150);
+      await page.mouse.move(b.x + 60, b.y + b.height * part, { steps: 8 });
+      // A real mouse reports "over" all the time; here only when it moves, and the move that enters a row reports only "entered".
+      await page.mouse.move(b.x + 62, b.y + b.height * part, { steps: 2 }); await page.waitForTimeout(150);
     };
     const drop = async () => { await page.mouse.up(); await page.mouse.move(900, 700); await page.waitForTimeout(250); };
     try {
@@ -55,13 +61,13 @@ try {
       await shows({ Platform: ["api-gateway", "data-pipeline"], Product: ["docs-site", "billing", "mobile-app", "web-dev"] }, "2. dropped between two agents of another group");
       need(new URL(page.url()).pathname === "/ui/chat/general", "2. a drag opens no chat");
       const said = page.locator(".toast", { hasText: zh ? "已將 Billing 移到「Product」" : "Billing moved to Product" });
-      need(await said.isVisible(), "2. it says so"); await shot("3-moved");
+      need(await said.isVisible(), "2. it says so"); await page.screenshot({ path: shotPath(SMOKE, look, "3-moved") });
       await said.getByRole("button", { name: zh ? "復原" : "Undo" }).click(); await shows(START, "2. Undo");
 
       await head("Product").click(); await page.waitForTimeout(250);
       await hold(row("api-gateway"), head("Product"), 0.5); await page.waitForTimeout(800);
       need(await row("web-dev").isVisible(), "3. a folded group opens under a held agent");
-      const last = (await row("web-dev").boundingBox())!; await page.mouse.move(last.x + 60, last.y + last.height * 0.8, { steps: 5 }); await page.waitForTimeout(150); await drop();
+      const last = (await row("web-dev").boundingBox())!; await page.mouse.move(last.x + 60, last.y + last.height * 0.8, { steps: 5 }); await page.mouse.move(last.x + 62, last.y + last.height * 0.8, { steps: 2 }); await page.waitForTimeout(150); await drop();
       await shows({ Platform: ["billing", "data-pipeline"], Product: ["docs-site", "mobile-app", "web-dev", "api-gateway"] }, "3. dropped at its end");
 
       await page.keyboard.press("Tab"); await row("data-pipeline").focus(); await page.keyboard.press("Alt+ArrowDown");

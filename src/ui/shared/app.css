@@ -2168,6 +2168,7 @@ img.amb-p { object-fit: contain; }
     .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 6px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { opacity: 0; }
+    .v-li[data-agent-row]:has(> .dragging) > .inst-row-menu { opacity: 0; }   /* the held row is only a faded copy: no button on it */
   }
 }
 /* The Hub's room rows keep the dot alone. */
