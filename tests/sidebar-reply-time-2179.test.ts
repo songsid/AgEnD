@@ -280,7 +280,7 @@ describe("the sidebar", () => {
     expect(css).toContain(".inst-nav:not(.compact) .v-li { gap: var(--s-2); }");
     expect(css).toMatch(/#instanceList\[data-more-below\][^{]*\{[^}]*mask-image: linear-gradient/);
   });
-  it("M-4456 (the user 12-13): the phone's detailed rows are the desk's — the one item on the name's line, the other name on the second", async () => {
+  it("M-4456 (the user 12-13): the phone's detailed rows are the desk's — the name on a line of its own, the other name and the one item on the second", async () => {
     const W = { context_window: 1_000_000 };
     const { pg, nav } = await sidebar([
       I("two", 30, { display_name: "Two", context_pct: 40 }),
@@ -290,14 +290,12 @@ describe("the sidebar", () => {
     const line = (name: string, sel: string) => [...(rowOf(pg, name).querySelector(sel)?.children ?? [])].map((c: any) => [c.className, c.textContent]);
     nav.sidebarDensityStore.set({ value: "detailed", layout: "phone" }); await settle(3);
     expect(pg.root.querySelector(".inst-nav.compact")).toBeNull();
-    // M-5731: the name and the one item on the first line; the other name on the second.
-    const first = (name: string) => [rowOf(pg, name).querySelector(".inst-name").textContent, rowOf(pg, name).querySelector(".inst-line > .inst-item > .inst-when")?.textContent];
-    expect([first("Two"), first("near"), first("win")]).toEqual([["Two", "30 min ago"], ["near", "6 h ago"], ["win", "3 min ago"]]);
-    expect(line("Two", ".inst-line2")).toEqual([["inst-alt", "two"]]);
-    expect(rowOf(pg, "near").querySelector(".inst-line2")).toBeNull();
+    // M-5731: the name has its line; the other name and the one item share the second.
+    const both = (name: string) => [line(name, ".inst-line").map(([, text]) => text), rowOf(pg, name).querySelector(".inst-line2 > .inst-alt")?.textContent, rowOf(pg, name).querySelector(".inst-line2 > .inst-item > .inst-when")?.textContent];
+    expect([both("Two"), both("near"), both("win")]).toEqual([[["Two"], "two", "30 min ago"], [["near"], "", "6 h ago"], [["win"], "Claude Code", "3 min ago"]]);
     expect(rowOf(pg, "Two").querySelector(".av .av-cli")).toBeTruthy();   // the CLI on the avatar, as the desk draws it
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
-    expect(first("near")).toEqual(["near", "6 小時前"]);
+    expect(both("near")).toEqual([["near"], "", "6 小時前"]);
     nav.sidebarDensityStore.set({ value: "compact", layout: "phone" }); await settle(3);
     expect(line("near", ".inst-item").map(([c]) => c)).toEqual(["inst-when", "inst-when inst-when-short"]);
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
@@ -323,9 +321,10 @@ describe("the sidebar", () => {
     expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["上下文：12%", "上下文視窗 200k · 已用約 24k", "自動壓縮點：由 Claude Code 決定"]);
     expect(tip({ backend: "codex", context_pct: 40, context_window_none: true })).toEqual(["上下文：40%", "上下文視窗：這個 CLI 沒有提供"]);
   });
-  it("B5: the name and its time on one line; fresh ones highlighted and fading", async () => {
+  it("B5: the time at the end of the second line; fresh ones highlighted and fading", async () => {
     const { pg } = await sidebar([I("fresh", 0.4), I("two", 2), I("old", 25), I("hours", 180), I("days", 4 * 1440), I("never", null)]);
-    expect([...rowOf(pg, "two").querySelector(".inst-line").children].map((c: any) => c.className)).toEqual(["inst-name", "inst-item"]);
+    expect([".inst-line", ".inst-line2"].map((sel) => [...rowOf(pg, "two").querySelector(sel).children].map((c: any) => c.className))).toEqual([["inst-name"], ["inst-alt", "inst-item"]]);
+    expect(rowOf(pg, "two").parentNode.className).toContain("two-line");
     expect(["fresh", "old", "hours", "days"].map((n) => rowOf(pg, n).querySelector(".inst-when").textContent)).toEqual(["just now", "25 min ago", "3 h ago", "4 d ago"]);
     expect(rowOf(pg, "never").querySelector(".inst-item"), "no reply kept: nothing").toBeNull();
     // The highlight: under 10 minutes, its strength falling with age; a reply under a minute pulses once.

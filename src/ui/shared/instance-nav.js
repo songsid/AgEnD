@@ -550,6 +550,12 @@ export function replyAge(it, now = Date.now()) {
 }
 /** "just now", "2 min ago", "3 h ago", "yesterday", "4 d ago" — in the page's language. */
 /** M-4428: a compact (or phone) row's context share after its time (「11 小時前 99%」); none for a Windows agent or no share. */
+/** M-5731: a model's short name in a row ("claude-opus-5-6" → "Opus 5.6"), by the chat's rule (panel-chat.js shortModelName, which a public page can't load). */
+export function rowModelName(label) {
+  const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const family = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?(?![\d.])/i.exec(s);
+  return family ? `${family[1][0].toUpperCase()}${family[1].slice(1).toLowerCase()} ${family[2]}${family[3] ? `.${family[3]}` : ""}` : s;
+}
 const ctxText = (it) => (it && it.runtime !== "windows" && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : "");
 /** M-4428: the time without its "ago" word, for a narrow row (the % is never the one cut). */
 const shortWhen = (text) => String(text || "").replace(/\s*ago$/, "").replace(/前$/, "");
@@ -1001,7 +1007,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
     const share = ctxText(it), model = modelText(it);
-    const two = !!secondary;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」); M-4884: "No info" when neither.
     const desc = compact ? ([facet === "needs" ? t("app.needsYou") : null, act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
@@ -1043,7 +1048,11 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const item = shown1 === "needs" ? badge : shown1 === "unread" ? html`<span class="inst-unread" aria-hidden="true"></span>` : shown1 === "reply" ? when
       : shown1 === "context" ? (share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null)
       : shown1 === "cli" ? (it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null)
-      : shown1 === "model" ? (model ? html`<span class="inst-model" title=${model}>${model}</span>` : null) : null;
+      : shown1 === "model" ? (model ? html`<span class="inst-model" title=${model}>${rowModelName(model)}</span>` : null) : null;
+    // Detailed: the name has its line to itself; the item ends the second line, after the other name (or, when another item
+    // is chosen, after "needs you": the badge takes that name's place, so the row stays as high as the others).
+    const slot = item ? html`<span class="inst-item">${item}</span>` : null, needsToo = needs && shown1 !== "needs";
+    const two = !!secondary || !!item || needsToo;
     const nameContent = splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
@@ -1058,10 +1067,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
               : compact ? null : html`<span class="mode-badge" title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
           })() : null}
           ${compact && icons.compact && it.backend && shown1 !== "cli" ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
-          ${item ? html`<span class="inst-item">${item}</span>` : null}</span>
-        ${!compact && two ? html`<span class="inst-line inst-line2"><span class="inst-alt" title=${secondary}>${secondary}</span></span>` : null}
+          ${compact ? slot : null}</span>
+        ${!compact && two ? html`<span class="inst-line inst-line2">${needsToo ? badge : html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>`}${slot}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
-        ${!compact && needs && shown1 !== "needs" ? html`<span class="inst-sub">${badge}</span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         ${!compact && hasUnread ? html`<span class="sr-only">${t("subTopicNav.unread")}</span>` : null}

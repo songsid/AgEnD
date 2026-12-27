@@ -88,11 +88,22 @@ describe("M-5731: a row shows one thing after the name", () => {
     expect(row("topic").getAttribute("aria-label")).toContain("Unread");
   });
 
-  it("Detailed keeps the needs-you badge when another item is chosen", async () => {
-    const { row, item, pick } = await list({}, "detailed");
-    expect(row("asks").querySelectorAll(".badge-await").length).toBe(1);
+  it("Detailed: the name has its own line, the item ends the second; needs-you stays there when another item is chosen", async () => {
+    const { row, pick } = await list({}, "detailed");
+    const second = (n: string) => [...(row(n).querySelector(".inst-line2")?.children ?? [])].map((c: any) => c.className);
+    for (const n of ["asks", "host"]) expect([...row(n).querySelector(".inst-line").children].map((c: any) => c.className)).toEqual(["inst-name"]);
+    expect([second("asks"), second("host"), second("quiet")]).toEqual([["inst-alt", "inst-item"], ["inst-alt", "inst-item"], []]);
+    expect(row("asks").querySelectorAll(".inst-item > .badge-await").length).toBe(1);
     await pick("context");
-    expect([item("asks"), row("asks").querySelectorAll(".inst-sub > .badge-await").length]).toEqual(["inst-ctx", 1]);
+    expect([second("asks"), row("asks").querySelectorAll(".badge-await").length]).toEqual([["badge-await", "inst-item"], 1]);
+  });
+
+  it("a Claude model is named as the chat names it; any other as it is; the whole name is its tooltip", async () => {
+    const { nav, row, pick } = await list();
+    const { shortModelName } = await import("/ui/js/panel-chat.js" as string);
+    for (const m of ["claude-opus-5-6", "claude-sonnet-6-20270101", "claude-opus-5-5-20261201", "claude-haiku-5", "Opus 5.5 (claude-opus-5-5)", "gpt-5.5", "claude-sonnet-5-5[1m]", ""]) expect(nav.rowModelName(m), m).toBe(shortModelName(m));
+    await pick("model");
+    expect([row("host"), row("asks")].map((r) => [r.querySelector(".inst-model").textContent, r.querySelector(".inst-model").getAttribute("title")])).toEqual([["Opus 5.6", "claude-opus-5-6"], ["gpt-5.5", "gpt-5.5"]]);
   });
 
   it("a choice from another device is followed; an unknown one reads as the default", async () => {

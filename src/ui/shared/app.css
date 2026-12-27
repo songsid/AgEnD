@@ -142,7 +142,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .idc.id-bar::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 3px; background: var(--id); pointer-events: none; }
 .idc.id-name .inst-name { color: var(--id-name); }
 /* M-5731: the agent list shows the colour on the chip alone — a tint behind the initial or emoji, a ring round a picture. */
-.idc.id-chip .av { background: color-mix(in srgb, var(--id) 24%, var(--bg-sidebar)); color: var(--id-name); }
+.idc.id-chip .av { background: color-mix(in srgb, var(--id) 24%, var(--bg-sidebar)); color: color-mix(in srgb, var(--id-name) 60%, var(--text)); }
 .idc.id-chip .av:not(.av-emoji):has(> img) { box-shadow: 0 0 0 1.5px var(--id); }
 /* #2330: the same straight bar for every other coloured left edge (a 3px border-left curved into a rounded box's
    corners). `.lbar` is the utility; the places below join its selector list instead of carrying a class. A place sets
@@ -2125,16 +2125,19 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .v-inst { height: 30px; min-height: 30px; padding-block: 0; gap: var(--s-2); }
 .inst-nav.compact .inst-text { flex-direction: row; align-items: center; gap: var(--s-2); }
 .inst-nav.compact .inst-line { flex: 1; min-width: 0; }
-.inst-nav.compact .v-inst .av { width: 20px; height: 20px; margin-top: 0; border-radius: 30%; font-size: var(--fs-xs); }
+.inst-nav.compact .v-inst .av { width: 22px; height: 22px; margin-top: 0; border-radius: 30%; font-size: var(--fs-xs); }
 .inst-nav.compact .v-inst .av > img { border-radius: 30%; }
 .inst-nav.compact .v-inst .av.av-emoji { font-size: var(--fs-sm); }
 .inst-nav.compact .v-inst .av.av-emoji > img { width: 16px; height: 16px; border-radius: 0; }
-/* M-5731 (the user, 12-27): one thing after the name (instance-nav.js ROW_ITEMS). It never gives way, except a long model
-   name; the name takes the rest. A narrow row says the time without "ago". */
+.inst-nav.compact .v-inst .av .av-dot { width: 7px; height: 7px; right: -3px; bottom: -3px; }   /* clear of the letter */
+.inst-nav.compact .v-inst .av .av-dot.hollow { width: 8px; height: 8px; border-width: 2px; }
+/* M-5731 (the user, 12-27): one thing after the name (instance-nav.js ROW_ITEMS): in Compact at the end of its line, in
+   Detailed at the end of the second one. It never gives way, except a long model name; the name takes the rest. A narrow row says the time without "ago". */
 .inst-nav .inst-text { container-type: inline-size; container-name: nav-row; }
-.inst-item { flex: none; max-width: 50%; align-self: center; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 0;
+.inst-item { flex: none; max-width: 50%; margin-inline-start: auto; align-self: center; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 0;
   color: var(--text-3); font-size: var(--fs-xs); line-height: var(--lh-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.inst-item > .inst-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inst-item > .inst-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: end; }
+.inst-line2 .badge-await { line-height: calc(var(--lh-xs) - 2px); }   /* with its border, no higher than the line */
 .inst-item > .inst-ctx.near { color: var(--warn); }   /* M-4428: at or past 85 % of where it last compacted on its own */
 .inst-nav.compact .inst-when { color: var(--text-3); font-weight: var(--fw-normal); }
 .inst-when-short { display: none; }
@@ -2176,12 +2179,14 @@ img.amb-p { object-fit: contain; }
 .nav-sort-opt { display: flex; align-items: flex-start; gap: var(--s-2); min-height: 36px; padding: 4px 2px; font-size: var(--fs-sm); cursor: pointer; }
 .nav-sort-opt input { margin-top: 3px; flex: none; }
 .nav-sort-hint { display: block; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); text-wrap: pretty; }
-/* M-5731: short choices two to a line, so the View menu leaves part of the list in sight; the shadow at its bottom edge says
-   there is more below (it scrolls away with the content at the end). */
+/* M-5731: short choices two to a line, so the View menu leaves part of the list in sight; the fade at its bottom edge says
+   there is more below (it stands in for the menu's bottom padding). */
 .nav-sort-menu .nav-sort-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-2); }
 .nav-sort-pairs > .nav-sort-sub, .nav-sort-pairs > .nav-sort-opt:has(.nav-sort-hint) { grid-column: 1 / -1; }
-.nav-sort-menu { background: linear-gradient(transparent, var(--surface) 70%) bottom / 100% 28px no-repeat local,
-  linear-gradient(transparent, color-mix(in srgb, var(--text) 16%, transparent)) bottom / 100% 12px no-repeat scroll, var(--surface); }
+.nav-sort-opt input { margin-inline: 0; }
+.nav-sort-menu, .sidebar.fleet-side .nav-sheet.nav-sort-menu { padding-bottom: 0; }
+.nav-sort-menu::after { content: ""; flex: none; position: sticky; bottom: 0; height: var(--s-6); margin-top: calc(-1 * var(--s-5));
+  background: linear-gradient(transparent, var(--surface) 80%); pointer-events: none; }
 /* M-3212: 自訂 from an icon beside the phone drawer's filter (shown in that drawer only, below), and in its 顯示 the drawer's
    width (手機側欄), a phone's only. */
 .nav-sort-phone { display: none; }
