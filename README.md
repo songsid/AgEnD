@@ -148,7 +148,7 @@ agend start                     # 3. Launch your fleet 🎉 (skip if quickstart 
 
 Open the web dashboard at `http://localhost:19280/` and sign in with the code `agend web --code` prints on this machine — that is all a web-only fleet needs. With a Telegram or Discord bot, send it a message to work from your phone, and `/web` to it gets you a sign-in code too.
 
-Or in Docker: give [AgEnD in Docker](docs/docker.md) to an agent (General, or Claude Code on your machine). It is a runbook: the agent sets AgEnD up in a container for you and maintains it.
+Or in Docker: give [AgEnD in Docker](docs/reference/docker.md) to an agent (General, or Claude Code on your machine). It is a runbook: the agent sets AgEnD up in a container for you and maintains it.
 
 > **Discord?** `agend quickstart` supports Discord too — it's built in, no extra install needed. See [Discord setup guide](docs/features.md#discord-adapter).
 
@@ -232,7 +232,7 @@ graph LR
 - [CLI Reference](docs/cli.md) — all commands and options
 - [Configuration](docs/configuration.md) — fleet.yaml complete reference
 - [Office guide](docs/office.md) — the pixel Office view: offices, skin packs, layouts, share links
-- [AgEnD in Docker](docs/docker.md) — a runbook an agent follows to set up and maintain AgEnD in Docker
+- [AgEnD in Docker](docs/reference/docker.md) — a runbook an agent follows to set up and maintain AgEnD in Docker
 - [Security](docs/SECURITY.md) — trust model and hardening
 - [Development Setup](docs/development.md) — working on AgEnD itself
 
