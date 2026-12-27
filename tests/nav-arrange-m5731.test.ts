@@ -75,3 +75,24 @@ describe("Undo", () => {
     expect([N.takeBack(a, a, "b"), N.takeBack({ sections: ["web"], members: new Map([["web", ["b"]]]) }, a, "b"), N.takeBack({ ...moved, members: new Map([["ops", ["a"]]]) }, a, "b")]).toEqual([null, null, null]);
   });
 });
+
+describe("agents that report to another one, once the list is arranged by hand", () => {
+  const boss: Record<string, string> = { dev: "lead", qa: "lead", intern: "dev", loop1: "loop2", loop2: "loop1", self: "self" };
+  const depths = (...names: string[]) => N.handDepths(names, (n: string) => boss[n]);
+  it("indented only while they stand under their manager", () => {
+    expect(depths("lead", "dev", "intern", "qa", "other")).toEqual([0, 1, 2, 1, 0]);
+    expect(depths("lead", "other", "dev", "qa"), "another row between: no longer under it").toEqual([0, 0, 0, 0]);
+    expect(depths("dev", "intern", "lead", "qa"), "dragged above its manager").toEqual([0, 1, 0, 1]);
+    expect(depths("lead", "intern"), "its own manager isn't there").toEqual([0, 0]);
+  });
+  it("a manager moves alone: its reports stay where they are, as plain rows", () => {
+    const a = A({ ops: ["lead", "dev", "qa", "other"], web: ["x"] });
+    const moved = N.placeAgent(a, "lead", "web", "x", true);
+    expect(show(moved)).toEqual({ ops: ["dev", "qa", "other"], web: ["lead", "x"] });
+    expect(depths(...moved.members.get("ops"))).toEqual([0, 0, 0]);
+  });
+  it("a circle or an agent that reports to itself still gives every row a depth", () => {
+    expect(depths("loop1", "loop2", "self")).toEqual([0, 1, 0]);
+    expect(depths()).toEqual([]);
+  });
+});

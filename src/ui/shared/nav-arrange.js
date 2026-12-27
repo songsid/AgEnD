@@ -75,3 +75,18 @@ export function takeBack(now, before, name) {
   const ahead = old.slice(i + 1).find((n) => here.includes(n));
   return ahead !== undefined ? placeAgent(now, name, section, ahead, true) : placeAgent(now, name, section);
 }
+/**
+ * How far each row is indented once a person has arranged the list (the leader's ruling on M-5731: a place chosen by hand
+ * wins). The rows stay in `names`' order; one is indented only while it stands under its manager: right after it, or after
+ * rows that are themselves under that manager. Anywhere else it is a row like any other.
+ */
+export function handDepths(names, managerOf) {
+  const above = [];                                          // the managers this row stands under, outermost first
+  return names.map((name) => {
+    const manager = managerOf(name), at = manager ? above.lastIndexOf(manager) : -1;
+    above.length = at + 1;
+    const depth = above.length;
+    above.push(name);
+    return depth;
+  });
+}
