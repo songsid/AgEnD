@@ -26,7 +26,7 @@ Omitting the whole `access` block supplies an **open** fallback. With a configur
 - Discord slash commands first require a guild and an allowed source context: the receiving bot's main guild, a registered Classic channel, or a new `/start` whose handler decides admission. DMs and another bot's fleet channels are refused. Fleet slash admission accepts the owning policy's users **or an explicit F**, but still refuses an unavailable owning world. A command's role check follows this ingress check.
 - Registered Classic channels bypass the fleet user gate and use ClassicBot registration/allowlist/admin rules. F and C remain separate command roles.
 
-See the [access configuration](configuration.md#channelaccess) ([繁體中文](configuration.zh-TW.md#channelaccess)).
+See the [access configuration](reference/configuration.md#channelaccess) ([繁體中文](reference/configuration.zh-TW.md#channelaccess)).
 
 ## Command matrix
 

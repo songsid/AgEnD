@@ -2288,7 +2288,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   AgEnD's own drop-in when another drop-in overrides it, and name leftover service files. `agend doctor` shows the
   unit as loaded (the system unit when one runs the fleet) and the files it came from; an update no longer writes an
   unused user unit beside a system unit. Updating to this release repairs it in the same update. See
-  [cli](cli.md#service-management).
+  [cli](reference/cli.md#service-management).
 - **Grok: Watchers panel animation no longer keeps instances stuck in "busy" (#2334).** Grok Build's Watchers panel uses braille spinner glyphs and an elapsed timer, matching the old busy pattern even after the active turn finished. The pattern now requires the `[stop]` cancel button that Grok shows on all real turn-status lines (`Waiting for response`, `Compacting`, `Run Read …`, etc.) — the Watchers panel does not carry `[stop]`, so it is correctly ignored.
 - **The install one-liner can install tmux as root without a sudo binary (#2337).** Step 3 hardcoded `sudo` for apt/dnf/pacman, so a root shell in a minimal image (Docker, some WSL/LXC setups) failed with `sudo: command not found`. It now uses the same `$SUDO` as the build-tools step (empty as root). A non-root user without sudo gets a clear error to install tmux and re-run.
 - **Reject malformed named-tunnel tokens (#2344).** Token entry validates the decoded Cloudflare credential structure, trims surrounding whitespace and quotes, and explains malformed pastes without exposing credentials.

@@ -3,7 +3,11 @@ title: CLI Reference
 description: Every agend command, grouped by what you are trying to do.
 ---
 
+<!-- Generated from docs/cli.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 `agend` manages the fleet from the machine it runs on. Everything here is local; day-to-day work happens in your chat app.
+
+This page is the short version. More commands, and the edge cases, are in the [full CLI reference](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/cli.md).
 
 ## Service
 
@@ -332,7 +336,7 @@ After a kiro instance moved from classic to the TUI, its frozen classic copy is 
 agend kiro restore-classic --instance <name> --archive '<path from the archive notice>'
 ```
 
-It never overwrites existing data and doesn't move the instance back to classic. See the [CLI reference](https://github.com/songsid/AgEnD/blob/main/docs/cli.md#restore-a-frozen-kiro-classic-archive).
+It never overwrites existing data and doesn't move the instance back to classic. See the [CLI reference](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/cli.md#restore-a-frozen-kiro-classic-archive).
 
 ## Agent secrets
 
@@ -365,7 +369,7 @@ Names come from `agend ls --names-only`, so completion offers exactly what `atta
 
 ## Chat commands
 
-These run in the chat app. On **Discord** they work in any fleet-topic channel. On **Telegram**, commands that operate on the whole fleet — `/status`, `/sysinfo`, `/usage`, `/restart`, `/update`, `/doctor`, `/login`, `/web`, `/visibility` — are handled in the General topic only; in a worker topic they are refused. For the full command list with per-platform details and permissions, see [commands.md](https://github.com/songsid/AgEnD/blob/main/docs/commands.md).
+These run in the chat app. On **Discord** they work in any fleet-topic channel. On **Telegram**, commands that operate on the whole fleet — `/status`, `/sysinfo`, `/usage`, `/restart`, `/update`, `/doctor`, `/login`, `/web`, `/visibility` — are handled in the General topic only; in a worker topic they are refused. For the full command list with per-platform details and permissions, see [commands.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/commands.md).
 
 | Command | What it does | Permission |
 |---|---|---|

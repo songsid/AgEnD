@@ -3,13 +3,15 @@ title: 設定
 description: fleet.yaml 與 classicBot.yaml 參考。
 ---
 
+<!-- Generated from docs/configuration.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 AgEnD 在啟動時和 `agend reload` 時讀 `~/.agend/fleet.yaml`（或 `$AGEND_HOME/fleet.yaml`）。大部分設定也能在網頁 dashboard 的 **Settings** 裡改。啟動任何東西之前先驗證：
 
 ```bash
 agend validate
 ```
 
-這頁是精簡版。每個欄位和各種邊界情況，請看 GitHub 上的[完整設定參考](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md)。
+這頁是精簡版。每個欄位和各種邊界情況，請看 GitHub 上的[完整設定參考](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.zh-TW.md)。
 
 ## fleet.yaml
 
@@ -33,7 +35,7 @@ agend validate
 
 ### web
 
-最常用的 key。其餘的見[完整參考](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md)。
+最常用的 key。其餘的見[完整參考](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.zh-TW.md)。
 
 | Key | 預設 | 作用 |
 |---|---|---|
@@ -55,7 +57,7 @@ agend validate
 | `web.chat_copy` | `true` | `false` 會讓所有管理員的瀏覽器都不再保留最近聊天的加密內容 |
 | `web.echo_to_channel` | `true` | `false` 就不會把網頁聊天的訊息複製到該 instance 的 Telegram 或 Discord topic |
 
-登入、session 和公開連結，請看[網頁 dashboard 說明](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md)。
+登入、session 和公開連結，請看[網頁 dashboard 說明](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.zh-TW.md)。
 
 ### channels
 
@@ -114,7 +116,7 @@ Telegram 吃：
 | `reply_obligation_ttl_hours` | number | `24` | 沒回覆的請求幾小時後到期 |
 | `retention_days` | number | `30` | 已完成的投遞和 Task Board 已完成任務保留幾天 |
 | `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 Fleet 不會寫入任務看板的設定，所以看板是開啟的 |
-| `office_access` / `office_pack_access` | boolean | `false` | agent 的辦公室工具（`office_view`、`office_set`）與外觀包工具。可設在這裡或個別 instance；放在 `dashboard` 之外，所以舊版也接受這個檔案。請見[辦公室](/AgEnD/zh-tw/docs/office/#辦公室裡的-agent) |
+| `office_access` / `office_pack_access` | boolean | `false` | agent 的辦公室工具（`office_view`、`office_set`）與外觀包工具。可設在這裡或個別 instance；放在 `dashboard` 之外，所以舊版也接受這個檔案。請見[辦公室](../office/#辦公室裡的-agent) |
 | `reply_triggers` | boolean | `false` | 在 ClassicBot collab 聊天室，原生回覆 bot 的訊息也會觸發它（@ 提及一律會觸發）。ClassicBot 預設值與個別聊天室可以覆寫 |
 | `progress_min_elapsed` | number | `30` | 即時進度列開始顯示經過時間前的秒數 |
 | `startup.concurrency` | number | 依 RAM 與 CPU，`2`–`10` | 同時啟動的 instance 數（自己設時為 `1`–`20`） |
@@ -304,7 +306,7 @@ instances:
 
 Kiro 只複製登入資訊：kiro 下載的大型執行環境會連回共用的那一份，所以多開一個 profile 只花幾 MB。新的 Kiro profile 沒有 `knowledge_bases` 和 shell 歷史；想要兩邊都有，請手動複製。
 
-`/usage` 和 dashboard 會為每個使用中的 profile 各列一行，例如 `Kiro (work)` 或 `Claude (work)`。各後端共用什麼、各 profile 自己保有什麼，見[完整參考](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md)。
+`/usage` 和 dashboard 會為每個使用中的 profile 各列一行，例如 `Kiro (work)` 或 `Claude (work)`。各後端共用什麼、各 profile 自己保有什麼，見[完整參考](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.zh-TW.md)。
 
 ## classicBot.yaml
 
@@ -320,7 +322,7 @@ Kiro 只複製登入資訊：kiro 下載的大型執行環境會連回共用的�
 | `allowed_guilds` | string[] | `[]` | 可以啟動 ClassicBot 的 Discord server |
 | `allowed_groups` | string[] | `[]` | 可以用的 Telegram 群組 |
 | `allowed_users` | string[] | `[]` | 可以在私人對話使用的 Telegram 使用者 |
-| `admin_users` | string[] | `[]` | ClassicBot 管理員，在新頻道啟動時不受名單限制；其他需要管理員的指令見[指令範圍表](https://github.com/songsid/AgEnD/blob/main/docs/command-surface.zh-TW.md) |
+| `admin_users` | string[] | `[]` | ClassicBot 管理員，在新頻道啟動時不受名單限制；其他需要管理員的指令見[指令範圍表](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/command-surface.zh-TW.md) |
 | `auto_pause_after` | number | 繼承 | 閒置幾分鐘後暫停；`0` 停用 |
 | `tool_progress` | `off` \| `standard` \| `verbose` | 繼承 | 處理中氣泡的詳細程度 |
 | `reply_completion_guard` | boolean | 繼承 | 同 instance 的同名欄位 |

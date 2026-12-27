@@ -2267,7 +2267,7 @@
   殘留的 drop-in）的 unit，會讓 fleet 一直停在 `activating`；啟動逾時改成 15 分鐘之後，systemd 每 15 分鐘就會把它 kill 掉再重啟。
   現在 `agend restart` 和更新會把 `NotifyAccess=all` 寫進 unit、向 systemd 確認實際載入的值、在其他 drop-in 蓋掉它時加上 AgEnD
   自己的 drop-in，並點名殘留的服務檔案。`agend doctor` 會顯示實際載入的 unit（有 system unit 時就看它）和它來自哪些檔案；更新時也不再於 system unit 旁寫入用不到的 user unit。更新到這個版本時，同一次更新就會修好。
-  詳見 [cli](cli.zh-TW.md#服務管理-service-management)。
+  詳見 [cli](reference/cli.zh-TW.md#服務管理-service-management)。
 - **Grok：Watchers 面板動畫不再讓 instance 卡在「busy」狀態（#2334）。** Grok Build 的 Watchers 面板會使用點字旋轉符號和計時器，導致舊版 busy pattern 在真正的對話回合結束後仍繼續命中。現在改為要求 Grok 所有真實對話狀態列上都有的 `[stop]` 取消按鈕（`Waiting for response`、`Compacting`、`Run Read …` 等）——Watchers 面板沒有 `[stop]`，因此會被正確忽略。
 - **安裝的一行指令在 root、沒有 sudo 二進位時也能裝 tmux（#2337）。** 第 3 步對 apt/dnf/pacman 寫死 `sudo`，最小映像裡的 root（Docker、部分 WSL/LXC）會變成 `sudo: command not found`。現在與編譯工具那步一樣用 `$SUDO`（root 為空）。非 root 且沒有 sudo 時，會清楚提示請先自行安裝 tmux 再重跑。
 - **拒絕格式錯誤的 named tunnel token（#2344）。** 設定 token 時會檢查解碼後的 Cloudflare 憑證結構，移除前後空白與引號，並以不洩漏憑證的提示說明格式錯誤。

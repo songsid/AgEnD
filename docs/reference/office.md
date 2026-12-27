@@ -654,7 +654,7 @@ Test Room scenes can opt into either a pinned suite from the Office store or a p
 | Skin packs | `web-office-skins/<id>/` (`pack.json`, the pictures; a previous version in `pack.prev.json`) |
 | A deleted pack's kept previous version | `web-office-skins/.kept-<id>/` |
 | Agents' pack changes | `web-office-skins/.agent-changes.log` (the log); `.agent-changes.json` (the approval mode) |
-| Agent switches | `office_access`, `office_pack_access` (per instance, or `defaults.*`) in fleet.yaml; see [configuration.md](../configuration.md) |
+| Agent switches | `office_access`, `office_pack_access` (per instance, or `defaults.*`) in fleet.yaml; see [configuration.md](configuration.md) |
 | Share links | `web.office_share.enabled` (default `true`), `web.office_share.max_hours` (1–24, default 24) |
 | Levels | `web.office_levels` (default `true`); the carried lifetime total in `instances/<name>/usage-lifetime.json`, beside the usage history |
 | Level titles for every office | `levels` in `web-offices.json`, beside the offices (#3679) |
