@@ -45,7 +45,7 @@ Details and operating guidance: [The one-time install command](remote-runtime.md
 An admitted user can ask an agent to read files, change code or run commands, subject to the backend's permissions. Treat those users, their accounts and any admitted bots as trusted with the agent's workspace and host access.
 
 - Use an explicit `access.mode: locked` and a small `allowed_users` list to restrict fleet chat access. **Omitting the entire `access` block falls back to open.**
-- Persisted access mode overrides YAML; persisted and YAML user lists are unioned. Removing a user from YAML alone may not revoke access. See [configuration](configuration.md#channelaccess).
+- Persisted access mode overrides YAML; persisted and YAML user lists are unioned. Removing a user from YAML alone may not revoke access. See [configuration](reference/configuration.md#channelaccess).
 - Fleet administration requires an explicit entry in the target instance’s owning adapter's YAML `allowed_users` (the invoking adapter when there is no target). Open access or a saved chat grant alone does not grant that role. ClassicBot has its own admin and chat allowlists; see [permissions](permissions.md).
 - Enable account 2FA and protect bot tokens. `tool_set` is enforced on AgEnD operations at the server; it does not restrict the backend's own shell, filesystem or network tools.
 
@@ -155,7 +155,7 @@ Set `web.view_access: session` to close those reads: `/view`, its GET APIs and `
 
 The local health/dashboard listener binds to `127.0.0.1`. Every request, including public reads and `/agent`, must pass the `Host` allowlist: `localhost`, `127.0.0.1`, `[::1]`, configured `hostname`, and names in `web.allowed_hosts`. Missing, malformed or unlisted hosts get 403. The login terminal listener also uses a Host allowlist.
 
-This check limits DNS rebinding from a browser. It is **not authentication**: an ordinary HTTP client can choose an allowed `Host`. If a proxy or port forward exposes the listener, protect public reads at that boundary and add only host names you intend to serve. A `/login` terminal has a separate per-login credential; its temporary public tunnel is not a tunnel to the dashboard. Existing local sessions cannot authorize the managed public host, and public sessions cannot authorize the local listener or a later exposure. See [login configuration](configuration.md#finishing-a-login-away-from-the-machine-public-link).
+This check limits DNS rebinding from a browser. It is **not authentication**: an ordinary HTTP client can choose an allowed `Host`. If a proxy or port forward exposes the listener, protect public reads at that boundary and add only host names you intend to serve. A `/login` terminal has a separate per-login credential; its temporary public tunnel is not a tunnel to the dashboard. Existing local sessions cannot authorize the managed public host, and public sessions cannot authorize the local listener or a later exposure. See [login configuration](reference/configuration.md#finishing-a-login-away-from-the-machine-public-link).
 
 ## Agent HTTP token
 

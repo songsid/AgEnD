@@ -549,7 +549,7 @@ describe("§0 the FleetManager: a session is authorized once, then web-verified 
 
 describe("the configuration docs", () => {
   it("name the switch, only-this-computer and the hours, and no step-up list (§0)", () => {
-    for (const file of ["docs/configuration.md", "docs/configuration.zh-TW.md"]) {
+    for (const file of ["docs/reference/configuration.md", "docs/reference/configuration.zh-TW.md"]) {
       const text = readFileSync(join(import.meta.dirname, "..", file), "utf8");
       const at = text.indexOf("verified_authority`"), part = text.slice(at, text.indexOf(" |", at));
       expect(at, file).toBeGreaterThan(0);

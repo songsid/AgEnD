@@ -3,7 +3,11 @@ title: CLI 參考
 description: 所有 agend 指令，依你想做的事分組。
 ---
 
+<!-- Generated from docs/cli.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 `agend` 在跑 fleet 的那台機器上操作 fleet。這裡的東西全部是本機指令；日常工作在聊天軟體裡做。
+
+這頁是精簡版。更多指令和各種邊界情況，請看[完整 CLI 參考](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/cli.zh-TW.md)。
 
 ## 服務
 
@@ -332,7 +336,7 @@ kiro instance 從經典引擎搬到 TUI 後，凍結的經典副本會被封存�
 agend kiro restore-classic --instance <名稱> --archive '<封存通知中的路徑>'
 ```
 
-它不會覆寫既有資料，也不會把 instance 搬回經典引擎。請見 [CLI 參考](https://github.com/songsid/AgEnD/blob/main/docs/cli.zh-TW.md#還原凍結的-kiro-classic-備份)。
+它不會覆寫既有資料，也不會把 instance 搬回經典引擎。請見 [CLI 參考](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/cli.zh-TW.md#還原凍結的-kiro-classic-備份)。
 
 ## Agent 的機密
 
@@ -365,7 +369,7 @@ zsh 需要先初始化補全系統。如果 `~/.zshrc` 裡還沒有 `autoload -U
 
 ## 聊天指令
 
-這些在聊天軟體裡執行。在 **Discord** 上，它們可以在任何 fleet topic 頻道使用。在 **Telegram** 上，操作整個 fleet 的指令（`/status`、`/sysinfo`、`/usage`、`/restart`、`/update`、`/doctor`、`/login`、`/web`、`/visibility`）只能在 General topic 使用；在 worker topic 下會被拒絕。完整指令清單（含各平台權限細節）請看 [commands.md](https://github.com/songsid/AgEnD/blob/main/docs/commands.md)。
+這些在聊天軟體裡執行。在 **Discord** 上，它們可以在任何 fleet topic 頻道使用。在 **Telegram** 上，操作整個 fleet 的指令（`/status`、`/sysinfo`、`/usage`、`/restart`、`/update`、`/doctor`、`/login`、`/web`、`/visibility`）只能在 General topic 使用；在 worker topic 下會被拒絕。完整指令清單（含各平台權限細節）請看 [commands.md](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/commands.md)。
 
 | 指令 | 作用 | 權限 |
 |---|---|---|

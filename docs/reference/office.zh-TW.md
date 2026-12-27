@@ -654,7 +654,7 @@ AgEnD 預設最多保留 16 個辦公室外觀包。啟動前可在環境中設�
 | 外觀包 | `web-office-skins/<id>/`（`pack.json`、圖片；上一版在 `pack.prev.json`） |
 | 已刪除外觀包保留的上一版 | `web-office-skins/.kept-<id>/` |
 | agent 的外觀包變更 | `web-office-skins/.agent-changes.log`（紀錄）；`.agent-changes.json`（核准模式） |
-| agent 的開關 | fleet.yaml 的 `office_access`、`office_pack_access`（每個 instance，或 `defaults.*`）；見 [configuration.zh-TW.md](../configuration.zh-TW.md) |
+| agent 的開關 | fleet.yaml 的 `office_access`、`office_pack_access`（每個 instance，或 `defaults.*`）；見 [configuration.zh-TW.md](configuration.zh-TW.md) |
 | 分享連結 | `web.office_share.enabled`（預設 `true`）、`web.office_share.max_hours`（1–24，預設 24） |
 | 等級 | `web.office_levels`（預設 `true`）；累計的終身總量在 `instances/<name>/usage-lifetime.json`，用量紀錄旁邊 |
 | 所有辦公室的等級頭銜 | `web-offices.json` 裡辦公室旁邊的 `levels`（#3679） |

@@ -3,13 +3,15 @@ title: Configuration
 description: The fleet.yaml and classicBot.yaml reference.
 ---
 
+<!-- Generated from docs/configuration.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
 AgEnD reads `~/.agend/fleet.yaml` (or `$AGEND_HOME/fleet.yaml`) at startup and on `agend reload`. Most of it can also be edited in the web dashboard's **Settings**. Validate before you start anything:
 
 ```bash
 agend validate
 ```
 
-This page is the short version. Every field, with the edge cases, is in the [full configuration reference](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md) on GitHub.
+This page is the short version. Every field, with the edge cases, is in the [full configuration reference](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.md) on GitHub.
 
 ## fleet.yaml
 
@@ -33,7 +35,7 @@ This page is the short version. Every field, with the edge cases, is in the [ful
 
 ### web
 
-The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#top-level-fields) lists the rest.
+The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.md#top-level-fields) lists the rest.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -55,7 +57,7 @@ The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/m
 | `web.chat_copy` | `true` | `false` stops administrators' browsers keeping an encrypted copy of recent chats, for everyone |
 | `web.echo_to_channel` | `true` | `false` stops copying web chat messages into the instance's Telegram or Discord topic |
 
-See the [web dashboard guide](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.md) for signing in, sessions and the public link.
+See the [web dashboard guide](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/web-dashboard.md) for signing in, sessions and the public link.
 
 ### channels
 
@@ -114,7 +116,7 @@ Every `instances.<name>` field can be set here. These are defaults-only:
 | `reply_obligation_ttl_hours` | number | `24` | Hours after which an unanswered request expires |
 | `retention_days` | number | `30` | How long finished deliveries and done Task Board tasks are kept |
 | `dashboard` | object | — | Which dashboard features an agent may use: `appearance`, `task_board`, `web_settings`. `false` switches one off. A new fleet says nothing about the task board, so it is on |
-| `office_access` / `office_pack_access` | boolean | `false` | An agent's Office tools (`office_view`, `office_set`) and its skin-pack tools. Set here or per instance; outside `dashboard`, so older versions accept the file. See [Office](/AgEnD/docs/office/#agents-in-the-office) |
+| `office_access` / `office_pack_access` | boolean | `false` | An agent's Office tools (`office_view`, `office_set`) and its skin-pack tools. Set here or per instance; outside `dashboard`, so older versions accept the file. See [Office](../office/#agents-in-the-office) |
 | `reply_triggers` | boolean | `false` | In ClassicBot collab rooms, a native reply to the bot's message also triggers it (an @mention always does). ClassicBot defaults and each room can override |
 | `progress_min_elapsed` | number | `30` | Seconds before the live-progress line starts showing elapsed time |
 | `startup.concurrency` | number | from RAM and CPUs, `2`–`10` | Instances starting at once (`1`–`20` when set) |
@@ -304,7 +306,7 @@ What a switch does to the conversation depends on the backend:
 
 For Kiro, only the login is duplicated: the large runtimes kiro downloads link back to the shared copy, so a second profile costs megabytes. A new Kiro profile starts without `knowledge_bases` and shell history; copy them across by hand if you want them in both.
 
-`/usage` and the dashboard show a separate row per profile in use, such as `Kiro (work)` or `Claude (work)`. The [full reference](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend) covers what each backend shares and what it keeps per profile.
+`/usage` and the dashboard show a separate row per profile in use, such as `Kiro (work)` or `Claude (work)`. The [full reference](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend) covers what each backend shares and what it keeps per profile.
 
 ## classicBot.yaml
 
@@ -320,7 +322,7 @@ For Kiro, only the login is duplicated: the large runtimes kiro downloads link b
 | `allowed_guilds` | string[] | `[]` | Discord servers allowed to start ClassicBot |
 | `allowed_groups` | string[] | `[]` | Telegram groups allowed |
 | `allowed_users` | string[] | `[]` | Telegram users allowed in a private chat |
-| `admin_users` | string[] | `[]` | ClassicBot admins. They may start in a new room without the allow lists; the [command surface](https://github.com/songsid/AgEnD/blob/main/docs/command-surface.md) lists what else needs one |
+| `admin_users` | string[] | `[]` | ClassicBot admins. They may start in a new room without the allow lists; the [command surface](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/command-surface.md) lists what else needs one |
 | `auto_pause_after` | number | inherited | Idle minutes before pause; `0` disables |
 | `tool_progress` | `off` \| `standard` \| `verbose` | inherited | Processing-bubble detail |
 | `reply_completion_guard` | boolean | inherited | As the instance field of the same name |

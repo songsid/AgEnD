@@ -2,6 +2,8 @@
   "repository": "songsid/AgEnD",
   "githubRef": "v2.5.0",
   "pages": [
+    { "source": "cli", "description": { "en": "Every agend command, grouped by what you are trying to do.", "zh-TW": "所有 agend 指令，依你想做的事分組。" } },
+    { "source": "configuration", "description": { "en": "The fleet.yaml and classicBot.yaml reference.", "zh-TW": "fleet.yaml 與 classicBot.yaml 參考。" } },
     { "source": "dashboard-access" },
     { "source": "docker", "description": { "en": "Run a whole AgEnD fleet in one Docker container, set up and maintained for you by an agent that follows the Docker runbook.", "zh-TW": "在一個 Docker 容器裡執行整個 AgEnD fleet，由照著 Docker 操作手冊的 agent 替你架設與維護。" } },
     { "source": "fleet-operations" },
@@ -18,7 +20,7 @@
     { "source": "windows-runtime" }
   ],
   "handWritten": [
-    "assistant-setup", "claude-credentials", "cli", "configuration", "features", "getting-started",
+    "assistant-setup", "claude-credentials", "features", "getting-started",
     "hub-ai-apps", "hub-orca-bridge",
     "learning-path", "personal-assistant", "web-guide",
     "whats-new-2-2"

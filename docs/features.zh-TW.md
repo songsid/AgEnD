@@ -138,7 +138,7 @@ fleet 在 `open` 模式下，bot 訊息會自動通過過濾，不需要切換 `
 
 Telegram 只接受一組固定的 reaction，⏳、✅、❌ 都不在其中，所以它的內建值不一樣。
 
-這些 emoji 可以用 `status_emojis` 依頻道或依 instance 自訂（見英文版 [configuration](configuration.md#channeloptionsstatus_emojis-discord-and-telegram)），其中也包括 `photo` 和 `attachment`，也就是 ClassicBot 存下照片或檔案時蓋上的戳記。
+這些 emoji 可以用 `status_emojis` 依頻道或依 instance 自訂（見英文版 [configuration](reference/configuration.md#channeloptionsstatus_emojis-discord-and-telegram)），其中也包括 `photo` 和 `attachment`，也就是 ClassicBot 存下照片或檔案時蓋上的戳記。
 
 ### Persona emoji
 
@@ -154,7 +154,7 @@ Telegram 只接受一組固定的 reaction，⏳、✅、❌ 都不在其中，�
 
 agent 可以在 Discord 和 Telegram 傳送貼圖（2.1.12 起）。兩個平台上的工具用法相同，底層則各有各的做法：
 
-- `list_stickers` — 這個 instance 在它說話的地方能傳的貼圖，每張是 `{ id, name, emoji_or_tags, format }`，不附圖片網址。**Discord：** 列出 instance 自己頻道所在伺服器的貼圖；bot 無法傳別的伺服器的貼圖，所以不會列出（Discord 的標準貼圖包也不列）。**Telegram：** 貼圖放在貼圖包裡，任何聊天都能用，所以呼叫時要指定 `set`（`t.me/addstickers/<name>` 裡的 `<name>`），或列出這條連線的 [`options.sticker_sets`](configuration.md#channeloptions-telegram)。可以用 `name` 和 `limit` 縮小範圍。
+- `list_stickers` — 這個 instance 在它說話的地方能傳的貼圖，每張是 `{ id, name, emoji_or_tags, format }`，不附圖片網址。**Discord：** 列出 instance 自己頻道所在伺服器的貼圖；bot 無法傳別的伺服器的貼圖，所以不會列出（Discord 的標準貼圖包也不列）。**Telegram：** 貼圖放在貼圖包裡，任何聊天都能用，所以呼叫時要指定 `set`（`t.me/addstickers/<name>` 裡的 `<name>`），或列出這條連線的 [`options.sticker_sets`](reference/configuration.md#channeloptions-telegram)。可以用 `name` 和 `limit` 縮小範圍。
 - `preview_stickers` — 從 `list_stickers` 的結果裡下載最多 8 張貼圖，各回傳一個本機圖片路徑供讀取。只有 `list_stickers` 回傳過的貼圖才能預覽。Discord 的 Lottie 貼圖，或沒有縮圖的 Telegram 動態貼圖，沒有靜態圖可看，會標成 `preview_unavailable`。在 Telegram 上，下載是在 adapter 裡完成的，所以檔案網址裡的 bot token 不會離開 adapter。
 - **傳送：** `reply` 接受 `stickers`（最多 3 個，取自 `list_stickers` 的 id），這時 `text` 可以省略。**Discord** 會把貼圖和文字放在同一則訊息（文字很長時放在最後一段）。**Telegram** 先送文字，再一張接一張送貼圖。送出任何東西之前都會先檢查貼圖：在 Discord 上，它必須是回覆目標伺服器裡可用的貼圖，所以別的伺服器的貼圖會直接回錯誤，而不是送出一則悄悄少了貼圖的回覆。貼圖永遠不會寫在文字裡，文字裡的 id 就只是文字。
 - 在 CLI 上，`agend-agent stickers [set] [--name …] [--limit …]`、`agend-agent sticker-preview <id…>` 和 `agend-agent reply <text> --sticker <id>` 可以做到同樣的事。
@@ -806,7 +806,7 @@ kiro-cli 的 V3 引擎在 TUI 啟動前會問 **Trust this workspace?**：在尚
 - 結果會貼在 General 和該 instance 的 topic。
 - 搬移時會檢查 instance 是否閒置、kiro 版本與模型，只帶入一次對話，再以一般重啟驗證接回同一段對話與模型。期間訊息會等待；失敗就停止、讓 instance 進入錯誤暫停並說明。
 - classic kiro 做過 `/compact` 後，會用新的對話 id 繼續。搬移會沿著 classic 重啟時走的同一條、經過證明的壓縮鏈（見下方），帶走最新的對話。若壓縮鏈無法證明（讀不到儲存區、有兩個延續的對話，或延續的對話屬於其他 instance），搬移會被拒絕，什麼都不改。
-- 已帶入的對話重新啟動前，凍結的經典副本會先封存，之後才從 kiro 的經典儲存區移除；可用 `agend kiro restore-classic` 還原（[CLI](cli.zh-TW.md#還原凍結的-kiro-classic-備份)）。
+- 已帶入的對話重新啟動前，凍結的經典副本會先封存，之後才從 kiro 的經典儲存區移除；可用 `agend kiro restore-classic` 還原（[CLI](reference/cli.zh-TW.md#還原凍結的-kiro-classic-備份)）。
 - 沒有經典對話紀錄的 instance 會被拒絕，除非加上 `start_fresh: true`。
 - 目前還不搬 ClassicBot 頻道。
 
@@ -868,9 +868,9 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 **先安裝（#2980）。** 安裝程式在沒有終端機可提問的環境下執行（stdin 來自 `/dev/null`，有 `setsid` 時也會用），以較低的 CPU 與磁碟優先權執行，並以你帳號的登入 shell 作為 `$SHELL`，讓 PATH 設定寫進你終端機會讀的 rc 檔。它要問的問題（sudo 密碼、「要取代嗎？」）會立刻失敗，並回報最後幾行。發起安裝的聊天會收到一則訊息，每隔幾秒更新為安裝程式的最後 15 行（去除 ANSI、遮蔽機密），結束時顯示最終狀態：完成、失敗或 10 分鐘後停止。取消、逾時和 fleet 停止都會結束整個安裝。安裝成功後立刻就在 fleet 的 PATH 上，不必重啟。
 
-**公開連結。** 如果手機連不到這台機器，`claude-code` 或 `kiro-cli` 的登入可以透過 Cloudflare Quick Tunnel 提供一個暫時的公開 https 連結：確認訊息上有 **I understand (temporary public link)**、**I understand (local network)** 和 **Cancel** 三個按鈕，按下第一個就代表同意，每次登入問一次。`PATH` 上有 `cloudflared` 就用它；沒有的話，AgEnD 會把 Cloudflare 的版本下載到 `~/.agend/bin/`，只下載一次，版本固定，並以隨附的 SHA256 驗證。連結和存取權杖會分成兩則私訊傳給你，絕不貼在頻道裡；登入不論以何種方式結束，tunnel 都會關閉。TLS 在 Cloudflare 端解開，所以 Cloudflare 看得到那個終端機。設定 `web_terminal.tunnel.allow_public: false` 可以在這台主機上關閉這個選項。詳見 [configuration](configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
+**公開連結。** 如果手機連不到這台機器，`claude-code` 或 `kiro-cli` 的登入可以透過 Cloudflare Quick Tunnel 提供一個暫時的公開 https 連結：確認訊息上有 **I understand (temporary public link)**、**I understand (local network)** 和 **Cancel** 三個按鈕，按下第一個就代表同意，每次登入問一次。`PATH` 上有 `cloudflared` 就用它；沒有的話，AgEnD 會把 Cloudflare 的版本下載到 `~/.agend/bin/`，只下載一次，版本固定，並以隨附的 SHA256 驗證。連結和存取權杖會分成兩則私訊傳給你，絕不貼在頻道裡；登入不論以何種方式結束，tunnel 都會關閉。TLS 在 Cloudflare 端解開，所以 Cloudflare 看得到那個終端機。設定 `web_terminal.tunnel.allow_public: false` 可以在這台主機上關閉這個選項。詳見 [configuration](reference/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
-**從網頁 dashboard 登入（2.3，#2233）。** 登入 dashboard 的 fleet 管理員（直接連線或透過公開連結都可以，M-3278，訪客不行）不需要任何聊天連線也能做同樣的事：**設定 → AI 帳號與金鑰** 列出每個 backend 的登入，以及代理使用的每個憑證設定檔，附 **登入** 按鈕；網頁的 `/backend` 選單在未登入的 backend 旁提供 **登入 <backend>**；**需要你** 在因登入而暫停的代理上提供 **登入**。對話框跑的是同一個流程：裝置碼直接顯示在對話框；瀏覽器終端機登入會顯示 **開啟登入終端機** 和一次性存取碼，只給這個瀏覽器工作階段（不經過私訊，所以只用網頁的 fleet 不需要 bot）。檢查、次數限制和 10 分鐘的時限都相同，公開連結仍是每次登入自行選擇；進行中時每個管理員頁面都會顯示，附 **開啟**（啟動它的瀏覽器看得到連結和代碼，其他人只看得到是誰、在哪裡，並可取消）。啟動它的瀏覽器工作階段結束時，登入會被取消。這裡不會安裝尚未安裝的 CLI：對話框會給出安裝指令。預設的 Kiro、Claude Code 與 Codex 帳號則改用具名的瀏覽器登入控制項（#2599；[詳細說明](configuration.zh-TW.md#首次設定時從瀏覽器登入後端)），**設定 → AI 帳號與金鑰** 裡的 Claude Code 具名帳號也是（#3212）。首次設定時略過的後端，即使還沒有 agent 使用，也會列在 **Needs you**。
+**從網頁 dashboard 登入（2.3，#2233）。** 登入 dashboard 的 fleet 管理員（直接連線或透過公開連結都可以，M-3278，訪客不行）不需要任何聊天連線也能做同樣的事：**設定 → AI 帳號與金鑰** 列出每個 backend 的登入，以及代理使用的每個憑證設定檔，附 **登入** 按鈕；網頁的 `/backend` 選單在未登入的 backend 旁提供 **登入 <backend>**；**需要你** 在因登入而暫停的代理上提供 **登入**。對話框跑的是同一個流程：裝置碼直接顯示在對話框；瀏覽器終端機登入會顯示 **開啟登入終端機** 和一次性存取碼，只給這個瀏覽器工作階段（不經過私訊，所以只用網頁的 fleet 不需要 bot）。檢查、次數限制和 10 分鐘的時限都相同，公開連結仍是每次登入自行選擇；進行中時每個管理員頁面都會顯示，附 **開啟**（啟動它的瀏覽器看得到連結和代碼，其他人只看得到是誰、在哪裡，並可取消）。啟動它的瀏覽器工作階段結束時，登入會被取消。這裡不會安裝尚未安裝的 CLI：對話框會給出安裝指令。預設的 Kiro、Claude Code 與 Codex 帳號則改用具名的瀏覽器登入控制項（#2599；[詳細說明](reference/configuration.zh-TW.md#首次設定時從瀏覽器登入後端)），**設定 → AI 帳號與金鑰** 裡的 Claude Code 具名帳號也是（#3212）。首次設定時略過的後端，即使還沒有 agent 使用，也會列在 **Needs you**。
 
 **只用網頁的 fleet 也能完整運作（#2910）。**沒有 Discord 或 Telegram 連線的 fleet（例如用 `agend quickstart` → 只用網頁，或設定頁的「只用網頁」建立的）也擁有 AgEnD 其他的功能：排程、任務板和 fleet 決策都會運作；agent 之間可以用 `send_to_instance`、`delegate_task`、`report_result`、`broadcast` 互傳訊息，接收的 agent 會看到 `[from:<名稱>]`，和聊天 fleet 一樣。在儀表板按 **新增 agent** 會建立一個沒有聊天 topic 的 agent：名稱就是你輸入的（已被使用時依序加上 `-2`、`-3`…），透過儀表板的聊天和它對話。只有聊天平台才有的 `edit_message` 和 `download_attachment` 會回覆「純網頁的 fleet 無法使用」，而不是叫 agent 重試；`reply` 則回到網頁聊天。
 
@@ -899,7 +899,7 @@ profile 存放在 fleet 底下的 `~/.agend/credential-profiles/<backend>/<profi
 
 **ClassicBot 頻道（#1220）。** `classicBot.yaml` 裡的頻道也接受同樣的 `backend_options.<backend>.credential_profile`，而且優先於從 fleet defaults 繼承來的 profile（值為空或 `null` 代表用共用的登入）。頻道的 agent 會以這個 profile 啟動，`/usage` 會把它算在那份訂閱的那一列（例如 `Codex (personal)`），`kiro_engine_status` 也會回報它。profile 名稱無法使用時，這個頻道的 agent 會直接不啟動，而不是改用別的登入執行。更改 profile 會重啟該頻道的 agent。也可以在網頁上選：房間的設定 →「Runtime 與模型」→「帳號」（#3690）。在那裡儲存只會改 `classicBot.yaml` 裡這個房間的那幾行，你的註解都會保留。General 等 Agent 也可以用 `update_instance_config` 做同樣的事（#3715）：對房間只接受 `backend_options.<backend>.credential_profile`，用同樣的方式寫入、重啟房間，並回報房間實際重啟後用的帳號（`launched_profile`）。
 
-`/usage`、`get_usage` 和儀表板都是每份訂閱各一列，絕不加總。完整說明見英文版 [configuration](configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
+`/usage`、`get_usage` 和儀表板都是每份訂閱各一列，絕不加總。完整說明見英文版 [configuration](reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
 ## 推理強度 (Reasoning effort)
 
@@ -1397,9 +1397,9 @@ instances:
 
 ## 平行停止 instance (Parallel instance stop)
 
-關閉 fleet 時（`agend fleet stop`、`agend stop`），instance 會分批平行停止，每批的大小隨 fleet 規模調整：少於 10 個 instance 時一次 5 個，10 到 30 個時一次 10 個，超過 30 個時一次 15 個。記憶體壓力升高或達到嚴重時，一次最多 5 個。systemd unit 以 `TimeoutStopSec=300` 限制整個停止流程，允許數批 busy Kiro 停機；任意 fleet 大小或緩慢／卡住的 I/O 仍可能超過期限。Detached restart 也使用相同的五分鐘期限。既有 unit 如何處理，見 [Restart 遷移與自訂期限政策](cli.zh-TW.md#服務管理-service-management)。
+關閉 fleet 時（`agend fleet stop`、`agend stop`），instance 會分批平行停止，每批的大小隨 fleet 規模調整：少於 10 個 instance 時一次 5 個，10 到 30 個時一次 10 個，超過 30 個時一次 15 個。記憶體壓力升高或達到嚴重時，一次最多 5 個。systemd unit 以 `TimeoutStopSec=300` 限制整個停止流程，允許數批 busy Kiro 停機；任意 fleet 大小或緩慢／卡住的 I/O 仍可能超過期限。Detached restart 也使用相同的五分鐘期限。既有 unit 如何處理，見 [Restart 遷移與自訂期限政策](reference/cli.zh-TW.md#服務管理-service-management)。
 
-從 2.1.9 起，systemd unit 使用 `KillMode=mixed`：systemd 只對 fleet 送訊號，再由 fleet 依序結束每個 CLI。在此之前，所有 CLI 會在同一瞬間收到 SIGTERM，WSL 上的 kiro-cli 每次都會 abort，寫出約 1 GB 的 core dump（#908）。`agend restart` 會替舊的 unit 補上這一行，見 [CLI 參考](cli.zh-TW.md#設定與安裝-setup--installation)。
+從 2.1.9 起，systemd unit 使用 `KillMode=mixed`：systemd 只對 fleet 送訊號，再由 fleet 依序結束每個 CLI。在此之前，所有 CLI 會在同一瞬間收到 SIGTERM，WSL 上的 kiro-cli 每次都會 abort，寫出約 1 GB 的 core dump（#908）。`agend restart` 會替舊的 unit 補上這一行，見 [CLI 參考](reference/cli.zh-TW.md#設定與安裝-setup--installation)。
 
 ## Beta 與 Alpha 更新頻道 (Beta and alpha update channels)
 
