@@ -127,6 +127,11 @@ describe("M-5731: a row shows one thing after the name", () => {
     expect(icons()).toBe(0);
   });
 
+  it("the menu leaves part of the list in sight: a bit over half the room, at least 240 px, never more than there is", async () => {
+    const { nav } = await list();
+    expect([900, 540, 400, 240, 150, -8].map(nav.viewMenuHeight)).toEqual([495, 297, 240, 240, 150, 0]);
+  });
+
   it("the menu says it in both languages", async () => {
     const words = async (lang: string) => {
       await list({}, "compact", lang);
@@ -135,6 +140,6 @@ describe("M-5731: a row shows one thing after the name", () => {
     };
     expect(await words("en")).toEqual(["View", "Each row shows", "What matters nowNeeds you, unread, then the last reply", "Last reply", "Context used", "CLI", "Model", "Nothing"]);
     await pg!.unmount(); pg!.restore();
-    expect(await words("zh-TW")).toEqual(["檢視", "每列顯示", "目前最重要的等你處理、未讀，然後是上次回覆", "上次回覆", "上下文用量", "CLI", "模型", "不顯示"]);
+    expect(await words("zh-TW")).toEqual(["檢視", "每列顯示", "目前最重要的等你回應、未讀，然後是上次回覆", "上次回覆", "上下文用量", "CLI", "模型", "不顯示"]);
   });
 });

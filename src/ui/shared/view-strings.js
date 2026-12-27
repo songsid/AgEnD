@@ -614,7 +614,7 @@ register("view", {
   "viewMenu": "檢視",
   "rowShows": "每列顯示",
   "rowItem_auto": "目前最重要的",
-  "rowItemAutoHint": "等你處理、未讀，然後是上次回覆",
+  "rowItemAutoHint": "等你回應、未讀，然後是上次回覆",
   "rowItem_reply": "上次回覆",
   "rowItem_context": "上下文用量",
   "rowItem_cli": "CLI",

@@ -142,7 +142,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .idc.id-bar::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 3px; background: var(--id); pointer-events: none; }
 .idc.id-name .inst-name { color: var(--id-name); }
 /* M-5731: the agent list shows the colour on the chip alone — a tint behind the initial or emoji, a ring round a picture. */
-.idc.id-chip .av { background: color-mix(in srgb, var(--id) 24%, var(--bg-sidebar)); color: color-mix(in srgb, var(--id-name) 60%, var(--text)); }
+.idc.id-chip .av { background: color-mix(in srgb, var(--id) 24%, var(--bg-sidebar)); color: color-mix(in srgb, var(--id-name) 45%, var(--text)); }
 .idc.id-chip .av:not(.av-emoji):has(> img) { box-shadow: 0 0 0 1.5px var(--id); }
 /* #2330: the same straight bar for every other coloured left edge (a 3px border-left curved into a rounded box's
    corners). `.lbar` is the utility; the places below join its selector list instead of carrying a class. A place sets
@@ -2150,7 +2150,7 @@ img.amb-p { object-fit: contain; }
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
   @media (hover: hover) {
     .v-li[data-agent-row] { position: relative; }
-    .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 2px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
+    .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 6px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
     .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { visibility: hidden; }
   }
@@ -2179,9 +2179,10 @@ img.amb-p { object-fit: contain; }
 .nav-sort-opt { display: flex; align-items: flex-start; gap: var(--s-2); min-height: 36px; padding: 4px 2px; font-size: var(--fs-sm); cursor: pointer; }
 .nav-sort-opt input { margin-top: 3px; flex: none; }
 .nav-sort-hint { display: block; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); text-wrap: pretty; }
-/* M-5731: short choices two to a line, so the View menu leaves part of the list in sight; the fade at its bottom edge says
+/* M-5731: short choices two to a line; the menu is capped so that the list stays in sight (instance-nav.js viewMenuHeight); the fade at its bottom edge says
    there is more below (it stands in for the menu's bottom padding). */
-.nav-sort-menu .nav-sort-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-2); }
+.nav-sort-menu .nav-sort-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-1); }
+.nav-sort-pairs > .nav-sort-opt { gap: var(--s-1); }   /* "Context used" on one line at the default width */
 .nav-sort-pairs > .nav-sort-sub, .nav-sort-pairs > .nav-sort-opt:has(.nav-sort-hint) { grid-column: 1 / -1; }
 .nav-sort-opt input { margin-inline: 0; }
 .nav-sort-menu, .sidebar.fleet-side .nav-sheet.nav-sort-menu { padding-bottom: 0; }

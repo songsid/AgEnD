@@ -650,6 +650,8 @@ function FilterMenu({ groups, flip, reset }) {
   </div>`;
 }
 
+/** M-5731: how high the View menu may be, of the `room` below its button: a bit over half, so the list shows what a choice does; never under 240 px while there is room, so what a row shows is offered whole. */
+export const viewMenuHeight = (room) => Math.max(0, Math.min(room, Math.max(240, Math.round(room * 0.55))));
 /**
  * M-5731: the View menu — what each row shows, and (as the sort menu it was since #2179) how the list sorts and is drawn. The
  * button is coloured while the list is sorted by reply, as before.
@@ -667,7 +669,7 @@ function ViewMenu({ sort, phone = false }) {
       if (menu.ownerDocument.defaultView?.getComputedStyle?.(menu).position === "fixed") { menu.style.removeProperty("max-height"); return; }
       const clip = menu.closest(".side-section")?.getBoundingClientRect();
       const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
-      menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`;
+      menu.style.maxHeight = `${viewMenuHeight(bottom - menu.getBoundingClientRect().top - 8)}px`;
     };
     fit(); window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
     return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
