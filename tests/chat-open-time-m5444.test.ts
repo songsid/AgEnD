@@ -160,12 +160,14 @@ describe("the page", () => {
     expect(sent[0]).toMatchObject({ url: "/ui/chat-opened", body: { how: "load", first: 1316, phone: false, app: false, copy: false } });
     expect(parseChatOpened(sent[0]!.body)).not.toBeNull();
   });
-  it("says when the app's code was ready, for the page's first chat only, and asks why there was no copy only when it reports", async () => {
-    now = 820; m.resetChatOpenTime(); let why: string | null = null;
-    const l = list(); m.timeChatOpen(l.el, "atlas", () => false, () => why); now = 1300; l.draw(); paint(); why = "late";
-    choose("bo"); const k = list(); m.timeChatOpen(k.el, "bo", () => true, () => "none"); k.draw(); paint();
+  it("says when the app's code was ready, for the page's first chat only, and why there was no copy as it is known when it reports", async () => {
+    now = 820; m.resetChatOpenTime(); const looked: { at: number; why: string | null } = { at: 830, why: null };
+    const l = list(); m.timeChatOpen(l.el, "atlas", () => false, () => looked); now = 1300; l.draw(); paint(); looked.why = "late";
+    now = 2_000; choose("bo"); const k = list(); m.timeChatOpen(k.el, "bo", () => true, () => ({ at: 2_000, why: "none" })); k.draw(); paint();
     choose("cy"); const o = list(); m.timeChatOpen(o.el, "cy"); o.draw(); paint();
-    await vi.advanceTimersByTimeAsync(5_000); expect(sent.map((s) => [s.body.how, s.body.code, s.body.copy, s.body.miss])).toEqual([["load", 820, false, "late"], ["switch", undefined, true, undefined], ["switch", undefined, false, undefined]]);
+    now = 3_000; choose("di"); const q = list(); m.timeChatOpen(q.el, "di", () => false, () => ({ at: 2_999, why: "none" })); q.draw(); paint();   // looked up before this opening: not its reason
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent.map((s) => [s.body.how, s.body.code, s.body.copy, s.body.miss])).toEqual([["load", 820, false, "late"], ["switch", undefined, true, undefined], ["switch", undefined, false, undefined], ["switch", undefined, false, undefined]]);
     for (const s of sent) expect(parseChatOpened(s.body)).not.toBeNull();
   });
   it("counts another chat from when it was chosen; one that is there already counts too", async () => {
@@ -203,7 +205,7 @@ describe("the page", () => {
     const show = async (name: string | null) => { choose(name); const drawn = p.mount(h(chat.ChatPanel, { route: { panel: "chat", ...(name ? { instance: name } : {}) }, navKey: `chat:${name}|1|en` })); await turns(); await drawn; };
     const turns = async () => { for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(1); for (const f of frames.splice(0)) f(); } };
     beforeEach(() => { app.applyStatus({ uptime: 1, connections: 0, instances: ["dot", "eve", "fay", "gus"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) }); });
-    afterEach(async () => { const gone = p.unmount(); await turns(); await gone; });   // the harness waits on the timers this test turns
+    afterEach(async () => { keptCopy = null; const gone = p.unmount(); await turns(); await gone; });   // the harness waits on the timers this test turns
     const answer = async (messages: unknown[] | null) => { for (const f of reads.splice(0)) f(messages); await turns(); };
     const seen = async () => { change(); await turns(); await vi.advanceTimersByTimeAsync(5_000); return sent.filter((x) => x.url === "/ui/chat-opened").map((x) => x.body); };
     it("the picker, then a chat 15 s later: 'switch', from the pick", async () => {
@@ -225,7 +227,18 @@ describe("the page", () => {
       app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "lou", status: "running", state: "idle", execution_state: "idle" }] });
       const slow = waitingCopy(); keptCopy = slow.p; await show("lou"); await answer([row("lou", 2)]);
       slow.give({ saved: Date.now(), below: null, messages: [{ boot: "b0", id: 1, role: "agent", sender: "lou", text: "kept", ts: "2026-12-24T08:00:00.000Z" }] });
-      expect(await seen()).toEqual([expect.objectContaining({ copy: false, miss: "late" })]); expect(p.root.querySelector(".p-chat .thread")?.textContent ?? "").not.toContain("kept"); keptCopy = null;
+      expect(await seen()).toEqual([expect.objectContaining({ copy: false, miss: "late" })]); expect(p.root.querySelector(".p-chat .thread")?.textContent ?? "").not.toContain("kept");
+    });
+    it("the reason is one opening's: back in a chat that is drawn anew without a lookup, there is none, and the first opening keeps its own", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: ["mia", "dot"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) });
+      const slow = waitingCopy(); keptCopy = slow.p; now = 1_000; await show("mia"); now = 1_100; await answer([row("mia", 1)]); change(); await turns();
+      now = 1_300; await show(null); now = 1_500; await show("mia"); expect(reads).toEqual([]);           // under THREAD_PASS_MS: a new list, the same messages
+      slow.give(null); expect((await seen()).map((b) => [b.how, b.copy, b.miss])).toEqual([["switch", false, "none"], ["switch", false, undefined]]);
+    });
+    it("a chat that held a live message before it was opened: no lookup, no reason", async () => {
+      app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "nia", status: "running", state: "idle", execution_state: "idle" }] });
+      chat.store.ingest(row("nia", 5)); now = 1_000; await show("nia"); await answer([row("nia", 5)]);
+      const [body, ...more] = await seen(); expect(more).toEqual([]); expect(body).toMatchObject({ how: "switch", copy: false }); expect(body).not.toHaveProperty("miss");
     });
     it("an empty chat, and the first message sent 20 s later: nothing", async () => {
       await show("eve"); expect(watching).toBe(1); await answer([]); expect(watching).toBe(0); now = 20_000; chat.store.ingest(row("eve", 1)); await turns(); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
