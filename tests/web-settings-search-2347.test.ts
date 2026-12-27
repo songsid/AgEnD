@@ -31,6 +31,7 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
     if (path === "/api/settings/fleet/raw") return { defaults: { locale: "en" }, instances: {}, channels: [{ id: "main", type: "discord", bot_token_env: "T", group_id: "1" }], web: rawWeb };
     if (path === "/api/settings/classic") return { defaults: {}, channels: { "c1": { name: "ops", instanceName: "ops-t1", channelId: "1" } } };
     if (path === "/api/settings/provider-secrets") return [{ id: "openai", display_name: "OpenAI", verifier: "available", token_present: false }];
+    if (path === "/api/settings/connectors") return { servers: [], agents: [] };
     if (path === "/api/settings/connections") return [{ id: "main", token_present: true }];
     if (path === "/api/settings/hub/membership") return { enabled: false };
     if (path === "/api/settings/hub/membership?v=2") return { enabled: false, connectionCardV1: true, pairing: { state: "unpaired" } };
@@ -72,7 +73,7 @@ const open = async (section: string) => {
   await settle(20);
   if (section === "look") for (let i = 0; i < 40 && !p.root.querySelector(".s-effects"); i++) await new Promise((r) => setTimeout(r, 25));
 };
-const SECTIONS = ["preferences", "look", "agents", "accounts", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "advanced"];
+const SECTIONS = ["preferences", "look", "agents", "accounts", "connectors", "agent-defaults", "notifications", "chat", "web-dashboard", "access", "hub", "advanced"];
 
 /** What a section draws that no entry covers, and the entries whose element it does not draw. */
 async function coverage(sections: string[], skipAbsent: (e: any) => boolean = () => false) {
@@ -132,6 +133,14 @@ describe("#2347 §6: the registry is what Settings draws", () => {
 
 describe("#2347 §6: what a search finds", () => {
   const ids = (q: string) => reg.searchSettings(q).map((e: any) => e.id);
+  it("finds the Connectors section first in either language and keeps both MCP defaults", () => {
+    for (const query of ["MCP", "mcp server", "MCP servers", "MCP 伺服器", "connector", "連接器",
+      "AgEnD connectors", "AgEnD 連接器", "Add a connector", "新增連接器"]) {
+      expect(reg.searchSettings(query)[0], query).toMatchObject({ section: "connectors", target: ".agend-connectors-intro" });
+    }
+    expect(ids("mcp")).toEqual(["connectors.servers", "defaults.tool-set", "defaults.agent-mode"]);
+    expect(ids("mcp tools")).toEqual(["defaults.tool-set"]);
+  });
   it("finds Personal assistant by either label and each example", () => {
     for (const query of ["Personal assistant", "個人助理", "Muse", "Grok Bot", "Dot", "Claude Duet"]) {
       const entry = reg.searchSettings(query).find((result: any) => result.id === "muse.access");
@@ -203,6 +212,15 @@ describe("#2347 §6: what a search finds", () => {
 describe("#2347 §6: the search box", () => {
   const box = () => p.root.querySelector("#settingsSearch") as any;
   const key = (el: any, k: string) => { const e = new MiniEvent("keydown", { bubbles: true, cancelable: true }); (e as any).key = k; el.dispatchEvent(e); };
+  it("Enter on MCP opens AgEnD connectors", async () => {
+    await open("agents");
+    box().value = "MCP"; fire(box(), "input"); await settle(4);
+    expect(p.root.querySelector(".s-find-item.on .s-find-label")?.textContent).toBe("AgEnD connectors");
+    key(box(), "Enter"); await settle(4);
+    expect(nav.navStore.get().route).toEqual({ panel: "settings", section: "connectors" });
+    await open("connectors");
+    expect(p.root.querySelector(".agend-connectors-intro.s-flash")).toBeTruthy();
+  });
   it("results grouped by section with where they are and the config key; ↑↓ moves; Enter goes there — the field focused and flashed", async () => {
     await open("agents");
     box().value = "unused hours"; fire(box(), "input"); await settle(4);
@@ -301,6 +319,14 @@ describe("#2347 §6: Ctrl K has a Settings group", () => {
       } finally { searchAnswer = null; }
     });
   }
+  it("Ctrl K opens Connectors from the first MCP setting", async () => {
+    const m = await import("/ui/js/search-dialog.js");
+    await p.mount(h(m.SearchDialog, { preset: { q: "MCP" }, onClose() {} }));
+    await settle(12);
+    p.root.querySelector(".search-settings .search-row").click(); await settle(4);
+    expect(nav.navStore.get().route).toEqual({ panel: "settings", section: "connectors" });
+    expect(reg.takePendingSetting()).toBe(".agend-connectors-intro");
+  });
   it("the settings come first, from the registry; opening one goes to it", async () => {
     const m = await import("/ui/js/search-dialog.js");
     let closed = 0;
