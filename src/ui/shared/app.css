@@ -2030,6 +2030,20 @@ img.amb-p { object-fit: contain; }
   color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; text-align: left;
 }
 .v-group-head:hover { color: var(--text); }
+/* M-5731: arranging by hand — a group's own ⋯ (Edit), its name typed in place, an empty group's place, and where a drag lands. */
+.v-group-row { display: flex; align-items: center; }
+.v-group-row > .v-group-head { flex: 1; min-width: 0; }
+.v-group-menu { flex: none; position: relative; }
+.v-group-menu > .icon-btn { width: 28px; height: 28px; padding: 0; color: var(--text-3); }
+.v-group-name { padding: var(--s-1) var(--s-3); }
+.v-group-name input { width: 100%; min-width: 0; height: 32px; padding: 0 var(--s-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
+.v-group-name .note { margin: var(--s-1) 0 0; }
+.v-group-empty { margin: 0 var(--s-3) var(--s-1); padding: var(--s-1) var(--s-2); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); color: var(--text-3); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.v-group-new, .nav-reset { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 32px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; }
+.v-group-new:hover, .nav-reset:hover { background: var(--surface-2); }
+.nav-reset { align-self: flex-start; padding: 0 var(--s-1); }
+.drop-into { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: var(--r-sm); color: var(--text); }
+@media (max-width: 899px), (pointer: coarse) { .v-group-new, .nav-reset, .v-group-name input { min-height: var(--tap); } .v-group-menu > .icon-btn { width: var(--tap); height: var(--tap); } }
 /* #2172: what a group is — a team's icon, or "#" before a tag — muted, before its name (sidebar and Settings). */
 .v-group-kind { display: inline-flex; align-items: center; flex: none; color: var(--text-3); font-weight: var(--fw-medium); }
 .v-group-kind.tag { min-width: 0.7em; justify-content: center; }

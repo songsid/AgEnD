@@ -90,3 +90,16 @@ export function handDepths(names, managerOf) {
     return depth;
   });
 }
+/** Undo of a group's move: back beside the neighbour it had; the rest stays. null: it is gone, or back already. */
+export function takeBackSection(now, before, key) {
+  const i = before.sections.indexOf(key);
+  if (i === -1 || !now.sections.includes(key)) return null;
+  const above = before.sections.slice(0, i).reverse().find((k) => now.sections.includes(k));
+  const below = before.sections.slice(i + 1).find((k) => now.sections.includes(k));
+  return above !== undefined ? placeSection(now, key, above) : below !== undefined ? placeSection(now, key, below, true) : null;
+}
+/** The same groups in the same order, each with the same agents in the same order. */
+export function sameArrangement(a, b) {
+  const text = (x) => JSON.stringify(x.sections.map((k) => [k, x.members.get(k) || []]));
+  return text(a) === text(b);
+}
