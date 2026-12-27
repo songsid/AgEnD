@@ -203,7 +203,7 @@ describe("through the gate and the real handler", () => {
     expect(h.save).not.toHaveBeenCalled();
     expect((await h.store.decide(r.body.pending_change.id, "confirm", admin())).state).toBe("applied");
     expect(h.raw().web.dashboard_preview).toBe(true);
-    expect((await h.request({ dashboard_preview: false })).status).toBe(200);
+    expect((await h.request({ dashboard_preview: false }, { key: "disable-preview" })).status).toBe(200);
     expect(h.config.web.dashboard_preview).toBe(false);
   });
   it("tightening is written at once — fleet.yaml and the live config", async () => {

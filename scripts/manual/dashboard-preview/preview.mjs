@@ -31,6 +31,7 @@ export async function pack(commit) {
   const result = await build({
     stdin: { contents: trusted("frame.js"), sourcefile: "preview.js" },
     bundle: true, write: false, format: "iife", target: "es2022", minify: true,
+    define: { "import.meta.url": "undefined" }, // No versioned asset requests from the inert bundle.
     plugins: [{
       name: "pinned-ui",
       setup(builder) {
