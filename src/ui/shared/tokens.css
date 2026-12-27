@@ -79,7 +79,6 @@
   --sidebar-w: 260px;
   --header-h: 52px;
   --tap: 44px;             /* the smallest touch target on a phone */
-  --tip-mark: 18px;        /* the drawn info icon (ⓘ) inside its --tap box */
 
   /* ── Colour: dark ── */
   color-scheme: dark;

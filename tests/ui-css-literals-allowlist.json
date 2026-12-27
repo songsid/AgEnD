@@ -271,6 +271,7 @@
     "spacing-px margin: 8px 0": 10,
     "spacing-px margin: 8px 0 0": 5,
     "spacing-px margin: 8px 0 0 32px": 1,
+    "spacing-px margin: calc((18px - var(--tap)) / 2)": 1,
     "spacing-px margin: var(--s-2) 0 0 calc(28px + var(--s-2))": 4,
     "spacing-px margin: var(--thread-snap, 0px) auto 0": 1,
     "spacing-px padding-block: 14px": 1,

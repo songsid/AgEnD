@@ -967,8 +967,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .p-settings .s-section-layout[data-section="look"] .s-mod-export > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
   .p-settings .s-section-layout[data-section="look"] .s-mod-import > .btn { min-height: var(--tap); }
   .p-settings .s-section-layout[data-section="web-dashboard"] :is(.s-setting-details, .s-app-icon-help) > summary { min-height: var(--tap); min-width: var(--tap); padding-block: var(--s-3); }
-  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-ap-title { padding-right: calc((var(--tap) - var(--tip-mark)) / 2); }
-  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn { position: relative; width: var(--tap); height: var(--tap); margin: calc((var(--tip-mark) - var(--tap)) / 2); border: 0; color: var(--text-2); }
+  /* The "Learn more" mark is drawn 18px wide (--s-4 and half of --s-1) in a --tap box: the box's spare width on each side goes into the title's padding and out of the margin. */
+  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-ap-title { padding-right: calc((var(--tap) - var(--s-4) - var(--s-1) / 2) / 2); }
+  .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn { position: relative; width: var(--tap); height: var(--tap); margin: calc((var(--s-4) + var(--s-1) / 2 - var(--tap)) / 2); border: 0; color: var(--text-2); }
   .p-settings .s-section-layout:is([data-section="look"], [data-section="web-dashboard"]) .s-learn::before { content: ""; position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border-radius: var(--r-full); border: 1px solid var(--border-strong); pointer-events: none; }
   /* Settings' dialogs are full-screen sheets (§7): an agent's or a connection's fields get the whole screen, the title on
      top and the actions at the bottom, inside it. The app's own questions (ask()) stay bottom sheets. */
@@ -2611,7 +2612,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 @media (hover: hover) { .info-tip-btn:hover { color: var(--text-2); } }
 .info-tip-btn[aria-expanded="true"] { color: var(--accent); }
 .info-tip-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (pointer: coarse) { .info-tip-btn { width: var(--tap); height: var(--tap); margin: calc((var(--tip-mark) - var(--tap)) / 2); } }
+@media (pointer: coarse) { .info-tip-btn { width: var(--tap); height: var(--tap); margin: calc((18px - var(--tap)) / 2); } }
 .info-tip-body { position: fixed; z-index: 70; top: var(--tip-y); left: var(--tip-x); width: max-content; max-width: min(280px, calc(100vw - 16px));
   padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
   font-size: var(--fs-xs); line-height: 1.5; font-weight: var(--fw-regular); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left;
