@@ -77,6 +77,7 @@ In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admi
 
 ## The task board
 
+<!-- Keep the anchor below: released changelog entries link to features.md#on-the-dashboard-fleet--tasks. -->
 <a name="on-the-dashboard-fleet--tasks"></a>**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](https://songsid.github.io/AgEnD/docs/whats-new-2-4/#task-board).
 
 ## AgEnD Hub (experimental)

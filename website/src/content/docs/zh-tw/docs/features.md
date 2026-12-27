@@ -80,6 +80,7 @@ Agent 可以刪除或替換自己，以及自己用 `create_instance` 或 `deplo
 
 ## 任務板
 
+<!-- 請保留下面的錨點：已發佈的 CHANGELOG 有條目連到 features.zh-TW.md#在網頁上fleet--tasks。 -->
 <a name="在網頁上fleet--tasks"></a>「Fleet → 任務」放主任務與它的子任務。卡片會開成一整頁，看板可以在「看板」與「清單」之間切換。卡片上的留言會叫醒負責的 Agent，`@Agent` 會叫醒被提到的 Agent。兩個開關都在「設定 → Agent 共用設定 → 進階」，預設開啟，而且每次叫醒仍遵守聯絡規則。Agent 可以把成果以 Markdown 或檔案附在卡片上。完成超過設定天數的卡會移到「封存」。留言可以回覆成討論串，也看得到 Agent 有沒有收到。看板會標出給你的新消息，主任務會顯示子任務的 Agent 在做什麼。請見[2.4 更新重點](../whats-new-2-4/)。
 
 ## AgEnD Hub（實驗性）
