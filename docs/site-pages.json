@@ -3,11 +3,13 @@
   "githubRef": "v2.5.0",
   "pages": [
     { "source": "dashboard-access" },
+    { "source": "docker", "description": { "en": "Run a whole AgEnD fleet in one Docker container, set up and maintained for you by an agent that follows the Docker runbook.", "zh-TW": "在一個 Docker 容器裡執行整個 AgEnD fleet，由照著 Docker 操作手冊的 agent 替你架設與維護。" } },
     { "source": "fleet-operations" },
     { "source": "hub-group-permissions", "description": { "en": "Decide by Active Directory group what members may do on the AgEnD Hub (preview, off by default).", "zh-TW": "依 Active Directory 群組決定成員在 AgEnD Hub 上可以做什麼（預覽版，預設關閉）。" } },
     { "source": "hub-join", "description": { "en": "Set up a Hub, let members connect their Fleet with organization sign-in, and recover from address or certificate changes.", "zh-TW": "在主機建立 Hub，讓成員用組織帳號連接 Fleet，並處理憑證或位址變更。" } },
     { "source": "hub-rooms" },
     { "source": "hub-sharing" },
+    { "source": "office", "description": { "en": "The fleet as a small pixel office on the web dashboard — styles and skin packs, offices for teams, Edit layout, share links, levels and agents that take part.", "zh-TW": "網頁儀表板上把 fleet 畫成像素辦公室：風格與外觀包、依 team 分的辦公室、編輯配置、分享連結、等級，以及會參與的 agent。" } },
     { "source": "settings-guide", "description": { "en": "Find each dashboard setting, its built-in default and who can change it.", "zh-TW": "依照儀表板分頁順序，查找設定的位置、預設值與所需權限。" } },
     { "source": "use-cases", "description": { "en": "What people actually do with an AI personal assistant that lives in Discord and Telegram.", "zh-TW": "住在 Discord 和 Telegram 裡的 AI 個人助理，實際上被拿來做什麼。" } },
     { "source": "whats-new-2.3", "slug": "whats-new-2-3", "description": { "en": "What changes for people coming from AgEnD 2.2.x: how to update and what to check first, the command renames, and the new features by area: task board, global search, Office view, custom domains for public links, and steadier updates and restarts.", "zh-TW": "從 AgEnD 2.2.x 升級會注意到的變化：升級前要先做的事、指令改名，以及依功能區分的新功能：任務看板、全域搜尋、辦公室檢視、自己網域的公開連結，以及更穩的更新與重啟。" } },
@@ -16,9 +18,9 @@
     { "source": "windows-runtime" }
   ],
   "handWritten": [
-    "assistant-setup", "claude-credentials", "cli", "configuration", "docker", "features", "getting-started",
+    "assistant-setup", "claude-credentials", "cli", "configuration", "features", "getting-started",
     "hub-ai-apps", "hub-orca-bridge",
-    "learning-path", "office", "personal-assistant", "web-guide",
+    "learning-path", "personal-assistant", "web-guide",
     "whats-new-2-2"
   ],
   "anchors": {

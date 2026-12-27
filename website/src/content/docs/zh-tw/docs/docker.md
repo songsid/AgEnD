@@ -3,9 +3,13 @@ title: Docker
 description: 在一個 Docker 容器裡執行整個 AgEnD fleet，由照著 Docker 操作手冊的 agent 替你架設與維護。
 ---
 
-AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用自己寫：[在 Docker 中執行 AgEnD](https://github.com/songsid/AgEnD/blob/main/docs/docker.zh-TW.md) 是寫給 agent 的操作手冊。把它交給 General 或任何 agent，它會問你幾個問題、架好容器，之後也負責維護。General agent 有一個指向它的 `docker-install` skill。
+<!-- Generated from docs/docker.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
 
-要長期使用的伺服器，仍建議用一般安裝（[快速開始](/AgEnD/zh-tw/docs/getting-started/)）搭配 systemd 或 launchd 服務。Docker 適合試用、展示，或不想在機器上裝 Node.js 的情況。
+**給負責這次安裝的 Agent：** 完整步驟在操作手冊[在 Docker 中執行 AgEnD：給 Agent 的操作手冊](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/docker.zh-TW.md)。開始前請先讀它的原始檔：`https://raw.githubusercontent.com/songsid/AgEnD/main/docs/reference/docker.zh-TW.md`。你現在看的這一頁是給人看的簡介。
+
+AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用自己寫：[在 Docker 中執行 AgEnD](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/docker.zh-TW.md) 是寫給 agent 的操作手冊。把它交給 General 或任何 agent，它會問你幾個問題、架好容器，之後也負責維護。General agent 有一個指向它的 `docker-install` skill。
+
+要長期使用的伺服器，仍建議用一般安裝（[快速開始](../getting-started/)）搭配 systemd 或 launchd 服務。Docker 適合試用、展示，或不想在機器上裝 Node.js 的情況。
 
 ## 你會得到什麼
 

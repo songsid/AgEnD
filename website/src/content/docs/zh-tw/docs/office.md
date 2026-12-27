@@ -3,7 +3,9 @@ title: 辦公室
 description: 網頁儀表板上把 fleet 畫成像素辦公室：風格與外觀包、依 team 分的辦公室、編輯配置、分享連結、等級，以及會參與的 agent。
 ---
 
-[網頁儀表板](/AgEnD/zh-tw/docs/web-guide/)的 **Fleet → 組織圖 → 辦公室** 把你的 fleet 畫成一間小小的像素辦公室：每個 agent 是一個小人，姿勢就是它的狀態；agent 之間的訊息、委派與回報會在房間裡飛來飛去。這頁是精簡版；完整指南（含外觀包格式與所有上限）在儲存庫的[辦公室畫面](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md)。
+<!-- Generated from docs/office.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
+
+[網頁儀表板](../web-guide/)的 **Fleet → 組織圖 → 辦公室** 把你的 fleet 畫成一間小小的像素辦公室：每個 agent 是一個小人，姿勢就是它的狀態；agent 之間的訊息、委派與回報會在房間裡飛來飛去。這頁是精簡版；完整指南（含外觀包格式與所有上限）在儲存庫的[辦公室畫面](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md)。
 
 辦公室畫面在 2.3.0 推出，含辦公桌與工作室兩種風格。外觀包、溫馨、編輯配置、所有辦公室、分享連結與等級是在 2.3.2 加入的；冒險者公會、學校與圖例在 2.3.4 加入。
 
@@ -27,9 +29,13 @@ description: 網頁儀表板上把 fleet 畫成像素辦公室：風格與外觀
 - **工作室：** 一個有四個區域的場景（工作區、休息區、求救區、午睡角）；每個 agent 會走到符合狀態的區域。
 - **溫馨：** 同類型的場景，畫在 AgEnD 內建的一張溫暖像素風房間裡。新的辦公室，以及還沒選過風格的瀏覽器，預設都用它。
 - **冒險者公會** 與 **學校**（2.3.4）：沿用溫馨格局的另外兩張圖——冒險者公會大廳與教室，各有工作、休息、午睡與警示區。
-- **外觀包** 是畫師的圖：一個 `manifest.json` 加上 PNG 檔。fleet 管理員在 **編輯辦公室 → 外觀包** 上傳；主機會檢查並原封不動地保存。保存的外觀包會出現在每個風格選單裡。怎麼製作請見[製作外觀包](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#製作外觀包)。
+- **外觀包** 是畫師的圖：一個 `manifest.json` 加上 PNG 檔。fleet 管理員在 **編輯辦公室 → 外觀包** 上傳；主機會檢查並原封不動地保存。保存的外觀包會出現在每個風格選單裡。怎麼製作請見[製作外觀包](#製作外觀包)。
 
 fleet 管理員為 **整個 fleet** 選的風格，就是每台裝置與每個分享連結看到的風格。其他人可以為自己的瀏覽器另選一種。
+
+## 製作外觀包
+
+外觀包是一個 `manifest.json` 加上 PNG 檔，描述一個場景。manifest 的寫法與範例在辦公室參考文件的[製作外觀包](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#製作外觀包)。
 
 ## 設定辦公室
 
@@ -42,21 +48,21 @@ fleet 管理員以管理員 session，使用辦公室工具列的 **編輯辦公
 
 fleet 上的每個人看到的是同一組辦公室。主機把它們存在 AgEnD 家目錄的 `web-offices.json`，不在 fleet.yaml 裡，所以修改不會讓任何東西重啟。
 
-**編輯配置**（工作室、溫馨或區域外觀包）可以為一間辦公室移動座位、家具、門、信件落點與走道，把座位保留給特定 agent，並為家具設定夜間位置。外觀包本身維持上傳時的樣子。請見[安排配置](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#安排配置)。
+**編輯配置**（工作室、溫馨或區域外觀包）可以為一間辦公室移動座位、家具、門、信件落點與走道，把座位保留給特定 agent，並為家具設定夜間位置。外觀包本身維持上傳時的樣子。請見[安排配置](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#安排配置)。
 
-**玩一玩。** **顯示選項**可以打開**拖曳與摸頭**（每台裝置，預設開啟）：把人拿起來、搬到同區的另一個座位、摸頭或餵點心。外觀包可以加**零食**並自訂說的話。只有你自己 dashboard 上才有 — 不儲存、不傳送 — 除非你在他的名片上勾選**讓 <agent> 知道（隨下一則訊息）**。規則請見[完整指南](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md)。
+**玩一玩。** **顯示選項**可以打開**拖曳與摸頭**（每台裝置，預設開啟）：把人拿起來、搬到同區的另一個座位、摸頭或餵點心。外觀包可以加**零食**並自訂說的話。只有你自己 dashboard 上才有 — 不儲存、不傳送 — 除非你在他的名片上勾選**讓 <agent> 知道（隨下一則訊息）**。規則請見[完整指南](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md)。
 
 ## 分享畫面
 
-辦公室工具列的 **分享…** 會建立一個任何人都能開啟、不需登入的連結，期限 15 分鐘到 24 小時（預設 1 小時）：可以分享 **整個 fleet**、某間辦公室或 **所有辦公室**，外觀可選淺色、深色或跟著觀看者的裝置。觀看者看到場景、名稱、身分色與狀態，每 5 秒更新——沒有聊天、設定、模型或費用。同時最多 10 個連結；在 **設定 → 存取與安全 → 辦公室分享連結** 撤銷。請見[分享畫面](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#分享畫面)。
+辦公室工具列的 **分享…** 會建立一個任何人都能開啟、不需登入的連結，期限 15 分鐘到 24 小時（預設 1 小時）：可以分享 **整個 fleet**、某間辦公室或 **所有辦公室**，外觀可選淺色、深色或跟著觀看者的裝置。觀看者看到場景、名稱、身分色與狀態，每 5 秒更新——沒有聊天、設定、模型或費用。同時最多 10 個連結；在 **設定 → 存取與安全 → 辦公室分享連結** 撤銷。請見[分享畫面](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#分享畫面)。
 
 ## 等級
 
-每個 agent 依它一生的工作量（未快取的輸入、快取寫入與輸出；快取讀取不算）有一個等級，顯示在名牌的徽章與名片上。數字來自用量報告，不會另外收集任何資料。**設定 → 網頁儀表板 → 辦公室等級** 可以關閉。全 fleet 共用的稱號在**設定 → 網頁儀表板 → 所有辦公室的等級頭銜**（須為管理員 session）。請見[等級](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#等級)。
+每個 agent 依它一生的工作量（未快取的輸入、快取寫入與輸出；快取讀取不算）有一個等級，顯示在名牌的徽章與名片上。數字來自用量報告，不會另外收集任何資料。**設定 → 網頁儀表板 → 辦公室等級** 可以關閉。全 fleet 共用的稱號在**設定 → 網頁儀表板 → 所有辦公室的等級頭銜**（須為管理員 session）。請見[等級](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#等級)。
 
 ## 辦公室裡的 agent
 
-為某個 agent 開啟 **辦公室** 儀表板功能後（`office_access: true`，沒有人設定就是關閉），它能看到自己所在的辦公室，並暫時走動、說一句短句或擺個姿勢（`office_view`、`office_set`）。另一個開關 **辦公室外觀包**（`office_pack_access: true`）讓 agent 檢查、上傳、取代、刪除與還原外觀包；預設每次變更都要等 fleet 管理員核准。請見[辦公室裡的 agent](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#辦公室裡的-agent)。
+為某個 agent 開啟 **辦公室** 儀表板功能後（`office_access: true`，沒有人設定就是關閉），它能看到自己所在的辦公室，並暫時走動、說一句短句或擺個姿勢（`office_view`、`office_set`）。另一個開關 **辦公室外觀包**（`office_pack_access: true`）讓 agent 檢查、上傳、取代、刪除與還原外觀包；預設每次變更都要等 fleet 管理員核准。請見[辦公室裡的 agent](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#辦公室裡的-agent)。
 
 ## 2.4 新增
 
@@ -72,4 +78,4 @@ fleet 上的每個人看到的是同一組辦公室。主機把它們存在 AgEn
 
 ## 降版
 
-升級後辦公室、配置與外觀包都會保留。降回 2.3.5 時，WebP 外觀包會暫停使用，直到再次更新。降回 2.3.1 時每間辦公室仍會顯示，只是沒有編輯配置的修改；若配置很重要，請先備份 `web-offices.json`。請見[升級與降版](https://github.com/songsid/AgEnD/blob/main/docs/office.zh-TW.md#升級與降版)。
+升級後辦公室、配置與外觀包都會保留。降回 2.3.5 時，WebP 外觀包會暫停使用，直到再次更新。降回 2.3.1 時每間辦公室仍會顯示，只是沒有編輯配置的修改；若配置很重要，請先備份 `web-offices.json`。請見[升級與降版](https://github.com/songsid/AgEnD/blob/v2.5.0/docs/reference/office.zh-TW.md#升級與降版)。

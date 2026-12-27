@@ -15211,13 +15211,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!coordinator || this.deliveryWorkerMode(name) === "off" || !this.lifecycle.isPaused(name)) return null;
     if (coordinator.isWaking(name)) return null;
     let token = coordinator.tryReserve(name);
-    if (!token) {
-      const victim = this.lruUnleasedIdle(name);
-      if (victim) {
-        await this.lifecycle.pause(victim, "warm_cap");
-        if (coordinator.isWaking(name)) return null;
-        token = coordinator.tryReserve(name);
-      }
+    // M-5711: an agent can put its pause off (a prompt just opened, a turn just started); then the next idle one is tried,
+    // each once. At most one is paused for a wake.
+    for (const asked = new Set<string>(); !token;) {
+      const victim = this.lruUnleasedIdle(name, asked);
+      if (!victim) break;
+      asked.add(victim);
+      await this.lifecycle.pause(victim, "warm_cap");
+      if (coordinator.isWaking(name) || !this.lifecycle.isPaused(name)) return null;   // woken by somebody else meanwhile
+      token = coordinator.tryReserve(name);
+      if (this.lifecycle.isPaused(victim)) break;
     }
     if (!token) {
       throw new Error(`No warm slot is free for '${name}' (warm_cap + overflow reached and no idle instance can be paused); try again when one goes idle`);
@@ -15260,10 +15263,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
-  /** The least-recently-active idle, unleased, non-general running instance other than `exclude`. */
-  private lruUnleasedIdle(exclude: string): string | undefined {
+  /** The least-recently-active idle, unleased, non-general running instance other than `exclude` and those already `asked`. */
+  private lruUnleasedIdle(exclude: string, asked: ReadonlySet<string> = new Set()): string | undefined {
     return this.warmInstanceNames()
       .filter(name => name !== exclude
+        && !asked.has(name)
         && !this.warmCapEvicting.has(name)
         && !isGeneralInstance(this.fleetConfig, name)
         && this.getInstanceExecutionState(name) === "idle"
