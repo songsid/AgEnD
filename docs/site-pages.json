@@ -6,6 +6,7 @@
     { "source": "configuration", "description": { "en": "The fleet.yaml and classicBot.yaml reference.", "zh-TW": "fleet.yaml 與 classicBot.yaml 參考。" } },
     { "source": "dashboard-access" },
     { "source": "docker", "description": { "en": "Run a whole AgEnD fleet in one Docker container, set up and maintained for you by an agent that follows the Docker runbook.", "zh-TW": "在一個 Docker 容器裡執行整個 AgEnD fleet，由照著 Docker 操作手冊的 agent 替你架設與維護。" } },
+    { "source": "features", "description": { "en": "What a fleet does once it is running.", "zh-TW": "Fleet 跑起來之後會做的事。" } },
     { "source": "fleet-operations" },
     { "source": "hub-group-permissions", "description": { "en": "Decide by Active Directory group what members may do on the AgEnD Hub (preview, off by default).", "zh-TW": "依 Active Directory 群組決定成員在 AgEnD Hub 上可以做什麼（預覽版，預設關閉）。" } },
     { "source": "hub-join", "description": { "en": "Set up a Hub, let members connect their Fleet with organization sign-in, and recover from address or certificate changes.", "zh-TW": "在主機建立 Hub，讓成員用組織帳號連接 Fleet，並處理憑證或位址變更。" } },
@@ -20,15 +21,9 @@
     { "source": "windows-runtime" }
   ],
   "handWritten": [
-    "assistant-setup", "claude-credentials", "features", "getting-started",
+    "assistant-setup", "claude-credentials", "getting-started",
     "hub-ai-apps", "hub-orca-bridge",
     "learning-path", "personal-assistant", "web-guide",
     "whats-new-2-2"
-  ],
-  "anchors": {
-    "features": {
-      "en": { "task-board": "the-task-board" },
-      "zh-TW": { "任務看板-task-board": "任務板" }
-    }
-  }
+  ]
 }

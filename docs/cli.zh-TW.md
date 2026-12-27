@@ -8,7 +8,8 @@
 
 ## 服務
 
-啟動、停止、重啟已安裝的系統服務：
+<!-- 請保留下面的錨點：已發佈的 CHANGELOG 有一個條目連到 cli.zh-TW.md#服務管理-service-management。 -->
+<a name="服務管理-service-management"></a>啟動、停止、重啟已安裝的系統服務：
 
 ```bash
 agend start

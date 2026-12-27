@@ -92,7 +92,7 @@ More: [The Office view](office.md).
 
 *Comment threads, comment status, the unread marks, sub-task states and the main-task wrap-up were contributed in #4569, #4573, #4574 and #4605.*
 
-More: [Task board](features.md#task-board).
+More: [Task board](features.md#the-task-board).
 
 ### Updates
 

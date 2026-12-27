@@ -150,7 +150,7 @@ agend start                     # 3. 啟動 fleet 🎉（quickstart 已安裝成
 
 或用 Docker：把 [在 Docker 中執行 AgEnD](docs/reference/docker.zh-TW.md) 交給 agent（General，或你機器上的 Claude Code）。這是一份操作手冊，agent 會依它替你在容器裡架設 AgEnD 並持續維護。
 
-> **用 Discord？** `agend quickstart` 也支援 Discord，已內建，不用另外安裝。詳見 [Discord 設定說明](docs/features.zh-TW.md#discord-adapter)。
+> **用 Discord？** `agend quickstart` 也支援 Discord，已內建，不用另外安裝。詳見 [Discord 設定說明](docs/reference/features.zh-TW.md#discord-adapter)。
 
 ## 運作原理
 
@@ -214,7 +214,7 @@ graph LR
 
 > **⚠️** 所有 CLI 後端都以 `--dangerously-skip-permissions`（或等效參數）執行。詳見 [Security](docs/SECURITY.zh-TW.md)。
 
-> **Codex：** 每個 instance 恢復的是記錄在自己工作目錄下的對話，同一個 git repo 的不同 worktree 上的 instance 不再互搶 session。詳見 [Codex session 恢復](docs/features.zh-TW.md#codex-session-恢復-codex-session-resume)。
+> **Codex：** 每個 instance 恢復的是記錄在自己工作目錄下的對話，同一個 git repo 的不同 worktree 上的 instance 不再互搶 session。詳見 [Codex session 恢復](docs/reference/features.zh-TW.md#codex-session-恢復-codex-session-resume)。
 
 > **WSL（Windows Subsystem for Linux）：** 完整支援。安裝腳本會自動偵測 WSL，避免用到 PATH 裡 Windows 的 `node.exe`。如果遇到 PATH 問題，在 `/etc/wsl.conf` 加上：
 > ```ini
