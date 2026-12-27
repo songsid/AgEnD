@@ -109,6 +109,8 @@ describe("Settings → Web, as rendered", () => {
 
   it("keeps dashboard previews off until explicitly enabled", async () => {
     const w = await open({}, "web-dashboard");
+    expect(p.root.textContent).toContain("Dashboard previews");
+    expect(w.$("webDashboardPreview-hint").textContent).toContain("admins can open /preview");
     expect(w.$("webDashboardPreview").checked).toBe(false);
     await w.check(w.$("webDashboardPreview"), true);
     await w.review(); await w.apply();

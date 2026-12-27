@@ -47,7 +47,8 @@ export async function pack(commit) {
       },
     }],
   });
-  const css = ["tokens.css", "app.css"].map(blob).join("\n");
+  // The opaque frame has no asset access. Keep local emoji faces and use the system text stack.
+  const css = ["tokens.css", "app.css"].map(blob).join("\n").replace(/@font-face\s*\{[^}]*url\([^}]*\}/gi, "");
   const bytes = Buffer.from(JSON.stringify({ css, js: result.outputFiles[0].text }));
   if (bytes.length > 4_194_304) throw Error("Preview exceeds 4 MiB");
   return bytes;
