@@ -648,7 +648,7 @@ function FilterMenu({ groups, flip, reset }) {
  * M-5731: the View menu — what each row shows, and (as the sort menu it was since #2179) how the list sorts and is drawn. The
  * button is coloured while the list is sorted by reply, as before.
  */
-function ViewMenu({ sort, phone = false, items = ROW_ITEMS }) {
+function ViewMenu({ sort, phone = false }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   const popup = useRef(null);
@@ -703,8 +703,8 @@ function ViewMenu({ sort, phone = false, items = ROW_ITEMS }) {
       title=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} onClick=${() => setOpen(!open)}><${Icon} name="eye" size=${12} /><span>${tn("viewMenu")}</span></button>`}
     ${open && phone ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>` : null}
     ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("viewMenu")}>
-      <fieldset class="nav-row-shows"><legend>${tn("rowShows")}</legend>
-        ${items.map((value) => html`<label key=${value} class="nav-sort-opt"><input type="radio" name="nav-row-item" value=${value}
+      <fieldset class="nav-row-shows nav-sort-pairs"><legend>${tn("rowShows")}</legend>
+        ${ROW_ITEMS.map((value) => html`<label key=${value} class="nav-sort-opt"><input type="radio" name="nav-row-item" value=${value}
           checked=${shows === value} onChange=${() => setRowItem(value)} /><span>${tn(`rowItem_${value}`)}${value === "auto" ? html`<span class="nav-sort-hint">${tn("rowItemAutoHint")}</span>` : null}</span></label>`)}</fieldset>
       <fieldset><legend>${tn("sortTitle")}</legend>
         ${radio("mode", "custom", tn("sortCustom"), tn("sortCustomHint"))}
@@ -712,14 +712,14 @@ function ViewMenu({ sort, phone = false, items = ROW_ITEMS }) {
       <fieldset><legend>${tn("sortFavs")}</legend>
         ${radio("favs", "fixed", tn("sortFavsFixed"), "")}
         ${radio("favs", "recent", tn("sortFavsRecent"), "")}</fieldset>
-      <fieldset><legend>${tn("sortDisplay")}</legend>
+      <fieldset class="nav-sort-pairs"><legend>${tn("sortDisplay")}</legend>
         ${densityRadio("detailed", tn("sortDisplayDetailed"))}
         ${densityRadio("compact", tn("sortDisplayCompact"))}
-        <fieldset class="nav-sort-sub"><legend>${t("app.compactName")}</legend>
+        <fieldset class="nav-sort-sub nav-sort-pairs"><legend>${t("app.compactName")}</legend>
           ${["nickname", "instance"].map(value => html`<label class="nav-sort-opt"><input type="radio" name="nav-sort-compact-name" value=${value}
             checked=${compactName === value} onChange=${() => setCompactName(value)} /><span>${t(value === "nickname" ? "app.compactNickname" : "app.compactInstance")}</span></label>`)}</fieldset>
         ${/* M-3212: a phone's only (app.css hides it from 900 px): the drawer's width, this browser's own. */ ""}
-        <fieldset class="nav-sort-sub nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
+        <fieldset class="nav-sort-sub nav-sort-pairs nav-sort-drawer"><legend>${tn("sortPhoneDrawer")}</legend>
           ${drawerRadio("full", tn("sortPhoneDrawerFull"))}
           ${drawerRadio("narrow", tn("sortPhoneDrawerNarrow"))}</fieldset></fieldset>
     </div>` : null}
@@ -993,10 +993,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const fav = g === FAV_GROUP && !subOf, starred = favSet.has(name);
     // #1958: its identity colour, painted through the CSSOM. M-5731: in this list on the chip alone, wherever else it shows
     // (a coloured name read as an error, and the bar said the same thing twice); none where it is set to show nowhere.
-    const own1 = identityOf(it, { sidebar: true }), id = { ...own1, show: own1.show.length ? ["chip"] : [] };
+    const resolved = identityOf(it, { sidebar: true }), id = { ...resolved, show: resolved.show.length ? ["chip"] : [] };
     const full = !starred && favSet.size >= MAX_FAVORITES;
-    // #2179 (B5, the user's pick): the % (and the ★ beside the row) on the name's line; the time of the last reply at the
-    // end of the second line, highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
+    // #2179: a reply's time is highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
     const mins = ageOf(name), fade = replyFade(mins);
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.

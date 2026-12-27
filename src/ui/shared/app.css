@@ -2100,6 +2100,7 @@ img.amb-p { object-fit: contain; }
   .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
   .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
+  .inst-nav:not(.compact) .v-inst { min-height: calc(var(--lh-md) + var(--lh-xs) + 2 * var(--s-2)); }   /* M-5731: one line or two, the same height */
   /* Give nested names room beside the CLI without moving the shared CLI/meta column (M-4927: in-row indent keeps full row clickable). */
   .inst-nav.compact .v-li.is-subtopic > .v-inst { padding-inline-start: var(--s-4); gap: var(--s-1); }
   .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
@@ -2124,9 +2125,9 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .v-inst { height: 30px; min-height: 30px; padding-block: 0; gap: var(--s-2); }
 .inst-nav.compact .inst-text { flex-direction: row; align-items: center; gap: var(--s-2); }
 .inst-nav.compact .inst-line { flex: 1; min-width: 0; }
-.inst-nav.compact .v-inst .av { width: 20px; height: 20px; margin-top: 0; border-radius: 6px; font-size: var(--fs-xs); }
-.inst-nav.compact .v-inst .av > img { border-radius: 6px; }
-.inst-nav.compact .v-inst .av.av-emoji { font-size: 14px; }
+.inst-nav.compact .v-inst .av { width: 20px; height: 20px; margin-top: 0; border-radius: 30%; font-size: var(--fs-xs); }
+.inst-nav.compact .v-inst .av > img { border-radius: 30%; }
+.inst-nav.compact .v-inst .av.av-emoji { font-size: var(--fs-sm); }
 .inst-nav.compact .v-inst .av.av-emoji > img { width: 16px; height: 16px; border-radius: 0; }
 /* M-5731 (the user, 12-27): one thing after the name (instance-nav.js ROW_ITEMS). It never gives way, except a long model
    name; the name takes the rest. A narrow row says the time without "ago". */
@@ -2141,10 +2142,11 @@ img.amb-p { object-fit: contain; }
   .inst-item > .inst-when:not(.inst-when-short) { display: none; }
   .inst-item > .inst-when-short { display: inline; }
 }
-/* With a mouse the row's ⋯ lies over that item on hover or keyboard focus, so it takes no width of its own and nothing moves. */
-@media (hover: hover) {
+/* With a mouse the row's ⋯ lies over that item on hover or keyboard focus, so it takes no width of its own and nothing moves.
+   Not in the drawer of a narrow window: its rows have no ⋯. */
+@media (hover: hover) and (min-width: 900px) {
   .v-li[data-agent-row] { position: relative; }
-  .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 2px; top: 50%; translate: 0 -50%; opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
+  .v-li[data-agent-row] > .inst-row-menu { position: absolute; right: 2px; top: calc(50% - 14px); opacity: 0; border-radius: var(--r-sm); background: var(--surface-2); }
   .v-li[data-agent-row]:is(:hover, :has(:focus-visible)) > .inst-row-menu, .v-li[data-agent-row] > .inst-row-menu:has(> button[aria-expanded="true"]) { opacity: 1; }
   .v-li[data-agent-row]:is(:hover, :has(:focus-visible), :has(> .inst-row-menu > button[aria-expanded="true"])):has(> .inst-row-menu) .inst-item { visibility: hidden; }
 }
@@ -2171,7 +2173,13 @@ img.amb-p { object-fit: contain; }
 .nav-sort-menu legend { padding: 0 0 4px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); }
 .nav-sort-opt { display: flex; align-items: flex-start; gap: var(--s-2); min-height: 36px; padding: 4px 2px; font-size: var(--fs-sm); cursor: pointer; }
 .nav-sort-opt input { margin-top: 3px; flex: none; }
-.nav-sort-hint { display: block; font-size: var(--fs-xs); color: var(--text-3); }
+.nav-sort-hint { display: block; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); text-wrap: pretty; }
+/* M-5731: short choices two to a line, so the View menu leaves part of the list in sight; the shadow at its bottom edge says
+   there is more below (it scrolls away with the content at the end). */
+.nav-sort-menu .nav-sort-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s-2); }
+.nav-sort-pairs > .nav-sort-sub, .nav-sort-pairs > .nav-sort-opt:has(.nav-sort-hint) { grid-column: 1 / -1; }
+.nav-sort-menu { background: linear-gradient(transparent, var(--surface) 70%) bottom / 100% 28px no-repeat local,
+  linear-gradient(transparent, color-mix(in srgb, var(--text) 16%, transparent)) bottom / 100% 12px no-repeat scroll, var(--surface); }
 /* M-3212: 自訂 from an icon beside the phone drawer's filter (shown in that drawer only, below), and in its 顯示 the drawer's
    width (手機側欄), a phone's only. */
 .nav-sort-phone { display: none; }
@@ -6116,8 +6124,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-item { font-size: var(--fs-md); line-height: var(--lh-sm); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av { width: 32px; height: 32px; border-radius: 10px; font-size: var(--fs-md); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av > img { border-radius: 10px; }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av { width: 32px; height: 32px; font-size: var(--fs-md); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av.av-emoji { font-size: var(--fs-xl); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .av.av-emoji > img { width: 26px; height: 26px; border-radius: 0; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-item, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }

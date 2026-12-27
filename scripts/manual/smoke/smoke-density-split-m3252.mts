@@ -51,7 +51,8 @@ try {
     try {
       await ready(desk, false);
       const a = await desk.page.evaluate(READ);
-      need(a.compact && a.rows > 0 && a.avatars === 0 && !a.wide, `1. the desk: 精簡 by default (${JSON.stringify(a)})`);
+      need(a.compact && a.rows > 0 && a.avatars === a.rows && !a.wide,   // M-5731: Compact has a small chip
+        `1. the desk: 精簡 by default (${JSON.stringify(a)})`);
       await desk.page.screenshot({ path: shotPath(SMOKE, look, "1-desk-default") });
 
       await ready(phone, true);
@@ -61,7 +62,7 @@ try {
 
       await pick(phone.page, true, "compact"); await openDrawer(phone.page);
       const c = await phone.page.evaluate(READ);
-      need(c.compact && c.avatars === 0, `3. the phone's ⋯ → 精簡: its drawer compact (${JSON.stringify(c)})`);
+      need(c.compact && c.avatars === c.rows, `3. the phone's ⋯ → 精簡: its drawer compact (${JSON.stringify(c)})`);
       await phone.page.screenshot({ path: shotPath(SMOKE, look, "3-phone-compact") });
 
       await desk.page.reload(); await ready(desk, false);

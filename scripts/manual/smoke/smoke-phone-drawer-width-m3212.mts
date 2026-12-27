@@ -80,7 +80,7 @@ try {
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "3-narrow-detailed") });
       await density(page, "compact"); await page.waitForTimeout(500);
       const nc = await page.evaluate(READ);
-      need(nc.narrow && nc.w === 300 && nc.av.every((w: number | null) => w === null), `窄版 compact: the dot alone (${JSON.stringify(nc.av)})`);
+      need(nc.narrow && nc.w === 300 && nc.av.every((w: number | null) => w === 20), `窄版 compact: a 20 px chip with its dot (M-5731) (${JSON.stringify(nc.av)})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "4-narrow-compact") });
       await density(page, "detailed");
       // This browser keeps it: a reload opens on 窄版.

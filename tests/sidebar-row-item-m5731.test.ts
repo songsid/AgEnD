@@ -26,7 +26,7 @@ const AGENTS = [
   { name: "quiet", backend: "grok", status: "running" },
 ];
 
-async function list(values: Record<string, unknown> = {}, density = "compact") {
+async function list(values: Record<string, unknown> = {}, density = "compact", lang = "en") {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   rev += 1000;
   const host: Record<string, unknown> = { ...values }, writes: Array<Record<string, unknown>> = [];
@@ -39,14 +39,15 @@ async function list(values: Record<string, unknown> = {}, density = "compact") {
   const prefs = await import("/assets/app-prefs.js"), nav = await import("/assets/instance-nav.js");
   await prefs.refresh(); nav.loadNavPrefs();
   nav.sidebarDensityStore.set({ value: density, layout: "desk" });
+  (await import("/assets/app-i18n.js")).setLang(lang, { store: false });
   (await import("/assets/app-store.js")).applyStatus({ instances: AGENTS });
-  await pg.mount(h(nav.InstanceNav, { route: { panel: "chat", instance: "quiet" }, items: AGENTS, loaded: true }));
+  await pg.mount(h(nav.InstanceNav, { route: { panel: "chat", instance: "quiet" }, items: AGENTS, loaded: true, awaiting: { asks: "Permission prompt" } }));
   await settle(4);
   const row = (n: string) => pg!.root.querySelector(`[data-agent-row="${n}"] a.inst`) as any;
   const item = (n: string) => { const kids = [...(row(n).querySelector(".inst-line > .inst-item")?.children ?? [])] as any[]; return kids.length ? kids[0].className.split(" ")[0] : null; };
   const pick = async (value: string) => {
     if (!pg!.root.querySelector(".nav-sort-menu")) { fire(pg!.root.querySelector(".nav-sort-btn")!, "click"); await settle(2); }
-    const r = pg!.root.querySelector(`.nav-row-shows input[value="${value}"]`) as any;
+    const r = ([...pg!.root.querySelectorAll(".nav-row-shows input")] as any[]).find((i) => i.value === value);
     r.checked = true; fire(r, "change"); await settle(3);
   };
   return { nav, prefs, host, writes, row, item, pick };
@@ -114,13 +115,13 @@ describe("M-5731: a row shows one thing after the name", () => {
   });
 
   it("the menu says it in both languages", async () => {
-    await list();
-    const words = async () => {
-      if (!pg!.root.querySelector(".nav-sort-menu")) { fire(pg!.root.querySelector(".nav-sort-btn")!, "click"); await settle(2); }
+    const words = async (lang: string) => {
+      await list({}, "compact", lang);
+      fire(pg!.root.querySelector(".nav-sort-btn")!, "click"); await settle(2);
       return [pg!.root.querySelector(".nav-sort-btn")!.textContent, pg!.root.querySelector(".nav-row-shows legend")!.textContent, ...pg!.root.querySelectorAll(".nav-row-shows label").map((l: any) => l.textContent)];
     };
-    expect(await words()).toEqual(["View", "Each row shows", "What matters nowNeeds you, unread, then the last reply", "Last reply", "Context used", "CLI", "Model", "Nothing"]);
-    (await import("/assets/app-i18n.js")).setLang("zh-TW", { store: false }); await settle(3);
-    expect(await words()).toEqual(["檢視", "每列顯示", "目前最重要的等你處理、未讀，然後是上次回覆", "上次回覆", "上下文用量", "CLI", "模型", "不顯示"]);
+    expect(await words("en")).toEqual(["View", "Each row shows", "What matters nowNeeds you, unread, then the last reply", "Last reply", "Context used", "CLI", "Model", "Nothing"]);
+    await pg!.unmount(); pg!.restore();
+    expect(await words("zh-TW")).toEqual(["檢視", "每列顯示", "目前最重要的等你處理、未讀，然後是上次回覆", "上次回覆", "上下文用量", "CLI", "模型", "不顯示"]);
   });
 });
