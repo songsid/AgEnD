@@ -25,6 +25,7 @@ async function list(items: any[] = AGENTS, values: Record<string, unknown> = {},
   const host: Record<string, any> = { ...values };
   pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
   pg.document.documentElement.setAttribute("data-prefs", JSON.stringify({ rev, values: host }));
+  (globalThis as any).confirm = undefined;                     // these tests answer the questions themselves (app-harness.ts)
   globalThis.fetch = (async (_url: string, init: any = {}) => {
     if (init.method === "POST") { for (const [k, v] of Object.entries(JSON.parse(init.body).set)) { if (v === null) delete host[k]; else host[k] = v; } rev++; }
     return { ok: true, status: 200, json: async () => ({ values: { ...host }, rev }) };
@@ -33,7 +34,7 @@ async function list(items: any[] = AGENTS, values: Record<string, unknown> = {},
   await prefs.refresh(); nav.loadNavPrefs();
   (await import("/assets/app-i18n.js")).setLang(lang, { store: false });
   (await import("/assets/app-store.js")).applyStatus({ instances: items });
-  const mount = async (rows: any[]) => { await pg!.mount(h("div", {}, h(nav.InstanceNav, { route: { panel: "chat", instance: "a" }, items: rows, loaded: true }), h(Toasts, {}))); await settle(4); };
+  const mount = async (rows: any[]) => { await pg!.mount(h("div", {}, h(nav.InstanceNav, { route: { panel: "chat", instance: "d" }, items: rows, loaded: true }), h(Toasts, {}))); await settle(4); };
   await mount(items);
   const root = pg.root as any;
   const groups = () => Object.fromEntries([...root.querySelectorAll("#instanceList .v-group")].map((g: any) => [g.querySelector(".v-group-head .grow")?.textContent, [...g.querySelectorAll("[data-agent-row]")].map((r: any) => r.getAttribute("data-agent-row"))]));
@@ -42,8 +43,10 @@ async function list(items: any[] = AGENTS, values: Record<string, unknown> = {},
   const drag = (el: any, type: string, o = {}) => fire(el, el._listeners.has(type) ? type : type === "drop" ? "Drop" : `Drag${type.slice(4, 5).toUpperCase()}${type.slice(5)}`, { dataTransfer: { effectAllowed: "", setData() {} }, ...o });
   /** Drop `what` on the upper (before) or lower half of `on`. */
   const move = async (what: any, on: any, before = false) => { drag(what, "dragstart"); drag(on, "dragover", { clientY: before ? -1 : 1 }); drag(on, "drop"); drag(what, "dragend"); await settle(3); };
-  const toasts = () => [...root.querySelectorAll(".toast")].map((x: any) => x.textContent);
-  const undo = async () => { const all = [...root.querySelectorAll(".toast button")] as any[]; fire(all.at(-1), "click"); await settle(3); };
+  // A message stays for seconds, so for longer than its test: only those that came since this one began.
+  const older = new Set<any>(root.querySelectorAll(".toast")), since = () => ([...root.querySelectorAll(".toast")] as any[]).filter((x) => !older.has(x));
+  const toasts = () => since().map((x) => x.textContent);
+  const undo = async () => { fire(since().at(-1).querySelector("button"), "click"); await settle(3); };
   const button = (text: string) => [...root.querySelectorAll("button, [role=menuitem]")].find((x: any) => x.textContent.trim() === text) as any;
   const saved = async () => { await wait(450); await settle(2); return host; };
   return { nav, prefs, confirm, host, root, mount, groups, row, head, drag, move, toasts, undo, button, saved };

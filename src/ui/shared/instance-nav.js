@@ -1202,7 +1202,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${tip}
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
-        aria-current=${on ? "page" : undefined} onClick=${onPick} onKeyDown=${fav || subOf || g === GENERAL_GROUP || g === PINNED_GROUP ? undefined : (e) => step(e, { type: "instance", name })} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf && movable(name))}>
+        aria-current=${on ? "page" : undefined} onClick=${onPick} onKeyDown=${fav || subOf || g === GENERAL_GROUP ? undefined : (e) => step(e, { type: "instance", name })} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf && movable(name))}>
       <${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${!compact && icons.avatar} />
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${nameContent}</span>
           ${it.cli_adapter === "acp" ? (() => {
