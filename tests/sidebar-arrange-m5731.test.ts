@@ -125,6 +125,25 @@ describe("with the keyboard", () => {
     expect(p.groups()).toEqual({ ops: ["b", "c"], web: ["a", "d", "e"] });
     await wait(1300);
   });
+  // Prism on #6055: a group whose agents are all in Favorites isn't drawn, but it is in the saved order.
+  it("a step goes past a group that isn't drawn: rows and headings always move where it can be seen", async () => {
+    const p = await list([agent("a", "ops"), agent("a2", "ops"), agent("s", "pad"), agent("d", "web")], { "nav.favorites": ["s"] });
+    expect(p.groups()).toEqual({ Favorites: ["s"], ops: ["a", "a2"], web: ["d"] });
+    fire(p.row("a2"), "keydown", { key: "ArrowDown", altKey: true }); await settle(3);
+    expect(p.groups()).toEqual({ Favorites: ["s"], ops: ["a"], web: ["a2", "d"] });
+    fire(p.head("ops"), "keydown", { key: "ArrowDown", altKey: true }); await settle(3);
+    expect(Object.keys(p.groups())).toEqual(["Favorites", "web", "ops"]);
+    await wait(1300);
+  });
+  it("the first move starts from the rows seen, also when a manager is in Favorites; Undo brings them back", async () => {
+    const p = await list([agent("a", "ops"), agent("b", "ops"), agent("c", "ops", { reports_to: "a" })], { "nav.favorites": ["a"] });
+    expect(p.groups()).toEqual({ Favorites: ["a"], ops: ["b", "c"] });
+    fire(p.row("b"), "keydown", { key: "ArrowDown", altKey: true }); await settle(3);
+    expect(p.groups()).toEqual({ Favorites: ["a"], ops: ["c", "b"] });
+    await wait(1300); await settle(3); await p.undo();
+    expect(p.groups()).toEqual({ Favorites: ["a"], ops: ["b", "c"] });
+    const after = await p.saved(); expect([after["nav.order"], after["nav.groups"]]).toEqual([undefined, undefined]);
+  });
   it("while a filter is on, or sorted by reply: says why, and moves nothing", async () => {
     const p = await list();
     p.nav.setNavFilter({ q: "a" }); await settle(3);

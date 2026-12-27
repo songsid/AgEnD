@@ -60,6 +60,24 @@ describe("with the keyboard", () => {
   });
 });
 
+describe("what the list doesn't draw (a group whose agents are all in Favorites)", () => {
+  const a = () => A({ ops: ["a"], stars: ["s"], web: ["t", "d"] }), drawn = (k: string) => k !== "stars", shown = (n: string) => n !== "s" && n !== "t";
+  it("a row steps past it, to the first agent seen in the next group", () => {
+    expect(show(N.stepAgent(a(), "a", 1, { drawn, shown }))).toEqual({ ops: [], stars: ["s"], web: ["t", "a", "d"] });
+    expect(show(N.stepAgent(a(), "d", -1, { drawn, shown }))).toEqual({ ops: ["a", "d"], stars: ["s"], web: ["t"] });
+    expect(N.stepAgent(A({ ops: ["a"], stars: ["s"] }), "a", 1, { drawn, shown }), "nothing drawn beyond").toBeNull();
+  });
+  it("a group steps past it too, so a step always shows", () => {
+    expect(N.stepSection(a(), "ops", 1, drawn).sections).toEqual(["stars", "web", "ops"]);
+    expect(N.stepSection(a(), "web", -1, drawn).sections).toEqual(["web", "ops", "stars"]);
+    expect(N.stepSection(A({ ops: ["a"], stars: ["s"] }), "ops", 1, drawn)).toBeNull();
+  });
+  it("the rows seen take the order seen; the others keep their places", () => {
+    expect(N.asSeen(["a", "b", "x", "c"], (n: string) => n !== "x", ["c", "a", "b"])).toEqual(["c", "a", "x", "b"]);
+    expect(N.asSeen(["x"], () => false, [])).toEqual(["x"]);
+  });
+});
+
 describe("Undo", () => {
   it("puts the agent back where it was", () => {
     const a = start();

@@ -36,22 +36,29 @@ export function placeSection(a, key, at, before = false) {
 /**
  * One keyboard step for an agent: up (-1) or down (+1) past its neighbour, and at a section's edge into the next section, at
  * the near end (up: its end, down: its start). `jump`: straight to the previous or next section, the same ends. `shown`: the
- * names drawn (an agent the list doesn't draw is no step of its own); `open`: whether a section's rows are drawn — into a
- * folded one it always goes to the end, as a drop on its heading does.
+ * names drawn (an agent the list doesn't draw is no step of its own); `drawn`: whether a section is (one whose agents are all
+ * in Favorites is not: a step goes past it, never into it); `open`: whether a section's rows are — into a folded one it
+ * always goes to the end, as a drop on its heading does.
  */
-export function stepAgent(a, name, delta, { jump = false, shown = () => true, open = () => true } = {}) {
+export function stepAgent(a, name, delta, { jump = false, shown = () => true, drawn: visible = () => true, open = () => true } = {}) {
   const section = sectionOf(a, name);
   if (section === null || (delta !== 1 && delta !== -1)) return null;
   const drawn = (a.members.get(section) || []).filter((n) => n === name || shown(n)), beside = drawn[drawn.indexOf(name) + delta];
   if (!jump && beside !== undefined) return placeAgent(a, name, section, beside, delta < 0);
-  const next = a.sections[a.sections.indexOf(section) + delta];
+  const next = beyond(a, section, delta, visible);
   if (next === undefined) return null;
-  const first = (a.members.get(next) || [])[0];
+  const first = (a.members.get(next) || []).find(shown);
   return delta > 0 && open(next) && first !== undefined ? placeAgent(a, name, next, first, true) : placeAgent(a, name, next);
 }
-/** One keyboard step for a section. */
-export function stepSection(a, key, delta) {
-  const at = a.sections[a.sections.indexOf(key) + delta];
+/** The next section up (-1) or down (+1) that is drawn. */
+function beyond(a, key, delta, visible) {
+  let i = a.sections.indexOf(key) + delta;
+  while (a.sections[i] !== undefined && !visible(a.sections[i])) i += delta;
+  return a.sections[i];
+}
+/** One keyboard step for a section: past the next one drawn, so it always changes what is seen. */
+export function stepSection(a, key, delta, visible = () => true) {
+  const at = beyond(a, key, delta, visible);
   return a.sections.includes(key) && at !== undefined ? placeSection(a, key, at, delta < 0) : null;
 }
 /** Where an agent stands, for a screen reader: its section, its place in it (from 1) and how many are there; null: nowhere. */
@@ -97,6 +104,11 @@ export function takeBackSection(now, before, key) {
   const above = before.sections.slice(0, i).reverse().find((k) => now.sections.includes(k));
   const below = before.sections.slice(i + 1).find((k) => now.sections.includes(k));
   return above !== undefined ? placeSection(now, key, above) : below !== undefined ? placeSection(now, key, below, true) : null;
+}
+/** `names` with those that are `shown` in the order of `seen`; the others keep their own places among them. */
+export function asSeen(names, shown, seen) {
+  const next = seen[Symbol.iterator]();
+  return names.map((n) => (shown(n) ? next.next().value : n));
 }
 /** The same groups in the same order, each with the same agents in the same order. */
 export function sameArrangement(a, b) {

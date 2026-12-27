@@ -28,7 +28,7 @@ import { identityClasses, identityOf, paintIdentity, useIdentityColors } from ".
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
 import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
-import { handDepths, placeAgent, placeSection, sameArrangement, sectionOf, stepAgent, stepSection, takeBack, takeBackSection } from "./nav-arrange.js";
+import { asSeen, handDepths, placeAgent, placeSection, sameArrangement, sectionOf, stepAgent, stepSection, takeBack, takeBackSection } from "./nav-arrange.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { toast } from "./ui-toast.js";
 export { MAX_FAVORITES, firstCharacter };
@@ -231,15 +231,18 @@ function readOrder() {
   } catch { /* ignore invalid browser-local state */ }
   return { groups, insts };
 }
-/** M-5731: { arranged, own: [{ id, name }], placed: Map(agent → group key) }; `arranged`: an admin has arranged the list by hand. */
+const NOT_ARRANGED = Object.freeze({ arranged: false, own: Object.freeze([]), placed: new Map() });
+/** M-5731: { arranged, own: [{ id, name }], placed: Map(agent → group key) }; `arranged`: an admin has arranged the list by hand.
+ *  Never on a guest's page: this browser may still keep what an admin saw in it before, own groups' names included. */
 function readGroups() {
+  if (guestPage()) return NOT_ARRANGED;
   try {
     const g = JSON.parse(inForce("nav.groups", GROUPS_KEY) || "null");
-    if (!g || typeof g !== "object") return { arranged: false, own: [], placed: new Map() };
+    if (!g || typeof g !== "object") return NOT_ARRANGED;
     const own = (Array.isArray(g.own) ? g.own : []).filter((o) => o && typeof o.id === "string" && typeof o.name === "string").map(({ id, name }) => ({ id, name }));
     const placed = (Array.isArray(g.placed) ? g.placed : []).filter((p) => p && typeof p.name === "string" && typeof p.group === "string");
     return { arranged: true, own, placed: new Map(placed.map((p) => [p.name, p.group])) };
-  } catch { return { arranged: false, own: [], placed: new Map() }; }
+  } catch { return NOT_ARRANGED; }
 }
 function readCollapsed() {
   try { const a = JSON.parse(inForce("nav.collapsed", COLLAPSED_KEY) || "[]"); return new Set(Array.isArray(a) ? a.filter((x) => typeof x === "string") : []); } catch { return new Set(); }
@@ -348,9 +351,10 @@ const GENERAL_GROUP = "\u0000general";
 const PINNED_GROUP = "\u0000pinned";
 /**
  * M-5731: save the list as arranged by hand (nav-arrange.js: { sections, members }) — the order, the groups admins made, and
- * the agents placed outside their automatic group. `autoOf`: an agent's automatic group.
+ * the agents placed outside their automatic group. `autoOf`: an agent's automatic group. `orderOnly`: a reader who isn't signed
+ * in keeps an order in this browser, within the automatic groups.
  */
-function saveArrangement({ sections, members }, own, autoOf) {
+function saveArrangement({ sections, members }, own, autoOf, orderOnly = false) {
   const rows = [], placed = new Map();
   sections.forEach((g, i) => rows.push({ item_type: "group", item_name: g, sort_index: i, group_name: null }));
   for (const g of sections) (members.get(g) || []).forEach((n, j) => {
@@ -358,14 +362,14 @@ function saveArrangement({ sections, members }, own, autoOf) {
     if (autoOf(n) !== g) placed.set(n, g);
   });
   savePref("nav.order", rows);
-  savePref("nav.groups", { own, placed: [...placed].map(([name, group]) => ({ name, group })) });
+  if (!orderOnly) savePref("nav.groups", { own, placed: [...placed].map(([name, group]) => ({ name, group })) });
   navStore.set({ order: { groups: new Map(sections.map((g, i) => [g, i])), insts: new Map(rows.filter((r) => r.item_type === "instance").map((r) => [r.item_name, r.sort_index])) },
-    groups: { arranged: true, own, placed } });
+    ...(orderOnly ? {} : { groups: { arranged: true, own, placed } }) });
 }
 /** "Reset to automatic": no order, no own groups, no agent placed by hand; the favorites stay. */
 export function resetArrangement() {
   savePref("nav.order", null); savePref("nav.groups", null);
-  navStore.set({ order: { groups: new Map(), insts: new Map() }, groups: { arranged: false, own: [], placed: new Map() } });
+  navStore.set({ order: { groups: new Map(), insts: new Map() }, groups: NOT_ARRANGED });
 }
 
 // ── #1630: what stands for an instance (design: the comment on #1630) ──
@@ -913,7 +917,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
   const { roots, children, parentOf } = topicFamilies(items, byName);
-  const { groupNames, instByGroup } = computeOrder(roots, nav.order, nav.groups);
+  // M-5731: only an admin's page is arranged. A guest or a reader who isn't signed in has the automatic groups, whatever an admin's
+  // page left in this browser.
+  const arrangement = viewOnly || guestPage() ? NOT_ARRANGED : nav.groups;
+  const { groupNames, instByGroup } = computeOrder(roots, nav.order, arrangement);
   const topics = useTopicState(route?.panel === "chat" && parentOf.has(active) ? byName.get(active) : null);
   // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
   // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
@@ -965,7 +972,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   })).filter(x => x.names.length);
   // M-5731: an admin's own group is there without agents too, to drag one into; in Edit also an automatic group
   // that has none left because they were placed elsewhere (not one that only holds the General or favorites).
-  const leftBy = editing && canStar ? new Set([...nav.groups.placed.keys()].filter((n) => byName.has(n)).map((n) => groupOf(byName.get(n)))) : new Set();
+  const leftBy = editing && canStar ? new Set([...arrangement.placed.keys()].filter((n) => byName.has(n)).map((n) => groupOf(byName.get(n)))) : new Set();
   const drawn = shown.active || recent || guest || viewOnly ? listed
     : shownGroups.map((g) => listed.find((x) => x.group === g) || (isOwnGroup(g) || leftBy.has(g) ? { group: g, names: [] } : null)).filter(Boolean);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
@@ -992,9 +999,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const autoOf = (name) => groupOf(byName.get(name));
   // The list as it stands: arranged by hand, its own order; until then what is seen, reports under their manager.
   const standingNow = () => ({ sections: [...groupNames], members: new Map(groupNames.map((g) => { const names = instByGroup.get(g) || [];
-    return [g, nav.groups.arranged ? [...names] : reportingTree(names, (n) => n, managerOf).ordered.map((x) => x.item)]; })) });
+    // What is seen is the tree of the rows drawn here: a favorite's or the General's place in it is their own.
+    return [g, arrangement.arranged ? [...names] : asSeen(names, movable, reportingTree(names.filter(movable), (n) => n, managerOf).ordered.map((x) => x.item))]; })) });
   const latest = useRef(null), opener = useRef(null), stepped = useRef(null), refocus = useRef(null);
-  latest.current = { standingNow, own: nav.groups.own, autoOf };
+  latest.current = { standingNow, own: arrangement.own, autoOf };
   const [said, setSaid] = useState("");
   const [naming, setNaming] = useState(null);           // { key: the group renamed, or null: a new one }
   useLayoutEffect(() => {                               // a row moved to another group is a new element: the keyboard stays on it
@@ -1006,15 +1014,16 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     (el?.matches("button") ? el : el?.querySelector("a.inst"))?.focus({ preventScroll: true });
     el?.scrollIntoView?.({ block: "nearest" });
   });
-  const save = (next) => saveArrangement(next, latest.current.own, latest.current.autoOf);
+  const save = (next) => saveArrangement(next, latest.current.own, latest.current.autoOf, viewOnly);
+  const isDrawn = (g) => drawn.some((x) => x.group === g);
   /** What Undo needs of the list before a move: also the saved values, so taking back the very first move leaves the list automatic. */
-  const beforeMove = () => ({ list: standingNow(), order: nav.order, groups: nav.groups, saved: inForce("nav.order", SIDEBAR_ORDER_KEY) });
+  const beforeMove = () => ({ list: standingNow(), order: nav.order, groups: arrangement, saved: inForce("nav.order", SIDEBAR_ORDER_KEY) });
   const undo = (item, before) => {
     const now = latest.current.standingNow(), back = item.type === "group" ? takeBackSection(now, before.list, item.name) : takeBack(now, before.list, item.name);
     if (!back) return;
     if (before.groups.arranged || !sameArrangement(back, before.list)) { save(back); return; }
-    savePref("nav.order", before.saved ? JSON.parse(before.saved) : null); savePref("nav.groups", null);
-    navStore.set({ order: before.order, groups: before.groups });
+    savePref("nav.order", before.saved ? JSON.parse(before.saved) : null); if (!viewOnly) savePref("nav.groups", null);
+    navStore.set({ order: before.order, ...(viewOnly ? {} : { groups: before.groups }) });
   };
   const nameText = (n) => { const it = byName.get(n); return it ? namesOf(it, names.primary).primary : n; };
   const offerUndo = (item, before, next) => {
@@ -1027,8 +1036,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     e.preventDefault(); e.stopPropagation();
     if (!canOrder) { if (!guest) toast(tn(recent ? "arrRecent" : "arrFiltered"), false); return; }
     const delta = e.key === "ArrowUp" ? -1 : 1, before = beforeMove();
-    const next = item.type === "group" ? stepSection(before.list, item.name, delta) : stepAgent(before.list, item.name, delta, { jump: e.shiftKey, shown: movable });
-    if (!next) return;
+    const next = item.type === "group" ? stepSection(before.list, item.name, delta, isDrawn) : stepAgent(before.list, item.name, delta, { jump: e.shiftKey, shown: movable, drawn: isDrawn });
+    if (!next || (viewOnly && item.type !== "group" && sectionOf(next, item.name) !== sectionOf(before.list, item.name))) return;
     refocus.current = item;
     if (item.type !== "group") {
       const g = sectionOf(next, item.name), inGroup = next.members.get(g).filter(movable);
@@ -1048,6 +1057,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const landing = (d, item, before) => {
     if (!d || !canOrder) return null;
     if (d.type === "group") return item.type === "group" ? placeSection(standingNow(), d.name, item.name, before) : null;
+    if (viewOnly && d.group !== (item.type === "instance" ? item.group : item.name)) return null;   // not signed in: within its group
     if (item.type === "instance") return placeAgent(standingNow(), d.name, item.group, item.name, before);
     const first = nav.collapsed.has(item.name) ? undefined : (standingNow().members.get(item.name) || []).filter(movable).find((n) => n !== d.name);
     return first === undefined ? placeAgent(standingNow(), d.name, item.name) : placeAgent(standingNow(), d.name, item.name, first, true);
@@ -1055,7 +1065,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const dropProps = (item) => ({
     onDragOver: (e) => {
       const d = drag.current, el = e.currentTarget;
-      if (!d || (d.type === "group" && item.type !== "group") || (d.type === item.type && d.name === item.name)) return;
+      if (!d || (d.type === "group" && item.type !== "group") || (d.type === item.type && d.name === item.name)
+        || (viewOnly && d.type === "instance" && (item.type !== "instance" || d.group !== item.group))) return;
       e.preventDefault();
       const r = el.getBoundingClientRect(), before = e.clientY < r.top + r.height / 2, into = d.type === "instance" && item.type !== "instance";
       el.classList.toggle("drop-into", into);
@@ -1104,7 +1115,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const name = value.trim().slice(0, 60);
     if (!name) return "";
     if (groupNames.some((g) => g !== key && groupLabel(g).toLowerCase() === name.toLowerCase())) return tn("arrNameTaken");
-    const own = key === null ? [...nav.groups.own, { id: Math.random().toString(36).slice(2, 10) || "g", name }] : nav.groups.own.map((o) => (OWN_GROUP + o.id === key ? { ...o, name } : o));
+    const own = key === null ? [...arrangement.own, { id: Math.random().toString(36).slice(2, 10) || "g", name }] : arrangement.own.map((o) => (OWN_GROUP + o.id === key ? { ...o, name } : o));
     const now = standingNow();
     if (key === null) { const g = OWN_GROUP + own.at(-1).id; now.sections.push(g); now.members.set(g, []); }
     saveArrangement(now, own, autoOf);
@@ -1269,7 +1280,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       const omitGroupHead = guest && listed.length === 1 && g === "Other";
       const forceGroup = omitGroupHead || names.some(n => children.has(n) && (shown.active || selectedParent === n));
       const folded = nav.collapsed.has(g) && !forceGroup;
-      const tree = folded ? [] : nav.groups.arranged ? handDepths(names, managerOf).map((depth, i) => ({ item: names[i], depth }))
+      const tree = folded ? [] : arrangement.arranged ? handDepths(names, managerOf).map((depth, i) => ({ item: names[i], depth }))
         : reportingTree(names, (name) => name, managerOf).ordered;
       const own = isOwnGroup(g) && editing && canStar;
       return html`<div key=${g} class="v-group">
@@ -1285,7 +1296,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     })}
     ${editing && canStar && canOrder && items.length ? naming?.key === null
       ? html`<${GroupNameField} value="" save=${(v) => nameGroup(null, v)} done=${() => setNaming(null)} />`
-      : nav.groups.own.length < 50 ? html`<button type="button" class="v-group-new" onClick=${() => setNaming({ key: null })}><${Icon} name="plus" size=${12} /> ${tn("arrNewGroup")}</button>` : null : null}
+      : arrangement.own.length < 50 ? html`<button type="button" class="v-group-new" onClick=${() => setNaming({ key: null })}><${Icon} name="plus" size=${12} /> ${tn("arrNewGroup")}</button>` : null : null}
     <span class="sr-only" aria-live="polite">${said}</span>
     ${loaded && shown.active && !shown.groups.length ? html`<p class="side-empty">${tn("filterNone")}</p>` : null}
     </div>
