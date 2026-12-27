@@ -1,0 +1,77 @@
+// M-5731 PR 2: where an agent or a section of the agent list lands when it is dragged or moved with the keyboard. Pure: no
+// page, no storage. An arrangement is { sections: [key…], members: Map(key → [name…]) }; every function returns a new one, or
+// null when nothing would change, so a drop on its own place saves nothing and offers no Undo. An agent is in one section.
+
+const copy = (a) => ({ sections: [...a.sections], members: new Map([...a.members].map(([k, names]) => [k, [...names]])) });
+/** The section an agent is in, or null. */
+export function sectionOf(a, name) {
+  for (const key of a.sections) if ((a.members.get(key) || []).includes(name)) return key;
+  return null;
+}
+/** Put agent `name` into `section`, before or after agent `at`; without `at` (an empty or folded section): at its end. */
+export function placeAgent(a, name, section, at = null, before = false) {
+  const from = sectionOf(a, name);
+  if (from === null || !a.sections.includes(section) || at === name) return null;
+  const next = copy(a), source = next.members.get(from);
+  const was = source.indexOf(name);
+  source.splice(was, 1);
+  if (!next.members.has(section)) next.members.set(section, []);
+  const target = next.members.get(section), i = at === null ? -1 : target.indexOf(at);
+  const to = i === -1 ? target.length : i + (before ? 0 : 1);
+  if (from === section && to === was) return null;
+  target.splice(to, 0, name);
+  return next;
+}
+/** Put a section before or after another one. */
+export function placeSection(a, key, at, before = false) {
+  const was = a.sections.indexOf(key);
+  if (was === -1 || key === at || !a.sections.includes(at)) return null;
+  const next = copy(a);
+  next.sections.splice(was, 1);
+  const to = next.sections.indexOf(at) + (before ? 0 : 1);
+  if (to === was) return null;
+  next.sections.splice(to, 0, key);
+  return next;
+}
+/**
+ * One keyboard step for an agent: up (-1) or down (+1) past its neighbour, and at a section's edge into the next section, at
+ * the near end (up: its end, down: its start). `jump`: straight to the previous or next section, the same ends. `shown`: the
+ * names drawn (an agent the list doesn't draw is no step of its own); `open`: whether a section's rows are drawn — into a
+ * folded one it always goes to the end, as a drop on its heading does.
+ */
+export function stepAgent(a, name, delta, { jump = false, shown = () => true, open = () => true } = {}) {
+  const section = sectionOf(a, name);
+  if (section === null || (delta !== 1 && delta !== -1)) return null;
+  const drawn = (a.members.get(section) || []).filter((n) => n === name || shown(n)), beside = drawn[drawn.indexOf(name) + delta];
+  if (!jump && beside !== undefined) return placeAgent(a, name, section, beside, delta < 0);
+  const next = a.sections[a.sections.indexOf(section) + delta];
+  if (next === undefined) return null;
+  const first = (a.members.get(next) || [])[0];
+  return delta > 0 && open(next) && first !== undefined ? placeAgent(a, name, next, first, true) : placeAgent(a, name, next);
+}
+/** One keyboard step for a section. */
+export function stepSection(a, key, delta) {
+  const at = a.sections[a.sections.indexOf(key) + delta];
+  return a.sections.includes(key) && at !== undefined ? placeSection(a, key, at, delta < 0) : null;
+}
+/** Where an agent stands, for a screen reader: its section, its place in it (from 1) and how many are there; null: nowhere. */
+export function standing(a, name) {
+  const section = sectionOf(a, name);
+  if (section === null) return null;
+  const names = a.members.get(section);
+  return { section, place: names.indexOf(name) + 1, of: names.length };
+}
+/**
+ * Undo of one move, after the list may have moved on (another device, an agent added or deleted since): the moved agent
+ * goes back beside the neighbour it had, or to its old section's end when that neighbour left. Nothing else is touched.
+ * null: it, or its old section, is gone, or it is back already.
+ */
+export function takeBack(now, before, name) {
+  const section = sectionOf(before, name);
+  if (section === null || sectionOf(now, name) === null || !now.sections.includes(section)) return null;
+  const old = before.members.get(section), i = old.indexOf(name), here = now.members.get(section) || [];
+  const after = old.slice(0, i).reverse().find((n) => here.includes(n));
+  if (after !== undefined) return placeAgent(now, name, section, after, false);
+  const ahead = old.slice(i + 1).find((n) => here.includes(n));
+  return ahead !== undefined ? placeAgent(now, name, section, ahead, true) : placeAgent(now, name, section);
+}
