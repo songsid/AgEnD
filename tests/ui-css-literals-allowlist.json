@@ -216,7 +216,7 @@
     "spacing-px margin-top: 8px": 8,
     "spacing-px margin-top: calc(-1 * var(--s-2) + 2px)": 1,
     "spacing-px margin-top: calc(-48px - var(--s-3))": 1,
-    "spacing-px margin: -1px": 8,
+    "spacing-px margin: -1px": 6,
     "spacing-px margin: -28px calc(-1 * var(--s-3)) calc(-1 * var(--s-2))": 1,
     "spacing-px margin: -2px 0 12px": 1,
     "spacing-px margin: -4px -4px 0 0": 1,
