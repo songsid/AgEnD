@@ -15,6 +15,7 @@ import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { MuseBackend } from "../src/backend/muse.js";
 import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { writePausedMarker } from "../src/pause-marker.js";
 
 const pane = (file: string) => readFileSync(join("tests/fixtures", file), "utf8");
 const muse = new MuseBackend("/tmp/agend-m5708"), claude = new ClaudeCodeBackend("/tmp/agend-m5708");
@@ -150,5 +151,30 @@ describe("the warm limit", () => {
     expect(fm.lruUnleasedIdle("nobody")).toBe("asks");
     fm.enforceWarmCap();
     expect(pause.mock.calls).toEqual([["asks", "warm_cap"]]);
+  });
+
+  // M-5711: here the daemons are real and read real screens; only waking the target is a stand-in (it would start a CLI).
+  it("a wake with no free slot: the agent with a new Muse question puts its pause off, and the next idle one makes room", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m5711-")); dirs.push(dir);
+    const fm = new FleetManager(dir) as any, asks = rig(QUESTION), rests = rig(IDLE), later = rig(IDLE);
+    fm.fleetConfig = { defaults: { warm_cap: 3, warm_overflow: 0, delivery_worker: "wake_only" }, instances: {} };
+    for (const [i, [name, r]] of Object.entries({ asks, rests, later, sleeps: null }).entries()) {
+      fm.fleetConfig.instances[name] = { working_directory: dir };
+      mkdirSync(fm.getInstanceDir(name), { recursive: true });
+      writeLastInboundAt(fm.getInstanceDir(name), 1_000 + i);   // "asks" is the one idle for longest
+      if (r) { fm.lifecycle.daemons.set(name, r.d); fm.instanceStateCache.set(name, { state: "idle" }); } else writePausedMarker(fm.getInstanceDir(name), 1_000, "idle");
+    }
+    vi.spyOn(fm, "getInstanceStatus").mockImplementation(((name: string) => (fm.lifecycle.daemons.get(name)?.isPaused === false ? "running" : "paused")) as never);
+    const wake = vi.spyOn(fm.lifecycle, "wake").mockResolvedValue(undefined);
+    fm.wakeCoordinator = fm.createWakeCoordinator();
+    try {
+      expect(fm.lruUnleasedIdle("sleeps")).toBe("asks");   // the Fleet doesn't know about the question yet
+      await fm.explicitWake("sleeps");
+      expect(wake).toHaveBeenCalledOnce();
+      expect([asks, rests, later].map((r) => r.d.isPaused)).toEqual([false, true, false]);
+      expect([asks.keys, asks.signals, later.keys, later.signals]).toEqual([[], [], [], []]);
+      expect(rests.keys).toEqual(["/quit", "Enter"]);
+      expect(rests.signals).toEqual([]);
+    } finally { fm.wakeCoordinator.stop(); }
   });
 });
