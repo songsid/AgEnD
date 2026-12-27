@@ -6,7 +6,7 @@
  * Screens are the repository's captures of the real CLIs. The daemon runs with a stand-in for tmux that keeps every key;
  * no CLI, no tmux, no fleet; process signals are recorded, never sent.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,8 @@ const muse = new MuseBackend("/tmp/agend-m5708"), claude = new ClaudeCodeBackend
 const IDLE = pane("muse-1.5.5/echo-idle.pane.txt"), QUESTION = pane("muse-1.5.5/question.pane.txt");
 const HELD: Array<[string, any]> = [
   ...["question", "question-multi", "question-narrow", "question-review", "approval-stage"].map((n): [string, any] => [`muse-1.5.5/${n}.pane.txt`, muse]),
+  // M-5712: a permission prompt behind text left in the input box (by a person, or by a paste).
+  ...["2.1.339", "2.1.340", "2.1.341", "2.1.346"].flatMap((v) => ["perm-unsent-waiting", "perm-then-paste", "danger-then-paste"].map((n): [string, any] => [`claude-${v}-${n}.pane.txt`, claude])),
   ["claude-2.1.352-m4781-read-outside-card.pane.txt", claude],   // a card no dialog of the backend knows, before its minute is over
 ];
 
@@ -71,6 +73,20 @@ describe.each(["idle", "warm_cap"] as const)("a pause for %s", (reason) => {
     await r.d.pause(reason);
     expect(r.d.isPaused).toBe(true);
   });
+  it.each([
+    ["only its last row, as the end of an answer", (live: string) => live.replace(/^ Do you want to proceed\?[^]*?(?=^ {2}Send or clear)/m, "● Claude shows this row while text is unsent:\n\n")],
+    ["all of it, quoted in an answer", (live: string) => { const rows = live.split("\n"), box = rows.lastIndexOf(rows.filter((row) => row.startsWith("❯")).pop()!); return rows.map((row, i) => (i < box - 1 && row ? `  ${row}` : row)).join("\n"); }],
+    ["with an answer below it", (live: string) => live.replace(/^( {2}Send or clear[^\n]*)$/m, "$1\n\n● Done.")],
+    ["with nothing left in the input box", (live: string) => live.replace(/^❯ typed meanwhile.*$|^❯\u00a0typed meanwhile.*$/m, "❯ ")],
+  ])("isn't held up by Claude's waiting row %s", async (_what, change) => {
+    const live = pane("claude-2.1.346-perm-unsent-waiting.pane.txt"), shown = change(live);
+    expect(shown).not.toBe(live); expect(shown).toContain("Send or clear your message to answer"); expect(shown).toMatch(/^❯/m);
+    expect(claude.promptBehindUnsentText(live)).toBe(true);
+    expect(claude.promptBehindUnsentText(shown)).toBe(false);
+    const r = rig(shown, claude);
+    await r.d.pause(reason);
+    expect(r.d.isPaused).toBe(true);
+  });
   it("doesn't end the turn an answer has just set off, while the state still reads idle", async () => {
     const r = rig(pane("muse-1.4.6/echo-busy.pane.txt"));
     await r.d.pause(reason);
@@ -84,8 +100,15 @@ describe.each(["idle", "warm_cap"] as const)("a pause for %s", (reason) => {
   });
 });
 
+it("M-5712: of all recorded Claude screens, only the prompts behind unsent text are read as such", () => {
+  const files = readdirSync("tests/fixtures", { recursive: true }).map(String).filter((f) => f.endsWith(".pane.txt") && f.includes("claude"));
+  expect(files.length).toBeGreaterThan(300);
+  const seen = files.filter((f) => claude.promptBehindUnsentText(pane(f)));
+  expect(seen.sort()).toEqual(files.filter((f) => /(?:perm-unsent-waiting|perm-then-paste|danger-then-paste)\.pane\.txt$/.test(f)).sort());
+});
+
 describe("the idle time", () => {
-  it("asks for no pause while a question is on screen, also before the dialog scan has seen it; and asks once it is gone", async () => {
+  it("asks for no pause while a question is on screen, by the screen alone (no dialog has blocked the input here); and asks once it is gone", async () => {
     const r = rig(QUESTION);
     expect(r.d.inputBlockedDialogKey).toBeNull();
     idleReading(r); idleReading(r);

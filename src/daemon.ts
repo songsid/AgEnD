@@ -8094,12 +8094,13 @@ export class Daemon extends EventEmitter {
 
   /**
    * M-5708: does this screen show a prompt that ending the CLI would lose? The dialogs that hold deliveries or own the
-   * input, and a prompt none of them knows (#1691), at once and not after its minute. Never a list quoted in the
-   * conversation: such an agent would not be paused again.
+   * input, a prompt none of them knows (#1691), at once and not after its minute, and one that waits behind text left in
+   * the input box (M-5712). Never a list quoted in the conversation: such an agent would not be paused again.
    */
   private promptWaitsForPerson(pane: string): boolean {
     return this.runtimeDialogs().some(d => (d.holdOnly || d.blocksDelivery || d.inputBlocked) && Daemon.dialogMatches(d, pane))
-      || this.unrecognisedPromptCandidate(pane) !== null;
+      || this.unrecognisedPromptCandidate(pane) !== null
+      || this.backend?.promptBehindUnsentText?.(pane) === true;
   }
 
   private async pauseInner(reason: PauseReason, admission?: CapacityNudgePauseGuard): Promise<void> {
@@ -8165,7 +8166,7 @@ export class Daemon extends EventEmitter {
         this.pauseRequested = false;
         return;
       }
-      // Just answered: the state stays "idle" until the next dialog scan, but the screen already shows the turn it set off.
+      // Just answered: the last state read can still be "idle" while the screen already shows the turn it set off.
       const busy = automatic ? this.backend?.getBusyPattern?.() : null;
       if (busy) busy.lastIndex = 0;
       if (pane !== null && busy?.test(pane)) {
