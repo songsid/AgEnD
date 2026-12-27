@@ -107,6 +107,7 @@ describe("the sidebar", () => {
       const { CliProductMark } = await import("/ui/js/cli-picker.js");
       appStore.set({ cliProductMark: CliProductMark });
       nav.sidebarDensityStore.set({ value: narrow ? "detailed" : "compact", layout: narrow ? "phone" : "desk" });
+      nav.rowItemStore.set({ value: "cli" });   // M-5731: a compact row shows its CLI when chosen
       await settle();
       expect(pg.root.querySelector(".topic-toggle")).toBeNull();
       const marked = () => rows(pg).filter(name =>
@@ -116,13 +117,14 @@ describe("the sidebar", () => {
       expect(marked()).toEqual(["atlas"]);
       await toggleTopicsViaMenu(pg);
       expect(marked()).toEqual(["atlas", "first", "second"]);
+      nav.rowItemStore.set({ value: "auto" });
     });
     it("sorts parents independently and keeps a starred child under its parent, excluding archived stars", async () => {
       const { pg } = await sidebar([topic("old", 9), I("atlas", 30), topic("fresh", 1), I("other", 5),
         topic("busy", null, { last_agent_turn: ago(0) }), topic("gone", 0, { sub_topic: { state: "archived" } })],
         { favorites: ["old", "gone"], sort: { mode: "recent", favs: "recent" } });
       expect(rows(pg)).toEqual(["other", "atlas", "busy", "fresh", "old"]);
-      expect(pg.root.querySelector('.v-fav [data-agent-row="old"]')).toBeTruthy();
+      expect(pg.root.querySelector(".v-fav"), "a starred sub-topic opens no Favorites group of its own").toBeNull();
       expect(pg.root.querySelector('[data-agent-row="old"]')?.getAttribute("data-reporting-depth")).toBe("1");
     });
     it.each([false, true])("remembers collapse, keeps unread mark and opens matching children when filtering (phone=%s)", async narrow => {

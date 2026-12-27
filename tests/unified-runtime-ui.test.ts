@@ -46,12 +46,13 @@ describe("one fleet UI across runtimes",()=>{
     const panels=new Map([["chat",{load:async()=>()=>h("div",{},"Shared chat")}]]);
     await p.mount(h(shell.Shell,{panels,onNewInstance(){}}));await settle(8);
     const roster=p.root.querySelector("#instanceList");
-    expect(roster.textContent).toContain("Master");expect(roster.textContent).toContain("linux-agent");expect(roster.textContent).toContain("Windows");
+    expect(roster.textContent).toContain("Master");expect(roster.textContent).toContain("linux-agent");expect(roster.textContent).toContain("Codex");
     expect(roster.querySelector(`a[href="/ui/chat/${nativeName}"]`)).not.toBeNull();
     const nativeLink=roster.querySelector(`a[href="/ui/chat/${nativeName}"]`);
     expect(nativeLink.querySelector(".inst-name")?.textContent).toBe("Master");
     expect(nativeLink.querySelector(".inst-alt")?.textContent).toBe("Codex");
     expect(nativeLink.getAttribute("title")).toContain(nativeName);
+    expect(nativeLink.getAttribute("title")).toContain("Runtime: Windows");   // M-5731: no longer a word of its own in the row
     expect(nativeLink.textContent).not.toContain(nativeId);
     expect(p.root.querySelector(".old-native-list, .windows-agent-nav")).toBeNull();
   });

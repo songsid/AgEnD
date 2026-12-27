@@ -93,8 +93,9 @@ describe("the roster row: the CLI on the avatar (#1722), the context figure", ()
   it("0% context shows as 0% (null means unavailable and shows nothing)", async () => {
     roster = [base({ instance_name: "alpha", context_pct: 0 }), base({ instance_name: "beta", context_pct: null })];
     await mountView();
-    expect(rowOf("alpha").querySelector(".v-meta").textContent).toBe("0%");
-    expect(rowOf("beta").querySelector(".v-meta").textContent).toBe("");
+    nav.rowItemStore.set({ value: "context" }); await settle(3);
+    expect(["alpha", "beta"].map((n) => rowOf(n).querySelector(".inst-item")?.textContent ?? null)).toEqual(["0%", null]);
+    nav.rowItemStore.set({ value: "auto" });
   });
 
   it("Edit profile sits under the identity card; the old profile strip is gone", async () => {
@@ -102,7 +103,6 @@ describe("the roster row: the CLI on the avatar (#1722), the context figure", ()
     await mountView();
     expect(p.root.querySelector(".v-card")).toBeNull();
     expect(p.root.querySelector(".v-id .btn")!.textContent).toContain("Edit profile");
-    expect(rowOf("alpha").querySelector(".v-meta").textContent).toBe("0%");
   });
 });
 
