@@ -131,6 +131,7 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     const { list, sentNow } = await draw([row(1, "user", "done", "06:50", { delivery: "consumed", messageId: "web-q1" })],
       { notice: (...args: unknown[]) => notices.push(args) }, l => l.querySelector(".tick-consumed").click());
     const tick = list.querySelector(".tick-consumed");
+    if (!tick) throw new Error("Missing receipt tick");
     expect(tick.tagName).toBe("BUTTON");
     expect(tick.textContent).toBe("✓✓");
     expect(tick.getAttribute("aria-label")).toBe("Received by the CLI");
