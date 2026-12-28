@@ -37,6 +37,36 @@ describe("OpenCode 2 Stop", () => {
     expect(tmux.capturePane).toHaveBeenCalledTimes(2);
   });
 
+  it("starts the confirmation window after a slow first Escape succeeds", async () => {
+    const { daemon, tmux, keys } = setup();
+    tmux.sendSpecialKey.mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 900));
+      return true;
+    });
+    const stop = daemon.sendEscape();
+    expect(tmux.sendSpecialKey).toHaveBeenCalledWith("Escape", 2_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await stop;
+    expect(keys()).toEqual(["Escape", "Escape"]);
+  });
+
+  it("lets a new Stop replace a stalled key without giving the old one another Escape", async () => {
+    const { daemon, tmux, keys } = setup();
+    let finish!: (ok: boolean) => void;
+    tmux.sendSpecialKey.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const stalled = daemon.sendEscape();
+    await vi.advanceTimersByTimeAsync(2_001);
+    const next = daemon.sendEscape();
+    finish(true);
+    await stalled;
+    await daemon.sendEscape(); // Still coalesced with the replacement.
+    expect(keys()).toEqual(["Escape", "Escape"]);
+    await vi.advanceTimersByTimeAsync(100);
+    await next;
+    expect(keys()).toEqual(["Escape", "Escape", "Escape"]);
+    expect(tmux.capturePane).toHaveBeenCalledTimes(1);
+  });
+
   it.each([busy, "", confirm + "Permission required", confirm + "idle", "esc again to interrupt",
     confirm.replace("⬝", "x"), confirm.replace("╹", "x")])("never confirms an unproved screen %#", async pane => {
     const { daemon, tmux, keys } = setup();
