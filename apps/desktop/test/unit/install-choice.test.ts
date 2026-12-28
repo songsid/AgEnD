@@ -3,21 +3,22 @@ import { test } from "node:test";
 import { parseWslList, readChoice, setupView, writeChoice, type PcFacts } from "../../src/install-choice.js";
 import { findProgram, programFolders } from "../../src/pc-facts.js";
 import { stringsFor } from "../../src/strings.js";
+import { here } from "./paths.js";
 
 const FACTS: PcFacts = { system: "Windows 11 Pro (10.0.26100)", wsl: { installed: true, distros: [{ name: "Ubuntu", version: 2 }, { name: "Legacy", version: 1 }] }, chrome: true, agendVersion: "2.5.0-beta.6", codex: false, claude: true };
 
 test("the choice is kept in one small file of the app's own, and anything else in that file is no choice", () => {
   const files: Record<string, string> = {};
   const io = { readFile: (path: string): string => { if (!(path in files)) throw new Error("ENOENT"); return files[path]!; }, writeFile: (path: string, text: string): void => { files[path] = text; } };
-  assert.equal(readChoice("/data", io), null);
-  writeChoice("/data", "windows", io);
-  assert.deepEqual(Object.keys(files), ["/data/install-choice.json"]);
-  assert.equal(readChoice("/data", io), "windows");
-  writeChoice("/data", "wsl", io);
-  assert.equal(readChoice("/data", io), "wsl");
+  assert.equal(readChoice(here("/data"), io), null);
+  writeChoice(here("/data"), "windows", io);
+  assert.deepEqual(Object.keys(files), [here("/data/install-choice.json")]);
+  assert.equal(readChoice(here("/data"), io), "windows");
+  writeChoice(here("/data"), "wsl", io);
+  assert.equal(readChoice(here("/data"), io), "wsl");
   for (const other of ["", "not json", "[]", '{"where":"linux"}', '{"where":5}', '{"other":"windows"}', "null"]) {
-    files["/data/install-choice.json"] = other;
-    assert.equal(readChoice("/data", io), null, other);
+    files[here("/data/install-choice.json")] = other;
+    assert.equal(readChoice(here("/data"), io), null, other);
   }
 });
 
@@ -84,8 +85,8 @@ test('"This PC" lists what was found and no more, and the WSL steps show only on
 });
 
 test("an AI tool is looked for as a file in the folders programs are found in, and is never run", () => {
-  const there = new Set(["C:\\Users\\x\\AppData\\Roaming\\npm\\claude.cmd", "/usr/local/bin/codex"]);
-  const exists = (path: string): boolean => there.has(path.replaceAll("/", "\\")) || there.has(path);
+  const there = new Set(["C:\\Users\\x\\AppData\\Roaming\\npm\\claude.cmd", here("/usr/local/bin/codex")]);
+  const exists = (path: string): boolean => there.has(path);
   // Joined with this system's separator in the test; the names tried are what counts.
   const winFolders = programFolders({ Path: "C:\\Windows", APPDATA: "C:\\Users\\x\\AppData\\Roaming" }, "win32");
   assert.equal(winFolders.length, 2);
@@ -93,7 +94,7 @@ test("an AI tool is looked for as a file in the folders programs are found in, a
   const seen: string[] = [];
   findProgram("claude", ["C:\\tools"], path => { seen.push(path); return false; }, "win32");
   assert.deepEqual(seen.map(path => path.split(/[\\/]/).pop()), ["claude.cmd", "claude.exe", "claude.bat", "claude"]);
-  assert.equal(findProgram("codex", ["/usr/local/bin", "/usr/bin"], exists, "linux"), true);
-  assert.equal(findProgram("claude", ["/usr/local/bin", "/usr/bin", ""], exists, "linux"), false);
+  assert.equal(findProgram("codex", [here("/usr/local/bin"), here("/usr/bin")], exists, "linux"), true);
+  assert.equal(findProgram("claude", [here("/usr/local/bin"), here("/usr/bin"), ""], exists, "linux"), false);
   assert.deepEqual(programFolders({ PATH: "" }, "linux"), []);
 });

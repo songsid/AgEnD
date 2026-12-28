@@ -220,7 +220,7 @@ test("only the container test's control passes a local-file command on, by an op
 test("nothing in the app asks for the door that passes everything on", () => {
   const src = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]);
-  const users = files(src).filter(file => readFileSync(file, "utf-8").includes("unfilteredForTest")).map(file => file.slice(src.length + 1)).sort();
+  const users = files(src).filter(file => readFileSync(file, "utf-8").includes("unfilteredForTest")).map(file => file.slice(src.length + 1).replaceAll("\\", "/")).sort();
   // The option is declared and passed along in these two files, and set nowhere: the helper's start message has no
   // field for it, so the shell cannot ask for it even by mistake.
   assert.deepEqual(users, ["agent-browser/proxy.js", "agent-browser/session.js"]);
