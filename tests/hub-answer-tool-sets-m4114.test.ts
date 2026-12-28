@@ -99,6 +99,18 @@ describe("M-4114: an agent without hub_offer_policy is not told to use it; its o
     }
   });
 
+  it("a read-only agent with a standard tool set goes straight to the owner's choices", () => {
+    const fm = Object.create(FleetManager.prototype) as any;
+    fm.fleetConfig = { defaults: {}, instances: {
+      mini: { working_directory: "/w", tool_set: "standard", workspace_read_only: true },
+    } };
+    expect(mayUseTool("standard", "hub_offer_policy")).toBe(true);
+    const { w, deps } = rig(fm.hubPolicyAttentionOf().deps.cannotOffer);
+    expect(deps.admitNotice).not.toHaveBeenCalled();
+    expect(w.items()[0]?.fallback).toEqual(fallback);
+    w.stop();
+  });
+
   it("the Fleet answers it from the agent's own tool set", () => {
     const fm = Object.create(FleetManager.prototype) as any;
     fm.fleetConfig = { defaults: {}, instances: { mini: { working_directory: "/w", tool_set: "minimal" }, std: { working_directory: "/w", tool_set: "standard" }, plain: { working_directory: "/w" } } };

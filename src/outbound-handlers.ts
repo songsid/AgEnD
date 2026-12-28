@@ -1,5 +1,5 @@
 import { creatorGrant, pinCreator } from "./instance-provenance.js";
-import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
+import {RequestContextPolicyError,requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { redactForAgent } from "./settings-redaction.js";
 import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
@@ -198,6 +198,7 @@ export interface OutboundContext {
     requestedKind?: string;
   }): { deliveryId: string; state: string; duplicate: boolean; kind?: string };
   /** Read-only status query scoped to a server-authenticated source/target. */
+  hasOpenReplyObligation?(owner: string, requester: string, correlationId: string): boolean;
   queryDurableDeliveryStatus?(callerInstance: string, selector: DeliveryStatusSelector): DeliveryStatusPage;
   /** #1335: True when the delivery_id was pruned AND the caller is the source or target. */
   wasDeliveryIdPrunedForCaller?(deliveryId: string, callerInstance: string): boolean;
@@ -538,6 +539,16 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
         return;
       }
     } finally { try { await lease?.dispose(); } catch { /* confirmed Hub delivery must not become a retryable cleanup error */ } }
+  }
+  // A read-only agent may only answer. Never fall through to a peer named agend-hub.
+  if (ctx.fleetConfig?.instances[meta.instanceName]?.workspace_read_only) {
+    let owed = false;
+    if (reqKind === "report" && !isExternalSender && targetName !== HUB_REPORT_TARGET && parsedCorrelationId
+        && Object.prototype.hasOwnProperty.call(ctx.fleetConfig.instances, targetName)) {
+      try { owed = ctx.hasOpenReplyObligation?.(meta.instanceName, targetName, parsedCorrelationId) === true; }
+      catch { /* Unavailable delivery evidence cannot authorize a peer reply. */ }
+    }
+    if (!owed) { respond(null, new RequestContextPolicyError("destination").message); return; }
   }
   // Only a claimed Hub answer above is exempt, never an ordinary instance merely named agend-hub.
   if (ctx.hubContactRestricted?.(meta.instanceName) && !ctx.requestContextRelay) { respond(null, hubContactRefusal(ctx, meta.instanceName)); return; }

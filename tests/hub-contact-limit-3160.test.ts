@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { outboundHandlers } from "../src/outbound-handlers.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { RequestContextPolicyError } from "../src/request-context-policy.js";
 
 const meta = { instanceName: "worker", requestId: 1 };
 function context(restricted = true) {
@@ -14,6 +16,44 @@ function context(restricted = true) {
 async function call(tool: string, ctx: any, args: any) {
   const respond = vi.fn(); await outboundHandlers.get(tool)!(ctx, args, respond, meta as any); return respond;
 }
+describe("read-only report_result outside an answer-only turn", () => {
+  function readOnly() {
+    const ctx = context(false);
+    ctx.fleetConfig.instances.worker.workspace_read_only = true;
+    ctx.hasOpenReplyObligation = FleetManager.prototype.hasOpenReplyObligation;
+    ctx.deliveryOutbox = { openReplyObligations: vi.fn((owner: string) => owner === "worker"
+      ? [{ requesterInstance: "peer", correlationId: "q1" }] : []) };
+    return ctx;
+  }
+  it("answers only the requester on an open correlation and refuses replay", async () => {
+    const ctx = readOnly();
+    const report = (target_instance: string, correlation_id?: string) =>
+      call("report_result", ctx, { target_instance, correlation_id, summary: "answer" });
+    const denied = new RequestContextPolicyError("destination").message;
+    expect(await report("other", "q1")).toHaveBeenCalledWith(null, denied);
+    expect(await report("peer")).toHaveBeenCalledWith(null, denied);
+    expect(await report("peer", "q2")).toHaveBeenCalledWith(null, denied);
+    expect(ctx.deliverToInstance).not.toHaveBeenCalled();
+    expect((await report("peer", "q1")).mock.calls[0]?.[1]).toBeUndefined();
+    ctx.deliveryOutbox.openReplyObligations.mockReturnValue([]);
+    expect(await report("peer", "q1")).toHaveBeenCalledWith(null, denied);
+    ctx.deliveryOutbox = null;
+    expect(await report("peer", "q1")).toHaveBeenCalledWith(null, denied);
+    expect(ctx.deliverToInstance).toHaveBeenCalledTimes(1);
+  });
+  it("accepts a claimed Hub answer but never falls back to a peer named agend-hub", async () => {
+    const ctx = readOnly();
+    ctx.fleetConfig.instances["agend-hub"] = {};
+    ctx.instanceIpcClients.set("agend-hub", ctx.instanceIpcClients.get("peer"));
+    ctx.deliveryOutbox.openReplyObligations.mockReturnValue([{ requesterInstance: "agend-hub", correlationId: "hub-1" }]);
+    ctx.hubReport = vi.fn().mockResolvedValueOnce({ ok: true }).mockReturnValue(null);
+    const args = { target_instance: "agend-hub", correlation_id: "hub-1", summary: "answer" };
+    expect((await call("report_result", ctx, args)).mock.calls[0]?.[0]).toMatchObject({ sent: true });
+    expect(await call("report_result", ctx, args)).toHaveBeenCalledWith(null, new RequestContextPolicyError("destination").message);
+    expect(ctx.deliverToInstance).not.toHaveBeenCalled();
+  });
+});
+
 describe("Hub-question contact limit", () => {
   it.each([
     ["send_to_instance", { instance_name: "peer", message: "ask" }],

@@ -3696,7 +3696,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
       holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
       isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
-      cannotOffer: agent => { const cfg = this.fleetConfig?.instances[agent]; return !!cfg && !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"); },
+      cannotOffer: agent => {
+        const cfg = this.fleetConfig?.instances[agent];
+        return !!cfg && (cfg.workspace_read_only === true || !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"));
+      },
       unavailable: agent => {
         const status = this.getInstanceStatus(agent);
         if (status === "crashed" || status === "stopped") return true;
@@ -10855,6 +10858,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   requestDeliveryView(deliveryId:string){return this.requestContextPolicy&&this.requestContextRelay&&this.deliveryOutbox?requestDeliveryView(this.deliveryOutbox,deliveryId):null;}
+
+  hasOpenReplyObligation(owner: string, requester: string, correlationId: string): boolean {
+    return this.deliveryOutbox?.openReplyObligations(owner).some(row =>
+      row.requesterInstance === requester && row.correlationId === correlationId) === true;
+  }
 
   queryDurableDeliveryStatus(callerInstance: string, selector: DeliveryStatusSelector): DeliveryStatusPage {
     this.ensureDeliveryOutbox();
