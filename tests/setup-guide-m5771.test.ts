@@ -8,6 +8,7 @@ import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { appStore, applyStatus } from "/assets/app-store.js";
 import { setLang } from "/assets/app-i18n.js";
+import { startRouter } from "/assets/app-nav.js";
 import { canCreateStore, setNewInstanceOpener, shellStore } from "/assets/app-shell.js";
 import { deriveSetupGuide, GENERAL_STARTERS } from "/ui/js/setup-guide-model.js";
 import { FirstAgentDialog } from "/ui/js/first-agent-dialog.js";
@@ -89,6 +90,7 @@ describe("SetupFinishCard & FirstAgentDialog UI (M-5771)", () => {
     canCreateStore.set({ value: false });
     shellStore.set({ dialog: null });
     p = page({});
+    startRouter(p.window as any);
     session(true);
     setLang("en");
     calls = [];
@@ -215,6 +217,7 @@ describe("SetupFinishCard & FirstAgentDialog UI (M-5771)", () => {
     const formInputs = [...p.root.querySelectorAll("input")] as any[];
     formInputs[1].value = "Organize my day";
     fire(formInputs[1], "input");
+    await settle();
     const createBtn = [...p.root.querySelectorAll(".dlg-actions button")].at(-1);
     fire(createBtn, "click");
     await settle();
@@ -228,6 +231,7 @@ describe("SetupFinishCard & FirstAgentDialog UI (M-5771)", () => {
     });
     expect(onCreated).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+    expect(p.window.location.pathname).toBe("/ui/chat/general");
   });
 });
 

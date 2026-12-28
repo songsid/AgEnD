@@ -110,5 +110,5 @@ describe("its buttons", () => {
 it("in-chat card aligns to --col inside .setup-guide-slot, and dialog close button grows its coarse hit area without visual resize", () => {
   const css = readFileSync("src/ui/shared/app.css", "utf8");
   expect(css).toMatch(/\.setup-guide-slot > \.setup-guide \{[^}]*max-width: var\(--col\)/);
-  expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.dlg-head > \.icon-btn:last-child::before \{[^}]*inset: calc\(-1 \* var\(--s-1\)\)/);
+  expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.dlg-head > \.icon-btn:last-child \{ position: relative; \}[\s\S]*?\.dlg-head > \.icon-btn:last-child::before \{[^}]*inset: calc\(-1 \* var\(--s-1\)\)/);
 });
