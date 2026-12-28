@@ -69,10 +69,10 @@ function validRuntime(v: unknown): boolean {
   try { validateRuntimeTranscriptReference(v); return true; } catch { return false; }
 }
 
-function validQueueSource(value: unknown): boolean {
+function validQueueSource(value: unknown, backend: string): boolean {
   if (!value || typeof value !== "object") return false;
   const source = value as Record<string, unknown>;
-  return typeof source.sessionId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(source.sessionId)
+  return typeof source.sessionId === "string" && (backend === "opencode2" ? /^ses_[A-Za-z0-9]{26}$/.test(source.sessionId) : /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(source.sessionId))
     && Number.isSafeInteger(source.dev) && Number.isSafeInteger(source.ino);
 }
 
@@ -84,7 +84,7 @@ function isEntry(v: unknown): v is QueuedHandoff {
   const unwritten = e.unwritten === true && e.path === undefined && e.offset === undefined && e.runtime === undefined;
   return typeof e.id === "string" && typeof e.marker === "string" && typeof e.backend === "string"
     && (local || runtime || unwritten)
-    && (e.queueSource === undefined || (local && busyQueueReleases(e.backend) !== undefined && validQueueSource(e.queueSource)))
+    && (e.queueSource === undefined || (local && busyQueueReleases(e.backend) !== undefined && validQueueSource(e.queueSource, e.backend)))
     && typeof e.content === "string" && (e.wire === undefined || typeof e.wire === "string") && !!e.meta && typeof e.meta === "object" && !Array.isArray(e.meta)
     && Object.values(e.meta as object).every(x => typeof x === "string")
     && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries)

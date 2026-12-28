@@ -727,6 +727,8 @@ export interface CliBackend {
    * and write-ahead record. Null keeps this launch on next-turn delivery. */
   busyQueueSession?(): string | null;
   /** Whether the CLI can identify this draft before Enter, and does on the last capture. */
+  /** A queue-only reader leaves idle submissions and recovery unchanged. */
+  busyQueueInput?(pane: string): InputBox | null;
   busyQueueFits?(wire: string): boolean;
   busyQueueDraft?(pane: string, wire: string): boolean;
 

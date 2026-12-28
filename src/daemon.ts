@@ -3876,7 +3876,7 @@ export class Daemon extends EventEmitter {
     if (entry.unwritten) return;                        // M-4446: never a watched hand-off (recordQueuedHandoff writes none)
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
     // M-2403: a native or remote pane's record is read through its runner (the runtime reader), a local one from its file.
-    let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> | TranscriptDeltaReader };
+    let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> | ReturnType<typeof queueReader> };
     if (entry.runtime) {
       try { source = { reader: this.nativeTranscriptReader(entry.runtime, { marker: entry.marker, ...(entry.wire !== undefined ? { wire: entry.wire } : {}) }) }; }
       catch (err) { this.logger.debug({ err, handoff: entry.id }, "Queued hand-off: its pane's transcript is not readable now"); return this.settleQueuedHandoff(entry, "unverifiable", "transcript:unavailable"); }
@@ -13033,10 +13033,11 @@ export class Daemon extends EventEmitter {
    */
   private async hasPositiveDeliveryInput(handOff = false, requireEmpty = false): Promise<boolean> {
     if (this.queueStop) return false;
-    if (handOff && this.backend?.readInputRow) {
+    if (handOff && this.backend && (this.backend.readInputRow || (requireEmpty && this.backend.busyQueueInput))) {
       if (!this.tmux) return false;
       try {
-        const box = this.backend.readInputRow(await this.tmux.capturePane());
+        const pane = await this.tmux.capturePane();
+        const box = requireEmpty && this.backend.busyQueueInput ? this.backend.busyQueueInput(pane) : this.backend.readInputRow!(pane);
         if (box === null) return false;
         // #5068: the one Enter would carry anything typed there into the queue with the paste (muse).
         if ((requireEmpty || this.backend.busyHandOffNeedsEmptyBox?.()) && (box.text !== "" || box.collapsedPastes)) return false;
@@ -14538,7 +14539,7 @@ export class Daemon extends EventEmitter {
           await new Promise(r => setTimeout(r, Math.min(POST_ENTER_PROOF_POLL_MS, Math.max(0, deadline - performance.now()))));
         }
         if (late || pane === null || !boxIsThisPaste(pane)) {
-          return this.failDelivery(verdict, status, "handoff-paste", late ? "box-read-late" : pane === null || backend.readInputRow!(pane) === null ? "box-unread" : "box-not-this-paste");
+          return this.failDelivery(verdict, status, "handoff-paste", late ? "box-read-late" : pane === null || (backend.busyQueueInput ? backend.busyQueueInput(pane) : backend.readInputRow!(pane)) === null ? "box-unread" : "box-not-this-paste");
         }
         if (!ownedQueue) signature.queueEntryIsOurs = entry => backend.pasteShownAs!(formatted, entry);
       }
@@ -15456,7 +15457,7 @@ export class Daemon extends EventEmitter {
   }
 
   private paneEvidence(pane: string, signature: SubmissionSignature): PaneEvidence {
-    const input = this.inputRegion(pane);
+    const input = signature.requireTakenMarker && this.backend?.busyQueueInput ? this.backend.busyQueueInput(pane) : this.inputRegion(pane);
     // A structural box reader vouches for the queue itself (InputBox.queued): a marker's words elsewhere on the pane —
     // a reply quoting it, an old block — are not a queue (#1169 review). Other backends count their marker rows.
     const marker = this.backend?.readInputRow ? null : this.backend?.getQueuedInputMarker?.();
