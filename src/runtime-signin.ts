@@ -82,11 +82,15 @@ const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b
 export function reduceClaudeLoginScreen(raw: string): string {
   const lines = raw.replace(ANSI, "").replace(/\r/g, "\n").split("\n").map(line => line.trim()).filter(Boolean);
   let url: string | undefined, outcome: string | undefined;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (line.length > MAX_LINE) continue;
     // The URL is printable ASCII only (a bell, a backspace or a NUL inside it drops the line), and it is sent in the form the URL parser gives
     // back, not as the CLI wrote it. Its query is the CLI's own and not a closed set; only the scheme, the host and these characters are checked.
-    const found = /^If the browser didn't open, visit:\s*(https:\/\/[\x21-\x7e]+)$/.exec(line);
+    // 2.1.358 prints the URL on its own line. A pipe read can end at a valid-looking prefix of it.
+    // Require the next nonempty line to be the full code prompt. Never join wrapped URL fragments.
+    const separate = lines[index - 1] === REDUCED_URL_PREFIX.trimEnd() && lines[index + 1] === REDUCED_CODE_PROMPT;
+    const found = /^If the browser didn't open, visit:\s*(https:\/\/[\x21-\x7e]+)$/.exec(line)
+      ?? (separate ? /^(https:\/\/[\x21-\x7e]+)$/.exec(line) : null);
     if (found) { const href = checkedLoginUrl(found[1]); if (href) url = href; continue; }
     // The CLI prints a verdict on the line of the prompt itself ("Paste code here if prompted > Invalid code..." measured with 2.1.319), so an
     // optional prompt prefix is allowed; nothing else may come before the words.
