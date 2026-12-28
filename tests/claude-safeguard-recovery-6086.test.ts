@@ -108,15 +108,28 @@ it("rejects an admin action for a different stop even if the transcript has not 
   expect(readFileSync(path, "utf8")).toBe(all);
 });
 
-it.each(["user", "unknown", "foreign"])("refuses %s appended after the restart inspection", kind => {
+it.each(["user", "assistant", "unknown", "foreign"])("refuses %s appended after the restart inspection", kind => {
   const { dir, path, all, hold, lines } = setup();
   saveSafeguardHold(dir, hold);
   const before = inspectSafeguardTurn(dir, path, readSafeguardHold(dir)!);
-  const row = kind === "user" ? lines[0] : { type: kind === "foreign" ? "cost-state" : kind,
+  const row = kind === "user" ? lines[0] : kind === "assistant" ? { type: "assistant", message: { role: "assistant", content: "later" } } : { type: kind === "foreign" ? "cost-state" : kind,
     sessionId: kind === "foreign" ? "other" : hold.session, totalDuration: 4163 };
   const tail = JSON.stringify(row) + "\n";
   appendFileSync(path, tail);
   expect(() => cutSafeguardTurn(dir, before, hold)).toThrow();
   expect(readSafeguardHold(dir)).toEqual(hold);
   expect(readFileSync(path, "utf8")).toBe(all + tail);
+});
+
+it.each(["shrink", "rewrite"])("rejects a %s even with the same refusal UUID intact", kind => {
+  const { dir, path, all, hold } = setup();
+  const cost = JSON.stringify({ type: "cost-state", sessionId: hold.session, totalDuration: 3214 }) + "\n";
+  appendFileSync(path, cost);
+  saveSafeguardHold(dir, hold);
+  const before = inspectSafeguardTurn(dir, path, hold);
+  const changed = kind === "shrink" ? all : all + cost.replace("3214", "9999");
+  writeFileSync(path, changed);
+  expect(() => cutSafeguardTurn(dir, before, hold)).toThrow("Changed transcript");
+  expect(readFileSync(path, "utf8")).toBe(changed);
+  expect(readSafeguardHold(dir)).toEqual(hold);
 });
