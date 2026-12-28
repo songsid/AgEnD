@@ -723,6 +723,12 @@ export interface CliBackend {
    * Absent means false.
    */
   supportsQueuedInput?(): boolean;
+  /** #6059: an ordinary busy handoff needs a verified launch, owned transcript
+   * and write-ahead record. Null keeps this launch on next-turn delivery. */
+  busyQueueSession?(): string | null;
+  /** Whether the CLI can identify this draft before Enter, and does on the last capture. */
+  busyQueueFits?(wire: string): boolean;
+  busyQueueDraft?(pane: string, wire: string): boolean;
 
   /**
    * Whether THIS launch takes a busy paste+Enter into the running turn (/steer, send_to_instance steer:true) — for a

@@ -1,5 +1,5 @@
-import { stat } from "node:fs/promises";
-import { probeBackendVersion, versionBelow } from "../backend-availability.js";
+import { LaunchVersion } from "./launch-version.js";
+import { versionBelow } from "../backend-availability.js";
 import { randomUUID } from "node:crypto";
 import { EFFORT_CAPABILITIES, readGrokEffortLevels } from "./effort-metadata.js";
 import { flagEffort } from "./launch-effort.js";
@@ -605,35 +605,31 @@ export class GrokBackend implements CliBackend {
   private quietLaunchNotes: string[] = [];
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
-  private uuidPreparation = 0;
-  private uuidBinarySignature: string | null = null;
-  private uuidSignature(s: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }): string {
-    return `${this.binaryPath}:${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
-  }
-  /** #3810/G1: no new flag on an old or unknown CLI. Version reads are disk-first, otherwise netless (#2078). */
+  private readonly launchVersion = new LaunchVersion();
   async prepareLaunch(): Promise<void> {
-    const preparation = ++this.uuidPreparation;
-    this.uuidBinarySignature = null;
-    try {
-      const before = await stat(this.binaryPath);
-      const version = await probeBackendVersion("grok", this.binaryPath);
-      const after = await stat(this.binaryPath);
-      if (preparation === this.uuidPreparation && before.isFile() && after.isFile()
-        && this.uuidSignature(before) === this.uuidSignature(after) && version && /^\d+\.\d+\.\d+$/.test(version)
-        && !versionBelow(version, "1.0.62")) {
-        this.uuidBinarySignature = this.uuidSignature(after);
-      }
-    } catch { /* unknown: keep the previous launch syntax, without a fresh-session receipt lease */ }
-  }
-  private canSelectSessionUuid(): boolean {
-    if (!this.uuidBinarySignature) return false;
-    try { return this.uuidSignature(statSync(this.binaryPath)) === this.uuidBinarySignature; }
-    catch { return false; }
+    await this.launchVersion.prepare("grok", this.binaryPath);
   }
 
   private deliverySessionId: string | null = null;
   workingSessionId(): string | null { return this.deliverySessionId; }
   getDeliverySessionId(): string | null { return this.deliverySessionId; }
+
+  busyQueueSession(): string | null {
+    return GROK_QUEUE_VERSIONS.has(this.launchVersion.current(this.binaryPath) ?? "") ? this.deliverySessionId : null;
+  }
+
+  busyQueueFits(wire: string): boolean {
+    // Grok's five-line paste preview hides part of the draft. Wait for idle.
+    return wire.split("\n").length < 5 && wire.split("\n").every(line => displayWidth(line) <= 108);
+  }
+
+  busyQueueDraft(pane: string, wire: string): boolean {
+    const box = readGrokInputBox(pane);
+    // The structural reader removes one space after │. Grok indents
+    // continuation rows two more columns to align them with the first.
+    const painted = wire.split("\n").map((line, i) => ((i ? "  " : "") + line).trimEnd()).join("\n");
+    return !!box && !box.collapsedPastes && box.text === painted.trimEnd();
+  }
 
   private launchResumes = false;
   resumesPreservedQuotaHistory(): boolean { return this.launchResumes; }
@@ -644,6 +640,7 @@ export class GrokBackend implements CliBackend {
   private skipsPermissions = false;
 
   buildCommand(config: CliBackendConfig): string {
+    const version = this.launchVersion.launch(this.binaryPath);
     this.launchResumes = false;
     this.skipsPermissions = config.skipPermissions !== false;
     this.deliverySessionId = null;
@@ -663,7 +660,7 @@ export class GrokBackend implements CliBackend {
       if (sid) { cmd += ` --resume ${sid}`; this.launchResumes = true; this.deliverySessionId = sid; }
     }
     // #3810: select a UUID before launch; newest-cwd discovery cannot authorize a receipt.
-    if (!this.deliverySessionId && this.canSelectSessionUuid()) {
+    if (!this.deliverySessionId && version && !versionBelow(version, "1.0.62")) {
       this.deliverySessionId = randomUUID();
       cmd += ` --session-id ${this.deliverySessionId}`;
     }
@@ -1065,3 +1062,5 @@ export class GrokBackend implements CliBackend {
     } catch { /* best effort */ }
   }
 }
+
+const GROK_QUEUE_VERSIONS = new Set(["1.0.70"]);

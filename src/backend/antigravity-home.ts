@@ -340,18 +340,20 @@ export function clearAgyStatusLineData(instanceDir: string): void {
  * Prefers live `<instanceDir>/agy-statusline.json` (when not filtered out by
  * `expectedLaunchId`), falling back to `<instanceDir>/session-id`.
  */
-export function readRecordedAgyConversationId(instanceDir: string, expectedLaunchId?: string): string | null {
+export function readRecordedAgyConversationId(instanceDir: string, expectedLaunchId?: string, requireLaunch = false): string | null {
   try {
     const raw = JSON.parse(readFileSync(join(instanceDir, AGY_STATUSLINE_DATA_FILE), "utf8")) as {
       conversation_id?: unknown;
       launch_id?: unknown;
     };
-    const launchMatches = !expectedLaunchId || !raw.launch_id || raw.launch_id === expectedLaunchId;
+    const launchMatches = requireLaunch ? !!expectedLaunchId && raw.launch_id === expectedLaunchId
+      : !expectedLaunchId || !raw.launch_id || raw.launch_id === expectedLaunchId;
     if (launchMatches && typeof raw.conversation_id === "string") {
       const cid = raw.conversation_id.trim();
       if (AGY_UUID_RE.test(cid)) return cid;
     }
   } catch { /* absent or malformed */ }
+  if (requireLaunch) return null;
 
   try {
     const sid = readFileSync(join(instanceDir, "session-id"), "utf8").trim();

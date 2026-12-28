@@ -19,6 +19,7 @@ import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { hasIdleSessionCheckpoint } from "./cli-registry.js";
 import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-conversation.js";
+import { queueCheckpoint, queueReader, queueRestartProof } from "./queue-transcript.js";
 import { checkpointGrokDelivery, type GrokDeliveryProof } from "./grok-delivery-proof.js";
 import { nativePaneToolRefusal } from "./native-pane-tools.js";
 import { classicGuardInventory, classicPlanDigest, invalidateClassicGuard, type ClassicRestrictedPlan, type ClassicRestrictionInput } from "./classic-cli-guard.js";
@@ -691,6 +692,7 @@ interface SubmissionSignature {
    * (CliBackend.readTakenMarkers: echoed or queued above a readable box); never evidence of a strand or of a loss.
    */
   takenMarker?: string;
+  requireTakenMarker?: boolean;
   /**
    * #5068: set by a busy hand-off into a reader that counts queue entries (muse), once the box showed THIS paste before
    * the Enter: whether a queue entry is that paste. Without it a new entry in such a queue proves nothing.
@@ -951,6 +953,7 @@ type DeliveryVerdict = {
   trackHandoff?: { content: string; meta: Record<string, string>; id?: string; redeliveries?: number };
   /** #3030: the record written ahead of this hand-off's paste (cleared when the write did not end as a hand-off). */
   handoff?: QueuedHandoff;
+  queueCheckpoint?: NonNullable<Awaited<ReturnType<typeof queueCheckpoint>>>;
 };
 
 /**
@@ -2170,6 +2173,7 @@ export class Daemon extends EventEmitter {
    * advancing it invalidates only work received before the cancel, never a new
    * user message which arrives immediately afterwards.
    */
+  private queueStop?: "clearing" | "blocked";
   private deliveryEpoch = 0;
   /** Mutual exclusion for *every* write into the pane, whichever subsystem it
    *  comes from. See PaneWriteLock for why interleaving is destructive. */
@@ -3782,21 +3786,24 @@ export class Daemon extends EventEmitter {
       if (verdict.handoff) this.dropQueuedHandoff(verdict);
       return;
     }
-    if (!["claude-code", "codex"].includes(backend)) return;
+    if (!verdict.queueCheckpoint && !["claude-code", "codex"].includes(backend)) return;
     if (!marker || !formatted.startsWith(marker)) return;
     let found: { path?: string; offset?: number; runtime?: RuntimeTranscriptReference } | null = verdict.transcriptCheckpoint ?? null;
-    if (!found) {
+    if (!found && !verdict.queueCheckpoint) {
       try {
         // M-2403: a native or remote pane checkpoints its runtime transcript (no local file); a local CLI, its file.
         const runtime = this.nativePaneLifecycle ? await this.transcriptMonitor?.reconciliationRuntimeCheckpoint() ?? null : null;
         found = runtime ? { runtime } : await this.transcriptMonitor?.reconciliationCheckpoint() ?? null;
       } catch (err) { this.logger.debug({ err }, "Could not checkpoint the transcript before a queued hand-off"); }
     }
-    const checkpoint = found?.runtime ? { runtime: found.runtime }
-      : found && typeof found.path === "string" && typeof found.offset === "number" ? { path: found.path, offset: found.offset } : null;
+    const checkpoint = verdict.queueCheckpoint ?? (found?.runtime ? { runtime: found.runtime }
+      : found && typeof found.path === "string" && typeof found.offset === "number" ? { path: found.path, offset: found.offset } : null);
     if (!checkpoint) return; // nothing could judge it later: it runs as before (✅ at the hand-off)
     const entry: QueuedHandoff = {
       id: track.id ?? randomUUID(), marker, backend, ...checkpoint,
+      ...(verdict.queueCheckpoint && durableAttempt ? { queueAttempt: {
+        deliveryId: durableAttempt.deliveryId, bootId: this.bootId, attemptNo: durableAttempt.attemptNo,
+      } } : {}),
       content: track.content, meta: track.meta, wire: formatted, holder: this.handoffHolder(), createdAt: Date.now(),
       redeliveries: track.redeliveries ?? 0,
     };
@@ -3867,10 +3874,12 @@ export class Daemon extends EventEmitter {
     if (entry.unwritten) return;                        // M-4446: never a watched hand-off (recordQueuedHandoff writes none)
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
     // M-2403: a native or remote pane's record is read through its runner (the runtime reader), a local one from its file.
-    let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> };
+    let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> | TranscriptDeltaReader };
     if (entry.runtime) {
       try { source = { reader: this.nativeTranscriptReader(entry.runtime, { marker: entry.marker, ...(entry.wire !== undefined ? { wire: entry.wire } : {}) }) }; }
       catch (err) { this.logger.debug({ err, handoff: entry.id }, "Queued hand-off: its pane's transcript is not readable now"); return this.settleQueuedHandoff(entry, "unverifiable", "transcript:unavailable"); }
+    } else if (entry.queueSource) {
+      source = { reader: queueReader(entry) };
     } else source = { path: entry.path, offset: entry.offset };
     const started = consumedWatches.start({
       deliveryId: `handoff:${entry.id}`,
@@ -3879,9 +3888,9 @@ export class Daemon extends EventEmitter {
       ...source,
       marker: entry.marker,
       ...(entry.wire !== undefined ? { wire: entry.wire } : {}),
-      // A cancel or stop moves the epoch: the watch ends quietly (a cancel cleared the record, a stop leaves it).
+      // Stop reply cannot retract a CLI-owned item. Keep observing its original transcript.
       current: () => !this.deliveryWritesStopping && spawn === this.spawnGeneration && fence === this.launchFenceEpoch
-        && epoch === this.deliveryEpoch,
+        && (epoch === this.deliveryEpoch || (!entry.runtime && !!entry.queueSource && this.redeliveryOnFile(entry.id))),
       takenAt: (ms) => this.deliverySteps?.taken(channelStatus(entry.meta), ms),
       consumed: (via) => this.settleQueuedHandoff(entry, "taken", `transcript:${via}`),
       idleForMs: () => this.instanceIdleSinceMono === null ? null : performance.now() - this.instanceIdleSinceMono,
@@ -3905,6 +3914,16 @@ export class Daemon extends EventEmitter {
     const status = channelStatus(meta);
     if (outcome === "taken") {
       if (meta.hub_room_context_generation) this.roomInputHandedOff(meta);
+      // Share this exact transcript proof with the outbox. The original boot
+      // and attempt fence keep a late watch from settling another delivery.
+      const attempt = !entry.runtime && !entry.unwritten && entry.queueSource && entry.queueAttempt;
+      if (attempt && entry.marker === `[agend-delivery-id:${attempt.deliveryId}]`) {
+        try {
+          this.deliveryOutbox?.markConsumed?.(attempt.deliveryId, attempt.bootId, attempt.attemptNo, "turn", "transcript-consumed:user-entry");
+        } catch (err) {
+          this.logger.warn({ err, handoff: entry.id }, "Could not record queue consumption in the outbox");
+        }
+      }
       this.logger.info({ handoff: entry.id, proof, redeliveries: entry.redeliveries }, "Queued hand-off taken by the CLI");
       if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
       if (status) this.emit("message_confirmed", status);
@@ -3959,7 +3978,8 @@ export class Daemon extends EventEmitter {
         if (outcome === "taken") taken++; else if (outcome === "unverifiable") unverifiable++; else if (outcome === "watching") watching++;
         continue;
       }
-      const kind = await scanTranscriptForDeliveryMarker(entry.path, entry.offset, entry.backend, { marker: entry.marker, ...(entry.wire !== undefined ? { wire: entry.wire } : {}) });
+      const kind = entry.queueSource ? await queueRestartProof(entry)
+        : await scanTranscriptForDeliveryMarker(entry.path, entry.offset, entry.backend, { marker: entry.marker, ...(entry.wire !== undefined ? { wire: entry.wire } : {}) });
       // This CLI is gone already, or a cancel came: the next CLI settles them (a cancel cleared them).
       if (!fresh()) return;
       // …and the record is still the one that was read (another reconciliation or a cancel did not change it meanwhile).
@@ -6434,7 +6454,70 @@ export class Daemon extends EventEmitter {
    * The cost is accepted: an Escape landing between a paste and its Enter discards
    * that message, which is what the user asked for anyway.
    */
-  async sendEscape(): Promise<void> { await this.sendCancelKey(); }
+  async sendEscape(): Promise<void> {
+    const backend = this.backend, tmux = this.tmux;
+    if (this.queueStop === "clearing") return;
+    if (this.config?.backend !== "antigravity" || !backend?.busyQueueSession || !tmux || this.nativePaneLifecycle) {
+      await this.sendCancelKey();
+      return;
+    }
+    const holder = this.handoffHolder();
+    const entries = this.handoffStore().list().filter(e => e.backend === "antigravity" && e.holder === holder
+      && !e.runtime && !e.unwritten && e.queueSource);
+    if (!entries.length) { await this.sendCancelKey(); return; }
+
+    // Escape must still interrupt promptly. Fence delivery synchronously, then take
+    // the write lock for the restored composer, never for the interrupt itself.
+    const session = backend.busyQueueSession(), windowId = tmux.getWindowId();
+    const fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
+    const current = () => !!session && !!windowId && this.backend === backend && this.tmux === tmux
+      && this.handoffHolder() === holder && tmux.getWindowId() === windowId && this.launchFenceEpoch === fence
+      && this.deliveryEpoch === epoch && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen
+      && backend.busyQueueSession?.() === session;
+    this.queueStop = "clearing";
+    let cleared = false;
+    try {
+      if (!await this.sendCancelKey() || !current()) return;
+      cleared = await this.paneWriteLock.run(async () => {
+        if (!current() || !backend.readInputRow || !backend.busyQueueDraft) return false;
+        // The CLI may still be painting the old (empty) box. Only a complete,
+        // ordered draft of this session's recorded wires authorizes clear keys.
+        const pending = entries.filter(e => !e.runtime && !e.unwritten && e.queueSource?.sessionId === session);
+        const owns = () => current() && pending.every(e => this.handoffStore().get(e.id)?.wire === e.wire);
+        for (let i = 0; i < 40 && current(); i++) {
+          await new Promise(r => setTimeout(r, 75));
+          if (!current()) return false;
+          const pane = await tmux.capturePane();
+          if (!current()) return false;
+          const box = backend.readInputRow(pane);
+          if (!box || box.queued || !box.text) continue;
+          // Already-consumed records may still be waiting for their watch.
+          const start = pending.findIndex(e => box.text.startsWith(e.marker));
+          if (start < 0) return false;
+          pending.splice(0, start);
+          if (pending.some(e => !e.wire?.startsWith(e.marker))) return false;
+          const wire = pending.map(e => e.wire).join("\n");
+          if (!owns() || !backend.busyQueueDraft(pane, wire)) return false;
+          if (await this.clearRestoredInputDraft(false, owns, wire) !== "clear" || !owns()) return false;
+          const after = backend.readInputRow(await tmux.capturePane());
+          if (!owns() || !after || after.text || after.collapsedPastes || after.queued) return false;
+          for (const entry of pending) {
+            if (!this.handoffStore().remove(entry.id)) return false;
+            const status = channelStatus(entry.meta);
+            if (status) this.emit("message_cli_stage", { ...status, stage: "dropped" });
+          }
+          return true;
+        }
+        return false;
+      });
+    } finally {
+      this.queueStop = cleared ? undefined : "blocked";
+      if (!cleared) {
+        this.logger.warn("Could not verify the restored input after Stop; delivery held until idle with an empty composer");
+        for (const entry of entries) this.noteCancelledHuman(entry.meta);
+      }
+    }
+  }
 
   /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
    *  write: false). `still` (Prism #5158): checked again right before the key, after every await (a guarded caller's
@@ -6560,7 +6643,12 @@ export class Daemon extends EventEmitter {
     clearInFlightTurnMarker(this.instanceDir);
     // #3030: what the person cancelled is not kept for a redelivery (nor reported as not taken).
     try {
-      for (const entry of this.handoffStore().list()) this.handoffStore().remove(entry.id);
+      for (const entry of this.handoffStore().list()) {
+        // These CLI-owned records are evidence only. Cancellation cannot
+        // retract them or make an absent marker safe to replay.
+        if (!entry.unwritten && !entry.runtime && entry.queueSource) continue;
+        this.handoffStore().remove(entry.id);
+      }
     } catch (err) { this.logger.warn({ err }, "Could not clear queued hand-off records on cancel"); }
     this.deliveryEpoch = fleetEpoch === undefined
       ? this.deliveryEpoch + 1
@@ -8443,6 +8531,10 @@ export class Daemon extends EventEmitter {
     this.noteWorkSeen(snapshot, pane);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
+    if (this.queueStop === "blocked" && snapshot.state === "idle" && typeof pane === "string") {
+      const box = this.backend?.readInputRow?.(pane);
+      if (box && !box.queued && !box.text && !box.collapsedPastes) this.queueStop = undefined;
+    }
     this.instanceState = snapshot.state;
     this.acceptedInstanceSnapshot = { ...snapshot };
     // Reuse an already-captured pane and the backend's pure parser, never capture for the journal.
@@ -10514,7 +10606,7 @@ export class Daemon extends EventEmitter {
    * `deliverMessage` refuses to probe for busy with one.
    */
   private systemPasteOptions(): { retryEnter: boolean } {
-    return { retryEnter: this.backend?.supportsQueuedInput?.() !== true };
+    return { retryEnter: this.backend?.supportsQueuedInput?.() !== true && !this.backend?.busyQueueSession?.() };
   }
 
   private summarizeTool(name: string, input: unknown): string {
@@ -11418,7 +11510,12 @@ export class Daemon extends EventEmitter {
 
     let windowId = this.getWindowId();
 
-    const supportsQueuedInput = this.backend?.supportsQueuedInput?.() === true;
+    // A verified queue must be able to account for this very input across restart.
+    // Raw pastes, untracked requests and remote panes have no local receipt.
+    const ownedQueue = !this.queueStop && !opts?.steer && !this.nativePaneLifecycle && !!verdict.trackHandoff
+      && !!(opts?.humanVerificationId || opts?.durableAttempt) && !!this.backend?.busyQueueSession?.()
+      && this.backend.busyQueueFits?.(formatted) !== false;
+    const supportsQueuedInput = ownedQueue || this.backend?.supportsQueuedInput?.() === true;
     const composerQueue = !opts?.steer && this.composerTakesBusyInput() && this.composerCanShowPaste(formatted);
     let handingOffToNativeQueue = false;
 
@@ -11436,7 +11533,7 @@ export class Daemon extends EventEmitter {
     const handOffEligible = !exclusiveTurn && (!this.requestContextLifecycle || opts?.steer === true) && !!(supportsQueuedInput || opts?.steer || composerQueue)
       && this.backend?.busyHandOffShowsWhole?.(formatted) !== false;
     const handOffAdmissible = async (): Promise<boolean> => (await this.probeBlockingDialog()).state === "clear"
-      && await this.hasPositiveDeliveryInput(true)
+      && await this.hasPositiveDeliveryInput(true, ownedQueue)
       && ((!opts?.steer && !composerQueue) || (this.launchTakesSteer() && await this.steerComposerAdmits(false, opts?.steer === true)));
     // #2770: a delivery waiting for idle holds the paste queue, and every message behind it. It stops waiting at once
     // on a cancel, and as soon as the busy pane can take it the way it would have on arrival (a box that reads again, a
@@ -11585,7 +11682,8 @@ export class Daemon extends EventEmitter {
           const probe = await this.probeBlockingDialog();
           if (probe.state !== "clear") return "dialog";
         }
-        if (!(await this.hasPositiveDeliveryInput(handingOffToNativeQueue))) return "dialog";
+        if (handingOffToNativeQueue && ownedQueue && !this.backend?.busyQueueSession?.()) return "handoff-wire-too-long";
+        if (!(await this.hasPositiveDeliveryInput(handingOffToNativeQueue, ownedQueue))) return "dialog";
         // #1405: a launch that no longer takes a steer is not the one the gate saw — redo from the top (bounded), where
         // the gate sends it down the idle path. The composer can also have changed mode since (the user's Ctrl+S), or
         // the turn ended.
@@ -11668,7 +11766,7 @@ export class Daemon extends EventEmitter {
       if (outcome === "handoff-wire-too-long") {
         handOffWireTooLong = true;
         handingOffToNativeQueue = false;
-        this.logger.info("The delivery's final text is too long for the busy CLI's queue — waiting for idle (#5068)");
+        this.logger.info("The busy queue cannot safely accept this delivery — waiting for idle (#5068)");
         const idle = gateWindowId ? await this.waitForPaneReadyForDelivery(gateWindowId, undefined, waitStop) : false;
         if (cancelled()) return false;
         if (idle !== true) return this.failDelivery(verdict, status, "readiness", "timeout-before-write");
@@ -12882,14 +12980,15 @@ export class Daemon extends EventEmitter {
    * does not know, a frame the reader refuses, a failed capture — is not one to type into (#1169 review). Asked
    * before the hand-off is chosen and again under the pane lock, right before the write; false waits for readiness.
    */
-  private async hasPositiveDeliveryInput(handOff = false): Promise<boolean> {
+  private async hasPositiveDeliveryInput(handOff = false, requireEmpty = false): Promise<boolean> {
+    if (this.queueStop) return false;
     if (handOff && this.backend?.readInputRow) {
       if (!this.tmux) return false;
       try {
         const box = this.backend.readInputRow(await this.tmux.capturePane());
         if (box === null) return false;
         // #5068: the one Enter would carry anything typed there into the queue with the paste (muse).
-        if (this.backend.busyHandOffNeedsEmptyBox?.() && (box.text !== "" || box.collapsedPastes)) return false;
+        if ((requireEmpty || this.backend.busyHandOffNeedsEmptyBox?.()) && (box.text !== "" || box.collapsedPastes)) return false;
       } catch {
         return false;
       }
@@ -13187,11 +13286,12 @@ export class Daemon extends EventEmitter {
   private async clearRestoredInputDraft(
     handingOffToNativeQueue: boolean,
     current: () => boolean,
+    restoredQueue?: string,
   ): Promise<"clear" | "stale" | "foreign-draft" | "not-cleared" | "unreadable"> {
     const backend = this.backend;
     const tmux = this.tmux;
     const keys = backend?.getClearInputKeys?.();
-    if (!backend?.inputDraft || !keys?.length || handingOffToNativeQueue || !tmux) return "clear";
+    if (!backend?.inputDraft || !keys?.length || handingOffToNativeQueue || !tmux) return restoredQueue === undefined ? "clear" : "unreadable";
     // undefined: the capture itself failed. draft===null: read, but not a layout the backend knows.
     const read = async (): Promise<{ pane: string; draft: InputDraft | null } | undefined> => {
       let pane: string;
@@ -13210,6 +13310,7 @@ export class Daemon extends EventEmitter {
     // live composer box (e.g. agy) fails closed under the write lock too, so a
     // newly painted overlay or menu never waves a paste through.
     if (first.draft === null) {
+      if (restoredQueue !== undefined) return "unreadable";
       if (!composerReady) {
         this.logger.warn("The input box is not readable under the write lock — not writing this delivery");
         return "unreadable";
@@ -13217,13 +13318,14 @@ export class Daemon extends EventEmitter {
       return "clear";
     }
     if (first.draft.rows.length === 0) {
+      if (restoredQueue !== undefined) return "not-cleared";
       if (!composerReady) {
         this.logger.warn("The idle composer is covered by an overlay under the write lock — not writing this delivery");
         return "unreadable";
       }
       return "clear";
     }
-    if (!this.ownsInputDraft(first.draft)) {
+    if (restoredQueue !== undefined ? !backend.busyQueueDraft?.(first.pane, restoredQueue) : !this.ownsInputDraft(first.draft)) {
       this.logger.warn({ rows: first.draft.rows.length }, "The input box holds text AgEnD did not put there — not clearing it, and not writing this delivery onto it");
       return "foreign-draft";
     }
@@ -13255,7 +13357,7 @@ export class Daemon extends EventEmitter {
         next = await read();
         if (!current()) return "stale";
       } while (next?.draft && next.draft.rows.length > 0 && same(next.draft.rows, before) && Date.now() < deadline);
-      if (!next?.draft) return "not-cleared";
+      if (!next?.draft || (restoredQueue !== undefined && !backend.idleComposerReady?.(next.pane))) return "not-cleared";
       if (next.draft.rows.length === 0) return "clear";
       if (!remainderOk(next.draft.rows)) {
         this.logger.warn({ rows: next.draft.rows.length }, "The input box changed to text AgEnD did not put there — stopped clearing, not writing this delivery");
@@ -13823,7 +13925,7 @@ export class Daemon extends EventEmitter {
     // for the CLI this paste went to is never sent to its successor. A native Windows pane keeps #2958's full fence too
     // (its launch can be replaced under the same handle).
     const current = () => this.tmux === tmux && this.spawnGeneration === generation && this.launchFenceEpoch === fence
-      && !this.deliveryWritesStopping && (!stillCurrent || stillCurrent())
+      && !this.queueStop && !this.deliveryWritesStopping && (!stillCurrent || stillCurrent())
       && (!native || (!!windowId && !!backend && this.backend === backend && tmux!.getWindowId() === windowId));
     if (!current()) return false;
     // The pasted text may still be in the box: the caller keeps it uncertain (no false failure, no second paste).
@@ -13941,11 +14043,12 @@ export class Daemon extends EventEmitter {
   private async sendDeliveryPaste(text: string, stillCurrent?: () => boolean): Promise<boolean> {
     this.turnSubmit = undefined;
     const pane = this.tmux!, native = this.nativePaneLifecycle;
+    if (this.queueStop) return false;
     if (!native) return pane.pasteBuffer(text);
     const backend = this.backend, generation = this.spawnGeneration, fence = this.launchFenceEpoch, windowId = pane.getWindowId();
     const current = () => !!windowId && this.tmux === pane && this.nativePaneLifecycle === native && this.backend === backend
       && this.spawnGeneration === generation && this.launchFenceEpoch === fence && pane.getWindowId() === windowId
-      && !this.deliveryWritesStopping && (!stillCurrent || stillCurrent());
+      && !this.queueStop && !this.deliveryWritesStopping && (!stillCurrent || stillCurrent());
     let retryCount = 0;
     const hold = (reason: string) => {
       if (current() && !this.nativeDeliveryHold()) this.nativeEnterHold = { key: `${this.bootId}:${generation}:${fence}`, since: Date.now(), spawn: generation, fence };
@@ -14066,7 +14169,12 @@ export class Daemon extends EventEmitter {
     // capture before the first Enter and on the final capture of EVERY Enter this write sends (sendDeliveryEnter's
     // acceptsDraft, read after its transient and tmux-mode waits): a person who replaced it with a draft meanwhile
     // keeps the draft, never submitted by this delivery.
-    const boxIsThisPaste = handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && this.backend.pasteShownAs && this.backend.readInputRow
+    const ownedQueue = handingOffToNativeQueue && !steer && !!this.backend?.busyQueueSession;
+    const boxIsThisPaste = ownedQueue
+      ? (pane: string): boolean => !!verdict.queueCheckpoint
+        && this.backend?.busyQueueSession?.() === verdict.queueCheckpoint.queueSource.sessionId
+        && this.backend?.busyQueueDraft?.(pane, formatted) === true
+      : handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && this.backend.pasteShownAs && this.backend.readInputRow
       ? (pane: string): boolean => { const box = this.backend?.readInputRow?.(pane); return !!box && this.backend!.pasteShownAs!(formatted, box.text); }
       : undefined;
     const steerCurrent = () => (!stillCurrent || stillCurrent()) && !this.deliveryWritesStopping
@@ -14080,7 +14188,20 @@ export class Daemon extends EventEmitter {
     const handOffOwner = nativeOwner ?? (boxIsThisPaste ? steerCurrent : undefined);
     // Bug A: paste with backoff. Transient failures are usually a stale window id
     // after a crash/respawn — recover by name and retry (max 3 attempts, 2s apart).
-    const maxAttempts = 3;
+    if (ownedQueue) {
+      const sessionId = this.backend?.busyQueueSession?.();
+      const marker = durableAttempt ? `[agend-delivery-id:${durableAttempt.deliveryId}]` : humanAttempt?.marker;
+      if (!sessionId || !marker || !formatted.startsWith(marker + "\n") || !verdict.trackHandoff
+        || this.backend?.busyQueueFits?.(formatted) === false || rawPaste) return "handoff-wire-too-long";
+      const current = () => steerCurrent() && this.backend?.busyQueueSession?.() === sessionId;
+      const checkpoint = await queueCheckpoint({ backend: this.config.backend ?? "", sessionId,
+        instanceDir: this.instanceDir, cwd: this.config.working_directory, current });
+      if (!checkpoint || !current()) return "handoff-wire-too-long";
+      verdict.queueCheckpoint = checkpoint;
+      signature.takenMarker = marker;
+      signature.requireTakenMarker = true;
+    }
+    const maxAttempts = ownedQueue ? 1 : 3;
     let beginChecked = false;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const pasteStartedAt = Date.now();
@@ -14105,7 +14226,7 @@ export class Daemon extends EventEmitter {
       // #5068: …and, where the Enter would take whatever is typed there into the queue too (muse), positively empty on
       // that same capture: a draft that appeared after the hand-off was chosen is the person's, never part of this
       // delivery. Not written: the caller waits for idle, where the foreign-draft guard applies.
-      if (handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && !pasteBaseline?.inputEmpty) {
+      if (handingOffToNativeQueue && (ownedQueue || this.backend?.busyHandOffNeedsEmptyBox?.()) && !pasteBaseline?.inputEmpty) {
         if (!verdict.durableBeginCommitted) return "handoff-box-unread";
         return this.failDelivery(verdict, status, "paste", "handoff-input-occupied");
       }
@@ -14192,6 +14313,11 @@ export class Daemon extends EventEmitter {
       // in the CLI process, and a stop before a turn takes it would lose it without a trace.
       if (verdict.trackHandoff && !rawPaste) {
         await this.recordQueuedHandoff(formatted, handingOffToNativeQueue, verdict, durableAttempt, humanVerificationId);
+        if (ownedQueue && !verdict.handoff) {
+          if (verdict.durableBeginCommitted) return this.failDelivery(verdict, status, "paste", "queue-record-unavailable");
+          delete verdict.queueCheckpoint;
+          return "handoff-wire-too-long";
+        }
         if (stillCurrent && !stillCurrent()) {
           if (!verdict.trackHandoff.id) this.dropQueuedHandoff(verdict);
           verdict.fenced = !verdict.durableBeginCommitted;
@@ -14245,6 +14371,13 @@ export class Daemon extends EventEmitter {
         if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
         verdict.fenced = !verdict.durableBeginCommitted;
         return false;
+      }
+      // The checkpoint and durable write-ahead can await I/O. Recheck the
+      // live dialog, empty composer and session once more before pasting.
+      if (ownedQueue && ((await this.probeBlockingDialog()).state !== "clear"
+        || !await this.hasPositiveDeliveryInput(true, true) || !steerCurrent()
+        || this.backend?.busyQueueSession?.() !== verdict.queueCheckpoint?.queueSource.sessionId)) {
+        return this.failDelivery(verdict, status, "paste", "queue-no-longer-ready");
       }
       verdict.pasteAttempted = true;
       this.settleUnwrittenRedelivery(verdict);
@@ -14356,7 +14489,7 @@ export class Daemon extends EventEmitter {
         if (late || pane === null || !boxIsThisPaste(pane)) {
           return this.failDelivery(verdict, status, "handoff-paste", late ? "box-read-late" : pane === null || backend.readInputRow!(pane) === null ? "box-unread" : "box-not-this-paste");
         }
-        signature.queueEntryIsOurs = entry => backend.pasteShownAs!(formatted, entry);
+        if (!ownedQueue) signature.queueEntryIsOurs = entry => backend.pasteShownAs!(formatted, entry);
       }
       let enterAt = Date.now();
       const enterMono = performance.now();
@@ -14483,6 +14616,13 @@ export class Daemon extends EventEmitter {
           // ✅ native queue accepted — unless it is on record (#3030): then ✅ waits for the turn that takes it.
           if (status && !verdict.handoff) this.emit("message_confirmed", status);
           return true;
+        }
+        if (ownedQueue) {
+          // A redraw can hide a queue row. Only the transcript can settle that;
+          // another Enter could send the next item or submit somebody else's draft.
+          verdict.phase = "native-queue-proof";
+          verdict.proof = proof;
+          return false;
         }
         if (proof === "unverifiable") {
           // Our text is on the pane but cannot be shown to have left the input
@@ -15148,6 +15288,10 @@ export class Daemon extends EventEmitter {
       signature.humanPositive?.("unique-id-pane");
       return this.submittedProof();
     }
+
+    // An unrelated redraw, quoted payload or queue growth is not an
+    // acknowledgement of a session-bound handoff.
+    if (signature.requireTakenMarker) return "unproven";
 
     // 2. Positive evidence. A unique signature needs no baseline: no earlier
     //    message can carry this delivery's message_id, so finding it outside

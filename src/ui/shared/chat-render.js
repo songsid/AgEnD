@@ -482,7 +482,7 @@
    * (web-chat-history.ts nextDeliveryState): a report that arrives late or twice never moves a tick back;
    * only consumption proof upgrades delivered, cancelled gives way to what the agent actually got.
    */
-  var DELIVERY_RANK = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, consumed: 5, failed: 5 };
+  var DELIVERY_RANK = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, dropped: 5, consumed: 5, failed: 5 };
   function nextDeliveryState(prev, next) {
     if (!Object.prototype.hasOwnProperty.call(DELIVERY_RANK, next)) return prev;
     if (prev === undefined || !Object.prototype.hasOwnProperty.call(DELIVERY_RANK, prev)) return next;
@@ -567,6 +567,7 @@
   var TICK_GLYPH = { queued: "◷", processing: "✓", handed: "✓", consumed: "✓✓", delivered: "✓✓", failed: "!", cancelled: "⊘" };
   /** The ticks for one state, labelled for a screen reader as well as a pointer; "" when there is none. */
   function deliveryHtml(state, labels) {
+    if (state === "dropped") state = "cancelled";
     if (!Object.prototype.hasOwnProperty.call(TICK_GLYPH, state)) return "";
     var label = escapeHtml((labels && labels[state]) || state);
     if (state === "consumed") {

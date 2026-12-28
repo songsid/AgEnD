@@ -11,10 +11,11 @@
  * in a scratch dir. Nothing starts a CLI, a fleet or a tmux server.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { statSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daemon, CANCELLED_HUMANS_NOTICE_MS } from "../src/daemon.js";
+import { AntigravityBackend } from "../src/backend/antigravity.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { ConsumedWatch, consumedWatches, type ConsumedWatchTarget } from "../src/delivery-consumed-watch.js";
 import { QUEUED_HANDOFFS_FILE, QUEUED_HANDOFFS_MAX, QueuedHandoffStore, type QueuedHandoff, type LocalQueuedHandoff } from "../src/queued-handoffs.js";
@@ -326,6 +327,22 @@ describe("after a restart: the records of a CLI that is gone", () => {
     return { ...h, store, push, broadcast, root };
   }
 
+  it.each([true, false])("#6059 Stop retains a handed item and restart never blindly resends (taken=%s)", async taken => {
+    const path = join(scratch("owned"), "transcript.jsonl");
+    const wire = MARKER + "\nhello";
+    writeFileSync(path, taken ? JSON.stringify({ type: "USER_INPUT", source: "USER_EXPLICIT",
+      content: "<USER_REQUEST>\n" + wire + "\n</USER_REQUEST>" }) + "\n" : "");
+    const { dev, ino } = statSync(path);
+    const r = fresh([entry({ path, wire, backend: "antigravity",
+      queueSource: { sessionId: "4b388fc1-2601-4552-bd03-4a6e2edcf8e1", dev, ino } })]);
+    r.daemon.clearPendingDeliveries();
+    expect(r.store.list()).toHaveLength(1);
+    await r.daemon.reconcileQueuedHandoffs();
+    expect(r.push).not.toHaveBeenCalled();
+    expect(r.store.list()).toHaveLength(0);
+    expect(r.stages).toEqual(taken ? ["consumed"] : []);
+  });
+
   it("taken in its transcript: ✅, the record goes, nothing pasted", async () => {
     const path = join(scratch("t"), "t.jsonl");
     writeFileSync(path, claudeEnqueue(`${MARKER}\nhello`) + claudeUser(`${MARKER}\nhello`));
@@ -470,5 +487,44 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
     h.daemon.deliveryWritesStopping = false;
     h.daemon.afterTrackedWrite(meta, { reached: false }, false, epoch);
     expect(store.list()).toEqual([]);
+  });
+});
+
+describe("agy Stop on a restored queue", () => {
+  it.each(["cleared", "foreign", "refused", "changed"] as const)("guards the draft and never submits it (%s)", async mode => {
+    const restored = readFileSync(join(FIX, "native-queue-6059/agy-1.6.4/restored.pane.txt"), "utf8");
+    let pane = mode === "foreign" ? restored.replace("THIRD6059", "my own text") : restored;
+    const { daemon, tmux, stages, instanceDir } = makeDaemon(scratch("stop"), () => pane, null);
+    const backend = new AntigravityBackend(instanceDir);
+    const sessionId = "4b388fc1-2601-4552-bd03-4a6e2edcf8e1";
+    vi.spyOn(backend, "busyQueueSession").mockReturnValue(sessionId);
+    daemon.backend = backend;
+    daemon.config.backend = "antigravity";
+    const store = new QueuedHandoffStore(instanceDir);
+    for (const i of [1, 2]) {
+      const marker = "[hid:hmsg-0f0f0f0f-1111-2222-3333-44444444444" + i + "]";
+      store.put(entry({ id: "h" + i, marker, holder: daemon.handoffHolder(), backend: "antigravity",
+        queueSource: { sessionId, dev: 1, ino: 2 }, wire: marker + "\n[user:fixture] " + (i === 1 ? "SECOND6059" : "THIRD6059") }));
+    }
+    const clear = vi.fn(async (keys: string[]) => {
+      expect(keys).not.toContain("Enter");
+      if (mode === "refused") return false;
+      pane = restored.replace(/> \[hid:[^]*?THIRD6059/, mode === "changed" ? "> foreign" : ">");
+      return true;
+    });
+    Object.assign(tmux, { sendKeySequence: clear });
+    daemon.clearPendingDeliveries();
+    await daemon.sendEscape();
+    expect(tmux.sendSpecialKey.mock.calls).toEqual([["Escape"]]);
+    expect(clear).toHaveBeenCalledTimes(mode === "foreign" ? 0 : 1);
+    expect(stages).toEqual(mode === "cleared" ? ["dropped", "dropped"] : []);
+    expect(store.list()).toHaveLength(mode === "cleared" ? 0 : 2);
+    if (mode !== "cleared") {
+      expect(await daemon.hasPositiveDeliveryInput(true, true)).toBe(false);
+      expect(await daemon.sendDeliveryPaste("next")).toBe(false);
+      expect(await daemon.sendDeliveryEnter("test")).toBe(false);
+    }
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    clearTimeout(daemon.cancelledHumansTimer);
   });
 });

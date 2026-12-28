@@ -45,7 +45,7 @@ describe("the order a message moves through", () => {
 
   it("the page keeps exactly the same order (chat-render.js)", () => {
     const R = renderApi();
-    const all: WebDeliveryState[] = [...STATES, "handed", "consumed"];
+    const all: WebDeliveryState[] = [...STATES, "handed", "consumed", "dropped"];
     for (const prev of [undefined, ...all]) for (const next of all) {
       expect(R.nextDeliveryState(prev, next), `${prev}>${next}`).toBe(nextDeliveryState(prev, next));
     }
@@ -162,6 +162,19 @@ describe("FleetManager: delivery reports for web messages", () => {
     fm.reactMessageStatus("w", "-100", "42", "queued");
     expect(reacted).toHaveLength(1);
     expect(events.filter(e => e.event === "delivery")).toHaveLength(3);
+  });
+
+  it("reports both confirmed Stop drops once and ignores late handoffs", async () => {
+    const { fm, events } = await bareFleet();
+    for (const id of ["web-first", "web-next"]) {
+      fm.emitSseEvent("message", { instance: "w", sender: "web-user", text: id, ts: "1", messageId: id });
+      fm.reportCliStage("w", id, "handed");
+      fm.reportCliStage("w", id, "dropped");
+      fm.reportCliStage("w", id, "handed");
+    }
+    expect(fm.webChatHistory.list("w").map(m => m.delivery)).toEqual(["dropped", "dropped"]);
+    expect(events.filter(e => e.event === "delivery").map(e => e.data.delivery))
+      .toEqual(["handed", "dropped", "handed", "dropped"]);
   });
 
   it("Stop drops only the waiting message and late ticks cannot erase CLI evidence", async () => {

@@ -46,7 +46,14 @@ interface QueuedHandoffBase {
   signInHeldAt?: number;
 }
 /** A local CLI's record: the transcript file and its offset before the paste. */
-export interface LocalQueuedHandoff extends QueuedHandoffBase { path: string; offset: number; runtime?: never; unwritten?: never }
+export interface LocalQueuedHandoff extends QueuedHandoffBase {
+  queueSource?: import("./queue-transcript.js").QueueSource;
+  queueAttempt?: { deliveryId: string; bootId: string; attemptNo: number };
+  path: string;
+  offset: number;
+  runtime?: never;
+  unwritten?: never;
+}
 /** M-2403: a native or remote pane's record: its runtime transcript reference (the cursor before the paste). */
 export interface RuntimeQueuedHandoff extends QueuedHandoffBase { runtime: RuntimeTranscriptReference; path?: never; offset?: never; unwritten?: never }
 /**
@@ -61,6 +68,13 @@ function validRuntime(v: unknown): boolean {
   try { validateRuntimeTranscriptReference(v); return true; } catch { return false; }
 }
 
+function validQueueSource(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const source = value as Record<string, unknown>;
+  return typeof source.sessionId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(source.sessionId)
+    && Number.isSafeInteger(source.dev) && Number.isSafeInteger(source.ino);
+}
+
 function isEntry(v: unknown): v is QueuedHandoff {
   if (!v || typeof v !== "object") return false;
   const e = v as Record<string, unknown>;
@@ -69,6 +83,7 @@ function isEntry(v: unknown): v is QueuedHandoff {
   const unwritten = e.unwritten === true && e.path === undefined && e.offset === undefined && e.runtime === undefined;
   return typeof e.id === "string" && typeof e.marker === "string" && typeof e.backend === "string"
     && (local || runtime || unwritten)
+    && (e.queueSource === undefined || (local && (e.backend === "antigravity" || e.backend === "grok") && validQueueSource(e.queueSource)))
     && typeof e.content === "string" && (e.wire === undefined || typeof e.wire === "string") && !!e.meta && typeof e.meta === "object" && !Array.isArray(e.meta)
     && Object.values(e.meta as object).every(x => typeof x === "string")
     && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries)

@@ -1,3 +1,4 @@
+import { LaunchVersion } from "./launch-version.js";
 import { agyOnboardingDialogs } from "./agy-onboarding.js";
 import { ensureAgendHome } from "../agend-home.js";
 import { seedFirstRun } from "../antigravity-first-run.js";
@@ -1018,7 +1019,28 @@ export class AntigravityBackend implements CliBackend {
   private launchConversation: "own" | "folder" | "fresh" = "fresh";
   launchedConversation(): "own" | "folder" | "fresh" { return this.launchConversation; }
 
+  private readonly launchVersion = new LaunchVersion();
+  async prepareLaunch(): Promise<void> {
+    await this.launchVersion.prepare("antigravity", this.binaryPath);
+  }
+
+  busyQueueSession(): string | null {
+    if (!this.currentLaunchId || !AGY_QUEUE_VERSIONS.has(this.launchVersion.current(this.binaryPath) ?? "")) return null;
+    return readRecordedAgyConversationId(this.instanceDir, this.currentLaunchId, true);
+  }
+
+  busyQueueFits(wire: string): boolean {
+    // Avoid pasting a collapsed preview whose contents cannot be checked.
+    return wire.length <= 512 && wire.split("\n").length <= 4;
+  }
+
+  busyQueueDraft(pane: string, wire: string): boolean {
+    const draft = agyInputDraft(pane);
+    return !!readAgyInputBox(pane) && !!draft && agyDraftShows(draft, wire);
+  }
+
   buildCommand(config: CliBackendConfig): string {
+    this.launchVersion.launch(this.binaryPath);
     // agy 1.1.17+ has no per-workspace MCP config and no --mcp-config flag. Its
     // global MCP child does inherit the CLI process environment, so MCP-mode
     // instances launch through an owner-only wrapper written by writeConfig().
@@ -1698,3 +1720,6 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     ];
   }
 }
+
+// Escape on this version restores queued messages to the composer. Stop verifies their removal.
+const AGY_QUEUE_VERSIONS = new Set(["1.6.4"]);
