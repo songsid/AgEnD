@@ -29,7 +29,7 @@ describe("setup-guide-model (Preact-free, 2.5 / 3.0 shared)", () => {
     })!;
     expect(nothing.mode).toBe("steps");
     expect(nothing.doneCount).toBe(0);
-    expect(nothing.steps.map(s => s.status)).toEqual(["current", "upcoming", "upcoming"]);
+    expect(nothing.steps.map((s: any) => s.status)).toEqual(["current", "upcoming", "upcoming"]);
     expect(nothing.steps[0].kind).toBe("install");
     expect(nothing.steps[2].canAsk).toBe(false);
 
@@ -38,7 +38,7 @@ describe("setup-guide-model (Preact-free, 2.5 / 3.0 shared)", () => {
       tool: { ready: true, installed: true, backend: "claude-code", label: "Claude Code", canInstall: true, canSignIn: true },
     })!;
     expect(toolReady.doneCount).toBe(1);
-    expect(toolReady.steps.map(s => s.status)).toEqual(["done", "current", "upcoming"]);
+    expect(toolReady.steps.map((s: any) => s.status)).toEqual(["done", "current", "upcoming"]);
     expect(toolReady.steps[2].canAsk).toBe(false);
 
     const needsSignIn = deriveSetupGuide({
@@ -46,7 +46,7 @@ describe("setup-guide-model (Preact-free, 2.5 / 3.0 shared)", () => {
       tool: { ready: false, installed: true, backend: "claude-code", label: "Claude Code", canInstall: true, canSignIn: true },
     })!;
     expect(needsSignIn.doneCount).toBe(1);
-    expect(needsSignIn.steps.map(s => s.status)).toEqual(["current", "done", "upcoming"]);
+    expect(needsSignIn.steps.map((s: any) => s.status)).toEqual(["current", "done", "upcoming"]);
     expect(needsSignIn.steps[0].kind).toBe("signin");
     expect(needsSignIn.steps[2].canAsk).toBe(false);
 
@@ -55,7 +55,7 @@ describe("setup-guide-model (Preact-free, 2.5 / 3.0 shared)", () => {
       tool: { ready: true, installed: true, backend: "claude-code", label: "Claude Code", canInstall: true, canSignIn: true },
     })!;
     expect(readyToAsk.doneCount).toBe(2);
-    expect(readyToAsk.steps.map(s => s.status)).toEqual(["done", "done", "current"]);
+    expect(readyToAsk.steps.map((s: any) => s.status)).toEqual(["done", "done", "current"]);
     expect(readyToAsk.steps[2].canAsk).toBe(true);
   });
 
@@ -63,14 +63,14 @@ describe("setup-guide-model (Preact-free, 2.5 / 3.0 shared)", () => {
     const generalDone = deriveSetupGuide({ state: "answered", agent: "general", isGeneral: true, dismissed: false })!;
     expect(generalDone.mode).toBe("answered");
     expect(generalDone.doneCount).toBe(3);
-    expect(generalDone.starters.map(s => s.id)).toEqual(GENERAL_STARTERS.map(s => s.id));
+    expect(generalDone.starters.map((s: any) => s.id)).toEqual(GENERAL_STARTERS.map((s: any) => s.id));
     expect(generalDone.starters[0].action).toBe("send");
 
     const plainDone = deriveSetupGuide({ state: "answered", agent: "agent-1", isGeneral: false, dismissed: false })!;
     expect(plainDone.starters[0].action).toBe("new-agent");
 
     const winNoWsl = deriveSetupGuide({ state: "answered", agent: "agent-1", isGeneral: false, dismissed: false }, { supportsChatChannels: false })!;
-    expect(winNoWsl.starters.map(s => s.id)).not.toContain("channels");
+    expect(winNoWsl.starters.map((s: any) => s.id)).not.toContain("channels");
     expect(winNoWsl.starters).toHaveLength(4);
   });
 });
@@ -238,7 +238,10 @@ describe("POST /ui/instances first_general guard (M-5771)", () => {
   function postCreate(instances: Record<string, unknown>, payload: Record<string, unknown>) {
     const sessions = new WebSessionStore();
     const s = sessions.create({ tier: "admin", surface: "local", label: "t", tokenEpoch: tokenEpoch(TOKEN) } as never);
-    const handleCreate = vi.fn(async (_args: unknown, respond: (r: unknown, e?: string) => void) => { respond({ name: "general" }); });
+    const handleCreate = vi.fn(async (...callArgs: any[]) => {
+      const respond = callArgs[1] as (r: unknown, e?: string) => void;
+      respond({ name: "general" });
+    });
     const rawBody = JSON.stringify(payload);
     return new Promise<{ status: number; body: any; handleCreate: typeof handleCreate }>((resolve) => {
       const req = Object.assign(new EventEmitter(), {
