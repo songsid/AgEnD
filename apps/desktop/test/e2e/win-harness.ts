@@ -92,12 +92,12 @@ async function main(): Promise<void> {
   /**
    * Set for good when, with the dashboard signed in, a look into the jar failed or gave no session. A picture may
    * have been wanted at that moment, and what a picture shows cannot be searched for afterwards: a later look that
-   * succeeds does not make that moment known. The record then says the jar was not asked, to the end of the phase.
+   * succeeds does not make that moment known. It goes into the record as it is, and a record with it does not fit.
    */
   let missedWhileSignedIn = false;
   /** How often a browser was seen to be on. Each time must leave a secret and a path below, or the record is not whole. */
   let seenOn = 0;
-  const record = (): void => writeFileSync(join(PRIVATE, `secrets-${PHASE}.json`), JSON.stringify({ phase: PHASE, codes, doors: browserSecrets, paths: doorPaths, sessions, jarAsked: jarAsked && !missedWhileSignedIn, seenOn }), { mode: 0o600 });
+  const record = (): void => writeFileSync(join(PRIVATE, `secrets-${PHASE}.json`), JSON.stringify({ phase: PHASE, codes, doors: browserSecrets, paths: doorPaths, sessions, jarAsked, missedWhileSignedIn, seenOn }), { mode: 0o600 });
   record();
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
     kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,

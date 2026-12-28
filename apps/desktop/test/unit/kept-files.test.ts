@@ -22,12 +22,12 @@ interface Kept {
 const load = async (): Promise<Kept> => await import(pathToFileURL(file).href) as Kept;
 
 const CODE = "MADE-UPCD", DOOR_OF_KILL = "k".repeat(43), DOOR_OF_REOPEN = "r".repeat(43), PATH_OF_KILL = "a".repeat(32), PATH_OF_REOPEN = "b".repeat(32), SESSION = "5".repeat(64);
-interface Rec { phase: string; codes: unknown[]; doors: unknown[]; paths: unknown[]; sessions: unknown[]; jarAsked: unknown; seenOn: unknown }
+interface Rec { phase: string; codes: unknown[]; doors: unknown[]; paths: unknown[]; sessions: unknown[]; jarAsked: unknown; missedWhileSignedIn: unknown; seenOn: unknown }
 /** The three phases' records as a whole run of the app's test leaves them, each in a file of its own. */
 const whole = (): Record<string, Rec> => ({
-  start: { phase: "start", codes: [CODE], doors: [], paths: [], sessions: [SESSION], jarAsked: true, seenOn: 0 },
-  kill: { phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [PATH_OF_KILL], sessions: [SESSION], jarAsked: true, seenOn: 1 },
-  reopen: { phase: "reopen", codes: [], doors: [DOOR_OF_REOPEN], paths: [PATH_OF_REOPEN], sessions: [SESSION], jarAsked: true, seenOn: 1 },
+  start: { phase: "start", codes: [CODE], doors: [], paths: [], sessions: [SESSION], jarAsked: true, missedWhileSignedIn: false, seenOn: 0 },
+  kill: { phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [PATH_OF_KILL], sessions: [SESSION], jarAsked: true, missedWhileSignedIn: false, seenOn: 1 },
+  reopen: { phase: "reopen", codes: [], doors: [DOOR_OF_REOPEN], paths: [PATH_OF_REOPEN], sessions: [SESSION], jarAsked: true, missedWhileSignedIn: false, seenOn: 1 },
 });
 /** What a phase that ended by itself says it issued: the counts of its own record. The phase that is ended hard writes no result. */
 const counted = (rec: Rec): Record<string, unknown> => ({ ok: true, codesIssued: rec.codes.length, doorsNoted: rec.doors.length, pathsNoted: rec.paths.length, sessionsNoted: rec.sessions.length });
@@ -91,7 +91,7 @@ test("the table, one entry at a time: with one fewer than a phase must have note
 });
 
 test("a phase that ended early, wrote no result, or could not ask the cookie jar does not fit, though its first, empty record is there", async () => {
-  const empty = (phase: string): Rec => ({ phase, codes: [], doors: [], paths: [], sessions: [], jarAsked: false, seenOn: 0 });
+  const empty = (phase: string): Rec => ({ phase, codes: [], doors: [], paths: [], sessions: [], jarAsked: false, missedWhileSignedIn: false, seenOn: 0 });
   const notKnown = async (what: string, change: Parameters<typeof run>[0], ran = RAN, marker = true): Promise<Phases> => { const got = await run(change, ran, marker); assert.equal(got.known, false, what); return got; };
   // The reopened app gave up before its browser went on: its record is still the empty one it began with.
   await notKnown("reopen gave up early, with no result", (recs, results) => { recs.reopen = empty("reopen"); delete results.reopen; });
@@ -107,6 +107,11 @@ test("a phase that ended early, wrote no result, or could not ask the cookie jar
   await notKnown("a door with its secret and without its path", (recs, results) => { rec(recs, "kill").paths = []; results.kill = { ok: false }; });
   await notKnown("the cookie jar could not be asked at the last look", recs => { rec(recs, "reopen").jarAsked = false; });
   await notKnown("the phase that is ended hard never asked the jar", recs => { rec(recs, "kill").jarAsked = false; });
+  // A look that failed while the dashboard was signed in stays a miss: the last look was good, the session is in the
+  // record, the counts are the record's, and the phase does not fit all the same. The reason names that look.
+  const missed = await notKnown("a look failed while signed in, and a later one succeeded", recs => { rec(recs, "start").missedWhileSignedIn = true; });
+  assert.equal(missed.phases.start, "a look into the cookie jar failed or gave no session while the dashboard was signed in");
+  await notKnown("a record that does not say whether a look was missed", recs => { delete (rec(recs, "reopen") as Partial<Rec>).missedWhileSignedIn; });
   await notKnown("the phase that is ended hard left no marker that its browser was on", () => { /* the records are whole */ }, RAN, false);
   await notKnown("the count of a phase and its record differ", (_recs, results) => { results.reopen = { ...results.reopen, doorsNoted: 0 }; });
   await notKnown("a record that is not there", recs => { recs.kill = null; });

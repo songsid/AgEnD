@@ -44,6 +44,7 @@ function misfit(record, phase, row, said, marker) {
   if (row === undefined) return "a phase the table does not know";
   if (!whole(record) || record.phase !== phase) return "no record that is whole and names this phase";
   if (record.jarAsked !== true) return "the dashboard's cookie jar could not be asked at the last look";
+  if (record.missedWhileSignedIn !== false) return "a look into the cookie jar failed or gave no session while the dashboard was signed in";
   if (record.codes.length < row.codes) return "fewer sign-in codes than this phase must have";
   if (record.sessions.length < row.sessions) return "fewer sessions than this phase must have";
   if (row.doors === 0 ? record.doors.length !== 0 : record.doors.length < row.doors) return "not the doors this phase must have";
