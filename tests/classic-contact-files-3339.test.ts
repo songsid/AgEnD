@@ -6,6 +6,7 @@ import { stageContactFiles } from "../src/contact-auth-files.js";
 import { routeToolCall } from "../src/channel/tool-router.js";
 import { dispatchAgentOperation } from "../src/agent-endpoint.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
+import { FleetManager } from "../src/fleet-manager.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -17,6 +18,37 @@ function rig() {
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   return { home, inbox, own, outside };
 }
+it("snapshots read-only Hub files from the workspace and inbox, refusing outside files before delivery", async () => {
+  const { home, inbox, own, outside } = rig();
+  const workspace = join(home, "workspaces", "room"), file = join(workspace, "report.txt");
+  writeFileSync(file, "agent report");
+  symlinkSync(outside, join(workspace, "link"));
+  linkSync(outside, join(workspace, "hard"));
+  const other = join(home, "workspaces", "other", "inbox");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "other.txt"), "other agent");
+  const hubReport = vi.fn(({ extras }) => {
+    expect(extras.files).not.toContain(file);
+    expect(extras.files.map((p: string) => readFileSync(p, "utf8"))).toEqual(["agent report", "public room attachment"]);
+    return Promise.resolve({ ok: true });
+  });
+  const ctx = { dataDir: home, fleetConfig: { instances: { room: { workspace_read_only: true, working_directory: workspace } } },
+    prepareContactFiles: FleetManager.prototype.prepareContactFiles, hubReport };
+  const send = async (files: string[]) => {
+    const respond = vi.fn();
+    await outboundHandlers.get("report_result")!(ctx as any,
+      { target_instance: "agend-hub", correlation_id: "hub-fixture", summary: "Answer", files }, respond,
+      { instanceName: "room", requestId: 1 } as any);
+    return respond;
+  };
+  for (const path of [outside, join(other, "other.txt"), join(workspace, "link"), join(workspace, "hard"), inbox, inbox + "/../report.txt"]) {
+    expect(await send([file, path])).toHaveBeenCalledWith(null, "read_only_unavailable");
+  }
+  expect(hubReport).not.toHaveBeenCalled();
+  expect((await send([file, own])).mock.calls[0]?.[0]).toMatchObject({ sent: true });
+  expect(hubReport).toHaveBeenCalledOnce();
+});
+
 it("refuses an owner file, another room's inbox, a symlink and a hard link", async () => {
   const { home, inbox, own, outside } = rig();
   const other = join(home, "workspaces", "other", "inbox"); mkdirSync(other, { recursive: true });

@@ -85,6 +85,16 @@ describe("every field of the old agent dialog is in a category, with its ⓘ", (
     channel: ["#ag-ch", "#ag-general", "#ag-tool_progress", "#ag-cross_instance_visibility"],
     adv: ["#ag-log_level", "#ag-resume", "#ag-mcp-proxy", "#ag-cards", "#ag-dash-appearance", "#ag-dash-task_board", "#ag-dash-web_settings", "#ag-dash-office", "#ag-dash-office_packs"],
   };
+  it("shows the saved read-only state in Runtime without adding an edit", async () => {
+    const inst = { backend: "claude-code", working_directory: "/w" };
+    const locked = await form({ ...inst, workspace_read_only: true });
+    const runtime = '[data-cat="runtime"]';
+    expect(locked.$(runtime).textContent).toContain("Read-only");
+    expect(locked.$(runtime).textContent).toContain("This agent can read files only in its own folder.");
+    expect(locked.patch()).toEqual({});
+    expect((await form(inst)).$(runtime).textContent).not.toContain("This agent can read files only in its own folder.");
+  });
+
   it("by category", async () => {
     const f = await form({ backend: "claude-code", working_directory: "/w" });
     for (const [cat, ids] of Object.entries(WHERE)) for (const id of ids) expect(f.$(`[data-cat="${cat}"] ${id}`), `${id} is not in ${cat}`).not.toBeNull();
