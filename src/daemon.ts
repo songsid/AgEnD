@@ -75,6 +75,7 @@ import { resolveToolSet, toolsFor } from "./tool-permissions.js";
 import { TOOLS } from "./channel/mcp-tools.js";
 import { dashboardAccessProblem, dashboardFeaturesOff, withoutFeatures } from "./dashboard-permissions.js";
 import { getAgendHome } from "./paths.js";
+import { launchReference } from "./sub-topic-conversion.js";
 import { legacyTmuxSocket, tmuxSocket } from "./tmux-binary.js";
 import { migrateLegacyWindow, tagWindowId } from "./tmux-legacy.js";
 import { scopedFleetConfigEnvironment } from "./web-experimental.js";
@@ -16290,6 +16291,8 @@ export class Daemon extends EventEmitter {
       effort: (this.config as InstanceConfig & { effort?: string }).effort,
       kiroUi: this.config.kiro_ui,
       skipResume: this.skipResume,
+      ...(forLaunch && !this.classicRestriction && this.config.conversion_reference
+        ? { conversionReference: launchReference(this.config) } : {}),
       ...(this.cliRepairSessionId ? { resumeSessionId: this.cliRepairSessionId } : {}),
       instructions,
       agentMode: isCliMode ? "cli" : "mcp",

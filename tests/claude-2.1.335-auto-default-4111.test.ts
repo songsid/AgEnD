@@ -40,6 +40,15 @@ const cfg = (extra: Record<string, unknown> = {}) => ({ instanceName: "t", worki
 useIsolatedClaudeProfileHome();
 
 describe("1. an agent that asks before acting starts in manual mode", () => {
+  it("quotes the additional folder as one argument and never adds it under bypass", () => {
+    const backend = new ClaudeCodeBackend("/tmp/agend-test-cc4111-reference");
+    const conversionReference = "/tmp/owner's project";
+    const command = backend.buildCommand(cfg({ skipPermissions: false, skipResume: true, conversionReference }));
+    expect(command).toContain(" --add-dir '/tmp/owner'\\''s project'");
+    expect(command).not.toContain("--continue");
+    expect(backend.buildCommand(cfg({ skipPermissions: true, conversionReference }))).not.toContain("--add-dir");
+    expect(backend.buildCommand(cfg({ skipPermissions: false }))).not.toContain("--add-dir");
+  });
   it("skipPermissions: false → --permission-mode default (the CLI's name for manual mode), no bypass", () => {
     const command = new ClaudeCodeBackend("/tmp/agend-test-cc4111-a").buildCommand(cfg({ skipPermissions: false }));
     expect(command).toMatch(/ --permission-mode default(?: |$)/);

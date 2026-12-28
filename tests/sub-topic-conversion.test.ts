@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { conversionContext, conversionFolder, conversionProfiles, conversionSummary } from "../src/sub-topic-conversion.js";
+import type { InstanceConfig } from "../src/types.js";
+import { launchReference, supportsConversionReference, conversionContext, conversionFolder, conversionProfiles, conversionSummary } from "../src/sub-topic-conversion.js";
 import { SUB_TOPIC_SUMMARY_MAX } from "../src/sub-topic.js";
 import type { WebChatMessage } from "../src/web-chat-history.js";
 
@@ -49,14 +50,30 @@ describe("existing conversion folder", () => {
       symlinkSync(child, alias, "junction");
       const snapshot = conversionFolder(selected, [root], [child]);
       expect(snapshot).toBeTruthy();
+      const cwd = join(root, "managed");
+      mkdirSync(cwd);
+      const config = { backend: "claude-code", agent_nonce: "pinned", skipPermissions: false, working_directory: cwd,
+        conversion_reference: { nonce: "pinned", path: snapshot!.path, dev: String(snapshot!.dev), ino: String(snapshot!.ino) } } as InstanceConfig;
+      expect(launchReference(config)).toBe(snapshot!.path);
+      expect(launchReference({ ...config, agent_nonce: "different" })).toBeUndefined();
+      expect(launchReference({ ...config, skipPermissions: true })).toBeUndefined();
+      for (const backend of ["codex", "antigravity", "muse", "opencode", "opencode2", "grok", "kiro-cli"]) {
+        expect(supportsConversionReference({ ...config, backend })).toBe(false);
+        expect(launchReference({ ...config, backend })).toBeUndefined();
+      }
       expect(conversionFolder(selected, [root], [child], snapshot!)).toEqual(snapshot);
       expect(conversionFolder(selected, [child], [], snapshot!)).toBeNull();
       expect(conversionFolder(alias, [root], [child])).toBeNull();
       expect(conversionFolder(join(alias, "nested"), [root], [child])).toBeNull();
       expect(conversionFolder(root, [], [child])).toBeNull();
+      const worktree = join(root, "worktree");
+      mkdirSync(join(worktree, "nested"), { recursive: true });
+      writeFileSync(join(worktree, ".git"), "gitdir: /example");
+      expect(conversionFolder(join(worktree, "nested"), [root], [])).toBeNull();
       renameSync(selected, join(root, "old"));
       mkdirSync(selected);
       expect(conversionFolder(selected, [root], [child], snapshot!)).toBeNull();
+      expect(launchReference(config)).toBeUndefined();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

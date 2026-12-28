@@ -206,6 +206,8 @@ describe("the header and the child's notice", () => {
     expect(calls[0]?.body).toEqual({ child: topic.name, path: "" });
     expect(pg.root.textContent).toContain("The tool set doesn't limit which files the agent can read.");
     expect(pg.root.textContent).toContain("examples");
+    expect(pg.root.textContent).not.toContain("Let it read an existing folder");
+    expect(pg.root.textContent).toContain("Not available for this CLI yet.");
     const choice = pg.root.querySelector('input[type="checkbox"]') as any;
     expect(choice).toBeTruthy();
     expect(choice.checked).toBeFalsy();

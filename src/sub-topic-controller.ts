@@ -177,7 +177,11 @@ export class SubTopicController {
     if (!config || !record) return;
     const next = structuredClone(record); change(next);
     config.sub_topic = next;
-    this.host.save();
+    try { this.host.save(); }
+    catch (error) {
+      if (config.sub_topic === next) config.sub_topic = record;
+      throw error;
+    }
   }
   private iso(): string { return new Date(this.host.now()).toISOString(); }
   /** When a child was last active (its activity, else its start or reopen). */
@@ -473,6 +477,7 @@ export class SubTopicController {
     const source = conversionSource(child, config, this.config(config.parent!)!, host);
     if (!source.profiles.length) return { error: "conversionProfile" };
     const selected = typeof path === "string" ? path : "";
+    if (selected && !source.canReference) return { error: "conversionFolder" };
     const folder = selected ? host.folder(selected) : undefined;
     if (folder === null) return { error: "conversionFolder" };
     const token = randomBytes(16).toString("hex");
@@ -499,19 +504,23 @@ export class SubTopicController {
       if (!config || !live || !this.parentCurrent(config) || !admitted() || !host.idle(child)) return false;
       if (live.state !== "closing" || live.conversion?.nonce !== nonce || !this.host.paused(child)) return false;
       return JSON.stringify(conversionSource(child, config, this.config(config.parent!)!, host)) === JSON.stringify(preview.source)
-        && (!preview.folder || !!host.folder(preview.selected!, preview.folder, name));
+        && (!preview.folder || !!host.folder(preview.selected!, preview.folder));
     };
     if (!host.idle(child)) return { error: "conversionBusy" };
+    if (preview.folder && !host.folder(preview.selected!, preview.folder)) return { error: "conversionFolder" };
+    if (this.config(name)) return { error: "conversionBusy" };
     this.closing.add(child);
     const marker = { name, nonce, request, wake: !this.host.paused(child) };
     try {
       this.setRecord(child, r => { r.state = "closing"; r.conversion = marker; });
       if (record.room && !await this.host.verifyRoom?.(preview.source.parent!)) return { error: "conversionBusy" };
+      if (!admitted() || this.record(child)?.conversion?.nonce !== nonce || !host.idle(child)) return { error: "conversionBusy" };
       if (marker.wake) await this.host.pause(child);
       if (!current()) return { error: preview.folder ? "conversionFolder" : "conversionBusy" };
       if (!await host.launch({ ...plan, current })) return { error: "conversionBusy" };
       const ready = () => current() && this.config(name)?.agent_nonce === nonce;
-      if (!ready() || !await this.host.tell(name, plan.context, { stillCurrent: ready })) return { error: "conversionBusy" };
+      if (!ready() || !await this.host.tell(name, plan.context, { stillCurrent: ready })
+        || this.record(child)?.conversion?.nonce !== nonce || this.config(name)?.agent_nonce !== nonce) return { error: "conversionBusy" };
       this.setRecord(child, r => { if (r.conversion?.nonce === nonce) r.conversion.accepted = true; });
       this.previews.delete(request);
       return { name };
@@ -527,7 +536,7 @@ export class SubTopicController {
     const host = this.host.conversion;
     if (!host) return;
     const { name, nonce, request } = marker;
-    if (!marker.accepted) {
+    if (!marker.accepted || this.config(name)?.agent_nonce !== nonce) {
       if (!await host.rollback(name, nonce) || this.record(child)?.conversion?.nonce !== nonce) return;
       this.setRecord(child, r => { r.state = "open"; delete r.conversion; });
       if (marker.wake && this.host.paused(child)) await this.host.wake(child);
@@ -539,7 +548,10 @@ export class SubTopicController {
       r.converted_to = { name, nonce, request };
       delete r.conversion; delete r.keep_open; delete r.idle_from; delete r.reminded_for;
     });
-    this.host.settleIdleReminder?.(child, "archived");
+    if (this.record(child)?.reminder_message) {
+      this.host.settleIdleReminder?.(child, "archived");
+      this.setRecord(child, r => { delete r.reminder_message; });
+    }
     if (this.parentCurrent(config)) this.host.chatLine(config.parent!, "Converted to " + name,
       { label: name, route: "/ui/chat/" + encodeURIComponent(name) }, { kind: "converted", child, title: name });
     this.host.event(child, "sub_topic_archived", { parent: config.parent, reason: "converted" });

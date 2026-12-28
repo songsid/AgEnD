@@ -3460,6 +3460,7 @@ export class InstanceLifecycle {
     conversion?: import("./sub-topic-conversion.js").ConversionLaunch,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
+    if (conversion && (args.directory || args.branch)) { respond(null, WORKSPACE_REFUSAL); return; }
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
       || existsSync(this.ctx.getInstanceDir(candidate));
     if (exact && (exact.name !== sanitizeInstanceName(exact.name) || exactTaken(exact.name))) { respond(null, EXACT_NAME_TAKEN); return; }
@@ -3597,7 +3598,7 @@ export class InstanceLifecycle {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
         // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
-        if (subTopic || conversion) { respond(null, EXACT_NAME_TAKEN); return; }
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3715,7 +3716,7 @@ export class InstanceLifecycle {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
         // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
-        if (subTopic || conversion) { respond(null, EXACT_NAME_TAKEN); return; }
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3801,11 +3802,12 @@ export class InstanceLifecycle {
           mkdirSync(base, { recursive: true, mode: 0o700 });
           if (realpathSync(base) !== join(realpathSync(getAgendHome()), "workspaces")) throw new Error(WORKSPACE_REFUSAL);
           mkdirSync(workDir, { mode: 0o700 });
+        } else {
+          const existed = existsSync(workDir);
+          mkdirSync(workDir, { recursive: true, mode: 0o700 });
+          if (!existed) acquiredDirectory = statSync(workDir);
+          ensureWorkspaceGit(workDir);
         }
-        const existed = existsSync(workDir);
-        mkdirSync(workDir, { recursive: true, mode: 0o700 });
-        if (!existed) acquiredDirectory = statSync(workDir);
-        if (!conversion) ensureWorkspaceGit(workDir);
       }
 
       const instanceConfig = {

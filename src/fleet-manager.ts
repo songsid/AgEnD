@@ -45,7 +45,7 @@ import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./
 import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
-import { conversionFolder } from "./sub-topic-conversion.js";
+import { conversionFolder, launchReference, pendingConversions } from "./sub-topic-conversion.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -5206,7 +5206,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubMemberAgents(): import("./hub/member/exposure-api.js").HubMemberAgent[] {
     const classicNames=new Set((this.classicChannels?.getAll()??[]).map(ch=>ch.instanceName));
     // M-4350 PR 2 (§12): a sub-topic is never shared on the Hub — not listed, so a share of it is an unknown agent.
-    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name) && !subTopicOf(this.fleetConfig?.instances[name]))
+    const pending = pendingConversions(this.fleetConfig?.instances ?? {});
+    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name) && !subTopicOf(this.fleetConfig?.instances[name]) && !pending.has(name))
       .map(name => ({ name, display: this.shownInstanceName(name) }));
     return [...fleet, ...(this.classicChannels?.getAll() ?? []).filter(ch => !Object.hasOwn(this.fleetConfig?.instances ?? {}, ch.instanceName))
       .map(ch => ({ name: ch.instanceName, display: ch.displayName || ch.name, kind: "classic-room" as const }))];
@@ -16406,7 +16407,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private configuredStartupInstanceNames(fleet: FleetConfig, includeClassic: boolean): string[] {
-    const names = new Set(Object.entries(fleet.instances).filter(([,config])=>!pairedLinux(config)&&!isNativeExecInstance(config)).map(([name])=>name));
+    const pending = pendingConversions(fleet.instances);
+    const names = new Set(Object.entries(fleet.instances).filter(([name,config])=>!pending.has(name)&&!pairedLinux(config)&&!isNativeExecInstance(config)).map(([name])=>name));
     if (includeClassic) {
       for (const channel of this.classicChannels?.getAll() ?? []) names.add(channel.instanceName);
     }
@@ -19137,7 +19139,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // Phase 1: Start general instances first and wait for them
     // M-2457: a held fleet starts no agent (the hold's Needs-you line says why and what to do).
-    const allEntries = this.startHold() ? [] : Object.entries(fleet.instances).filter(([,config])=>!pairedLinux(config)&&!isNativeExecInstance(config));
+    const pending = pendingConversions(fleet.instances);
+    const allEntries = this.startHold() ? [] : Object.entries(fleet.instances).filter(([name,config])=>!pending.has(name)&&!pairedLinux(config)&&!isNativeExecInstance(config));
     const generals = allEntries.filter(([_, cfg]) => cfg.general_topic);
     const others = allEntries.filter(([_, cfg]) => !cfg.general_topic);
     const startupProgress = new RestartProgress(
@@ -21219,19 +21222,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             && !this.waitsForPerson(name) && this.getInstanceInteraction(name)?.phase !== "waiting"
             && (!this.daemons.has(name) || this.lifecycle.isPaused(name) || this.getInstanceExecutionState(name) === "idle");
         },
-        folder: (selected, previous, destination) => {
+        folder: (selected, previous) => {
           const expand = (path: string) => resolvePath(path.replace(/^~/, homedir()));
-          const occupied = Object.entries(this.fleetConfig!.instances)
-            .filter(([key, c]) => key !== destination && c.working_directory)
-            .map(([, c]) => expand(c.working_directory));
+          const occupied = Object.values(this.fleetConfig!.instances)
+            .filter(c => c.working_directory)
+            .map(c => expand(c.working_directory));
+          // Classic working directories are under getAgendHome()/workspaces.
           return conversionFolder(selected, (this.fleetConfig!.project_roots ?? []).map(expand),
             [getAgendHome(), this.dataDir, ...occupied], previous);
         },
         launch: plan => new Promise<boolean>(resolve => {
-          this.lifecycle.handleCreate({ topic_name: plan.name, directory: plan.path, backend: plan.settings.backend },
+          this.lifecycle.handleCreate({ topic_name: plan.name, backend: plan.settings.backend },
             (value, error) => {
               const made = value as { name?: string; status?: string } | null;
-              resolve(!error && made?.name === plan.name && made.status !== "already_exists");
+              const created = this.fleetConfig?.instances[plan.name];
+              resolve(!error && made?.name === plan.name && made.status !== "already_exists"
+                && (!plan.settings.conversion_reference || (!!created && launchReference(created) === plan.settings.conversion_reference.path)));
             }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, plan)
             .catch(() => resolve(false));
         }),

@@ -771,8 +771,27 @@ describe("conversion uses an independent private instance", () => {
     expect(existsSync(join(fm.getInstanceDir(name), "conversion-fresh"))).toBe(true);
   });
 
-  it("leaves an existing folder intact on start failure", async () => {
+  it("keeps an interrupted launch out of startup and sharing without blocking a replacement", () => {
     const { fm } = fleet();
+    const instances = fm.fleetConfig.instances;
+    const conversion = { name: "target", nonce: "a".repeat(32), wake: true, request: "example" };
+    instances.child = { working_directory: "/child", parent: "dev", sub_topic: { ...record, state: "closing", conversion } };
+    instances.target = { working_directory: "/new", agent_nonce: conversion.nonce };
+    const offered = () => fm.hubMemberAgents().map((row: { name: string }) => row.name);
+    const boot = () => fm.configuredStartupInstanceNames(fm.fleetConfig, false);
+    expect(boot()).not.toContain("target");
+    expect(offered()).toEqual(["dev"]);
+    instances.child.sub_topic.conversion.accepted = true;
+    expect(boot()).toContain("target");
+    expect(offered()).toEqual(["dev", "target"]);
+    instances.child.sub_topic.conversion.accepted = false;
+    instances.target.agent_nonce = "b".repeat(32);
+    expect(boot()).toContain("target");
+    expect(offered()).toEqual(["dev", "target"]);
+  });
+
+  it("leaves an existing folder intact on start failure", async () => {
+    const { fm, dataDir } = fleet();
     const folder = mkdtempSync(join(tmpdir(), "curated-")); dirs.push(folder);
     const { readFileSync, readdirSync } = await import("node:fs");
     writeFileSync(join(folder, "README"), "preserved");
@@ -780,7 +799,14 @@ describe("conversion uses an independent private instance", () => {
     vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
     vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
     const name = "converted", nonce = "test-nonce";
-    expect(await host.conversion.launch({ name, nonce, path: folder, settings: { agent_nonce: nonce }, current: () => true })).toBe(false);
+    const folderId = host.conversion.folder(folder);
+    expect(folderId).toBeTruthy();
+    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code",
+      conversion_reference: { path: folderId.path, dev: String(folderId.dev), ino: String(folderId.ino), nonce } };
+    expect(await host.conversion.launch({ name, nonce, settings, current: () => true })).toBe(false);
+    expect(fm.lifecycle.start).toHaveBeenCalledWith(name, expect.objectContaining({
+      working_directory: join(dataDir, "workspaces", name), conversion_reference: settings.conversion_reference,
+    }), true);
     expect(await host.conversion.rollback(name, nonce)).toBe(true);
     expect(fm.fleetConfig.instances[name]).toBeUndefined();
     expect(readdirSync(folder)).toEqual(["README"]);
