@@ -28,6 +28,7 @@ it.each([undefined, false])("loads the room guard without manual file prompts (s
   backend.writeConfig(config);
   const command = backend.buildCommand(config);
   expect(command).toContain(binary);
+  expect(command).not.toMatch(/CLAUDE_CODE_DISABLE_(FILE_MENTIONS|CLAUDE_MDS)/);
   expect(command).toContain("--permission-mode dontAsk");
   expect(backend.getRuntimeDialogs()).not.toContain(claudeFilePermission);
   expect(command).toContain("--strict-mcp-config");
@@ -256,6 +257,16 @@ it("refuses an unguarded launch when the CLI changes or staged settings drift", 
   expect(command).toContain("--permission-mode dontAsk");
   expect(command).toContain("Read,Grep,Glob");
   expect(command).not.toContain("--dangerously-skip-permissions");
+  const settings = JSON.parse(readFileSync((backend as any).classicGuardLaunch.settingsPath, "utf8"));
+  expect(settings.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+  const binding = { home: root, profile: null, id: "fixture", revision: 1, kind: "subscription" as const };
+  const managedCommand = vi.fn((_args: string[], _env: Record<string, string>) => "fixture");
+  (backend as any).managedLaunch = { binding, command: managedCommand };
+  expect(backend.buildCommand({ ...config, managedClaudeCredential: binding })).toBe("fixture");
+  for (const key of ["CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"]) {
+    expect(command.split(" ")).toContain(`${key}=1`);
+    expect(managedCommand.mock.calls[0]![1][key]).toBe("1");
+  }
   writeFileSync((backend as any).classicGuardLaunch.settingsPath, "{}");
   expect(() => backend.buildCommand(config)).toThrow("read_only_unavailable");
 });

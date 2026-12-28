@@ -7,7 +7,7 @@ import type { McpServerEntry } from "./backend/types.js";
 
 export const READ_ONLY_COMMUNICATION = ["reply", "report_result"] as const;
 export function readOnlyPlan(instance: string): ClassicRestrictedPlan {
-  return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 2,
+  return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 3,
     allowedAgendTools: READ_ONLY_COMMUNICATION, publicRead: false, allowedMcpTools: [] };
 }
 
@@ -245,7 +245,8 @@ export function stageClaudeClassicGuard(input: {
   const allowed = [...tools, ...input.plan.allowedAgendTools.map(n => `mcp__agend__${n}`), ...admittedMcp];
   const settings = JSON.stringify({ ...input.settings, skipDangerousModePermissionPrompt: false,
     disableAllHooks: false, disableClaudeAiConnectors: true, disableBundledSkills: true, enabledPlugins: {},
-    permissions: { defaultMode: "dontAsk", allow: allowed },
+    permissions: { defaultMode: "dontAsk", allow: allowed,
+      ...(input.plan.workspaceReadOnly ? { blockReadsOutsideWorkingDirectories: true } : {}) },
     hooks: { SessionStart: [{ hooks: [hook] }], UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: ".*", hooks: [hook] }] } });
   const settingsSha = sha(settings);
   writeFileSync(hookPath, CLASSIC_GUARD_HOOK, { mode: 0o600 });

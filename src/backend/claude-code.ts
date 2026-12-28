@@ -3130,6 +3130,13 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (profileDir) managedEnv.CLAUDE_CONFIG_DIR = profileDir;
     if (ttl) { managedEnv.CLAUDE_CODE_PROMPT_CACHE_TTL = ttl; managedEnv.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL = ttl; }
     if (guard) Object.assign(managedEnv, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false", NODE_OPTIONS: "", NODE_PATH: "" });
+    if (config.classicRestriction?.workspaceReadOnly) {
+      // Prompt attachments and instruction discovery happen before PreToolUse.
+      for (const key of ["CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"]) {
+        envPrefix.push(`${key}=1`);
+        managedEnv[key] = "1";
+      }
+    }
     let cmd = `${envPrefix.join(" ")} ${guard ? shellQuote(this.binaryPath) : this.binaryPath} --settings ${guard ? shellQuote(settingsPath) : settingsPath} --mcp-config ${guard ? shellQuote(mcpConfigPath) : mcpConfigPath}`;
     // S-341: "Only AgEnD connectors", where checkOnlyAgendConnectors found it can apply (no managed-mcp.json).
     if (!guard && config.onlyAgendConnectors && this.connectorsOnlyApplied) { cmd += " --strict-mcp-config"; args.push("--strict-mcp-config"); }
