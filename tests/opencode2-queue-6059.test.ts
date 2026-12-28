@@ -43,7 +43,7 @@ it.each(["2.5.1", "2.6.7"])("gates the queue on the verified %s launch and binar
 it("requires the empty busy composer, exact draft and most recent user bubble", () => {
   const backend = new OpenCode2Backend(temp());
   const marker = "[hid:hmsg-6059-1]", wire = marker + "\nhello";
-  const footer = "  ┃  Build · Rig Local\n  ╹▀▀▀▀▀\n   ■■■■■■■■ esc interrupt    shift+tab agents  ctrl+p commands";
+  const footer = "  ┃  Build · Rig Local\n  ╹" + "▀".repeat(115) + "\n   ■■■■■■■■ esc interrupt    shift+tab agents  ctrl+p commands";
   const empty = "\n\n  ┃\n  ┃\n  ┃\n" + footer;
   const bubble = "  ┃\n  ┃  " + marker + "\n  ┃  hello\n  ┃";
   const draft = "\n\n" + bubble + "\n" + footer;
@@ -54,8 +54,28 @@ it("requires the empty busy composer, exact draft and most recent user bubble", 
   expect(backend.busyQueueDraft(draft, wire + "!")).toBe(false);
   expect(backend.busyQueueFits(wire + "x".repeat(120))).toBe(false);
   expect(backend.readTakenMarkers(bubble + empty)).toEqual([marker]);
+  const paragraphs = bubble.replace("hello", "line two\n  ┃\n  ┃  line four");
+  const multiline = marker + "\nline two\n\nline four";
+  expect(backend.busyQueueFits(multiline)).toBe(true);
+  expect(backend.busyQueueDraft("\n\n" + paragraphs + "\n" + footer, multiline)).toBe(true);
+  expect(backend.readTakenMarkers(paragraphs + empty)).toEqual([marker]);
+  expect(backend.readTakenMarkers(bubble + "\n\n  ┃\n  ┃  other\n  ┃" + empty)).toEqual([]);
+  expect(backend.readTakenMarkers("  ┃\n  ┃  quote\n" + paragraphs + empty)).toEqual([]);
+  expect(backend.busyQueueInput(empty.replace("▀", ""))).toBeNull();
   expect(backend.readTakenMarkers(draft)).toEqual([]);
   expect(backend.readTakenMarkers(bubble + "\n\nother reply" + empty)).toEqual([]);
+});
+
+it("defers lossy or wrapping rows before a busy paste", () => {
+  const backend = new OpenCode2Backend(temp());
+  const wire = "[hid:hmsg-6059-1]\n";
+  for (const char of ["\t", "\r", "\x1b", "\0", "\x7f", "\u0085", "\u200b", "\u2028", "\u0301", "👩‍💻"]) {
+    expect(backend.busyQueueFits(wire + "left" + char + "right")).toBe(false);
+  }
+  for (const [char, limit] of [["a", 108], ["字", 54]] as const) {
+    expect(backend.busyQueueFits(wire + char.repeat(limit))).toBe(true);
+    expect(backend.busyQueueFits(wire + char.repeat(limit + 1))).toBe(false);
+  }
 });
 
 it("settles two distinct messages independently, ignoring the inbox, old rows, other sessions and quotes", async () => {

@@ -260,11 +260,17 @@ export class OpenCode2Backend implements CliBackend {
 
   busyQueueFits(wire: string): boolean {
     const rows = wire.split("\n");
-    return rows.length <= 4 && rows.every(row => row.trimEnd() === row && displayWidth(row) <= 108);
+    // Before pasting, require literal cells we can compare against the pane.
+    // Other text (including tabs, controls and composed glyphs) waits for idle.
+    return rows.length <= 4 && rows.every(row => /^[ -~\u3001-\u3002\u4e00-\u9fff\uff01-\uff5e]*$/u.test(row)
+      && row.trimEnd() === row && displayWidth(row) <= 108);
   }
 
   busyQueueInput(pane: string) {
-    return openCode2Busy.test(pane) && emptyOpenCodeComposer(pane) ? { text: "", collapsedPastes: 0 } : null;
+    // The 120-column pane has a 115-cell bottom rule after the left border.
+    const rule = pane.trimEnd().split(/\r?\n/).at(-2);
+    return rule && /^  ╹▀{115,}$/.test(rule) && openCode2Busy.test(pane) && emptyOpenCodeComposer(pane)
+      ? { text: "", collapsedPastes: 0 } : null;
   }
 
   busyQueueDraft(pane: string, wire: string): boolean {
@@ -283,11 +289,13 @@ export class OpenCode2Backend implements CliBackend {
     const rows = pane.trimEnd().split(/\r?\n/).slice(0, -6);
     while (rows.at(-1)?.trim() === "") rows.pop();
     if (rows.pop() !== "  ┃") return [];
-    while (rows.at(-1)?.startsWith("  ┃  ")) {
-      const line = rows.pop()!.slice(5);
-      if (rows.at(-1) === "  ┃" && /^\[(?:(?:hid|agend-human-id):hmsg-|agend-delivery-id:)[\da-f-]+\]$/.test(line)) return [line];
-    }
-    return [];
+    // Interior blank lines look like padding. Walk only this contiguous
+    // frame and accept a marker solely on its first content row.
+    let first = rows.length;
+    while (first > 0 && (rows[first - 1] === "  ┃" || rows[first - 1]?.startsWith("  ┃  "))) first--;
+    if (rows[first] !== "  ┃") return [];
+    const marker = rows[first + 1]?.slice(5) ?? "";
+    return /^\[(?:(?:hid|agend-human-id):hmsg-|agend-delivery-id:)[\da-f-]+\]$/.test(marker) ? [marker] : [];
   }
 
   workingSessionId(): string | null { return this.session; }
