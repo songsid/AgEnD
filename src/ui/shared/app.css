@@ -1143,6 +1143,14 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .tick-delivered, .tick-consumed { color: var(--ok); }
 button.tick-consumed { position: relative; border: 0; background: none; padding: 0; cursor: pointer; }
 button.tick-consumed::before { content: ""; position: absolute; inset: -5px -4px; }
+@media (pointer: coarse) {
+  /* Grow into the timestamp and thread gap, stopping before the next control or quoted message. */
+  button.tick-consumed::before {
+    inset: auto -4px -4px auto;
+    width: var(--tap);
+    height: min(var(--tap), calc(100% + var(--s-5) + var(--s-1)));
+  }
+}
 button.tick-consumed:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .tick-failed { color: var(--danger); font-weight: var(--fw-bold); }
 .tick-cancelled { color: var(--text-3); }
