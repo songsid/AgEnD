@@ -77,6 +77,13 @@ test("\"the same browser is still open\" goes by number, time made and name toge
   assert.deepEqual(stillThere(followed, later("a|7044|133800000000000003|msedge.exe")), [], "another browser made at the same moment");
   assert.deepEqual(stillThere(followed, later("a|7001|133800000000000003|chrome.exe")), [], "the same number and time under another name");
   assert.deepEqual(stillThere(followed, later("a|8000|133800000000000050|msedge.exe", "|8001|133800000000000051|msedge.exe")), [], "other browsers of the same name are open, the followed one is gone");
+  // A time Windows did not give is written as 0. Two unknown times are not one time: after the number was given to
+  // another browser whose time is not known either, it is not "the same".
+  const unknown: Row[] = [{ flags: "a", pid: 7001, born: "0", name: "msedge.exe" }];
+  assert.deepEqual(stillThere(unknown, later("|7001|0|msedge.exe")), [], "a followed row without a time matches nothing");
+  assert.deepEqual(stillThere([...unknown, ...followed], later("|7001|0|msedge.exe", "a|7001|133800000000000003|msedge.exe")), followed, "the one with a time is still found beside it");
+  // The system's own rows have no time, and the list is whole all the same.
+  assert.ok(later() !== null && later()!.some(row => row.born === "0"));
   assert.equal(stillThere(followed, null), null, "no list: not known");
   assert.equal(stillThere(followed, readLook(0, "end of list")), null);
 });
@@ -130,6 +137,8 @@ test("the look's text stops at any error, ends with its end line, and lets no co
   // What is printed is built from the flags, the number, the time and the name, and from nothing else.
   assert.ok(LOOK_COMMAND.includes("($flags + '|' + $p.ProcessId + '|' + $born + '|' + $p.Name)"));
   assert.equal(LOOK_COMMAND.split("CommandLine").length - 1, 2, "the command line is read in two places: whether it is there, and for the search");
+  // A command line that is there but empty is as little known as one that is not there.
+  assert.ok(LOOK_COMMAND.includes("elseif ([string]::IsNullOrWhiteSpace($p.CommandLine)) { $flags = 'u' }"));
   assert.ok(!/Write-|Out-|echo/i.test(LOOK_COMMAND));
   // Node hands this text to PowerShell as one argument; a quotation mark of the other kind in it would need care.
   assert.ok(!LOOK_COMMAND.includes('"'));

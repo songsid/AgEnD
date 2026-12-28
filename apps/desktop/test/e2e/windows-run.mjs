@@ -5,19 +5,25 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { madeByTheMachine } from "./outside-names.mjs";
 import { BROWSERS, LOOK_COMMAND, addressed, holdsSignInAddress, namesOf, readLook, stillThere } from "./sign-in-run-checks.mjs";
 
 const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
-const out = resolve(process.env.OUT ?? "desktop-windows-check");
-rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, "logs"), { recursive: true });
+// What is uploaded. Nothing is written into it but at the very end, by `publish`, one checked file at a time: a run
+// that is cut off, or a file or folder that cannot be read, uploads nothing unchecked. It starts empty.
+const upload = resolve(process.env.OUT ?? "desktop-windows-check");
+rmSync(upload, { recursive: true, force: true });
+mkdirSync(upload, { recursive: true });
 // One folder for everything the app, AgEnD and Claude Code write, assembled by the same script that prepares the test
 // PC (scripts/make-test-folder.mjs): its layout, its scripts and its pinned Claude Code are what is tried here.
 const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), folder = join(scratch, "agend3-test"), priv = join(scratch, "private");
 mkdirSync(priv, { recursive: true });
+// Where everything this run keeps is collected first: logs, results and pictures. It is inside the scratch folder,
+// outside what is uploaded.
+const out = join(scratch, "kept");
+mkdirSync(join(out, "logs"), { recursive: true });
 const withClaude = process.env.E2E_CLAUDE !== "0";
 // ── Nothing may appear outside the test folder ──
 // The names directly in the person's profile, in both application-data folders and in the real temp folder are
@@ -57,7 +63,7 @@ try {
   folderEnv = JSON.parse(readFileSync(configPath, "utf8")).runtime.env;
   if (typeof folderEnv !== "object" || folderEnv === null) throw new Error("no environment in the settings");
 } catch {
-  writeFileSync(join(out, "result.json"), JSON.stringify({ ok: false, total: 1, failed: ["the test folder was assembled, with settings that can be read"], checks: [{ name: "the test folder was assembled, with settings that can be read", ok: false, info: { exit: made.status } }] }, null, 2));
+  writeFileSync(join(upload, "result.json"), JSON.stringify({ ok: false, total: 1, failed: ["the test folder was assembled, with settings that can be read"], checks: [{ name: "the test folder was assembled, with settings that can be read", ok: false, info: { exit: made.status } }] }, null, 2));
   console.log("FAIL the test folder was assembled, with settings that can be read");
   try { rmSync(scratch, { recursive: true, force: true }); } catch { /* nothing to remove */ }
   process.exit(1);
@@ -119,6 +125,32 @@ const take = (phase, label) => {
 
 let exit = 1;
 const secrets = {};
+const secretsIn = bytes => Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
+/** Set when the secrets to look for are known to be real: without them nothing that was kept can be shown to be clean. */
+let secretsKnown = false;
+/** Every file under a folder. Unlike `filesUnder`, it throws when a folder cannot be listed: "could not look" is not "nothing there". */
+const listed = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? listed(join(dir, entry.name)) : [join(dir, entry.name)]));
+/**
+ * Copies what was kept into the upload folder: each file is read once, those bytes are searched for the secrets and
+ * for a sign-in address, and only clean bytes are written there. A folder that cannot be listed, a file that cannot
+ * be read or written, and a file with a hit are all hits, and are not uploaded. Returns the hits and the count copied.
+ */
+function publish() {
+  const hits = [];
+  let files, copied = 0;
+  try { files = listed(out); } catch { return { hits: [{ file: "<kept>", labels: ["what was kept could not be listed, so nothing of it is uploaded"] }], copied }; }
+  for (const file of files) {
+    const name = file.slice(out.length + 1);
+    try {
+      const bytes = readFileSync(file), labels = [...secretsIn(bytes), ...(holdsSignInAddress(bytes) ? ["a sign-in address, or a value of one"] : [])];
+      if (labels.length > 0) { hits.push({ file: name, labels }); continue; }
+      mkdirSync(dirname(join(upload, name)), { recursive: true });
+      writeFileSync(join(upload, name), bytes);
+      copied += 1;
+    } catch { hits.push({ file: name, labels: ["could not be read or copied, so it is not uploaded"] }); }
+  }
+  return { hits, copied };
+}
 /** AgEnD's own logs and the output of the start command, copied to what is kept. Also after a failure: then above all. */
 function keepLogs() {
   for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
@@ -398,24 +430,17 @@ try {
     let doors = [];
     try { doors = JSON.parse(readFileSync(join(priv, "browser-secrets.json"), "utf8")); } catch { /* no browser was turned on */ }
     doors.forEach((secret, index) => { if (typeof secret === "string" && secret.length >= 16) secrets[`the secret of agent browser ${index + 1}'s door`] = secret; });
-    check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
+    secretsKnown = /^[0-9a-f]{48}$/.test(token) && codes.length >= 1;
+    check("the secrets to look for are real: the web token and at least one sign-in code", secretsKnown, { token: token.length, codes: codes.length });
     const hits = [];
-    // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
-    // web.token file is the token, and its database may rightly hold what belongs to it.
-    for (const file of [...filesUnder(out), ...filesUnder(join(folder, "data", "appdata")), ...filesUnder(join(folder, "data", "localappdata")), ...filesUnder(join(folder, "data", "temp"))]) {
+    // Everything the app itself wrote. (What is kept is searched at the very end, file by file, as it is copied to
+    // what is uploaded.) The fleet's own folder is not searched: its web.token file is the token, and its database
+    // may rightly hold what belongs to it.
+    for (const file of [...filesUnder(join(folder, "data", "appdata")), ...filesUnder(join(folder, "data", "localappdata")), ...filesUnder(join(folder, "data", "temp"))]) {
       let bytes;
-      try { bytes = readFileSync(file); } catch {
-        // What cannot be read cannot be shown to be clean. A kept file like that is not kept.
-        if (file.startsWith(out)) { try { rmSync(file, { force: true }); } catch { /* reported below */ } hits.push({ file: file.replace(out, "<kept>"), labels: ["could not be read, so it was deleted"] }); }
-        continue;
-      }
-      const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
-      // S-481: this run starts a real sign-in in the folder, and logs from the folder are copied to what is kept.
-      if (file.startsWith(out) && holdsSignInAddress(bytes)) labels.push("a sign-in address, or a value of one");
-      if (labels.length === 0) continue;
-      hits.push({ file: file.replace(scratch, "<scratch>").replace(out, "<kept>"), labels });
-      // A kept file with a secret in it is not kept.
-      if (file.startsWith(out)) { try { rmSync(file, { force: true }); } catch { /* reported below either way */ } }
+      try { bytes = readFileSync(file); } catch { continue; }
+      const labels = secretsIn(bytes);
+      if (labels.length > 0) hits.push({ file: file.replace(scratch, "<scratch>"), labels });
     }
     // The app's own data folder, now that it is inside the test folder: looked at for the first time in this run, so
     // what is found is recorded and named, and does not fail the run yet. (Chromium keeps a session's files there.)
@@ -423,21 +448,19 @@ try {
     for (const file of filesUnder(join(folder, "data", "app"))) {
       let bytes;
       try { bytes = readFileSync(file); } catch { continue; }
-      const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
+      const labels = secretsIn(bytes);
       if (labels.length > 0) inAppData.push({ file: file.replace(scratch, "<scratch>"), labels });
     }
     console.log(`info: the app's own data folder: ${inAppData.length} file(s) hold a secret${inAppData.length > 0 ? `: ${JSON.stringify(inAppData.slice(0, 10))}` : ""}`);
-    const stillKept = hits.filter(hit => hit.file.startsWith("<kept>")).filter(hit => existsSync(hit.file.replace("<kept>", out)));
     check("the search for a sign-in address finds a made-up one as UTF-8 and as UTF-16, and a value of one, and not the fleet's own address", holdsSignInAddress(Buffer.from("see https" + "://claude.com/cai/oauth/authorize?x", "utf8")) && holdsSignInAddress(Buffer.from("see https" + "://claude.ai/oauth", "utf16le"))
       && holdsSignInAddress(Buffer.from("x&state" + "=made-up-made-up", "utf8")) && holdsSignInAddress(Buffer.from("https" + "://claude.ai/s/made-up_made-up-0123", "utf8")) && holdsSignInAddress(Buffer.from("next=https%3a%2f%2f" + "claude.com%2Fx", "utf8"))
       && !holdsSignInAddress(Buffer.from(`${base}/ui exit code=0 state=connected-and-running https://claude.com/claude-code`, "utf8")));
-    check("no token, no sign-in code and no sign-in address is in any log, result or picture that is kept, and no token or code in anything the app wrote", hits.length === 0, hits.slice(0, 5));
-    check("a kept file that held a secret was deleted before the upload", stillKept.length === 0, stillKept.slice(0, 5));
+    check("no token and no sign-in code is in anything the app wrote", hits.length === 0, hits.slice(0, 5));
     if (hits.length > 0) exit = 1;
   } catch (err) {
-    // The search itself failed: nothing is known to be clean, so nothing is kept but the result written below.
-    for (const file of filesUnder(out)) { try { rmSync(file, { force: true }); } catch { /* it stays, and the job says that it failed */ } }
-    check("the search for secrets in what is kept could be done", false, "the search failed, so everything that was kept has been deleted");
+    // The search itself failed: the secrets to look for are not known, so nothing that was kept is uploaded.
+    secretsKnown = false;
+    check("the search for secrets in what the app wrote could be done", false, "the search failed, so nothing that was kept is uploaded but the result");
     exit = 1;
   }
   // ── Nothing new outside the test folder ──
@@ -494,6 +517,12 @@ try {
     check("the test folder can be deleted while the browser that the sign-in opened is still open: the same process, by its number and the time it was made", deleted && stillOpen !== null && stillOpen.length > 0, { deleted, theSameBrowserStillOpen: stillOpen === null ? "not known" : stillOpen.length, followed: browserFromSignIn.rows.length });
   } else if (outsideClosed) check("the test folder can be deleted while the browser that the sign-in opened is still open: the same process, by its number and the time it was made", false, "no browser from the sign-in could be followed");
   if (!checks.every(entry => entry.ok)) exit = 1;
+  // ── Only checked files reach the upload folder. Here, after everything else, so that every kept file is there. ──
+  const published = secretsKnown ? publish() : { hits: [{ file: "<kept>", labels: ["the secrets to look for are not known, so nothing that was kept is uploaded"] }], copied: 0 };
+  let inUpload = -1;
+  try { inUpload = listed(upload).length; } catch { /* reported as -1 */ }
+  check("only checked files are uploaded: every log, result and picture that was kept could be read, holds no token, no sign-in code and no sign-in address, and the upload folder holds these files and no other", published.hits.length === 0 && published.copied > 0 && inUpload === published.copied, { copied: published.copied, inTheUploadFolder: inUpload, notUploaded: published.hits.slice(0, 5) });
+  if (!checks.every(entry => entry.ok)) exit = 1;
   const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
   // The result repeats the checks from memory, so it is searched like any kept file before it is written: a secret
   // found in it is cut out, and the run has failed.
@@ -506,7 +535,8 @@ try {
     exit = 1;
     console.log(`FAIL the result itself held ${leaked.join(", ")}; it was cut out`);
   }
-  writeFileSync(join(out, "result.json"), resultText);
+  // The result was searched above, as text; it is the one file written to the upload folder directly.
+  writeFileSync(join(upload, "result.json"), resultText);
   console.log(exit === 0 ? `${checks.length} of ${checks.length} checks passed` : `${checks.length - failed.length} of ${checks.length} checks passed; FAILED: ${failed.join(" | ")}`);
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* a file still in use */ }
 }

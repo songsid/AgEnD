@@ -8,11 +8,12 @@
  * The PowerShell text that lists every program that runs right now, one row each: `flags|number|made|name`.
  * `flags`: "n" its command line names one of the texts in the variable E2E_NEEDLES (split at `|`; the test folder
  * under both of its spellings), "a" it holds an address at a host this run uses (Claude's two, and the made-up
- * one), "u" its command line cannot be read, "s" it is this look itself.
+ * one), "u" its command line cannot be read or is empty, "s" it is this look itself. A time that Windows does not
+ * give is written as 0.
  * A COMMAND LINE NEVER LEAVES POWERSHELL: a browser's holds the sign-in address it was started with.
  * PowerShell stops at any error, and the last line is the end line.
  */
-export const LOOK_COMMAND = "$ErrorActionPreference = 'Stop'; $needles = @($env:E2E_NEEDLES.ToLower().Split('|') | Where-Object { $_ }); $hosts = @('claude.com/', 'claude.ai/', 'example.invalid/'); foreach ($p in @(Get-CimInstance Win32_Process)) { $flags = ''; if ($p.ProcessId -eq $PID) { $flags = 's' } elseif ($null -eq $p.CommandLine) { $flags = 'u' } else { $line = $p.CommandLine.ToLower(); if (@($needles | Where-Object { $line.Contains($_) }).Count -gt 0) { $flags += 'n' }; if (@($hosts | Where-Object { $line.Contains($_) }).Count -gt 0) { $flags += 'a' } }; $born = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }; ($flags + '|' + $p.ProcessId + '|' + $born + '|' + $p.Name) }; 'end of list'";
+export const LOOK_COMMAND = "$ErrorActionPreference = 'Stop'; $needles = @($env:E2E_NEEDLES.ToLower().Split('|') | Where-Object { $_ }); $hosts = @('claude.com/', 'claude.ai/', 'example.invalid/'); foreach ($p in @(Get-CimInstance Win32_Process)) { $flags = ''; if ($p.ProcessId -eq $PID) { $flags = 's' } elseif ([string]::IsNullOrWhiteSpace($p.CommandLine)) { $flags = 'u' } else { $line = $p.CommandLine.ToLower(); if (@($needles | Where-Object { $line.Contains($_) }).Count -gt 0) { $flags += 'n' }; if (@($hosts | Where-Object { $line.Contains($_) }).Count -gt 0) { $flags += 'a' } }; $born = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }; ($flags + '|' + $p.ProcessId + '|' + $born + '|' + $p.Name) }; 'end of list'";
 
 /**
  * The rows of one look as `{ flags, pid, born, name }`, or null. The list proves itself or is no list: PowerShell
@@ -34,8 +35,12 @@ export const BROWSERS = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"]
 export const addressed = seen => (seen === null || seen.some(row => BROWSERS.includes(row.name) && row.flags === "u") ? null : seen.filter(row => BROWSERS.includes(row.name) && row.flags.includes("a")));
 /** For a check's details: the names, or the words "not known". */
 export const namesOf = rows => (rows === null ? "not known" : rows.map(row => row.name));
-/** Of `rows`, those that are in the later look `seen` as the same process: the same number, made at the same time, under the same name. Null when there is no later list. */
-export const stillThere = (rows, seen) => (seen === null ? null : rows.filter(row => seen.some(now => now.pid === row.pid && now.born === row.born && now.name === row.name)));
+/**
+ * Of `rows`, those that are in the later look `seen` as the same process: the same number, made at the same time,
+ * under the same name. A row whose time is not known (0) is never the same as anything: two unknown times are not
+ * one time. Null when there is no later list.
+ */
+export const stillThere = (rows, seen) => (seen === null ? null : rows.filter(row => !/^0*$/.test(row.born) && seen.some(now => now.pid === row.pid && now.born === row.born && now.name === row.name)));
 
 /**
  * A sign-in address, or a value of one, in what is kept: the run starts a real sign-in in the folder, and its logs
