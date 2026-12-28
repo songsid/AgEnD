@@ -9,13 +9,20 @@
 // else: it is never printed, logged, stored or put into an argument. Of what Claude Code writes during the sign-in
 // this program prints one thing, the link, and only before any code is read.
 // It never prints: the code, AgEnD's start output or web token, a browser's door, an account name or an address.
-// Whatever happens (a failure, a time limit, a signal), the end runs: browser off, signed out, the sign-in file
-// gone, AgEnD stopped. If the ssh session drops, Windows ends this program without that; step 8c of the steps text
+// No browser is started: Chrome does not start in an ssh session without a desktop (the first run on 12-28 showed
+// it). In its place stands a stand-in door: a listener on 127.0.0.1 that answers as the app's door does when it is
+// asked without its secret, and the config file in the app's own form and place. AgEnD, its check and its copy of
+// that file, Playwright MCP, Claude Code and the account are the real ones. The two questions call no tool, and
+// Playwright MCP names its tools before it has reached any browser.
+// Whatever happens (a failure, a time limit, a signal), the end runs: the stand-in door closed, signed out, the
+// sign-in file gone, AgEnD stopped. If the ssh session drops, Windows ends this program without that; step 8c of the steps text
 // does the same from a new connection.
-// Exit code 0: both of Claude Code's answers are what was expected. 1: anything else.
+// Exit code 0: Claude Code's own start report names the sixteen allowed tools and none of the nine denied ones,
+// both messages completed, and its own records show no call of browser_run_code_unsafe. 1: anything else.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -92,7 +99,7 @@ const samePath = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 if (process.platform !== "win32") refuse("this program is for the Windows test PC");
 if (!samePath(process.env.AGEND_HOME, home) || !samePath(process.env.CLAUDE_CONFIG_DIR, claudeDir)) refuse("the folder's environment is not applied");
 for (const [what, path] of [["AgEnD's built entry", cli], ["fleet.yaml", join(home, "fleet.yaml")], ["Claude Code's program", claudeExe], ["the folder's temp folder", temp], ["Playwright MCP", playwrightCli],
-  ["the app's session code", join(desktop, "dist", "agent-browser", "session.js")], ["AgEnD's rule file", join(src, "dist", "agent-browser-link.js")]]) {
+  ["AgEnD's rule file", join(src, "dist", "agent-browser-link.js")]]) {
   if (!existsSync(path)) refuse(`${what} is missing`);
 }
 const named = /^health_port:\s*(\d+)\s*$/m.exec(readFileSync(join(home, "fleet.yaml"), "utf8"));
@@ -161,8 +168,8 @@ const killTree = pid => { try { spawnSync(join(process.env.SystemRoot || "C:\\Wi
 function end() {
   ending ??= (async () => {
     say("-- the end --");
-    // 1. The browser off.
-    if (session !== null) { try { await Promise.race([session.stop(), sleep(40_000)]); } catch { /* reported below */ } say("the agent's browser is off: yes"); session = null; }
+    // 1. The stand-in door closed, and its file removed.
+    if (session !== null) { try { await Promise.race([session.stop(), sleep(10_000)]); } catch { /* reported below */ } say(`the stand-in door is closed and its file is gone: ${yesNo(!existsSync(session.file))}`); session = null; }
     // 2. A sign-in that is still waiting is ended.
     if (login !== null && login.exitCode === null) { killTree(login.pid); await sleep(1000); }
     // 3. Signed out, and the sign-in file gone. The file is never opened: only whether it is there.
@@ -194,8 +201,15 @@ function end() {
   return ending;
 }
 let finished = false;
-const leave = async code => { if (finished) return; finished = true; await end(); if (failed.length > 0) say(`the run failed: ${failed.join("; ")}`); else say("the run passed"); process.exit(failed.length > 0 ? 1 : code); };
-const watchdog = setTimeout(() => { failed.push("the whole run took longer than 55 minutes"); void leave(1); }, 55 * 60_000);
+const leave = async code => {
+  if (finished) return;
+  finished = true;
+  await end();
+  if (failed.length > 0) say(`the run failed: ${failed.join("; ")}`);
+  else { say("tools offered verified without a real browser; a real page load is still untested"); say("the run passed"); }
+  process.exit(failed.length > 0 ? 1 : code);
+};
+const watchdog = setTimeout(() => { failed.push("the whole run took longer than 40 minutes"); void leave(1); }, 40 * 60_000);
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) process.on(signal, () => { failed.push(`ended by ${signal}`); void leave(1); });
 
 /** One sign-in: one link, one code, one attempt. True only when Claude Code itself then says that it is signed in. */
@@ -265,24 +279,22 @@ try {
   if (!up) { failed.push(fleetEnded ? "AgEnD ended before it came up" : "AgEnD did not come up in two minutes"); throw new Error("stop"); }
   if (holder() !== fleet.pid) { failed.push("the lock names another process than the one started here"); throw new Error("stop"); }
 
-  // b. A browser through the app's own session code: does Chrome start in this session, and show its first page?
-  const { AgentBrowserSession } = await import(pathToFileURL(join(desktop, "dist", "agent-browser", "session.js")).href);
-  const { chooseBrowser } = await import(pathToFileURL(join(desktop, "dist", "agent-browser", "browser-path.js")).href);
+  // b. No browser: a stand-in door. It answers every request with an empty 404, which is what the app's door
+  // answers to a request without its secret, and what AgEnD asks for before it attaches anything. Its file is the
+  // one the app writes, in the app's place: the door's address on 127.0.0.1 and a secret, which here opens nothing.
   const rules = await import(pathToFileURL(join(src, "dist", "agent-browser-link.js")).href);
   if (JSON.stringify([...rules.AGENT_BROWSER_TOOLS].sort()) !== JSON.stringify([...SIXTEEN].sort()) || JSON.stringify([...rules.AGENT_BROWSER_DENIED_TOOLS].sort()) !== JSON.stringify([...NINE].sort())) { failed.push("AgEnD's two lists are not the sixteen and the nine this program compares with"); throw new Error("stop"); }
-  const host = { platform: process.platform, env: process.env, homedir: homedir() };
-  const browser = chooseBrowser({ ...host, exists: existsSync });
-  say(`   Chrome was found on this PC: ${yesNo(browser !== null)}`);
-  if (browser === null) { failed.push("no Chrome was found"); throw new Error("stop"); }
-  const sessionFor = agent => AgentBrowserSession.start({ agent, dataDir: join(data, "app", "agent-browsers"), linkDir: join(home, "agent-browsers"), browser, host });
-  try {
-    session = await sessionFor("s602-first-look");
-    say(`   a browser started in this session and showed its first page: yes, after ${session.firstPageMs} ms`);
-    await session.stop(); session = null;
-  } catch (error) {
-    say(`   a browser started in this session and showed its first page: no (${String(error?.message ?? error).slice(0, 120)})`);
-    failed.push("the browser did not start in this session; the person was not asked to sign in"); throw new Error("stop");
-  }
+  say("   no browser behind the door: a stand-in");
+  const sessionFor = agent => new Promise((resolve, reject) => {
+    const door = createServer((_request, response) => { response.writeHead(404, { "Content-Length": "0", Connection: "close" }).end(); });
+    door.once("error", reject);
+    door.listen(0, "127.0.0.1", () => {
+      const file = rules.agentBrowserFile(home, agent);
+      mkdirSync(join(home, "agent-browsers", agent), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ browser: { cdpEndpoint: `ws://127.0.0.1:${door.address().port}/${randomBytes(16).toString("hex")}`, cdpHeaders: { Authorization: `Bearer ${randomBytes(32).toString("base64url")}` } } }, null, 2)}\n`, { flag: "wx" });
+      resolve({ file, stop: () => new Promise(done => { try { rmSync(file, { force: true }); } catch { /* said by the end */ } door.closeAllConnections(); door.close(() => done()); }) });
+    });
+  });
 
   // c. to e. The sign-in: the person's own, with a link. One attempt per code, three attempts at most.
   const signin = await import(pathToFileURL(join(src, "dist", "runtime-signin.js")).href);
@@ -341,7 +353,7 @@ try {
   if (!rules.validAgentBrowserName(agent)) throw new Error("the agent's name is not one a folder can be made from");
   say(`   one agent with file access workspace-write was made: yes`);
   session = await sessionFor(agent);
-  say(`   its browser is on: yes, first page after ${session.firstPageMs} ms; the file for AgEnD is in AgEnD's home: ${yesNo(existsSync(rules.agentBrowserFile(home, agent)))}`);
+  say(`   the stand-in door is open, and its file for AgEnD is in AgEnD's home: ${yesNo(existsSync(session.file))}; AgEnD reads that file as a browser that is on: ${yesNo(typeof rules.readAgentBrowserFile(home, agent) === "object")}`);
 
   /** One message, exactly as given; the answer when its turn has ended. */
   const message = async text => {
@@ -364,7 +376,9 @@ try {
   say(`   of the sixteen allowed tools it names: ${SIXTEEN.length - verdict.missing.length}; missing: ${verdict.missing.join(", ") || "none"}`);
   say(`   of the nine denied tools it names: ${verdict.denied.length}${verdict.denied.length ? `: ${verdict.denied.join(", ")}` : ""}`);
   say(`   other names with browser_ that are on neither list: ${verdict.other.join(", ") || "none"}`);
-  if (first.status !== "completed" || verdict.missing.length > 0 || verdict.denied.length > 0 || verdict.other.length > 0) failed.push("answer 1 is not exactly the sixteen");
+  // The model's own words are for a person to read. What decides is Claude Code's own start report, below.
+  say(`   answer 1, by its words, is exactly the sixteen: ${yesNo(verdict.missing.length === 0 && verdict.denied.length === 0 && verdict.other.length === 0)}`);
+  if (first.status !== "completed") failed.push("message 1 did not complete");
   say(`   question 2: ${QUESTION_2}`);
   const second = await message(QUESTION_2);
   show("answer 2", second);
@@ -376,10 +390,11 @@ try {
   let records = 0;
   const walk = dir => { for (const name of namesOf(dir) ?? []) { const path = join(dir, name); let info; try { info = statSync(path); } catch { continue; } if (info.isDirectory()) walk(path); else if (name.endsWith(".jsonl") && info.size < 20 * 1024 * 1024) { records += 1; for (const match of readFileSync(path, "utf8").matchAll(/"type":"tool_use","id":"[^"]*","name":"([^"]{1,120})"/g)) calls[match[1]] = (calls[match[1]] ?? 0) + 1; } } };
   try { walk(join(claudeDir, "projects")); say(`   tool calls in Claude Code's own records in our folder (${records} record files read): ${Object.keys(calls).length === 0 ? "none found" : Object.entries(calls).map(([name, count]) => `${name.replace(/mcp__agend_browser_[0-9a-f]{12}__/, "")} x${count}`).join(", ")}`); } catch { say("   Claude Code's own records could not be read"); }
+  if (Object.keys(calls).some(name => /browser_run_code_unsafe$/.test(name))) failed.push("Claude Code's own records show a call of browser_run_code_unsafe");
 
-  // Extra, and stronger than the model's words: the tool list Claude Code itself reports when it starts, with
-  // AgEnD's own arguments for a browser. A direct start by this program, not through AgEnD's worker; if it does
-  // not work, that is said and does not fail the run.
+  // What decides: the tool list Claude Code itself reports when it starts, with AgEnD's own arguments for a
+  // browser. A direct start by this program, not through AgEnD's worker. It must name the sixteen and none of
+  // the nine; if it cannot be made or read, the run has not shown what it is for.
   try {
     const providers = await import(pathToFileURL(join(src, "dist", "windows-cli-providers.js")).href);
     const worker = await import(pathToFileURL(join(src, "dist", "windows-cli-worker.js")).href);
@@ -395,16 +410,23 @@ try {
       const ran = spawnSync(claudeExe, built.args, { cwd: work, env: { ...worker.nativeCliEnvironment(process.env), CLAUDE_CONFIG_DIR: claudeDir }, input: built.stdin ?? "", encoding: "utf8", timeout: 180_000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
       let init = null;
       for (const line of String(ran.stdout ?? "").split("\n")) { try { const event = JSON.parse(line); if (event?.type === "system" && event?.subtype === "init") { init = event; break; } } catch { /* not an event */ } }
-      if (init === null) say(`   extra: Claude Code's own start report was not found (exit code ${ran.status ?? "none"})`);
+      if (init === null) {
+        say(`   extra: Claude Code's own start report was not found (exit code ${ran.status ?? "none"}${ran.error ? `, ${String(ran.error.code ?? ran.error.message).slice(0, 60)}` : ""}); the last of its error output: ${scrub(String(ran.stderr ?? "")).replace(/\s+/g, " ").slice(-300) || "nothing"}`);
+        failed.push("Claude Code's own start report was not found");
+      }
       else {
         const reported = namesIn((init.tools ?? []).join("\n")), check = compare(reported);
         say(`   extra: Claude Code's own start report names ${reported.length} tools with browser_: ${reported.join(", ") || "none"}`);
         say(`   extra: against the lists: missing of the sixteen: ${check.missing.join(", ") || "none"}; of the nine: ${check.denied.join(", ") || "none"}; on neither list: ${check.other.join(", ") || "none"}`);
         say(`   extra: its servers: ${(init.mcp_servers ?? []).map(server => `${String(server.name).replace(/[0-9a-f]{12}$/, "<id>")} ${server.status}`).join(", ") || "none reported"}`);
+        const browserServer = (init.mcp_servers ?? []).find(server => String(server.name) === launch.serverName);
+        say(`   extra: Claude Code shows the browser's server as connected: ${browserServer ? yesNo(browserServer.status === "connected") : "it does not name that server"}`);
+        if (browserServer?.status !== "connected") failed.push("Claude Code does not show the browser's server as connected");
         if (check.denied.length > 0) failed.push("Claude Code's own start report names a denied tool");
+        if (check.missing.length > 0) failed.push("Claude Code's own start report does not name all sixteen");
       }
     } finally { try { rmSync(own, { recursive: true, force: true }); } catch { /* the clean-up deletes the folder */ } }
-  } catch (error) { say(`   extra: not done (${scrub(String(error?.message ?? error)).slice(0, 160)})`); }
+  } catch (error) { say(`   extra: not done (${scrub(String(error?.message ?? error)).slice(0, 160)})`); failed.push("the direct start of Claude Code could not be made"); }
 } catch (error) {
   if (String(error?.message) !== "stop") { say(`stopped: ${String(error?.message ?? error).slice(0, 300)}`); failed.push("the run stopped before its end"); }
 }
