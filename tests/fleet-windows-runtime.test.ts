@@ -5,7 +5,7 @@ import {NativeExecInputWitness,nativeExecInputBytes,type NativeExecInputProof} f
 import { RequestContextPublication } from "../src/request-context-installation.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage, agentBrowserStartEndText, type AgentBrowserStartEnd } from "../src/agent-browser-link.js";
+import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_END_UNKNOWN, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage, agentBrowserStartEndText, type AgentBrowserStartEnd } from "../src/agent-browser-link.js";
 import { getLocale, setLocale, tForLocale } from "../src/locale.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -263,6 +263,41 @@ describe("Fleet Windows runtime adapter",()=>{
       for (const text of zh.slice(0,3)) expect(text).toMatch(/要繼續的話，請先關閉這個 Agent 的瀏覽器，再送一次。$/);
       // The name of a tool goes into the sentence as it is given: the rule has already made sure it is plain.
       expect(tForLocale("zh-TW","windows.agent_browser_guard.tool","mcp__playwright__browser_navigate")).toContain("（mcp__playwright__browser_navigate）");
+    } finally { setLocale(was); }
+  });
+  it("S-599: nothing of a guarded message's answer stays: the conversation from before goes on, and the reason is shown at its end and after an import",async()=>{
+    const f=fixture(),{name,agent}=await f.create({cli:"claude-code",sandbox:"workspace-write"}),end:AgentBrowserStartEnd={reason:"tool",tool:"browser_evaluate"},sentence=agentBrowserStartEndText(end);
+    const meta={source:"app",user:"Local app",user_id:"local-connector"},second="12345678-1234-4321-abcd-123456789014";
+    // A first message that is answered: the agent has a conversation.
+    await f.runtime.deliver(name,{requestId:id,content:"A first question",meta});f.settle();
+    expect(f.store.get(agent.id).threadId).toBe(thread);
+    // The next one is ended by the guard. As the bridge hands it over: no text, and no conversation id of this run.
+    await f.runtime.deliver(name,{requestId:second,content:"Open the page",meta});
+    f.settle(second,{status:"failed",output:"",threadId:undefined,error:sentence,browserGuard:end});
+    expect(f.store.get(agent.id).threadId).toBe(thread);
+    expect(f.store.get(agent.id).turns.find(turn=>turn.id===second)).toMatchObject({status:"failed",output:"",error:sentence});
+    expect(f.events.filter(e=>e.event==="message" && e.data.role==="status").map(e=>e.data.text)).toEqual([sentence]);
+    // After a restart the conversations are brought into a new history: the guarded turn shows its reason there, and no answer.
+    const again:Array<{event:string;data:any}>=[],fresh=new WebChatHistory();
+    const restarted=new FleetWindowsRuntime({owner:{dataDir:f.home},fleet:()=>f.fleet,save:vi.fn(),warn:vi.fn(),removed:vi.fn(),stopping:()=>false,history:fresh,emit:(event,data)=>{again.push({event,data});if(event==="message")fresh.record(data as any);}},{store:f.store,bridge:f.bridge});
+    restarted.importHistory(name);
+    expect(again.filter(e=>e.event==="message" && e.data.role==="status").map(e=>e.data.text)).toEqual([sentence]);
+    expect(again.filter(e=>e.event==="message" && e.data.role==="agent").map(e=>e.data.text)).toEqual(["native reply"]);
+  });
+  it("S-599: when the worker could not make sure that the stopped program has ended, the chat says so after the reason, in the fleet's language",async()=>{
+    const end:AgentBrowserStartEnd={reason:"not-ready"},was=getLocale();
+    try {
+      for (const locale of ["en","zh-TW"] as const) {
+        setLocale(locale);
+        const f=fixture(),{name}=await f.create({cli:"claude-code",sandbox:"workspace-write"});
+        await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta:{source:"app",user:"Local app",user_id:"local-connector"}});
+        f.settle(id,{status:"failed",output:"",threadId:undefined,error:`${agentBrowserStartEndText(end)} ${AGENT_BROWSER_END_UNKNOWN}`,browserGuard:end,outcomeConfirmed:false});
+        const shown=f.events.filter(e=>e.event==="message" && e.data.role==="status").map(e=>String(e.data.text));
+        expect(shown,locale).toEqual([agentBrowserGuardText(end,true)]);
+        expect(shown[0]).toBe(`${agentBrowserGuardText(end)} ${tForLocale(locale,"windows.agent_browser_guard.end_unknown")}`);
+        if (locale==="en") expect(shown[0]).toBe(`${agentBrowserStartEndText(end)} ${AGENT_BROWSER_END_UNKNOWN}`);
+        else { expect(shown[0]).toContain("AgEnD 無法確認它停止的程式是否已經結束。");expect(shown[0]).not.toContain("；"); }
+      }
     } finally { setLocale(was); }
   });
   it("S-599: a message ended by the start guard is never run again by itself: the same id gives the kept turn and starts nothing",async()=>{

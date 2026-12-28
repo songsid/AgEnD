@@ -79,8 +79,10 @@ const SHOWN_TOOL_NAME = /^[A-Za-z0-9_-]{1,96}$/;
  *     is on neither list (a newer Playwright MCP, say: `--allowedTools` does not hide a tool).
  *   - A browser tool of ANY other server (a name with `__browser_` in it) ends the message too: Playwright that
  *     arrived another way, past the two lists AgEnD passes.
- *   - The server must be shown as connected or as failed. A failed server offers nothing, now or later, so the
- *     message runs without a browser; any tool of it that the report names all the same is judged like every other.
+ *   - The server must be shown as connected or as failed, in every row that has its name (a report that named it
+ *     twice, once failed and once still starting, is not ready). A failed server offers nothing, now or later, so
+ *     the message runs without a browser; any tool of it that the report names all the same is judged like every
+ *     other.
  * THE GUARD SEES THE START ONLY. Claude Code also takes a changed tool list during a run, and starts a server again
  * that exited. After the start, the two lists in the arguments are what holds, as before this guard.
  */
@@ -94,47 +96,67 @@ export function agentBrowserStartReport(report: unknown, serverName: string): Ag
     if (tool === null || (name.startsWith(own) && AGENT_BROWSER_TOOLS.includes(tool))) continue;
     return { reason: "tool", tool: SHOWN_TOOL_NAME.test(tool) ? tool : "" };
   }
-  const server = (event.mcp_servers as unknown[]).find(entry => typeof entry === "object" && entry !== null && (entry as { name?: unknown }).name === serverName) as { status?: unknown } | undefined;
-  if (server === undefined) return { reason: "no-report" };
-  return server.status === "connected" || server.status === "failed" ? null : { reason: "not-ready" };
+  const rows = (event.mcp_servers as unknown[]).filter(entry => typeof entry === "object" && entry !== null && (entry as { name?: unknown }).name === serverName) as Array<{ status?: unknown }>;
+  if (rows.length === 0) return { reason: "no-report" };
+  return rows.every(row => row.status === "connected" || row.status === "failed") ? null : { reason: "not-ready" };
 }
 
-/** How much of Claude Code's output is read for a first line before it counts as no report: 256 KB. */
+/** How long a line of Claude Code's output may be, in bytes, before any report has come: 256 KB. A longer one counts as no report. */
 export const AGENT_BROWSER_REPORT_LINE_LIMIT = 256 * 1024;
 /**
  * Reads Claude Code's output as it comes, for a message whose agent browser is on, and says when the message must
- * end (S-599). `read` takes each piece of output in order and answers an end, once, or null.
+ * end (S-599). `read` takes each piece of output in order; `end` is called once when the output has ended. Each
+ * answers an end, once, or null. What they answer depends on the output alone, never on how it was cut into pieces.
+ *   - Every line that is a JSON object is looked at, the last one too when no line end follows it (`end`).
  *   - Every start report is judged by the rule above, also a second one.
  *   - Lines that are no report (a warning, another event of the system) are passed over.
  *   - An `assistant` or `user` event before any report ends the message: the model or a tool is already speaking,
- *     and nobody has said what is offered. So does a first line that grows beyond the limit without ending.
- *   - A program that ends by itself before any report is not this reader's matter: nothing is read then.
+ *     and nobody has said what is offered. So does a line longer than the limit, ended or not, before any report.
+ *   - A program that ends by itself before any report, without the model having spoken, is not this reader's
+ *     matter: nothing is found then, and its own error is shown.
  * It acts AT THE START of a message, not before the model's first turn: Claude Code prints its report only after
  * it has read its prompt (with nothing on its input it prints none and gives up after 3 seconds), and it asks the
  * model right after the report. The caller therefore ends the program on the same call that returns an end.
  */
-export function agentBrowserStartGuard(serverName: string): { read(chunk: string): AgentBrowserStartEnd | null } {
+export function agentBrowserStartGuard(serverName: string): { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } {
   let pending = "", reported = false, ended = false;
-  return { read(chunk: string): AgentBrowserStartEnd | null {
-    if (ended) return null;
-    pending += chunk;
-    for (let at = pending.indexOf("\n"); at >= 0; at = pending.indexOf("\n")) {
-      const line = pending.slice(0, at);
-      pending = pending.slice(at + 1);
-      // Once a report has passed, only a line that could be another report is parsed at all.
-      if (reported && !line.includes('"init"')) continue;
-      let event: { type?: unknown; subtype?: unknown } | null = null;
-      try { const parsed: unknown = JSON.parse(line); if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) event = parsed as { type?: unknown; subtype?: unknown }; } catch { /* not an event */ }
-      if (event === null) continue;
-      let end: AgentBrowserStartEnd | null = null;
-      if (event.type === "system" && event.subtype === "init") { end = agentBrowserStartReport(event, serverName); reported = true; }
-      else if (!reported && (event.type === "assistant" || event.type === "user")) end = { reason: "no-report" };
-      if (end !== null) { ended = true; pending = ""; return end; }
-    }
-    if (!reported && pending.length > AGENT_BROWSER_REPORT_LINE_LIMIT) { ended = true; pending = ""; return { reason: "no-report" }; }
-    return null;
-  } };
+  const done = (end: AgentBrowserStartEnd): AgentBrowserStartEnd => { ended = true; pending = ""; return end; };
+  /** One whole line. Null: nothing to end for. */
+  const judge = (line: string): AgentBrowserStartEnd | null => {
+    if (!reported && Buffer.byteLength(line) > AGENT_BROWSER_REPORT_LINE_LIMIT) return { reason: "no-report" };
+    let event: { type?: unknown; subtype?: unknown } | null = null;
+    try { const parsed: unknown = JSON.parse(line); if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) event = parsed as { type?: unknown; subtype?: unknown }; } catch { /* not an event */ }
+    if (event === null) return null;
+    if (event.type === "system" && event.subtype === "init") { reported = true; return agentBrowserStartReport(event, serverName); }
+    return !reported && (event.type === "assistant" || event.type === "user") ? { reason: "no-report" } : null;
+  };
+  return {
+    read(chunk: string): AgentBrowserStartEnd | null {
+      if (ended) return null;
+      pending += chunk;
+      for (let at = pending.indexOf("\n"); at >= 0; at = pending.indexOf("\n")) {
+        const line = pending.slice(0, at);
+        pending = pending.slice(at + 1);
+        const end = judge(line);
+        if (end !== null) return done(end);
+      }
+      // A line that has not ended yet and is already too long: the same answer as when its end comes.
+      return !reported && Buffer.byteLength(pending) > AGENT_BROWSER_REPORT_LINE_LIMIT ? done({ reason: "no-report" }) : null;
+    },
+    end(): AgentBrowserStartEnd | null {
+      if (ended) return null;
+      const last = pending;
+      ended = true; pending = "";
+      return last === "" ? null : judge(last);
+    },
+  };
 }
+
+/**
+ * Added to the guard's sentence when the worker could not make sure that the program it stopped has ended: its
+ * agent then stays blocked until a person has looked (`windows.agent_browser_guard.end_unknown` in locale.ts).
+ */
+export const AGENT_BROWSER_END_UNKNOWN = "AgEnD could not make sure that the program it stopped has ended. Check this computer's processes before you unlock this agent.";
 
 /**
  * What a person reads when a message was ended by that guard, in English. AgEnD's own side shows it in the fleet's

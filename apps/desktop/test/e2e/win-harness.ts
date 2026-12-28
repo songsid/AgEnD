@@ -50,8 +50,19 @@ async function waitFor<T>(what: string, read: () => T | Promise<T>, good: (value
     await sleep(250);
   }
 }
-const within = <T>(what: string, work: Promise<T>, ms = 15_000): Promise<T> =>
-  Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} did not answer in ${ms} ms`)), ms))]);
+const within = <T>(what: string | (() => string), work: Promise<T>, ms = 15_000): Promise<T> =>
+  Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${typeof what === "function" ? what() : what} did not answer in ${ms} ms`)), ms))]);
+/**
+ * Which page it was, for the error of a page that did not answer: whether it was still loading at that moment, and
+ * its address without query and fragment (a sign-in code would stand there). Asked only when the time has run out.
+ * No longer time and no second try go with this: a page that does not answer is to be seen, not hidden.
+ */
+const pageSeen = (contents: { getURL(): string; isLoading(): boolean }) => (): string => {
+  let at = "an address that cannot be read", loading = "loading or not: not known";
+  try { const url = new URL(contents.getURL()); at = `${url.origin}${url.pathname}`; } catch { /* as said */ }
+  try { loading = contents.isLoading() ? "still loading" : "not loading"; } catch { /* the page is gone */ }
+  return `a page (${loading}, at ${at})`;
+};
 
 /**
  * What is known at the moment something goes wrong, written to files: this machine is seen only through them. The
@@ -101,7 +112,7 @@ async function main(): Promise<void> {
     const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets];
     for (const contents of webContents.getAllWebContents()) {
       if (contents.getURL() === "") continue;
-      const shown = await within("a page", contents.executeJavaScript(`JSON.stringify([location.href, document.title, document.documentElement ? document.documentElement.innerText : "",
+      const shown = await within(pageSeen(contents), contents.executeJavaScript(`JSON.stringify([location.href, document.title, document.documentElement ? document.documentElement.innerText : "",
         ...Array.from(document.querySelectorAll("input,textarea")).map(el => el.value)])`, true) as Promise<string>);
       if (secrets.some(secret => shown.includes(secret) || contents.getURL().includes(secret))) return false;
     }

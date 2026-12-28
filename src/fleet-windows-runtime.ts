@@ -38,9 +38,11 @@ import { RequestContextInputDeferred, type RequestContextLocalTurns, type Reques
  * the fleet's language. The English form is the one kept with the turn (`agentBrowserStartEndText`); a test holds
  * the two the same.
  */
-export function agentBrowserGuardText(end: AgentBrowserStartEnd): string {
-  if (end.reason === "tool") return end.tool ? t("windows.agent_browser_guard.tool", end.tool) : t("windows.agent_browser_guard.tool_unnamed");
-  return t(end.reason === "not-ready" ? "windows.agent_browser_guard.not_ready" : "windows.agent_browser_guard.no_report");
+export function agentBrowserGuardText(end: AgentBrowserStartEnd, endUnknown = false): string {
+  const why = end.reason === "tool" ? (end.tool ? t("windows.agent_browser_guard.tool", end.tool) : t("windows.agent_browser_guard.tool_unnamed"))
+    : t(end.reason === "not-ready" ? "windows.agent_browser_guard.not_ready" : "windows.agent_browser_guard.no_report");
+  // The worker could not make sure that the program it stopped has ended: the agent stays blocked, and the person is told to look.
+  return endUnknown ? `${why} ${t("windows.agent_browser_guard.end_unknown")}` : why;
 }
 
 export interface FleetWindowsRuntimeHost {
@@ -387,7 +389,7 @@ export class FleetWindowsRuntime {
     const projection=this.host.projectRequestContextOutput?.(name,task,completion);
     if(!projection||!completion.current())return null;
     return {messageId:`native:${task.id}:reply`,role:task.status==="completed"?"agent":"status",sender:this.config(name)?.display_name||agent.name,
-      text:task.status==="completed"?task.output||"(No text output)":[task.output,task.browserGuard?agentBrowserGuardText(task.browserGuard):task.error||task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt).toISOString(),...projection};
+      text:task.status==="completed"?task.output||"(No text output)":[task.output,task.browserGuard?agentBrowserGuardText(task.browserGuard, task.outcomeConfirmed === false):task.error||task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt).toISOString(),...projection};
   }
   /** Idempotently bring existing native conversations into shared chat history and search. */
   importHistory(instance?:string): void {
@@ -517,7 +519,7 @@ export class FleetWindowsRuntime {
       const replyId=`native:${task.id}:reply`;
       if (!this.host.history?.findByMessageId(name,replyId)) {
         if(execInput){try{const projected=this.scopedOutput(name,agent,task);if(projected)this.host.emit("message",{instance:name,...projected});}catch(error){this.host.warn?.("Native scoped output remains unresolved",error);}}
-        else this.host.emit("message",{instance:name,role:task.status === "completed" ? "agent" : "status",sender:this.config(name)?.display_name || agent.name,text:task.status === "completed" ? task.output || "(No text output)" : [task.output,task.browserGuard ? agentBrowserGuardText(task.browserGuard) : task.error || task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt ?? Date.now()).toISOString(),messageId:replyId});
+        else this.host.emit("message",{instance:name,role:task.status === "completed" ? "agent" : "status",sender:this.config(name)?.display_name || agent.name,text:task.status === "completed" ? task.output || "(No text output)" : [task.output,task.browserGuard ? agentBrowserGuardText(task.browserGuard, task.outcomeConfirmed === false) : task.error || task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt ?? Date.now()).toISOString(),messageId:replyId});
       }
       this.changed(name);settled({...task,reportedCorrelationIds});
       }finally{this.settling--;}
