@@ -1876,7 +1876,7 @@ function makeHubThreadEntry(key, doc, name, panelKey, extra, initialSink) {
     onEmpty: (v) => e.sink?.setEmpty?.(v),
     canReply: (x) => (e.sink?.extra?.canReply ? e.sink.extra.canReply(x) : false),
     // #3226 E: an HTML page opens in the room's side panel, at the Hub's own preview address (hub-preview.js).
-    setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, codeWrap: storedCodeWrap, notice: (text) => toast(text, false),
+    setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, codeWrap: storedCodeWrap, notice: (text, ok = false) => toast(text, ok),
     panel: roomPanelOpts(panelKey),
     clickReplyButton: (id, index) => {
       const st = e.sink?.store; if (!st) return;

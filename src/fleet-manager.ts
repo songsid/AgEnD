@@ -26187,9 +26187,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.queueDeliveryStatusReaction(adapter, key, chatId, messageId, statusEmoji, threadId, status, status === "received" ? receivedAt : undefined);
   }
 
+  /** Web-only evidence. Platform reactions keep their existing confirmation semantics. */
+  reportCliStage(instanceName: string, messageId: string, stage: "handed" | "consumed"): void {
+    if (isWebMessageId(messageId)) this.reportWebDelivery(instanceName, messageId, stage);
+  }
+
   /** One delivery report for a web user's message: recorded with it, and sent to the pages when it moved. */
-  private reportWebDelivery(instanceName: string, messageId: string, status: DeliveryStatus): void {
-    if (status !== "queued" && status !== "processing" && status !== "delivered" && status !== "failed") return;
+  private reportWebDelivery(instanceName: string, messageId: string, status: DeliveryStatus | "handed" | "consumed"): void {
+    if (status !== "handed" && status !== "consumed" && status !== "queued" && status !== "processing" && status !== "delivered" && status !== "failed") return;
     const m = this.webChatHistory.setDelivery(instanceName, messageId, status);
     if (m) this.emitSseEvent("delivery", { instance: instanceName, messageId, delivery: m.delivery, ...(m.sentAt ? { sentAt: m.sentAt } : {}), ...(m.steer ? { steer: m.steer } : {}), ...(m.retry ? { boot: m.boot, id: m.id, retry: m.retry } : {}) });
   }

@@ -53,7 +53,7 @@ export async function dropChatCopy(idb = globalThis.indexedDB) {
 }
 
 // ── What is kept ──
-const STEERED = new Set(["added", "interrupted", "sent", "unsupported", "refused", "held", "held_unverified"]), TICKED = new Set(["queued", "processing", "delivered"]);
+const STEERED = new Set(["added", "interrupted", "sent", "unsupported", "refused", "held", "held_unverified"]), TICKED = new Set(["queued", "processing", "delivered", "handed", "consumed"]);
 /**
  * M-5573: what places and marks a person's message in the thread (#3731): when it was handed over, how its interjection went, that it still waits. The tick only
  * beside one of those marks: there it takes part in how the line wraps. Never the message's own id, so nothing can be sent or resent from the copy.
@@ -61,7 +61,7 @@ const STEERED = new Set(["added", "interrupted", "sent", "unsupported", "refused
 function placeOf(m) {
   if (m.role !== "user") return {};
   const steer = STEERED.has(m.steer), at = typeof m.sentAt === "string" && m.sentAt.length <= 64 && Number.isFinite(Date.parse(m.sentAt));
-  return { ...(at ? { sentAt: m.sentAt } : {}), ...(steer ? { steer: m.steer } : {}), ...(TICKED.has(m.delivery) && (steer || m.delivery === "queued") ? { delivery: m.delivery } : {}) };
+  return { ...(at ? { sentAt: m.sentAt } : {}), ...(steer ? { steer: m.steer } : {}), ...(TICKED.has(m.delivery) && (steer || m.delivery === "queued" || m.delivery === "handed" || m.delivery === "consumed") ? { delivery: m.delivery } : {}) };
 }
 /** A message as it is kept, or null for one that never is: AgEnD's own (sign-in codes, approval cards, notices), and any without text to keep. */
 export function keepable(m) {

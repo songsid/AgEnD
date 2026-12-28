@@ -49,20 +49,23 @@ export interface WebChatGoneAttachment { gone: true; kind: "photo" | "document";
  * Telegram message shows as reactions: waiting behind another message, handed to the agent, taken up by it,
  * or not delivered; and `cancelled` when a Stop dropped it while it was still waiting.
  */
-export type WebDeliveryState = "queued" | "processing" | "delivered" | "failed" | "cancelled";
+export type WebDeliveryState = "queued" | "handed" | "consumed" | "processing" | "delivered" | "failed" | "cancelled";
 
 /**
  * Ranks for the order a message moves through. Events can arrive late or twice (a queued after the spawn
- * settles, a retry): a tick never moves back. `delivered` and `failed` are final; `cancelled` is not, since
+ * settles, a retry): a tick never moves back. Only consumption proof upgrades `delivered`. A cancellation is provisional since
  * a Stop races a delivery already under way — what the agent actually got wins.
  */
-const DELIVERY_RANK: Record<WebDeliveryState, number> = { queued: 1, processing: 2, cancelled: 3, delivered: 4, failed: 4 };
+// Explicit queue evidence supersedes a racing Stop or a best-effort confirmation.
+// A later failed handoff can still settle as failed. Mirror in chat-render.js.
+const DELIVERY_RANK: Record<WebDeliveryState, number> = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, consumed: 5, failed: 5 };
 
 /** The state after `next` arrives at a message in `prev`; `prev` itself when `next` would move it back. */
 export function nextDeliveryState(prev: WebDeliveryState | undefined, next: WebDeliveryState): WebDeliveryState | undefined {
   // Own keys only: "__proto__" or "constructor" is in every object, and is no state.
   if (!Object.hasOwn(DELIVERY_RANK, next)) return prev;
   if (prev === undefined || !Object.hasOwn(DELIVERY_RANK, prev)) return next;
+  if (prev === "delivered" && next === "failed") return prev;
   return DELIVERY_RANK[next] > DELIVERY_RANK[prev] ? next : prev;
 }
 
@@ -1158,11 +1161,11 @@ export class WebChatHistory {
     const next = nextDeliveryState(m.delivery, state);
     if (next === m.delivery) return null;
     // A message that waited and is now with the agent: its place in the thread is this moment.
-    if (m.delivery === "queued" && !m.sentAt && (next === "processing" || next === "delivered")) m.sentAt = new Date().toISOString();
+    if (m.delivery === "queued" && !m.sentAt && (next === "processing" || next === "handed" || next === "consumed" || next === "delivered")) m.sentAt = new Date().toISOString();
     m.delivery = next; this.ticked(m);
     if (m.retry) {
       if (next === "failed") { m.retry.failedAt = Date.now(); delete m.retry.acknowledged; }
-      if (next === "delivered") { delete m.retry.failedAt; delete m.retry.acknowledged; }
+      if (next === "delivered" || next === "consumed") { delete m.retry.failedAt; delete m.retry.acknowledged; }
     }
     this.persist(instance);
     return m;
@@ -1459,7 +1462,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (role === "user" && r.retry && typeof r.retry === "object") {
     const saved = r.retry as Record<string, unknown>, retry = retryInfo(saved.info);
     if (retry?.failedAt && typeof saved.messageId === "string" && (isWebMessageId(saved.messageId) || nativeHistoryMessageId(saved.messageId, role)) && saved.messageId.length <= 64
-      && typeof saved.delivery === "string" && ["queued", "processing", "failed", "cancelled"].includes(saved.delivery)
+      && typeof saved.delivery === "string" && ["queued", "processing", "handed", "failed", "cancelled"].includes(saved.delivery)
       && (message.from ? retry.owner === message.from : retry.owner === "web:operator")) {
       message.retry = retry; message.messageId = saved.messageId; message.delivery = saved.delivery as WebDeliveryState;
     }

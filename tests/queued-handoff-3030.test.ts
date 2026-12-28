@@ -157,9 +157,11 @@ function makeDaemon(root: string, screen: (s: Screen) => string, transcript: str
   vi.spyOn(daemon, "paneReadinessForDelivery").mockResolvedValue("busy");
   vi.spyOn(daemon, "waitForPaneReadyForDelivery").mockResolvedValue(true);
   vi.spyOn(daemon, "probeBlockingDialog").mockResolvedValue({ state: "clear" });
+  const stages: string[] = [];
+  daemon.on("message_cli_stage", (data: { stage: string }) => stages.push(data.stage));
   const events: Array<[string, unknown]> = [];
   for (const e of ["message_confirmed", "message_failed", "human_handoffs_unsettled"]) daemon.on(e, (d: unknown) => events.push([e, d]));
-  return { daemon, tmux, s, instanceDir, events };
+  return { daemon, tmux, s, instanceDir, events, stages };
 }
 
 const personMeta = (over: Record<string, string> = {}) => ({
@@ -200,7 +202,9 @@ describe("a person's message handed to a busy Claude", () => {
     expect(r.watches[0].wire).toBe(wire);
     // The running turn's interrupted-turn marker is not overwritten by a message only queued (#1209).
     expect(existsSync(join(r.instanceDir, "in-flight-turn.json"))).toBe(false);
+    expect(r.stages).toEqual(["handed"]);
     r.watches[0].consumed("turn", "transcript-consumed:user-entry");
+    expect(r.stages).toEqual(["handed", "consumed"]);
     expect(r.events).toEqual([["message_confirmed", { chatId: "chat", messageId: "m1" }]]);
     expect(r.store.list()).toEqual([]);
   });
@@ -294,6 +298,7 @@ describe("a person's message handed to a busy Claude", () => {
       onIdleWait: dir => { onRecordAtWait = new QueuedHandoffStore(dir).list().length; } });
     expect(r.daemon.controlClient.waitUntilIdle).toHaveBeenCalledTimes(1);
     expect(onRecordAtWait).toBe(0);
+    expect(r.stages).toEqual([]);
     expect(r.store.list()).toEqual([]);
     expect(r.watches).toEqual([]);
     expect(r.events.filter(([e]) => e === "message_confirmed")).toEqual([]);
