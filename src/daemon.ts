@@ -130,7 +130,7 @@ import { consumedWatches } from "./delivery-consumed-watch.js";
 import { DeliveryStepLog, type DeliveryTimes } from "./delivery-steps.js";
 import { queueResumePolicyForAttempt } from "./delivery-queue-evidence.js";
 import { markerConsumed, scanTranscriptForDeliveryMarker, type TranscriptMarkerKind, type TranscriptNeedle } from "./delivery-reconciliation.js";
-import { QUEUED_HANDOFF_MAX_REDELIVERIES, QueuedHandoffStore, type QueuedHandoff, type RuntimeQueuedHandoff } from "./queued-handoffs.js";
+import { QUEUED_HANDOFF_MAX_REDELIVERIES, QueuedHandoffStore, type LocalQueuedHandoff, type QueuedHandoff, type RuntimeQueuedHandoff } from "./queued-handoffs.js";
 import { measureSyncWork, noteSyncWork } from "./sync-work-attribution.js";
 import { TranscriptDeltaReader, type TranscriptLook } from "./transcript-delta-reader.js";
 import type { NativePaneLifecycle } from "./native-pane-lifecycle.js";
@@ -2174,6 +2174,8 @@ export class Daemon extends EventEmitter {
    * user message which arrives immediately afterwards.
    */
   private queueStop?: "clearing" | "blocked";
+  private queueStopEpoch?: number;
+  private delayedQueueStop?: { current: () => boolean; resume: () => Promise<void> };
   private deliveryEpoch = 0;
   /** Mutual exclusion for *every* write into the pane, whichever subsystem it
    *  comes from. See PaneWriteLock for why interleaving is destructive. */
@@ -6462,61 +6464,110 @@ export class Daemon extends EventEmitter {
       return;
     }
     const holder = this.handoffHolder();
-    const entries = this.handoffStore().list().filter(e => e.backend === "antigravity" && e.holder === holder
-      && !e.runtime && !e.unwritten && e.queueSource);
+    const entries = this.handoffStore().list().filter((e): e is LocalQueuedHandoff => e.backend === "antigravity" && e.holder === holder
+      && !e.runtime && !e.unwritten && !!e.queueSource);
     if (!entries.length) { await this.sendCancelKey(); return; }
 
     // Escape must still interrupt promptly. Fence delivery synchronously, then take
     // the write lock for the restored composer, never for the interrupt itself.
     const session = backend.busyQueueSession(), windowId = tmux.getWindowId();
-    const fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
+    // The Stop owns the restored draft, not a delivery. Another Stop fences
+    // deliveries again but must not invalidate this same pane's cleanup.
+    const fence = this.launchFenceEpoch;
+    this.queueStopEpoch = this.deliveryEpoch;
     const current = () => !!session && !!windowId && this.backend === backend && this.tmux === tmux
       && this.handoffHolder() === holder && tmux.getWindowId() === windowId && this.launchFenceEpoch === fence
-      && this.deliveryEpoch === epoch && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen
+      && this.deliveryEpoch === this.queueStopEpoch && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen
       && backend.busyQueueSession?.() === session;
-    this.queueStop = "clearing";
-    let cleared = false;
-    try {
-      if (!await this.sendCancelKey() || !current()) return;
-      cleared = await this.paneWriteLock.run(async () => {
-        if (!current() || !backend.readInputRow || !backend.busyQueueDraft) return false;
-        // The CLI may still be painting the old (empty) box. Only a complete,
-        // ordered draft of this session's recorded wires authorizes clear keys.
-        const pending = entries.filter(e => !e.runtime && !e.unwritten && e.queueSource?.sessionId === session);
-        const owns = () => current() && pending.every(e => this.handoffStore().get(e.id)?.wire === e.wire);
-        for (let i = 0; i < 40 && current(); i++) {
-          await new Promise(r => setTimeout(r, 75));
-          if (!current()) return false;
-          const pane = await tmux.capturePane();
-          if (!current()) return false;
-          const box = backend.readInputRow(pane);
-          if (!box || box.queued || !box.text) continue;
-          // Already-consumed records may still be waiting for their watch.
-          const start = pending.findIndex(e => box.text.startsWith(e.marker));
-          if (start < 0) return false;
-          pending.splice(0, start);
-          if (pending.some(e => !e.wire?.startsWith(e.marker))) return false;
-          const wire = pending.map(e => e.wire).join("\n");
-          if (!owns() || !backend.busyQueueDraft(pane, wire)) return false;
-          if (await this.clearRestoredInputDraft(false, owns, wire) !== "clear" || !owns()) return false;
-          const after = backend.readInputRow(await tmux.capturePane());
-          if (!owns() || !after || after.text || after.collapsedPastes || after.queued) return false;
-          for (const entry of pending) {
-            if (!this.handoffStore().remove(entry.id)) return false;
-            const status = channelStatus(entry.meta);
-            if (status) this.emit("message_cli_stage", { ...status, stage: "dropped" });
-          }
-          return true;
-        }
-        return false;
-      });
-    } finally {
-      this.queueStop = cleared ? undefined : "blocked";
-      if (!cleared) {
-        this.logger.warn("Could not verify the restored input after Stop; delivery held until idle with an empty composer");
-        for (const entry of entries) this.noteCancelledHuman(entry.meta);
+    // The transcript may be ahead of the normal receipt watch when Stop
+    // races a drain. Recheck the record after the asynchronous read.
+    const settleTaken = async (entry: LocalQueuedHandoff) => {
+      if (!current() || !this.handoffStore().get(entry.id)) return;
+      if (await queueRestartProof(entry) !== "user" || !current()) return;
+      const saved = this.handoffStore().get(entry.id);
+      if (saved?.holder === holder && saved.wire === entry.wire) {
+        this.settleQueuedHandoff(entry, "taken", "stop-transcript:user");
       }
+    };
+    const restore = async (interrupt: boolean): Promise<void> => {
+      this.delayedQueueStop = undefined;
+      this.queueStop = "clearing";
+      let cleared = false;
+      try {
+        if ((interrupt && !await this.sendCancelKey()) || !current()) return;
+        cleared = await this.paneWriteLock.run(async () => {
+          if (!current() || !backend.readInputRow || !backend.busyQueueDraft) return false;
+          // The CLI may still be painting the old (empty) box. Only a complete,
+          // ordered draft of this session's recorded wires authorizes clear keys.
+          const pending = entries.filter(e => e.queueSource?.sessionId === session);
+          for (let i = 0; i < 40 && current(); i++) {
+            if (interrupt || i > 0) await new Promise(r => setTimeout(r, 75));
+            if (!current()) return false;
+            const pane = await tmux.capturePane();
+            if (!current()) return false;
+            const box = backend.readInputRow(pane);
+            if (!box || box.queued || !box.text) continue;
+            // Already-consumed records may still be waiting for their watch.
+            const start = pending.findIndex(e => box.text.startsWith(e.marker));
+            if (start < 0) return false;
+            const restored = pending.slice(start);
+            if (restored.some(e => !e.wire?.startsWith(e.marker))) return false;
+            const wire = restored.map(e => e.wire).join("\n");
+            if (!backend.busyQueueDraft(pane, wire)) return false;
+            const owns = () => current() && restored.every(e => this.handoffStore().get(e.id)?.wire === e.wire);
+            if (!owns()) return false;
+            if (await this.clearRestoredInputDraft(false, owns, wire) !== "clear" || !owns()) return false;
+            const after = backend.readInputRow(await tmux.capturePane());
+            if (!owns() || !after || after.text || after.collapsedPastes || after.queued) return false;
+            for (const entry of restored) {
+              await settleTaken(entry);
+              if (!current()) return false;
+              if (!this.handoffStore().get(entry.id)) continue;
+              if (!this.handoffStore().remove(entry.id)) return false;
+              const status = channelStatus(entry.meta);
+              if (status) this.emit("message_cli_stage", { ...status, stage: "dropped" });
+            }
+            return true;
+          }
+          for (const entry of pending) await settleTaken(entry);
+          if (current() && pending.length && pending.every(e => !this.handoffStore().get(e.id))) {
+            const box = backend.readInputRow(await tmux.capturePane());
+            return current() && !!box && !box.text && !box.collapsedPastes && !box.queued;
+          }
+          // No draft appeared yet. Release the lock and wait for the pane
+          // monitor. Never repeat Escape or retry a failed clear sequence.
+          if (current()) this.delayedQueueStop = {
+            current: () => current() && pending.some(e => this.handoffStore().get(e.id)?.wire === e.wire),
+            resume: () => restore(false),
+          };
+          return false;
+        });
+      } finally {
+        this.queueStop = cleared ? undefined : "blocked";
+        if (!cleared) {
+          this.logger.warn("Could not verify the restored input after Stop; delivery held until idle with an empty composer");
+          // This is a delivery hold, not evidence that a handed message failed.
+          if (interrupt) this.emit("queue_stop_blocked");
+        }
+      }
+    };
+    await restore(true);
+  }
+
+  private observeQueueStop(pane: string, idle: boolean): void {
+    if (this.queueStop !== "blocked") return;
+    const box = this.backend?.readInputRow?.(pane);
+    const delayed = this.delayedQueueStop;
+    if (delayed?.current()) {
+      // An empty frame can precede the restore. A populated frame only
+      // wakes the verifier; it re-reads under the lock before any key.
+      if (idle && box?.text && !box.queued) {
+        void delayed.resume().catch(err => this.logger.warn({ err }, "Could not verify a late Stop draft"));
+      }
+      return;
     }
+    this.delayedQueueStop = undefined;
+    if (idle && box && !box.queued && !box.text && !box.collapsedPastes) this.queueStop = undefined;
   }
 
   /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
@@ -6650,9 +6701,11 @@ export class Daemon extends EventEmitter {
         this.handoffStore().remove(entry.id);
       }
     } catch (err) { this.logger.warn({ err }, "Could not clear queued hand-off records on cancel"); }
+    const sameStop = this.queueStop === "clearing" && this.queueStopEpoch === this.deliveryEpoch;
     this.deliveryEpoch = fleetEpoch === undefined
       ? this.deliveryEpoch + 1
       : Math.max(this.deliveryEpoch, fleetEpoch);
+    if (sameStop) this.queueStopEpoch = this.deliveryEpoch;
     this.hubContactAdmissions?.clear();
     this.cancelCapacityNudge("the user cancelled");
     this.publishWorkingState("cancelled");
@@ -8531,10 +8584,7 @@ export class Daemon extends EventEmitter {
     this.noteWorkSeen(snapshot, pane);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
-    if (this.queueStop === "blocked" && snapshot.state === "idle" && typeof pane === "string") {
-      const box = this.backend?.readInputRow?.(pane);
-      if (box && !box.queued && !box.text && !box.collapsedPastes) this.queueStop = undefined;
-    }
+    if (this.queueStop === "blocked" && typeof pane === "string") this.observeQueueStop(pane, snapshot.state === "idle");
     this.instanceState = snapshot.state;
     this.acceptedInstanceSnapshot = { ...snapshot };
     // Reuse an already-captured pane and the backend's pure parser, never capture for the journal.

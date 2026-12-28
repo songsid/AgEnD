@@ -1263,6 +1263,9 @@ export class InstanceLifecycle {
       if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, data.chatId, data.messageId, "failed", data.threadId);
       else this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "failed", data.threadId);
     }, this.ctx.logger, `daemon.message_failed[${name}]`));
+    daemon.on("queue_stop_blocked", safeHandler(() => {
+      this.ctx.notifyInstanceTopic(name, t("delivery.queue_stop_blocked", name));
+    }, this.ctx.logger, `daemon.queue_stop_blocked[${name}]`));
     // #2770: a cancel dropped these before they reached the CLI. Each is marked ❌ and the person is told once, instead of
     // the messages quietly ending "uncertain".
     daemon.on("human_messages_cancelled", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {
