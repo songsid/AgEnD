@@ -299,7 +299,7 @@ try {
       const really = (() => { try { return realpathSync.native(folder); } catch { return folder; } })(), needles = [...new Set([folder, really])].join("|");
       const junction = join(scratch, "leads-into-the-folder");
       symlinkSync(join(folder, "data", "localappdata"), junction, "junction");
-      const first = addressed(look(needles));
+      const beforeRefusals = addressed(look(needles));
       const refusals = {
         "another host": throughCmd("https://example.invalid/cai/oauth/authorize?code=true&state=made-up", asClaudeCode),
         "http": throughCmd("http://claude.com/cai/oauth/authorize?code=true&state=made-up", asClaudeCode),
@@ -313,7 +313,7 @@ try {
       await sleep(3000);
       const afterRefusals = addressed(look(needles));
       check("the opener refuses what is not Claude's sign-in address, and any address when a kept folder is missing, the folder's own, a junction into it, or without a drive: exit 3 and not a word. A look before and one after find no browser that holds one of the made-up addresses (a hand-over to a browser that was already open is not looked for)",
-        Object.values(refusals).every(one => one.exit === 3 && one.silent) && first !== null && first.length === 0 && afterRefusals !== null && afterRefusals.length === 0, { refusals, twoSpellings: really !== folder, before: namesOf(first), after: namesOf(afterRefusals) });
+        Object.values(refusals).every(one => one.exit === 3 && one.silent) && beforeRefusals !== null && beforeRefusals.length === 0 && afterRefusals !== null && afterRefusals.length === 0, { refusals, twoSpellings: really !== folder, before: namesOf(beforeRefusals), after: namesOf(afterRefusals) });
 
       // What does Claude Code do when the program in BROWSER ends with an error? If it then opened a browser its
       // own way, every refusal above would bring the browser back into the folder. Measured with a stand-in that
