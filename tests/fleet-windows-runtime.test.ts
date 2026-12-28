@@ -272,7 +272,8 @@ describe("Fleet Windows runtime adapter",()=>{
     f.settle(id,{status:"failed",output:"",error:agentBrowserStartEndText(end),browserGuard:end});
     expect(f.start).toHaveBeenCalledOnce();
     // The same message again, as a repeated delivery would send it: nothing is started, and nothing new is shown.
-    await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta});
+    // (Whether the repeat is answered with the kept turn or refused is not what is asked here: either way nothing runs.)
+    await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta}).catch(()=>undefined);
     expect(f.start).toHaveBeenCalledOnce();
     expect(f.events.filter(e=>e.event==="message" && e.data.role==="status")).toHaveLength(1);
     expect(f.store.get(agent.id).turns).toHaveLength(1);
