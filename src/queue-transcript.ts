@@ -1,6 +1,7 @@
 /** The native queue holds a draft until the CLI writes a user entry. Only the
  * current launch's conversation can prove that transition. Never pick the
  * newest transcript in the folder, where two agents can share a workspace. */
+import { openCodeCheckpoint, openCodeReader } from "./opencode2-queue.js";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,7 +16,9 @@ export async function queueCheckpoint(input: {
   backend: string; instanceDir: string; cwd: string; sessionId: string | null; current(): boolean;
 }): Promise<{ path: string; offset: number; queueSource: QueueSource } | null> {
   const { sessionId, backend } = input;
-  if (!sessionId || !AGY_UUID_RE.test(sessionId) || !input.current()) return null;
+  if (!sessionId || !input.current()) return null;
+  if (backend === "opencode2") return openCodeCheckpoint(sessionId);
+  if (!AGY_UUID_RE.test(sessionId)) return null;
   const grok = backend === "grok" ? await checkpointGrokDelivery(input) : null;
   const path = backend === "antigravity"
     ? join(antigravityAgentHome(input.instanceDir), "brain", sessionId, ".system_generated", "logs", "transcript.jsonl")
@@ -37,7 +40,8 @@ export async function queueCheckpoint(input: {
   } catch { return null; }
 }
 
-export function queueReader(entry: LocalQueuedHandoff): TranscriptDeltaReader {
+export function queueReader(entry: LocalQueuedHandoff) {
+  if (entry.backend === "opencode2") return openCodeReader(entry);
   const source = entry.queueSource;
   if (!source || !AGY_UUID_RE.test(source.sessionId)) throw Error("Missing queue transcript identity");
   return new TranscriptDeltaReader(entry.path, entry.offset, entry.backend,

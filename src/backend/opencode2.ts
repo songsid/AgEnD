@@ -1,3 +1,5 @@
+import { busyQueueReleases } from "../cli-registry.js";
+import { displayWidth } from "../ls-rows.js";
 import { emptyOpenCodeComposer } from "./opencode-composer.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -179,18 +181,19 @@ export function openCode2PermissionCard(styledPane: string): RemoteQuestionCard 
 
 export class OpenCode2Backend implements CliBackend {
   readonly binaryName = "opencode2";
-  private binary?: { path: string; identity: string };
+  private binary?: { path: string; identity: string; version: string };
   private session: string | null = null;
   private content?: string;
   constructor(private readonly instanceDir: string) {}
 
   async assertLaunchSupported(): Promise<void> {
     this.binary = undefined;
+    this.session = null;
     this.content = undefined;
     const found = await discoverOpenCode2({ fresh: true });
     const stamp = found && identity(found.path);
     if (!found || !stamp) throw new UnsupportedCliError(t("opencode2.unverified"));
-    this.binary = { path: found.path, identity: stamp };
+    this.binary = { path: found.path, identity: stamp, version: found.version };
   }
 
   private executable(): string {
@@ -247,6 +250,55 @@ export class OpenCode2Backend implements CliBackend {
       const id = readFileSync(join(this.instanceDir, "session-id"), "utf8").trim();
       return /^ses_[A-Za-z0-9]{26}$/.test(id) ? id : null;
     } catch { return null; }
+  }
+
+  busyQueueSession(): string | null {
+    const bin = this.binary;
+    return bin && busyQueueReleases("opencode2")?.includes(bin.version) && identity(bin.path) === bin.identity
+      ? this.session : null;
+  }
+
+  busyQueueFits(wire: string): boolean {
+    const rows = wire.split("\n");
+    // Before pasting, require literal cells we can compare against the pane.
+    // Other text (including tabs, controls and composed glyphs) waits for idle.
+    // OpenCode 2.5.1 collapsed a 151-character paste to [Pasted ~2 lines].
+    // Count the marker and newline too. All accepted characters are in the BMP.
+    if (wire.length > 150) return false;
+    return rows.length <= 2 && rows.every(row => /^[ -~\u3001-\u3002\u4e00-\u9fff\uff01-\uff5e]+$/u.test(row)
+      && row.trimEnd() === row && displayWidth(row) <= 108);
+  }
+
+  busyQueueInput(pane: string) {
+    // The 120-column pane has a 115-cell bottom rule after the left border.
+    const rule = pane.trimEnd().split(/\r?\n/).at(-2);
+    return rule && /^  ╹▀{115,}$/.test(rule) && openCode2Busy.test(pane) && emptyOpenCodeComposer(pane)
+      ? { text: "", collapsedPastes: 0 } : null;
+  }
+
+  busyQueueDraft(pane: string, wire: string): boolean {
+    if (!openCode2Busy.test(pane) || !this.busyQueueFits(wire)) return false;
+    const rows = pane.trimEnd().split(/\r?\n/);
+    rows.pop();
+    if (!/^  ╹▀+$/.test(rows.pop() ?? "") || !/^  ┃  \S.* · \S/.test(rows.pop() ?? "") || rows.pop() !== "  ┃") return false;
+    for (const line of wire.split("\n").reverse()) if (rows.pop() !== (line ? "  ┃  " + line : "  ┃")) return false;
+    return rows.pop() === "  ┃" && rows.pop()?.trim() === "";
+  }
+
+  // Only a user bubble directly above an empty composer can acknowledge
+  // handoff. The database must still prove consumption of the whole wire.
+  readTakenMarkers(pane: string): string[] {
+    if (!this.busyQueueInput(pane)) return [];
+    const rows = pane.trimEnd().split(/\r?\n/).slice(0, -6);
+    while (rows.at(-1)?.trim() === "") rows.pop();
+    if (rows.pop() !== "  ┃") return [];
+    // Interior blank lines look like padding. Walk only this contiguous
+    // frame and accept a marker solely on its first content row.
+    let first = rows.length;
+    while (first > 0 && (rows[first - 1] === "  ┃" || rows[first - 1]?.startsWith("  ┃  "))) first--;
+    if (rows[first] !== "  ┃") return [];
+    const marker = rows[first + 1]?.slice(5) ?? "";
+    return /^\[(?:(?:hid|agend-human-id):hmsg-|agend-delivery-id:)[\da-f-]+\]$/.test(marker) ? [marker] : [];
   }
 
   workingSessionId(): string | null { return this.session; }
