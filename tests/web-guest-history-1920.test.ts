@@ -41,6 +41,16 @@ function guestOf(history: WebChatHistory | null, ownRoom: string[] = []): GuestR
   return { owner: ALICE, scope: () => SCOPE, current: () => true, ownRoom: (i) => ownRoom.includes(i), history: () => history };
 }
 
+it("keeps the conversion record in admin history only, even in a guest's own room", () => {
+  const { h, say } = hist();
+  const guest = guestOf(h, ["a"]);
+  say("a", "ordinary");
+  const record = say("a", "Converted to private", { channel: true, subTopic: { kind: "converted", child: "topic", title: "private" } });
+  expect(guestFrameData("message", record, SCOPE, guest)).toBeUndefined();
+  expect(guestHistory(h, "a", 50, guest, SCOPE).map(m => m.text)).toEqual(["ordinary"]);
+  expect(h.find("a", record.boot, record.id)?.subTopic?.title).toBe("private");
+});
+
 describe("a kept message says where it was seen and whose it is", () => {
   it("`channel` only when true; `from` only on a person's message, only an account's shape", () => {
     const { say } = hist();

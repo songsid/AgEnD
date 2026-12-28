@@ -8,6 +8,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadFleetConfig } from "../src/config.js";
+import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
@@ -748,6 +750,40 @@ it("creates a room child through handleCreate, retains requester identity both w
 });
 
 describe("conversion uses an independent private instance", () => {
+  it.each(["claude-code", "codex"])("starts with the same restricted settings as reload under %s defaults", async backend => {
+    const { fm, dataDir } = fleet(CHANNEL + `defaults:
+  backend: ${backend}
+  model: sonnet
+  backend_options:
+    claude-code: { credential_profile: team }
+  skipPermissions: true
+  systemPrompt: private
+  tool_set: full
+  mcp_servers: [secret]
+  mcp_servers_in_hub_answers: true
+  auto_pause_after: 45
+`);
+    fm.saveFleetConfig.mockRestore();
+    const host = fm.subTopicHost().conversion;
+    const parent = { ...fm.fleetConfig.instances.dev, backend: "claude-code",
+      backend_options: { "claude-code": { credential_profile: "personal" } } };
+    const child = { ...parent, parent: "dev", sub_topic: record, model: "" };
+    const source = conversionSource("topic", child, parent, host);
+    expect(source.account).toBe("team");
+    const plan = conversionPlan({ child: "topic", source, expires: Date.now() + 10000 },
+      { title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" })!;
+    expect(plan.settings).not.toHaveProperty("backend_options");
+    expect(await host.launch({ ...plan, current: () => true })).toBe(true);
+    const launched = fm.lifecycle.start.mock.calls[0][1];
+    const reloaded = loadFleetConfig(join(dataDir, "fleet.yaml")).instances[plan.name];
+    for (const config of [launched, reloaded]) {
+      expect(config).toMatchObject({ backend: "claude-code", backend_options: { "claude-code": { credential_profile: "team" } },
+        auto_pause_after: 45, systemPrompt: "", skipPermissions: false, general_topic: false,
+        tool_set: "minimal", only_agend_connectors: true, mcp_servers: [], mcp_servers_in_hub_answers: false });
+      expect(config.model).toBe(backend === "claude-code" ? "sonnet" : undefined);
+    }
+  });
+
   it.each([false, true])("never publishes under connector sharing default %s", async enabled => {
     const { createHubMemberExposureApi } = await import("../src/hub/member/exposure-api.js");
     const { fm, topic } = fleet();

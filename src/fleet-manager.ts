@@ -21238,6 +21238,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Wall-clock: the record's times are ISO and outlive a restart (7 days idle, 30 days since activity).
       now: () => Date.now(),
       conversion: {
+        account: backend => credentialHomeSpec(backend) ? instanceCredentialProfile(undefined, this.fleetConfig?.defaults, backend) : null,
         rows: history,
         restricted: name => this.classicContactRestricted(name),
         idle: name => {

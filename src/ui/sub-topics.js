@@ -19,6 +19,7 @@ register("subTopic", {
     convert: "Convert to a separate agent", converted: "Converted to {0}",
     convertHint: "The new agent starts a fresh conversation and stays private until you share it. The sub-topic will be archived.",
     handoff: "Handoff summary", handoffHint: "Review the summary and remove anything you don't want the new agent to know.",
+    account: "Account for the new agent: {0}", cliDefault: "CLI default account",
     emptyFolder: "New empty folder", carry: "Settings to carry over",
     tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
     accessHint: "The tool set doesn't limit which files the agent can read. Hub answers can reveal what's in its files and connectors.",
@@ -59,6 +60,7 @@ register("subTopic", {
     convert: "轉為獨立 Agent", converted: "已轉為 {0}",
     convertHint: "新 Agent 會從新的對話開始，在你分享之前只有你看得到。原本的子主題會封存。",
     handoff: "交接摘要", handoffHint: "請檢查摘要，刪掉不想讓新 Agent 知道的內容。",
+    account: "新 Agent 使用的帳號：{0}", cliDefault: "CLI 預設帳號",
     emptyFolder: "新的空白資料夾", carry: "要沿用的設定",
     tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
     accessHint: "工具組不會限制 Agent 能讀哪些檔案。Hub 上的回答可能透露它的檔案和連接器裡的內容。",
@@ -529,6 +531,7 @@ function ConversionDialog({ child }) {
       <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
         <small class="note">${ts("handoffHint")}</small></label>
       <p>${ts("emptyFolder")}</p>
+      <p>${ts("account", source.account || ts("cliDefault"))}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
       <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>

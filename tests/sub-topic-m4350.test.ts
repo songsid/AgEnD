@@ -1317,6 +1317,7 @@ describe("conversion cutover", () => {
     instances.dev!.mcp_servers = ["review"];
     instances.topic = { ...child("dev"), tool_set: "worker", mcp_servers: ["review"], skipPermissions: true };
     host.conversion = {
+      account: () => "fleet",
       idle: () => true, restricted: () => false, rows: () => [],
       launch: async plan => {
         expect(state.paused.has("topic")).toBe(true);
@@ -1334,6 +1335,13 @@ describe("conversion cutover", () => {
     const body = { token: preview.token, title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" };
     return { ...h, body, commit: () => ctl.convert("topic", body, () => true) };
   }
+
+  it("refuses a different fleet account after preview", async () => {
+    const h = prepare();
+    h.host.conversion!.account = () => "changed";
+    expect(await h.commit()).toHaveProperty("error");
+    expect(h.instances.topic!.sub_topic?.state).toBe("open");
+  });
 
   it("archives once, writes a parent record without a turn and retries by identity", async () => {
     const { commit, instances, calls, ctl } = prepare();

@@ -230,7 +230,7 @@ const accountOf = (o: Owner): string => `${o.adapterId}:${o.userId}`;
  * a cross-instance notice, a fleet status line, or a row kept from before these were recorded (they have no mark).
  */
 export function guestSeesMessage(m: WebChatMessage, guest: GuestRequest, scope: ReadonlySet<string>): boolean {
-  if (!scope.has(m.instance)) return false;
+  if (!scope.has(m.instance) || m.subTopic?.kind === "converted") return false;
   return m.channel === true || m.from === accountOf(guest.owner) || guest.ownRoom?.(m.instance) === true;
 }
 /**

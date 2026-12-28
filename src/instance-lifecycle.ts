@@ -39,7 +39,7 @@ import { ownWorkspace, checkWorkspace, WORKSPACE_REFUSAL } from "./sub-topic-wor
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
-import { DEFAULT_INSTANCE_CONFIG, getEffectiveInstanceDefaults, getTmuxSession, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
+import { DEFAULT_INSTANCE_CONFIG, applyInstanceModel, getEffectiveInstanceDefaults, getTmuxSession, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
 import { readStatuslineModel, uniqueInstanceName } from "./topic-commands.js";
 import { sanitizeInstanceName } from "./instance-names.js";
 import { isModelCompatible, noteResolvedBinary } from "./backend/types.js";
@@ -3823,7 +3823,7 @@ export class InstanceLifecycle {
       const makeFirstGeneral = firstGeneral === true && !grantCaller && !subTopic && Object.keys(this.ctx.fleetConfig?.instances ?? {}).length === 0 && !addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: true });
       const instanceConfig = {
         ...DEFAULT_INSTANCE_CONFIG,
-        ...(conversion ? {} : getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {})),
+        ...getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {}),
         working_directory: workDir,
         ...(makeFirstGeneral ? { general_topic: true } : {}),
         ...(createdTopicId != null ? { topic_id: createdTopicId } : {}),
@@ -3864,6 +3864,7 @@ export class InstanceLifecycle {
       if (subTopic) Object.assign(instanceConfig, structuredClone(subTopic.inherited), { parent: subTopic.parent, sub_topic: structuredClone(subTopic.record) });
       if (conversion) {
         Object.assign(instanceConfig, conversion.settings);
+        applyInstanceModel(instanceConfig, conversion.settings.model, this.ctx.fleetConfig!.defaults ?? {});
         if (!conversion.current() || exactTaken(newInstanceName)) throw new Error(WORKSPACE_REFUSAL);
         const instanceDir = this.ctx.getInstanceDir(newInstanceName);
         createFreshInstanceDir(instanceDir);

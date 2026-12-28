@@ -144,6 +144,16 @@ export const DEFAULT_INSTANCE_CONFIG: Omit<InstanceConfig, "working_directory"> 
   log_level: "info",
 };
 
+export function applyInstanceModel(merged: Partial<InstanceConfig>, explicit: string | undefined, fleetDefaults: FleetDefaults): void {
+  // A model name belongs to the backend whose defaults declare it. An explicit
+  // agent model remains authoritative; a blank/null override follows the default.
+  const model = explicit?.trim() || (merged.runtime === "windows" ? undefined
+    : scopedDefaultModel(merged.backend, fleetDefaults));
+  if (model) merged.model = model;
+  else if (merged.runtime === "windows") merged.model = ""; // native CLI-default sentinel, never a host model
+  else delete merged.model;
+}
+
 /** Effective instance defaults, including AgEnD built-ins and fleet overrides. */
 export function getEffectiveInstanceDefaults(
   fleetDefaults: FleetDefaults = {},
@@ -306,13 +316,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     const runtimeError = runtimeProblem(merged.runtime);
     if (runtimeError) throw new Error(`instances.${name}.runtime: ${runtimeError}`);
 
-    // A model name belongs to the backend whose defaults declare it. An explicit
-    // agent model remains authoritative; a blank/null override follows the default.
-    const model = overrides?.model?.trim() || (merged.runtime === "windows" ? undefined
-      : scopedDefaultModel(merged.backend, fleetDefaults));
-    if (model) merged.model = model;
-    else if (merged.runtime === "windows") merged.model = ""; // native CLI-default sentinel, never a host model
-    else delete merged.model;
+    applyInstanceModel(merged, overrides?.model, fleetDefaults);
 
     if (!merged.working_directory && merged.runtime === "windows") throw new Error(`Windows instance ${name} requires its native working_directory`);
     if (!merged.working_directory) {

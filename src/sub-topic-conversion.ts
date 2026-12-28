@@ -57,6 +57,7 @@ export function pendingConversions(instances: Record<string, InstanceConfig>): S
 }
 
 export interface ConversionHost {
+  account(backend: string): string | null;
   rows(child: string): WebChatMessage[];
   restricted(child: string): boolean;
   idle(child: string): boolean;
@@ -75,6 +76,7 @@ export function conversionSource(child: string, config: InstanceConfig, parent: 
   return {
     key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
     title: record.title, backend: config.backend ?? "claude-code", model: config.model, effort: config.effort,
+    account: host.account(config.backend ?? "claude-code"),
     adapter: config.cli_adapter, instructions: config.systemPrompt && !systemPromptParts(config.systemPrompt).some(part => part.startsWith("file:")) ? config.systemPrompt : "",
     connectors: (config.mcp_servers ?? []).filter(id => parent.mcp_servers?.includes(id)),
     profiles: conversionProfiles(resolveToolSet(parent, config.parent!), resolveToolSet(config, child), host.restricted(child)),
@@ -99,10 +101,12 @@ export function conversionPlan(preview: ConversionPreview, body: Record<string, 
     || !connectors.every(id => typeof id === "string" && source.connectors.includes(id))) return null;
   const nonce = randomBytes(16).toString("hex");
   const name = sanitizeInstanceName(title.replace(/[^A-Za-z0-9-]/g, "-")).slice(0, 40).replace(/-$/, "") + "-" + nonce.slice(0, 12);
-  // An allowlist, independent of SUB_TOPIC_INHERITED_KEYS and Fleet defaults.
+  // Only these overrides cross from the child. The backend account comes from fleet defaults.
   const settings: Partial<InstanceConfig> = {
-    agent_nonce: nonce, backend: source.backend, model: source.model, effort: source.effort,
-    cli_adapter: source.adapter, display_name: title.trim(), tool_set: profile, general_topic: false,
+    agent_nonce: nonce, backend: source.backend, model: source.model,
+    ...(source.effort !== undefined ? { effort: source.effort } : {}),
+    ...(source.adapter !== undefined ? { cli_adapter: source.adapter } : {}),
+    display_name: title.trim(), tool_set: profile, general_topic: false,
     only_agend_connectors: true, mcp_servers_in_hub_answers: false, mcp_servers: [...new Set<string>(connectors)],
     systemPrompt: instructions, skipPermissions: false,
   };
