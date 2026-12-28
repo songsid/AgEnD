@@ -445,6 +445,46 @@ describe("#2855: a guest's own preferences in the store", () => {
   });
 });
 
+it("#6064 projects only live chat grants on the page, GET and POST, and refuses list and limit edits", async () => {
+  const { ctx, prefs } = setup();
+  const owner = { adapterId: "discord", userId: "42" };
+  const session = ctx.webSessions.create({ tier: "guest", owner, surface: "local", label: "guest", tokenEpoch: tokenEpoch(token) });
+  const scope = new Set(["a", "b", "empty"]);
+  let chat = true;
+  ctx.fleetConfig = { teams: { shadow: { members: ["a"] }, first: { members: ["b"] },
+    later: { members: ["b"] }, hidden: { members: ["c"] } } };
+  for (const key of ["agent:a", "agent:c", "team:shadow", "team:first", "team:later", "team:hidden"])
+    expect(prefs.updateReplies(key, [key + " reply"]).ok).toBe(true);
+  expect(prefs.write(OPERATOR, new Map([["chat.quickRepliesLimit", 7]])).ok).toBe(true);
+  const before = prefs.read().values;
+  const load = (path: string, set?: Record<string, unknown>) => {
+    const h = request(path, set ? "POST" : "GET", { cookie: "agend_session=" + session.sessionId, origin: local,
+      "sec-fetch-site": "same-origin", "x-agend-csrf": csrfTokenFor(session.sessionId), "content-type": "application/json" });
+    bindGuestRequest(h.req, { owner, scope: () => scope, current: () => true, chat: () => chat });
+    handleWebRequest(h.req as never, h.res as never, new URL(path, local), ctx);
+    if (set) h.feed({ set });
+    return h;
+  };
+  const pageValues = () => JSON.parse(/data-prefs="([^"]*)"/.exec(load("/ui").body())![1]!
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))).values;
+  const expected = { "chat.quickReplies": { "agent:a": ["agent:a reply"], "agent:b": ["team:first reply"] } };
+  expect(pageValues()).toEqual(expected);
+  expect(load("/ui/prefs").json().values).toEqual(expected);
+  for (const patch of [{ "chat.quickReplies": { "agent:a": ["edited"] } }, { "chat.quickRepliesLimit": null }]) {
+    const r = load("/ui/prefs", { theme: "dark", ...patch }); await flush();
+    expect(r.status()).toBe(400);
+    expect(r.json().error).toMatch(/^guest_pref_not_yours/);
+  }
+  expect(prefs.read().values).toEqual(before);
+  const saved = load("/ui/prefs", { theme: "dark" }); await flush();
+  expect(saved.json().values).toEqual({ theme: "dark", ...expected });
+  scope.delete("b");
+  expect(pageValues()["chat.quickReplies"]).toEqual({ "agent:a": ["agent:a reply"] });
+  chat = false;
+  expect(pageValues()).toEqual({ theme: "dark" });
+  expect(load("/ui/prefs").json().values).toEqual({ theme: "dark" });
+});
+
 describe("#2855: a guest saves its own preferences over the public link too (only its own bucket is written)", () => {
   it("a guest session on the gateway: POST /ui/prefs → its bucket; an admin session there writes the host's (M-3278)", async () => {
     const sessions = new WebSessionStore(), prefs = new WebPrefsStore(tmp(), { exists: (n) => n === "alpha" });

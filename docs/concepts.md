@@ -264,7 +264,7 @@ A person who is not a fleet admin, signed in on the dashboard with a guest
 code (`web.guests`, #1920). Guests see only the agents they are granted, in
 chat they could already use.
 
-- Can: chat with granted agents; sign out with `/web revoke` (own sessions).
+- Can: chat with granted agents; sign out with `/web revoke` (own sessions); use (not change) the quick replies of granted agents.
   After DM confirmation, a guest's web press counts only as that account's own
   press in the same chat, never for anything that requires a fleet administrator.
   A Trusted guest (#2855) also gets a read-only View of those agents — for

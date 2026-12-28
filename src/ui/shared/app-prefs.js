@@ -92,7 +92,7 @@ const limitKey = "chat.quickRepliesLimit";
 const quickLimit = view => { const n = view?.values[limitKey]; return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3; };
 let replies = quickList(initial), replyLimit = quickLimit(initial);
 export const quickReplies = {
-  current: () => initial && !guestPage() ? replies : null,
+  current: () => initial ? replies : null,
   writable: () => prefsWritable(quickKey) && document.body.dataset.webTransport !== "poll",
   limit: () => replyLimit,
   /** The admin's limit for every list (3 is stored as no choice). Lists already longer stay as they are. */

@@ -121,7 +121,8 @@ import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
 import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
 import { sessionIdHash, tokenEpoch, type WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
-import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
+import { instanceTeams } from "./team-membership.js";
+import { OPERATOR, resolveQuickReplies, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
@@ -1019,7 +1020,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   removeInstanceAndTopic?(name: string, authorization: ExplicitInstanceRemoval, opts: { deleteTopic: boolean; execution?: SettingsExecution }): Promise<TopicDeleteOutcome>;
   lastInboundUser: Map<string, string>;
   saveFleetConfig(): void;
-  readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution): Promise<void> };
+  readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution, toolSetCaller?: string, originCaller?: string, deployedBy?: string, exact?: undefined, deploymentCreator?: undefined, subTopic?: undefined, firstGeneral?: boolean): Promise<void> };
   connectIpcToInstance(name: string): Promise<void>;
   /**
    * M-4320 (#5053): the Muse door's owner service with the calling token's
@@ -4141,17 +4142,28 @@ export function handleWebRequest(
     return true;
   }
 
-  // M-5487: setup's last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
+  // M-5487 / M-5771: setup's guide & last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
   // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
-  // POST …/later puts the dashboard's card away for good on this computer. `lang` words the line for the page that asks.
-  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || (path === "/ui/setup-check/later" && method === "POST")) {
+  // POST …/later puts the dashboard's card away for good on this computer (Settings keeps the way back).
+  // POST …/dismiss hides the post-answer "What General can do" starter panel for good. `lang` words the line for the page that asks.
+  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || ((path === "/ui/setup-check/later" || path === "/ui/setup-check/dismiss") && method === "POST")) {
     req.resume();
     if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
     if (path.endsWith("/later")) { check.later(); statusChanged(ctx); }   // every open page, and one reloaded right away, knows it at once
+    if (path.endsWith("/dismiss")) { check.dismiss?.(); statusChanged(ctx); }
     const view = path === "/ui/setup-check" && method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view();
-    json(res, 200, { ...view, line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view), later: check.putAway });
+    const tool = check.toolView?.() ?? null;
+    const agent = "agent" in view ? view.agent : null;
+    json(res, 200, {
+      ...view,
+      line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view),
+      later: check.putAway,
+      dismissed: check.dismissed === true,
+      ...(tool ? { tool } : {}),
+      isGeneral: check.agentIsGeneral?.(agent) ?? (agent === "general"),
+    });
     return true;
   }
 
@@ -4673,7 +4685,7 @@ export function handleWebRequest(
     if (!ctx.webPrefs) { json(res, 404, { error: "Preferences are not kept on this fleet" }); return true; }
     const viewer = prefsViewer(req, url, ctx); if (!viewer) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return true; }
     res.setHeader("Cache-Control", "private, no-store");
-    json(res, 200, prefsView(ctx.webPrefs, viewer)); return true;
+    json(res, 200, prefsView(ctx.webPrefs, viewer, ctx.fleetConfig?.teams)); return true;
   }
   if (path === "/ui/prefs" && method === "POST") {
     const prefs = ctx.webPrefs;
@@ -5473,6 +5485,7 @@ export function handleWebRequest(
         const body = await parseBody(req);
         if (!permitWebContinuation(req, res, ctx)) return;
         if (body?.runtime === "windows") { await createNativeInstance(req,res,url,ctx,body); return; }
+        const firstGeneral = body?.first_general === true && Object.keys(ctx.fleetConfig?.instances ?? {}).length === 0;
         const v = validateArgs(CreateInstanceArgs, body, "create_instance");
         if (!v.ok) { json(res, 400, { error: v.error }); return; }
         // The account the form picked for this host's CLI: checked here, before anything is created, and written as the
@@ -5480,6 +5493,7 @@ export function handleWebRequest(
         const account = resolveCreateAccount(ctx.dataDir, v.data as Record<string, unknown>, ctx.fleetConfig?.defaults?.backend);
         if (!account.ok) { const { ok: _ok, status, ...rest } = account; json(res, status, rest); return; }
         delete (v.data as Record<string, unknown>).credentialProfile;
+        delete (v.data as Record<string, unknown>).first_general;
         if (account.backendOptions) v.data.backend_options = account.backendOptions;
         // How the new agent runs (#3731): `cli_adapter`, judged against the backend it will use.
         const adapterFields = createInstanceAdapterFields(v.data, ctx.fleetConfig?.defaults?.backend);
@@ -5489,7 +5503,8 @@ export function handleWebRequest(
         let error: string | undefined;
         const respond = (r: unknown, e?: string): void => { result = r; error = e; };
         const execution = settingsRequestExecution(req);
-        if (execution) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution);
+        if (firstGeneral) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution, undefined, undefined, undefined, undefined, undefined, undefined, true);
+        else if (execution) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution);
         else await ctx.lifecycle.handleCreate(createArgs, respond);
         if (error) {
           json(res, 400, { error });
@@ -7473,7 +7488,7 @@ export interface AppShellContext {
   previewForUi?(hostHeader: string | undefined, secure: boolean): (PreviewAvailability & { boot: string | null }) | null;
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   /** #1523 N3: `web.usage_panel` — the header's ◔ is offered unless it is false (the page needs no probe read for it). */
-  readonly fleetConfig?: { web?: { chat_copy?: boolean; usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean }; guests?: { chat?: boolean } } } | null;
+  readonly fleetConfig?: { teams?: ReplyTeams; web?: { chat_copy?: boolean; usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean }; guests?: { chat?: boolean } } } | null;
   /** #1665: the host's theme and language go into the page itself, so a device paints them before any script reads. */
   readonly webPrefs?: WebPrefsStore;
   /** #1629 r4 §3: which owner CSS this load's person has in force (data-owner-css), for a signed-in human session only. */
@@ -7577,7 +7592,7 @@ function serveMediaRange(req: IncomingMessage, res: ServerResponse, files: WebFi
  */
 type PrefsViewer = { person: string | null; epoch: string | null; scope: "none" | "person" | "operator"; canWrite: boolean; via: string; guest?: boolean; owner?: WebAccount;
   /** #2855: a guest's scope, read at each answer (its favourites only name instances in it). */
-  guestScope?: () => ReadonlySet<string> };
+  guestRequest?: GuestRequest };
 /** #2855: a guest's own preferences — its own keys, its own bucket, favourites only in its scope. */
 function saveGuestPrefs(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext, prefs: WebPrefsStore, guest: GuestRequest): void {
   const person = webPersonKey(guest.owner), account = `${guest.owner.adapterId}:${guest.owner.userId}`;
@@ -7600,7 +7615,7 @@ function saveGuestPrefs(req: IncomingMessage, res: ServerResponse, ctx: WebApiCo
     const written = prefs.writeForGuest(person, new Map(Object.entries(set)), { onlyIfUnset: body.onlyIfUnset === true });
     if (!written.ok) { json(res, written.status, { error: written.error }); return; }
     ctx.guestPrefWrites?.record(account);
-    json(res, 200, { ...guestOwnPrefs(prefs.readForViewer(person), prefs.readGuestOwn(person), scope), ownerScope: "person", ownerEpoch: null, changed: written.changed });
+    json(res, 200, { ...guestPrefsView(prefs, person, guest, ctx.fleetConfig?.teams), ownerScope: "person", ownerEpoch: null, changed: written.changed });
   })().catch(err => {
     ctx.logger.error({ err: (err as Error).message }, "Saving a guest's web preferences failed");
     try { json(res, 500, { error: "Saving preferences failed" }); } catch { /* already answered */ }
@@ -7617,7 +7632,7 @@ function prefsViewer(req: IncomingMessage, url: URL, ctx: Partial<Pick<WebApiCon
   if (v.via === "session" && v.session?.tier === "guest" && v.session.owner) {
     const g = guestRequestOf(req);
     return { person: webPersonKey(v.session.owner), epoch: v.session.handle, scope: "person", canWrite: false, via: "session", ...guest,
-      guestScope: () => g?.scope() ?? new Set<string>() };
+      guestRequest: g };
   }
   // M-3278 (decision 7933bf90): the public link's admin session gets its own person scope, as on the local dashboard.
   // A read-only session over the link keeps no person scope, as before (Fable on #4107, N1: the decision is an admin's).
@@ -7628,12 +7643,26 @@ function prefsViewer(req: IncomingMessage, url: URL, ctx: Partial<Pick<WebApiCon
   return { person: null, epoch: null, scope: "none", canWrite: v.via !== "session" || v.session?.tier === "admin", via: v.via, ...guest };
 }
 const prefsScope = (v: PrefsViewer | null) => ({ ownerScope: v?.scope ?? "none", ownerEpoch: v?.epoch ?? null });
-// #1920: a guest reads the host's look and its own, never a preference that names an instance (guestPrefs).
-const prefsView = (prefs: WebPrefsStore, v: PrefsViewer | null) => {
-  const view = { ...prefs.readForViewer(v?.person ?? null), ...prefsScope(v) };
-  if (!v?.guest) return view;
-  // #2855: the host's look, then the guest's own preferences (only on a guest with an account: its bucket).
-  return v.person ? guestOwnPrefs(view, prefs.readGuestOwn(v.person), v.guestScope?.() ?? new Set<string>()) : guestPrefs(view);
+// Use the same projection for the initial HTML, reads and guest preference saves.
+// Resolve team fallbacks here so neither team names nor shadowed lists leave the host.
+type ReplyTeams = Parameters<typeof instanceTeams>[0];
+function guestPrefsView(prefs: WebPrefsStore, person: string, guest: GuestRequest | undefined, teams: ReplyTeams) {
+  const view = prefs.readForViewer(person);
+  const scope = guest?.current() ? guest.scope() : new Set<string>();
+  const filtered = guestOwnPrefs(view, prefs.readGuestOwn(person), scope);
+  if (guest?.chat?.() && view.values[QUICK_REPLIES]) {
+    const lists: Record<string, string[]> = {};
+    for (const name of scope) {
+      const replies = resolveQuickReplies(view.values, name, instanceTeams(teams, name));
+      if (replies.length) lists["agent:" + name] = replies;
+    }
+    if (Object.keys(lists).length) filtered.values[QUICK_REPLIES] = lists;
+  }
+  return filtered;
+}
+const prefsView = (prefs: WebPrefsStore, v: PrefsViewer | null, teams: ReplyTeams) => {
+  const view = v?.guest && v.person ? guestPrefsView(prefs, v.person, v.guestRequest, teams) : prefs.readForViewer(v?.person ?? null);
+  return { ...(v?.guest && !v.person ? guestPrefs(view) : view), ...prefsScope(v) };
 };
 /** M-3278: an admin session's page over the public link (not a guest, not a read-only session). */
 /**
@@ -7658,7 +7687,7 @@ function linkAdminPage(req: IncomingMessage, ctx: AppShellContext, viewer: Prefs
 }
 function shellHtmlTag(ctx: AppShellContext, mode: AppShellMode, viewer: PrefsViewer | null): string {
   if (mode !== "full" || !ctx.webPrefs) return '<html lang="en">';
-  const view = prefsView(ctx.webPrefs, viewer);
+  const view = prefsView(ctx.webPrefs, viewer, ctx.fleetConfig?.teams);
   const lang = view.values.lang === "zh-TW" ? "zh-Hant" : "en";
   const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   return `<html lang="${lang}" data-prefs="${attr(JSON.stringify(view))}">`;

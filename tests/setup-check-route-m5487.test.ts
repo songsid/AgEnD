@@ -7,8 +7,17 @@ import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js
 
 const TOKEN = "e".repeat(48), PUB = "https://sample.trycloudflare.com", LOCAL = "http://127.0.0.1:19280", exposureId = "a".repeat(32);
 function setup() {
-  let away = false; const order: string[] = [], open = { state: "open" as const, agent: "helper" };
-  const check = { view: vi.fn(() => open), start: vi.fn((_agent?: string) => ({ state: "waiting" as const, agent: "helper" })), later: vi.fn(() => { away = true; order.push("later"); }), get putAway() { return away; } };
+  let away = false, dismissed = false; const order: string[] = [], open = { state: "open" as const, agent: "helper" };
+  const check = {
+    view: vi.fn(() => open),
+    start: vi.fn((_agent?: string) => ({ state: "waiting" as const, agent: "helper" })),
+    later: vi.fn(() => { away = true; order.push("later"); }),
+    dismiss: vi.fn(() => { dismissed = true; order.push("dismiss"); }),
+    toolView: vi.fn(() => ({ ready: true, installed: true, backend: "claude-code", label: "Claude Code", canInstall: true, canSignIn: true })),
+    agentIsGeneral: vi.fn((agent: string | null) => agent === "general"),
+    get putAway() { return away; },
+    get dismissed() { return dismissed; },
+  };
   const markStatusDirty = vi.fn(() => { order.push("announced"); }), sessions = new WebSessionStore();
   const call = (method: "GET" | "POST", path: string, who: { tier?: "admin" | "read" | "guest"; link?: boolean } = {}) => {
     const s = sessions.create({ tier: who.tier ?? "admin", surface: who.link ? "gateway" : "local", exposureId: who.link ? exposureId : undefined, label: "t", tokenEpoch: tokenEpoch(TOKEN),
@@ -26,8 +35,10 @@ function setup() {
 }
 
 describe("/ui/setup-check", () => {
-  it("answers this computer's admin in the page's language", async () => {
-    const x = setup(); const r = await x.call("GET", "/ui/setup-check?lang=zh-TW"); expect(r.status).toBe(200); expect(r.body).toMatchObject({ state: "open", agent: "helper", later: false }); expect(r.body.line).toContain("現在請 helper");
+  it("answers this computer's admin in the page's language, including tool readiness and General flag", async () => {
+    const x = setup(); const r = await x.call("GET", "/ui/setup-check?lang=zh-TW"); expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ state: "open", agent: "helper", later: false, dismissed: false, isGeneral: false, tool: { ready: true, installed: true, backend: "claude-code", label: "Claude Code" } });
+    expect(r.body.line).toContain("現在請 helper");
     expect((await x.call("GET", "/ui/setup-check")).body.line).toContain("Ask helper for a short answer"); expect(x.check.start).not.toHaveBeenCalled();
   });
   it("asks for the agent the page named", async () => {
@@ -37,9 +48,13 @@ describe("/ui/setup-check", () => {
     const x = setup(); expect((await x.call("POST", "/ui/setup-check/later?lang=en")).body).toMatchObject({ later: true }); expect(x.order).toEqual(["later", "announced"]); expect(x.check.start).not.toHaveBeenCalled();
     await x.call("GET", "/ui/setup-check"); expect(x.markStatusDirty).toHaveBeenCalledOnce();
   });
+  it("Dismiss is kept first and announced right after: the post-answer starter panel stays gone", async () => {
+    const x = setup(); expect((await x.call("POST", "/ui/setup-check/dismiss?lang=en")).body).toMatchObject({ dismissed: true }); expect(x.order).toEqual(["dismiss", "announced"]); expect(x.check.start).not.toHaveBeenCalled();
+    await x.call("GET", "/ui/setup-check"); expect(x.markStatusDirty).toHaveBeenCalledOnce();
+  });
   it.each<[string, { tier?: "admin" | "read" | "guest"; link?: boolean }]>([["a read-only session", { tier: "read" }], ["a guest", { tier: "guest" }], ["an admin over the public link", { link: true }]])("refuses %s, for every request", async (_n, who) => {
     const x = setup();
-    for (const [method, path] of [["GET", "/ui/setup-check"], ["POST", "/ui/setup-check?agent=helper"], ["POST", "/ui/setup-check/later"]] as const) expect([401, 403, 404]).toContain((await x.call(method, path, who)).status);
-    expect(x.check.view).not.toHaveBeenCalled(); expect(x.check.start).not.toHaveBeenCalled(); expect(x.check.later).not.toHaveBeenCalled();
+    for (const [method, path] of [["GET", "/ui/setup-check"], ["POST", "/ui/setup-check?agent=helper"], ["POST", "/ui/setup-check/later"], ["POST", "/ui/setup-check/dismiss"]] as const) expect([401, 403, 404]).toContain((await x.call(method, path, who)).status);
+    expect(x.check.view).not.toHaveBeenCalled(); expect(x.check.start).not.toHaveBeenCalled(); expect(x.check.later).not.toHaveBeenCalled(); expect(x.check.dismiss).not.toHaveBeenCalled();
   });
 });

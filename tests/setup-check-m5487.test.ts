@@ -54,10 +54,11 @@ describe("the check", () => {
       answeredSince: vi.fn(() => f.answered), send: vi.fn(async () => true), now: () => now.ms, sleep: async ms => { now.ms += ms; script(now.ms, f); }, log: vi.fn(), ...over };
     return { dir, now, f, host, check: new SetupCheck(host) };
   }
-  it("the status frame names an unfinished setup only; Later is kept on the host", () => {
+  it("the status frame names an unfinished setup and post-answer panel until dismissed; Later and Dismiss are kept on the host", () => {
     const x = fleet(); expect(x.check.frame()).toEqual({ setup: { agent: "general", later: false } });
     x.check.later(); expect(x.check.frame()).toEqual({ setup: { agent: "general", later: true } }); expect(readSetupProgress(x.dir)!.laterAt).toEqual(expect.any(String));
-    x.f.answered = true; expect(x.check.frame()).toEqual({});
+    x.f.answered = true; expect(x.check.frame()).toEqual({ setup: { agent: "general", later: false, answered: true } });
+    x.check.dismiss(); expect(x.check.frame()).toEqual({}); expect(readSetupProgress(x.dir)!.dismissedAt).toEqual(expect.any(String));
     expect(new SetupCheck({ ...x.host, dataDir: scratch() }).frame()).toEqual({});
   });
   it("the dashboard's sentences are the command line's own, in both languages", () => {

@@ -7,7 +7,7 @@
  * sent. The proof is a reply in the chat, through the agent's reply tool: the CLI is signed in, runs, and reaches AgEnD.
  */
 import { tForLocale, type Locale } from "./locale.js";
-import { noteAnswered, noteAsked, noteLater, readSetupProgress } from "./setup-progress.js";
+import { noteAnswered, noteAsked, noteDismissed, noteLater, readSetupProgress } from "./setup-progress.js";
 
 export const SETUP_READY_MS = 3 * 60_000;
 export const SETUP_ANSWER_MS = 3 * 60_000;
@@ -20,6 +20,16 @@ export type SetupCheckView =
   | { state: "none" }
   | { state: "open" | "waiting" | "asked" | "answered"; agent: string | null }
   | { state: "failed"; agent: string | null; reason: SetupCheckReason };
+
+/** M-5771: Step 1 (AI tool ready) state reported alongside the setup check view, decoupled from UI presentation. */
+export interface SetupToolView {
+  ready: boolean;
+  installed: boolean;
+  backend: string;
+  label: string;
+  canInstall?: boolean;
+  canSignIn?: boolean;
+}
 
 /** What is missing, and the next step: the one wording for the command line and the dashboard. */
 export function setupReasonLine(locale: Locale, reason: SetupCheckReason, agent: string | null): string {
@@ -59,6 +69,10 @@ export interface SetupCheckHost {
   now(): number;
   sleep(ms: number): Promise<void>;
   log(message: string, extra?: Record<string, unknown>): void;
+  /** M-5771: current AI tool install/sign-in readiness for Step 1 (optional for legacy callers). */
+  toolState?(): SetupToolView | null;
+  /** M-5771: whether `agent` is a General instance (optional; defaults to name === "general"). */
+  isGeneral?(agent: string): boolean;
 }
 
 /** What "Needs you" names, in the order in which it matters: an agent that isn't signed in may be listed for more than that. */
@@ -113,12 +127,21 @@ export class SetupCheck {
 
   /** "Later" on the dashboard's card: put away for good on this computer. */
   later(): void { noteLater(this.host.dataDir); }
-  /** What the dashboard's status frame says while setup is unfinished; nothing on every other fleet. */
-  frame(): { setup?: { agent: string | null; later: boolean } } {
+  /** M-5771: "Dismiss" on the post-answer starter panel: gone for good on this computer. */
+  dismiss(): void { noteDismissed(this.host.dataDir); }
+  /** M-5771: Step 1 AI tool readiness snapshot (null when the host does not supply one). */
+  toolView(): SetupToolView | null { return this.host.toolState?.() ?? null; }
+  /** M-5771: whether the first agent is General. */
+  agentIsGeneral(agent: string | null): boolean { return !!agent && (this.host.isGeneral ? this.host.isGeneral(agent) : agent === "general"); }
+  /** What the dashboard's status frame says while setup or the post-answer panel is active; nothing on every other fleet. */
+  frame(): { setup?: { agent: string | null; later: boolean; answered?: boolean } } {
     const view = this.view();
-    return view.state === "none" || view.state === "answered" ? {} : { setup: { agent: view.agent, later: this.putAway } };
+    if (view.state === "none") return {};
+    if (view.state === "answered") return this.dismissed ? {} : { setup: { agent: view.agent, later: false, answered: true } };
+    return { setup: { agent: view.agent, later: this.putAway } };
   }
   get putAway(): boolean { return !!readSetupProgress(this.host.dataDir)?.laterAt; }
+  get dismissed(): boolean { return !!readSetupProgress(this.host.dataDir)?.dismissedAt; }
 
   /** For the tests: the check under way has ended. */
   async settled(): Promise<void> { await this.run; }
