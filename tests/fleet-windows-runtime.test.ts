@@ -5,10 +5,11 @@ import {NativeExecInputWitness,nativeExecInputBytes,type NativeExecInputProof} f
 import { RequestContextPublication } from "../src/request-context-installation.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage } from "../src/agent-browser-link.js";
+import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage, agentBrowserStartEndText, type AgentBrowserStartEnd } from "../src/agent-browser-link.js";
+import { getLocale, setLocale, tForLocale } from "../src/locale.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { FleetWindowsRuntime, type FleetWindowsRuntimeHost,type NativeExecutionResult } from "../src/fleet-windows-runtime.js";
+import { FleetWindowsRuntime, agentBrowserGuardText, type FleetWindowsRuntimeHost,type NativeExecutionResult } from "../src/fleet-windows-runtime.js";
 import { WindowsAgents } from "../src/windows-agents.js";
 import { nativeInstanceName } from "../src/native-instance-registry.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
@@ -224,6 +225,60 @@ describe("Fleet Windows runtime adapter",()=>{
     f.settle(id,{status:"failed",error:"connection lost",outcomeConfirmed:false});
     await expect(pending).resolves.toMatchObject({status:"failed",error:"connection lost",outcomeConfirmed:false});
     expect(f.runtime.status(name)).toBe("crashed");
+  });
+  // S-599: a message that the worker ended at its start, after reading Claude Code's start report.
+  const ENDS:AgentBrowserStartEnd[]=[{reason:"tool",tool:"browser_evaluate"},{reason:"tool",tool:""},{reason:"no-report"},{reason:"not-ready"}];
+  it("S-599: a message ended by the start guard is shown in the chat with the guard's sentence, in the fleet's language",async()=>{
+    const was=getLocale();
+    try {
+      for (const locale of ["en","zh-TW"] as const) for (const end of ENDS) {
+        setLocale(locale);
+        const f=fixture(),{name,agent}=await f.create({cli:"claude-code",sandbox:"workspace-write"});
+        await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta:{source:"app",user:"Local app",user_id:"local-connector"}});
+        f.settle(id,{status:"failed",output:"",error:agentBrowserStartEndText(end),browserGuard:end});
+        const shown=f.events.filter(e=>e.event==="message" && e.data.role==="status").map(e=>String(e.data.text));
+        expect(shown,`${locale} ${JSON.stringify(end)}`).toEqual([agentBrowserGuardText(end)]);
+        // The turn that is kept says it in English, whatever the fleet's language.
+        expect(f.store.get(agent.id).turns[0]).toMatchObject({status:"failed",error:agentBrowserStartEndText(end)});
+      }
+    } finally { setLocale(was); }
+  });
+  it("S-599: the guard's sentence in English is the one kept with the turn, and zh-TW says the same four things",()=>{
+    const was=getLocale();
+    try {
+      setLocale("en");
+      for (const end of ENDS) expect(agentBrowserGuardText(end),JSON.stringify(end)).toBe(agentBrowserStartEndText(end));
+      setLocale("zh-TW");
+      const zh=ENDS.map(end=>agentBrowserGuardText(end));
+      for (const text of zh) {
+        expect(text).toMatch(/^AgEnD 在這則訊息一開始就停止了它：/);
+        expect(text).toContain("這則訊息沒有得到回覆，也不會自動重送。");
+        expect(text).not.toContain("；");
+        expect(text).not.toContain("{0}");
+      }
+      expect(zh[0]).toContain("（browser_evaluate）");expect(zh[1]).not.toContain("（");
+      expect(zh[2]).toContain("Claude Code 沒有說明它有哪些工具");
+      // A browser that was not ready: send again first, and turn it off only if it keeps happening.
+      expect(zh[3]).toMatch(/這個 Agent 的瀏覽器還沒準備好。.*請再送一次。如果一直發生，請先關閉這個 Agent 的瀏覽器。$/);
+      for (const text of zh.slice(0,3)) expect(text).toMatch(/要繼續的話，請先關閉這個 Agent 的瀏覽器，再送一次。$/);
+      // The name of a tool goes into the sentence as it is given: the rule has already made sure it is plain.
+      expect(tForLocale("zh-TW","windows.agent_browser_guard.tool","mcp__playwright__browser_navigate")).toContain("（mcp__playwright__browser_navigate）");
+    } finally { setLocale(was); }
+  });
+  it("S-599: a message ended by the start guard is never run again by itself: the same id gives the kept turn and starts nothing",async()=>{
+    const f=fixture(),{name,agent}=await f.create({cli:"claude-code",sandbox:"workspace-write"}),end:AgentBrowserStartEnd={reason:"tool",tool:"browser_evaluate"};
+    const meta={source:"app",user:"Local app",user_id:"local-connector"};
+    await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta});
+    f.settle(id,{status:"failed",output:"",error:agentBrowserStartEndText(end),browserGuard:end});
+    expect(f.start).toHaveBeenCalledOnce();
+    // The same message again, as a repeated delivery would send it: nothing is started, and nothing new is shown.
+    await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta});
+    expect(f.start).toHaveBeenCalledOnce();
+    expect(f.events.filter(e=>e.event==="message" && e.data.role==="status")).toHaveLength(1);
+    expect(f.store.get(agent.id).turns).toHaveLength(1);
+    expect(f.store.get(agent.id).turns[0]).toMatchObject({id,status:"failed",error:agentBrowserStartEndText(end)});
+    // And after a restart of AgEnD the kept turn is still the answer.
+    expect(new WindowsAgents(f.home,f.bridge).get(agent.id).turns[0]).toMatchObject({id,status:"failed"});
   });
 });
 

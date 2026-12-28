@@ -1,3 +1,4 @@
+import { agentBrowserStartEndText } from "../src/agent-browser-link.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -358,6 +359,44 @@ describe("one Windows task at a time", () => {
     // The bridge's other lookup of a row: a sign-out noted for Claude Code finds its row past the same entries.
     expect(() => service.noteAuthenticated("claude-code", false)).not.toThrow();
     expect(((await service.probe()).clis as unknown[]).find(row => (row as { id?: string } | null)?.id === "claude-code")).toMatchObject({ authenticated: false });
+  });
+  it("S-599: a message the worker ended at its start, by Claude Code's start report, ends as failed with the guard's sentence, not as cancelled", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-s599-guard-")), cli = join(dir, "cli.js"), kept = join(dir, "windows-cli-inventory.json");
+    writeFileSync(cli, "");
+    const browser = { endpoint: `ws://127.0.0.1:41234/${"ab".repeat(16)}`, authorization: `Bearer ${"A".repeat(43)}`, cli };
+    const rows = JSON.parse(readFileSync(DETECTED, "utf8")) as { home: string; probedAt: number; clis: Array<{ id: string; supports: Record<string, unknown> }> };
+    writeFileSync(kept, JSON.stringify({ ...rows, clis: rows.clis.map(row => row.id === "claude-code" ? { ...row, supports: { ...row.supports, denyTools: true } } : row) }));
+    const service = new WindowsCliBridge(launcher, kept);
+    const task = (n: number) => ({ ...input, requestId: `12345678-1234-4321-abcd-12345678902${n}`, cli: "claude-code" as const, sandbox: "workspace-write" as const });
+    /** One message; the worker answers with `events` and ends. */
+    const run = async (n: number, events: unknown[], withBrowser = true) => {
+      vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+      service.start(task(n), () => true, withBrowser ? { browser } : {});
+      await launched();
+      for (const event of events) child.send(event);
+      child.close();
+      await vi.waitFor(() => expect(service.get(task(n).requestId)?.finishedAt).toBeTruthy());
+      return service.get(task(n).requestId)!;
+    };
+    const ends = [{ reason: "tool", tool: "browser_evaluate" }, { reason: "tool", tool: "" }, { reason: "no-report" }, { reason: "not-ready" }] as const;
+    let n = 0;
+    for (const end of ends) {
+      // What the worker sends: the error with the reason, then the end of a program it ended itself (not cancelled).
+      const ended = await run(n++, [{ type: "started" }, { type: "error", message: "whatever the worker wrote", browserGuard: end }, { type: "finished", code: null, cancelled: false, browserGuard: end }]);
+      expect(ended, JSON.stringify(end)).toMatchObject({ status: "failed", outcomeConfirmed: true, browserGuard: end, error: agentBrowserStartEndText(end) });
+    }
+    // The sentence is made from the reason, never taken from the worker's own text.
+    expect(service.get(task(0).requestId)?.error).not.toContain("whatever the worker wrote");
+    // A reason of another form is no guard's end: the worker's error is shown as every other, and nothing is kept as a reason.
+    for (const odd of [{ reason: "tool", tool: "<b>" }, { reason: "other" }, "tool", null]) {
+      const ended = await run(n++, [{ type: "started" }, { type: "error", message: "a plain worker error", browserGuard: odd }, { type: "finished", code: 1 }]);
+      expect(ended, JSON.stringify(odd)).toMatchObject({ status: "failed", error: "a plain worker error" });
+      expect(ended.browserGuard).toBeUndefined();
+    }
+    // And for a message that was given no browser, a reason is not believed either.
+    const plain = await run(n++, [{ type: "started" }, { type: "error", message: "a plain worker error", browserGuard: ends[0] }, { type: "finished", code: 1 }], false);
+    expect(plain).toMatchObject({ status: "failed", error: "a plain worker error" });
+    expect(plain.browserGuard).toBeUndefined();
   });
   it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
     // What the worker now answers when the cancel arrives during its look at the agent browser's door.

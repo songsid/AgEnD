@@ -132,7 +132,9 @@ else if (args.includes("--print")) {
       if (variant === "other") { tools.push("mcp__playwright__browser_navigate"); servers.push({ name: "playwright", status: "connected" }); }
       const event = JSON.stringify({ type: "system", subtype: "init", session_id, tools, mcp_servers: servers });
       step("report", { report: { variant, tools: tools.length, servers: servers.map(server => `${server.name.replace(/[0-9a-f]{12}$/, "<id>")} ${server.status}`) } });
-      if (variant === "none") return;
+      // No report: like a Claude Code that prints none, it speaks first (a real one prints the model's message,
+      // with the tool it asks for, before that tool runs), and only then goes on to its tools.
+      if (variant === "none") { line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text: "(no start report was printed)" }] } }); await pause(1500); return; }
       if (variant === "split") {
         process.stdout.write('Warning: a line that is no event\n{"type":"system","subtype":"hook_started"}\n' + event.slice(0, 40));
         await pause(200);

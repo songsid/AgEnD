@@ -63,11 +63,13 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const entries = () => {
   const runs = new Map();
   for (const line of readFileSync(started, "utf8").split("\n").filter(Boolean).map(text => JSON.parse(text))) {
-    if (line.kind === "start") runs.set(line.run, { ...line.entry, steps: ["start"], ended: false });
+    if (line.kind === "start") runs.set(line.run, { ...line.entry, pid: line.pid ?? null, serverPid: null, steps: ["start"], ended: false });
     const record = runs.get(line.run);
     if (record === undefined || line.kind === "start") continue;
     record.steps.push(`${line.kind}@${line.atMs}`);
-    if (line.kind === "opened") record.browser = { ...line.browser, calls: [] };
+    if (line.kind === "server") record.serverPid = line.serverPid;
+    else if (line.kind === "report") record.report = line.report;
+    else if (line.kind === "opened") record.browser = { ...line.browser, calls: [] };
     else if (line.kind === "call") record.browser?.calls.push(line.call);
     else if (line.kind === "failed") record.failed = line.failed;
     else if (line.kind === "end") { record.ended = true; record.server = line.server; }
@@ -79,6 +81,14 @@ const ask = (path, init = {}) => fetch(base + path, { redirect: "manual", signal
 const processesNaming = folder => {
   const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
   return listed.status === 0 ? String(listed.stdout ?? "").split(/\r?\n/).filter(line => line.toLowerCase().includes(folder.toLowerCase())).length : -1;
+};
+
+/** How many of these processes are still there. -1: the list could not be made. */
+const alive = pids => {
+  const wanted = pids.filter(pid => Number.isInteger(pid) && pid > 0);
+  if (wanted.length === 0) return 0;
+  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-Process -Id ${wanted.join(",")} -ErrorAction SilentlyContinue).Count`], { encoding: "utf8", timeout: 120_000 });
+  return listed.status === 0 ? Number(String(listed.stdout ?? "").trim() || "0") : -1;
 };
 
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
@@ -158,12 +168,12 @@ try {
   /** One message to an agent; returns the turn and the stand-in's record of it. */
   const message = async (name, text) => {
     const at = `/ui/instances/${encodeURIComponent(name)}`, requestId = randomUUID(), before = entries().length, began = Date.now(), until = began + 150_000;
-    const marker = `marker-${randomBytes(4).toString("hex")}`;
-    await call("POST", `${at}/messages`, { requestId, prompt: `Please answer with ${marker}. ${text}` });
+    const marker = `marker-${randomBytes(4).toString("hex")}`, prompt = `Please answer with ${marker}. ${text}`;
+    await call("POST", `${at}/messages`, { requestId, prompt });
     for (;;) {
       const { agent } = await call("GET", at), turn = agent.turns.find(candidate => candidate.id === requestId);
       must(Date.now() < until, `the turn did not end within 150 s (${turn?.status ?? "not started"})`);
-      if (turn?.finishedAt) return { status: turn.status, output: String(turn.output ?? ""), error: String(turn.error ?? ""), answered: String(turn.output ?? "").includes(marker), seconds: Math.round((Date.now() - began) / 100) / 10, record: entries().slice(before).at(-1) ?? null };
+      if (turn?.finishedAt) return { status: turn.status, output: String(turn.output ?? ""), error: String(turn.error ?? ""), answered: String(turn.output ?? "").includes(marker), seconds: Math.round((Date.now() - began) / 100) / 10, record: entries().slice(before).at(-1) ?? null, requestId, prompt };
       await sleep(300);
     }
   };
@@ -252,6 +262,44 @@ try {
   note("the next message: is the page of the message before still open?", { stillOpen: tabs !== undefined && /Agent browser page ONE|\/one/.test(tabs.text), tabs: tabs?.text.slice(0, 300) });
   check("each message has a server name of its own", browserServer(again.record) !== null && browserServer(again.record) !== server);
 
+  // ── 3b. S-599: the start guard. AgEnD's worker reads Claude Code's start report and ends the message at its start ──
+  // The stand-in prints a start report as Claude Code does; a word in the message makes it a wrong one. After a
+  // report it waits 1.5 seconds before its first tool, the least a model would take: a tool call in its record
+  // would mean the worker was slower than that.
+  const sentence = end => rules.agentBrowserStartEndText(end);
+  const ended = async (word, end, what) => {
+    const sent = await message(agent, `report:${word} tabs`), record = sent.record, steps = record?.steps ?? [];
+    // The whole tree: the stand-in itself and the server it started. Looked at for up to 5 seconds after the turn's end.
+    let left = -1;
+    for (let look = 0; look < 10 && left !== 0; look += 1) { left = alive([record?.pid, record?.serverPid]); if (left !== 0) await sleep(500); }
+    check(`the start guard: ${what}: the message ends as failed, with the guard's sentence`, sent.status === "failed" && sent.error === sentence(end) && !sent.answered,
+      { status: sent.status, error: sent.error.slice(0, 300), seconds: sent.seconds, steps });
+    check(`the start guard: ${what}: no tool was called, and the stand-in and its server are gone`, record !== null && record.ended === false && !steps.some(step => step.startsWith("call@")) && (record.browser?.calls ?? []).length === 0 && left === 0,
+      { ended: record?.ended, steps, processesLeft: left, report: record?.report });
+    // Never again by itself: the same message under the same id gives the kept turn and starts nothing.
+    const startedBefore = entries().length;
+    let again = "";
+    try { await call("POST", `/ui/instances/${encodeURIComponent(agent)}/messages`, { requestId: sent.requestId, prompt: sent.prompt }); } catch (error) { again = String(error?.message ?? error).slice(0, 200); }
+    await sleep(1500);
+    const turn = (await call("GET", `/ui/instances/${encodeURIComponent(agent)}`)).agent.turns.find(candidate => candidate.id === sent.requestId);
+    check(`the start guard: ${what}: the same message sent again starts nothing, and its turn stays as it ended`, entries().length === startedBefore && turn?.status === "failed" && turn?.error === sentence(end), { startedAgain: entries().length - startedBefore, status: turn?.status, refusedWith: again });
+    return sent;
+  };
+  await ended("extra", { reason: "tool", tool: "browser_new_thing" }, "a tool of the browser's server that is on neither list");
+  await ended("denied", { reason: "tool", tool: "browser_evaluate" }, "one of the nine denied tools");
+  await ended("other", { reason: "tool", tool: "mcp__playwright__browser_navigate" }, "a browser tool of another server");
+  await ended("odd", { reason: "tool", tool: "" }, "a tool whose name is not plain");
+  await ended("pending", { reason: "not-ready" }, "the browser's server shown as still starting");
+  await ended("second", { reason: "tool", tool: "browser_new_thing" }, "a second report with a tool too many");
+  const silent = await ended("none", { reason: "no-report" }, "no report before the model speaks");
+  note("the start guard: how long each ended message took, and the stand-in's steps of the last one", { seconds: silent.seconds, steps: silent.record?.steps ?? [] });
+  // And the messages the guard lets go on.
+  const failedServer = await message(agent, "report:failed");
+  check("the start guard: a browser server shown as failed, with none of its tools: the message is answered", failedServer.status === "completed" && failedServer.answered, { status: failedServer.status, error: failedServer.error, report: failedServer.record?.report });
+  const split = await message(agent, "report:split tabs");
+  check("the start guard: a good report that comes in two pieces after lines that are no report: the message is answered and used its browser", split.status === "completed" && split.answered && /browser tools used: browser_tabs/.test(split.output),
+    { status: split.status, error: split.error, output: split.output.slice(0, 200) });
+
   // ── 4. A read-only agent, with a file put there by hand: the file alone gives no browser ──
   mkdirSync(join(home, "agent-browsers", readOnly), { recursive: true });
   copyFileSync(linkFile, join(home, "agent-browsers", readOnly, "playwright-mcp.json"));
@@ -271,6 +319,10 @@ try {
   session = null;
   check("Off: the config file is gone from AgEnD's home", !existsSync(linkFile));
   const afterOff = await message(agent, `browse:${siteOrigin}/two`);
+  // S-599: with the browser off the guard does not run. A Playwright that a person added by hand shows in the report
+  // as a browser tool of another server, and the message runs as it did before the guard.
+  const byHand = await message(agent, "report:other");
+  check("browser off: a start report that names a browser tool of another server (a Playwright added by hand) ends nothing", byHand.status === "completed" && byHand.answered && noBrowser(byHand.record), { status: byHand.status, error: byHand.error, report: byHand.record?.report });
   check("after Off the next message has no browser", afterOff.status === "completed" && afterOff.answered && noBrowser(afterOff.record), { status: afterOff.status, servers: Object.keys(afterOff.record?.mcp?.servers ?? {}) });
 
   // ── 7. A file left behind by an app that ended hard: the door is gone ──

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal, detectionRow,
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_REPORT_LINE_LIMIT, agentBrowserDetection, agentBrowserRefusal, agentBrowserStartEndText, agentBrowserStartGuard, agentBrowserStartReport, detectionRow, isAgentBrowserStartEnd,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
   agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
@@ -504,5 +504,123 @@ describe("S-599: one way to find a row in the kept detection, and \"too old\" on
     expect(agentBrowserDetection(kept([row({}, { mcp: false, denyTools: undefined })]))).toBe("too-old");
     // And a yes needs both said outright.
     expect(agentBrowserDetection(kept([row()]))).toBe("yes");
+  });
+});
+
+describe("S-599: the guard that reads Claude Code's start report, for a message whose agent browser is on", () => {
+  const SERVER = "agend_browser_0123456789ab", own = (tool: string): string => `mcp__${SERVER}__${tool}`;
+  const sixteen = AGENT_BROWSER_TOOLS.map(own);
+  /** A start report as Claude Code 2.1.355 prints it (run 52231425515): its tools, and each server with its state. */
+  const report = (tools: unknown = ["Read", "Bash", ...sixteen], servers: unknown = [{ name: SERVER, status: "connected" }]): Record<string, unknown> =>
+    ({ type: "system", subtype: "init", session_id: "s", tools, mcp_servers: servers });
+  const judge = (value: unknown) => agentBrowserStartReport(value, SERVER);
+
+  it("exactly the sixteen, with the server connected, lets the message go on", () => {
+    expect(judge(report())).toBeNull();
+    // Fewer than sixteen is no violation: nothing is offered that is not allowed.
+    expect(judge(report(["Read", ...sixteen.slice(0, 3)]))).toBeNull();
+  });
+
+  it("a tool of the browser's server that is not one of the sixteen ends the message: a denied one, and one on neither list", () => {
+    for (const denied of AGENT_BROWSER_DENIED_TOOLS) expect(judge(report([...sixteen, own(denied)])), denied).toEqual({ reason: "tool", tool: denied });
+    expect(judge(report([...sixteen, own("browser_new_thing")]))).toEqual({ reason: "tool", tool: "browser_new_thing" });
+    // Also a tool of that server that is no browser_ name at all.
+    expect(judge(report([own("shell")]))).toEqual({ reason: "tool", tool: "shell" });
+  });
+
+  it("a browser tool of any other server ends the message too; another server's other tools do not", () => {
+    expect(judge(report([...sixteen, "mcp__playwright__browser_navigate"]))).toEqual({ reason: "tool", tool: "mcp__playwright__browser_navigate" });
+    expect(judge(report([...sixteen, "mcp__agend_browser_ffffffffffff__browser_click"]))).toEqual({ reason: "tool", tool: "mcp__agend_browser_ffffffffffff__browser_click" });
+    expect(judge(report([...sixteen, "mcp__agend_native_0123456789ab__send_to_instance", "mcp__files__read"]))).toBeNull();
+  });
+
+  it("a tool's name is shown only when it is plain: letters, digits, _ and -, of a limited length", () => {
+    for (const odd of ["browser_<b>&x y", "browser_\u0007", `browser_${"a".repeat(200)}`, "browser_\u202eabc"]) expect(judge(report([...sixteen, own(odd)])), JSON.stringify(odd)).toEqual({ reason: "tool", tool: "" });
+    expect(judge(report([...sixteen, "mcp__evil server__browser_x"]))).toEqual({ reason: "tool", tool: "" });
+  });
+
+  it("the server's state: connected and failed let the message go on, anything else is not ready", () => {
+    // A failed server offers nothing, now or later: the message runs without a browser.
+    expect(judge(report(["Read", "Bash"], [{ name: SERVER, status: "failed" }]))).toBeNull();
+    // Failed, and the report names tools of it all the same: they are judged like every other.
+    expect(judge(report(["Read", ...sixteen], [{ name: SERVER, status: "failed" }]))).toBeNull();
+    expect(judge(report([own("browser_evaluate")], [{ name: SERVER, status: "failed" }]))).toEqual({ reason: "tool", tool: "browser_evaluate" });
+    for (const status of ["pending", "needs-auth", "disabled", "", undefined, null, 5, true]) expect(judge(report(undefined, [{ name: SERVER, status }])), String(status)).toEqual({ reason: "not-ready" });
+    // A tool that is not allowed is named before the state is looked at.
+    expect(judge(report([own("browser_evaluate")], [{ name: SERVER, status: "pending" }]))).toEqual({ reason: "tool", tool: "browser_evaluate" });
+  });
+
+  it("a report that does not say what is offered is no report: no tool list, no servers, this server not named, another shape", () => {
+    for (const tools of [undefined, null, "Read", {}, [5], [null]]) expect(judge({ ...report(), tools }), JSON.stringify(tools)).toEqual({ reason: "no-report" });
+    for (const servers of [undefined, null, {}, [], [null], [{ name: "agend_browser_ffffffffffff", status: "connected" }], [{ status: "connected" }]]) expect(judge({ ...report(), mcp_servers: servers }), JSON.stringify(servers)).toEqual({ reason: "no-report" });
+    for (const other of [null, undefined, "init", 5, [], [report()]]) expect(judge(other), JSON.stringify(other)).toEqual({ reason: "no-report" });
+  });
+
+  it("the three ends and nothing else are an end; the name in one must be plain", () => {
+    for (const end of [{ reason: "tool", tool: "browser_evaluate" }, { reason: "tool", tool: "" }, { reason: "not-ready" }, { reason: "no-report" }]) expect(isAgentBrowserStartEnd(end), JSON.stringify(end)).toBe(true);
+    for (const other of [null, undefined, "tool", [], {}, { reason: "tool" }, { reason: "tool", tool: 5 }, { reason: "tool", tool: "a b" }, { reason: "tool", tool: "<b>" }, { reason: "tool", tool: "x", more: 1 }, { reason: "not-ready", tool: "x" }, { reason: "other" }])
+      expect(isAgentBrowserStartEnd(other), JSON.stringify(other)).toBe(false);
+  });
+
+  describe("reading the output as it comes", () => {
+    const line = (event: unknown): string => `${JSON.stringify(event)}\n`;
+    const assistant = { type: "assistant", message: { content: [{ type: "text", text: "hello" }] } };
+    const read = (pieces: string[]) => { const guard = agentBrowserStartGuard(SERVER); return pieces.map(piece => guard.read(piece)); };
+
+    it("a good report, then the model: nothing ends", () => {
+      expect(read([line(report()), line(assistant), line({ type: "result", subtype: "success" })])).toEqual([null, null, null]);
+    });
+
+    it("the report in two pieces, after lines that are no report: it is found all the same", () => {
+      const bad = line(report([...sixteen, own("browser_new_thing")])), good = line(report());
+      expect(read(["Warning: something\n", line({ type: "system", subtype: "hook_started" }), bad.slice(0, 40), bad.slice(40)])).toEqual([null, null, null, { reason: "tool", tool: "browser_new_thing" }]);
+      expect(read(["not json\n{\"type\":\"system\"}\n" + good.slice(0, 10), good.slice(10, 200), good.slice(200)])).toEqual([null, null, null]);
+      // Two events in one piece: the report is found in the very read that holds it.
+      expect(read([line({ type: "system", subtype: "other" }) + bad + line(assistant)])).toEqual([{ reason: "tool", tool: "browser_new_thing" }]);
+    });
+
+    it("the model or a tool speaking before any report ends the message; a program that only ends does not", () => {
+      expect(read([line(assistant)])).toEqual([{ reason: "no-report" }]);
+      expect(read([line({ type: "user", message: { content: [] } })])).toEqual([{ reason: "no-report" }]);
+      expect(read([line({ type: "system", subtype: "warning" }), line(assistant)])).toEqual([null, { reason: "no-report" }]);
+      // An error of Claude Code before any report is its own end: the guard adds nothing.
+      expect(read([line({ type: "result", subtype: "error_during_execution", is_error: true }), "Error: no input\n"])).toEqual([null, null]);
+    });
+
+    it("every report is judged, also a second one", () => {
+      expect(read([line(report()), line(assistant), line(report([...sixteen, own("browser_evaluate")]))])).toEqual([null, null, { reason: "tool", tool: "browser_evaluate" }]);
+      expect(read([line(report()), line(report(undefined, [{ name: SERVER, status: "pending" }]))])).toEqual([null, { reason: "not-ready" }]);
+    });
+
+    it("a first line that does not end within the limit is no report; after a report passed, a long line is only a long answer", () => {
+      const guard = agentBrowserStartGuard(SERVER), half = "x".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT / 2);
+      expect(guard.read(half)).toBeNull();
+      expect(guard.read(half)).toBeNull();
+      expect(guard.read("x")).toEqual({ reason: "no-report" });
+      const later = agentBrowserStartGuard(SERVER);
+      expect(later.read(line(report()))).toBeNull();
+      expect(later.read("y".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT + 10))).toBeNull();
+    });
+
+    it("an end is said once; after it nothing more is read", () => {
+      const guard = agentBrowserStartGuard(SERVER);
+      expect(guard.read(line(assistant))).toEqual({ reason: "no-report" });
+      expect(guard.read(line(report([own("browser_evaluate")])))).toBeNull();
+    });
+  });
+
+  it("what the person reads: at its start, not answered, never sent again by itself, and what to do", () => {
+    const texts = [agentBrowserStartEndText({ reason: "tool", tool: "browser_evaluate" }), agentBrowserStartEndText({ reason: "tool", tool: "" }), agentBrowserStartEndText({ reason: "no-report" }), agentBrowserStartEndText({ reason: "not-ready" })];
+    for (const text of texts) {
+      expect(text).toMatch(/^AgEnD stopped this message at its start: /);
+      expect(text).toContain("The message was not answered and will not be sent again by itself.");
+      expect(text).not.toMatch(/before the model/i);
+    }
+    expect(texts[0]).toContain("a browser tool that is not on AgEnD's list (browser_evaluate).");
+    expect(texts[1]).toContain("a browser tool that is not on AgEnD's list. ");
+    expect(texts[2]).toContain("Claude Code did not say which tools it has");
+    // A browser that was not ready: sending again may help, so that comes first.
+    expect(texts[3]).toMatch(/this agent's browser was not ready\. .* Send it again\. If this keeps happening, turn this agent's browser off\.$/);
+    for (const text of texts.slice(0, 3)) expect(text).toMatch(/To go on, turn this agent's browser off and send it again\.$/);
   });
 });

@@ -203,6 +203,29 @@ and from the person's own browser, and it is **off until a person turns it on**.
     shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
     Windows run fails when the two lists together are not exactly what the pinned server offers (run 51392327861:
     they are).
+  - **AgEnD reads what Claude Code reports about its own tools at the start of each such message, and ends the
+    message if the report is not what it should be.** While an agent's browser is on, the worker reads Claude
+    Code's start report as it comes. The message is ended at once, with the whole program tree, when the report
+    names a browser tool that is not one of the sixteen (one of the nine, a tool on neither list, or a browser tool
+    of any other server), when it shows the browser's server in a state that is neither connected nor failed, or
+    when the model or a tool speaks before any report came. The person reads why, and the message is never run
+    again by itself. A server shown as failed offers nothing, so that message runs, without a browser.
+    - **It acts at the start of a message, not before the model's first turn.** Claude Code prints its report only
+      after it has read its prompt (with nothing on its input it prints none and gives up after 3 seconds), and it
+      asks the model right after the report: about 20 ms later in the runs measured, which had no account. The
+      worker ends the program on the very read that finds the problem; a tool call needs the model's whole answer
+      first. That is a margin and not a rule.
+    - **The guard sees the start only. After the start, the two lists in the arguments are what holds,** as before
+      it. By its documentation Claude Code also takes a changed tool list during such a run, and starts a server
+      again that exited.
+    - **With the browser off the guard does not run.** AgEnD attached nothing then, and a Playwright that a person
+      added by hand, as the `browser` skill describes, goes on working.
+    - Measured on GitHub's Windows machine with Claude Code 2.1.355 and nobody signed in (run 52242439944): six
+      reports in seven starts, each with the server connected and its sixteen tools; the seventh start was the one
+      without input. A report waited for a server that started 8 seconds late. **Not measured:** a server that
+      never comes, and a start with a signed-in account.
+    - It does not cover tools that are no browser tools, a tool that a server adds after the report, or a Claude
+      Code that reports one list and uses another.
   - **Whether this computer's Claude Code can be given a browser is read from AgEnD's kept detection of the CLIs,
     by one function that both sides use** (`agentBrowserDetection`, in the rule file the shell keeps a copy of).
     AgEnD attaches a browser only on its "yes": Claude Code could run at the last detection, is not signed out,
