@@ -1,11 +1,21 @@
 /** Classic CLI policy control. This is not an OS boundary against same-user processes. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactRoomTool } from "./contact-auth-types.js";
 import type { McpServerEntry } from "./backend/types.js";
 
 export const READ_ONLY_COMMUNICATION = ["reply", "report_result"] as const;
+/** The workspace may be under AgEnD home, but must never expose that home as a subtree. */
+export function readOnlyWorkspaceExcludesHome(workspace: string, home: string): boolean {
+  try {
+    const toHome = relative(realpathSync.native(workspace), realpathSync.native(home));
+    return toHome === ".." || toHome.startsWith(".." + sep);
+  } catch {
+    return false;
+  }
+}
+
 export function readOnlyPlan(instance: string): ClassicRestrictedPlan {
   return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 3,
     allowedAgendTools: READ_ONLY_COMMUNICATION, publicRead: false, allowedMcpTools: [] };

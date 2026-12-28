@@ -22,7 +22,7 @@ import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-c
 import { queueCheckpoint, queueReader, queueRestartProof } from "./queue-transcript.js";
 import { checkpointGrokDelivery, type GrokDeliveryProof } from "./grok-delivery-proof.js";
 import { nativePaneToolRefusal } from "./native-pane-tools.js";
-import { READ_ONLY_COMMUNICATION, readOnlyPlan, classicGuardInventory, classicPlanDigest, invalidateClassicGuard, type ClassicRestrictedPlan, type ClassicRestrictionInput } from "./classic-cli-guard.js";
+import { READ_ONLY_COMMUNICATION, readOnlyPlan, readOnlyWorkspaceExcludesHome, classicGuardInventory, classicPlanDigest, invalidateClassicGuard, type ClassicRestrictedPlan, type ClassicRestrictionInput } from "./classic-cli-guard.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus } from "./contact-auth-types.js";
 import { generalByName } from "./general-instance.js";
 import { ClaudeModelObserver, normalizeClaudeModel, type ModelObservation } from "./claude-model-observation.js";
@@ -17798,7 +17798,8 @@ export class Daemon extends EventEmitter {
     const launchFence = this.launchFenceEpoch;
     const helperLaunch=this.requestContextHelper?.begin();
     if (this.config.workspace_read_only && (this.backend?.binaryName !== "claude" || this.classicRestriction
-      || this.config.agent_mode === "cli" || this.config.skipPermissions !== false)) throw Error("read_only_unavailable");
+      || this.config.agent_mode === "cli" || this.config.skipPermissions !== false
+      || !readOnlyWorkspaceExcludesHome(this.config.working_directory, getAgendHome()))) throw Error("read_only_unavailable");
     const backendConfig = this.buildBackendConfig(true);
     if (this.classicRestrictionFailed) throw Error("Restricted room policy is unavailable");
 

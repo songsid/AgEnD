@@ -36,6 +36,7 @@ import { execFile } from "./child-process.js";
 import { join, basename, dirname, resolve, sep as pathSep } from "node:path";
 import { access, unlink, rm } from "node:fs/promises";
 import { ownWorkspace, checkWorkspace, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
+import { readOnlyWorkspaceExcludesHome } from "./classic-cli-guard.js";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
@@ -2430,6 +2431,11 @@ export class InstanceLifecycle {
     if (!native && !existsSync(config.working_directory)) {
       this.ctx.logger.info({ name, working_directory: config.working_directory }, "Working directory does not exist — creating it");
       mkdirSync(config.working_directory, { recursive: true });
+    }
+
+    if (config.workspace_read_only && !readOnlyWorkspaceExcludesHome(config.working_directory, this.ctx.dataDir)) {
+      this.readOnlyHolds.set(name, Date.now());
+      throw Error("read_only_unavailable");
     }
 
     const instanceDir = this.ctx.getInstanceDir(name);
