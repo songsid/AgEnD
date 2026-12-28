@@ -3084,6 +3084,13 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       throw new UnsupportedCliError("Managed Claude launch reference is stale or not prepared");
     this.observationModel = config.model;
     const guard = config.classicRestriction ? this.classicGuardLaunch : undefined;
+    if (config.classicRestriction?.workspaceReadOnly) {
+      const status = this.classicNativeGuard(config.classicRestriction);
+      if (!guard || config.skipPermissions !== false || config.agentMode !== "mcp"
+        || status.state !== "restart-required" || status.reason !== "load-not-verified"
+        || [this.managedMcpPath, "/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-settings.d"]
+          .some(path => path && existsSync(path))) throw Error("read_only_unavailable");
+    }
     this.manualPermissions = !guard && config.skipPermissions === false;
     if (guard && (!this.classicPreparedBinaryStamp || this.classicPreparedBinaryStamp !== this.classicBinaryStamp()))
       throw Error("Restricted room CLI binary changed while preparing its guard");

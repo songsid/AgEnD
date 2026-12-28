@@ -22,7 +22,7 @@ import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-c
 import { queueCheckpoint, queueReader, queueRestartProof } from "./queue-transcript.js";
 import { checkpointGrokDelivery, type GrokDeliveryProof } from "./grok-delivery-proof.js";
 import { nativePaneToolRefusal } from "./native-pane-tools.js";
-import { classicGuardInventory, classicPlanDigest, invalidateClassicGuard, type ClassicRestrictedPlan, type ClassicRestrictionInput } from "./classic-cli-guard.js";
+import { READ_ONLY_COMMUNICATION, readOnlyPlan, classicGuardInventory, classicPlanDigest, invalidateClassicGuard, type ClassicRestrictedPlan, type ClassicRestrictionInput } from "./classic-cli-guard.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus } from "./contact-auth-types.js";
 import { generalByName } from "./general-instance.js";
 import { ClaudeModelObserver, normalizeClaudeModel, type ModelObservation } from "./claude-model-observation.js";
@@ -15995,6 +15995,10 @@ export class Daemon extends EventEmitter {
       }
       this.broadcastFleetMessage(originatingCall ? { ...message, requestContextCallId: originatingCall.id, sourceDaemonBootId: this.bootId } : message);
     };
+    if (this.config.workspace_read_only && !READ_ONLY_COMMUNICATION.some(name => name === tool)) {
+      respond(null, "read_only_unavailable");
+      return;
+    }
     const sharingTurn = this.hubAnswerTurn;
     if (this.hubAnswerTurnUnknown) {
       respond(null, "The active Hub answer policy could not be verified.");
@@ -16431,7 +16435,8 @@ export class Daemon extends EventEmitter {
       ? resolveToolSet(this.config, this.name, "general")
       : resolveToolSet(this.config, this.name);
     mcpEnv.AGEND_TOOL_SET = toolSet;
-    if (this.classicRestriction) mcpEnv.AGEND_CLASSIC_ALLOWED_TOOLS = JSON.stringify(this.classicRestriction.allowedAgendTools);
+    if (this.config.workspace_read_only) mcpEnv.AGEND_CLASSIC_ALLOWED_TOOLS = JSON.stringify(READ_ONLY_COMMUNICATION);
+    else if (this.classicRestriction) mcpEnv.AGEND_CLASSIC_ALLOWED_TOOLS = JSON.stringify(this.classicRestriction.allowedAgendTools);
     const helperLaunch=this.requestContextHelper?.environment();
     if(helperLaunch)mcpEnv.AGEND_LAUNCH_TOKEN=helperLaunch;
     // The dashboard features the person switched off: out of the tool menu from this start (the fleet refuses them
@@ -16505,7 +16510,8 @@ export class Daemon extends EventEmitter {
 
     return {
       ...(managedClaudeCredential ? { managedClaudeCredential } : {}),
-      ...(this.classicRestriction ? { classicRestriction: this.classicRestriction } : {}),
+      ...(this.config.workspace_read_only ? { classicRestriction: readOnlyPlan(this.name) }
+        : this.classicRestriction ? { classicRestriction: this.classicRestriction } : {}),
       // S-341: a restricted Classic room has its own, stricter guard; an agent without the MCP connector has nothing to keep.
       ...(this.config.only_agend_connectors === true && !this.classicRestriction && !isCliMode ? { onlyAgendConnectors: true } : {}),
       workingDirectory: this.config.working_directory,
@@ -17410,6 +17416,7 @@ export class Daemon extends EventEmitter {
       }
       return this.trySpawnInsideGate(reuseWindow, startupTimeoutMs, repairAdmission).catch(err => {
         // Includes an in-place binary replacement during asynchronous launch preparation.
+        if (this.config.workspace_read_only && err?.message === "read_only_unavailable") this.emit("read_only_hold", true);
         if (err instanceof KiroCompatibilityError) this.emit("kiro_compatibility_hold", err.message);
         throw err;
       });
@@ -17424,6 +17431,15 @@ export class Daemon extends EventEmitter {
     // ready CLI (start, recovery, wake) switches it to this instance's own agent here, while the spawn still holds
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
+    if (ready && this.config.workspace_read_only) {
+      if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {
+        this.emit("read_only_hold", true);
+        await this.killProcessTree("SIGTERM", "read_only_unavailable");
+        await this.tmux!.killWindow();
+        throw Error("read_only_unavailable");
+      }
+      this.emit("read_only_hold", false);
+    }
     if (ready) await this.ensureBackendAgent();
     this.startupAdmission?.();
     if (ready && !this.nativePaneLifecycle) {
@@ -17780,6 +17796,8 @@ export class Daemon extends EventEmitter {
     admit();
     const launchFence = this.launchFenceEpoch;
     const helperLaunch=this.requestContextHelper?.begin();
+    if (this.config.workspace_read_only && (this.backend?.binaryName !== "claude" || this.classicRestriction
+      || this.config.agent_mode === "cli" || this.config.skipPermissions !== false)) throw Error("read_only_unavailable");
     const backendConfig = this.buildBackendConfig(true);
     if (this.classicRestrictionFailed) throw Error("Restricted room policy is unavailable");
 

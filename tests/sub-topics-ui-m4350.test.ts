@@ -214,6 +214,8 @@ describe("the header and the child's notice", () => {
     expect(pg.root.querySelector(".check")?.textContent).toContain("examples");
     const choice = pg.root.querySelector('input[type="checkbox"]') as any;
     expect(choice).toBeTruthy();
+    expect(choice.disabled).toBe(true);
+    expect(pg.root.textContent).toContain("This CLI can't be locked to read-only yet.");
     expect(choice.checked).toBeFalsy();
     sub.startStore.set({ open: null });
   });

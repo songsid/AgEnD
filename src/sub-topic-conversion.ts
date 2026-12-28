@@ -76,6 +76,8 @@ export function conversionSource(child: string, config: InstanceConfig, parent: 
   return {
     key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
     title: record.title, backend: config.backend ?? "claude-code", model: config.model, effort: config.effort,
+    canReadOnly: process.platform === "linux" && process.arch === "x64"
+      && (config.backend ?? "claude-code") === "claude-code" && !config.runtime && (!config.cli_adapter || config.cli_adapter === "tmux"),
     account: host.account(config.backend ?? "claude-code"),
     adapter: config.cli_adapter, instructions: config.systemPrompt && !systemPromptParts(config.systemPrompt).some(part => part.startsWith("file:")) ? config.systemPrompt : "",
     connectors: (config.mcp_servers ?? []).filter(id => parent.mcp_servers?.includes(id)),
@@ -94,6 +96,8 @@ export function conversionPlan(preview: ConversionPreview, body: Record<string, 
   const { profile, connectors, instructions } = body;
   const title = cleanTitle(body.title);
   const context = conversionContext(body.summary);
+  if (body.readOnly !== undefined && typeof body.readOnly !== "boolean") return null;
+  if (body.readOnly && (!source.canReadOnly || !Array.isArray(connectors) || connectors.length)) return null;
   if (!context || !title
     || typeof instructions !== "string" || (instructions !== "" && instructions !== source.instructions)
     || !isWritableToolSetName(profile) || !source.profiles.includes(profile)
@@ -109,6 +113,7 @@ export function conversionPlan(preview: ConversionPreview, body: Record<string, 
     display_name: title.trim(), tool_set: profile, general_topic: false,
     only_agend_connectors: true, mcp_servers_in_hub_answers: false, mcp_servers: [...new Set<string>(connectors)],
     systemPrompt: instructions, skipPermissions: false,
+    ...(body.readOnly ? { workspace_read_only: true, cli_adapter: "tmux" as const, agent_mode: "mcp" as const, pre_task_command: "" } : {}),
   };
   return { name, nonce, settings, context };
 }

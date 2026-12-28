@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { claudeFilePermission } from "../src/backend/claude-file-permission.js";
 import type { CliBackendConfig } from "../src/backend/types.js";
-import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, invalidateClassicGuard, stageClaudeClassicGuard, type ClassicRestrictedPlan } from "../src/classic-cli-guard.js";
+import { readOnlyPlan, classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, invalidateClassicGuard, stageClaudeClassicGuard, type ClassicRestrictedPlan } from "../src/classic-cli-guard.js";
 import { CLASSIC_RESTRICTED_TOOLS } from "../src/contact-auth-types.js";
 
 const versionReader = vi.hoisted(() => vi.fn(async () => "2.1.327"));
@@ -45,9 +45,8 @@ it.each([undefined, false])("loads the room guard without manual file prompts (s
 
 const plan = (): ClassicRestrictedPlan => ({ roomKey: "sample-room", policyRevision: 1, publicRead: true,
   allowedAgendTools: [...CLASSIC_RESTRICTED_TOOLS], allowedMcpTools: [{ name: "mcp__selected__lookup", kind: "mcp", usesOwnerAccount: false }] });
-function stage(version = "2.1.327", platform: NodeJS.Platform = "linux", prefix = "classic-guard-unit-") {
+function stage(version = "2.1.327", platform: NodeJS.Platform = "linux", prefix = "classic-guard-unit-", p = plan()) {
   const root = mkdtempSync(join(tmpdir(), prefix)); roots.push(root);
-  const p = plan();
   const result = stageClaudeClassicGuard({ plan: p, version, platform, instanceDir: root, cwd: root,
     mcpServers: { agend: { command: "node", args: [], env: {} }, selected: { command: "node", args: [], env: {} }, excluded: { command: "node", args: [], env: {} } }, settings: {} });
   const launch = result.launch;
@@ -176,4 +175,42 @@ it("refuses explicit non-public WebFetch targets without blocking normal public 
     "https://8.8.8.8/", "https://1.1.1.1/", "https://[2606:4700:4700::1111]/", "https://[2001:4860:4860::8888]/"])
     expect(fetch(url).status, url).toBe(0);
   expect(fetch("file:///tmp/fixture").stderr).toContain("WebFetch requires a public HTTP(S) target");
+});
+
+it("permits only file reads and answer tools in a converted workspace", () => {
+  const policy = readOnlyPlan("review");
+  expect(stage("2.1.357", "linux", "unsupported-", policy).result.launch).toBeUndefined();
+  expect(stage("2.1.358", "darwin", "unsupported-", policy).result.launch).toBeUndefined();
+  expect(() => classicPlanDigest({ ...policy, allowedAgendTools: ["delegate_task"] })).toThrow();
+  const w = stage("2.1.358", "linux", "read-only-", policy);
+  expect(w.launch.tools).toEqual(["Read", "Grep", "Glob"]);
+  expect(w.load().status).toBe(0);
+  const run = (tool_name: string) => w.run({ hook_event_name: "PreToolUse", tool_name }).status;
+  for (const tool of ["Read", "Grep", "Glob", "mcp__agend__reply", "mcp__agend__report_result"]) expect(run(tool), tool).toBe(0);
+  for (const tool of ["Write", "Edit", "Bash", "Agent", "NotebookEdit", "mcp__agend__delegate_task", "mcp__selected__lookup"])
+    expect(run(tool), tool).toBe(2);
+  writeFileSync(w.launch.settingsPath, "{}");
+  expect(run("Read")).toBe(2);
+});
+
+it("refuses an unguarded launch when the CLI changes or staged settings drift", async () => {
+  const root = mkdtempSync(join(tmpdir(), "read-only-")); roots.push(root);
+  const binary = join(root, "fixture"); writeFileSync(binary, "never executed");
+  const backend = new ClaudeCodeBackend(root); backend.refreshLaunchBinary(binary);
+  const config: CliBackendConfig = { instanceDir: root, instanceName: "review", workingDirectory: root,
+    skipPermissions: false, skipResume: true, agentMode: "mcp", classicRestriction: readOnlyPlan("review"),
+    mcpServers: { agend: { command: process.execPath, args: [], env: {} } } };
+  versionReader.mockResolvedValueOnce("2.1.359");
+  await backend.prepareLaunch(config);
+  backend.writeConfig(config);
+  expect(() => backend.buildCommand(config)).toThrow("read_only_unavailable");
+  versionReader.mockResolvedValueOnce("2.1.358");
+  await backend.prepareLaunch(config);
+  backend.writeConfig(config);
+  const command = backend.buildCommand(config);
+  expect(command).toContain("--permission-mode dontAsk");
+  expect(command).toContain("Read,Grep,Glob");
+  expect(command).not.toContain("--dangerously-skip-permissions");
+  writeFileSync((backend as any).classicGuardLaunch.settingsPath, "{}");
+  expect(() => backend.buildCommand(config)).toThrow("read_only_unavailable");
 });

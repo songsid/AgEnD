@@ -716,6 +716,7 @@ export async function verifyClaudeQuotaStatus(
 export const WAKE_UNSUPERVISED_ERROR = "The agent's CLI has stopped and won't restart by itself. Restart the agent instead.";
 
 export class InstanceLifecycle {
+  readonly readOnlyHolds = new Map<string, number>();
   /** Active daemon processes: instanceName → Daemon */
   readonly daemons = new Map<string, InstanceRunner>();
   /** M-3302 (#4146): the instances whose last start found their backend's CLI definitely not installed. */
@@ -2389,6 +2390,16 @@ export class InstanceLifecycle {
     published?: (daemon: InstanceRunner) => void,
     requestContextStart?: RequestContextStartPreparation,
   ): Promise<void> {
+    if ((config.workspace_read_only !== undefined && config.workspace_read_only !== false) || this.ctx.fleetConfig?.instances[name]?.workspace_read_only) {
+      if (config.workspace_read_only !== true || process.platform !== "linux" || process.arch !== "x64"
+        || config.runtime || config.cli_adapter && config.cli_adapter !== "tmux"
+        || (config.backend ?? "claude-code") !== "claude-code" || config.agent_mode === "cli"
+        || config.skipPermissions !== false || config.only_agend_connectors !== true
+        || config.mcp_servers?.length || config.mcp_servers_in_hub_answers || config.pre_task_command) {
+        this.readOnlyHolds.set(name, Date.now());
+        throw Error("read_only_unavailable");
+      }
+    } else this.readOnlyHolds.delete(name);
     if (config.runtime === "linux" || this.ctx.fleetConfig?.instances[name]?.runtime === "linux") throw Error("Invalid paired Linux assignment");
     const epoch = this.epochOf(name);
     // M-3302 (Fable F1 on #4149): only THIS start's own binary check is evidence. An earlier start's record must never turn a
@@ -2506,6 +2517,10 @@ export class InstanceLifecycle {
           this.ctx.stormWindow,
           this.ctx.backendOutage,
         );
+        if (config.workspace_read_only) runner.on("read_only_hold", (held: boolean) => {
+          if (held) this.readOnlyHolds.set(name, Date.now());
+          else this.readOnlyHolds.delete(name);
+        });
         return { runner, backend };
       },
       acp: () => this.buildAcpAdapter({ name, config, instanceDir, topicMode, backendName, runtimeIdentity, resolvedBinary, capActiveDecisions, selectRelevantDecisions }),

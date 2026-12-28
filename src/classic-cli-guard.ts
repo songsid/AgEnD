@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactRoomTool } from "./contact-auth-types.js";
 import type { McpServerEntry } from "./backend/types.js";
 
+export const READ_ONLY_COMMUNICATION = ["reply", "report_result"] as const;
+export function readOnlyPlan(instance: string): ClassicRestrictedPlan {
+  return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 1,
+    allowedAgendTools: READ_ONLY_COMMUNICATION, publicRead: false, allowedMcpTools: [] };
+}
+
 export interface ClassicRestrictedPlan {
+  workspaceReadOnly?: true;
   roomKey: string;
   policyRevision: number;
   allowedAgendTools: readonly string[];
@@ -36,7 +43,9 @@ export function classicPlanDigest(plan: ClassicRestrictedPlan): string {
       || t.accountWarning !== undefined && (typeof t.accountWarning !== "string" || t.accountWarning.length > 1024)
       || t.usesOwnerAccount && (typeof t.accountWarning !== "string" || !t.accountWarning.trim()))
     || new Set(plan.allowedMcpTools.map(t => t.name)).size !== plan.allowedMcpTools.length) throw Error("invalid-policy");
-  return sha(JSON.stringify({ room: plan.roomKey, revision: plan.policyRevision, publicRead: plan.publicRead,
+  if (plan.workspaceReadOnly && (plan.publicRead || plan.allowedMcpTools.length
+    || plan.allowedAgendTools.some(t => !READ_ONLY_COMMUNICATION.some(name => name === t)))) throw Error("invalid-policy");
+  return sha(JSON.stringify({ ...(plan.workspaceReadOnly ? { workspaceReadOnly: true } : {}), room: plan.roomKey, revision: plan.policyRevision, publicRead: plan.publicRead,
     agend: [...plan.allowedAgendTools].sort(), mcp: plan.allowedMcpTools.map(t => ({ name: t.name, usesOwnerAccount: t.usesOwnerAccount,
       accountWarning: t.accountWarning ?? "" })).sort((a, b) => a.name.localeCompare(b.name)) }));
 }
@@ -154,6 +163,7 @@ export function stageClaudeClassicGuard(input: {
 }): { status: ContactGuardStatus; launch?: ClassicGuardLaunch } {
   if (input.platform !== "linux" || (input.architecture ?? process.arch) !== "x64") return { status: reason("not-covered", "unsupported-platform") };
   if (input.agentMode === "cli") return { status: reason("not-covered", "cli-mode") };
+  if (input.plan.workspaceReadOnly && input.version !== "2.1.358") return { status: reason("not-covered", "unsupported-version") };
   if (!CLASSIC_GUARD_CLAUDE_VERSIONS.includes(input.version as typeof CLASSIC_GUARD_CLAUDE_VERSIONS[number]))
     return { status: reason("not-covered", "unsupported-version") };
   let digest: string;
@@ -177,7 +187,7 @@ export function stageClaudeClassicGuard(input: {
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const command = `/usr/bin/env -i ${quote(process.execPath)} ${quote(hookPath)} ${quote(policyPath)}`;
   const hook = { type: "command", command, timeout: 2, onFailure: "block" };
-  const tools = input.plan.publicRead ? ["WebSearch", "WebFetch"] : [];
+  const tools = input.plan.workspaceReadOnly ? ["Read", "Grep", "Glob"] : input.plan.publicRead ? ["WebSearch", "WebFetch"] : [];
   const allowed = [...tools, ...input.plan.allowedAgendTools.map(n => `mcp__agend__${n}`), ...admittedMcp];
   const settings = JSON.stringify({ ...input.settings, skipDangerousModePermissionPrompt: false,
     disableAllHooks: false, disableClaudeAiConnectors: true, disableBundledSkills: true, enabledPlugins: {},
