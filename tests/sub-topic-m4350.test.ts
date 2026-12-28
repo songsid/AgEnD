@@ -1339,7 +1339,7 @@ describe("conversion cutover", () => {
     const { commit, instances, calls, ctl } = prepare();
     const original = structuredClone(instances.dev);
     const result = await commit();
-    if (!("name" in result)) throw Error(result.error);
+    if (typeof result.name !== "string") throw Error(result.error);
     expect(await commit()).toEqual(result);
     expect(instances.dev).toEqual(original);
     expect(instances.topic!.sub_topic).toMatchObject({ state: "archived", converted_to: { name: result.name } });
