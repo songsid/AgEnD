@@ -88,6 +88,10 @@ export const QUICK_REPLIES_LIMIT_DEFAULT = 3, QUICK_REPLIES_LIMIT_MAX = 10;
 export const replyLimitOf = (v: unknown): number =>
   Number.isInteger(v) && (v as number) >= 1 && (v as number) <= QUICK_REPLIES_LIMIT_MAX ? v as number : QUICK_REPLIES_LIMIT_DEFAULT;
 type ReplyLists = Record<string, string[]>;
+export function resolveQuickReplies(values: Record<string, unknown>, agent: string, teams: string[]): string[] {
+  const lists = values[QUICK_REPLIES] as ReplyLists | undefined;
+  return lists?.["agent:" + agent] ?? teams.map(t => lists?.["team:" + t]).find(list => list?.length) ?? [];
+}
 const FAVORITES = "nav.favorites";
 /**
  * #2855: the preferences a guest keeps as its own — on the host, in its account's bucket (`person:<connection>:<user>`),
@@ -375,8 +379,7 @@ export class WebPrefsStore {
   }
 
   quickReplies(agent: string, teams: string[] = []): string[] {
-    const lists = this.read().values[QUICK_REPLIES] as ReplyLists | undefined;
-    return lists?.["agent:" + agent] ?? teams.map(t => lists?.["team:" + t]).find(list => list?.length) ?? [];
+    return resolveQuickReplies(this.read().values, agent, teams);
   }
 
   /** M-4755: how many quick replies a list may hold now (the admin's limit, else 3). */
