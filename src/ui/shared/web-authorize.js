@@ -8,6 +8,7 @@ import { dateTimeText, timeText } from "./clock-text.js";
 
 register("webauth", {
   en: {
+    authorizedGuest: "Authorized guest · until {0}",
     verified: "Verified · speaks as you until {0}",
     notVerified: "Not verified",
     authorize: "Authorize this browser",
@@ -48,6 +49,7 @@ register("webauth", {
     rebindNetwork: "Could not reach the fleet. Try again.",
   },
   "zh-TW": {
+    authorizedGuest: "已授權訪客 · 有效至 {0}",
     verified: "已驗證 · 以你的身分發言到 {0}",
     notVerified: "未驗證",
     authorize: "授權這個瀏覽器",
@@ -157,8 +159,7 @@ export function useWebAuthorization({ live = false } = {}) {
   const alive = useRef(true);
   const load = async () => {
     // §0.2 / §0.3: over the public link too — the server says whether this browser may be authorized there (its link's
-    // option on) or why not; a guest never asks.
-    if (guestPage()) return;
+    // option on) or why not. Guest authorization has its own status, never the admin verified state.
     const body = await readStatus();
     if (!alive.current) return;
     if (signedOut) { setSt(null); setNotice(null); return; }
@@ -183,7 +184,7 @@ export function useWebAuthorization({ live = false } = {}) {
   }, [st && st.state]);
   // "Verified · until X" is read again at X (a page left open must not keep saying verified after it ends).
   useEffect(() => {
-    if (!st || st.state !== "verified" || typeof st.until !== "number") return undefined;
+    if (!st || (st.state !== "verified" && st.state !== "guest-authorized") || typeof st.until !== "number") return undefined;
     const at = setTimeout(() => { resetWebAuthorization(); load(); }, Math.max(0, Math.min(st.until - Date.now() + 1000, 2 ** 31 - 1)));
     return () => clearTimeout(at);
   }, [st && st.state, st && st.until]);
@@ -211,8 +212,8 @@ export function resetWebAuthorization() { shared = null; answered = false; infli
 /** The line under the composer: verified, waiting, or "Not verified" with the button (or why not, with the fix). */
 export function AuthorizeChip() {
   const a = useWebAuthorization();
-  if (guestPage()) return null;
   if (!a.st) return null;
+  if (guestPage()) return html`<div class="webauth-chip">${guestLine(a)}</div>`;
   return html`<div class="webauth-chip" data-state=${a.st.state}>${body(a)}${a.notice ? html` <span class="note" role="status">${a.notice}</span>` : null}</div>`;
 }
 
@@ -248,8 +249,8 @@ export function ComposerAuth() {
     const lift = Math.max(0, Math.round(row.getBoundingClientRect().top - composer.getBoundingClientRect().top));
     el.style.setProperty("bottom", `calc(100% + ${lift + 4}px)`);
   }, [open]);
-  if (guestPage()) return null;
   if (!a.st) return null;
+  if (guestPage()) return guestLine(a);
   const st = a.st, id = tip.current;
   const said = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
   // The words in the row, a button whose tap shows `text` in the bubble; `title` keeps the hover on a desk.
@@ -301,6 +302,17 @@ export function Rebind() {
       <button type="submit" class="btn" disabled=${busy || !code.trim()}>${busy ? tn("rebindWorking") : tn("rebindGo")}</button></div>
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
   </form>`;
+}
+
+function guestLine(a) {
+  const st = a.st;
+  const notice = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
+  if (st.state === "guest-authorized")
+    return html`<span class="webauth-row"><span class="webauth-ok">✓ ${tn("authorizedGuest", clock(st.until))}</span></span>`;
+  if (st.state === "pending")
+    return html`<span class="webauth-row"><span class="note">${tn("waitingShort", mmss(a.left))}</span>${notice}</span>`;
+  if (st.reason !== "not_authorized" && st.reason !== "authorization_expired") return null;
+  return html`<span class="webauth-row"><button type="button" class="webauth-ask" onClick=${a.ask} title=${tn("authorize")}>${tn("authorizeShort")}</button>${notice}</span>`;
 }
 
 function body(a) {

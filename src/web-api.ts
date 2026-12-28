@@ -4645,6 +4645,9 @@ export function handleWebRequest(
       if (!person) return;
       // #1920 review: a guest's choice reaches the agent marked as a guest's, as its typed messages do.
       const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
+      if (guest && (!guest.current() || (arrival.authority.kind === "web-guest-authorized" && authority.kind !== "web-guest-authorized"))) {
+        json(res, 403, { error: "guest_forbidden" }); return;
+      }
       const identity = webIdentityOf(req, url, ctx);
       const r = await click(instance, id, index, { key: person.voterKey, userId: person.userId, name: person.name, ...(guest ? { guest: true as const } : {}), authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx) });
       json(res, r.status, r.status === 200 ? { answered: true, ...(r.options ? { options: r.options } : {}) } : { error: r.error ?? "Refused", ...(r.status === 409 ? { gone: true } : {}) });

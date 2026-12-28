@@ -334,6 +334,26 @@ describe("a click", () => {
     expect(h.rec.settles).toHaveLength(1);
   });
 
+  it("an authorized guest must pass the platform check before consuming a button", async () => {
+    const h = fleet();
+    await h.reply({ text: "Continue?", buttons: [{ label: "Yes" }, { label: "No" }] });
+    const setId = callbacksOf(h.rec)[0]!.id.split(":")[1]!;
+    const press = (adapter: string, user: string) => h.fm.clickWebReplyButton("w", setId, 0, {
+      key: `${adapter}:${user}`, userId: user, name: user, guest: true,
+      authority: { kind: "web-guest-authorized", tier: "guest", actor: { adapter_id: adapter, user_id: user }, authority_epoch: 0,
+        grant_id: "a".repeat(32), session: { handle: "b".repeat(16), peer: "loopback", signed_in_at: "now", authorized_at: "now" } },
+    });
+    expect((await press("dc", "bob")).status).toBe(403);
+    expect((await press("dc", "bot-self")).status).toBe(403);
+    expect(h.delivered).toHaveLength(0);
+    const world = (h.fm as any).worlds.get("dc");
+    vi.spyOn(world.accessManager, "isAllowed").mockReturnValue(true);
+    expect((await press("other", "bob")).status).toBe(403);
+    vi.spyOn(h.fm as any, "deliverHumanToInstance").mockResolvedValue(true);
+    expect((await press("dc", "bob")).status).toBe(200);
+    expect((await press("dc", "bob")).status).toBe(409);
+  });
+
   it("a web click: delivered as the web user (a web message id), the platform message shows it", async () => {
     const h = fleet();
     await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }, { label: "Wait" }] });

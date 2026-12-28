@@ -232,6 +232,13 @@ export class ReplyButtonsController {
     const set = this.deps.store.get(id);
     if (!set) return { status: 409, error: promptReason("unknown") };
     if (set.instance !== instance) return { status: 403, error: "This button belongs to another instance" };
+    // A guest confirmation is scoped to the account that could press this very button in chat.
+    if (voter?.authority?.kind === "web-guest-authorized") {
+      const actor = voter.authority.actor;
+      if (!voter.guest || !actor || (set.adapterId !== "web" && actor.adapter_id !== set.adapterId) || actor.user_id !== voter.userId
+          || voter.key !== `${actor.adapter_id}:${actor.user_id}` || set.messageId === null || !this.deps.mayClick(set, actor.user_id))
+        return { status: 403, error: promptReason("allowed-users") };
+    }
     if (set.poll) {
       if (!voter) return { status: 403, error: "A vote needs a signed-in session" };
       const r = this.vote(id, voter.key, voter.name, index);

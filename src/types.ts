@@ -656,6 +656,7 @@ export interface WebVerifiedAuthorityConfig {
   loopback_only?: boolean;
   /** A session's authorization lasts this many hours after it was given, 1–48 (default 48). */
   max_session_hours?: number;
+  guest_max_session_hours?: number;
   /**
    * #2453 (§0.2): sessions over the admin's own named tunnel (`web.public_link.hostname`) may be authorized too — on by
    * default since decision 7933bf90 (the user, 2026-11-17; off before), and `false` turns it off. Turning it back on is

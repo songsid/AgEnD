@@ -28,7 +28,7 @@ export function verifyRoomReceipt(options: RoomReceiptOptions, agent: string, re
           : row.proof_mode !== "idle_submit" && row.proof_mode !== "native_queue_handoff")
         || humanBodyHash(row.original_body) !== row.original_sha256 || row.wire_body === null
         || humanBodyHash(row.wire_body) !== row.wire_sha256 || !authority.actor
-        || !options.admin(agent, authority.actor)) return null;
+        || authority.tier === "guest" || !options.admin(agent, authority.actor)) return null;
       const origin = JSON.parse(row.origin_json);
       if (authority.kind === "platform") {
         if (!["discord", "telegram"].includes(origin.platform) || origin.adapter_id !== authority.actor.adapter_id

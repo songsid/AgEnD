@@ -24,7 +24,7 @@ import { handleAuthRequest, type AuthApiContext } from "../src/auth-api.js";
 import { tokenEpoch, type SessionRecord } from "../src/web-session.js";
 import { setLocale, t } from "../src/locale.js";
 import { GuestLoginCodes } from "../src/web-login.js";
-import { authorityNow, evaluateGuestIdentity, evaluateWebAuthority, isHumanAuthority, receiptAuthority, type HumanAuthority, type WebAuthorityInput } from "../src/authority/web-authority.js";
+import { guestGrantMs, confirmAfterBody, authorityNow, evaluateGuestIdentity, evaluateWebAuthority, isHumanAuthority, receiptAuthority, type HumanAuthority, type WebAuthorityInput } from "../src/authority/web-authority.js";
 import { bindHumanReceipt, createHumanReceipt, formatHumanInboundMessage, getHumanReceipt, initializeHumanReceipts, queryHumanReceipt, settleHumanReceipt } from "../src/human-delivery-receipts.js";
 import { verifyRoomReceipt } from "../src/hub/member/room-post-receipt.js";
 import { WEB_RECEIPT_RULE } from "../src/instructions.js";
@@ -65,6 +65,34 @@ describe("evaluateGuestIdentity: a guest's session is its account, verified — 
       at({}, session({ owner: undefined })),
     ]).toEqual(["disabled", "loopback_only", "token_rotated", "not_authorized", "authorization_expired", "not_authorized", "other_namespace", "quick_link_off", "not_guest_session", "no_account"]);
   });
+  it("guest hours default to 8, independent of the admin limit, invalid limits fail closed", () => {
+    expect(guestGrantMs(undefined)).toBe(8 * 3600_000);
+    expect([0, 1, 48, 49].map(guest_max_session_hours =>
+      guestGrantMs({ verified_authority: { guest_max_session_hours } } as never) / 3600_000)).toEqual([0, 1, 48, 0]);
+  });
+
+  it("all authority kinds pass through shape, origin and downgrade checks", () => {
+    const guest = evaluateGuestIdentity(input()).authority;
+    const grant: HumanAuthority = { ...guest, kind: "web-guest-authorized", grant_id: "a".repeat(32) };
+    const state = { enabled: true, loopbackOnly: false, namedLink: true, quickLink: true, epoch: 3 };
+    const web = { platform: "web", adapter_id: null, user_id: null }, chat = { platform: "telegram", adapter_id: "owner", user_id: "alice" };
+    const cases: Record<HumanAuthority["kind"], HumanAuthority> = {
+      "web-guest": guest, "web-guest-authorized": grant, "web-verified": { ...guest, kind: "web-verified", tier: "admin" },
+      platform: { kind: "platform", tier: "guest", actor: guest.actor, authority_epoch: 3 },
+      none: { kind: "none", actor: null, authority_epoch: 3 },
+    };
+    for (const a of Object.values(cases)) {
+      const platform = a.kind === "platform";
+      expect(isHumanAuthority(a)).toBe(true);
+      expect(receiptAuthority(platform ? chat : web, JSON.stringify(a))).toEqual(a);
+      expect(receiptAuthority(platform ? web : chat, JSON.stringify(a)).kind).toBe("none");
+      expect(authorityNow(a, { ...state, epoch: 4 }).kind).toBe(platform ? "platform" : "none");
+    }
+    expect(authorityNow(grant, state).kind).toBe("none");
+    expect(isHumanAuthority({ ...grant, tier: "admin" })).toBe(false);
+    expect(isHumanAuthority({ ...grant, grant_id: undefined })).toBe(false);
+  });
+
   it("a stored web-guest receipt reads back as itself; never from a platform origin; downgraded on the same terms (§10)", () => {
     const a = evaluateGuestIdentity(input()).authority;
     expect(isHumanAuthority(a)).toBe(true);
@@ -124,7 +152,7 @@ function rig(o: { va?: Record<string, unknown>; dm?: boolean } = {}) {
   } } as never;
   fm.routing.rebuild(fm.fleetConfig!); s.adapters.set("owner", adapter); s.adapter = adapter;
   s.worlds.set("owner", { adapter, groupId: "G", channelConfig: channel, accessManager: { isAllowed: () => true, getMode: () => "allowlist" }, stop: async () => {} });
-  s.classicChannels = { isClassicChannel: () => false, hasChannel: () => false, getAll: () => [] };
+  s.classicChannels = { getChannelIdByInstance: () => undefined, isClassicChannel: () => false, hasChannel: () => false, getAll: () => [] };
   writeFileSync(join(dir, "web.token"), TOKEN, { mode: 0o600 }); s.initializeWebSessions();
   const respond = vi.fn(async (_text: string) => "slash");
   /** The guest's /web in the worker's channel: its code goes by DM (or, DMs closed, the slash command's private answer). */
@@ -164,6 +192,71 @@ describe("a guest's /web: its private code signs it in verified as its account (
     for (const h of rigs.splice(0)) { (h.fm as any).stormWindow.shutdown(); (h.fm as any).spawnGate.shutdown(); rmSync(h.dir, { recursive: true, force: true }); }
   });
 
+  async function guestCard() {
+    const h = rig();
+    const { rec, cookie } = await h.signIn(await h.web());
+    const request = { session: rec, gateway: false, peer: "loopback" as const };
+    expect(h.fm.webSessionAuthorization(request)).toMatchObject({ state: "none", reason: "not_authorized" });
+    const identity = h.fm.webAuthority(request);
+    expect(await h.fm.requestSessionAuthorization(request)).toMatchObject({ ok: true });
+    expect(await h.fm.requestSessionAuthorization(request)).toMatchObject({ ok: false, refusal: "pending" });
+    const last = h.adapter.sendDirect.mock.calls.length - 1;
+    const card = h.adapter.sendDirect.mock.calls[last]!;
+    const at = await h.adapter.sendDirect.mock.results[last]!.value;
+    expect(card[1]).toContain("guest browser");
+    const press = async (index: number, over = {}) => {
+      await h.s.dispatchAdapterCallback({ callbackData: card[2].choices[index].id, ...at, userId: "alice", ack: vi.fn(), ...over }, "owner", h.adapter);
+      await flush();
+    };
+    return { h, rec, cookie, request, identity, press };
+  }
+
+  it("only the bound guest DM grants authority, never admin or an in-flight upgrade", async () => {
+    const { h, rec, cookie, request, identity, press } = await guestCard();
+    for (const wrong of [{ userId: "bob" }, { chatId: "elsewhere" }, { messageId: "copy" }]) {
+      await press(0, wrong);
+      expect(h.kind(rec)).toBe("web-guest");
+    }
+    await press(0);
+    const live = h.fm.webAuthority(request);
+    expect(live.authority).toMatchObject({ kind: "web-guest-authorized", tier: "guest", actor: { adapter_id: "owner", user_id: "alice" } });
+    expect(confirmAfterBody(identity, live).authority.kind).toBe("none");
+    expect(h.fm.webSessionAuthorization(request)).toMatchObject({ state: "guest-authorized" });
+    const req = h.call("GET", "/auth/session", undefined, cookie).req;
+    expect(h.s.contactActor(req, new URL("http://127.0.0.1:19280/ui/contacts"))).toBeNull();
+    expect(h.s.webAuthorityRevoker(req)).toBeNull();
+    expect(h.s.mayAnswerSecretOnWeb("web:g", "admin")).toBe(false);
+    expect(h.s.mayAnswerSecretOnWeb("web:gv", "admin")).toBe(false);
+    await press(0);
+    expect(h.fm.webAuthority(request).authority).toEqual(live.authority);
+    expect(h.fm.receiptAuthorityNow(live.authority, undefined, "worker").kind).toBe("web-guest-authorized");
+    expect(h.fm.receiptAuthorityNow(live.authority, undefined, "unrelated").kind).toBe("none");
+  });
+
+  it.each(["not me", "expire", "guest revoke", "admin revoke", "remove", "restart"])("live and retained guest grants end on %s", async reason => {
+    const { h, rec, request, press } = await guestCard();
+    await press(0);
+    const saved = h.fm.webAuthority(request).authority;
+    expect(saved.kind).toBe("web-guest-authorized");
+    if (reason === "not me") await press(1);
+    if (reason === "expire") vi.setSystemTime(Date.now() + 8 * 3600_000);
+    if (reason === "guest revoke") h.fm.revokeGuestWebSessions(ALICE);
+    if (reason === "admin revoke") h.fm.revokeWebAuthority();
+    if (reason === "remove") h.s.fleetConfig.web.guests.grants = {};
+    if (reason === "restart") h.s.guestGrants = new WeakMap();
+    expect(h.kind(rec)).not.toBe("web-guest-authorized");
+    expect(h.fm.receiptAuthorityNow(saved, undefined, "worker").kind).toBe("none");
+    expect(confirmAfterBody({ authority: saved, refusal: null }, h.fm.webAuthority(request)).authority.kind).toBe("none");
+  });
+
+  it("Not me before confirmation signs out and invalidates the challenge", async () => {
+    const { h, rec, press } = await guestCard();
+    await press(1);
+    await press(0);
+    expect(h.s.webSessions.findByHandle(rec.handle)).toBeNull();
+    expect(h.kind(rec)).not.toBe("web-guest-authorized");
+  });
+
   it("by DM: signed in a guest, web-guest at once (no card); the DM says so with Not me only; /auth/session gives the until", async () => {
     const h = rig();
     const { status, rec, cookie } = await h.signIn(await h.web());
@@ -182,15 +275,15 @@ describe("a guest's /web: its private code signs it in verified as its account (
     expect(h.s.webSessions.list(undefined, () => true).some((r: any) => r.handle === rec.handle)).toBe(false);
   });
 
-  it("a verified guest gains no gate: no contact actor, no revoker, no Confirm card to ask for; it never reads as web-verified", async () => {
+  it("a verified guest gains no gate: no contact actor, no revoker, may ask for a guest card; it never reads as web-verified", async () => {
     const h = rig();
     const { rec, cookie } = await h.signIn(await h.web());
     expect(h.kind(rec)).toBe("web-guest");
     const req = h.call("GET", "/auth/session", undefined, cookie).req;
     expect(h.s.contactActor(req, new URL("http://127.0.0.1:19280/ui/contacts"))).toBeNull();
     expect(h.s.webAuthorityRevoker(req)).toBeNull();
-    expect(await h.s.requestSessionAuthorization({ session: rec, gateway: false, peer: "loopback" })).toMatchObject({ ok: false });
-    expect(h.s.webAuthorityQualifies({ session: rec, gateway: false, peer: "loopback" })).toBe("not_admin_session");
+    expect(await h.s.requestSessionAuthorization({ session: rec, gateway: false, peer: "loopback" })).toMatchObject({ ok: true });
+    expect(h.kind(rec)).toBe("web-guest");
   });
 
   it("D1 on the current tip (#4435, #4447): a verified guest whose account is a Fleet admin on a second bot is still no contact actor, and Needs you gives it no verify line and no request", async () => {

@@ -218,10 +218,10 @@ describe("this browser's authorization line", () => {
     expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("verified");
     expect(sent.filter(s => s.path === "/ui/authorization")).toEqual([]);
   });
-  it("a guest's page has none, and asks nothing", async () => {
+  it("a guest can ask for its own DM card", async () => {
     p.document.body.setAttribute("data-tier", "guest");
     const c = await chip({ state: "none", reason: "not_authorized" });
-    expect(c).toBeNull();
-    expect(sent.filter(s => s.path === "/ui/authorization")).toEqual([]);
+    expect(c?.textContent).toContain("Authorize");
+    expect(sent.filter(s => s.path === "/ui/authorization")).toHaveLength(1);
   });
 });
