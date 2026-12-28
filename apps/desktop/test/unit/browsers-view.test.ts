@@ -283,3 +283,15 @@ test("S-599: a row that turns blocked while its browser is on shows the reason a
   }
 });
 
+test("S-599: while the fleet is not known to be running, a browser that is still on has Off and nothing else: no file, no steps", () => {
+  // The facts are not read in that state, so an agent that AgEnD serves by itself must not be shown the steps for setting it up by hand.
+  const facts = { scout: "automatic", linux: "manual" } as const;
+  for (const strings of [en, stringsFor("zh-TW")]) {
+    for (const row of browsersView("unclear", [on("scout"), on("linux")], strings, true, true, facts).rows)
+      assert.deepEqual([row.action, row.configPath, row.howTo, row.restartNote, row.detail], ["off", "", "", "", ""], row.agent);
+    // Proven and running again: each row is back as it was.
+    const rows = Object.fromEntries(browsersView("running", [on("scout"), on("linux")], strings, true, true, facts).rows.map(row => [row.agent, row]));
+    assert.deepEqual([rows.scout!.configPath, rows.scout!.howTo], [on("scout").configPath, strings.browsers.automatic]);
+    assert.deepEqual([rows.linux!.configPath, rows.linux!.howTo, rows.linux!.restartNote], [on("linux").configPath, strings.browsers.howTo, strings.browsers.restartNote]);
+  }
+});
