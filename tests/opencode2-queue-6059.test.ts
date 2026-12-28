@@ -56,8 +56,8 @@ it("requires the empty busy composer, exact draft and most recent user bubble", 
   expect(backend.readTakenMarkers(bubble + empty)).toEqual([marker]);
   const paragraphs = bubble.replace("hello", "line two\n  ┃\n  ┃  line four");
   const multiline = marker + "\nline two\n\nline four";
-  expect(backend.busyQueueFits(multiline)).toBe(true);
-  expect(backend.busyQueueDraft("\n\n" + paragraphs + "\n" + footer, multiline)).toBe(true);
+  expect(backend.busyQueueFits(multiline)).toBe(false);
+  expect(backend.busyQueueDraft("\n\n" + paragraphs + "\n" + footer, multiline)).toBe(false);
   expect(backend.readTakenMarkers(paragraphs + empty)).toEqual([marker]);
   expect(backend.readTakenMarkers(bubble + "\n\n  ┃\n  ┃  other\n  ┃" + empty)).toEqual([]);
   expect(backend.readTakenMarkers("  ┃\n  ┃  quote\n" + paragraphs + empty)).toEqual([]);
@@ -69,6 +69,9 @@ it("requires the empty busy composer, exact draft and most recent user bubble", 
 it("defers lossy or wrapping rows before a busy paste", () => {
   const backend = new OpenCode2Backend(temp());
   const wire = "[hid:hmsg-6059-1]\n";
+  expect(backend.busyQueueFits(wire + "first\nsecond")).toBe(false);
+  expect(backend.busyQueueFits(wire + "first\n")).toBe(false);
+  expect(backend.busyQueueFits(wire)).toBe(false);
   for (const char of ["\t", "\r", "\x1b", "\0", "\x7f", "\u0085", "\u200b", "\u2028", "\u0301", "👩‍💻"]) {
     expect(backend.busyQueueFits(wire + "left" + char + "right")).toBe(false);
   }
