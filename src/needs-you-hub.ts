@@ -634,6 +634,7 @@ export class NeedsYouHub {
       return [base, compact, failed].filter(Boolean).join(" · ");
     }
     // #2822: a usage-limit hold names its model in the title (the chat shows no detail line).
+    if (item.reason === "claude_safeguard") return this.ctx.t("needs.reason.claude_safeguard", item.detail);
     if (item.modelSwitch) {
       const s = item.modelSwitch;
       return this.ctx.t(`needs.model_switch.${s.cause}`, s.original, s.served, this.ctx.t(`needs.model_switch.${s.scope}`));

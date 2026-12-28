@@ -1820,6 +1820,10 @@ export class InstanceLifecycle {
 
     daemon.on("instance_interaction", () => this.ctx.onAttentionChanged?.(name));
     // #2822: a usage-limit hold began or ended — Needs you lists it while it lasts.
+    daemon.on("claude_safeguard_stop", ({ model, announce }) => {
+      this.ctx.onAttentionChanged?.(name);
+      if (announce && this.ctx.instanceNoticeRoute?.(name) !== "fallback") this.ctx.notifyInstanceTopic(name, t("needs.reason.claude_safeguard", model));
+    });
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
     // M-4600 (#5372): a claude.ai connector sign-in held for the person began or ended — Needs you lists it while it lasts.

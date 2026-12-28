@@ -52,6 +52,11 @@ register("app", {
 
 register("needs", {
   en: {
+    safeguardSwitch: "Switch model", safeguardBack: "Go back to before the flagged message",
+    safeguardConfirm: "AgEnD will back up the conversation, remove the flagged message and everything after it, then restart the agent.",
+    safeguardSaved: "Conversation backed up to {0}", safeguardDone: "Model changed. Delivery has resumed.",
+    safeguardFailed: "Couldn’t finish this action. Check the agent before trying again.",
+    safeguardNone: "No other models are available.",
     otherEmpty: "No other items are waiting for you.", title: "Needs you", empty: "Nothing needs you right now", emptyHint: "When an agent waits for you, it shows here — and in your chat app's General.", emptyHintWeb: "When an agent waits for you, it shows here.",
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
@@ -101,6 +106,11 @@ register("needs", {
     e_confirmation_not_pending: "This request was already decided or ran out.", e_not_found: "This request is no longer here.",
   },
   "zh-TW": {
+    safeguardSwitch: "切換模型", safeguardBack: "回到被標記的訊息之前",
+    safeguardConfirm: "AgEnD 會先備份對話，移除被標記的訊息和之後的所有內容，再重新啟動 Agent。",
+    safeguardSaved: "對話已備份到 {0}", safeguardDone: "已切換模型，恢復傳送訊息。",
+    safeguardFailed: "無法完成操作。請先檢查 Agent 再試一次。",
+    safeguardNone: "沒有其他可用的模型。",
     otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
@@ -384,6 +394,35 @@ export function quotaGroupTitle(g, nowMs) {
   return tn(count === 1 ? "quotaAccountUnknownOne" : "quotaAccountUnknown", g.accountLabel, count);
 }
 
+function SafeguardActions({ id }) {
+  const admin = useStore(appStore, s => !!s.saveNeedsRead);
+  const [models, setModels] = useState(null);
+  const [busy, setBusy] = useState(false);
+  if (!admin) return null;
+  async function act(action, model) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (action === "rewind" && !await confirmDialog({ title: tn("safeguardBack"), message: tn("safeguardConfirm"),
+        confirmLabel: tn("safeguardBack"), danger: true })) return;
+      const res = await fetch("/ui/needs/claude-safeguard", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action, model, confirmed: action === "rewind" }) });
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (action === "models") setModels(data.models);
+      else toast(data.backup ? tn("safeguardSaved", data.backup) : tn("safeguardDone"), true);
+    } catch { toast(tn("safeguardFailed"), false); }
+    finally { setBusy(false); }
+  }
+  return html`<div class="n-actions">
+    ${models ? models.length ? models.map(m => html`<button key=${m.id} class="btn btn-sm" type="button"
+      disabled=${busy} onClick=${() => act("switch", m.id)}>${m.label || m.id}</button>`) :
+      html`<span role="status">${tn("safeguardNone")}</span>` :
+      html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => act("models")}>${tn("safeguardSwitch")}</button>`}
+    <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => act("rewind")}>${tn("safeguardBack")}</button>
+  </div>`;
+}
+
 function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
   const c = useStore(claims);
   const policyRecourse = item.reason === "codex_policy_recourse";
@@ -632,6 +671,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
         ${item.type === "prompt" && item.actions?.some(a => a.id === "handoff") && !policyHanded ? html`<div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${promptBusy} aria-busy=${handingOff ? "true" : null} onClick=${() => answer("handoff")}>${handingOff ? t("app.needs_policy_recourse_handoff_busy") : t("app.needs_policy_recourse_handoff")}</button></div>` : null}
         ${!policyHanded && item.actions?.some(a => /^opt-/.test(a.id)) ? html`<p class="muted">${t("app.needs_policy_recourse_suggestions")}</p>` : null}
       ` : null}
+      ${item.reason === "claude_safeguard" ? html`<${SafeguardActions} key=${item.id} id=${item.id}/>` : null}
       <div class="n-actions">
         ${sharedPrompt && !policyHanded ? html`<${PromptCard} prompt=${sharedPrompt} answer=${answer} compact=${true} busy=${promptBusy} skipAction="handoff" />` : !policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${!handingOff && (p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
