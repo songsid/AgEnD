@@ -437,7 +437,7 @@ export interface LifecycleContext {
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
   noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void;
-  reportCliStage?(instanceName: string, messageId: string, stage: "handed" | "consumed"): void;
+  reportCliStage?(instanceName: string, messageId: string, stage: "handed" | "consumed" | "dropped"): void;
   /** #3731: a web message that asked to interject went another way (see WebSteerState). */
   reportSteer?(instanceName: string, messageId: string, steer: "interrupted" | "refused" | "held" | "held_unverified"): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
@@ -1242,7 +1242,7 @@ export class InstanceLifecycle {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "queued", data.threadId);
     });
     daemon.on("message_cli_stage", safeHandler((data: { messageId: string; stage: string }) => {
-      if (data.stage === "handed" || data.stage === "consumed") this.ctx.reportCliStage?.(name, data.messageId, data.stage);
+      if (data.stage === "handed" || data.stage === "consumed" || data.stage === "dropped") this.ctx.reportCliStage?.(name, data.messageId, data.stage);
     }, this.ctx.logger, `daemon.message_cli_stage[${name}]`));
     // processing: the agent has the message; delivered: it started on it.
     // The emoji for each comes from config (#1005).
@@ -1263,6 +1263,9 @@ export class InstanceLifecycle {
       if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, data.chatId, data.messageId, "failed", data.threadId);
       else this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "failed", data.threadId);
     }, this.ctx.logger, `daemon.message_failed[${name}]`));
+    daemon.on("queue_stop_blocked", safeHandler(() => {
+      this.ctx.notifyInstanceTopic(name, t("delivery.queue_stop_blocked", name));
+    }, this.ctx.logger, `daemon.queue_stop_blocked[${name}]`));
     // #2770: a cancel dropped these before they reached the CLI. Each is marked ❌ and the person is told once, instead of
     // the messages quietly ending "uncertain".
     daemon.on("human_messages_cancelled", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {

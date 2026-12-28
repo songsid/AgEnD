@@ -27,13 +27,15 @@
  */
 import { claudeUserSettings, hasClaudeEnvToken } from "./claude-env-login.js";
 import { discoverOpenCode2, type OpenCode2Cache } from "./backend/opencode2-probe.js";
-import { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
+import { staticBackendVersion } from "./backend-version-static.js";
 export { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createReadStream } from "node:fs";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
-import { binaryProbe, spawnProbeCommand, PROBE_DEADLINE_MS, type ProbeChild } from "./binary-probe.js";
+import { binaryProbe, spawnProbeCommand } from "./binary-probe.js";
+import { answer, offlineVersionLine, probeOfflineVersion } from "./offline-version.js";
+export { VERSION_PROBE_MEMORY, NO_UPDATE_ENV } from "./offline-version.js";
 import { BACKEND_INSTALLATION_INFO } from "./instance-lifecycle.js";
 import { KIRO_SUPPORTED_MIN } from "./backend/kiro.js";
 import { hostFacts } from "./cli-registry.js";
@@ -243,15 +245,6 @@ export class BackendAvailabilityStore {
 
 // ── The host's probes: child processes with deadlines (binary-probe.ts's rules), never a synchronous spawn ──
 
-/** Run one probe child and read its first output line within the deadline; undefined when there is no answer. */
-async function answer(child: ProbeChild, deadlineMs = PROBE_DEADLINE_MS): Promise<string | null | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([child.answer, new Promise<undefined>(r => { timer = setTimeout(() => { child.kill(); r(undefined); }, deadlineMs); })]);
-  } catch { return undefined; }
-  finally { if (timer) clearTimeout(timer); }
-}
-
 /** `npm prefix -g`, asked once per process (an answer only; no answer is asked again next time). */
 let npmPrefixAnswer: string | null | undefined;
 async function npmPrefix(): Promise<string | null> {
@@ -301,33 +294,6 @@ export async function resolveBackendBinary(backend: string): Promise<string | nu
   return onPath.known && found === null ? null : undefined;
 }
 
-/** Whether `systemd-run --user --scope` works here (Linux with a user manager); learned once. */
-let scopeWorks: Promise<boolean | undefined> | null = null;
-function canScope(): Promise<boolean | undefined> {
-  if (process.platform !== "linux") return Promise.resolve(false);
-  return scopeWorks ??= answer(spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", "MemoryMax=64M", "--", "echo", "ok"]), 5000).then(a => {
-    if (a !== undefined) return a === "ok";
-    scopeWorks = null; // A missed deadline says nothing about host capabilities.
-    return undefined;
-  });
-}
-/** The cap a `--version` run gets: no CLI started for a probe can take the fleet's memory (one OOM took a fleet down). */
-export const VERSION_PROBE_MEMORY = "512M";
-
-/** Whether `unshare -rn` works here (a user and a network namespace, so a CLI runs with no network); learned once. */
-let netlessWorks: Promise<boolean | undefined> | null = null;
-function canRunNetless(): Promise<boolean | undefined> {
-  if (process.platform !== "linux") return Promise.resolve(false);
-  return netlessWorks ??= answer(spawnProbeCommand("unshare", ["-rn", "--", "echo", "ok"]), 3000).then(a => {
-    if (a !== undefined) return a === "ok";
-    netlessWorks = null; // A missed deadline says nothing about host capabilities.
-    return undefined;
-  });
-}
-/** Each CLI's own "do not update" switches, set for a `--version` run (belt and braces: there is no network anyway). */
-export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
-  DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NO_UPDATE_NOTIFIER: "1", CI: "1",
-};
 // The availability store and its instance daemons share a Fleet process.
 // Remember only positive v2 evidence, by file (including aliases), never an
 // admission. A replacement at the same path must get its own verdict.
@@ -357,10 +323,7 @@ export async function probeOpenCode2Version(path: string): Promise<string | null
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
   if (backend === "opencode2") return await probeOpenCode2Version(path) ?? null;
   if (backend === "opencode") return legacyOpenCodeVersion(path);
-  const known = await staticBackendVersion(backend, path);
-  if (known || STATIC_VERSION_FILES[backend]) return known;
-  const line = await offlineVersionLine(path, false);
-  return parseVersion(line);
+  return probeOfflineVersion(backend, path);
 }
 
 // Fleet startup can race the first refresh. Both callers use the same
@@ -385,19 +348,6 @@ export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
   const version = await legacyOpenCodeVersion(path);
   if (file && observedOpenCode2.has(file)) return 2;
   return version ? (version.startsWith("1.") ? 1 : 2) : null;
-}
-
-async function offlineVersionLine(path: string, requireScope: boolean) {
-  const netless = await canRunNetless();
-  if (!netless) return netless === undefined ? undefined : null;
-  const argv = ["unshare", "-rn", "--", "env", ...Object.entries(NO_UPDATE_ENV).map(([k, v]) => `${k}=${v}`), path, "--version"];
-  const scoped = await canScope();
-  // OpenCode 2 probes can land on the shared 1.x binary. Never run it uncapped.
-  if (requireScope && !scoped) return scoped === undefined ? undefined : null;
-  const child = scoped
-    ? spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", `MemoryMax=${VERSION_PROBE_MEMORY}`, "--", ...argv])
-    : spawnProbeCommand(argv[0]!, argv.slice(1));
-  return answer(child, 5000);
 }
 
 /**

@@ -160,7 +160,7 @@ function withoutPasteWrapper(text: string, backend: string): string {
  * What a transcript proof looks for: an enveloped delivery's id marker (a delivery id string), or — for a raw paste,
  * which carries no envelope (a silent schedule, a system command) — its exact text (#1647).
  */
-export type TranscriptNeedle = string | { readonly rawText: string } | { readonly marker: string; readonly wire?: string };
+export type TranscriptNeedle = string | { readonly rawText: string } | { readonly marker: string; readonly wire?: string; readonly queueSession?: string };
 
 /**
  * #1647: a raw paste's exact text as a user entry of the CLI's own — a message that, whitespace aside and without Claude
@@ -186,6 +186,31 @@ export function transcriptDeltaHasRawText(rawDelta: string, backend: string, raw
 /** One needle against one delta: the marker's kind, `user` for a raw paste's own entry, or null. */
 export function transcriptDeltaNeedle(rawDelta: string, backend: string, needle: TranscriptNeedle): TranscriptMarkerKind | null {
   if (typeof needle === "string") return transcriptDeltaDeliveryMarker(rawDelta, backend, needle);
+  if ("marker" in needle && needle.queueSession !== undefined) {
+    if (!/^\[(?:agend-delivery-id|agend-human-id|hid):[^\]\s]+\]$/.test(needle.marker)) return null;
+    for (const line of rawDelta.split(/\r?\n/)) {
+      if (!line.includes(needle.marker)) continue;
+      try {
+        const row = JSON.parse(line);
+        if (backend === "grok" && row?.method === "session/update" && row.params?.sessionId === needle.queueSession) {
+          const u = row.params.update;
+          if (u?.sessionUpdate === "user_message_chunk" && u.content?.type === "text"
+            && typeof u.content.text === "string" && u.content.text.startsWith(needle.marker)) return "user";
+        }
+        if (backend === "antigravity" && row?.type === "USER_INPUT" && row.source === "USER_EXPLICIT"
+          && typeof row.content === "string" && row.content.startsWith("<USER_REQUEST>\n")) {
+          // agy 1.6.4 combines consecutive queue entries into one USER_INPUT.
+          // For a later entry require its whole wire on line boundaries inside
+          // the request. Quoted markers and appended metadata prove nothing.
+          const request = row.content.slice("<USER_REQUEST>\n".length).split("\n</USER_REQUEST>")[0]!;
+          if (request.startsWith(needle.marker + "\n")) return "user";
+          if (AGEND_LEAD_MARKER.test(request) && needle.wire?.startsWith(needle.marker + "\n")
+            && (request + "\n").includes("\n" + needle.wire.trimEnd() + "\n")) return "user";
+        }
+      } catch { /* not a complete record */ }
+    }
+    return null;
+  }
   if ("marker" in needle) return transcriptDeltaMarkerKind(rawDelta, backend, needle.marker, needle.wire);
   return transcriptDeltaHasRawText(rawDelta, backend, needle.rawText) ? "user" : null;
 }

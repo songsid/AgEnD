@@ -49,7 +49,7 @@ export interface WebChatGoneAttachment { gone: true; kind: "photo" | "document";
  * Telegram message shows as reactions: waiting behind another message, handed to the agent, taken up by it,
  * or not delivered; and `cancelled` when a Stop dropped it while it was still waiting.
  */
-export type WebDeliveryState = "queued" | "handed" | "consumed" | "processing" | "delivered" | "failed" | "cancelled";
+export type WebDeliveryState = "queued" | "handed" | "consumed" | "processing" | "delivered" | "failed" | "cancelled" | "dropped";
 
 /**
  * Ranks for the order a message moves through. Events can arrive late or twice (a queued after the spawn
@@ -58,7 +58,7 @@ export type WebDeliveryState = "queued" | "handed" | "consumed" | "processing" |
  */
 // Explicit queue evidence supersedes a racing Stop or a best-effort confirmation.
 // A later failed handoff can still settle as failed. Mirror in chat-render.js.
-const DELIVERY_RANK: Record<WebDeliveryState, number> = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, consumed: 5, failed: 5 };
+const DELIVERY_RANK: Record<WebDeliveryState, number> = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, dropped: 5, consumed: 5, failed: 5 };
 
 /** The state after `next` arrives at a message in `prev`; `prev` itself when `next` would move it back. */
 export function nextDeliveryState(prev: WebDeliveryState | undefined, next: WebDeliveryState): WebDeliveryState | undefined {

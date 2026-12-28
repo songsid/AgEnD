@@ -40,6 +40,16 @@ const TABLE = deepFreeze({
  */
 export const CLI_SPECS: typeof TABLE = TABLE;
 
+/** Exact releases verified for transcript-backed busy handoff. A stored
+ * checkpoint belongs to the same set of backends as the launch check. */
+const QUEUE_RELEASES: Partial<Record<CliId, readonly string[]>> = deepFreeze({
+  antigravity: ["1.6.4"],
+  grok: ["1.0.70"],
+});
+export function busyQueueReleases(id: unknown): readonly string[] | undefined {
+  return isCliId(id) ? QUEUE_RELEASES[id] : undefined;
+}
+
 /** The CLIs whose spec says "yes" to a host capability, as a type: a `switch` over it stops compiling when a CLI gains or loses the capability. */
 export type HostCliWith<K extends keyof HostCapabilities> = { [I in CliId]: typeof CLI_SPECS[I]["host"][K] extends { readonly support: "yes" } ? I : never }[CliId];
 /** The same for a Runtime capability. */

@@ -126,6 +126,12 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     expect(list.querySelector(".tick")?.getAttribute("aria-label")).toBe("Handed to the CLI");
   });
 
+  it("shows the existing Stop tick after a confirmed draft clear", async () => {
+    const { list } = await draw([row(1, "user", "discarded", "06:50", { delivery: "dropped", messageId: "web-q1" })]);
+    expect(list.querySelector(".tick-cancelled")?.textContent).toBe("⊘");
+    expect(list.querySelector(".queue-mark, .send-now, .tick-consumed")).toBeNull();
+  });
+
   it("folds proven receipt into the double tick with a tooltip, accessible name and tap notice", async () => {
     const notices: unknown[][] = [];
     const { list, sentNow } = await draw([row(1, "user", "done", "06:50", { delivery: "consumed", messageId: "web-q1" })],
@@ -145,6 +151,9 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
   it("keeps proof across a late Stop or best-effort tick", () => {
     const update = (prev: string, next: string) => render.applyDelivery([{ messageId: "web-1", delivery: prev }], "web-1", next)[0].delivery;
     expect(update("handed", "cancelled")).toBe("handed");
+    expect(update("handed", "dropped")).toBe("dropped");
+    expect(update("dropped", "handed")).toBe("dropped");
+    expect(update("consumed", "dropped")).toBe("consumed");
     expect(update("handed", "delivered")).toBe("handed");
     expect(update("handed", "consumed")).toBe("consumed");
     expect(update("consumed", "handed")).toBe("consumed");
