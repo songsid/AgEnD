@@ -17,6 +17,12 @@
 // every program above it, up to and including the root, has a handle held here and was seen again, with the same
 // number, name and parent, in a list made while that handle was held. A handle opened a moment after a list may
 // belong to another program that got the number in between; one such link anywhere above, and nothing below it is ended.
+//
+// The root is not known by its number alone either. A program that ends at once frees its number, and Windows may
+// give it to another before the next list. So the entry with the root's number is the root only when it was started
+// by the measurement itself, which is this watcher's own parent and lives for the whole watch, and when its start
+// time, read through the handle held here, is after the watch began. Otherwise there is no root: nothing is ended,
+// "under the root" is "not known" for everything, and the result says the root was not seen.
 // Compiled on the runner with the .NET Framework's own csc.exe, so it is written in the C# that compiler knows.
 using System;
 using System.Collections.Generic;
@@ -83,11 +89,19 @@ static class Watch
         return all;
     }
 
-    /** Under the root: the root itself, and whatever was started by a program already known to be under it, not before that program. */
-    static void Decide(List<Seen> seen, Dictionary<uint, Seen> byId, uint root)
+    /** The entry that is the root (see the top of this file), or null: there is no root. */
+    static Seen RootOf(Dictionary<uint, Seen> byId, uint rootNumber, uint ownParent, DateTime began)
     {
-        foreach (Seen entry in seen) entry.Under = root == 0 ? "not known" : "";
-        if (root == 0) return;
+        Seen entry;
+        if (rootNumber == 0 || ownParent == 0 || !byId.TryGetValue(rootNumber, out entry)) return null;
+        return entry.Held != null && entry.StartKnown && entry.ParentId == ownParent && entry.Start >= began ? entry : null;
+    }
+
+    /** Under the root: the root itself, and whatever was started by a program already known to be under it, not before that program. */
+    static void Decide(List<Seen> seen, Dictionary<uint, Seen> byId, Seen root)
+    {
+        foreach (Seen entry in seen) entry.Under = root == null ? "not known" : "";
+        if (root == null) return;
         bool changed = true;
         while (changed)
         {
@@ -96,7 +110,7 @@ static class Watch
             {
                 if (entry.Under != "") continue;
                 Seen parent;
-                if (entry.Id == root) entry.Under = "yes";
+                if (entry == root) entry.Under = "yes";
                 else if (!byId.TryGetValue(entry.ParentId, out parent) || parent == entry) entry.Under = entry.ParentThere ? "no" : "not known";
                 else if (parent.Under == "") continue;
                 else if (parent.Under == "yes") entry.Under = parent.StartKnown && entry.StartKnown && parent.Start <= entry.Start ? "yes" : "not known";
@@ -109,14 +123,14 @@ static class Watch
     }
 
     /** For ending only: this program and every one above it, the root included, is held, was seen again while held, and did not start before its parent. */
-    static bool Proven(Seen entry, Dictionary<uint, Seen> byId, uint root)
+    static bool Proven(Seen entry, Dictionary<uint, Seen> byId, Seen root)
     {
-        if (root == 0) return false;
+        if (root == null) return false;
         Seen at = entry;
         for (int steps = 0; steps < 64; steps++)
         {
             if (at.Held == null || !at.Confirmed || !at.StartKnown) return false;
-            if (at.Id == root) return true;
+            if (at == root) return true;
             Seen parent;
             if (!byId.TryGetValue(at.ParentId, out parent) || parent == at) return false;
             if (!parent.StartKnown || parent.Start > at.Start) return false;
@@ -130,10 +144,14 @@ static class Watch
         if (args.Length != 3) return 2;
         string rootFile = args[0], stopFile = args[1], resultFile = args[2];
         int own = Process.GetCurrentProcess().Id, failedLooks = 0, looks = 0;
-        uint root = 0;
+        uint rootNumber = 0, ownParent = 0;
+        Seen root = null;
         DateTime began = DateTime.Now;
         Dictionary<uint, KeyValuePair<uint, string>> first = Programs();
         if (first == null) return 4;
+        // This watcher's own parent is the measurement, which also starts the root.
+        KeyValuePair<uint, string> self;
+        if (first.TryGetValue((uint)own, out self)) ownParent = self.Key;
         List<Seen> seen = new List<Seen>();
         Dictionary<uint, Seen> byId = new Dictionary<uint, Seen>();
         File.WriteAllText(resultFile + ".ready", "ready");
@@ -143,10 +161,10 @@ static class Watch
         while (true)
         {
             if (File.Exists(stopFile) || clock.ElapsedMilliseconds > 90000) lastLook = true;
-            if (root == 0 && File.Exists(rootFile))
+            if (rootNumber == 0 && File.Exists(rootFile))
             {
                 uint read;
-                try { if (uint.TryParse(File.ReadAllText(rootFile).Trim(), out read)) root = read; } catch (Exception) { }
+                try { if (uint.TryParse(File.ReadAllText(rootFile).Trim(), out read)) rootNumber = read; } catch (Exception) { }
             }
             Dictionary<uint, KeyValuePair<uint, string>> now = Programs();
             looks++;
@@ -184,6 +202,7 @@ static class Watch
                     seen.Add(entry);
                     byId[entry.Id] = entry;
                 }
+                root = RootOf(byId, rootNumber, ownParent, began);
                 Decide(seen, byId, root);
             }
             if (lastLook) break;
@@ -195,7 +214,7 @@ static class Watch
         int endedHere = 0, leftAlone = 0;
         foreach (Seen entry in seen)
         {
-            if (entry.Held == null || entry.Id == root) continue;
+            if (entry.Held == null || entry == root) continue;
             try
             {
                 if (entry.Held.HasExited) continue;
@@ -207,8 +226,8 @@ static class Watch
             catch (Exception) { }
         }
         StringBuilder json = new StringBuilder();
-        json.Append("{\"rootKnown\":").Append(root != 0 ? "true" : "false");
-        json.Append(",\"rootSeen\":").Append(root != 0 && byId.ContainsKey(root) ? "true" : "false");
+        json.Append("{\"rootKnown\":").Append(rootNumber != 0 ? "true" : "false");
+        json.Append(",\"rootSeen\":").Append(root != null ? "true" : "false");
         json.Append(",\"looks\":").Append(looks).Append(",\"looksThatFailed\":").Append(failedLooks);
         json.Append(",\"endedHere\":").Append(endedHere).Append(",\"notKnownAndLeftRunning\":").Append(leftAlone);
         json.Append(",\"started\":[");
@@ -216,7 +235,7 @@ static class Watch
         int written = 0;
         foreach (Seen entry in seen)
         {
-            if (entry.Id == root) continue;
+            if (entry == root) continue;
             if (written++ >= 200) break;
             json.Append(firstOne ? "" : ",");
             firstOne = false;
