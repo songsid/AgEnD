@@ -12,7 +12,8 @@ import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_REPORT_LINE_LIMIT, agentBrows
   validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
 } from "../src/agent-browser-link.js";
 import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
-import { endOwnedProcessTree, nativeCliEnvironment, nativeTaskEndIsKnown, probeNativeClis, type TreeKill } from "../src/windows-cli-worker.js";
+import { endOwnedProcessTree, guardProgramOutput, nativeCliEnvironment, nativeTaskEndIsKnown, probeNativeClis, type TreeKill } from "../src/windows-cli-worker.js";
+import { spawn, type ChildProcess } from "node:child_process";
 import { nativeInstanceName } from "../src/native-instance-registry.js";
 
 const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
@@ -767,6 +768,58 @@ describe("S-599: ending the program a worker started, and when its end may be ca
     }
     // And when the root's exit was seen before any kill could be started at all: no kill was made, and that is not known either.
     expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill: null })).toBe(false);
+  });
+
+  describe("a real program's output, through the lines the worker uses for it", () => {
+    const SERVER = "agend_browser_0123456789ab", own = AGENT_BROWSER_TOOLS.map(tool => `mcp__${SERVER}__${tool}`);
+    const report = (tools: string[]): string => JSON.stringify({ type: "system", subtype: "init", session_id: "s", tools, mcp_servers: [{ name: SERVER, status: "connected" }] });
+    const good = report(own), bad = report([...own, `mcp__${SERVER}__browser_new_thing`]);
+    /** A Node program that writes what its script says and then, if the script keeps it, goes on running: 20 seconds at most, by its own timer. */
+    const program = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["ignore", "pipe", "ignore"] });
+    const running = (child: ChildProcess): boolean => child.exitCode === null && child.signalCode === null;
+    /** What the guard says of that program's output, whether the program was still running at that moment, and what was passed on. Null end: the program ended, or 10 seconds passed, with nothing said. */
+    const watch = (child: ChildProcess) => new Promise<{ end: unknown; alive: boolean; passed: () => string }>(resolve => {
+      let passed = "", said = false;
+      const answer = (end: unknown): void => { if (said) return; said = true; clearTimeout(limit); resolve({ end, alive: running(child), passed: () => passed }); };
+      const limit = setTimeout(() => answer(null), 10_000);
+      guardProgramOutput(child.stdout!, agentBrowserStartGuard(SERVER), end => answer(end), chunk => { passed += chunk; });
+      child.on("close", () => setImmediate(() => answer(null)));
+    });
+
+    // On Windows a Node program cannot close its own output while it goes on running (Node keeps that descriptor
+    // open on purpose), so this is shown here, where it can: with a real program and a real pipe.
+    it.skipIf(process.platform === "win32")("a wrong report as the last bytes of the output, with no line end, by a program that then closes its output and goes on running: the end is said while the program is still alive", async () => {
+      const child = program('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n"); fs.writeSync(1, process.argv[2]); fs.closeSync(1); setTimeout(() => {}, 20000);', good, bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        expect(seen.alive).toBe(true);
+        expect(seen.passed().startsWith(`${good}\n`)).toBe(true);
+      } finally { child.kill(); }
+    });
+
+    it("a wrong report with its line end, by a program that goes on running: the end is said on that read, and nothing after it is passed on", async () => {
+      const child = program('process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n", () => setTimeout(() => process.stdout.write("more\\n"), 300)); setTimeout(() => {}, 20000);', good, bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        expect(seen.alive).toBe(true);
+        // The program writes once more, 0.3 seconds later: that is not passed on, and neither was the wrong report.
+        await new Promise(done => setTimeout(done, 800));
+        expect(seen.passed()).not.toContain("more");
+        expect(seen.passed()).not.toContain("browser_new_thing");
+      } finally { child.kill(); }
+    });
+
+    it("a good report and an answer, by a program that then ends: nothing is said, and everything is passed on", async () => {
+      const answer = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } });
+      const child = program('process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n");', good, answer);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toBeNull();
+        expect(seen.passed()).toBe(`${good}\n${answer}\n`);
+      } finally { child.kill(); }
+    });
   });
 
   it("finished is said only when the root's own exit was seen, and for a guard's end only after a kill of the whole tree that succeeded", () => {

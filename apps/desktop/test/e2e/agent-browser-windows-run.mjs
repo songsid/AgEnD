@@ -315,10 +315,10 @@ try {
   await ended("second", { reason: "tool", tool: "browser_new_thing" }, "a second report with a tool too many", report => report.printed && report.second === true && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`));
   const silent = await ended("none", { reason: "no-report" }, "no report before the model speaks", (report, steps) => report.printed === false && steps.some(step => step.startsWith("spoke@")));
   note("the start guard: how long the last ended message took, and the stand-in's steps of it", { seconds: silent.seconds, steps: silent.record?.steps ?? [] });
-  // The last bytes of the output, with no line end after them, and then the output is closed while the stand-in
-  // goes on running: the worker judges that last line when the output ends, and ends the program at once.
-  await ended("last", { reason: "tool", tool: "browser_new_thing" }, "a wrong report as the very last thing printed, with no line end, by a program that then closes its output and goes on",
-    (report, steps) => report.printed && report.last === true && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`) && steps.some(step => step.startsWith("closed@")));
+  // Not among these cases: a wrong report as the very last thing printed, with no line end, by a program that closes
+  // its output and goes on running. A Node program on Windows cannot close its own output while it runs (Node keeps
+  // that descriptor open on purpose), so no stand-in can do it here. The worker's lines for it are one function,
+  // `guardProgramOutput`, which a test on Linux gives a real program that does exactly that.
 
   // And the messages the guard lets go on. Each must show that it really was the case it names, and that the stand-in itself did not fail.
   const failedServer = await message(agent, "report:failed");

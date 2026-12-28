@@ -4,6 +4,7 @@
  */
 import { execFile, spawn } from "./child-process.js";
 import type { ChildProcess } from "node:child_process";
+import type { Readable } from "node:stream";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
@@ -688,6 +689,31 @@ export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; guardEnded:
   return !facts.guardEnded || facts.treeKill === "killed";
 }
 
+/**
+ * Connects a program's output to the start guard (S-599): each piece goes to the guard first, and only what the
+ * guard lets through is passed on. `ended` is called once, on the very read that finds an end, and nothing of the
+ * output is passed on from then.
+ * The last line of the output may have no line end. It is judged too, when the output ends: a report, or the model
+ * speaking with no report, must not get past the guard by being the last thing printed. A program that has closed
+ * its output need not be ending, so `ended` is called at once there as well, like on any other read.
+ * Its own function, so that a test can give it a real program's output. Without a guard everything is passed on.
+ */
+export function guardProgramOutput(output: Readable, guard: { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } | undefined,
+  ended: (end: AgentBrowserStartEnd) => void, pass: (chunk: string) => void): void {
+  let over = false;
+  output.setEncoding("utf8").on("data", (chunk: string) => {
+    if (over) return;
+    const end = guard?.read(chunk) ?? null;
+    if (end) { over = true; ended(end); return; }
+    pass(chunk);
+  });
+  output.on("end", () => {
+    if (over) return;
+    const end = guard?.end() ?? null;
+    if (end) { over = true; ended(end); }
+  });
+}
+
 async function workerMain(): Promise<void> {
   const emit = (value: unknown): void => { process.stdout.write(`${JSON.stringify(value)}\n`); };
   const finish = (value: unknown, code: number): void => { process.stdout.write(`${JSON.stringify(value)}\n`, () => process.exit(code)); };
@@ -858,16 +884,7 @@ async function workerMain(): Promise<void> {
           stop();
           emit({ type: "error", message: agentBrowserStartEndText(end), browserGuard: end });
         };
-        child.stdout!.setEncoding("utf8").on("data", (c: string) => {
-          if (browserGuardEnd) return;
-          const end = startGuard?.read(c) ?? null;
-          if (end) { guardEnds(end); return; }
-          bounded("stdout", c);
-        });
-        // The last line of the output may have no line end. It is judged too, before the task's end is reported:
-        // a report, or the model speaking with no report, must not get past the guard by being the last thing printed.
-        // A program that has closed its output need not be ending: it is stopped at once, like on any other read.
-        child.stdout!.on("end", () => { const end = browserGuardEnd ? null : startGuard?.end() ?? null; if (end) guardEnds(end); });
+        guardProgramOutput(child.stdout!, startGuard, guardEnds, c => bounded("stdout", c));
         child.on("error", e => emit({ type: "error", message: personal ? "Personal agent could not start" : e.message }));
         child.on("spawn", () => { emit({ type: "started", executable: executable.path, cwd: input.cwd }); if (stopping || disconnected) stop(); });
         const closed = new Promise<"closed">(done => child!.on("close", exitCode => { closeSeen = true; completed = true; clearTimeout(timeout); code = exitCode; done("closed"); }));

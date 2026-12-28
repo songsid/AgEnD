@@ -32,8 +32,6 @@
 //   report:none      no report at all
 //   report:second    a good report, and a second one with a tool too many
 //   report:split     a good report in two pieces, after two lines that are no report
-//   report:last      a good report, and as the very last thing printed, with no line end after it, a second one
-//                    with a tool too many; then it closes its output and goes on running, as a program can
 // After a report it waits 1.5 seconds before its first tool, only when such a word was given: a real Claude Code
 // needs its model's answer before any tool, and this leaves the worker the least time a model would.
 "use strict";
@@ -148,16 +146,6 @@ else if (args.includes("--print")) {
         await pause(200);
         process.stdout.write(event.slice(40) + "\n");
       } else process.stdout.write(event + "\n");
-      if (variant === "last") {
-        // The last bytes of the output, with no line end, and then the output is closed. The stand-in stays: a
-        // program that has closed its output need not be ending, and this one goes on to ask for a tool below.
-        const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`];
-        step("report", { report: { ...shape(more, true), last: true } });
-        await pause(300);
-        process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }));
-        process.stdout.end();
-        step("closed", {});
-      }
       if (variant === "second") { await pause(300); const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`]; step("report", { report: { ...shape(more, true), second: true } }); line({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }); }
       // The least time a model takes before it can ask for a tool.
       if (variant !== "") await pause(1500);
@@ -202,8 +190,6 @@ else if (args.includes("--print")) {
     // A stand-in that failed does not give the message's marker back: its failure must not read as an answer.
     const marker = entry.failed ? "no marker, the stand-in failed" : message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
     const text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
-    // report:last: the output is closed already; a stand-in that got this far was not ended, and says nothing more.
-    if (variant === "last") return;
     line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text }] } });
     line({ type: "result", subtype: "success", is_error: false, result: text, session_id });
   });
