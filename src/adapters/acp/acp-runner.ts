@@ -1226,6 +1226,7 @@ export class AcpRunner extends EventEmitter {
     if (t.consumed) return;
     t.consumed = true;
     const status = statusOf(t.item.meta);
+    if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
     if (status) this.emit("message_delivered", status);
     this.finishDurable(t, t.deliveryId ? "delivered" : null, `acp:${proof}`);
     this.finishHumanReceipt(t.item, true);

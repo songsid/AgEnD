@@ -53,6 +53,11 @@ register("agentRow", {
   en: { actions: "Actions for {0}", add: "Add to favorites", remove: "Remove from favorites", contextAdd: "Add to favorites", contextRemove: "Remove from favorites", noInfo: "No info" },
   "zh-TW": { actions: "{0} 的操作", add: "加入最愛", remove: "移出最愛", contextAdd: "加到我的最愛", contextRemove: "從我的最愛移除", noInfo: "無資訊" },
 });
+// M-5775: keep newly localized resolver reasons beside modelText so a retained view-strings.js still resolves them.
+register("modelWhy", {
+  en: { restart: "saved shared default waits for next restart", unresolved: "unresolved" },
+  "zh-TW": { restart: "已儲存的共用預設，下次重開後生效", unresolved: "尚未確認" },
+});
 
 /** view.* text with named values. */
 function tn(key, values = {}) {
@@ -99,17 +104,32 @@ export function GroupMark({ group }) {
     : html`<span class="v-group-kind tag" title=${what} aria-hidden="true">#</span>`;
 }
 /**
- * #2050: the model as a person reads it. The server's resolver writes English for a model it has not resolved yet
- * ("default (detected when it starts)") and for a CLI's own default ("x (default)"); those are shown in the page's language.
+ * #2050 / M-5775: the model as a person reads it. The server's resolver writes English for a model it has not resolved
+ * yet ("default (detected when it starts)") and for a CLI's own default ("x (default)"); those are shown in the page's
+ * language — including on guest status rows where `model_source` is intentionally omitted (M-4936).
  */
 export function modelText(it, raw = it && it.model) {
   if (!raw || typeof raw !== "string") return raw;
-  if (it.model_source === "unresolved") {
+  const src = it && it.model_source;
+  const knownReason = (why) =>
+    why === "detected when it starts" ? tn("modelWhyStart")
+      : why === "this CLI does not report a default" ? tn("modelWhyCli")
+      : why === "saved shared default waits for next restart" ? t("modelWhy.restart")
+      : why === "unresolved" ? t("modelWhy.unresolved")
+      : null;
+  if (src === "unresolved" || !src) {
     const why = /^default \((.*)\)$/.exec(raw)?.[1];
-    const reason = why === "detected when it starts" ? tn("modelWhyStart") : why === "this CLI does not report a default" ? tn("modelWhyCli") : why;
-    return reason ? tn("modelDefaultWhy", { reason }) : raw === "default" ? tn("modelDefault") : raw;
+    if (why !== undefined) {
+      const reason = knownReason(why) ?? (src === "unresolved" ? why : null);
+      if (reason) return tn("modelDefaultWhy", { reason });
+    }
+    if (raw === "default") return tn("modelDefault");
   }
-  if (it.model_source === "cli-default") { const m = /^(.*) \(default\)$/.exec(raw); if (m) return tn("modelCliDefault", { model: m[1] }); }
+  if (src === "cli-default" || !src) {
+    if (raw === "default") return tn("modelDefault");
+    const m = /^(.+) \(default\)$/.exec(raw);
+    if (m) return tn("modelCliDefault", { model: m[1] });
+  }
   return raw;
 }
 const BACKEND_LABELS = { "claude-code": "Claude Code", "kiro-cli": "Kiro CLI", codex: "Codex", grok: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", opencode2: "OpenCode 2", muse: "Muse" };

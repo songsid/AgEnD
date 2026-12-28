@@ -1,0 +1,35 @@
+
+  /work                                                                                      1.3K / 256K │ [Dashboard]
+
+
+     ❯ [hid:hmsg-6059-0]                                                                                     2:17 AM
+       [from:fixture] please stall
+       (message_id: web-6059-0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    #1 [hid:hmsg-0f0f0f0f-1111-2222-3333-444444444441] (+1 line)
+    #2 [hid:hmsg-0f0f0f0f-1111-2222-3333-444444444442] (+1 line)
+
+    ⠧ Waiting for response… 5.3s                                                                    5.3s ⇣1.32k [stop]
+
+   Queued · Enter to send now
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────── grok-mock ─╯
+
+  Enter:send now  │  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+;:queue  │  Ctrl+x:shortcuts

@@ -11,10 +11,12 @@
  * in a scratch dir. Nothing starts a CLI, a fleet or a tmux server.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { statSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daemon, CANCELLED_HUMANS_NOTICE_MS } from "../src/daemon.js";
+import { GrokBackend } from "../src/backend/grok.js";
+import { AntigravityBackend } from "../src/backend/antigravity.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { ConsumedWatch, consumedWatches, type ConsumedWatchTarget } from "../src/delivery-consumed-watch.js";
 import { QUEUED_HANDOFFS_FILE, QUEUED_HANDOFFS_MAX, QueuedHandoffStore, type QueuedHandoff, type LocalQueuedHandoff } from "../src/queued-handoffs.js";
@@ -157,9 +159,11 @@ function makeDaemon(root: string, screen: (s: Screen) => string, transcript: str
   vi.spyOn(daemon, "paneReadinessForDelivery").mockResolvedValue("busy");
   vi.spyOn(daemon, "waitForPaneReadyForDelivery").mockResolvedValue(true);
   vi.spyOn(daemon, "probeBlockingDialog").mockResolvedValue({ state: "clear" });
+  const stages: string[] = [];
+  daemon.on("message_cli_stage", (data: { stage: string }) => stages.push(data.stage));
   const events: Array<[string, unknown]> = [];
   for (const e of ["message_confirmed", "message_failed", "human_handoffs_unsettled"]) daemon.on(e, (d: unknown) => events.push([e, d]));
-  return { daemon, tmux, s, instanceDir, events };
+  return { daemon, tmux, s, instanceDir, events, stages };
 }
 
 const personMeta = (over: Record<string, string> = {}) => ({
@@ -200,7 +204,9 @@ describe("a person's message handed to a busy Claude", () => {
     expect(r.watches[0].wire).toBe(wire);
     // The running turn's interrupted-turn marker is not overwritten by a message only queued (#1209).
     expect(existsSync(join(r.instanceDir, "in-flight-turn.json"))).toBe(false);
+    expect(r.stages).toEqual(["handed"]);
     r.watches[0].consumed("turn", "transcript-consumed:user-entry");
+    expect(r.stages).toEqual(["handed", "consumed"]);
     expect(r.events).toEqual([["message_confirmed", { chatId: "chat", messageId: "m1" }]]);
     expect(r.store.list()).toEqual([]);
   });
@@ -294,6 +300,7 @@ describe("a person's message handed to a busy Claude", () => {
       onIdleWait: dir => { onRecordAtWait = new QueuedHandoffStore(dir).list().length; } });
     expect(r.daemon.controlClient.waitUntilIdle).toHaveBeenCalledTimes(1);
     expect(onRecordAtWait).toBe(0);
+    expect(r.stages).toEqual([]);
     expect(r.store.list()).toEqual([]);
     expect(r.watches).toEqual([]);
     expect(r.events.filter(([e]) => e === "message_confirmed")).toEqual([]);
@@ -320,6 +327,22 @@ describe("after a restart: the records of a CLI that is gone", () => {
     h.daemon.ipcServer = { broadcast };
     return { ...h, store, push, broadcast, root };
   }
+
+  it.each([true, false])("#6059 Stop retains a handed item and restart never blindly resends (taken=%s)", async taken => {
+    const path = join(scratch("owned"), "transcript.jsonl");
+    const wire = MARKER + "\nhello";
+    writeFileSync(path, taken ? JSON.stringify({ type: "USER_INPUT", source: "USER_EXPLICIT",
+      content: "<USER_REQUEST>\n" + wire + "\n</USER_REQUEST>" }) + "\n" : "");
+    const { dev, ino } = statSync(path);
+    const r = fresh([entry({ path, wire, backend: "antigravity",
+      queueSource: { sessionId: "4b388fc1-2601-4552-bd03-4a6e2edcf8e1", dev, ino } })]);
+    r.daemon.clearPendingDeliveries();
+    expect(r.store.list()).toHaveLength(1);
+    await r.daemon.reconcileQueuedHandoffs();
+    expect(r.push).not.toHaveBeenCalled();
+    expect(r.store.list()).toHaveLength(0);
+    expect(r.stages).toEqual(taken ? ["consumed"] : []);
+  });
 
   it("taken in its transcript: ✅, the record goes, nothing pasted", async () => {
     const path = join(scratch("t"), "t.jsonl");
@@ -465,5 +488,107 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
     h.daemon.deliveryWritesStopping = false;
     h.daemon.afterTrackedWrite(meta, { reached: false }, false, epoch);
     expect(store.list()).toEqual([]);
+  });
+});
+
+describe("Grok 1.0.70 recorded queue screens", () => {
+  const screen = (stage: string) => readFileSync(join(FIX, "native-queue-6059/grok-1.0.70/stop", stage + ".pane.txt"), "utf8");
+
+  it("refuses an owned handoff on trust even when the general dialog probe is clear", async () => {
+    const trust = screen("trust-still");
+    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => trust, null);
+    const backend = new GrokBackend(instanceDir);
+    daemon.backend = backend;
+    daemon.config.backend = "grok";
+    expect(backend.readInputRow(trust)).toBeNull();
+    expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
+    expect(await daemon.hasPositiveDeliveryInput(true, true)).toBe(false);
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+  });
+
+  it("reads both numbered markers in order above the composer", () => {
+    const backend = new GrokBackend(scratch("grok-markers"));
+    expect(backend.readTakenMarkers(screen("queue-2")).slice(-2)).toEqual([
+      "[hid:hmsg-0f0f0f0f-1111-2222-3333-444444444441]",
+      "[hid:hmsg-0f0f0f0f-1111-2222-3333-444444444442]",
+    ]);
+  });
+});
+
+describe("agy Stop on a restored queue", () => {
+  it.each(["cleared", "foreign", "refused", "changed", "twice", "late", "late-foreign", "replaced", "drained"] as const)("guards the draft and never submits it (%s)", async mode => {
+    const restored = readFileSync(join(FIX, "native-queue-6059/agy-1.6.4/restored.pane.txt"), "utf8");
+    let pane = mode === "foreign" ? restored.replace("THIRD6059", "my own text") : restored;
+    const { daemon, tmux, stages, instanceDir } = makeDaemon(scratch("stop"), () => pane, null);
+    const backend = new AntigravityBackend(instanceDir);
+    const sessionId = "4b388fc1-2601-4552-bd03-4a6e2edcf8e1";
+    vi.spyOn(backend, "busyQueueSession").mockReturnValue(sessionId);
+    daemon.backend = backend;
+    daemon.config.backend = "antigravity";
+    const store = new QueuedHandoffStore(instanceDir);
+    const blocked = vi.fn(), cancelled = vi.fn();
+    daemon.on("queue_stop_blocked", blocked);
+    daemon.on("human_messages_cancelled", cancelled);
+    for (const i of [1, 2]) {
+      const marker = "[hid:hmsg-0f0f0f0f-1111-2222-3333-44444444444" + i + "]";
+      const wire = marker + "\n[user:fixture] " + (i === 1 ? "SECOND6059" : "THIRD6059");
+      const path = join(instanceDir, "proof-" + i + ".jsonl");
+      writeFileSync(path, mode === "drained" ? JSON.stringify({ type: "USER_INPUT", source: "USER_EXPLICIT",
+        content: "<USER_REQUEST>\n" + wire + "\n</USER_REQUEST>" }) + "\n" : "");
+      const { dev, ino } = statSync(path);
+      store.put(entry({ id: "h" + i, marker, holder: daemon.handoffHolder(), backend: "antigravity",
+        queueSource: { sessionId, dev, ino }, path, wire }));
+    }
+    const clear = vi.fn(async (keys: string[]) => {
+      expect(keys).not.toContain("Enter");
+      if (mode === "refused") return false;
+      pane = restored.replace(/> \[hid:[^]*?THIRD6059/, mode === "changed" ? "> foreign" : ">");
+      return true;
+    });
+    Object.assign(tmux, { sendKeySequence: clear });
+    const delayed = mode === "late" || mode === "late-foreign" || mode === "replaced";
+    if (delayed || mode === "drained") pane = restored.replace(/> \[hid:[^]*?THIRD6059/, ">");
+    // The drained case reads an actual transcript with a 250 ms deadline.
+    // Advancing fake time past that deadline abandons the filesystem read.
+    if (mode !== "drained") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    daemon.clearPendingDeliveries();
+    const stopping = daemon.sendEscape();
+    if (mode === "twice") {
+      await vi.advanceTimersByTimeAsync(50);
+      daemon.clearPendingDeliveries();
+      await daemon.sendEscape();
+    }
+    if (mode !== "drained") await vi.advanceTimersByTimeAsync(4_000);
+    await stopping;
+    if (delayed) {
+      expect(clear).not.toHaveBeenCalled();
+      daemon.observeQueueStop(pane, true);
+      expect(await daemon.sendDeliveryEnter("test")).toBe(false);
+      if (mode === "replaced") daemon.launchFenceEpoch++;
+      pane = restored;
+      daemon.observeQueueStop(pane, true);
+      // A stale observation cannot authorize keys after the user edits the box.
+      if (mode === "late-foreign") pane = restored.replace("THIRD6059", "my own text");
+      await vi.advanceTimersByTimeAsync(4_000);
+      await daemon.paneWriteLock.waitForIdle(1000);
+    }
+    const success = mode === "cleared" || mode === "twice" || mode === "late";
+    expect(tmux.sendSpecialKey.mock.calls).toEqual([["Escape"]]);
+    expect(clear).toHaveBeenCalledTimes(success || mode === "refused" || mode === "changed" ? 1 : 0);
+    expect(blocked).toHaveBeenCalledTimes(mode === "drained" || mode === "cleared" || mode === "twice" ? 0 : 1);
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(stages).toEqual(mode === "drained" ? ["consumed", "consumed"] : success ? ["dropped", "dropped"] : []);
+    expect(store.list()).toHaveLength(success || mode === "drained" ? 0 : 2);
+    if (success || mode === "drained") {
+      expect(daemon.queueStop).toBeUndefined();
+      expect(backend.readInputRow(pane)?.text).toBe("");
+    } else {
+      expect(await daemon.hasPositiveDeliveryInput(true, true)).toBe(false);
+      expect(await daemon.sendDeliveryPaste("next")).toBe(false);
+      expect(await daemon.sendDeliveryEnter("test")).toBe(false);
+    }
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    clearTimeout(daemon.cancelledHumansTimer);
   });
 });

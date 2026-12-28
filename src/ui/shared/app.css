@@ -625,23 +625,67 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* #1519 P7: the first-run card (a fleet with no chat connection), above a Settings list (#1854: no longer on Chat). */
 .first-run h3 { display: flex; align-items: center; gap: var(--s-2); }
 .first-run p { color: var(--text-2); font-size: var(--fs-sm); }
-/* M-5487: "Finish setup" at the top of the first agent's chat. One fixed height through every state, so neither the
-   messages nor the message box move; the longest sentence scrolls inside rather than growing the card. */
-.setup-finish { container-type: inline-size; flex: none; background: var(--surface); border-bottom: 1px solid var(--border); }
-.setup-finish.in-settings { border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: var(--s-3); }
-.setup-finish-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--s-1) var(--s-3); height: 5rem; box-sizing: border-box; padding: var(--s-2) var(--s-4); }
-.setup-finish-icon { color: var(--accent); display: inline-flex; align-items: center; height: calc(1.4 * var(--fs-sm)); }   /* the title's line, which stays where it is whatever the sentence's length */
-.setup-finish-icon.warn { color: var(--warn); }
-.setup-finish-words { min-width: 0; max-height: 100%; overflow-y: auto; font-size: var(--fs-sm); line-height: 1.4; }
-.setup-finish-words p { margin: 0; color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
-.setup-finish-actions { display: flex; align-self: center; justify-content: flex-end; gap: var(--s-2); }
-/* While it waits: the dashboard's own look of a button that is off (.btn:disabled), also under the pointer that has just pressed it. */
-.setup-finish .btn-primary[aria-disabled="true"], .setup-finish .btn-primary[aria-disabled="true"]:hover { opacity: 1; cursor: default; color: var(--text-3); background: transparent; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, var(--bg)); }
-@container (max-width: 44rem) {
-  .setup-finish-row { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 11rem; padding-block: var(--s-3); }
-  .setup-finish-actions { grid-column: 1 / -1; }
+/* M-5487 / M-5771: three-step first-use guide and post-answer "What General can do" starter panel.
+ * In chat: a normal .card inside the --col chat column (same width as composer & messages), never a full-width strip. */
+.setup-guide { container-type: inline-size; }
+.setup-guide.card { margin: 0; border: 1px solid var(--border); gap: 0; }
+.setup-guide.is-centered { width: 100%; max-width: 42rem; padding: var(--s-5); }
+.setup-guide-slot { flex: none; padding: var(--s-4) max(var(--s-5), env(safe-area-inset-right)) var(--s-2) max(var(--s-5), env(safe-area-inset-left)); }
+.setup-guide-slot > .setup-guide { width: 100%; max-width: var(--col); margin: 0 auto; padding: var(--s-4) var(--s-5); }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  .p-chat[data-width="full"] .setup-guide-slot > .setup-guide { max-width: none; }
 }
-@media (pointer: coarse) { .setup-finish .btn { min-height: var(--tap); } }
+.setup-guide-inner { padding: 0; }
+.setup-guide.in-settings { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: var(--s-3); padding: var(--s-4) var(--s-5); }
+.setup-guide-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); padding-bottom: var(--s-3); }
+.setup-guide-head-text { min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.setup-guide-title-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
+.setup-guide-title { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.setup-guide.is-centered .setup-guide-title { font-size: var(--fs-lg); line-height: var(--lh-lg); }
+.setup-guide-lead { margin: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.setup-guide-head-actions { display: flex; align-items: center; gap: var(--s-2); flex-shrink: 0; }
+.setup-guide-done-mark { display: grid; place-items: center; width: var(--s-6); height: var(--s-6); border-radius: var(--r-full); background: var(--ok-bg); color: var(--ok); flex-shrink: 0; }
+.setup-guide-progress.is-done { background: var(--ok-bg); color: var(--ok); }
+.setup-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.setup-step { display: grid; grid-template-columns: var(--s-6) minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-3) 0; border-top: 1px solid var(--border); }
+.setup-step:last-child { padding-bottom: 0; }
+.setup-step-mark { display: grid; place-items: center; width: var(--s-6); height: var(--s-6); border-radius: var(--r-full); background: var(--surface-2); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); line-height: 1; flex-shrink: 0; }
+.setup-step[aria-current="step"] .setup-step-mark { background: var(--accent-fill); color: var(--on-accent); }
+.setup-step.is-done .setup-step-mark { background: var(--ok-bg); color: var(--ok); }
+.setup-step.is-warn .setup-step-mark { background: var(--warn-bg); color: var(--warn); }
+.setup-step-body { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+.setup-step-title { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.setup-step.is-done .setup-step-title { color: var(--text-2); font-weight: var(--fw-medium); }
+.setup-step-desc { margin: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.setup-step.is-done .setup-step-desc, .setup-step.is-upcoming .setup-step-desc { color: var(--text-3); }
+.setup-step-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.tag.setup-step-done { background: var(--ok-bg); color: var(--ok); font-weight: var(--fw-medium); }
+/* While the check waits: keep the dashboard's off-button look, also under the pointer that just pressed it. */
+.setup-finish .btn-primary[aria-disabled="true"], .setup-finish .btn-primary[aria-disabled="true"]:hover { opacity: 1; cursor: default; color: var(--text-3); background: transparent; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, var(--bg)); }
+.setup-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--border); }
+.setup-starter { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); width: 100%; min-width: 0; padding: var(--s-2) var(--s-3); text-align: left; cursor: pointer; border-radius: var(--r-md); border: 1px solid color-mix(in srgb, var(--border-strong) 60%, var(--bg)); background: var(--bg); color: var(--text); transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.setup-starter:hover { background: var(--surface-2); }
+.setup-starter-ic { color: var(--text-2); display: inline-flex; align-items: center; }
+.setup-starter-text { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+.setup-starter-title { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); overflow-wrap: anywhere; }
+.setup-starter-hint { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); overflow-wrap: anywhere; }
+.setup-starter-go { color: var(--text-3); display: inline-flex; align-items: center; }
+.setup-starter:hover .setup-starter-go { color: var(--text); }
+.first-agent-defaults { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.first-agent-defaults-text { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+.first-agent-defaults-text strong { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.first-agent-defaults-text .note { margin: 0; }
+@container (max-width: 34rem) {
+  .setup-step:not(.is-done) { grid-template-columns: var(--s-6) minmax(0, 1fr); align-items: start; }
+  .setup-step:not(.is-done) .setup-step-actions { grid-column: 2; justify-content: flex-start; padding-top: var(--s-1); }
+  .setup-starters { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px), (pointer: coarse) {
+  .setup-guide.is-centered { padding: var(--s-4); }
+  .setup-guide-slot { padding: var(--s-2) max(var(--s-2), env(safe-area-inset-right)) var(--s-1) max(var(--s-2), env(safe-area-inset-left)); }
+  .setup-guide-slot > .setup-guide, .setup-guide.in-settings { padding: var(--s-4); }
+  .setup-guide .btn, .setup-starter, .first-agent-defaults .btn { min-height: var(--tap); }
+}
 .error-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); padding: var(--s-8) var(--s-4); color: var(--danger); text-align: center; }
 .error-state p { color: var(--text); }
 .skeleton { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-6) var(--s-5); max-width: var(--col); margin: 0 auto; width: 100%; opacity: 0; animation: appear 0s linear 300ms forwards; }
@@ -1143,7 +1187,18 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 @media (hover: none) { .msg-tools { opacity: 1; } }
 /* Delivery ticks: always visible, in colour, with their label on hover and for screen readers (rough edge 10). */
 .tick { margin-left: var(--s-1); font-size: var(--fs-xs); color: var(--text-3); }
-.tick-delivered { color: var(--ok); }
+.tick-delivered, .tick-consumed { color: var(--ok); }
+button.tick-consumed { position: relative; border: 0; background: none; padding: 0; cursor: pointer; }
+button.tick-consumed::before { content: ""; position: absolute; inset: -5px -4px; }
+@media (pointer: coarse) {
+  /* Grow into the timestamp and thread gap, stopping before the next control or quoted message. */
+  button.tick-consumed::before {
+    inset: auto -4px -4px auto;
+    width: var(--tap);
+    height: min(var(--tap), calc(100% + var(--s-5) + var(--s-1)));
+  }
+}
+button.tick-consumed:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .tick-failed { color: var(--danger); font-weight: var(--fw-bold); }
 .tick-cancelled { color: var(--text-3); }
 /* #3731: a message that asked to interject (with how it went), and one waiting for the running turn. */

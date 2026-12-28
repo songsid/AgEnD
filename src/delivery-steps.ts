@@ -66,7 +66,7 @@ export const PHASES: ReadonlySet<string> = new Set(["unknown", "delivery", "not-
   "native-queue-idle-wait", "native-queue-proof", "native-queue-redelivery", "post-submit-proof", "best-effort-submission"]);
 export const PROOFS: ReadonlySet<string> = new Set(["unknown", "undelivered", "threw", "not-written", "wake-failed", "tmux-unavailable", "blocked-before-write", "persistence-unconfirmed", "stale",
   "timeout-before-write", "claude-session-refused", "dialog-or-input-not-ready", "input-transient-timeout", "readiness-timeout", "signin-lost", "stale-auth", "occupied-codex-composer",
-  "handoff-input-occupied", "handoff-input-unreadable", "non-retryable-tmux-error", "pane-in-tmux-mode", "retry-budget-exhausted", "box-not-this-paste", "box-read-late", "box-unread",
+  "queue-record-unavailable", "queue-no-longer-ready", "handoff-input-occupied", "handoff-input-unreadable", "non-retryable-tmux-error", "pane-in-tmux-mode", "retry-budget-exhausted", "box-not-this-paste", "box-read-late", "box-unread",
   "pre-enter-deadline", "tmux-send-keys-failed", "tmux-paste-failed", "enter-failed", "input-not-clear", "input-not-clear-timeout", "prompt-timeout", "stranded", "not-submitted",
   "pane-unreadable", "window-gone", "window-replaced", "unproven", "unverifiable", "unverified", "idle-wait-failed", "fenced", "fenced-before-enter", "permit-rejected"]);
 const one = (known: ReadonlySet<string>, v: unknown): string => (typeof v === "string" && known.has(v) ? v : "other");

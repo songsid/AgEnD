@@ -437,6 +437,7 @@ export interface LifecycleContext {
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
   noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void;
+  reportCliStage?(instanceName: string, messageId: string, stage: "handed" | "consumed" | "dropped"): void;
   /** #3731: a web message that asked to interject went another way (see WebSteerState). */
   reportSteer?(instanceName: string, messageId: string, steer: "interrupted" | "refused" | "held" | "held_unverified"): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
@@ -1240,6 +1241,9 @@ export class InstanceLifecycle {
     daemon.on("message_queued", (data: { chatId: string; messageId: string; threadId?: string }) => {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "queued", data.threadId);
     });
+    daemon.on("message_cli_stage", safeHandler((data: { messageId: string; stage: string }) => {
+      if (data.stage === "handed" || data.stage === "consumed" || data.stage === "dropped") this.ctx.reportCliStage?.(name, data.messageId, data.stage);
+    }, this.ctx.logger, `daemon.message_cli_stage[${name}]`));
     // processing: the agent has the message; delivered: it started on it.
     // The emoji for each comes from config (#1005).
     daemon.on("message_delivered", (data: { chatId: string; messageId: string; threadId?: string }) => {
@@ -1259,6 +1263,9 @@ export class InstanceLifecycle {
       if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, data.chatId, data.messageId, "failed", data.threadId);
       else this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "failed", data.threadId);
     }, this.ctx.logger, `daemon.message_failed[${name}]`));
+    daemon.on("queue_stop_blocked", safeHandler(() => {
+      this.ctx.notifyInstanceTopic(name, t("delivery.queue_stop_blocked", name));
+    }, this.ctx.logger, `daemon.queue_stop_blocked[${name}]`));
     // #2770: a cancel dropped these before they reached the CLI. Each is marked ❌ and the person is told once, instead of
     // the messages quietly ending "uncertain".
     daemon.on("human_messages_cancelled", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {
@@ -3457,6 +3464,8 @@ export class InstanceLifecycle {
       admit?: () => string | null;
       /** After the commit, before the CLI starts: the parent's soul.md and skills copied in (§8.1). Never throws out. */
       beforeStart?: (workDir: string) => void },
+    /** M-5771: admin web short form creating the fleet's first agent as General (never from MCP tool args). */
+    firstGeneral?: boolean,
     conversion?: import("./sub-topic-conversion.js").ConversionLaunch,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
@@ -3766,9 +3775,10 @@ export class InstanceLifecycle {
         newInstanceName = subTopic.name;
       } else if (webOnly) {
         // No topic to suffix with: the name as asked, else the first free "-2", "-3"…. "general" is never handed out
-        // here (#2919 review): that name alone makes an instance the General (its create/start tools, never paused).
+        // here (#2919 review), except when a web admin creates the fleet's very first agent via the first-use short form (M-5771).
         const instances = this.ctx.fleetConfig?.instances ?? {};
-        const taken = (candidate: string) => candidate === GENERAL_NAME || candidate in instances || existsSync(this.ctx.getInstanceDir(candidate));
+        const allowGeneral = firstGeneral === true && !grantCaller && Object.keys(instances).length === 0;
+        const taken = (candidate: string) => (!allowGeneral && candidate === GENERAL_NAME) || candidate in instances || existsSync(this.ctx.getInstanceDir(candidate));
         const clean = sanitizeInstanceName(nameBase);
         newInstanceName = clean;
         for (let n = 2; taken(newInstanceName); n++) newInstanceName = `${clean}-${n}`;
@@ -3810,10 +3820,12 @@ export class InstanceLifecycle {
         }
       }
 
+      const makeFirstGeneral = firstGeneral === true && !grantCaller && !subTopic && Object.keys(this.ctx.fleetConfig?.instances ?? {}).length === 0 && !addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: true });
       const instanceConfig = {
         ...DEFAULT_INSTANCE_CONFIG,
         ...(conversion ? {} : getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {})),
         working_directory: workDir,
+        ...(makeFirstGeneral ? { general_topic: true } : {}),
         ...(createdTopicId != null ? { topic_id: createdTopicId } : {}),
         // The topic was made in the caller's world (a Discord General in a fleet that lists Telegram first, or the
         // inverse): the instance is bound to that adapter, so routing and replies use it — not the fleet's first one.

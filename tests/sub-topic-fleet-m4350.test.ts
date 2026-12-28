@@ -764,7 +764,7 @@ describe("conversion uses an independent private instance", () => {
       settings: { agent_nonce: "test-nonce", backend: "claude-code", tool_set: "minimal", general_topic: false,
         mcp_servers: [], skipPermissions: false, systemPrompt: "", mcp_servers_in_hub_answers: false } })).toBe(true);
     expect(topic).not.toHaveBeenCalled();
-    expect(fm.fleetConfig.instances[name]).toMatchObject({ mcp_servers_in_hub_answers: false, tool_set: "minimal",
+    expect(fm.fleetConfig.instances[name]).toMatchObject({ general_topic: false, mcp_servers_in_hub_answers: false, tool_set: "minimal",
       mcp_servers: [], skipPermissions: false, systemPrompt: "" });
     expect(hub.list().find(row => row.agent === name)).toMatchObject({ state: "withdrawn", exposureId: null });
     expect(publish).not.toHaveBeenCalled();

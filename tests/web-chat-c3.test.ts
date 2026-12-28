@@ -45,7 +45,8 @@ describe("the order a message moves through", () => {
 
   it("the page keeps exactly the same order (chat-render.js)", () => {
     const R = renderApi();
-    for (const prev of [undefined, ...STATES]) for (const next of STATES) {
+    const all: WebDeliveryState[] = [...STATES, "handed", "consumed", "dropped"];
+    for (const prev of [undefined, ...all]) for (const next of all) {
       expect(R.nextDeliveryState(prev, next), `${prev}>${next}`).toBe(nextDeliveryState(prev, next));
     }
     expect(R.nextDeliveryState("queued", "constructor")).toBe("queued");
@@ -161,6 +162,39 @@ describe("FleetManager: delivery reports for web messages", () => {
     fm.reactMessageStatus("w", "-100", "42", "queued");
     expect(reacted).toHaveLength(1);
     expect(events.filter(e => e.event === "delivery")).toHaveLength(3);
+  });
+
+  it("reports both confirmed Stop drops once and ignores late handoffs", async () => {
+    const { fm, events } = await bareFleet();
+    for (const id of ["web-first", "web-next"]) {
+      fm.emitSseEvent("message", { instance: "w", sender: "web-user", text: id, ts: "1", messageId: id });
+      fm.reportCliStage("w", id, "handed");
+      fm.reportCliStage("w", id, "dropped");
+      fm.reportCliStage("w", id, "handed");
+    }
+    expect(fm.webChatHistory.list("w").map(m => m.delivery)).toEqual(["dropped", "dropped"]);
+    expect(events.filter(e => e.event === "delivery").map(e => e.data.delivery))
+      .toEqual(["handed", "dropped", "handed", "dropped"]);
+  });
+
+  it("Stop drops only the waiting message and late ticks cannot erase CLI evidence", async () => {
+    const { fm, any, events } = await bareFleet();
+    any.daemons.set("w", { sendEscape: async () => {}, clearPendingDeliveries() {} });
+    any.clearCancelButton = () => {};
+    for (const id of ["web-first", "web-next"]) {
+      fm.emitSseEvent("message", { instance: "w", sender: "web-user", text: id, ts: "1", messageId: id });
+      fm.reactMessageStatus("w", "", id, "queued");
+    }
+    fm.reactMessageStatus("w", "", "web-first", "processing");
+    fm.reportCliStage("w", "web-first", "handed");
+    fm.finishDeliveryStatus("w", "", "web-first", "delivered");
+    expect(fm.cancelInstance("w")).toBe(true);
+    expect(fm.webChatHistory.list("w").map(m => m.delivery)).toEqual(["handed", "cancelled"]);
+    fm.reportCliStage("w", "web-first", "consumed");
+    fm.reportCliStage("w", "web-first", "handed");
+    expect(fm.webChatHistory.list("w").map(m => m.delivery)).toEqual(["consumed", "cancelled"]);
+    expect(events.filter(e => e.event === "delivery").map(e => e.data.delivery))
+      .toEqual(["queued", "queued", "processing", "handed", "cancelled", "consumed"]);
   });
 
   it("a cancel marks the waiting web messages cancelled, on every page", async () => {

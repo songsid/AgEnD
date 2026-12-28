@@ -81,7 +81,9 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
       scroller.appendChild(list);
       const sentNow: string[] = [];
       const tMap: Record<string, string> = {
-        "chat.queuedMark": "Queued · sent when this turn ends",
+        "chat.handedMark": "Handed to the CLI",
+        "chat.consumedMark": "Received by the CLI",
+        "chat.queuedMark": "Waiting in AgEnD · sends after this turn ends",
         "chat.sendNow": "Send now",
         "chat.sendNowTitle": "Stop waiting and put this into the turn that is running",
         "chat.steerMark": "Interjection",
@@ -107,14 +109,65 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     } finally { dom.restore(); }
   }
 
+  it("an idle send keeps its queued tick without a waiting label, then shows handoff", async () => {
+    const message = row(1, "user", "hello", "06:50", { messageId: "web-1" });
+    const opts = { showWaiting: () => false, canSendNow: () => false };
+    const { list } = await draw([{ ...message, delivery: "queued" }], opts);
+    expect(list.querySelector(".tick-queued")).not.toBeNull();
+    expect(list.querySelector(".queue-mark")).toBeNull();
+    const handed = await draw([{ ...message, delivery: "handed" }], opts);
+    expect(handed.list.querySelector(".queue-mark")?.textContent).toBe("Handed to the CLI");
+  });
+
   it("renders queued mark + Send now button on a waiting message and suppresses the hover reply strip", async () => {
     const { list, sentNow } = await draw([row(1, "user", "wait", "06:50", { delivery: "queued", messageId: "web-q1" })], {}, (l) => {
       l.querySelector(".send-now")?.click();
     });
-    expect(list.querySelector(".queue-mark")?.textContent).toBe("Queued · sent when this turn ends");
+    expect(list.querySelector(".queue-mark")?.textContent).toBe("Waiting in AgEnD · sends after this turn ends");
     expect(list.querySelector(".send-now")?.textContent).toBe("Send now");
     expect(list.querySelector(".msg-actions")).toBeNull();
     expect(sentNow).toEqual(["web-q1"]);
+  });
+
+  it("keeps the handed label visible without Send now", async () => {
+    const { list } = await draw([row(1, "user", "wait", "06:50", { delivery: "handed", messageId: "web-q1" })]);
+    expect(list.querySelector(".queue-mark")?.textContent).toBe("Handed to the CLI");
+    expect(list.querySelector(".send-now")).toBeNull();
+    expect(list.querySelector(".tick")?.getAttribute("aria-label")).toBe("Handed to the CLI");
+  });
+
+  it("shows the existing Stop tick after a confirmed draft clear", async () => {
+    const { list } = await draw([row(1, "user", "discarded", "06:50", { delivery: "dropped", messageId: "web-q1" })]);
+    expect(list.querySelector(".tick-cancelled")?.textContent).toBe("⊘");
+    expect(list.querySelector(".queue-mark, .send-now, .tick-consumed")).toBeNull();
+  });
+
+  it("folds proven receipt into the double tick with a tooltip, accessible name and tap notice", async () => {
+    const notices: unknown[][] = [];
+    const { list, sentNow } = await draw([row(1, "user", "done", "06:50", { delivery: "consumed", messageId: "web-q1" })],
+      { notice: (...args: unknown[]) => notices.push(args) }, l => l.querySelector(".tick-consumed").click());
+    const tick = list.querySelector(".tick-consumed");
+    if (!tick) throw new Error("Missing receipt tick");
+    expect(tick.tagName).toBe("BUTTON");
+    expect(tick.textContent).toBe("✓✓");
+    expect(tick.getAttribute("aria-label")).toBe("Received by the CLI");
+    expect(tick.getAttribute("title")).toBe("Received by the CLI");
+    expect(list.querySelector(".queue-mark")).toBeNull();
+    expect(list.querySelector(".send-now")).toBeNull();
+    expect(notices).toEqual([["Received by the CLI", true]]);
+    expect(sentNow).toEqual([]);
+  });
+
+  it("keeps proof across a late Stop or best-effort tick", () => {
+    const update = (prev: string, next: string) => render.applyDelivery([{ messageId: "web-1", delivery: prev }], "web-1", next)[0].delivery;
+    expect(update("handed", "cancelled")).toBe("handed");
+    expect(update("handed", "dropped")).toBe("dropped");
+    expect(update("dropped", "handed")).toBe("dropped");
+    expect(update("consumed", "dropped")).toBe("consumed");
+    expect(update("handed", "delivered")).toBe("handed");
+    expect(update("handed", "consumed")).toBe("consumed");
+    expect(update("consumed", "handed")).toBe("consumed");
+    expect(update("queued", "consumed")).toBe("consumed");
   });
 
   it("shows held interjection mark and hides Send now once steer is held", async () => {
@@ -148,6 +201,24 @@ describe("chat-store.js sendNow & steer handling", () => {
     s.setCurrent("w");
     return { s, calls, toasts };
   }
+
+  it.each(["idle", "working"])("uses %s at send time whether the echo or POST arrives first", async state => {
+    for (const streamFirst of [true, false]) {
+      const { s, calls } = await storeWith({ sent: true, messageId: "web-1" });
+      s.applyActivity({ instance: "w", state });
+      s.setDraft("w", "hello");
+      const sent = s.send("w");
+      if (!streamFirst) await sent;
+      expect(calls[0].body).not.toHaveProperty("busyAtSend");
+      s.applyActivity({ instance: "w", state: state === "idle" ? "working" : "idle" });
+      s.ingest(row(1, "user", "hello", "06:50", { instance: "w", messageId: "web-1",
+        ...(streamFirst ? { clientId: calls[0].body.clientId } : {}) }));
+      s.applyDeliveries([{ instance: "w", messageId: "web-1", delivery: "queued" }]);
+      expect(s.showWaiting(s.threadRows("w")[0])).toBe(state === "working");
+      await sent;
+      expect(s.showWaiting(s.threadRows("w")[0])).toBe(state === "working");
+    }
+  });
 
   it("sends steer: true only when asked, and toasts on interrupted / unsupported / held / held_unverified", async () => {
     for (const [steer, expected] of [

@@ -211,7 +211,11 @@ describe("the app builds its markup from templates and props; the thread's strin
     expect(CARD.match(/data-[\w-]+="\$\{(?!esc\()/g) ?? [], "an unescaped data-* value in the sub-topic card").toEqual([]);
     const cardNamed = [...new Set([...CARD.matchAll(/data-act="([^"]+)"/g)].map(m => m[1]!))];
     expect(cardNamed).toEqual(["subTopic"]);
-    expect(handled).toEqual([...new Set([...named, ...cardNamed])].sort());
+    // The receipt button comes from deliveryHtml in the shared renderer.
+    const renderer = readFileSync(join(UI, "shared", "chat-render.js"), "utf8");
+    const receiptActions = [...renderer.matchAll(/data-act="([^"]+)"/g)].map(m => m[1]!);
+    expect(receiptActions).toEqual(["showReceipt"]);
+    expect(handled).toEqual([...new Set([...named, ...cardNamed, ...receiptActions])].sort());
     expect(THREAD).toContain('e.target.closest("[data-act]")');
   });
 

@@ -480,12 +480,13 @@
   /**
    * The delivery ticks of a web user's message (web track C3) — the same order the fleet keeps
    * (web-chat-history.ts nextDeliveryState): a report that arrives late or twice never moves a tick back;
-   * delivered and failed are final, cancelled gives way to what the agent actually got.
+   * only consumption proof upgrades delivered, cancelled gives way to what the agent actually got.
    */
-  var DELIVERY_RANK = { queued: 1, processing: 2, cancelled: 3, delivered: 4, failed: 4 };
+  var DELIVERY_RANK = { queued: 1, processing: 2, cancelled: 3, handed: 4, delivered: 4, dropped: 5, consumed: 5, failed: 5 };
   function nextDeliveryState(prev, next) {
     if (!Object.prototype.hasOwnProperty.call(DELIVERY_RANK, next)) return prev;
     if (prev === undefined || !Object.prototype.hasOwnProperty.call(DELIVERY_RANK, prev)) return next;
+    if (prev === "delivered" && next === "failed") return prev;
     return DELIVERY_RANK[next] > DELIVERY_RANK[prev] ? next : prev;
   }
 
@@ -563,11 +564,15 @@
     return items ? '<div class="msg-reactions" role="group" aria-label="' + l + '" title="' + l + '">' + items + "</div>" : "";
   }
 
-  var TICK_GLYPH = { queued: "◷", processing: "✓", delivered: "✓✓", failed: "!", cancelled: "⊘" };
+  var TICK_GLYPH = { queued: "◷", processing: "✓", handed: "✓", consumed: "✓✓", delivered: "✓✓", failed: "!", cancelled: "⊘" };
   /** The ticks for one state, labelled for a screen reader as well as a pointer; "" when there is none. */
   function deliveryHtml(state, labels) {
+    if (state === "dropped") state = "cancelled";
     if (!Object.prototype.hasOwnProperty.call(TICK_GLYPH, state)) return "";
     var label = escapeHtml((labels && labels[state]) || state);
+    if (state === "consumed") {
+      return '<button type="button" class="tick tick-consumed" data-trust="thread-control" data-act="showReceipt" aria-label="' + label + '" title="' + label + '">' + TICK_GLYPH[state] + "</button>";
+    }
     return '<span class="tick tick-' + state + '" role="img" aria-label="' + label + '" title="' + label + '">' + TICK_GLYPH[state] + "</span>";
   }
 

@@ -12,6 +12,10 @@ import { CLAUDE_LOGIN_ARGV, CLAUDE_LOGIN_METHOD_FLAGS, REDUCED_CODE_PROMPT, REDU
 
 const URL_OK = "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&state=abc";
 const REAL = `Opening browser to sign in…\nIf the browser didn't open, visit: ${URL_OK}\nPaste code here if prompted >`;   // measured with claude 2.1.319
+// Claude Code 2.1.358 on Linux, `auth login --claudeai` with pipes (the Windows Runtime transport).
+// Only the OAuth query is synthetic. The prompt has a trailing space and no line terminator.
+const NEXT_URL = "https://claude.ai/oauth/authorize?code=true&state=test";
+const NEXT = `Opening browser to sign in…\nIf the browser didn't open, visit:\n${NEXT_URL}\nPaste code here if prompted > `;
 const directories: string[] = [];
 const scratch = (): string => { const path = mkdtempSync(join(tmpdir(), "agend-signin-test-")); directories.push(path); return path; };
 afterEach(() => { vi.useRealTimers(); for (const path of directories.splice(0)) { if (!resolve(path).startsWith(resolve(tmpdir()) + sep)) throw Error("Unexpected fixture path"); rmSync(path, { recursive: true, force: true }); } });
@@ -36,6 +40,35 @@ describe("the closed table: what capture() may carry", () => {
     expect(reduceClaudeLoginScreen(`Opening browser to sign in…\nIf the browser didn't open, visit: ${URL_OK}\n`)).toBe(`${REDUCED_URL_PREFIX}${URL_OK}\n`);
     expect(reduceClaudeLoginScreen("")).toBe("");
   });
+  it("the host reads both layouts directly from the joined pane", () => {
+    expect(structuredSignInPrompt("claude-code", REAL)).toEqual({ phase: "code", url: URL_OK });
+    expect(structuredSignInPrompt("claude-code", NEXT)).toEqual({ phase: "code", url: NEXT_URL });
+  });
+  it("keeps the separate link from piped Claude Code 2.1.358 once the prompt is complete", async () => {
+    const h = harness(), session = h.make();
+    try {
+      // Even a prefix ending in a plausible URL is not a complete screen.
+      for (const ch of NEXT.slice(0, -2)) {
+        h.child().say(ch);
+        expect(session.capture()).toBe("");
+      }
+      h.child().say("> ");
+      expect(session.capture()).toBe(`${REDUCED_URL_PREFIX}${NEXT_URL}\n${REDUCED_CODE_PROMPT}\n`);
+      expect(structuredSignInPrompt("claude-code", session.capture())).toEqual({ phase: "code", url: NEXT_URL });
+    } finally { await session.close(); }
+  });
+  it("requires adjacent nonempty lines and an exact code prompt for a standalone URL", () => {
+    const prefix = REDUCED_URL_PREFIX.trimEnd();
+    const prompt = REDUCED_CODE_PROMPT;
+    const ansi = `${prefix}\r\n\r\n  \x1b[1m${NEXT_URL}\x1b[0m\r\n \r\n${prompt} `;
+    expect(reduceClaudeLoginScreen(ansi)).toBe(`${REDUCED_URL_PREFIX}${NEXT_URL}\n${prompt}\n`);
+    for (const raw of [
+      `${prefix}\n${NEXT_URL}\n`, `${prefix}\n${NEXT_URL}\n${prompt} extra`,
+      `${prefix}\nother\n${NEXT_URL}\n${prompt}`, `${prefix}\n${NEXT_URL}\n&state=rest\n${prompt}`,
+      `${NEXT_URL}\n${prompt}`, `${prefix}\n${NEXT_URL} other\n${prompt}`,
+    ]) expect(reduceClaudeLoginScreen(raw)).not.toContain("https://");
+    expect(reduceClaudeLoginScreen(NEXT + "Invalid code")).toBe(`${REDUCED_INVALID_CODE}\n`);
+  });
   it("turns a success line that names an account into the fixed success line", () => {
     for (const screen of [`${REAL}\nLogin successful`, `${REAL}\nLogged in as ab@example.com`, `${REAL}\nLogged in as Alice Example <alice@example.com> (Team)\nLogin successful! Welcome back, alice@example.com`]) {
       const reduced = reduceClaudeLoginScreen(screen);
@@ -50,6 +83,7 @@ describe("the closed table: what capture() may carry", () => {
   });
   it("drops a URL that is not https, not on an allowed host, carries credentials or is too long; and strips terminal escapes", () => {
     for (const bad of ["http://claude.com/x", "https://evil.example.com/cai/oauth/authorize", "https://claude.com.evil.test/x", "https://user:pw@claude.com/x", "javascript:alert(1)", "ftp://claude.com/x", `https://claude.com/${"a".repeat(5000)}`]) {
+      expect(reduceClaudeLoginScreen(NEXT.replace(NEXT_URL, bad))).toBe(`${REDUCED_CODE_PROMPT}\n`);
       expect(reduceClaudeLoginScreen(`If the browser didn't open, visit: ${bad}\n${REDUCED_CODE_PROMPT}`), bad.slice(0, 40)).toBe(`${REDUCED_CODE_PROMPT}\n`);
     }
     expect(reduceClaudeLoginScreen(`\x1b[2K\x1b[1GIf the browser didn't open, visit: ${URL_OK}\n\x1b[32mPaste code here if prompted >\x1b[0m`)).toBe(`${REDUCED_URL_PREFIX}${URL_OK}\n${REDUCED_CODE_PROMPT}\n`);
