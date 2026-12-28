@@ -530,7 +530,8 @@ async function main(): Promise<void> {
       seen => seen !== null && seen.at.startsWith(`${origin}/`) && (seen.signInField || seen.status !== 0), 20_000).catch(() => null);
     check("the dashboard's address opens in the agent's browser like any site, and there it is nobody: the question \"am I signed in\" is refused",
       tabMade.error === undefined && tab !== "" && stranger !== null && stranger.at.startsWith(`${origin}/`) && stranger.status !== 200 && !stranger.ok, { opened: tabMade.error?.message ?? "opened", ...(stranger ?? {}) });
-    check("what it is shown there is the sign-in page", stranger !== null && stranger.signInField && new URL(stranger.at).pathname.startsWith("/signin"), { at: stranger?.at, title: stranger?.title });
+    // AgEnD answers a stranger with the sign-in page at the very address that was asked for; it does not send them to another.
+    check("what it is shown there is the sign-in page, with its field for a code, and not the dashboard", stranger !== null && stranger.signInField && stranger.title !== "" && stranger.title !== appTitle, { at: stranger?.at, title: stranger?.title });
     const after = await reach();
     check("having been there, the agent's browser still has no cookie with the session's name or value; and the same look now finds the page that was opened, so it can find one",
       found(after, real).cookiesByName === 0 && found(after, real).cookiesByValue === 0 && found(after, real).pagesAtDashboard === 1, { found: found(after, real), cookies: after.cookies.length });
