@@ -9,6 +9,7 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
@@ -750,6 +751,36 @@ it("creates a room child through handleCreate, retains requester identity both w
 });
 
 describe("conversion uses an independent private instance", () => {
+  it("compares canonical folder boundaries and permits managed workspaces below the home", () => {
+    const { dataDir } = fleet();
+    const home = join(dataDir, "state"), workspace = join(home, "workspaces", "reader");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(join(dataDir, "sta"));
+    expect(readOnlyWorkspaceExcludesHome(workspace, home)).toBe(true);
+    expect(readOnlyWorkspaceExcludesHome(join(dataDir, "sta"), home)).toBe(true);
+    expect(readOnlyWorkspaceExcludesHome(home, home)).toBe(false);
+    expect(readOnlyWorkspaceExcludesHome(dataDir, home)).toBe(false);
+    expect(readOnlyWorkspaceExcludesHome(workspace, join(dataDir, "missing"))).toBe(false);
+    if (process.platform !== "win32") {
+      const alias = join(dataDir, "alias");
+      symlinkSync(home, alias);
+      expect(readOnlyWorkspaceExcludesHome(alias, home)).toBe(false);
+      expect(readOnlyWorkspaceExcludesHome(home, alias)).toBe(false);
+    }
+  });
+
+  it.each(["home", "ancestor"])("holds a read-only agent pointed at the AgEnD %s before launch", async choice => {
+    if (process.platform !== "linux" || process.arch !== "x64") return;
+    const { fm, dataDir } = fleet();
+    const config = { ...fm.fleetConfig.instances.dev, backend: "claude-code", workspace_read_only: true,
+      working_directory: choice === "home" ? dataDir : join(dataDir, ".."), agent_mode: "mcp",
+      only_agend_connectors: true, skipPermissions: false, mcp_servers: [], mcp_servers_in_hub_answers: false };
+    fm.fleetConfig.instances.dev = config;
+    fm.lifecycle.start.mockRestore();
+    await expect(fm.lifecycle.start("dev", config, true)).rejects.toThrow("read_only_unavailable");
+    expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "dev", reason: "read_only_unavailable" }));
+  });
+
   it("persists the read-only choice, caps Hub and owner tools, and surfaces an incompatible restart", async () => {
     const { fm, dataDir } = fleet();
     fm.saveFleetConfig.mockRestore();
