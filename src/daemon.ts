@@ -11795,6 +11795,7 @@ export class Daemon extends EventEmitter {
           opts?.lookBeforePaneWrite,
           opts?.humanMeta,
           !!opts?.hubReplyRecovery,
+          handingOffToNativeQueue && ownedQueue,
         );
         if (written === false && newlyBound && this.nativePaneLifecycle?.lastInputWasNotSent?.()) {
           const owner = this.requestContextOwner();
@@ -14157,6 +14158,7 @@ export class Daemon extends EventEmitter {
     humanMeta?: Record<string, string>,
     /** Carry this internal continuation's currentness through every Enter, including on tmux. */
     hubReplyRecovery = false,
+    ownedQueue = false,
     // "handoff-box-unread": a hand-off's last capture had no readable box — nothing begun or written (#1169).
   ): Promise<boolean | KiroPendingDelivery | "handoff-box-unread" | "pane-in-mode" | "handoff-wire-too-long"> {
     if (humanMeta?.human_prepare_token) {
@@ -14219,7 +14221,6 @@ export class Daemon extends EventEmitter {
     // capture before the first Enter and on the final capture of EVERY Enter this write sends (sendDeliveryEnter's
     // acceptsDraft, read after its transient and tmux-mode waits): a person who replaced it with a draft meanwhile
     // keeps the draft, never submitted by this delivery.
-    const ownedQueue = handingOffToNativeQueue && !steer && !!this.backend?.busyQueueSession;
     const boxIsThisPaste = ownedQueue
       ? (pane: string): boolean => !!verdict.queueCheckpoint
         && this.backend?.busyQueueSession?.() === verdict.queueCheckpoint.queueSource.sessionId

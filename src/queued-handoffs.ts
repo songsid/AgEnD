@@ -17,6 +17,7 @@
  * CLI may outlive the coordinator (the runner keeps it), so its record is never redelivered: a later CLI settles it by
  * positive proof (taken), watches it again while the same launch still holds its queue, or reports it unverifiable.
  */
+import { busyQueueReleases } from "./cli-registry.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
@@ -83,7 +84,7 @@ function isEntry(v: unknown): v is QueuedHandoff {
   const unwritten = e.unwritten === true && e.path === undefined && e.offset === undefined && e.runtime === undefined;
   return typeof e.id === "string" && typeof e.marker === "string" && typeof e.backend === "string"
     && (local || runtime || unwritten)
-    && (e.queueSource === undefined || (local && (e.backend === "antigravity" || e.backend === "grok") && validQueueSource(e.queueSource)))
+    && (e.queueSource === undefined || (local && busyQueueReleases(e.backend) !== undefined && validQueueSource(e.queueSource)))
     && typeof e.content === "string" && (e.wire === undefined || typeof e.wire === "string") && !!e.meta && typeof e.meta === "object" && !Array.isArray(e.meta)
     && Object.values(e.meta as object).every(x => typeof x === "string")
     && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries)

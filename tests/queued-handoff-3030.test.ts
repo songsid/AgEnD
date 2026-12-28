@@ -549,7 +549,9 @@ describe("agy Stop on a restored queue", () => {
     Object.assign(tmux, { sendKeySequence: clear });
     const delayed = mode === "late" || mode === "late-foreign" || mode === "replaced";
     if (delayed || mode === "drained") pane = restored.replace(/> \[hid:[^]*?THIRD6059/, ">");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    // The drained case reads an actual transcript with a 250 ms deadline.
+    // Advancing fake time past that deadline abandons the filesystem read.
+    if (mode !== "drained") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     daemon.clearPendingDeliveries();
     const stopping = daemon.sendEscape();
     if (mode === "twice") {
@@ -557,7 +559,7 @@ describe("agy Stop on a restored queue", () => {
       daemon.clearPendingDeliveries();
       await daemon.sendEscape();
     }
-    await vi.advanceTimersByTimeAsync(4_000);
+    if (mode !== "drained") await vi.advanceTimersByTimeAsync(4_000);
     await stopping;
     if (delayed) {
       expect(clear).not.toHaveBeenCalled();

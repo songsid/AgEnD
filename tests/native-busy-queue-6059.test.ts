@@ -8,8 +8,12 @@ import { antigravityAgentHome, readRecordedAgyConversationId } from "../src/back
 import { queueCheckpoint, queueReader, queueRestartProof } from "../src/queue-transcript.js";
 import { transcriptDeltaNeedle } from "../src/transcript-needles.js";
 import { LaunchVersion } from "../src/backend/launch-version.js";
+import { probeOfflineVersion } from "../src/offline-version.js";
 import { probeBackendVersion } from "../src/backend-availability.js";
 
+vi.mock("../src/offline-version.js", async original => ({
+  ...await original<typeof import("../src/offline-version.js")>(), probeOfflineVersion: vi.fn(),
+}));
 vi.mock("../src/backend-availability.js", async original => ({
   ...await original<typeof import("../src/backend-availability.js")>(), probeBackendVersion: vi.fn(),
 }));
@@ -33,7 +37,7 @@ describe("native busy queue proof", () => {
     const path = join(temp(), "agy");
     writeFileSync(path, "one");
     const v = new LaunchVersion();
-    vi.mocked(probeBackendVersion).mockResolvedValueOnce("1.6.4");
+    vi.mocked(probeOfflineVersion).mockResolvedValueOnce("1.6.4");
     await v.prepare("antigravity", path);
     expect(v.current(path)).toBeNull();
     expect(v.launch(path)).toBe("1.6.4");
@@ -112,7 +116,7 @@ describe("busy queue admission", () => {
     const path = join(dir, "agy");
     writeFileSync(path, "inert");
     Object.assign(backend, { binaryPath: path, currentLaunchId: "this" });
-    vi.mocked(probeBackendVersion).mockResolvedValueOnce(version);
+    vi.mocked(probeOfflineVersion).mockResolvedValueOnce(version);
     await backend.prepareLaunch();
     (backend as any).launchVersion.launch(path);
     expect(backend.busyQueueSession()).toBeNull();
@@ -132,7 +136,11 @@ describe("busy queue admission", () => {
     const cmd = backend.buildCommand({ instanceName: "worker", instanceDir: dir, workingDirectory: dir, mcpServers: {} });
     expect(cmd).toContain("--session-id");
     expect(backend.busyQueueSession()).toBe(version === "1.0.70" ? backend.getDeliverySessionId() : null);
+    const rebuilt = backend.buildCommand({ instanceName: "worker", instanceDir: dir, workingDirectory: dir, mcpServers: {}, skipResume: true });
+    expect(rebuilt).toContain("--session-id");
+    expect(backend.busyQueueSession()).toBeNull();
     appendFileSync(path, "replacement");
+    expect(backend.buildCommand({ instanceName: "worker", instanceDir: dir, workingDirectory: dir, mcpServers: {} })).not.toContain("--session-id");
     expect(backend.busyQueueSession()).toBeNull();
   });
 });

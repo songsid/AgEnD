@@ -1,5 +1,6 @@
+import { busyQueueReleases } from "../cli-registry.js";
 import { LaunchVersion } from "./launch-version.js";
-import { versionBelow } from "../backend-availability.js";
+import { probeBackendVersion, versionBelow } from "../backend-availability.js";
 import { randomUUID } from "node:crypto";
 import { EFFORT_CAPABILITIES, readGrokEffortLevels } from "./effort-metadata.js";
 import { flagEffort } from "./launch-effort.js";
@@ -607,7 +608,7 @@ export class GrokBackend implements CliBackend {
 
   private readonly launchVersion = new LaunchVersion();
   async prepareLaunch(): Promise<void> {
-    await this.launchVersion.prepare("grok", this.binaryPath);
+    await this.launchVersion.prepare("grok", this.binaryPath, probeBackendVersion);
   }
 
   private deliverySessionId: string | null = null;
@@ -615,7 +616,7 @@ export class GrokBackend implements CliBackend {
   getDeliverySessionId(): string | null { return this.deliverySessionId; }
 
   busyQueueSession(): string | null {
-    return GROK_QUEUE_VERSIONS.has(this.launchVersion.current(this.binaryPath) ?? "") ? this.deliverySessionId : null;
+    return busyQueueReleases("grok")?.includes(this.launchVersion.current(this.binaryPath) ?? "") ? this.deliverySessionId : null;
   }
 
   busyQueueFits(wire: string): boolean {
@@ -640,7 +641,7 @@ export class GrokBackend implements CliBackend {
   private skipsPermissions = false;
 
   buildCommand(config: CliBackendConfig): string {
-    const version = this.launchVersion.launch(this.binaryPath);
+    const version = this.launchVersion.launch(this.binaryPath) ?? this.launchVersion.commandVersion(this.binaryPath);
     this.launchResumes = false;
     this.skipsPermissions = config.skipPermissions !== false;
     this.deliverySessionId = null;
@@ -1062,5 +1063,3 @@ export class GrokBackend implements CliBackend {
     } catch { /* best effort */ }
   }
 }
-
-const GROK_QUEUE_VERSIONS = new Set(["1.0.70"]);

@@ -1,3 +1,4 @@
+import { busyQueueReleases } from "../cli-registry.js";
 import { LaunchVersion } from "./launch-version.js";
 import { agyOnboardingDialogs } from "./agy-onboarding.js";
 import { ensureAgendHome } from "../agend-home.js";
@@ -1025,7 +1026,7 @@ export class AntigravityBackend implements CliBackend {
   }
 
   busyQueueSession(): string | null {
-    if (!this.currentLaunchId || !AGY_QUEUE_VERSIONS.has(this.launchVersion.current(this.binaryPath) ?? "")) return null;
+    if (!this.currentLaunchId || !busyQueueReleases("antigravity")?.includes(this.launchVersion.current(this.binaryPath) ?? "")) return null;
     return readRecordedAgyConversationId(this.instanceDir, this.currentLaunchId, true);
   }
 
@@ -1722,4 +1723,3 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
 }
 
 // Escape on this version restores queued messages to the composer. Stop verifies their removal.
-const AGY_QUEUE_VERSIONS = new Set(["1.6.4"]);
