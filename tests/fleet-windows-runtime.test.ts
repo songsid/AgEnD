@@ -5,12 +5,12 @@ import {NativeExecInputWitness,nativeExecInputBytes,type NativeExecInputProof} f
 import { RequestContextPublication } from "../src/request-context-installation.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_END_UNKNOWN, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage, agentBrowserStartEndText, type AgentBrowserStartEnd } from "../src/agent-browser-link.js";
+import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage, agentBrowserStartEndText, type AgentBrowserStartEnd } from "../src/agent-browser-link.js";
 import { getLocale, setLocale, tForLocale } from "../src/locale.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FleetWindowsRuntime, agentBrowserGuardText, type FleetWindowsRuntimeHost,type NativeExecutionResult } from "../src/fleet-windows-runtime.js";
-import { WindowsAgents } from "../src/windows-agents.js";
+import { WINDOWS_OUTCOME_UNKNOWN, WindowsAgents } from "../src/windows-agents.js";
 import { nativeInstanceName } from "../src/native-instance-registry.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -284,19 +284,36 @@ describe("Fleet Windows runtime adapter",()=>{
     expect(again.filter(e=>e.event==="message" && e.data.role==="status").map(e=>e.data.text)).toEqual([sentence]);
     expect(again.filter(e=>e.event==="message" && e.data.role==="agent").map(e=>e.data.text)).toEqual(["native reply"]);
   });
-  it("S-599: when the worker could not make sure that the stopped program has ended, the chat says so after the reason, in the fleet's language",async()=>{
-    const end:AgentBrowserStartEnd={reason:"not-ready"},was=getLocale();
+  it("S-599: when the worker could not make sure that the stopped program has ended: the chat says first what to check, the agent stays blocked, and the reason stays beside the warning, also in an import before the unlock",async()=>{
+    const end:AgentBrowserStartEnd={reason:"not-ready"},sentence=agentBrowserStartEndText(end),was=getLocale();
     try {
       for (const locale of ["en","zh-TW"] as const) {
         setLocale(locale);
-        const f=fixture(),{name}=await f.create({cli:"claude-code",sandbox:"workspace-write"});
+        const f=fixture(),{name,agent}=await f.create({cli:"claude-code",sandbox:"workspace-write"});
         await f.runtime.deliver(name,{requestId:id,content:"Open the page",meta:{source:"app",user:"Local app",user_id:"local-connector"}});
-        f.settle(id,{status:"failed",output:"",threadId:undefined,error:`${agentBrowserStartEndText(end)} ${AGENT_BROWSER_END_UNKNOWN}`,browserGuard:end,outcomeConfirmed:false});
+        // As the bridge hands it over when the worker ended without "finished": the reason, an unknown outcome, and a folder left behind.
+        f.settle(id,{status:"failed",output:"",threadId:undefined,error:sentence,browserGuard:end,outcomeConfirmed:false,browserOutputLeft:1});
         const shown=f.events.filter(e=>e.event==="message" && e.data.role==="status").map(e=>String(e.data.text));
-        expect(shown,locale).toEqual([agentBrowserGuardText(end,true)]);
-        expect(shown[0]).toBe(`${agentBrowserGuardText(end)} ${tForLocale(locale,"windows.agent_browser_guard.end_unknown")}`);
-        if (locale==="en") expect(shown[0]).toBe(`${agentBrowserStartEndText(end)} ${AGENT_BROWSER_END_UNKNOWN}`);
-        else { expect(shown[0]).toContain("AgEnD 無法確認它停止的程式是否已經結束。請先確認相關程序已停止，再解除鎖定這個 Agent。");expect(shown[0]).not.toContain("；"); }
+        // The chat: what to check stands before the reason, which ends with "send it again".
+        expect(shown,locale).toEqual([`${tForLocale(locale,"windows.agent_browser_guard.end_unknown")} ${agentBrowserGuardText(end)}`]);
+        expect(shown[0]).toBe(agentBrowserGuardText(end,true));
+        if (locale==="zh-TW") { expect(shown[0]).toMatch(/^AgEnD 無法確認它停止的程式是否已經結束。請先確認相關程序已停止，再解除鎖定這個 Agent。 AgEnD 在這則訊息一開始就停止了它：/);expect(shown[0]).not.toContain("；"); }
+        else expect(shown[0]).toMatch(/^AgEnD could not make sure that the program it stopped has ended\. Check that its Windows processes have stopped before you unlock this agent\. AgEnD stopped this message at its start: /);
+        // The folder that could not be removed is warned of once.
+        expect(f.warn.mock.calls.filter(call=>String(call[0]).includes("agent browser output folder"))).toHaveLength(1);
+        // The agent is blocked, and its turn shows the warning first and the reason after it.
+        const blocked=f.store.get(agent.id);
+        expect(blocked).toMatchObject({blocked:true,activeId:id});
+        expect(blocked.turns[0]).toMatchObject({status:"interrupted",error:`${WINDOWS_OUTCOME_UNKNOWN} ${sentence}`});
+        // A history brought in now, before anybody unlocked the agent, shows the same: the reason is not lost.
+        const again:Array<{event:string;data:any}>=[],fresh=new WebChatHistory();
+        const restarted=new FleetWindowsRuntime({owner:{dataDir:f.home},fleet:()=>f.fleet,save:vi.fn(),warn:vi.fn(),removed:vi.fn(),stopping:()=>false,history:fresh,emit:(event,data)=>{again.push({event,data});if(event==="message")fresh.record(data as any);}},{store:f.store,bridge:f.bridge});
+        restarted.importHistory(name);
+        expect(again.filter(e=>e.event==="message" && e.data.role==="status").map(e=>e.data.text)).toEqual([`${WINDOWS_OUTCOME_UNKNOWN} ${sentence}`]);
+        // Unlocked by a person who has looked: the turn keeps its reason, and the warning is gone.
+        f.store.recover(agent.id,true);
+        expect(f.store.get(agent.id)).toMatchObject({blocked:false});
+        expect(f.store.get(agent.id).turns[0]).toMatchObject({status:"interrupted",error:sentence});
       }
     } finally { setLocale(was); }
   });

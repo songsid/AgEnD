@@ -63,7 +63,7 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const entries = () => {
   const runs = new Map();
   for (const line of readFileSync(started, "utf8").split("\n").filter(Boolean).map(text => JSON.parse(text))) {
-    if (line.kind === "start") runs.set(line.run, { ...line.entry, pid: line.pid ?? null, serverPid: null, steps: ["start"], ended: false });
+    if (line.kind === "start") runs.set(line.run, { ...line.entry, run: line.run, pid: line.pid ?? null, serverPid: null, steps: ["start"], ended: false });
     const record = runs.get(line.run);
     if (record === undefined || line.kind === "start") continue;
     record.steps.push(`${line.kind}@${line.atMs}`);
@@ -95,16 +95,6 @@ const alive = pids => {
   const said = String(listed.stdout ?? "").trim();
   return listed.status === 0 && /^\d+$/.test(said) ? Number(said) : -1;
 };
-/**
- * `taskkill /PID <pid> /T /F`, as AgEnD's worker calls it: its exit code, which is what the worker goes by, and
- * whether it wrote anything. `tree: false` leaves `/T` out: for the one call below that names a process of the
- * system, so that nothing but that one process is ever asked for.
- */
-const taskkill = (pid, tree = true) => {
-  const ran = spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), ...(tree ? ["/T"] : []), "/F"], { encoding: "utf8", timeout: 60_000, windowsHide: true });
-  return { code: ran.status, wrote: (String(ran.stdout ?? "") + String(ran.stderr ?? "")).trim().length > 0 };
-};
-
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
 try {
   check("both builds and Playwright MCP are there", existsSync(cli) && existsSync(join(desktop, "dist", "agent-browser", "session.js")) && existsSync(playwrightCli));
@@ -292,12 +282,16 @@ try {
     const pids = [record?.pid, record?.serverPid];
     let left = -1;
     for (let look = 0; look < 10 && left !== 0; look += 1) { left = alive(pids); if (left !== 0) await sleep(500); }
+    // The record is read again now, at least two seconds after the turn's end: a stand-in that was not ended would
+    // have asked for its tool by then (it waits 1.5 seconds), and that must not escape a look taken too early.
+    await sleep(2000);
+    const later = entries().find(candidate => candidate.run === record?.run) ?? null, laterSteps = later?.steps ?? [];
     check(`the start guard: ${what}: the message ends as failed, with the guard's sentence, and with nothing of an answer`, sent.status === "failed" && sent.error === sentence(end) && !sent.answered && sent.output === "",
       { status: sent.status, error: sent.error.slice(0, 300), output: sent.output.slice(0, 120), seconds: sent.seconds, steps });
     check(`the start guard: ${what}: no tool was asked for, and the stand-in and its server are gone from the process list`,
-      record !== null && record.ended === false && (record.asked ?? []).length === 0 && !steps.some(step => step.startsWith("calling@") || step.startsWith("call@")) && (record.browser?.calls ?? []).length === 0
+      later !== null && later.ended === false && (later.asked ?? []).length === 0 && !laterSteps.some(step => step.startsWith("calling@") || step.startsWith("call@")) && (later.browser?.calls ?? []).length === 0
       && pids.every(pid => Number.isInteger(pid) && pid > 0) && left === 0,
-      { ended: record?.ended, asked: record?.asked ?? [], steps, pids: pids.map(pid => Number.isInteger(pid) && pid > 0), processesLeft: left });
+      { ended: later?.ended, asked: later?.asked ?? [], steps: laterSteps, pids: pids.map(pid => Number.isInteger(pid) && pid > 0), processesLeft: left });
     // Never again by itself: the same message under the same id is answered as accepted, with the kept turn, and starts nothing.
     const startedBefore = entries().length;
     let again = null, refused = "";
@@ -321,13 +315,11 @@ try {
   await ended("second", { reason: "tool", tool: "browser_new_thing" }, "a second report with a tool too many", report => report.printed && report.second === true && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`));
   const silent = await ended("none", { reason: "no-report" }, "no report before the model speaks", (report, steps) => report.printed === false && steps.some(step => step.startsWith("spoke@")));
   note("the start guard: how long the last ended message took, and the stand-in's steps of it", { seconds: silent.seconds, steps: silent.record?.steps ?? [] });
-  // The last line of the output, with no line end after it: the worker judges it when the output ends. Here the
-  // stand-in has ended by itself, so nothing is killed; the message must still end as failed, with nothing of an answer.
-  const lastLine = await message(agent, "report:last");
-  check("the start guard: a wrong report as the very last thing printed, with no line end: the message ends as failed with the guard's sentence, though the program ended by itself",
-    lastLine.status === "failed" && lastLine.error === sentence({ reason: "tool", tool: "browser_new_thing" }) && !lastLine.answered && lastLine.output === ""
-    && lastLine.record?.ended === true && lastLine.record.failed === undefined && lastLine.record.report?.last === true && names(lastLine.record.report, "mcp__<own>__browser_new_thing"),
-    { status: lastLine.status, error: lastLine.error.slice(0, 300), output: lastLine.output.slice(0, 120), ended: lastLine.record?.ended, report: lastLine.record?.report });
+  // The last bytes of the output, with no line end after them, and then the output is closed while the stand-in
+  // goes on running: the worker judges that last line when the output ends, and ends the program at once.
+  await ended("last", { reason: "tool", tool: "browser_new_thing" }, "a wrong report as the very last thing printed, with no line end, by a program that then closes its output and goes on",
+    (report, steps) => report.printed && report.last === true && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`) && steps.some(step => step.startsWith("closed@")));
+
   // And the messages the guard lets go on. Each must show that it really was the case it names, and that the stand-in itself did not fail.
   const failedServer = await message(agent, "report:failed");
   check("the start guard: a browser server shown as failed, with none of its tools: the message is answered",
@@ -339,28 +331,6 @@ try {
     split.status === "completed" && split.answered && split.record?.ended === true && split.record.failed === undefined && /browser tools used: browser_tabs/.test(split.output)
     && split.record.report?.variant === "split" && names(split.record.report) && split.record.report.ownTools === 16 && state(split.record.report, `${OWN} connected`) && JSON.stringify(split.record.asked) === '["browser_tabs"]',
     { status: split.status, error: split.error, output: split.output.slice(0, 200), standInFailed: split.record?.failed, report: split.record?.report, asked: split.record?.asked });
-
-  // ── 3c. S-599: what `taskkill` answers, by its exit code. AgEnD's worker goes by the code, never by the text ──
-  // A process that is there, one that has just ended, and one that taskkill will not end: three codes that must
-  // differ, or the worker could not tell "the program had ended by itself" from "the kill failed". The third is
-  // the system's idle process (id 0), which taskkill itself refuses; it is asked for WITHOUT /T, so that no other
-  // process of the system is named, and nothing is ended by it.
-  const worker = await import(pathToFileURL(join(dirname(cli), "windows-cli-worker.js")).href);
-  const idle = () => spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore", windowsHide: true });
-  const there = idle();
-  await sleep(1000);
-  const killedThere = taskkill(there.pid);
-  const gone = idle();
-  await sleep(1000);
-  const goneExit = new Promise(done => gone.once("exit", done));
-  gone.kill();
-  await Promise.race([goneExit, sleep(10_000)]);
-  await sleep(500);
-  const killedGone = taskkill(gone.pid), refusedKill = taskkill(0, false);
-  note("taskkill's exit codes: a process that is there, one that has just ended, and the system's own idle process", { there: killedThere, justEnded: killedGone, refused: refusedKill, goneExited: gone.exitCode !== null || gone.signalCode !== null });
-  check("taskkill ends a process that is there with exit code 0", killedThere.code === 0, killedThere);
-  check("taskkill says \"no such process\" for one that has just ended with the exit code AgEnD's worker takes for it", killedGone.code === worker.TASKKILL_NOT_FOUND && (gone.exitCode !== null || gone.signalCode !== null), { code: killedGone.code, expected: worker.TASKKILL_NOT_FOUND });
-  check("a kill that taskkill refuses has another exit code than both", Number.isInteger(refusedKill.code) && refusedKill.code !== 0 && refusedKill.code !== worker.TASKKILL_NOT_FOUND, refusedKill);
 
   // ── 4. A read-only agent, with a file put there by hand: the file alone gives no browser ──
   mkdirSync(join(home, "agent-browsers", readOnly), { recursive: true });

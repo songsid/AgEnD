@@ -41,8 +41,9 @@ import { RequestContextInputDeferred, type RequestContextLocalTurns, type Reques
 export function agentBrowserGuardText(end: AgentBrowserStartEnd, endUnknown = false): string {
   const why = end.reason === "tool" ? (end.tool ? t("windows.agent_browser_guard.tool", end.tool) : t("windows.agent_browser_guard.tool_unnamed"))
     : t(end.reason === "not-ready" ? "windows.agent_browser_guard.not_ready" : "windows.agent_browser_guard.no_report");
-  // The worker could not make sure that the program it stopped has ended: the agent stays blocked, and the person is told to look.
-  return endUnknown ? `${why} ${t("windows.agent_browser_guard.end_unknown")}` : why;
+  // The worker could not make sure that the program it stopped has ended: the agent stays blocked. What the person
+  // must do first, look at its processes, stands before the reason, which ends with "send it again".
+  return endUnknown ? `${t("windows.agent_browser_guard.end_unknown")} ${why}` : why;
 }
 
 export interface FleetWindowsRuntimeHost {

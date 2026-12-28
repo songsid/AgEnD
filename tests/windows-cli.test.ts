@@ -1,4 +1,4 @@
-import { AGENT_BROWSER_END_UNKNOWN, agentBrowserStartEndText } from "../src/agent-browser-link.js";
+import { agentBrowserStartEndText } from "../src/agent-browser-link.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -443,11 +443,14 @@ describe("one Windows task at a time", () => {
     expect(timed).toMatchObject({ status: "failed", browserGuard: end, error: sentence });
     // A second end does not replace the first.
     expect((await run(6, [guard, { type: "error", message: "x", browserGuard: { reason: "not-ready" } }, done])).ended).toMatchObject({ browserGuard: end, error: sentence });
-    // The worker could not make sure that the program it stopped has ended: it ends without "finished". The reason
-    // stays, with one more sentence; the outcome is unknown, and the slot stays taken until a person has looked.
-    const unknown = await run(7, [out(init, said), { ...guard, outcomeUnknown: true }]);
-    expect(unknown.ended).toMatchObject({ status: "failed", outcomeConfirmed: false, browserGuard: end, error: `${sentence} ${AGENT_BROWSER_END_UNKNOWN}`, output: "" });
+    // The worker could not make sure that the program it stopped has ended: it ends without "finished", and says with
+    // its last word that an output folder of the browser's tools is still there (a program that still runs holds it).
+    // The reason stays; the outcome is unknown; the folder is counted; the slot stays taken until a person has looked.
+    const unknown = await run(7, [out(init, said), guard, { ...guard, outcomeUnknown: true, browserOutputLeft: 1 }]);
+    expect(unknown.ended).toMatchObject({ status: "failed", outcomeConfirmed: false, browserGuard: end, error: sentence, output: "", browserOutputLeft: 1 });
     expect(unknown.ended.threadId).toBeUndefined();
+    // The count is taken from that last word only: an error in the middle of a run does not carry it.
+    expect((await run(9, [{ ...guard, browserOutputLeft: 1 }, done])).ended.browserOutputLeft).toBeUndefined();
     child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
     expect(() => unknown.service.start(task(8), () => true, { browser })).toThrow("already running");
   });

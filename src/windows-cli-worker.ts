@@ -629,8 +629,6 @@ async function checkAnswerOnlyCli(executable:NativeCliExecutable,folder:string,m
   return result;
 }
 
-/** `taskkill`'s exit code for a process that is not there (any more). */
-export const TASKKILL_NOT_FOUND = 128;
 /** What ending a process tree needs from its host. A test gives stand-ins; the worker gives the real things. */
 export interface OwnedProcessTree {
   /** `taskkill /PID <root> /T /F`, once. Its exit code; null when it could not be started or gave no answer in time. */
@@ -644,33 +642,28 @@ export interface OwnedProcessTree {
 /**
  * How ending a process tree went (S-599):
  *   - "killed": a `taskkill` of the whole tree ended with success, within its time limit
- *   - "gone-already": every `taskkill` said there is no such process, and the root has ended: the program had ended
- *     by itself before a kill reached it. The worker goes by `taskkill`'s exit code, never by its text; that this
- *     code means "not there" and nothing else is measured in the Windows run
- *   - "failed": anything else. A `taskkill` ended with another error or gave no answer, twice
+ *   - "failed": anything else. `taskkill` ended with an error or gave no answer, or the root had ended before a
+ *     second try. An error is an error whatever its code: "no such process" for a root that had just ended by
+ *     itself says nothing about what that root had started, so it is no better than any other.
  */
-export type TreeKill = "killed" | "gone-already" | "failed";
+export type TreeKill = "killed" | "failed";
 /**
  * Ends a process tree this worker started. The first `taskkill` is started before this function gives control
  * back, so a caller that must end a program "on the same read" does so by calling it. If `taskkill` ends with an
  * error or gives no answer, it is tried once more, BUT ONLY WHILE THE ROOT IS STILL THERE: once the root has ended,
  * Windows may give its number to another program, and a second `taskkill` of that number would end a stranger's
  * program with everything under it. (It could not help either: with the root gone there is no tree to find.)
- * If the root is still there after that, the root alone is ended:
- * `child.kill()` ENDS ONLY THE ROOT PROGRAM, and whatever that program started is left running. So it is a last
- * resort, and what it leaves behind is "failed": nobody ended the rest.
+ * If the root is still there after that, the root alone is ended: `child.kill()` ENDS ONLY THE ROOT PROGRAM, and
+ * whatever that program started is left running. So it is a last resort, and what it leaves behind is "failed":
+ * nobody ended the rest.
  * Only the process this worker created is named: never a process by its name, and never a process id that came
  * from somewhere else.
  */
 export async function endOwnedProcessTree(tree: OwnedProcessTree): Promise<TreeKill> {
-  const codes: Array<number | null> = [];
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt > 0 && tree.rootExited()) break;
-    const code = await tree.taskkill();
-    codes.push(code);
-    if (code === 0) return "killed";
+    if (await tree.taskkill() === 0) return "killed";
   }
-  if (tree.rootExited() && codes.every(code => code === TASKKILL_NOT_FOUND)) return "gone-already";
   if (!tree.rootExited()) {
     tree.killRoot();
     for (let look = 0; look < 30 && !tree.rootExited(); look += 1) await tree.wait(100);
@@ -682,19 +675,17 @@ export async function endOwnedProcessTree(tree: OwnedProcessTree): Promise<TreeK
  * unknown and its agent blocked until a person has looked at its Windows processes (S-599).
  *   - The root program's own exit was not seen: never finished, whatever stopped it. Nothing is called finished or
  *     cancelled while the program this worker started may still be running.
- *   - A message that the start guard ended is finished only when its tree's end is established: the kill was
- *     "killed"; or the program had ended by itself (no kill was made, `treeKill` null, or the kill found it
- *     "gone-already") AND its output has closed. An output that stays open after the root has ended is held by
- *     something the root had started, which is then still running.
+ *   - A message that the start guard ended is finished only when a kill of its whole tree succeeded. Nothing else
+ *     is evidence about what the root had started: not the root's own exit, and not its closed output, because a
+ *     program it started on pipes of its own (an MCP server is one) holds none of the root's. So a program that
+ *     ends by itself in the moment the guard stops it leaves its agent blocked. That is the price of not guessing.
  *   - A cancel, the time limit and every other stop: finished once the root is gone. What the root had started is
  *     then not known to have ended. That is as before S-599, and deliberately so: a kill that reports an error is
  *     there most often a program that had just ended by itself, and an agent locked for it would be locked for nothing.
  */
-export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; outputClosed: boolean; guardEnded: boolean; treeKill: TreeKill | null }): boolean {
+export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; guardEnded: boolean; treeKill: TreeKill | null }): boolean {
   if (!facts.rootExitSeen) return false;
-  if (!facts.guardEnded) return true;
-  if (facts.treeKill === "killed") return true;
-  return (facts.treeKill === null || facts.treeKill === "gone-already") && facts.outputClosed;
+  return !facts.guardEnded || facts.treeKill === "killed";
 }
 
 async function workerMain(): Promise<void> {
@@ -875,16 +866,8 @@ async function workerMain(): Promise<void> {
         });
         // The last line of the output may have no line end. It is judged too, before the task's end is reported:
         // a report, or the model speaking with no report, must not get past the guard by being the last thing printed.
-        // The program has closed its output and is ending by itself, so nothing is killed at once; if it is still
-        // there two seconds later, it is ended like any other.
-        child.stdout!.on("end", () => {
-          const end = browserGuardEnd ? null : startGuard?.end() ?? null;
-          if (!end) return;
-          browserGuardEnd = end;
-          emit({ type: "error", message: agentBrowserStartEndText(end), browserGuard: end });
-          setTimeout(() => { if (!closeSeen) stop(); }, 2000).unref();
-        });
-        child.stderr!.setEncoding("utf8").on("data", c => bounded("stderr", c));
+        // A program that has closed its output need not be ending: it is stopped at once, like on any other read.
+        child.stdout!.on("end", () => { const end = browserGuardEnd ? null : startGuard?.end() ?? null; if (end) guardEnds(end); });
         child.on("error", e => emit({ type: "error", message: personal ? "Personal agent could not start" : e.message }));
         child.on("spawn", () => { emit({ type: "started", executable: executable.path, cwd: input.cwd }); if (stopping || disconnected) stop(); });
         const closed = new Promise<"closed">(done => child!.on("close", exitCode => { closeSeen = true; completed = true; clearTimeout(timeout); code = exitCode; done("closed"); }));
@@ -911,9 +894,11 @@ async function workerMain(): Promise<void> {
       // that word: AgEnD's bridge then takes the outcome as unknown and keeps this agent blocked until a person has
       // looked at its Windows processes, as it does for a worker that was lost.
       const treeKill = treeEnd ? await treeEnd : null;
-      if (!nativeTaskEndIsKnown({ rootExitSeen, outputClosed: closeSeen, guardEnded: browserGuardEnd !== undefined, treeKill })) {
-        finish(browserGuardEnd ? { type: "error", message: agentBrowserStartEndText(browserGuardEnd), browserGuard: browserGuardEnd, outcomeUnknown: true }
-          : { type: "error", message: "The Windows program could not be ended; its outcome is unknown", outcomeUnknown: true }, 1);
+      if (!nativeTaskEndIsKnown({ rootExitSeen, guardEnded: browserGuardEnd !== undefined, treeKill })) {
+        // What the browser's tools wrote and could not be removed is said here too: a program that is still there
+        // is exactly what holds such a file open.
+        finish({ type: "error", ...(browserGuardEnd ? { message: agentBrowserStartEndText(browserGuardEnd), browserGuard: browserGuardEnd } : { message: "The Windows program could not be ended; its outcome is unknown" }),
+          outcomeUnknown: true, ...(browserOutputLeft ? { browserOutputLeft } : {}) }, 1);
         return;
       }
       // A message that the start guard ended was not cancelled by anybody: it ends as failed, with the guard's reason.

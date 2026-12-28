@@ -214,12 +214,15 @@ and from the person's own browser, and it is **off until a person turns it on**.
       output was cut into pieces, and the agent's next message goes on in the conversation it had before this one.
       The reason wins over a cancel or the time limit that crossed it, and is what the chat shows, also after an
       import of the conversation.
-    - **The end is called finished only when it is established:** the kill of the whole tree succeeded and the
-      program's own exit was seen, or the program had ended by itself. A kill that ends with an error or gives no
-      answer is tried once more, and then the program alone is ended, which leaves whatever it had started. In
-      that case the message is not called finished: the agent stays blocked until a person has looked at its
-      Windows processes, and the reason says so. (A cancel and the time limit still free the agent once the
-      program is gone: a kill that reports an error is there most often a program that had just ended by itself.)
+    - **The end is called finished only when it is established: the kill of the whole tree succeeded, and the
+      program's own exit was seen.** A kill that ends with an error or gives no answer is tried once more, but never
+      once the program has ended (its number may be another program's by then); after that the program alone is
+      ended, which leaves whatever it had started. In every other case the message is not called finished: the
+      agent stays blocked until a person has looked at its Windows processes, and the turn says that first and the
+      reason after it. That includes a program that ends by itself in the moment it is stopped: its own exit says
+      nothing about what it had started, and neither does its closed output, because a program on pipes of its own
+      (an MCP server is one) holds none of it. (A cancel and the time limit still free the agent once the program
+      is gone, as before.)
     - The last line of the output is judged too, when it has no line end; every line that is a JSON object is read,
       and a line longer than 256 KB before any report counts as no report, whichever way the output arrives.
     - **It acts at the start of a message, not before the model's first turn.** Claude Code prints its report only

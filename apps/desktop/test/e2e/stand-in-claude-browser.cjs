@@ -33,7 +33,7 @@
 //   report:second    a good report, and a second one with a tool too many
 //   report:split     a good report in two pieces, after two lines that are no report
 //   report:last      a good report, and as the very last thing printed, with no line end after it, a second one
-//                    with a tool too many; then the stand-in ends by itself
+//                    with a tool too many; then it closes its output and goes on running, as a program can
 // After a report it waits 1.5 seconds before its first tool, only when such a word was given: a real Claude Code
 // needs its model's answer before any tool, and this leaves the worker the least time a model would.
 "use strict";
@@ -118,8 +118,6 @@ else if (args.includes("--print")) {
     const run = randomUUID(), began = Date.now(), session_id = resumed ?? randomUUID();
     const variant = /\breport:([a-z]+)\b/.exec(message)?.[1] ?? "";
     const pause = ms => new Promise(done => setTimeout(done, ms));
-    /** For report:last: what is printed last of all, with no line end. */
-    let lastLine = null;
     /** The start report, as Claude Code prints it. `own`: the browser server's name and what it offered, or null. */
     const report = async own => {
       const deniedAt = args.indexOf("--disallowedTools"), denied = deniedAt < 0 ? [] : String(args[deniedAt + 1]).split(",");
@@ -150,7 +148,16 @@ else if (args.includes("--print")) {
         await pause(200);
         process.stdout.write(event.slice(40) + "\n");
       } else process.stdout.write(event + "\n");
-      if (variant === "last") { const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`]; step("report", { report: { ...shape(more, true), last: true } }); lastLine = JSON.stringify({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }); }
+      if (variant === "last") {
+        // The last bytes of the output, with no line end, and then the output is closed. The stand-in stays: a
+        // program that has closed its output need not be ending, and this one goes on to ask for a tool below.
+        const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`];
+        step("report", { report: { ...shape(more, true), last: true } });
+        await pause(300);
+        process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }));
+        process.stdout.end();
+        step("closed", {});
+      }
       if (variant === "second") { await pause(300); const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`]; step("report", { report: { ...shape(more, true), second: true } }); line({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }); }
       // The least time a model takes before it can ask for a tool.
       if (variant !== "") await pause(1500);
@@ -175,7 +182,7 @@ else if (args.includes("--print")) {
         client = startServer(config.mcpServers[browserName]);
         const opened = await client.open(), calls = [];
         step("server", { serverPid: client.pid ?? null });
-        await report({ name: browserName, ok: opened.ok, tools: opened.tools ?? [] });
+        // Written before the report is printed: a stand-in that is ended for its report still shows that its server had opened.
         step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, toolNames: (opened.tools ?? []).slice(0, 200).map(name => String(name).slice(0, 80)), offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
         if (opened.ok) {
           // "calling" is written before the tool is asked for, "call" when it has answered: a stand-in that is ended
@@ -195,8 +202,8 @@ else if (args.includes("--print")) {
     // A stand-in that failed does not give the message's marker back: its failure must not read as an answer.
     const marker = entry.failed ? "no marker, the stand-in failed" : message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
     const text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
-    // report:last: nothing of an answer, and the wrong report as the last bytes of the output.
-    if (lastLine !== null) { process.stdout.write(lastLine); return; }
+    // report:last: the output is closed already; a stand-in that got this far was not ended, and says nothing more.
+    if (variant === "last") return;
     line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text }] } });
     line({ type: "result", subtype: "success", is_error: false, result: text, session_id });
   });

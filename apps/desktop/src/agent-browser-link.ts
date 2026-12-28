@@ -153,12 +153,6 @@ export function agentBrowserStartGuard(serverName: string): { read(chunk: string
 }
 
 /**
- * Added to the guard's sentence when the worker could not make sure that the program it stopped has ended: its
- * agent then stays blocked until a person has looked (`windows.agent_browser_guard.end_unknown` in locale.ts).
- */
-export const AGENT_BROWSER_END_UNKNOWN = "AgEnD could not make sure that the program it stopped has ended. Check this computer's processes before you unlock this agent.";
-
-/**
  * What a person reads when a message was ended by that guard, in English. AgEnD's own side shows it in the fleet's
  * language (`windows.agent_browser_guard.*` in locale.ts, with the same three cases); this text is what is kept
  * with the turn. The tool's name is shown only when the rule found it plain enough.

@@ -51,6 +51,8 @@ export function windowsAgentExecutionTask(agent:Pick<WindowsAgent,"cli"|"cwd"|"s
 const execOptionsDigest=(options:WindowsAgentSendOptions)=>createHash("sha256").update(JSON.stringify([options.context??null,options.credentialProfile??null])).digest("hex");
 const idPattern = /^[a-f0-9-]{36}$/i;
 const shortText = (value: unknown, limit: number): value is string => typeof value === "string" && value.length <= limit && !value.includes("\0");
+/** What a turn says while its agent is blocked: the outcome of its Windows run is not known. */
+export const WINDOWS_OUTCOME_UNKNOWN = "Windows execution outcome is unknown. Check that its Windows processes stopped before unlocking this agent.";
 export class WindowsAgents {
   /** Existing ownership journal only. No cached executor is adopted and no physical port can be invoked. */
   static requestContextOwnersOnDisk(home:string):Array<{agentId:string;instance?:string;requestId:string;kind:"pane"|"exec"}>{
@@ -168,7 +170,10 @@ export class WindowsAgents {
     const blocked = !!agent.activeId && ((!task && !this.launching.has(agent.activeId)) || task?.outcomeConfirmed === false || !!task?.finishedAt);
     const turn = agent.turns.find(t => t.id === agent.activeId);
     if (turn && task) Object.assign(turn, { status: task.status, output: task.output, error: task.error });
-    if (turn && blocked) { turn.status = "interrupted"; turn.error = "Windows execution outcome is unknown. Check that its Windows processes stopped before unlocking this agent."; }
+    // The warning comes first: what the person must do before anything else. The turn's own saved failure stays
+    // beside it (the start guard's reason, say; S-599), so that whoever reads the turn while the agent is blocked,
+    // a history brought in after a restart included, still sees why the message was stopped.
+    if (turn && blocked) { const saved = typeof turn.error === "string" && turn.error !== WINDOWS_OUTCOME_UNKNOWN && !turn.error.startsWith(`${WINDOWS_OUTCOME_UNKNOWN} `) ? turn.error : ""; turn.status = "interrupted"; turn.error = saved ? `${WINDOWS_OUTCOME_UNKNOWN} ${saved}` : WINDOWS_OUTCOME_UNKNOWN; }
     return { ...agent, blocked };
   }
   list(): Array<Omit<WindowsAgent, "turns" | "instructions"> & { blocked: boolean }> {

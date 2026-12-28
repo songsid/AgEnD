@@ -1,4 +1,4 @@
-import { AGENT_BROWSER_END_UNKNOWN, agentBrowserDetection, agentBrowserStartEndText, detectionRow, isAgentBrowserStartEnd, validateNativeBrowserRequest, type AgentBrowserStartEnd, type NativeBrowserRequest } from "./agent-browser-link.js";
+import { agentBrowserDetection, agentBrowserStartEndText, detectionRow, isAgentBrowserStartEnd, validateNativeBrowserRequest, type AgentBrowserStartEnd, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -453,6 +453,9 @@ export class WindowsCliBridge {
               if (!options.personal && e.type === "stderr" && typeof e.text === "string") stderr = (stderr + e.text).slice(-8192);
               if (e.type === "error") {
                 if (options.personal) task.personalFailure = personalTaskFailure(e.reason) ? e.reason : "failed";
+                // S-599: a worker that ends without "finished" says here, with its last word, that an output folder of
+                // the browser's tools could not be removed: something that still runs is what holds such a file.
+                if (!options.personal && e.outcomeUnknown === true && e.browserOutputLeft === 1) task.browserOutputLeft = 1;
                 // S-599: an end by the start guard counts only for a message that was given a browser, and only in
                 // one of its three forms. The sentence is made here from that form, not taken from the worker's text.
                 const guardEnd = !options.personal && options.browser && isAgentBrowserStartEnd(e.browserGuard) ? e.browserGuard : undefined;
@@ -486,8 +489,9 @@ export class WindowsCliBridge {
         child.on("close", () => {
           clearTimeout(timer);
           // S-599: the worker ends without "finished" also when it could not make sure that the program the start
-          // guard stopped has ended. The guard's reason stays, with one more sentence; the slot stays blocked below.
-          if (!finished && task.browserGuard) { task.status = "failed"; task.error = `${agentBrowserStartEndText(task.browserGuard)} ${AGENT_BROWSER_END_UNKNOWN}`; }
+          // guard stopped has ended. The guard's reason stays as it is; the slot stays blocked below, and whoever
+          // shows the turn puts the warning about its Windows processes in front of that reason.
+          if (!finished && task.browserGuard) task.status = "failed";
           else if (!finished) { task.status = "failed"; fail(stderr || task.error || "Worker connection ended; task outcome is unknown. Verify the Windows process before restarting AgEnD; do not retry automatically."); }
           task.finishedAt = Date.now(); this.child = null;
           task.outcomeConfirmed = finished;
