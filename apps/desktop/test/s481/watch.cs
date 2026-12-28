@@ -11,6 +11,12 @@
 // handle it has held since it first saw that program. A number is never looked up a second time: while a handle is
 // held, Windows gives the number to no other program. A program that cannot be proven to be the measurement's own
 // is left alone, whatever its name.
+//
+// Two answers are kept apart. "Under the root: yes" is for the report and goes by the lists: short-lived helpers are
+// rarely seen twice, and the finding needs their names. PROVEN is for ending, and asks more: the program itself and
+// every program above it, up to and including the root, has a handle held here and was seen again, with the same
+// number, name and parent, in a list made while that handle was held. A handle opened a moment after a list may
+// belong to another program that got the number in between; one such link anywhere above, and nothing below it is ended.
 // Compiled on the runner with the .NET Framework's own csc.exe, so it is written in the C# that compiler knows.
 using System;
 using System.Collections.Generic;
@@ -102,6 +108,23 @@ static class Watch
         foreach (Seen entry in seen) if (entry.Under == "") entry.Under = "not known";
     }
 
+    /** For ending only: this program and every one above it, the root included, is held, was seen again while held, and did not start before its parent. */
+    static bool Proven(Seen entry, Dictionary<uint, Seen> byId, uint root)
+    {
+        if (root == 0) return false;
+        Seen at = entry;
+        for (int steps = 0; steps < 64; steps++)
+        {
+            if (at.Held == null || !at.Confirmed || !at.StartKnown) return false;
+            if (at.Id == root) return true;
+            Seen parent;
+            if (!byId.TryGetValue(at.ParentId, out parent) || parent == at) return false;
+            if (!parent.StartKnown || parent.Start > at.Start) return false;
+            at = parent;
+        }
+        return false;
+    }
+
     static int Main(string[] args)
     {
         if (args.Length != 3) return 2;
@@ -141,7 +164,11 @@ static class Watch
                     // There before the watch began: the same number with the same name and the same parent as then.
                     KeyValuePair<uint, string> was;
                     if (first.TryGetValue(one.Key, out was) && was.Key == one.Value.Key && was.Value == one.Value.Value) continue;
-                    if (byId.ContainsKey(one.Key) || one.Key == (uint)own || one.Key == 0) continue;
+                    if (one.Key == (uint)own || one.Key == 0) continue;
+                    // Seen already. A number held here cannot have gone to another program; one that could not be held
+                    // may have, and then the name or the parent differs and it is listed as the new program it is.
+                    Seen had;
+                    if (byId.TryGetValue(one.Key, out had) && (had.Held != null || (had.ParentId == one.Value.Key && had.RawName == one.Value.Value))) continue;
                     Seen entry = new Seen();
                     entry.Id = one.Key; entry.ParentId = one.Value.Key; entry.RawName = one.Value.Value; entry.Name = Plain(one.Value.Value);
                     KeyValuePair<uint, string> parent;
@@ -162,8 +189,9 @@ static class Watch
             if (lastLook) break;
             Thread.Sleep(15);
         }
-        // What is still running of the programs proven to be under the root is ended, each through the handle held
-        // since it was first seen. The root itself was ended by the measurement before this, with its whole tree.
+        // What is still running of the programs PROVEN to be under the root (see the top of this file) is ended, each
+        // through the handle held since it was first seen. The root itself was ended by the measurement before this,
+        // with its whole tree.
         int endedHere = 0, leftAlone = 0;
         foreach (Seen entry in seen)
         {
@@ -172,7 +200,7 @@ static class Watch
             {
                 if (entry.Held.HasExited) continue;
                 entry.RunningAtTheEnd = true;
-                bool ours = entry.Under == "yes" && entry.Confirmed && entry.StartKnown && entry.Start >= began.AddSeconds(-2);
+                bool ours = entry.Under == "yes" && Proven(entry, byId, root) && entry.Start >= began.AddSeconds(-2);
                 if (ours) { entry.Held.Kill(); entry.EndedHere = true; endedHere++; }
                 else if (entry.Under != "no") leftAlone++;
             }
