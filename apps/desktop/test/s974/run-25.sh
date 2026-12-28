@@ -8,7 +8,8 @@
 #   --network none          loopback only: it cannot reach this computer's fleet, or anything else
 #   read-only               the 2.5 checkout's source folders (no .git, no docs, no website), this checkout's
 #                           node_modules (the two branches differ in one dependency's patch version, `ws`), the pinned
-#                           Chromium, this folder, and one font file for Chinese (a copy in out/s974/fonts)
+#                           Chromium, this folder, and two font files (copies in out/s974/fonts): one for Chinese,
+#                           one for the arrow signs the dashboard uses, which the image's own fonts do not have
 #   out/s974/pics-25        the one place on this computer the container can write
 #   no home                 the container's user has an empty home of its own, in the container's /tmp
 #   --cap-drop ALL, no-new-privileges, 3 GB, 2 CPUs, removed when it ends, and a time limit inside for every set
@@ -28,7 +29,7 @@ node=/repo/node_modules/@songsid/agend-node-linux-x64/bin/node
 for needed in "$here/capture-25.mts" "$here/chrome-sandboxed.sh" "$here/stand-in/claude" "$desktop/test/e2e/seccomp-chromium.json" \
               "$repo/node_modules/tsx/dist/cli.mjs" "$repo/node_modules/@songsid/agend-node-linux-x64/bin/node" \
               "$desktop/node_modules/playwright-core/package.json" "$desktop/.browsers/chromium-1255/chrome-linux64/chrome" \
-              "$fonts/NotoSansCJKtc-Regular.otf" "$target/src/fleet-manager.ts" "$target/scripts/manual/smoke-fixture/index.mts"; do
+              "$fonts/NotoSansCJKtc-Regular.otf" "$fonts/DejaVuSans.ttf" "$target/src/fleet-manager.ts" "$target/scripts/manual/smoke-fixture/index.mts"; do
   [ -e "$needed" ] || { echo "missing $needed" >&2; exit 2; }
 done
 docker image inspect "$image" >/dev/null 2>&1 || { echo "missing image $image: build it once with test/e2e/docker-run.sh" >&2; exit 2; }
@@ -48,9 +49,9 @@ mkdir -p "$out"
 name="agend3-s974-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT INT TERM
 failed=0
-for set in setup general empty tool; do
+for set in setup general empty; do
   path=/usr/bin:/bin
-  [ "$set" = tool ] && path=/work/stand-in:/usr/bin:/bin
+  [ "$set" = setup ] && path=/work/stand-in:/usr/bin:/bin
   echo "s974: set $set"
   code=0
   docker run --rm --init --name "$name" \

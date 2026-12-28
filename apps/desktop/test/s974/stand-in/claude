@@ -1,6 +1,6 @@
 #!/bin/bash
-# S-974: an inert stand-in for Claude Code, only in the capture's container and only for SET=tool.
-# It says a version and "not signed in", so that the 2.5 dashboard shows the state "installed, not signed in".
+# S-974: an inert stand-in for Claude Code, only in the capture's container and only for SET=setup.
+# It says a version and "not signed in", so that the set-up page's own look at the computer finds an AI tool.
 # It never signs in, never opens anything and never talks to a network. What it was asked is written to /out
 # (the words of the call only), to see what the dashboard asks of an AI tool.
 printf '%s\n' "$*" >> /out/stand-in-claude-calls.txt 2>/dev/null || true

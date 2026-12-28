@@ -4,8 +4,11 @@
 // What runs: the product's own pages and servers, in one process, in a scratch home, inside a container.
 //   - SET=setup            the page before a fleet exists (`agend setup`), through the product's SetupHost. Nothing is
 //                          written or started: the last button is never pressed, and the hand-over to a fleet throws.
-//   - SET=general|empty|tool   the dashboard, through the branch's own smoke fixture (scripts/manual/smoke-fixture):
+//   - SET=general|empty    the dashboard, through the branch's own smoke fixture (scripts/manual/smoke-fixture):
 //                          a FleetManager with its web server only. No fleet start, no agent, no CLI, no tmux.
+// For SET=setup a stand-in `claude` is on PATH (stand-in/claude): it says a version and nothing else, so that the
+// page's own look at this computer finds an AI tool. In the fixture's dashboard such a stand-in changes nothing (the
+// first run showed that: the fixture asks no AI tool anything), so the other sets have none.
 // Made up here: the agents' names, and what an agent "does" for the Finish-setup card (ready, signed in, answered),
 // played exactly as the branch's own capture of that card plays it (scripts/manual/setup-finish-card-m5487).
 // Every picture gets a .txt beside it with the page's words, so that what a picture shows can be read and checked.
@@ -56,7 +59,8 @@ const finish = (): void => {
 
 if (SET === "setup") {
   // The page a person gets from `agend setup` (and from the Windows installer's step 5), before any fleet exists.
-  process.env.AGEND_HOME = mkdtempSync("/tmp/agend-demo-home-");   // before any of AgEnD's modules is loaded
+  process.env.AGEND_HOME = "/tmp/home/.agend";   // before any of AgEnD's modules is loaded; the page shows this path
+  mkdirSync(process.env.AGEND_HOME, { recursive: true });
   const { SetupHost } = await import(REPO + "/src/setup-host.ts");
   const pw = createRequire(PW + "/")("playwright-core");
   const browser = await pw.chromium.launch({ executablePath: CHROME });   // no --no-sandbox: Chromium's own sandbox is on
@@ -74,10 +78,9 @@ if (SET === "setup") {
     const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: "light", locale: "zh-TW" });
     await ctx.addInitScript(NAME_FIX);
     const page = await ctx.newPage();
-    if (withTool) await page.route("**/api/settings/quickstart/environment", async (route: any) => {
-      // The form's own question "which AI tools are on this computer?": the real answer, with Claude Code added to it.
-      const real = await route.fetch(), body = await real.json();
-      await route.fulfill({ response: real, json: { ...body, backends: ["claude-code"] } });
+    if (withTool) page.on("response", async (response: any) => {
+      // The form's own question "which AI tools are on this computer?", as the page really got it answered.
+      if (response.url().endsWith("/api/settings/quickstart/environment")) { try { note("the page's own look at this computer", true, { backends: (await response.json()).backends }); } catch { /* not readable */ } }
     });
     await page.goto(`http://127.0.0.1:${at.port}${at.path}`);
     return { host, ctx, page, code: at.code };
@@ -93,18 +96,12 @@ if (SET === "setup") {
   };
 
   let page: any = null;
-  await scene("a1-no-ai-tool", () => page, async () => {
-    const one = await open(false); page = one.page;
-    await chinese(page);
-    await shot(page, "a1-0-code-page");                       // before the code is typed: no code in the picture
-    await enter(page, one.code);
-    await shot(page, "a1-1-form-no-ai-tool");
-    await shot(page, "a1-1-form-no-ai-tool-whole", true);
-    await one.ctx.close(); await one.host.shutdown(false, "capture done");
-  });
+  // The same page with no AI tool on the computer was photographed in the first run (a1-1-form-no-ai-tool), without the
+  // stand-in on PATH. It is not taken again here: what this process has once found of AI tools may be remembered.
   await scene("a1-with-claude-code", () => page, async () => {
     const one = await open(true); page = one.page;
     await chinese(page);
+    await shot(page, "a1-0-code-page");                       // before the code is typed: no code in the picture
     await enter(page, one.code);
     await shot(page, "a1-2-form-as-it-opens");
     await page.locator("#pickWeb").click(); await pause(500);
@@ -131,7 +128,7 @@ if (SET === "setup") {
   process.exit(process.exitCode ?? 0);
 }
 
-if (SET === "general" || SET === "empty" || SET === "tool") {
+if (SET === "general" || SET === "empty") {
   const { bootFixture } = await import(REPO + "/scripts/manual/smoke-fixture/index.mts");
   const { SetupCheck } = await import(REPO + "/src/setup-check.ts");
   const { beginSetup } = await import(REPO + "/src/setup-progress.ts");
@@ -200,8 +197,12 @@ if (SET === "general" || SET === "empty" || SET === "tool") {
       if (!(await next.isEnabled().catch(() => false))) return;
       await next.click(); await pause(1200);
       await shot(page, `a6-${tag}-2-configure`);
-      const name = page.locator(".agent-create-stage input").first();
-      await name.fill("helper").catch(() => {}); await pause(500);
+      // The name's field, by its label; where the label is not tied to its field, the second field of the page
+      // (the first is the folder: the first run typed the name there, which was this script's mistake).
+      const byLabel = await page.getByLabel("名稱", { exact: true }).fill("helper", { timeout: 2500 }).then(() => true, () => false);
+      if (!byLabel) await page.locator(".agent-create-stage input").nth(1).fill("helper");
+      note(`a6-${tag}: the name went into the field found by its label`, true, { byLabel });
+      await pause(500);
       await shot(page, `a6-${tag}-2-configure-named`);
       if (!create) return;
       const make = page.getByRole("button", { name: /^建立/ }).first();
@@ -232,17 +233,7 @@ if (SET === "general" || SET === "empty" || SET === "tool") {
         await go("/ui", 2000);
         await shot(page, "a5-2-empty-chat-during-setup");
       });
-      await scene("a6-no-ai-tool", () => page, () => newAgent("no-ai-tool", false));
-    }
-
-    if (SET === "tool") {
-      // A stand-in `claude` is on PATH: it says its version and "not signed in", and does nothing else.
-      await scene("a7-claude-not-signed-in", () => page, async () => {
-        await go("/settings/accounts", 6000);
-        await shot(page, "a7-1-accounts-claude-not-signed-in");
-        await shot(page, "a7-1-accounts-claude-not-signed-in-whole", true);
-      });
-      await scene("a6-claude-not-signed-in", () => page, () => newAgent("claude-not-signed-in", true));
+      await scene("a6", () => page, () => newAgent("first-agent", true));
     }
     note("no page error", errors.length === 0, errors.slice(0, 5));
   } finally {
@@ -252,4 +243,4 @@ if (SET === "general" || SET === "empty" || SET === "tool") {
   process.exit(process.exitCode ?? 0);
 }
 
-throw new Error(`unknown SET: ${SET} (setup, general, empty, tool)`);
+throw new Error(`unknown SET: ${SET} (setup, general, empty)`);
