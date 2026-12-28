@@ -34,7 +34,7 @@ The second run, with the stand-in door, came to `READY FOR SIGN-IN` and got its 
 **The change, in the link finder only (`linkIn`):**
 - The link may stand on the sentence's own line, as before, or be the whole next line that is not empty.
 - If another line stands between the sentence and the link, that is no link.
-- On a line of its own the link counts only when its line has ended, so a link that is still being printed is never taken as the whole one.
+- **Half a link never passes as the link.** On a line of its own the link counts only when the next line that is not empty begins with `Paste code here if prompted`. A link still being printed, or one broken over two lines, has something else there, and nothing is found. Lines are never joined.
 - Unchanged: printable characters only, the host exactly `claude.com` or `claude.ai`, and the link is printed as Claude Code gave it.
 - The self-test has both forms, and the forms that are no link.
 - **If no link is found, one more line is printed:** how many lines Claude Code printed, whether the sentence was among them, and whether its sign-in had ended by itself. No text of them.
@@ -46,6 +46,6 @@ The second run, with the stand-in door, came to `READY FOR SIGN-IN` and got its 
 The line is the one in the first addition under "Step 8b, shape B", unchanged, with the SHA-256 of the changed `s602-run.mjs` in place of `<sha256 of s602-run.mjs>`. Its input is the leader's pipe, as before. Afterwards step 8c, step 9 and the clean-up, as written in version 8.
 
 ## `s602-run.mjs`
-The file is `s602-run.mjs` next to this text: 38547 bytes, plain ASCII, SHA-256 `398e29975881406092de2b0b297dd0a5f109b837fdd8aa026d27e24951d1647b`. Its difference from the approved one (`c69db076e3f508e5f1dab676499a07ed4ff0790c0ed2bce884f687f5bf15236b`) is 79 lines in and 35 out, all in the places named above and below and in the comment at its top.
+The file is `s602-run.mjs` next to this text: 38947 bytes, plain ASCII, SHA-256 `2a47be7f6b5f9b75297967cd04861fa7e709f981fa65daf39c9ad115e93c06dc`. Its difference from the approved one (`c69db076e3f508e5f1dab676499a07ed4ff0790c0ed2bce884f687f5bf15236b`) is 83 lines in and 35 out, all in the places named above and below and in the comment at its top.
 
 **Not tried anywhere:** the changed program has never run. On Linux only its syntax and its self-test (the comparison of names and the check of a link) were checked. On the PC, the version before this one ran up to the sign-in: the start of AgEnD, the wait for `GO` and the end worked. The listener and the file it writes, and the sign-in itself, have not run anywhere.
