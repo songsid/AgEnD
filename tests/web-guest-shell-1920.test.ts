@@ -143,7 +143,7 @@ describe("a guest's chat", () => {
     const shown = () => [...p.root.querySelectorAll(".toast")].map((e: any) => e.textContent);
     return { p, calls, toasts, shown, box, type, key };
   }
-  it("no tabs or menu; with no commands it may run here, no palette, and a '/…' draft refused here with why and kept; the hint says it is a guest's", async () => {
+  it("no tabs or menu; with no commands it may run here, no palette, and a '/…' draft refused here with why and kept; no separate guest authorization row", async () => {
     const c = await chatPage(true);
     expect(c.p.root.querySelector("nav.inst-switch"), "no Chat / View / Log / Details").toBeNull();
     expect(c.p.root.querySelector("[aria-haspopup=menu]"), "no ⋯ menu").toBeNull();
@@ -153,7 +153,7 @@ describe("a guest's chat", () => {
     expect(c.calls.filter((x) => x.path === "/ui/send" || x.path === "/ui/command"), "nothing sent").toEqual([]);
     expect(c.shown().join(" | ")).toContain("/clear isn't available to guests");
     expect(c.box().value, "the draft is kept to edit").toBe("/clear");
-    expect(c.p.root.querySelector(".guest-note")?.textContent).toContain("guest's (recognition only)");
+    expect(c.p.root.querySelector(".guest-note")).toBeNull();
     await c.type("hello");
     await c.key("Enter");
     expect(c.calls.filter((x) => x.path === "/ui/send").map((x) => (x.body as any).message), "a message goes as before").toEqual(["hello"]);

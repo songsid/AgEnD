@@ -29121,8 +29121,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(this.dataDir ? { store: fileAuthorizationCardStore(join(this.dataDir, "web-authorization-cards.json"), this.logger) } : {}),
       removeButtons: async (adapterId, at) => { await adapterOf(adapterId)?.removeMessageButtons?.(at.chatId, at.messageId, at.threadId); },
       text: {
-        ask: (c) => t(c.guest ? "web_auth.guest_ask" : "web_auth.card_ask", c.label, where(c.peer), when(c.askedAt), when(c.until)),
-        confirmed: (c) => t(c.guest ? "web_auth.guest_confirmed" : "web_auth.card_confirmed", c.label, where(c.peer), when(c.until)),
+        ask: (c) => t("web_auth.card_ask", c.label, where(c.peer), when(c.askedAt), when(c.until))
+          + "\n" + t(c.guest ? "web_auth.card_guest_hint" : "web_auth.card_admin_hint"),
+        confirmed: (c) => t("web_auth.card_confirmed", c.label, where(c.peer), when(c.until)),
         signedIn: (c) => t(c.guest ? "web_auth.signed_in_guest" : "web_auth.signed_in", c.label, where(c.peer), when(c.until)),
         signedInHint: () => t("web_auth.signed_in_hint"),
         denied: (c) => t("web_auth.card_denied", c.label),

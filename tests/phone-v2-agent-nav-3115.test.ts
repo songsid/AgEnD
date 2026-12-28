@@ -210,7 +210,7 @@ describe("M-3115 PR 1: inside an agent's pages a phone has no bottom tabs", () =
   it("the CSS: inside an agent's pages the phone's tabs and their padding go; ‹ only there; the verified-only line goes", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
     for (const rule of [".in-agent .tabs { display: none; }", ".in-agent .main { padding-bottom: 0; }", ".sb-back .ic-menu { display: none; }",
-      '.composer-row:has(.webauth-row[data-state="verified"]):not(:has(.webauth-notice, .guest-note)) { display: none; }']) expect(css).toContain(rule);
+      '.composer-row:has(.webauth-row:is([data-state="verified"], [data-state="guest-authorized"])):not(:has(.webauth-notice)) { display: none; }']) expect(css).toContain(rule);
     expect(css).toContain(".sb-open .ic-back, .sb-open .sb-badge { display: none; }");
     // M-3245: the full-width drawer's ✕ (the sidebar icon elsewhere)
     expect(css).toContain(".side-collapse .ic-close { display: none; }");

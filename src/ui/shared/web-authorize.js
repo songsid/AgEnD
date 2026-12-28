@@ -8,8 +8,8 @@ import { dateTimeText, timeText } from "./clock-text.js";
 
 register("webauth", {
   en: {
-    authorizedGuest: "Authorized guest · until {0}",
-    verified: "Verified · speaks as you until {0}",
+    authorizedGuestShort: "Authorized guest",
+    verified: "{0} · speaks as you until {1}",
     notVerified: "Not verified",
     authorize: "Authorize this browser",
     waiting: "Waiting for your Confirm in Discord or Telegram ({0})",
@@ -49,8 +49,8 @@ register("webauth", {
     rebindNetwork: "Could not reach the fleet. Try again.",
   },
   "zh-TW": {
-    authorizedGuest: "已授權訪客 · 有效至 {0}",
-    verified: "已驗證 · 以你的身分發言到 {0}",
+    authorizedGuestShort: "已授權訪客",
+    verified: "{0} · 以你的身分發言到 {1}",
     notVerified: "未驗證",
     authorize: "授權這個瀏覽器",
     waiting: "等你在 Discord 或 Telegram 按下確認（{0}）",
@@ -91,7 +91,9 @@ register("webauth", {
 });
 const tn = (k, ...v) => t(`webauth.${k}`, ...v);
 // The switch and "Only this computer" are changed in Settings on this computer — never over the public link (#2525 review).
-const fixable = (reason) => reason === "disabled" || reason === "loopback_only";   // M-3278: its Settings card is reachable over the link too
+const statusLabel = st => tn(st.state === "verified" ? "verifiedShort" : "authorizedGuestShort");
+const statusUntil = st => tn("verified", statusLabel(st), clock(st.until));
+const fixable = (reason) => !guestPage() && (reason === "disabled" || reason === "loopback_only");   // M-3278: its Settings card is reachable over the link too
 const REASONS = ["disabled", "loopback_only", "no_account", "host_sign_in", "not_admin", "not_admin_session", "token_rotated", "public_link", "named_link_off", "quick_link_off", "not_session"];
 // Until when: the time, with the day when it isn't today (an authorization lasts up to 48 h).
 const clock = (ms) => {
@@ -213,7 +215,6 @@ export function resetWebAuthorization() { shared = null; answered = false; infli
 export function AuthorizeChip() {
   const a = useWebAuthorization();
   if (!a.st) return null;
-  if (guestPage()) return html`<div class="webauth-chip">${guestLine(a)}</div>`;
   return html`<div class="webauth-chip" data-state=${a.st.state}>${body(a)}${a.notice ? html` <span class="note" role="status">${a.notice}</span>` : null}</div>`;
 }
 
@@ -249,7 +250,6 @@ export function ComposerAuth() {
     const lift = Math.max(0, Math.round(row.getBoundingClientRect().top - composer.getBoundingClientRect().top));
     el.style.setProperty("bottom", `calc(100% + ${lift + 4}px)`);
   }, [open]);
-  if (guestPage()) return (a.st && guestLine(a)) || html`<span class="guest-note" data-composer-focus>${t("chat.guestNote")}</span>`;
   if (!a.st) return null;
   const st = a.st, id = tip.current;
   const said = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
@@ -258,9 +258,9 @@ export function ComposerAuth() {
       aria-expanded=${open ? "true" : "false"} aria-controls=${id} onClick=${() => setOpen((v) => !v)} onBlur=${() => setOpen(false)}
       onKeyDown=${(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>${label}</button><span
       id=${id} ref=${bubble} class="webauth-tip" role="tooltip" hidden=${!open}>${text}</span>`;
-  if (st.state === "verified") {
-    const until = tn("verified", clock(st.until));
-    return html`<span class="webauth-row" data-state="verified">${tipped("webauth-ok", `✓ ${tn("verifiedShort")}`, `✓ ${until}`, until)}${said}</span>`;
+  if (st.state === "verified" || st.state === "guest-authorized") {
+    const until = statusUntil(st);
+    return html`<span class="webauth-row" data-state=${st.state}>${tipped("webauth-ok", `✓ ${statusLabel(st)}`, `✓ ${until}`, until)}${said}</span>`;
   }
   if (st.state === "pending") {
     const asks = tn("waiting", mmss(a.left));
@@ -304,24 +304,13 @@ export function Rebind() {
   </form>`;
 }
 
-function guestLine(a) {
-  const st = a.st;
-  const notice = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
-  if (st.state === "guest-authorized")
-    return html`<span class="webauth-row"><span class="webauth-ok">✓ ${tn("authorizedGuest", clock(st.until))}</span></span>`;
-  if (st.state === "pending")
-    return html`<span class="webauth-row"><span class="note">${tn("waitingShort", mmss(a.left))}</span>${notice}</span>`;
-  if (st.reason !== "not_authorized" && st.reason !== "authorization_expired") return null;
-  return html`<span class="webauth-row"><button type="button" class="webauth-ask" onClick=${a.ask} title=${tn("authorize")}>${tn("authorizeShort")}</button>${notice}</span>`;
-}
-
 function body(a) {
   const st = a.st;
-  if (st.state === "verified") return html`<span class="webauth-ok">✓ ${tn("verified", clock(st.until))}</span>`;
+  if (st.state === "verified" || st.state === "guest-authorized") return html`<span class="webauth-ok">✓ ${statusUntil(st)}</span>`;
   if (st.state === "pending") return html`<span class="note">${tn("waiting", mmss(a.left))}</span>`;
   if (st.reason === "not_authorized" || st.reason === "authorization_expired")
     return html`<span class="note">${tn("notVerified")} ·</span> <button type="button" class="btn btn-sm" onClick=${a.ask}>${tn("authorize")}</button>`;
   const why = REASONS.includes(st.reason) ? tn(`reason_${st.reason}`) : tn("reason_other");
   // The fix, where there is one the person can take here: the switch lives in Settings → Web.
-  return html`<span class="note">${tn("notVerifiedWhy", why)}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
+  return html`<span class="note">${tn("notVerifiedWhy", why)}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${!guestPage() && st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
 }

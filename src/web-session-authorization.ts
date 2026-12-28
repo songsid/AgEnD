@@ -119,7 +119,7 @@ interface Card {
 
 export interface AuthorizationCardText {
   ask(c: { guest?: boolean; label: string; peer: WebPeer; askedAt: number; until: number }): string;
-  confirmed(c: { guest?: boolean; label: string; peer: WebPeer; until: number }): string;
+  confirmed(c: { label: string; peer: WebPeer; until: number }): string;
   /** M-3277: a browser signed in with a code sent to this account privately — verified at once, Not me below. */
   /** M-3651 `guest`: a guest's browser — verified as that account, its messages never carrying its authority. */
   signedIn(c: { label: string; peer: WebPeer; until: number; guest?: boolean }): string;
@@ -413,7 +413,7 @@ export class SessionAuthorizationRequests {
     this.persist();
     this.deps.event("session_authorization_verified", { challenge: c.nonce, session: c.handle, actor: key, peer: c.peer });
     // The card stays as the notice, with Not me, for as long as the authorization lasts; then it says it ended.
-    await this.edit(c, this.deps.text.confirmed({ ...(c.guestChallenge ? { guest: true } : {}), label: c.label, peer: c.peer, until: r.until }), false);
+    await this.edit(c, this.deps.text.confirmed({ label: c.label, peer: c.peer, until: r.until }), false);
     this.armEnd(c);
     return true;
   }

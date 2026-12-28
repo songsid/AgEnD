@@ -63,7 +63,8 @@ describe("this browser's authorization line", () => {
     expect(c.textContent).toMatch(/Verified · speaks as you until /);
     expect(c.querySelector("button")).toBeNull();
   });
-  it("not authorized: the button; pressing it asks once (POST) and says it was sent", async () => {
+  it.each(["admin", "guest"])("%s sees the same button, POST and pending card", async tier => {
+    p.document.body.setAttribute("data-tier", tier);
     const c = await chip({ state: "none", reason: "not_authorized" });
     const btn = c.querySelector("button");
     expect(btn.textContent).toBe("Authorize this browser");
@@ -228,7 +229,19 @@ describe("this browser's authorization line", () => {
       await flush();
       expect(p.root.textContent).toContain(authorized ? "Authorized guest" : "Authorize");
       expect(p.root.querySelector('[data-state="verified"]')).toBeNull();
+      expect(p.root.querySelector(authorized ? ".webauth-tip" : ".webauth-row .note")?.textContent)
+        .toContain(authorized ? "Authorized guest · speaks as you until" : "Not verified");
       await p.unmount();
+    }
+  });
+  it("a guest has the shared session status without Settings or host rebind", async () => {
+    p.document.body.setAttribute("data-tier", "guest");
+    const active = await chip({ state: "guest-authorized", until: Date.now() + 3600000 });
+    expect(active.querySelector(".webauth-ok").textContent).toContain("Authorized guest · speaks as you until");
+    for (const reason of ["disabled", "loopback_only", "host_sign_in"]) {
+      const blocked = await chip({ state: "none", reason });
+      expect(blocked.querySelector("a")).toBeNull();
+      expect(blocked.querySelector("button")).toBeNull();
     }
   });
   it("a guest can ask for its own DM card", async () => {

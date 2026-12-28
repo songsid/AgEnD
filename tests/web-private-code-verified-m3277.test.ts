@@ -270,7 +270,7 @@ describe("not verified at sign-in: as before", () => {
   it("re-verifying once the authorization ran out keeps the card — it now says \"or sign in again with /web\" (en, zh-TW)", () => {
     for (const [lang, word] of [["en", "sign in again with /web"], ["zh-TW", "用 /web 重新登入"]] as const) {
       setLocale(lang);
-      expect([t("web_auth.card_ask", "a", "b", "c", "d"), t("web_auth.card_ended", "a"), t("web_auth.card_expired", "a")].every(x => x.includes(word)), lang).toBe(true);
+      expect([t("web_auth.card_admin_hint"), t("web_auth.card_ended", "a"), t("web_auth.card_expired", "a")].every(x => x.includes(word)), lang).toBe(true);
     }
   });
 });

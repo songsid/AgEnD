@@ -203,7 +203,10 @@ describe("a guest's /web: its private code signs it in verified as its account (
     const last = h.adapter.sendDirect.mock.calls.length - 1;
     const card = h.adapter.sendDirect.mock.calls[last]!;
     const at = await h.adapter.sendDirect.mock.results[last]!.value;
-    expect(card[1]).toContain("guest browser");
+    expect(card[1]).toMatch(/^🔐 Authorize this browser to speak as you\?/);
+    expect(card[1]).toMatch(/\nThis gives no administrator access\.$/);
+    expect(card[1]).not.toContain("/web");
+    expect(card[2].choices.map((x: { label: string }) => x.label)).toEqual(["Confirm", "Not me"]);
     const press = async (index: number, over = {}) => {
       await h.s.dispatchAdapterCallback({ callbackData: card[2].choices[index].id, ...at, userId: "alice", ack: vi.fn(), ...over }, "owner", h.adapter);
       await flush();
