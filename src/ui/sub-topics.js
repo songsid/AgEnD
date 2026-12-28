@@ -260,7 +260,7 @@ export function subTopicMenuItems(name, inst, instances, { narrow = false, onArc
   if (sub) {
     return [
       { key: "subTopicUp", label: ts("up", shownAs(inst.parent)), icon: "up", onSelect: () => navigate(chatPath(inst.parent)) },
-      sub.state === "open" ? { key: "subTopicConvert", label: ts("convert"), onSelect: () => startStore.set({ open: { convert: name } }) } : null,
+      sub.state === "open" ? { key: "subTopicConvert", label: ts("convert"), icon: "external", onSelect: () => startStore.set({ open: { convert: name } }) } : null,
       sub.state === "open" ? { key: "subTopicArchive", label: ts("close"), icon: "clock", onSelect: () => { void closeSubTopic(name); } } : null,
       // #5733: Keep open (a checkbox item: the menu stays open and shows its state).
       sub.state === "open" ? { key: "subTopicKeepOpen", label: ts("keepOpen"), checkbox: true, checked: !!sub.keep_open, onSelect: () => { void setKeepOpen(name, !sub.keep_open); } } : null,
@@ -524,10 +524,10 @@ function ConversionDialog({ child }) {
     actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${closeStart}>${ts("cancel")}</button>
       <button type="button" class="btn btn-primary" disabled=${busy || !token || !summary.trim() || !title.trim()} onClick=${commit}>${ts("convert")}</button>`}>
     <p>${ts("convertHint")}</p>
-    ${source && html`<fieldset disabled=${busy}>
+    ${source && html`<fieldset class="form sub-topic-conversion" disabled=${busy}>
       <label class="field">${ts("title")}<input value=${title} maxLength="100" onInput=${e => setTitle(e.target.value)} /></label>
       <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
-        <small>${ts("handoffHint")}</small></label>
+        <small class="note">${ts("handoffHint")}</small></label>
       <p>${ts("emptyFolder")}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
@@ -535,11 +535,11 @@ function ConversionDialog({ child }) {
         ${source.profiles.map(id => html`<option key=${id} value=${id}>${id}</option>`)}</select></label>
       ${source.instructions && html`<label class="field"><span><input type="checkbox" checked=${instructions} onChange=${e => setInstructions(e.target.checked)} /> ${ts("instructions")}</span>
         <textarea rows="3" readOnly value=${source.instructions}></textarea></label>`}
-      ${source.connectors.length > 0 && html`<fieldset><legend>${ts("connectors")}</legend>
-        ${source.connectors.map(id => html`<label key=${id}><input type="checkbox" checked=${connectors.includes(id)}
+      ${source.connectors.length > 0 && html`<fieldset class="field"><legend>${ts("connectors")}</legend>
+        ${source.connectors.map(id => html`<label class="check" key=${id}><input type="checkbox" checked=${connectors.includes(id)}
           onChange=${e => setConnectors(e.target.checked ? [...connectors, id] : connectors.filter(v => v !== id))} /> ${id}</label>`)}
       </fieldset>`}
-      <p>${ts("accessHint")}</p>
+      <p class="note">${ts("accessHint")}</p>
     </fieldset>`}
     ${error && html`<p class="feedback error" role="alert">${error}</p>`}
   </${Dialog}>`;

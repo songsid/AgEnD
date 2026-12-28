@@ -200,6 +200,7 @@ describe("the header and the child's notice", () => {
     const calls = fetchStub({ "/ui/sub-topics/preview_conversion": {
       token: "example", title: "Review", profiles: ["minimal"], summary: "Draft", backend: "claude-code", connectors: ["examples"],
     } });
+    expect(action(topic).icon).toBe("external");
     action(topic).onSelect();
     await pg.mount(h(sub.SubTopicStartHost, { name: topic.name }));
     await settle();
@@ -208,6 +209,8 @@ describe("the header and the child's notice", () => {
     expect(pg.root.textContent).toContain("examples");
     expect(pg.root.textContent).not.toContain("Let it read an existing folder");
     expect(pg.root.textContent).toContain("New empty folder");
+    expect(pg.root.querySelector(".sub-topic-conversion")).toBeTruthy();
+    expect(pg.root.querySelector(".check")?.textContent).toContain("examples");
     const choice = pg.root.querySelector('input[type="checkbox"]') as any;
     expect(choice).toBeTruthy();
     expect(choice.checked).toBeFalsy();
