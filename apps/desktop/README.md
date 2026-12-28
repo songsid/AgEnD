@@ -126,7 +126,9 @@ both are needed.
   `BROWSER` and the folder's environment inside the sign-in script, so a command prompt it is started from is left
   as it was.
   What is not solved: the scripts' short `PATH` is not put back, so a browser that starts fresh by this sign-in
-  keeps it (a browser that is already open keeps its own). Other versions of Claude Code are not measured. Where
+  keeps it (a browser that is already open keeps its own). Other versions of Claude Code are not measured. That
+  Claude Code opens no browser its own way when the program in `BROWSER` ends with an error, so that a refusal brings
+  the old fault back in no case, was measured with Claude Code started through pipes, not in a terminal. Where
   the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
   test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
   `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made

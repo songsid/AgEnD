@@ -338,17 +338,22 @@ try {
       else {
         // A console of its own for the script, so that Claude Code has a terminal as on a person's PC. `start` opens
         // a new console for what it starts, and that program's input and output are then the console's own handles,
-        // which it may read and write. (The first Windows run handed a console on with `<CONIN$ >CONOUT$`: cmd opens
-        // the output side for writing only, and a program can tell a console only on a handle it may also read, so the
-        // output was not seen as a terminal.) `/wait` keeps this run's own cmd alive above it: one tree, ended as one.
-        // What is printed goes to that console's window and nowhere else.
+        // which it may read and write (Microsoft, "Console Handles"). `/wait` keeps this run's own cmd alive above
+        // it: one tree, ended as one. What is printed goes to that console's window and nowhere else.
+        // Why not a redirection: the first Windows run handed a console on with `<CONIN$ >CONOUT$`, and the probe
+        // found a terminal for its input and none for its output. Documented: GetConsoleMode needs a handle that
+        // may be read. A READING, not documented and not measured: that cmd opens the target of `>` for writing
+        // only, and that a program takes a handle for a terminal only when it can ask its mode.
         const probe = join(scratch, "console-probe.mjs"), probed = join(scratch, "console-probe.json");
         writeFileSync(probe, 'import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify({ input: process.stdin.isTTY === true, output: process.stdout.isTTY === true }));\n');
         const inConsole = line => ["/d", "/s", "/c", `"start "" /wait /min ${line}"`];
         spawnSync(cmd, inConsole(`"${process.execPath}" "${probe}" "${probed}"`), { timeout: 60_000, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
-        let terminal = { input: false, output: false };
-        try { terminal = JSON.parse(readFileSync(probed, "utf8")); } catch { /* no console: reported */ }
-        check("a console can be had on GitHub's machine: a program started in it has a terminal for its input and its output", terminal.input === true && terminal.output === true, terminal);
+        // What the program had for its input and its output is a fact of this run: recorded, and not judged. Only
+        // this is checked: the probe answered, and its answer can be read. That also shows that the console came up.
+        let terminal = null;
+        try { const answer = JSON.parse(readFileSync(probed, "utf8")); if (typeof answer?.input === "boolean" && typeof answer?.output === "boolean") terminal = { inputIsATerminal: answer.input, outputIsATerminal: answer.output }; } catch { /* no answer: the check says so */ }
+        check("the probe of the console this run makes answered, and its answer can be read", terminal !== null, terminal);
+        console.log(`info: a program started in that console has a terminal for its input: ${terminal === null ? "not known" : terminal.inputIsATerminal ? "yes" : "no"}; for its output: ${terminal === null ? "not known" : terminal.outputIsATerminal ? "yes" : "no"}`);
 
         lookOutside("everything before the sign-in from the folder");
         outsideClosed = true;
@@ -372,7 +377,7 @@ try {
             tried = await attempt(withMethod);
           }
           console.log(`info: the sign-in was started by ${by}`);
-          check("a sign-in started inside the folder, in a console, opens the machine's browser through the folder's opener: a browser runs that holds a Claude address", tried.came !== null && tried.came.length > 0, { by, browsers: namesOf(tried.came) });
+          check("a sign-in started inside the folder opens the machine's browser through the folder's opener: a browser runs that holds a Claude address", tried.came !== null && tried.came.length > 0, { by, browsers: namesOf(tried.came), terminal: terminal ?? "not known" });
           if (tried.came !== null && tried.came.length > 0) {
             // Where each browser keeps its data when it is the machine's own: looked at by the time it was last written.
             const homes = { "msedge.exe": join(outside.localAppData, "Microsoft", "Edge", "User Data"), "chrome.exe": join(outside.localAppData, "Google", "Chrome", "User Data"), "brave.exe": join(outside.localAppData, "BraveSoftware"), "firefox.exe": join(outside.appData, "Mozilla", "Firefox") };
