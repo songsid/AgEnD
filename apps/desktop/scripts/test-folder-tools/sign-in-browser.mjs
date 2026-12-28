@@ -1,16 +1,21 @@
-// The test folder's sign-in and the person's browser (S-481): what may be opened, and with which environment.
+// The test folder's sign-in and the person's browser (S-481): what may be opened, where, and with which environment.
 //
 // The folder's scripts run Claude Code with the folder's own APPDATA, LOCALAPPDATA, TEMP and TMP, so that everything
 // Claude Code writes stays in the folder. A browser that Claude Code starts inherits them too, keeps its own data in
 // the folder, and then stands in the way of deleting it. So the sign-in script names a program of ours in BROWSER
 // (open-sign-in.cmd, which starts open-sign-in.mjs). Claude Code hands that program its sign-in address, measured for
-// Claude Code 2.1.355 on Windows, and the program opens the person's browser with the person's own four folders.
+// Claude Code 2.1.355 on Windows, and the program opens the person's browser with the person's own folders, from a
+// working folder that is not the test folder: a program whose working folder is the test folder keeps it from being
+// deleted, whatever its variables say.
 //
-// This file only offers the two decisions to others and never acts by being loaded:
+// This file only offers the decisions to others and never acts by being loaded:
 //   - `acceptedAddress`: is this one of Claude's sign-in addresses, and nothing else?
 //   - `browserEnvironment`: the environment for the browser, or null when the person's own folders are not known.
+//   - `startOf`: the one program to start, with its arguments, environment and working folder, or null.
+//   - `openSignIn`: starts it, with the `spawn` it is given. open-sign-in.mjs does nothing but call this.
 // The names it sorts are the ones env.cmd sets. make-test-folder.mjs, which writes env.cmd, asks `unclassified` and
 // makes no folder while a name is in none of the three lists below: a list kept by hand elsewhere would drift.
+import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
 
 /** The hosts Claude Code signs in at. `claude.com` is the one measured (S-481, Claude Code 2.1.355). */
@@ -55,26 +60,37 @@ export function acceptedAddress(args) {
   } catch { return null; }
 }
 
-/** `inner` is `outer` or lies inside it. Windows paths, compared without case. */
-const inside = (outer, inner) => {
-  const a = win32.resolve(outer).toLowerCase(), b = win32.resolve(inner).toLowerCase();
-  return b === a || b.startsWith(a.endsWith("\\") ? a : `${a}\\`);
+/** A full Windows path: a drive with a backslash after it, or a share. `\x` names no drive, and is not one. */
+const full = path => typeof path === "string" && !/["\0]/.test(path) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*[\\/][^\\/])/.test(path);
+/** Where the file system itself says a path is: links and junctions followed, short names written out. It throws when it cannot say. */
+const realPlace = path => realpathSync.native(path);
+const written = path => win32.resolve(path).toLowerCase();
+const under = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith("\\") ? outer : `${outer}\\`);
+/**
+ * `inner` is `outer` or lies inside it, by how either is written OR by where either really is: a junction elsewhere
+ * that leads into the folder is inside it, and so is the folder under its short name. Throws when a place cannot be
+ * resolved, which every caller here takes as a refusal.
+ */
+const within = (outer, inner, real) => {
+  const outers = [written(outer), written(real(outer))], inners = [written(inner), written(real(inner))];
+  return outers.some(a => inners.some(b => under(a, b)));
 };
 
 /**
  * The environment the browser is started with: `env` (Claude Code's, which is the folder's) with the person's own
- * four folders put back and the names of ours taken out. Null when one of the four was not kept, is no full path, or
- * lies inside the test folder: then the person's own folders are not known, and nothing is opened.
+ * four folders put back and the names of ours taken out. Null when one of the four was not kept, is no full path,
+ * cannot be resolved, or is the test folder or inside it: then the person's own folders are not known, and nothing is
+ * opened. `real` is the file system's own word for where a path is; a test gives a stand-in.
  */
-export function browserEnvironment(env, folder) {
+export function browserEnvironment(env, folder, real = realPlace) {
   try {
-    if (typeof folder !== "string" || !win32.isAbsolute(folder)) return null;
+    if (!full(folder)) return null;
     const entries = Object.entries(env).filter(([, value]) => typeof value === "string");
     const valueOf = name => { const found = entries.find(([known]) => upper(known) === upper(name)); return found ? found[1] : ""; };
     const own = {};
     for (const name of RESTORED) {
       const kept = valueOf(keptAs(name));
-      if (kept === "" || !win32.isAbsolute(kept) || /["\0]/.test(kept) || inside(folder, kept)) return null;
+      if (!full(kept) || within(folder, kept, real)) return null;
       own[name] = kept;
     }
     const out = {};
@@ -86,6 +102,33 @@ export function browserEnvironment(env, folder) {
     for (const name of RESTORED) if (!Object.keys(out).some(known => upper(known) === name)) out[name] = own[name];
     return out;
   } catch { return null; }
+}
+
+/**
+ * What to start for `args`, or null: `{ program, args, options }` for `spawn`. Windows only.
+ * The way Windows itself opens an address, and the way Claude Code was seen to do it: rundll32.exe by its full path,
+ * with no shell. Its working folder is Windows' own folder, never the caller's: Claude Code is started from the test
+ * folder, and a browser that kept that as its working folder would keep the test folder from being deleted.
+ */
+export function startOf(args, env, folder, platform, real = realPlace) {
+  try {
+    const address = acceptedAddress(args);
+    const browserEnv = address === null || platform !== "win32" ? null : browserEnvironment(env, folder, real);
+    if (address === null || browserEnv === null) return null;
+    const system = Object.entries(browserEnv).find(([name]) => upper(name) === "SYSTEMROOT")?.[1] ?? "";
+    if (!full(system) || within(folder, system, real)) return null;
+    // The address is one item of the argument list. Node puts an item into quotation marks only when it holds a
+    // space, a tab or a quotation mark, and `acceptedAddress` allows none of them: THAT is what keeps the address
+    // one argument, so it is asked once more here, beside the list. Do not loosen one without the other.
+    if (/[\s"]/.test(address)) return null;
+    return { program: win32.join(system, "System32", "rundll32.exe"), args: ["url.dll,FileProtocolHandler", address], options: { env: browserEnv, cwd: system, shell: false, stdio: "ignore", detached: true } };
+  } catch { return null; }
+}
+
+/** Starts what `startOf` says, with the `spawn` it is given, and returns the started child; null when nothing is to be started. */
+export function openSignIn(args, env, folder, platform, { spawn, real = realPlace }) {
+  const start = startOf(args, env, folder, platform, real);
+  return start === null ? null : spawn(start.program, start.args, start.options);
 }
 
 /**

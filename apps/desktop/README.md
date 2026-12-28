@@ -114,11 +114,17 @@ both are needed.
   that script, names a program of the folder's own in `BROWSER` (`tools/open-sign-in.cmd`, two lines that start the
   folder's Node with `open-sign-in.mjs`). Claude Code 2.1.355 on Windows was measured to start that program with its
   sign-in address as one whole argument. The program opens the address the way Windows does (`rundll32.exe`, no
-  shell) with the four values put back and the folder's own names taken out. It opens exactly one thing: an https
+  shell) with the four values put back and the folder's own names taken out, and from Windows' own folder as its
+  working folder: the script is started inside the test folder, and a browser that kept that as its working folder
+  would keep the folder from being deleted whatever its variables say. It opens exactly one thing: an https
   address at one of Claude's sign-in hosts (`claude.com`, `claude.ai`, `platform.claude.com`,
-  `console.anthropic.com`), with no user name, password or port. Anything else, or a start where the person's own
-  folders are not known, opens nothing. It never prints or keeps the address, and nothing waits for it: Claude Code
-  prints its link either way, and the window tells the person to open that link themselves if no browser comes.
+  `console.anthropic.com`), with no user name, password or port. Anything else opens nothing, and so does a start
+  where the person's own folders are not known: a kept value that is missing, has no drive or share, cannot be
+  found, or is the test folder or inside it, by how it is written or by where it really is (a junction, a short
+  name). It never prints or keeps the address, has no switch, and nothing waits for it: Claude Code prints its link
+  either way, and the window tells the person to open that link themselves if no browser comes. `setlocal` keeps
+  `BROWSER` and the folder's environment inside the sign-in script, so a command prompt it is started from is left
+  as it was.
   What is not solved: the scripts' short `PATH` is not put back, so a browser that starts fresh by this sign-in
   keeps it (a browser that is already open keeps its own). Other versions of Claude Code are not measured. Where
   the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
