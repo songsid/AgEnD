@@ -222,7 +222,9 @@ and from the person's own browser, and it is **off until a person turns it on**.
       reason after it. That includes a program that ends by itself in the moment it is stopped: its own exit says
       nothing about what it had started, and neither does its closed output, because a program on pipes of its own
       (an MCP server is one) holds none of it. (A cancel and the time limit still free the agent once the program
-      is gone, as before.)
+      is gone, as before.) **After an unknown end the program may still be running:** AgEnD's worker has ended by
+      then, so nothing reads that program's output any more and nothing will stop it. That is what the person looks
+      for before unlocking the agent.
     - The last line of the output is judged too, when it has no line end; every line that is a JSON object is read,
       and a line longer than 256 KB before any report counts as no report, whichever way the output arrives.
     - **It acts at the start of a message, not before the model's first turn.** Claude Code prints its report only
@@ -240,7 +242,9 @@ and from the person's own browser, and it is **off until a person turns it on**.
       without input. A report waited for a server that started 8 seconds late. **Not measured:** a server that
       never comes, and a start with a signed-in account.
     - It does not cover tools that are no browser tools, a tool that a server adds after the report, or a Claude
-      Code that reports one list and uses another.
+      Code that reports one list and uses another. And "the whole tree" is what `taskkill /T` finds: it follows
+      each program to the ones it started, so a program whose own parent has already ended is not found. The
+      browser's server is started by Claude Code itself, so this does not concern it today.
   - **Whether this computer's Claude Code can be given a browser is read from AgEnD's kept detection of the CLIs,
     by one function that both sides use** (`agentBrowserDetection`, in the rule file the shell keeps a copy of).
     AgEnD attaches a browser only on its "yes": Claude Code could run at the last detection, is not signed out,

@@ -690,28 +690,32 @@ export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; guardEnded:
 }
 
 /**
- * Connects a program's output to the start guard (S-599): each piece goes to the guard first, and only what the
- * guard lets through is passed on. `ended` is called once, on the very read that finds an end, and nothing of the
- * output is passed on from then.
- * The last line of the output may have no line end. It is judged too, when the output ends: a report, or the model
- * speaking with no report, must not get past the guard by being the last thing printed. A program that has closed
- * its output need not be ending, so `ended` is called at once there as well, like on any other read.
- * Its own function, so that a test can give it a real program's output. Without a guard everything is passed on.
+ * Connects a program's two pipes to whoever takes its output, with the start guard in between (S-599).
+ *   - The output: each piece goes to the guard first, and only what the guard lets through is passed on. `ended` is
+ *     called once, on the very read that finds an end, and nothing of the output is passed on from then. The last
+ *     line may have no line end; it is judged too, when the output ends: a report, or the model speaking with no
+ *     report, must not get past the guard by being the last thing printed. A program that has closed its output
+ *     need not be ending, so `ended` is called at once there as well, like on any other read.
+ *   - The error output: passed on as it comes, always, whatever the guard has said. It is never read as an answer;
+ *     but a program whose error output nobody reads stalls as soon as that pipe is full, and what it says there is
+ *     what AgEnD shows when it fails.
+ * Its own function, so that a test can give it a real program. Without a guard everything is passed on.
  */
-export function guardProgramOutput(output: Readable, guard: { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } | undefined,
-  ended: (end: AgentBrowserStartEnd) => void, pass: (chunk: string) => void): void {
+export function guardProgramOutput(program: { stdout: Readable; stderr: Readable }, guard: { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } | undefined,
+  ended: (end: AgentBrowserStartEnd) => void, pass: (pipe: "stdout" | "stderr", chunk: string) => void): void {
   let over = false;
-  output.setEncoding("utf8").on("data", (chunk: string) => {
+  program.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     if (over) return;
     const end = guard?.read(chunk) ?? null;
     if (end) { over = true; ended(end); return; }
-    pass(chunk);
+    pass("stdout", chunk);
   });
-  output.on("end", () => {
+  program.stdout.on("end", () => {
     if (over) return;
     const end = guard?.end() ?? null;
     if (end) { over = true; ended(end); }
   });
+  program.stderr.setEncoding("utf8").on("data", (chunk: string) => pass("stderr", chunk));
 }
 
 async function workerMain(): Promise<void> {
@@ -884,7 +888,8 @@ async function workerMain(): Promise<void> {
           stop();
           emit({ type: "error", message: agentBrowserStartEndText(end), browserGuard: end });
         };
-        guardProgramOutput(child.stdout!, startGuard, guardEnds, c => bounded("stdout", c));
+        // Both pipes: the output through the guard, the error output always (a personal agent's stays private in `bounded`).
+        guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, startGuard, guardEnds, bounded);
         child.on("error", e => emit({ type: "error", message: personal ? "Personal agent could not start" : e.message }));
         child.on("spawn", () => { emit({ type: "started", executable: executable.path, cwd: input.cwd }); if (stopping || disconnected) stop(); });
         const closed = new Promise<"closed">(done => child!.on("close", exitCode => { closeSeen = true; completed = true; clearTimeout(timeout); code = exitCode; done("closed"); }));

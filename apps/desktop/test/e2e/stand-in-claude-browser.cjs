@@ -172,6 +172,9 @@ else if (args.includes("--print")) {
         step("server", { serverPid: client.pid ?? null });
         // Written before the report is printed: a stand-in that is ended for its report still shows that its server had opened.
         step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, toolNames: (opened.tools ?? []).slice(0, 200).map(name => String(name).slice(0, 80)), offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
+        // The start report, as Claude Code prints it: after its servers have answered and before any tool is used,
+        // also when the browser's server did not open.
+        await report({ name: browserName, ok: opened.ok, tools: opened.tools ?? [] });
         if (opened.ok) {
           // "calling" is written before the tool is asked for, "call" when it has answered: a stand-in that is ended
           // while a tool runs then still shows that it had asked for one.

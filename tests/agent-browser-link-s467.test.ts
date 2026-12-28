@@ -770,19 +770,24 @@ describe("S-599: ending the program a worker started, and when its end may be ca
     expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill: null })).toBe(false);
   });
 
-  describe("a real program's output, through the lines the worker uses for it", () => {
+  describe("a real program's two pipes, through the lines the worker uses for them", () => {
     const SERVER = "agend_browser_0123456789ab", own = AGENT_BROWSER_TOOLS.map(tool => `mcp__${SERVER}__${tool}`);
     const report = (tools: string[]): string => JSON.stringify({ type: "system", subtype: "init", session_id: "s", tools, mcp_servers: [{ name: SERVER, status: "connected" }] });
     const good = report(own), bad = report([...own, `mcp__${SERVER}__browser_new_thing`]);
     /** A Node program that writes what its script says and then, if the script keeps it, goes on running: 20 seconds at most, by its own timer. */
-    const program = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["ignore", "pipe", "ignore"] });
+    const program = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["ignore", "pipe", "pipe"] });
     const running = (child: ChildProcess): boolean => child.exitCode === null && child.signalCode === null;
-    /** What the guard says of that program's output, whether the program was still running at that moment, and what was passed on. Null end: the program ended, or 10 seconds passed, with nothing said. */
-    const watch = (child: ChildProcess) => new Promise<{ end: unknown; alive: boolean; passed: () => string }>(resolve => {
-      let passed = "", said = false;
-      const answer = (end: unknown): void => { if (said) return; said = true; clearTimeout(limit); resolve({ end, alive: running(child), passed: () => passed }); };
+    /**
+     * What the guard says of that program's output, whether the program was still running at that moment, and what was
+     * passed on from each pipe (read when asked, so also what came later). Null end: the program ended, or 10 seconds
+     * passed, with nothing said. `guarded: false`: no guard at all, as for a message without a browser.
+     */
+    const watch = (child: ChildProcess, guarded = true) => new Promise<{ end: unknown; alive: boolean; out: () => string; err: () => string; code: () => number | null }>(resolve => {
+      const passed = { stdout: "", stderr: "" };
+      let said = false;
+      const answer = (end: unknown): void => { if (said) return; said = true; clearTimeout(limit); resolve({ end, alive: running(child), out: () => passed.stdout, err: () => passed.stderr, code: () => child.exitCode }); };
       const limit = setTimeout(() => answer(null), 10_000);
-      guardProgramOutput(child.stdout!, agentBrowserStartGuard(SERVER), end => answer(end), chunk => { passed += chunk; });
+      guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, guarded ? agentBrowserStartGuard(SERVER) : undefined, end => answer(end), (pipe, chunk) => { passed[pipe] += chunk; });
       child.on("close", () => setImmediate(() => answer(null)));
     });
 
@@ -794,20 +799,23 @@ describe("S-599: ending the program a worker started, and when its end may be ca
         const seen = await watch(child);
         expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
         expect(seen.alive).toBe(true);
-        expect(seen.passed().startsWith(`${good}\n`)).toBe(true);
       } finally { child.kill(); }
     });
 
-    it("a wrong report with its line end, by a program that goes on running: the end is said on that read, and nothing after it is passed on", async () => {
-      const child = program('process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n", () => setTimeout(() => process.stdout.write("more\\n"), 300)); setTimeout(() => {}, 20000);', good, bad);
+    it("a wrong report whose line end comes in a later piece, by a program that goes on running: the end is said when the line end comes, and nothing after it is passed on", async () => {
+      // The pipe is made to cut just before the line end: the wrong report's bytes come first, alone, and are
+      // passed on while nobody can know yet that the line is complete; 0.3 seconds later its line end; then more.
+      const child = program('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n" + process.argv[2]); setTimeout(() => { fs.writeSync(1, "\\n"); setTimeout(() => fs.writeSync(1, "more\\n"), 300); }, 300); setTimeout(() => {}, 20000);', good, bad);
       try {
         const seen = await watch(child);
         expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
         expect(seen.alive).toBe(true);
-        // The program writes once more, 0.3 seconds later: that is not passed on, and neither was the wrong report.
+        // What had been passed on before the end is exactly the first piece, the wrong report's bytes included: the
+        // guard cannot take back a piece it had to let through. AgEnD's bridge drops all of it at the end (its own test).
+        expect(seen.out()).toBe(`${good}\n${bad}`);
+        // The program writes once more after the end: that is not passed on.
         await new Promise(done => setTimeout(done, 800));
-        expect(seen.passed()).not.toContain("more");
-        expect(seen.passed()).not.toContain("browser_new_thing");
+        expect(seen.out()).toBe(`${good}\n${bad}`);
       } finally { child.kill(); }
     });
 
@@ -817,7 +825,45 @@ describe("S-599: ending the program a worker started, and when its end may be ca
       try {
         const seen = await watch(child);
         expect(seen.end).toBeNull();
-        expect(seen.passed()).toBe(`${good}\n${answer}\n`);
+        expect(seen.out()).toBe(`${good}\n${answer}\n`);
+        expect(seen.err()).toBe("");
+      } finally { child.kill(); }
+    });
+
+    it("a megabyte on the error output before anything on the output: the program is not stalled, and both pipes are passed on whole", async () => {
+      // A program whose error output nobody reads stops as soon as that pipe is full (64 KB here), and would never get to its output.
+      const answer = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } });
+      for (const guarded of [true, false]) {
+        const child = program('process.stderr.write("e".repeat(1024 * 1024), () => process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n"));', good, answer);
+        try {
+          const seen = await watch(child, guarded);
+          expect(seen.end, String(guarded)).toBeNull();
+          expect(seen.code(), String(guarded)).toBe(0);
+          expect(seen.err().length, String(guarded)).toBe(1024 * 1024);
+          expect(seen.out(), String(guarded)).toBe(`${good}\n${answer}\n`);
+        } finally { child.kill(); }
+      }
+    });
+
+    it("a program that fails with words on its error output alone: they are passed on, and the guard says nothing", async () => {
+      const child = program('process.stderr.write("Error: the program could not start\\n", () => process.exit(3));');
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toBeNull();
+        expect(seen.code()).toBe(3);
+        expect(seen.err()).toBe("Error: the program could not start\n");
+        expect(seen.out()).toBe("");
+      } finally { child.kill(); }
+    });
+
+    it("the error output is passed on also after the guard has said an end", async () => {
+      const child = program('process.stdout.write(process.argv[1] + "\\n", () => setTimeout(() => process.stderr.write("still talking\\n"), 300)); setTimeout(() => {}, 20000);', bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        await new Promise(done => setTimeout(done, 800));
+        expect(seen.err()).toBe("still talking\n");
+        expect(seen.out()).toBe("");
       } finally { child.kill(); }
     });
   });

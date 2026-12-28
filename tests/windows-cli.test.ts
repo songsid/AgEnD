@@ -406,7 +406,7 @@ describe("one Windows task at a time", () => {
     writeFileSync(kept, JSON.stringify({ ...rows, clis: rows.clis.map(row => row.id === "claude-code" ? { ...row, supports: { ...row.supports, denyTools: true } } : row) }));
     const end = { reason: "tool", tool: "browser_evaluate" } as const, sentence = agentBrowserStartEndText(end);
     const guard = { type: "error", message: "the worker's own words", browserGuard: end }, done = { type: "finished", code: null, cancelled: false, browserGuard: end };
-    const task = (n: number) => ({ ...input, requestId: `12345678-1234-4321-abcd-12345678903${n}`, cli: "claude-code" as const, sandbox: "workspace-write" as const });
+    const task = (n: number) => ({ ...input, requestId: `12345678-1234-4321-abcd-1234567890${String(30 + n)}`, cli: "claude-code" as const, sandbox: "workspace-write" as const });
     const out = (...events: unknown[]) => ({ type: "stdout", text: events.map(event => `${JSON.stringify(event)}\n`).join("") });
     const init = { type: "system", subtype: "init", session_id: conversationId }, said = { type: "assistant", session_id: conversationId, message: { content: [{ type: "text", text: "text that came before the end" }] } };
     /** One message on a bridge of its own; `events` are what the worker sends. `during` runs after the worker started. */
@@ -429,6 +429,12 @@ describe("one Windows task at a time", () => {
       // The conversation id this run reported is not kept: the agent's next message goes on in the one it had before.
       expect(ended.threadId).toBeUndefined();
     }
+    // The wrong report's own bytes reached AgEnD in a piece of their own, before the worker could know that its line
+    // was complete (a pipe may cut just before a line end): nothing of that piece is kept either.
+    const wrong = { type: "system", subtype: "init", session_id: differentConversationId, tools: ["mcp__agend_browser_0123456789ab__browser_evaluate"], mcp_servers: [] };
+    const cutBeforeLineEnd = (await run(10, [out(init, said), { type: "stdout", text: JSON.stringify(wrong) }, guard, done])).ended;
+    expect(cutBeforeLineEnd).toMatchObject({ status: "failed", browserGuard: end, error: sentence, output: "" });
+    expect(cutBeforeLineEnd.threadId).toBeUndefined();
     // Text and events after the end change nothing either, a last line without a line end among them.
     const late = (await run(2, [guard, out(init, said), { type: "stdout", text: JSON.stringify(said) }, done])).ended;
     expect(late).toMatchObject({ status: "failed", error: sentence, output: "" });
