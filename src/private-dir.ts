@@ -22,7 +22,7 @@
  * path (the data directory, which is not group-writable) is already the user.
  */
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const PRIVATE_DIR_MODE = 0o700;
 
@@ -93,6 +93,12 @@ function classifyOpenFailure(path: string, code: string | undefined): SkipReason
 export function ensureInstanceDir(instanceDir: string): void {
   mkdirSync(instanceDir, { recursive: true, mode: PRIVATE_DIR_MODE });
   tightenDir(instanceDir);
+}
+
+/** Reserve a fresh instance directory. Only the parent may already exist. */
+export function createFreshInstanceDir(instanceDir: string): void {
+  mkdirSync(dirname(instanceDir), { recursive: true, mode: PRIVATE_DIR_MODE });
+  mkdirSync(instanceDir, { mode: PRIVATE_DIR_MODE });
 }
 
 export interface TightenReport {

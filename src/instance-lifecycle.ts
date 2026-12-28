@@ -29,7 +29,7 @@ import { activeSince, subTopicOf } from "./sub-topic.js";
  *  creates nothing. */
 export const SUB_TOPIC_TOOL_SET_REFUSAL = "The sub-topic takes its parent's tool_set, and the parent's changed since it was started.";
 import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync, lstatSync, renameSync, mkdtempSync } from "node:fs";
-import { ensureInstanceDir } from "./private-dir.js";
+import { createFreshInstanceDir, ensureInstanceDir } from "./private-dir.js";
 import { assertNoSessionOomStop } from "./session-oom-stop.js";
 import { execFileSync } from "node:child_process";
 import { execFile } from "./child-process.js";
@@ -3854,8 +3854,7 @@ export class InstanceLifecycle {
         Object.assign(instanceConfig, conversion.settings);
         if (!conversion.current() || exactTaken(newInstanceName)) throw new Error(WORKSPACE_REFUSAL);
         const instanceDir = this.ctx.getInstanceDir(newInstanceName);
-        mkdirSync(dirname(instanceDir), { recursive: true, mode: 0o700 });
-        mkdirSync(instanceDir, { mode: 0o700 });
+        createFreshInstanceDir(instanceDir);
         writeFileSync(join(instanceDir, "conversion-fresh"), conversion.nonce, { flag: "wx", mode: 0o600 });
       }
       createdConfig = instanceConfig;
