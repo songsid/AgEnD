@@ -110,5 +110,17 @@ describe("its buttons", () => {
 it("in-chat card aligns to --col inside .setup-guide-slot, and dialog close button grows its coarse hit area without visual resize", () => {
   const css = readFileSync("src/ui/shared/app.css", "utf8");
   expect(css).toMatch(/\.setup-guide-slot > \.setup-guide \{[^}]*max-width: var\(--col\)/);
-  expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.dlg-head > \.icon-btn:last-child \{ position: relative; \}[\s\S]*?\.dlg-head > \.icon-btn:last-child::before \{[^}]*inset: calc\(-1 \* var\(--s-1\)\)/);
+  const coarseBlocks: string[] = [];
+  for (const m of css.matchAll(/@media \(pointer: coarse\) \{/g)) {
+    let i = m.index! + m[0].length, depth = 1;
+    for (; i < css.length && depth > 0; i++) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}") depth--;
+    }
+    coarseBlocks.push(css.slice(m.index! + m[0].length, i - 1));
+  }
+  expect(coarseBlocks.some((b) =>
+    /\.dlg-head > \.icon-btn:last-child \{[^}]*position: relative;[^}]*\}/.test(b)
+    && /\.dlg-head > \.icon-btn:last-child::before \{[^}]*inset: calc\(-1 \* var\(--s-1\)\);[^}]*\}/.test(b)
+  )).toBe(true);
 });
