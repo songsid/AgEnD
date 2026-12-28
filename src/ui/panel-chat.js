@@ -8,7 +8,6 @@ import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, r
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 import { SetupFinishCard, useSetupGuideEmpty } from "./setup-finish-card.js";
-import { openFirstAgentDialog } from "./first-agent-dialog.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
 // for /ui and /ui/chat/<name>.
@@ -777,7 +776,7 @@ export function ChatPanel({ route, navKey }) {
       <div class="panel-body center">
         ${none && emptyGuide && !emptyGuideAway ? html`<${SetupFinishCard} empty=${true} onPutAway=${() => setEmptyGuideAway(true)} />`
         : none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
-          action=${html`<button type="button" class="btn btn-primary" onClick=${() => openFirstAgentDialog({ isEmptyFleet: true, onMoreSettings: requestNewInstance })}><${Icon} name="plus" size=${16} />${t("chat.newAgent")}</button>`} />`
+          action=${html`<button type="button" class="btn btn-primary" onClick=${requestNewInstance}><${Icon} name="plus" size=${16} />${t("chat.newAgent")}</button>`} />`
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
