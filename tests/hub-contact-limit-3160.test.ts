@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { outboundHandlers } from "../src/outbound-handlers.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { RequestContextPolicyError } from "../src/request-context-policy.js";
 
 const meta = { instanceName: "worker", requestId: 1 };
 function context(restricted = true) {
@@ -14,6 +16,75 @@ function context(restricted = true) {
 async function call(tool: string, ctx: any, args: any) {
   const respond = vi.fn(); await outboundHandlers.get(tool)!(ctx, args, respond, meta as any); return respond;
 }
+describe("read-only report_result outside an answer-only turn", () => {
+  function readOnly() {
+    const ctx = context(false);
+    ctx.fleetConfig.instances.worker.workspace_read_only = true;
+    ctx.hasOpenReplyObligation = FleetManager.prototype.hasOpenReplyObligation;
+    ctx.deliveryOutbox = { openReplyObligations: vi.fn((owner: string) => owner === "worker"
+      ? [{ requesterInstance: "peer", correlationId: "q1" }] : []) };
+    return ctx;
+  }
+  const denied = () => new RequestContextPolicyError("destination").message;
+  const report = (ctx: any, target_instance: string, correlation_id?: string) =>
+    call("report_result", ctx, { target_instance, correlation_id, summary: "answer" });
+
+  it("answers the requester on its open correlation", async () => {
+    const ctx = readOnly();
+    expect((await report(ctx, "peer", "q1")).mock.calls[0]?.[1]).toBeUndefined();
+    expect(ctx.deliverToInstance).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["wrong requester", "other", "q1"],
+    ["missing correlation", "peer", undefined],
+    ["wrong correlation", "peer", "q2"],
+    ["closed request", "peer", "q1"],
+    ["unavailable outbox", "peer", "q1"],
+    ["failed lookup", "peer", "q1"],
+  ] as const)("refuses a peer report with %s", async (reason, target, id) => {
+    const ctx = readOnly();
+    ctx.fleetConfig.instances.other = {};
+    ctx.instanceIpcClients.set("other", ctx.instanceIpcClients.get("peer"));
+    if (reason === "closed request") ctx.deliveryOutbox.openReplyObligations.mockReturnValue([]);
+    if (reason === "unavailable outbox") ctx.deliveryOutbox = null;
+    if (reason === "failed lookup") ctx.deliveryOutbox.openReplyObligations.mockImplementation(() => { throw Error("closed"); });
+    expect(await report(ctx, target, id)).toHaveBeenCalledWith(null, denied());
+    expect(ctx.deliverToInstance).not.toHaveBeenCalled();
+  });
+
+  function hub() {
+    const ctx = readOnly();
+    const routes = new Map([["hub-1", "worker"], ["hub-2", "another"]]);
+    ctx.hubReport = vi.fn(({ caller, correlationId }) => {
+      if (routes.get(correlationId) !== caller) return null;
+      routes.delete(correlationId);
+      return Promise.resolve({ ok: true });
+    });
+    return ctx;
+  }
+
+  it("delivers a live Hub answer claimed for this agent", async () => {
+    const ctx = hub();
+    expect((await report(ctx, "agend-hub", "hub-1")).mock.calls[0]?.[0]).toMatchObject({ sent: true });
+    expect(ctx.deliverToInstance).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "stale", "another agent", "ordinary agent fallback"])("refuses Hub delivery for %s", async reason => {
+    const ctx = hub();
+    if (reason === "stale") await report(ctx, "agend-hub", "hub-1");
+    if (reason === "ordinary agent fallback") {
+      ctx.fleetConfig.instances["agend-hub"] = {};
+      ctx.instanceIpcClients.set("agend-hub", ctx.instanceIpcClients.get("peer"));
+      ctx.deliveryOutbox.openReplyObligations.mockReturnValue([{ requesterInstance: "agend-hub", correlationId: "hub-1" }]);
+      ctx.hubReport = undefined;
+    }
+    const id = reason === "missing" ? undefined : reason === "another agent" ? "hub-2" : "hub-1";
+    expect(await report(ctx, "agend-hub", id)).toHaveBeenCalledWith(null, denied());
+    expect(ctx.deliverToInstance).not.toHaveBeenCalled();
+  });
+});
+
 describe("Hub-question contact limit", () => {
   it.each([
     ["send_to_instance", { instance_name: "peer", message: "ask" }],

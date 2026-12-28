@@ -274,7 +274,7 @@ export class SubTopicController {
   private async startOnce(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
-    if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
+    if (parentConfig.workspace_read_only || subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
     if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
     const classic = !Object.hasOwn(this.host.instances(), input.parent);
     if (classic && (!parentConfig.agent_nonce || !await this.host.verifyRoom?.(input.parent)

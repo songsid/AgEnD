@@ -548,6 +548,13 @@ async function dispatchOwnedAgentOperation(
           if (!current || current.adapterId !== restricted.adapterId || current.chatId !== restricted.chatId || current.threadId !== restricted.threadId
             || ctx.getDaemonBootId?.(instance) !== boot) throw Error("Restricted room route changed before delivery");
         },
+      } : ctx.fleetConfig?.instances[instance]?.workspace_read_only ? {
+        prepareFiles: async (paths: readonly string[]) => {
+          if (!paths.length) return;
+          const lease = await ctx.prepareContactFiles?.(instance, paths);
+          if (!lease) throw Error("read_only_unavailable");
+          return lease;
+        },
       } : {};
       // Hub input deliberately has no chat address. Only an explicit, already-authorized
       // reply can use the dashboard sink. A previous channel binding may be stale.

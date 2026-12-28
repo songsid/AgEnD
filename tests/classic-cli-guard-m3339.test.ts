@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { claudeFilePermission } from "../src/backend/claude-file-permission.js";
 import type { CliBackendConfig } from "../src/backend/types.js";
-import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, invalidateClassicGuard, stageClaudeClassicGuard, type ClassicRestrictedPlan } from "../src/classic-cli-guard.js";
+import { readOnlyPlan, classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, invalidateClassicGuard, stageClaudeClassicGuard, type ClassicRestrictedPlan } from "../src/classic-cli-guard.js";
 import { CLASSIC_RESTRICTED_TOOLS } from "../src/contact-auth-types.js";
 
 const versionReader = vi.hoisted(() => vi.fn(async () => "2.1.327"));
@@ -28,6 +28,7 @@ it.each([undefined, false])("loads the room guard without manual file prompts (s
   backend.writeConfig(config);
   const command = backend.buildCommand(config);
   expect(command).toContain(binary);
+  expect(command).not.toMatch(/CLAUDE_CODE_DISABLE_(FILE_MENTIONS|CLAUDE_MDS)/);
   expect(command).toContain("--permission-mode dontAsk");
   expect(backend.getRuntimeDialogs()).not.toContain(claudeFilePermission);
   expect(command).toContain("--strict-mcp-config");
@@ -45,9 +46,8 @@ it.each([undefined, false])("loads the room guard without manual file prompts (s
 
 const plan = (): ClassicRestrictedPlan => ({ roomKey: "sample-room", policyRevision: 1, publicRead: true,
   allowedAgendTools: [...CLASSIC_RESTRICTED_TOOLS], allowedMcpTools: [{ name: "mcp__selected__lookup", kind: "mcp", usesOwnerAccount: false }] });
-function stage(version = "2.1.327", platform: NodeJS.Platform = "linux", prefix = "classic-guard-unit-") {
+function stage(version = "2.1.327", platform: NodeJS.Platform = "linux", prefix = "classic-guard-unit-", p = plan()) {
   const root = mkdtempSync(join(tmpdir(), prefix)); roots.push(root);
-  const p = plan();
   const result = stageClaudeClassicGuard({ plan: p, version, platform, instanceDir: root, cwd: root,
     mcpServers: { agend: { command: "node", args: [], env: {} }, selected: { command: "node", args: [], env: {} }, excluded: { command: "node", args: [], env: {} } }, settings: {} });
   const launch = result.launch;
@@ -176,4 +176,97 @@ it("refuses explicit non-public WebFetch targets without blocking normal public 
     "https://8.8.8.8/", "https://1.1.1.1/", "https://[2606:4700:4700::1111]/", "https://[2001:4860:4860::8888]/"])
     expect(fetch(url).status, url).toBe(0);
   expect(fetch("file:///tmp/fixture").stderr).toContain("WebFetch requires a public HTTP(S) target");
+});
+
+it("permits only file reads and answer tools in a converted workspace", () => {
+  const policy = readOnlyPlan("review");
+  expect(stage("2.1.357", "linux", "unsupported-", policy).result.launch).toBeUndefined();
+  expect(stage("2.1.358", "darwin", "unsupported-", policy).result.launch).toBeUndefined();
+  expect(() => classicPlanDigest({ ...policy, allowedAgendTools: ["delegate_task"] })).toThrow();
+  const w = stage("2.1.358", "linux", "read-only-", policy);
+  expect(w.launch.tools).toEqual(["Read", "Grep", "Glob"]);
+  expect(w.load().status).toBe(0);
+  writeFileSync(join(w.root, "notes.txt"), "demo");
+  const run = (tool_name: string) => w.run({ hook_event_name: "PreToolUse", tool_name,
+    tool_input: tool_name === "Read" ? { file_path: "notes.txt" } : { pattern: "*.txt" } }).status;
+  for (const tool of ["Read", "Grep", "Glob", "mcp__agend__reply", "mcp__agend__report_result"]) expect(run(tool), tool).toBe(0);
+  for (const tool of ["Write", "Edit", "Bash", "Agent", "NotebookEdit", "mcp__agend__delegate_task", "mcp__selected__lookup"])
+    expect(run(tool), tool).toBe(2);
+  writeFileSync(w.launch.settingsPath, "{}");
+  expect(run("Read")).toBe(2);
+});
+
+it("confines native reads and searches to the original workspace", () => {
+  const w = stage("2.1.358", "linux", "workspace-", readOnlyPlan("review"));
+  expect(w.load().status).toBe(0);
+  const check = (tool_name: string, tool_input: object, expected = 2) => {
+    const result = w.run({ hook_event_name: "PreToolUse", tool_name, tool_input });
+    expect(result.status, JSON.stringify({ tool_name, tool_input })).toBe(expected);
+  };
+  const outside = w.root + "-other";
+  mkdirSync(outside); roots.push(outside);
+  const sub = join(w.root, "docs");
+  mkdirSync(sub);
+  for (const dir of [sub, outside]) writeFileSync(join(dir, "notes.txt"), "fixture");
+  check("Read", { file_path: join(sub, "notes.txt") }, 0);
+  check("Grep", { pattern: "fixture", path: "docs", glob: "*.txt" }, 0);
+  check("Glob", { pattern: "**/*.txt", path: sub }, 0);
+  check("Read", {});
+  check("Read", { file_path: "~/notes.txt" });
+  check("Read", { file_path: "../" + outside.split("/").pop() + "/notes.txt" });
+  check("Read", { file_path: join(outside, "notes.txt") });
+  check("Grep", { pattern: "fixture", glob: "../*" });
+  for (const pattern of ["../*", "/tmp/*", "{../*,*}", "docs/../../*"]) check("Glob", { pattern });
+  symlinkSync(outside, join(sub, "escape"));
+  check("Read", { file_path: "docs/escape/notes.txt" });
+  for (const tool of ["Grep", "Glob"]) {
+    check(tool, { pattern: "notes", path: outside });
+    check(tool, { pattern: "notes", path: "docs/escape" });
+    check(tool, { pattern: "notes" });
+  }
+  linkSync(join(outside, "notes.txt"), join(sub, "alias"));
+  check("Read", { file_path: "docs/alias" });
+}, 20000);
+
+it("refuses a replacement workspace even at the same path", () => {
+  const w = stage("2.1.358", "linux", "workspace-", readOnlyPlan("review"));
+  expect(w.load().status).toBe(0);
+  const moved = w.root + "-original";
+  renameSync(w.root, moved); roots.push(moved);
+  mkdirSync(w.root);
+  renameSync(join(moved, "classic-cli-guard"), join(w.root, "classic-cli-guard"));
+  writeFileSync(join(w.root, "notes.txt"), "replacement");
+  expect(w.run({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "notes.txt" } }).status).toBe(2);
+});
+
+it("refuses an unguarded launch when the CLI changes or staged settings drift", async () => {
+  const root = mkdtempSync(join(tmpdir(), "read-only-")); roots.push(root);
+  const binary = join(root, "fixture"); writeFileSync(binary, "never executed");
+  const backend = new ClaudeCodeBackend(root); backend.refreshLaunchBinary(binary);
+  const config: CliBackendConfig = { instanceDir: root, instanceName: "review", workingDirectory: root,
+    skipPermissions: false, skipResume: true, agentMode: "mcp", classicRestriction: readOnlyPlan("review"),
+    mcpServers: { agend: { command: process.execPath, args: [], env: {} } } };
+  versionReader.mockResolvedValueOnce("2.1.359");
+  await backend.prepareLaunch(config);
+  backend.writeConfig(config);
+  expect(() => backend.buildCommand(config)).toThrow("read_only_unavailable");
+  versionReader.mockResolvedValueOnce("2.1.358");
+  await backend.prepareLaunch(config);
+  backend.writeConfig(config);
+  const command = backend.buildCommand(config);
+  expect(command).toContain("--permission-mode dontAsk");
+  expect(command).toContain("Read,Grep,Glob");
+  expect(command).not.toContain("--dangerously-skip-permissions");
+  const settings = JSON.parse(readFileSync((backend as any).classicGuardLaunch.settingsPath, "utf8"));
+  expect(settings.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+  const binding = { home: root, profile: null, id: "fixture", revision: 1, kind: "subscription" as const };
+  const managedCommand = vi.fn((_args: string[], _env: Record<string, string>) => "fixture");
+  (backend as any).managedLaunch = { binding, command: managedCommand };
+  expect(backend.buildCommand({ ...config, managedClaudeCredential: binding })).toBe("fixture");
+  for (const key of ["CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"]) {
+    expect(command.split(" ")).toContain(`${key}=1`);
+    expect(managedCommand.mock.calls[0]![1][key]).toBe("1");
+  }
+  writeFileSync((backend as any).classicGuardLaunch.settingsPath, "{}");
+  expect(() => backend.buildCommand(config)).toThrow("read_only_unavailable");
 });

@@ -3084,6 +3084,13 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       throw new UnsupportedCliError("Managed Claude launch reference is stale or not prepared");
     this.observationModel = config.model;
     const guard = config.classicRestriction ? this.classicGuardLaunch : undefined;
+    if (config.classicRestriction?.workspaceReadOnly) {
+      const status = this.classicNativeGuard(config.classicRestriction);
+      if (!guard || config.skipPermissions !== false || config.agentMode !== "mcp"
+        || status.state !== "restart-required" || status.reason !== "load-not-verified"
+        || [this.managedMcpPath, "/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-settings.d"]
+          .some(path => path && existsSync(path))) throw Error("read_only_unavailable");
+    }
     this.manualPermissions = !guard && config.skipPermissions === false;
     if (guard && (!this.classicPreparedBinaryStamp || this.classicPreparedBinaryStamp !== this.classicBinaryStamp()))
       throw Error("Restricted room CLI binary changed while preparing its guard");
@@ -3123,6 +3130,13 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (profileDir) managedEnv.CLAUDE_CONFIG_DIR = profileDir;
     if (ttl) { managedEnv.CLAUDE_CODE_PROMPT_CACHE_TTL = ttl; managedEnv.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL = ttl; }
     if (guard) Object.assign(managedEnv, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false", NODE_OPTIONS: "", NODE_PATH: "" });
+    if (config.classicRestriction?.workspaceReadOnly) {
+      // Prompt attachments and instruction discovery happen before PreToolUse.
+      for (const key of ["CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"]) {
+        envPrefix.push(`${key}=1`);
+        managedEnv[key] = "1";
+      }
+    }
     let cmd = `${envPrefix.join(" ")} ${guard ? shellQuote(this.binaryPath) : this.binaryPath} --settings ${guard ? shellQuote(settingsPath) : settingsPath} --mcp-config ${guard ? shellQuote(mcpConfigPath) : mcpConfigPath}`;
     // S-341: "Only AgEnD connectors", where checkOnlyAgendConnectors found it can apply (no managed-mcp.json).
     if (!guard && config.onlyAgendConnectors && this.connectorsOnlyApplied) { cmd += " --strict-mcp-config"; args.push("--strict-mcp-config"); }

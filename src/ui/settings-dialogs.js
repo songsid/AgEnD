@@ -457,6 +457,8 @@ export function AgentFields({ m, cat, onDelete, idPrefix = "" }) {
       <${AgentTemplateTools} idPrefix=${idPrefix} name=${name} m=${m} /></${Card}>`}</div>`;
   if (cat === "runtime") return html`<div class="ap-grid">
     <${Card} title=${pt("cardRuntime")}>
+      ${inst.workspace_read_only === true && html`<div class="field"><strong>${pt("workspaceReadOnly")}</strong>
+        <p class="note">${pt("workspaceReadOnlyHint")}</p></div>`}
       ${windows ? null : html`<${ExecutionModeFields} id=${fieldId("ag-mode")} adapters=${adapters} mode=${f.cli_adapter} skip=${f.skipPermissions}
         onMode=${set("cli_adapter")} onSkip=${set("skipPermissions")} impact=${html`<${Impact} schema=${schema} field="instance.cli_adapter" />`} />`}
       <${AgentRuntimeSettings} idPrefix=${idPrefix} name=${name} inst=${{ ...inst, backend: f.backend }} inherited=${inheritedBackend ? html`<${Inherited} ...${inh("backend", f.backend, "#g-be", "backend")} />` : null} disabled=${Object.keys(m.pending()).length > 0 || ctx.staged?.size > 0} onChanged=${() => { ctx.reload(); if (m.onChanged) m.onChanged(); }} />

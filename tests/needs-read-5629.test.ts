@@ -5,7 +5,7 @@ import { occurrence, isRead, personalNotice, countNeeds, proposalNeed, updateNee
 
 // Compile-time exhaustiveness for the server union, plus the viewer projections.
 const visibility = {
-  request_context_cutover: false, host_health: false, compatibility: false, contact_request: false,
+  request_context_cutover: false, read_only_unavailable: false, host_health: false, compatibility: false, contact_request: false,
   contact_restricted_suggestion: true, hang: false, exited: false, assist: false, question: false,
   permission: false, dangerous_command: false, login: false, dialog: false, grok_free_usage: false,
   terminal_input: false, codex_policy_recourse: false, general_windows_offline: false, general_location_hold: false,

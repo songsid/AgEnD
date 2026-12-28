@@ -84,7 +84,7 @@ export function routeToolCall(
         return true;
       }
       try {
-        for (const f of files) assertSendable(f);
+        if (!extra.prepareFiles) for (const f of files) assertSendable(f);
       } catch (e: any) {
         respond(null, e.message);
         return true;
@@ -117,6 +117,7 @@ export function routeToolCall(
           }
         };
         try {
+        if (extra.prepareFiles) for (const f of lease?.paths ?? files) assertSendable(f);
         const sent = await post(() => stickers.length
           ? adapter.sendStickers!(chatId, stickers, { ...sendOpts, text })
           : adapter.sendText(chatId, text, sendOpts));

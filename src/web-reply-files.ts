@@ -54,7 +54,7 @@ export type SnapshotResult =
  * following one, and what is copied is that open file — a regular file within maxFileBytes, the same file (device +
  * inode) its real path names, and not a state file. Written to a temp name and renamed, so a snapshot is never partial.
  */
-export async function snapshotReplyFile(src: string, dir: string, id: string, opts: { stateDir: string; maxFileBytes?: number; maxDirBytes?: number; allowedRoots?: readonly string[] }): Promise<SnapshotResult> {
+export async function snapshotReplyFile(src: string, dir: string, id: string, opts: { stateDir: string; maxFileBytes?: number; maxDirBytes?: number; allowedRoots?: readonly string[]; readOnlyOwner?: string }): Promise<SnapshotResult> {
   const maxFile = opts.maxFileBytes ?? MAX_SERVED_BYTES;
   const refused = (reason: string): SnapshotResult => ({ ok: false, refused: true, reason });
   let fh: FileHandle | null = null;
@@ -63,6 +63,8 @@ export async function snapshotReplyFile(src: string, dir: string, id: string, op
   try {
     let size: number, mtimeMs: number;
     try {
+      if (opts.readOnlyOwner !== undefined && (!opts.allowedRoots?.some(r => src.startsWith(r + sep))
+          || resolve(src) !== src || await realpath(src) !== src)) return refused("outside the agent's folder");
       const own = await lstat(src);
       if (own.isSymbolicLink()) return refused("a symlink");
       if (!own.isFile()) return refused("not a regular file");
@@ -75,7 +77,16 @@ export async function snapshotReplyFile(src: string, dir: string, id: string, op
       if (named.dev !== st.dev || named.ino !== st.ino) return refused("replaced while it was opened");
       if (opts.allowedRoots && (st.nlink !== 1 || !opts.allowedRoots.some(root => real.startsWith(resolve(root) + sep))))
         return refused("outside this room's own inbox or scratch");
-      if (isStateFile(real, opts.stateDir)) return refused("inside the AgEnD state directory");
+      // Only the read-only attachment broker may snapshot files directly from
+      // this agent's managed folder. A custom workspace cannot expose other state.
+      if (opts.readOnlyOwner !== undefined) {
+        const root = opts.allowedRoots?.find(r => real.startsWith(r + sep));
+        if (!isSafeInstanceDirName(opts.readOnlyOwner) || !root || real !== src || (await stat(root)).dev !== st.dev)
+          return refused("outside the agent's folder");
+        const state = resolve(opts.stateDir) + sep;
+        if (real.startsWith(state) && !real.startsWith(join(state, "workspaces", opts.readOnlyOwner) + sep))
+          return refused("inside the AgEnD state directory");
+      } else if (isStateFile(real, opts.stateDir)) return refused("inside the AgEnD state directory");
       ({ size, mtimeMs } = st);
     } catch {
       return refused("cannot be read");

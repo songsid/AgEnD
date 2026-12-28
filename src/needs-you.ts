@@ -143,7 +143,7 @@ export interface QuotaGroup {
 }
 
 export type NeedsYouReason =
-  | "request_context_cutover"
+  | "request_context_cutover" | "read_only_unavailable"
   | "host_health" | "compatibility"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt

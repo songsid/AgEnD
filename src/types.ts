@@ -228,6 +228,8 @@ export interface InstanceConfig {
    * unset (an existing agent) is off. Read at launch (an agent restart).
    */
   only_agend_connectors?: boolean;
+  /** Per-agent CLI guard for converted agents. Never inherited from fleet defaults. */
+  workspace_read_only?: boolean;
   /**
    * S-339, C7 (docs/design/agend-connector.md §11): whether this agent may use its MCP servers while it answers a Hub
    * question for someone it is shared with. Unset or false: off (the administrator's token is not usable by a Hub asker).

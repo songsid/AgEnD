@@ -19,6 +19,8 @@ register("subTopic", {
     convert: "Convert to a separate agent", converted: "Converted to {0}",
     convertHint: "The new agent starts a fresh conversation and stays private until you share it. The sub-topic will be archived.",
     handoff: "Handoff summary", handoffHint: "Review the summary and remove anything you don't want the new agent to know.",
+    readOnly: "Read-only", readOnlyHint: "This agent can read files only in its own folder. It can't change files or run commands.",
+    readOnlyDisabled: "This CLI can't be locked to read-only yet.",
     account: "Account for the new agent: {0}", cliDefault: "CLI default account",
     emptyFolder: "New empty folder", carry: "Settings to carry over",
     tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
@@ -60,6 +62,8 @@ register("subTopic", {
     convert: "轉為獨立 Agent", converted: "已轉為 {0}",
     convertHint: "新 Agent 會從新的對話開始，在你分享之前只有你看得到。原本的子主題會封存。",
     handoff: "交接摘要", handoffHint: "請檢查摘要，刪掉不想讓新 Agent 知道的內容。",
+    readOnly: "唯讀", readOnlyHint: "這個 Agent 只能讀取自己資料夾裡的檔案，不能修改檔案或執行指令。",
+    readOnlyDisabled: "這個 CLI 還不能鎖成唯讀。",
     account: "新 Agent 使用的帳號：{0}", cliDefault: "CLI 預設帳號",
     emptyFolder: "新的空白資料夾", carry: "要沿用的設定",
     tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
@@ -499,6 +503,7 @@ export function hasProposal(rows) {
 function ConversionDialog({ child }) {
   const [source, setSource] = useState(null), [error, setError] = useState("");
   const [title, setTitle] = useState(""), [summary, setSummary] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
   const [profile, setProfile] = useState(""), [instructions, setInstructions] = useState(false);
   const [connectors, setConnectors] = useState([]), [busy, setBusy] = useState(false);
   const reason = (r) => ["conversionBusy", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
@@ -515,7 +520,7 @@ function ConversionDialog({ child }) {
   async function commit() {
     if (!token || busy) return;
     setBusy(true);
-    const result = await post("/ui/sub-topics/convert", { child, token, title, summary, profile, connectors,
+    const result = await post("/ui/sub-topics/convert", { child, token, title, summary, profile, readOnly, connectors: readOnly ? [] : connectors,
       instructions: instructions ? source.instructions : "" });
     setBusy(false);
     if (!result.ok) { setError(reason(result)); return; }
@@ -536,9 +541,12 @@ function ConversionDialog({ child }) {
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
       <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>
         ${source.profiles.map(id => html`<option key=${id} value=${id}>${id}</option>`)}</select></label>
+      <label class="field"><span><input type="checkbox" checked=${readOnly} disabled=${!source.canReadOnly}
+        onChange=${e => setReadOnly(e.target.checked)} /> ${ts("readOnly")}</span>
+        <small class="note">${ts(source.canReadOnly ? "readOnlyHint" : "readOnlyDisabled")}</small></label>
       ${source.instructions && html`<label class="field"><span><input type="checkbox" checked=${instructions} onChange=${e => setInstructions(e.target.checked)} /> ${ts("instructions")}</span>
         <textarea rows="3" readOnly value=${source.instructions}></textarea></label>`}
-      ${source.connectors.length > 0 && html`<fieldset class="field"><legend>${ts("connectors")}</legend>
+      ${!readOnly && source.connectors.length > 0 && html`<fieldset class="field"><legend>${ts("connectors")}</legend>
         ${source.connectors.map(id => html`<label class="check" key=${id}><input type="checkbox" checked=${connectors.includes(id)}
           onChange=${e => setConnectors(e.target.checked ? [...connectors, id] : connectors.filter(v => v !== id))} /> ${id}</label>`)}
       </fieldset>`}

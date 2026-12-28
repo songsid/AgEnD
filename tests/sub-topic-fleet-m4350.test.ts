@@ -9,6 +9,9 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { Daemon } from "../src/daemon.js";
+import * as availability from "../src/backend-availability.js";
+import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
@@ -750,6 +753,92 @@ it("creates a room child through handleCreate, retains requester identity both w
 });
 
 describe("conversion uses an independent private instance", () => {
+  it("compares canonical folder boundaries and permits managed workspaces below the home", () => {
+    const { dataDir } = fleet();
+    const home = join(dataDir, "state"), workspace = join(home, "workspaces", "reader");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(join(dataDir, "sta"));
+    expect(readOnlyWorkspaceExcludesHome(workspace, home)).toBe(true);
+    expect(readOnlyWorkspaceExcludesHome(join(dataDir, "sta"), home)).toBe(true);
+    expect(readOnlyWorkspaceExcludesHome(home, home)).toBe(false);
+    expect(readOnlyWorkspaceExcludesHome(dataDir, home)).toBe(false);
+    expect(readOnlyWorkspaceExcludesHome(workspace, join(dataDir, "missing"))).toBe(false);
+    if (process.platform !== "win32") {
+      const alias = join(dataDir, "alias");
+      symlinkSync(home, alias);
+      expect(readOnlyWorkspaceExcludesHome(alias, home)).toBe(false);
+      expect(readOnlyWorkspaceExcludesHome(home, alias)).toBe(false);
+    }
+  });
+
+  it.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+    "holds unsafe folders at Fleet start and daemon respawn before any CLI preparation", async () => {
+      const { fm, dataDir, parentDir } = fleet();
+      const ancestor = join(dataDir, ".."), homeLink = join(dataDir, "home-link"), parentLink = join(dataDir, "parent-link");
+      symlinkSync(dataDir, homeLink);
+      symlinkSync(ancestor, parentLink);
+      const unsafe = [dataDir, ancestor, homeLink, parentLink];
+      const config = { ...fm.fleetConfig.instances.dev, backend: "claude-code", workspace_read_only: true,
+        working_directory: parentDir, agent_mode: "mcp", only_agend_connectors: true, skipPermissions: false,
+        mcp_servers: [], mcp_servers_in_hub_answers: false };
+      fm.fleetConfig.instances.dev = config;
+      fm.lifecycle.start.mockRestore();
+      vi.stubEnv("IS_SANDBOX", "1");
+      vi.spyOn(availability, "resolveBackendBinary").mockResolvedValue(process.execPath);
+      const start = vi.spyOn(Daemon.prototype, "start").mockResolvedValue(undefined);
+      const held = () => fm.needsYouItems().some((item: any) => item.instance === "dev" && item.reason === "read_only_unavailable");
+      for (const working_directory of unsafe) {
+        fm.lifecycle.readOnlyHolds.clear();
+        await expect(fm.lifecycle.start("dev", { ...config, working_directory }, true)).rejects.toThrow("read_only_unavailable");
+        expect(held(), working_directory).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+      }
+      // Start a normal reader with only the final daemon start stubbed, retaining Fleet's hold listener.
+      fm.lifecycle.readOnlyHolds.clear();
+      await fm.lifecycle.start("dev", config, true);
+      expect(start).toHaveBeenCalledOnce();
+      expect(held()).toBe(false);
+      const daemon = fm.daemons.get("dev") as any;
+      daemon.spawnGate = undefined;
+      daemon.assertSessionOomAdmission = vi.fn();
+      daemon.buildBackendConfig = vi.fn(() => { throw Error("unexpected CLI preparation"); });
+      for (const working_directory of unsafe) {
+        daemon.emit("read_only_hold", false);
+        expect(held()).toBe(false);
+        daemon.config = { ...config, working_directory };
+        await expect(daemon.trySpawn(true)).rejects.toThrow("read_only_unavailable");
+        expect(held(), working_directory).toBe(true);
+        expect(daemon.buildBackendConfig).not.toHaveBeenCalled();
+      }
+    });
+
+  it("persists the read-only choice, caps Hub and owner tools, and surfaces an incompatible restart", async () => {
+    const { fm, dataDir } = fleet();
+    fm.saveFleetConfig.mockRestore();
+    const host = fm.subTopicHost().conversion;
+    const parent = { ...fm.fleetConfig.instances.dev, backend: "claude-code", mcp_servers: ["owner"] };
+    const child = { ...parent, parent: "dev", sub_topic: record };
+    const preview = (backend: string) => ({ child: "topic", expires: Date.now() + 10000,
+      source: conversionSource("topic", { ...child, backend }, parent, host) });
+    const body = { title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal", readOnly: true };
+    for (const backend of ["codex", "grok", "opencode", "opencode2", "muse", "antigravity", "kiro-cli"])
+      expect(conversionPlan(preview(backend), body)).toBeNull();
+    if (process.platform !== "linux" || process.arch !== "x64") return;
+    const source = preview("claude-code");
+    expect(conversionPlan(source, { ...body, connectors: ["owner"] })).toBeNull();
+    expect(conversionPlan(source, { ...body, readOnly: "yes" })).toBeNull();
+    const plan = conversionPlan(source, body)!;
+    expect(await host.launch({ ...plan, current: () => true })).toBe(true);
+    const saved = loadFleetConfig(join(dataDir, "fleet.yaml")).instances[plan.name]!;
+    expect(saved).toMatchObject({ workspace_read_only: true, only_agend_connectors: true,
+      skipPermissions: false, agent_mode: "mcp", mcp_servers: [], mcp_servers_in_hub_answers: false });
+    expect(fm.checkToolPermission("ipc-outbound", plan.name, "report_result").allowed).toBe(true);
+    expect(fm.checkToolPermission("ipc-outbound", plan.name, "delegate_task").allowed).toBe(false);
+    fm.lifecycle.start.mockRestore();
+    await expect(fm.lifecycle.start(plan.name, { ...saved, backend: "codex" }, true)).rejects.toThrow("read_only_unavailable");
+    expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: plan.name, reason: "read_only_unavailable" }));
+  });
+
   it.each(["claude-code", "codex"])("starts with the same restricted settings as reload under %s defaults", async backend => {
     const { fm, dataDir } = fleet(CHANNEL + `defaults:
   backend: ${backend}
