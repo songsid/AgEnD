@@ -175,7 +175,7 @@ describe("the FleetManager: admission and delivery_status use the state in force
   function fm(web: Record<string, unknown> | undefined) {
     const dir = tmp();
     const outbox = new DeliveryOutbox(join(dir, "outbox.db"), "m");
-    const s: any = Object.assign(Object.create(FleetManager.prototype), { dataDir: dir, managerBootId: "m", deliveryOutbox: outbox,
+    const s: any = Object.assign(Object.create(FleetManager.prototype), { dataDir: dir, managerBootId: "m", deliveryOutbox: outbox, worlds: new Map(),
       eventLog: { insert: vi.fn() }, logger: { info: vi.fn(), warn: vi.fn() }, fleetConfig: { instances: {}, web },
       lifecycle: { isPaused: () => false, daemons: new Map() } });
     s.ensureDeliveryOutbox = () => {};
@@ -227,10 +227,25 @@ describe("the FleetManager: admission and delivery_status use the state in force
     expect(JSON.parse(readFileSync(join(h.dir, "web-authority.json"), "utf8")).epoch).toBe(2);
     h.outbox.close();
   });
+  it.each(["discord", "telegram"] as const)("rechecks %s admin tier without promoting a guest receipt", platform => {
+    const h = fm(undefined);
+    try {
+      const access = { allowed_users: ["7"] };
+      h.s.fleetConfig.channels = [{ id: "owner", type: platform, access }];
+      const receive = (id: string) => h.receive(nativeHumanOrigin(platform, "owner", id, "example", false, id)!);
+      const admin = receive("7"), guest = receive("8");
+      expect(h.status(admin).authority).toMatchObject({ kind: "platform", tier: "admin" });
+      expect(h.status(guest).authority).toMatchObject({ kind: "platform", tier: "guest" });
+      access.allowed_users = ["8"];
+      expect(h.status(admin).authority).toMatchObject({ kind: "none", downgraded: "revoked" });
+      expect(h.status(admin).source_instance).toBe("human:" + platform + ":7");
+      expect(h.status(guest).authority.tier).toBe("guest");
+    } finally { h.outbox.close(); }
+  });
   it("a platform receipt: unchanged, whatever the switch", () => {
     const h = fm({ verified_authority: { enabled: false } });
     const item = h.status(h.receive(nativeHumanOrigin("telegram", "owner", "7", "bo", false, "1")!));
-    expect(item.authority).toEqual({ kind: "platform", actor: { adapter_id: "owner", user_id: "7" }, authority_epoch: 0 });
+    expect(item.authority).toEqual({ kind: "platform", tier: "guest", actor: { adapter_id: "owner", user_id: "7" }, authority_epoch: 0 });
     expect(item.source_instance).toBe("human:telegram:7");
     h.outbox.close();
   });

@@ -233,6 +233,16 @@ describe("a guest's /web: its private code signs it in verified as its account (
     expect(h.fm.receiptAuthorityNow(live.authority, undefined, "unrelated").kind).toBe("none");
   });
 
+  it("closing a public link does not revoke an unrelated local grant or pending card", async () => {
+    const { h, request, press } = await guestCard();
+    h.s.fleetConfig.web.verified_authority = { named_link: false };
+    h.fm.webAuthorityState();
+    await press(0);
+    expect(h.fm.webAuthority(request).authority.kind).toBe("web-guest-authorized");
+    h.s.fleetConfig.web.verified_authority.quick_link = false;
+    expect(h.fm.webAuthority(request).authority.kind).toBe("web-guest-authorized");
+  });
+
   it.each(["not me", "expire", "guest revoke", "admin revoke", "remove", "restart"])("live and retained guest grants end on %s", async reason => {
     const { h, rec, request, press } = await guestCard();
     await press(0);

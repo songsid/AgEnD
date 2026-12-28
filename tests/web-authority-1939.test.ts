@@ -55,6 +55,11 @@ describe("§3.4 where one request comes from: loopback only when the peer, the H
 });
 
 describe("§3 every check, in order, for one request", () => {
+  it("a local web-only operator's code also produces an administrator tier", () => {
+    const result = evaluateWebAuthority(input({ session: record({ owner: undefined, host: true }), hostOperator: true,
+      authorization: { ...AUTH, owner: { adapterId: "host", userId: "operator" } } }));
+    expect(result.authority).toMatchObject({ kind: "web-verified", tier: "admin", actor: { adapter_id: "host", user_id: "operator" } });
+  });
   it("a qualifying, authorized session: web-verified, bound to its account, with its handle, peer, sign-in and authorization times", () => {
     expect(evaluateWebAuthority(input())).toEqual({ refusal: null, authority: { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
       session: { handle: "a1b2c3d4e5f60718", peer: "loopback", signed_in_at: "2026-10-18T09:00:00.000Z", authorized_at: "2026-10-18T09:30:00.000Z" }, authority_epoch: 0 } });

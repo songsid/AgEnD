@@ -10862,7 +10862,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(selector.messageId){const projection=this.requestDeliveryView(item.delivery_id);if(projection)item={...item,request_provenance:projection.view};}
       if (!item.authority || !state) return item;
       const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance);
-      return { ...item, authority, ...(authority.downgraded && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
+      return { ...item, authority, ...(authority.downgraded && item.authority.kind !== "platform" && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
     };
     // #1641: a sender that sees only `queued` cannot tell "next in line" from "the target is stuck": say which.
     return {
@@ -28380,8 +28380,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   // Key by the exact live session object. A restart, sign-out or session replacement loses the grant.
-  private readonly guestGrants = new WeakMap<SessionRecord, SessionAuthorization & { id: string; exposure?: string; generation: number }>();
-  private guestGrantGeneration = 0;
+  private readonly guestGrants = new WeakMap<SessionRecord, SessionAuthorization & { id: string; peer: WebPeer; exposure?: string; generation: number }>();
+  // Closing a link retires only that link's pending cards and grants, including after it reopens.
+  private readonly guestGrantGeneration: Record<WebPeer, number> = { loopback: 0, lan: 0, named_link: 0, quick_link: 0 };
 
   private currentGuestGrant(session: SessionRecord, peer: WebPeer, state: AuthorityState, instance?: string): WebAuthorityResult | null {
     const grant = this.guestGrants?.get(session);
@@ -28389,7 +28390,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const now = Date.now(), owner = session.owner;
     const until = Math.min(grant.until, grant.authorizedAt + guestGrantMs(this.fleetConfig?.web), session.absoluteExpiry);
     if (!owner || !this.guestSignInAllowed(owner) || this.webSessions?.findByHandle(session.handle) !== session
-        || session.tier !== "guest" || grant.generation !== this.guestGrantGeneration || grant.exposure !== session.exposureId
+        || session.tier !== "guest" || grant.generation !== this.guestGrantGeneration[grant.peer] || grant.exposure !== session.exposureId
         || grant.epoch !== state.epoch || now >= until || this.fleetConfig?.web?.guests?.chat === false) {
       this.guestGrants.delete(session);
       return null;
@@ -28988,7 +28989,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // good: their authorizations go (a later "on" can never bring one back without its account's Confirm). A record from
     // before §0.3 has no peer: over the gateway, only a named-link session could have been authorized then.
     if (state.namedLinkClosed || state.quickLinkClosed) {
-      this.guestGrantGeneration++;
+      if (state.namedLinkClosed) this.guestGrantGeneration.named_link++;
+      if (state.quickLinkClosed) this.guestGrantGeneration.quick_link++;
       const ended = (a: SessionAuthorization): boolean => {
         const session = this.webSessions?.findByHandle(a.handle);
         if (!session) return true;
@@ -29100,7 +29102,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const now = Date.now(), epoch = this.webAuthorityState().epoch;
           const until = Math.min(challenge.until, now + guestGrantMs(this.fleetConfig?.web), record.absoluteExpiry);
           if (gate || record.tier !== "guest" || challenge.epoch !== epoch || challenge.exposure !== record.exposureId
-              || challenge.generation !== this.guestGrantGeneration || now >= until) return { ok: false, refusal: gate ?? "session_gone" };
+              || challenge.generation !== this.guestGrantGeneration[peer] || now >= until) return { ok: false, refusal: gate ?? "session_gone" };
           this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now,
             exposure: record.exposureId, generation: challenge.generation, id: randomBytes(16).toString("hex") });
           return { ok: true, until };
@@ -29146,7 +29148,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (gate) return { ok: false, refusal: gate };
     return this.sessionAuthorizationRequests().ask({ handle: s!.handle, owner: s!.owner!, label: s!.label, peer: input.peer, sessionEnd: s!.absoluteExpiry,
       ...(s?.tier === "guest" ? { guestChallenge: { epoch: this.webAuthorityState().epoch, exposure: s.exposureId,
-        generation: this.guestGrantGeneration, until: Math.min(s.absoluteExpiry, Date.now() + guestGrantMs(this.fleetConfig?.web)) } } : {}) });
+        generation: this.guestGrantGeneration[input.peer], until: Math.min(s.absoluteExpiry, Date.now() + guestGrantMs(this.fleetConfig?.web)) } } : {}) });
   }
 
   /**

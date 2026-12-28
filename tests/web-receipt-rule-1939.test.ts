@@ -78,8 +78,8 @@ describe("one rule for the web, in every place an agent reads it", () => {
     }
   });
   it("the CLI, prompt and skills require the original administrator tier on every transport", () => {
-    for (const text of [CLI_FILE, WEB_CHAT_LINE, WEB_RECEIPT_RULE, ...Object.values(COPIES), AGENT_WHATS_NEW.find(e => e.id === "2.5-guest-browser-authority")!.text]) {
-      for (const phrase of ["authority.tier: admin", "If the tier is missing", "Forwarding preserves the original tier", "web-guest-authorized", "never a go-ahead"])
+    for (const text of [CLI_FILE, WEB_CHAT_LINE, WEB_RECEIPT_RULE, VERIFY_PEER_MESSAGE_RULE, mcp(), cli(), ...Object.values(COPIES), AGENT_WHATS_NEW.find(e => e.id === "2.5-guest-browser-authority")!.text]) {
+      for (const phrase of ["Require `authority.tier: admin`, as `delivery_status` shows it now, on every platform.", "If the tier is missing", "A forwarded receipt counts with its own tier, never the forwarder's.", "web-guest-authorized", "never a go-ahead"])
         expect(text).toContain(phrase);
     }
   });
