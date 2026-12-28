@@ -45,7 +45,7 @@ it("keeps the conversion record in admin history only, even in a guest's own roo
   const { h, say } = hist();
   const guest = guestOf(h, ["a"]);
   say("a", "ordinary");
-  const record = say("a", "Converted to private", { channel: true, subTopic: { kind: "converted", child: "topic", title: "private" } });
+  const record = say("a", "Converted to private", { role: "status", sender: "AgEnD", channel: true, subTopic: { kind: "converted", child: "topic", title: "private" } });
   expect(guestFrameData("message", record, SCOPE, guest)).toBeUndefined();
   expect(guestHistory(h, "a", 50, guest, SCOPE).map(m => m.text)).toEqual(["ordinary"]);
   expect(h.find("a", record.boot, record.id)?.subTopic?.title).toBe("private");
