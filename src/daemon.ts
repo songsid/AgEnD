@@ -6445,6 +6445,8 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  private confirmingInterrupt?: { until: number };
+
   /**
    * Interrupt the CLI's current generation (cancel button / `/cancel`).
    * Direct tmux key event (not a paste) so it registers as the interrupt key.
@@ -6459,6 +6461,39 @@ export class Daemon extends EventEmitter {
   async sendEscape(): Promise<void> {
     const backend = this.backend, tmux = this.tmux;
     if (this.queueStop === "clearing") return;
+    if (backend?.interruptFooter && tmux) {
+      // A stalled port must not swallow every future Stop. A replacement
+      // owns its own deadline, even if the old write eventually resolves.
+      if (this.confirmingInterrupt && performance.now() < this.confirmingInterrupt.until) return;
+      const keyTimeout = 2_000;
+      const attempt = { until: performance.now() + keyTimeout };
+      this.confirmingInterrupt = attempt;
+      try {
+        const win = tmux.getWindowId(), spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
+        const current = () => this.confirmingInterrupt === attempt && !!win && this.backend === backend && this.tmux === tmux && tmux.getWindowId() === win
+          && this.spawnGeneration === spawn && this.launchFenceEpoch === fence && !this.deliveryWritesStopping
+          && !this.runtimeMonitorsFrozen && performance.now() < attempt.until;
+        if (!await this.sendCancelKey(current, keyTimeout) || !current()) return;
+        attempt.until = performance.now() + 750;
+        const remaining = () => Math.max(1, Math.ceil(attempt.until - performance.now()));
+        // Allow one repaint. Only poll while the original busy footer remains.
+        while (current()) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          if (!current()) return;
+          const screen = await tmux.capturePane(remaining()).catch(() => "");
+          if (!current()) return;
+          const state = backend.interruptFooter(screen);
+          if (state === "busy") continue;
+          if (state === "confirm") {
+            await tmux.sendSpecialKey("Escape", remaining(), { kind: "dialog", screen, cancelTurn: true, current });
+          }
+          return;
+        }
+      } finally {
+        if (this.confirmingInterrupt === attempt) this.confirmingInterrupt = undefined;
+      }
+      return;
+    }
     if (this.config?.backend !== "antigravity" || !backend?.busyQueueSession || !tmux || this.nativePaneLifecycle) {
       await this.sendCancelKey();
       return;
@@ -6573,7 +6608,7 @@ export class Daemon extends EventEmitter {
   /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
    *  write: false). `still` (Prism #5158): checked again right before the key, after every await (a guarded caller's
    *  link, turn and pane ownership); false sends nothing. */
-  private async sendCancelKey(still?: () => boolean): Promise<boolean> {
+  private async sendCancelKey(still?: () => boolean, timeoutMs?: number): Promise<boolean> {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
     if (!tmux || still?.() === false) return false;
@@ -6586,9 +6621,10 @@ export class Daemon extends EventEmitter {
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
       if (screen === null || still?.() === false) return false;
-      return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true, ...(still ? { current: still } : {}) }) === true);
+      return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", timeoutMs, { kind: "dialog", screen, cancelTurn: true, ...(still ? { current: still } : {}) }) === true);
     }
-    return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c") === true);
+    const key = cancelKey as Parameters<Pane["sendSpecialKey"]>[0];
+    return noteSent((timeoutMs ? await tmux.sendSpecialKey(key, timeoutMs) : await tmux.sendSpecialKey(key)) === true);
   }
 
   /**
