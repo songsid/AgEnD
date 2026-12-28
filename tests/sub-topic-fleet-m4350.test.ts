@@ -750,6 +750,33 @@ it("creates a room child through handleCreate, retains requester identity both w
 });
 
 describe("conversion uses an independent private instance", () => {
+  it("persists the read-only choice, caps Hub and owner tools, and surfaces an incompatible restart", async () => {
+    const { fm, dataDir } = fleet();
+    fm.saveFleetConfig.mockRestore();
+    const host = fm.subTopicHost().conversion;
+    const parent = { ...fm.fleetConfig.instances.dev, backend: "claude-code", mcp_servers: ["owner"] };
+    const child = { ...parent, parent: "dev", sub_topic: record };
+    const preview = (backend: string) => ({ child: "topic", expires: Date.now() + 10000,
+      source: conversionSource("topic", { ...child, backend }, parent, host) });
+    const body = { title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal", readOnly: true };
+    for (const backend of ["codex", "grok", "opencode", "opencode2", "muse", "antigravity", "kiro-cli"])
+      expect(conversionPlan(preview(backend), body)).toBeNull();
+    if (process.platform !== "linux" || process.arch !== "x64") return;
+    const source = preview("claude-code");
+    expect(conversionPlan(source, { ...body, connectors: ["owner"] })).toBeNull();
+    expect(conversionPlan(source, { ...body, readOnly: "yes" })).toBeNull();
+    const plan = conversionPlan(source, body)!;
+    expect(await host.launch({ ...plan, current: () => true })).toBe(true);
+    const saved = loadFleetConfig(join(dataDir, "fleet.yaml")).instances[plan.name]!;
+    expect(saved).toMatchObject({ workspace_read_only: true, only_agend_connectors: true,
+      skipPermissions: false, agent_mode: "mcp", mcp_servers: [], mcp_servers_in_hub_answers: false });
+    expect(fm.checkToolPermission("ipc-outbound", plan.name, "report_result").allowed).toBe(true);
+    expect(fm.checkToolPermission("ipc-outbound", plan.name, "delegate_task").allowed).toBe(false);
+    fm.lifecycle.start.mockRestore();
+    await expect(fm.lifecycle.start(plan.name, { ...saved, backend: "codex" }, true)).rejects.toThrow("read_only_unavailable");
+    expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: plan.name, reason: "read_only_unavailable" }));
+  });
+
   it.each(["claude-code", "codex"])("starts with the same restricted settings as reload under %s defaults", async backend => {
     const { fm, dataDir } = fleet(CHANNEL + `defaults:
   backend: ${backend}

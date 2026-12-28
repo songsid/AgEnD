@@ -607,6 +607,7 @@ import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouActions } from "./needs-you-actions.js";
+import { READ_ONLY_COMMUNICATION } from "./classic-cli-guard.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
@@ -3695,7 +3696,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
       holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
       isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
-      cannotOffer: agent => { const cfg = this.fleetConfig?.instances[agent]; return !!cfg && !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"); },
+      cannotOffer: agent => {
+        const cfg = this.fleetConfig?.instances[agent];
+        return !!cfg && (cfg.workspace_read_only === true || !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"));
+      },
       unavailable: agent => {
         const status = this.getInstanceStatus(agent);
         if (status === "crashed" || status === "stopped") return true;
@@ -10854,6 +10858,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   requestDeliveryView(deliveryId:string){return this.requestContextPolicy&&this.requestContextRelay&&this.deliveryOutbox?requestDeliveryView(this.deliveryOutbox,deliveryId):null;}
+
+  hasOpenReplyObligation(owner: string, requester: string, correlationId: string): boolean {
+    return this.deliveryOutbox?.openReplyObligations(owner).some(row =>
+      row.requesterInstance === requester && row.correlationId === correlationId) === true;
+  }
 
   queryDurableDeliveryStatus(callerInstance: string, selector: DeliveryStatusSelector): DeliveryStatusPage {
     this.ensureDeliveryOutbox();
@@ -22650,6 +22659,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private checkToolPermission(sink: ToolSink, instanceName: string, tool: string): { allowed: boolean; message: string } {
+    if (this.fleetConfig?.instances[instanceName]?.workspace_read_only && !READ_ONLY_COMMUNICATION.some(name => name === tool))
+      return { allowed: false, message: "read_only_unavailable" };
     if (FleetManager.detachedRoomChild(this, instanceName)) return { allowed: false, message: "Room unavailable" };
     if (FleetManager.restrictedChannel(this, instanceName) && !CLASSIC_RESTRICTED_TOOLS.includes(tool)) {
       return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
@@ -27178,7 +27189,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** The list for the web: every world's items, and those of instances with no world (#1386 §5.0). */
   needsYouItems(): WebNeedsItem[] {
-    const items = this.needsYou?.webItems?.() ?? [];
+    const items = [...(this.needsYou?.webItems?.() ?? [])];
+    for (const [instance, since] of this.lifecycle?.readOnlyHolds ?? []) {
+      if (this.fleetConfig?.instances[instance]?.workspace_read_only)
+        items.push({ id: "read-only:" + instance, instance, since, type: "instance", reason: "read_only_unavailable", detail: t("needs.reason.read_only_unavailable") });
+    }
     const cutover = this.requestContextControl?.snapshot();
     if (cutover && (cutover.attempted || cutover.everActivated) && (cutover.phase === "draining" || cutover.enableFailed === true || cutover.blockers.length > 0)) {
       this.requestContextAttentionSince ??= Date.now();

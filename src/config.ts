@@ -195,6 +195,7 @@ export function getEffectiveInstanceDefaults(
     // M-4372: deploy_template's caller, written only on the agents it deployed (teardown's authority); never a default.
     deployed_by: _deployedBy,
     // M-4372: which agent created which, written only on the agents themselves; never a default.
+    workspace_read_only: _workspaceReadOnly,
     agent_nonce: _agentNonce,
     created_by: _createdBy,
     creator_nonce: _creatorNonce,
@@ -296,6 +297,8 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     // #2391 review: a dashboard switch written as null follows the default (dashboardSwitches), so it never masks it.
     const overrides = written && typeof written === "object" && written.dashboard !== undefined
       ? { ...written, dashboard: dashboardSwitches(written.dashboard) } : written;
+    if (overrides?.workspace_read_only !== undefined && typeof overrides.workspace_read_only !== "boolean")
+      throw Error("Invalid workspace_read_only");
     if (overrides?.office_access === null) delete overrides.office_access;
     if (overrides?.office_pack_access === null) delete overrides.office_pack_access;
     if (overrides?.scene_access === null) delete overrides.scene_access;
