@@ -111,7 +111,6 @@ static class Watch
         DateTime began = DateTime.Now;
         Dictionary<uint, KeyValuePair<uint, string>> first = Programs();
         if (first == null) return 4;
-        HashSet<uint> before = new HashSet<uint>(first.Keys);
         List<Seen> seen = new List<Seen>();
         Dictionary<uint, Seen> byId = new Dictionary<uint, Seen>();
         File.WriteAllText(resultFile + ".ready", "ready");
@@ -139,7 +138,10 @@ static class Watch
                 }
                 foreach (KeyValuePair<uint, KeyValuePair<uint, string>> one in now)
                 {
-                    if (before.Contains(one.Key) || byId.ContainsKey(one.Key) || one.Key == (uint)own || one.Key == 0) continue;
+                    // There before the watch began: the same number with the same name and the same parent as then.
+                    KeyValuePair<uint, string> was;
+                    if (first.TryGetValue(one.Key, out was) && was.Key == one.Value.Key && was.Value == one.Value.Value) continue;
+                    if (byId.ContainsKey(one.Key) || one.Key == (uint)own || one.Key == 0) continue;
                     Seen entry = new Seen();
                     entry.Id = one.Key; entry.ParentId = one.Value.Key; entry.RawName = one.Value.Value; entry.Name = Plain(one.Value.Value);
                     KeyValuePair<uint, string> parent;
