@@ -87,7 +87,11 @@ async function main(): Promise<void> {
    * empty, and again at once whenever one is learnt: a phase that ran has a record even when it is ended hard, and
    * no phase writes over another's.
    */
-  const record = (): void => writeFileSync(join(PRIVATE, `secrets-${PHASE}.json`), JSON.stringify({ phase: PHASE, codes, doors: browserSecrets, paths: doorPaths, sessions }), { mode: 0o600 });
+  /** Whether the dashboard's cookie jar answered at the last look into it. A look that failed is not "no session". */
+  let jarAsked = false;
+  /** How often a browser was seen to be on. Each time must leave a secret and a path below, or the record is not whole. */
+  let seenOn = 0;
+  const record = (): void => writeFileSync(join(PRIVATE, `secrets-${PHASE}.json`), JSON.stringify({ phase: PHASE, codes, doors: browserSecrets, paths: doorPaths, sessions, jarAsked, seenOn }), { mode: 0o600 });
   record();
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
     kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
@@ -121,11 +125,17 @@ async function main(): Promise<void> {
   /** Whatever session the dashboard holds right now goes into this phase's record. Asked before every look at the screen, and at the phase's end. */
   const noteSession = async (): Promise<void> => {
     try {
-      for (const cookie of await dashboard.session.cookies.get({ url: origin })) if (cookie.name.startsWith("agend_session_") && cookie.value !== "" && !sessions.includes(cookie.value)) { sessions.push(cookie.value); record(); }
-    } catch { /* no jar to ask: the record keeps what it has */ }
+      for (const cookie of await dashboard.session.cookies.get({ url: origin })) if (cookie.name.startsWith("agend_session_") && cookie.value !== "" && !sessions.includes(cookie.value)) sessions.push(cookie.value);
+      jarAsked = true;
+    } catch { jarAsked = false; }
+    record();
   };
   const nothingSecretOnScreen = async (): Promise<boolean> => {
     await noteSession();
+    // The look for the session's value needs that value. A jar that did not answer, or a dashboard that is signed in
+    // while no session is known, means the screen cannot be shown to be clean: no picture then. Before the sign-in
+    // there is rightly no session.
+    if (!jarAsked || (shell.status().dashboard === "open" && sessions.length === 0)) return false;
     const token = existsSync(join(home, "web.token")) ? readFileSync(join(home, "web.token"), "utf-8").trim() : "";
     const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets, ...doorPaths, ...sessions];
     for (const contents of webContents.getAllWebContents()) {
@@ -186,7 +196,12 @@ async function main(): Promise<void> {
     const config = JSON.parse(readFileSync(configFile, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders?: { Authorization?: string } } };
     const doorSecret = String(config.browser.cdpHeaders?.Authorization ?? "").replace(/^Bearer /, "");
     const doorPath = /^ws:\/\/127\.0\.0\.1:[0-9]+\/([0-9a-f]{32})$/.exec(config.browser.cdpEndpoint)?.[1] ?? "";
-    if (doorSecret !== "") { browserSecrets.push(doorSecret); if (doorPath !== "") doorPaths.push(doorPath); record(); }
+    // This is called when a browser was seen to be on. Whatever of its door can be read is noted; what cannot leaves
+    // the record short of `seenOn`, and the runner then takes the secrets for not known.
+    seenOn += 1;
+    if (doorSecret !== "") browserSecrets.push(doorSecret);
+    if (doorPath !== "") doorPaths.push(doorPath);
+    record();
     return config.browser.cdpEndpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1");
   };
 

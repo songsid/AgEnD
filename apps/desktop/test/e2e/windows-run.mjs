@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { madeByTheMachine } from "./outside-names.mjs";
-import { listed, publish, resultTextOf, secretsIn, secretsOfPhases } from "./kept-files.mjs";
+import { listed, mustHaveNoted, publish, resultTextOf, secretsIn, secretsOfPhases } from "./kept-files.mjs";
 import { BROWSERS, LOOK_COMMAND, addressed, holdsSignInAddress, namesOf, readLook, stillThere } from "./sign-in-run-checks.mjs";
 
 const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
@@ -411,14 +411,12 @@ try {
     const token = read(join(home, "web.token"));
     if (token.length >= 16) secrets["the web token"] = token;
     // Each phase's own record of the secrets it made or saw (win-harness.ts writes it when the phase begins, and
-    // again at once for each one): there for every phase that was started, whole, and with as many of each kind as
-    // that phase's result says it issued.
-    const phases = secretsOfPhases(phasesRun, phase => readFileSync(join(priv, `secrets-${phase}.json`), "utf8"), result, existsSync(join(priv, "kill-me.json")));
+    // again at once for each one), held against what that phase must have noted (kept-files.mjs, one table).
+    const phases = secretsOfPhases(phasesRun, phase => readFileSync(join(priv, `secrets-${phase}.json`), "utf8"), result, existsSync(join(priv, "kill-me.json")), mustHaveNoted((process.env.E2E_AGENT_BROWSER ?? "1") === "1"));
     Object.assign(secrets, phases.secrets);
     Object.assign(sessionSecrets, phases.sessions);
     secretsKnown = /^[0-9a-f]{48}$/.test(token) && phases.codes >= 1 && phases.known;
-    check("the secrets to look for are all known: the web token, at least one sign-in code, and for every phase that ran its own whole record of codes, door secrets and sessions, as many as it says it issued", secretsKnown,
-      { token: token.length, codes: phases.codes, phases: Object.fromEntries(Object.entries(phases.phases).map(([phase, known]) => [phase, known ? "known" : "not known"])) });
+    check("the secrets to look for are all known: the web token, and for every phase that ran a record of its own that holds what that phase must have noted", secretsKnown, { token: token.length, codes: phases.codes, phases: phases.phases });
     const hits = [];
     // Everything the app itself wrote. (What is kept is searched at the very end, file by file, as it is copied to
     // what is uploaded.) The fleet's own folder is not searched: its web.token file is the token, and its database

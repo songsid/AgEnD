@@ -9,80 +9,125 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // secrets and files. Every secret here is made up for this test.
 const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "test", "e2e", "kept-files.mjs");
 interface Hit { file: string; labels: string[] }
-interface Phases { known: boolean; phases: Record<string, boolean>; secrets: Record<string, string>; sessions: Record<string, string>; codes: number }
+interface Phases { known: boolean; phases: Record<string, string>; secrets: Record<string, string>; sessions: Record<string, string>; codes: number }
+interface Row { codes: number; sessions: number; doors: number; endedHard?: boolean }
 interface Kept {
   listed(dir: string): string[];
   secretsIn(bytes: Buffer, among: Record<string, string>): string[];
-  secretsOfPhases(ran: string[], read: (phase: string) => string, resultOf: (phase: string) => Record<string, unknown>, killNoted: boolean): Phases;
+  mustHaveNoted(agentBrowser: boolean): Record<string, Row>;
+  secretsOfPhases(ran: string[], read: (phase: string) => string, resultOf: (phase: string) => Record<string, unknown>, marker: boolean, must: Record<string, Row>): Phases;
   publish(from: string, to: string, secrets: Record<string, string>): { hits: Hit[]; copied: number };
   resultTextOf(known: boolean, exit: number, checks: Array<{ name: string; ok: boolean; info?: unknown }>, failed: string[]): string;
 }
 const load = async (): Promise<Kept> => await import(pathToFileURL(file).href) as Kept;
 
 const CODE = "MADE-UPCD", DOOR_OF_KILL = "k".repeat(43), DOOR_OF_REOPEN = "r".repeat(43), PATH_OF_KILL = "a".repeat(32), PATH_OF_REOPEN = "b".repeat(32), SESSION = "5".repeat(64);
-/** The three phases' records as the app's test writes them, each in a file of its own. */
-const records = (): Record<string, string> => ({
-  start: JSON.stringify({ phase: "start", codes: [CODE], doors: [], paths: [], sessions: [SESSION] }),
-  kill: JSON.stringify({ phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [PATH_OF_KILL], sessions: [SESSION] }),
-  reopen: JSON.stringify({ phase: "reopen", codes: [], doors: [DOOR_OF_REOPEN], paths: [PATH_OF_REOPEN], sessions: [SESSION] }),
+interface Rec { phase: string; codes: unknown[]; doors: unknown[]; paths: unknown[]; sessions: unknown[]; jarAsked: unknown; seenOn: unknown }
+/** The three phases' records as a whole run of the app's test leaves them, each in a file of its own. */
+const whole = (): Record<string, Rec> => ({
+  start: { phase: "start", codes: [CODE], doors: [], paths: [], sessions: [SESSION], jarAsked: true, seenOn: 0 },
+  kill: { phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [PATH_OF_KILL], sessions: [SESSION], jarAsked: true, seenOn: 1 },
+  reopen: { phase: "reopen", codes: [], doors: [DOOR_OF_REOPEN], paths: [PATH_OF_REOPEN], sessions: [SESSION], jarAsked: true, seenOn: 1 },
 });
-/** What each phase's result says it issued. The phase that is ended hard writes none. */
-const results = (): Record<string, Record<string, unknown>> => ({ start: { codesIssued: 1, doorsNoted: 0, pathsNoted: 0, sessionsNoted: 1 }, kill: { ok: false, error: "no result file" }, reopen: { codesIssued: 0, doorsNoted: 1, pathsNoted: 1, sessionsNoted: 1 } });
+/** What a phase that ended by itself says it issued: the counts of its own record. The phase that is ended hard writes no result. */
+const counted = (rec: Rec): Record<string, unknown> => ({ ok: true, codesIssued: rec.codes.length, doorsNoted: rec.doors.length, pathsNoted: rec.paths.length, sessionsNoted: rec.sessions.length });
 const RAN = ["start", "kill", "reopen"];
-const reader = (from: Record<string, string>) => (phase: string): string => { const text = from[phase]; if (text === undefined) throw new Error("no such file"); return text; };
+/** One run, with the records and results changed as a case needs it. A record set to `null` is a file that is not there. */
+const run = async (change: (recs: Record<string, Rec | string | null>, results: Record<string, Record<string, unknown>>) => void = () => { /* a whole run */ }, ran = RAN, marker = true, agentBrowser = true): Promise<Phases> => {
+  const { secretsOfPhases, mustHaveNoted } = await load();
+  const recs: Record<string, Rec | string | null> = whole();
+  const results: Record<string, Record<string, unknown>> = { start: counted(whole().start!), kill: { ok: false, error: "no result file" }, reopen: counted(whole().reopen!) };
+  change(recs, results);
+  const read = (phase: string): string => { const rec = recs[phase]; if (rec === null || rec === undefined) throw new Error("no such file"); return typeof rec === "string" ? rec : JSON.stringify(rec); };
+  return secretsOfPhases(ran, read, phase => results[phase] ?? {}, marker, mustHaveNoted(agentBrowser));
+};
+const rec = (recs: Record<string, Rec | string | null>, phase: string): Rec => recs[phase] as Rec;
 
-test("every phase's secrets are known by its own record: the door of the phase that was ended hard beside the door of the one after it", async () => {
-  const { secretsOfPhases } = await load();
-  const got = secretsOfPhases(RAN, reader(records()), phase => results()[phase]!, true);
+test("a whole run: every phase's secrets are known by its own record, the door of the phase that was ended hard beside the door of the one after it", async () => {
+  const got = await run();
   assert.equal(got.known, true);
-  assert.deepEqual(got.phases, { start: true, kill: true, reopen: true });
+  assert.deepEqual(got.phases, { start: "known", kill: "known", reopen: "known" });
   assert.equal(got.codes, 1);
   const values = Object.values(got.secrets);
-  // Both doors: the later phase's record did not take the earlier one's place.
+  // Both doors, each with its path: the later phase's record did not take the earlier one's place.
   assert.ok(values.includes(DOOR_OF_KILL) && values.includes(DOOR_OF_REOPEN) && values.includes(PATH_OF_KILL) && values.includes(PATH_OF_REOPEN));
   assert.ok(values.includes(CODE) && values.includes(CODE.replace("-", "")));
   assert.deepEqual([...new Set(Object.values(got.sessions))], [SESSION]);
+  // Without the agents' browsers there is no phase that is ended hard, and no door anywhere.
+  const without = await run((recs, results) => { const reopen = rec(recs, "reopen"); reopen.doors = []; reopen.paths = []; reopen.seenOn = 0; results.reopen = counted(reopen); }, ["start", "reopen"], false, false);
+  assert.equal(without.known, true);
 });
 
-test("the secrets are not all known when one phase's record is missing, broken, another phase's, or does not fit what the phase says it issued", async () => {
-  const { secretsOfPhases } = await load();
-  const notKnown = (what: string, change: (recs: Record<string, string>, res: Record<string, Record<string, unknown>>) => void, ran = RAN, killNoted = true): void => {
-    const recs = records(), res = results();
-    change(recs, res);
-    const got = secretsOfPhases(ran, reader(recs), phase => res[phase] ?? {}, killNoted);
-    assert.equal(got.known, false, what);
-  };
-  notKnown("the kill phase left no record", recs => { delete recs.kill; });
-  notKnown("the reopen phase left no record", recs => { delete recs.reopen; });
-  notKnown("a record that is no JSON", recs => { recs.start = "not a record"; });
-  notKnown("a record that is empty", recs => { recs.start = ""; });
-  notKnown("a record without one of its lists", recs => { recs.kill = JSON.stringify({ phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [PATH_OF_KILL] }); });
-  notKnown("a door without its path: half of what opens it is not known", recs => { recs.kill = JSON.stringify({ phase: "kill", codes: [], doors: [DOOR_OF_KILL], paths: [], sessions: [] }); });
-  notKnown("a record under another phase's name: one file copied over another", recs => { recs.kill = recs.reopen!; });
-  notKnown("a door that has not a door's form", recs => { recs.kill = JSON.stringify({ phase: "kill", codes: [], doors: ["short"], paths: [PATH_OF_KILL], sessions: [] }); });
-  notKnown("a code that is no text", recs => { recs.start = JSON.stringify({ phase: "start", codes: [12345678], doors: [], paths: [], sessions: [SESSION] }); });
-  notKnown("a session that has not a session's form", recs => { recs.start = JSON.stringify({ phase: "start", codes: [CODE], doors: [], paths: [], sessions: ["x"] }); });
-  notKnown("the phase says it issued a code, and its record holds none", recs => { recs.start = JSON.stringify({ phase: "start", codes: [], doors: [], paths: [], sessions: [SESSION] }); });
-  notKnown("the phase says it noted a door, and its record holds none", recs => { recs.reopen = JSON.stringify({ phase: "reopen", codes: [], doors: [], paths: [], sessions: [SESSION] }); });
-  notKnown("the record holds more than the phase says it issued", (_recs, res) => { res.reopen = { codesIssued: 0, doorsNoted: 0, pathsNoted: 0, sessionsNoted: 1 }; });
-  notKnown("the phase that was ended hard said its browser was on, and its record holds no door", recs => { recs.kill = JSON.stringify({ phase: "kill", codes: [], doors: [], paths: [], sessions: [] }); });
-  notKnown("no phase ran at all", () => { /* nothing changed */ }, []);
+test("the table, one entry at a time: with one fewer than a phase must have noted, the secrets are not known", async () => {
+  const { mustHaveNoted } = await load();
+  const table = mustHaveNoted(true);
+  assert.deepEqual(Object.keys(table), RAN);
+  let tried = 0;
+  for (const [phase, row] of Object.entries(table)) {
+    for (const kind of ["codes", "sessions"] as const) {
+      if (row[kind] === 0) continue;
+      // One fewer in the record, and the phase's own count one fewer with it: the count alone decides nothing.
+      const got = await run((recs, results) => { rec(recs, phase)[kind] = rec(recs, phase)[kind].slice(1); if (results[phase]!.codesIssued !== undefined) results[phase] = counted(rec(recs, phase)); });
+      assert.equal(got.known, false, `${phase} with one ${kind} fewer`);
+      assert.ok(got.phases[phase]!.startsWith("fewer"), got.phases[phase]);
+      tried += 1;
+    }
+    if (row.doors > 0) {
+      const got = await run((recs, results) => { const one = rec(recs, phase); one.doors = one.doors.slice(1); one.paths = one.paths.slice(1); one.seenOn = 0; if (results[phase]!.codesIssued !== undefined) results[phase] = counted(one); });
+      assert.equal(got.known, false, `${phase} with one door fewer`);
+      assert.equal(got.phases[phase], "not the doors this phase must have");
+      tried += 1;
+    }
+  }
+  // start: a code and a session; kill: a door; reopen: a session and a door.
+  assert.equal(tried, 5);
+  // And where the table says none, one is too many: the first start turns no browser on.
+  const extra = await run((recs, results) => { const start = rec(recs, "start"); start.doors = [DOOR_OF_KILL]; start.paths = [PATH_OF_KILL]; start.seenOn = 1; results.start = counted(start); });
+  assert.equal(extra.phases.start, "not the doors this phase must have");
+  // More than the least is fine, when it is noted: a second code in the reopened app is known like the first.
+  const more = await run((recs, results) => { rec(recs, "reopen").codes = ["SECO-ND12"]; results.reopen = counted(rec(recs, "reopen")); });
+  assert.equal(more.known, true);
+  assert.ok(Object.values(more.secrets).includes("SECO-ND12"));
+});
 
-  // What is known all the same: a phase that was ended hard before it said its browser was on has an empty record,
-  // and a phase that gave up without counting is taken by its record.
-  const recs = records(), res = results();
-  recs.kill = JSON.stringify({ phase: "kill", codes: [], doors: [], paths: [], sessions: [] });
-  assert.equal(secretsOfPhases(RAN, reader(recs), phase => res[phase]!, false).known, true);
-  res.start = { ok: false, error: "it gave up" };
-  assert.equal(secretsOfPhases(RAN, reader(records()), phase => res[phase]!, true).known, true);
+test("a phase that ended early, wrote no result, or could not ask the cookie jar does not fit, though its first, empty record is there", async () => {
+  const empty = (phase: string): Rec => ({ phase, codes: [], doors: [], paths: [], sessions: [], jarAsked: false, seenOn: 0 });
+  const notKnown = async (what: string, change: Parameters<typeof run>[0], ran = RAN, marker = true): Promise<Phases> => { const got = await run(change, ran, marker); assert.equal(got.known, false, what); return got; };
+  // The reopened app gave up before its browser went on: its record is still the empty one it began with.
+  await notKnown("reopen gave up early, with no result", (recs, results) => { recs.reopen = empty("reopen"); delete results.reopen; });
+  await notKnown("reopen gave up early, with the result a phase writes when it gives up", (recs, results) => { recs.reopen = empty("reopen"); results.reopen = { phase: "reopen", ok: false, checks: [], error: "it gave up" }; });
+  await notKnown("reopen's result is not a result", (_recs, results) => { results.reopen = { ok: true, codesIssued: "0" }; });
+  await notKnown("reopen wrote no result though its record is whole", (_recs, results) => { delete results.reopen; });
+  await notKnown("start wrote no result though its record is whole", (_recs, results) => { results.start = { ok: false, error: "no result file" }; });
+  // Counts that match at nothing: a signed-in dashboard whose cookie jar gave no session, noted as none and counted as none.
+  const zero = await notKnown("start noted no session and counted none", (recs, results) => { rec(recs, "start").sessions = []; results.start = counted(rec(recs, "start")); });
+  assert.equal(zero.phases.start, "fewer sessions than this phase must have");
+  // A browser was seen on, and its door could not be read: nothing noted, nothing counted.
+  await notKnown("reopen saw its browser on and noted neither secret nor path", (recs, results) => { const reopen = rec(recs, "reopen"); reopen.doors = []; reopen.paths = []; results.reopen = counted(reopen); });
+  await notKnown("a door with its secret and without its path", (recs, results) => { rec(recs, "kill").paths = []; results.kill = { ok: false }; });
+  await notKnown("the cookie jar could not be asked at the last look", recs => { rec(recs, "reopen").jarAsked = false; });
+  await notKnown("the phase that is ended hard never asked the jar", recs => { rec(recs, "kill").jarAsked = false; });
+  await notKnown("the phase that is ended hard left no marker that its browser was on", () => { /* the records are whole */ }, RAN, false);
+  await notKnown("the count of a phase and its record differ", (_recs, results) => { results.reopen = { ...results.reopen, doorsNoted: 0 }; });
+  await notKnown("a record that is not there", recs => { recs.kill = null; });
+  await notKnown("a record that is no JSON", recs => { recs.start = "not a record"; });
+  await notKnown("a record that is empty", recs => { recs.start = ""; });
+  await notKnown("a record without one of its lists", recs => { delete (rec(recs, "kill") as Partial<Rec>).sessions; });
+  await notKnown("a record under another phase's name: one file copied over another", recs => { recs.kill = recs.reopen!; });
+  await notKnown("a door that has not a door's form", recs => { rec(recs, "kill").doors = ["short"]; });
+  await notKnown("a code that has not a code's form", (recs, results) => { rec(recs, "start").codes = ["eight or more letters"]; results.start = counted(rec(recs, "start")); });
+  await notKnown("a code that is no text", recs => { rec(recs, "start").codes = [12345678]; });
+  await notKnown("a session that has not a session's form", recs => { rec(recs, "start").sessions = ["x"]; });
+  await notKnown("a phase the table does not know", () => { /* nothing changed */ }, [...RAN, "another"]);
+  await notKnown("the first start did not run", () => { /* nothing changed */ }, ["kill", "reopen"]);
+  await notKnown("no phase ran at all", () => { /* nothing changed */ }, []);
   // Even when not all are known, every whole record's secrets are still handed on, for the search of the result's text.
-  const partly = secretsOfPhases(RAN, reader({ ...records(), reopen: "" }), phase => results()[phase]!, true);
-  assert.equal(partly.known, false);
+  const partly = await notKnown("reopen's record is gone", recs => { recs.reopen = null; });
   assert.ok(Object.values(partly.secrets).includes(DOOR_OF_KILL) && !Object.values(partly.secrets).includes(DOOR_OF_REOPEN));
 });
 
 test("only files whose own bytes are clean reach the upload folder: a log with the first phase's door stays out", async () => {
-  const { secretsOfPhases, publish, listed } = await load();
+  const { publish, listed } = await load();
   const scratch = mkdtempSync(join(tmpdir(), "kept-files-"));
   try {
     const kept = join(scratch, "kept"), upload = join(scratch, "upload");
@@ -94,7 +139,7 @@ test("only files whose own bytes are clean reach the upload folder: a log with t
     put(join("logs", "sign-in.log"), "opening https" + "://claude.com/cai/oauth/authorize?state=made-up-made-up\n");
     put("result-start.json", JSON.stringify({ ok: true }));
     mkdirSync(upload);
-    const known = secretsOfPhases(RAN, reader(records()), phase => results()[phase]!, true);
+    const known = await run();
     const done = publish(kept, upload, { ...known.secrets, ...known.sessions });
     assert.equal(done.copied, 2);
     assert.deepEqual(listed(upload).map(path => path.slice(upload.length + 1)).sort(), [join("logs", "app-reopen.log"), "result-start.json"].sort());
