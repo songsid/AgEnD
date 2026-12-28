@@ -21,6 +21,7 @@
  * the scratch directory (`E2E_PRIVATE`), never to the results: the runner checks that they appear nowhere else.
  */
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +30,10 @@ import { app, BrowserWindow, clipboard, session, webContents } from "electron";
 import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
+import { RawCdp } from "./browser-suite.js";
 import { browserCommandLineProblems, commandLineText, hasSwitchValue } from "./command-lines.js";
 import { reasonRowProblems } from "./layout-checks.js";
+import { AM_I_SIGNED_IN, NOTHING, doorRefused, found, hasSessionForm, readAsked, readReach, refusedAs, sameFound, signedIn, type Reach } from "./reach-checks.js";
 
 const run = promisify(execFile);
 /** AgEnD's default port: a real fleet's. The harness refuses to drive anything on it. */
@@ -120,6 +123,8 @@ async function main(): Promise<void> {
   let pretendUnproven = false;
   /** The secrets of the agent browsers this phase turned on: looked for on screen here, and in every file by the runner. */
   const browserSecrets: string[] = [];
+  /** The value of the dashboard's session cookie, once the browsers phase has read it (S-425): looked for on screen too. */
+  const sessionValues: string[] = [];
   const external: string[] = [];
   let confirmAnswer = false;
   // The narrow phase stands in a long folder name, and a fleet that refuses the sign-in, so that the bar has to show
@@ -192,7 +197,7 @@ async function main(): Promise<void> {
   /** Nothing a screenshot could show carries a code or the token: every page's address, text and form fields. */
   const nothingSecretOnScreen = async (): Promise<boolean> => {
     const token = existsSync(join(home, "web.token")) ? readFileSync(join(home, "web.token"), "utf-8").trim() : "";
-    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets];
+    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets, ...sessionValues];
     let looked = 0;
     for (const contents of webContents.getAllWebContents()) {
       // A view that has loaded nothing yet shows nothing, and would never answer a script.
@@ -471,6 +476,101 @@ async function main(): Promise<void> {
       on?.button === "Turn off" && on.copy && on.notes.length === 2 && on.notes[0]!.includes("--config") && on.notes[1]!.includes("restart the agent's Playwright MCP"), on);
     check("the other agent is untouched", (await rowOf("scratch-two"))?.state === "off" && processesOf("scratch-two").length === 0);
     await capture("05b-browser-on");
+
+    // ── S-425, item 3: from this agent's door, nothing of the dashboard or of the app is in reach ──
+    // The dashboard is open and signed in in this very window while the agent's browser is on. With the door's address
+    // and its secret in hand, and the whole protocol, three things are looked for: the dashboard's page, its session
+    // cookie, and the app's own page.
+    // Loopback is not closed to an agent's browser, so it can open the dashboard's ADDRESS like any site. What it must
+    // not have is the dashboard's session: at that address it is nobody, and is shown the sign-in page.
+    // Nothing here may pass because an answer did not come (reach-checks.ts, tried on made-up answers in the unit
+    // tests): a list that was not given stops the phase, and "refused" is the server's 401 with its own reason.
+    await press("browsers-toggle");
+    await waitFor("the panel to close and the dashboard to show again", panel, view => !view.open && shell.dashboardView.getVisible(), 10_000);
+    // What is looked for is taken from the app itself: this fleet's own session cookie, its name and its value together.
+    // The value never leaves this process: only names and counts are kept.
+    const ownCookie = (await dashboard.session.cookies.get({ url: origin })).find(cookie => cookie.name.startsWith("agend_session_"));
+    const own = readAsked(await inDashboard<string>(AM_I_SIGNED_IN));
+    const appTitle = await inShell<string>("document.title");
+    check("the app's window is open and its dashboard is signed in while the agent's browser is on: it holds this fleet's session cookie, and its own question \"am I signed in\" is answered yes",
+      shell.dashboardView.getVisible() && own !== null && own.at.startsWith(`${origin}/ui`) && signedIn(own) && ownCookie !== undefined && hasSessionForm(ownCookie.value) && appTitle !== "" && (await rowOf("scratch-one"))?.state === "on",
+      { at: own?.at, status: own?.status, ok: own?.ok, cookie: ownCookie?.name ?? "none", appTitle });
+    if (ownCookie === undefined) throw new Error("the dashboard holds no session cookie of this fleet: there is nothing to look for");
+    // From here on no picture is taken while this value is on a page (nothingSecretOnScreen). The runner's search of
+    // the files does not look for it: by Electron's default the app's own cookie file holds it, which is where it belongs.
+    sessionValues.push(ownCookie.value);
+
+    const raw = await RawCdp.open({ cdpEndpoint: first.endpoint, cdpHeaders: { Authorization: `Bearer ${first.secret}` } });
+    if (typeof raw === "number") throw new Error(`the agent's door refused its own secret (${raw})`);
+    /** A command the door must carry out. One that is refused, or gets no answer, stops the phase: with fixed words, none of the door's. */
+    const done = async (method: string, params: Record<string, unknown> = {}, tab?: string): Promise<Record<string, unknown>> => {
+      const reply = await raw.send(method, params, tab, 8_000);
+      if (reply.error !== undefined || reply.result === undefined) throw new Error(`the agent's door did not carry out ${method}`);
+      return reply.result;
+    };
+    /** Everything the door gives: two real lists, or the phase stops. */
+    const reach = async (): Promise<Reach> => {
+      const seen = readReach(await raw.send("Target.getTargets", {}, undefined, 8_000), await raw.send("Storage.getCookies", {}, undefined, 8_000));
+      if (seen === null) throw new Error("the agent's door did not answer with its pages and its cookies as lists");
+      return seen;
+    };
+    const real = { origin, appTitle, cookieName: ownCookie.name, cookieValue: ownCookie.value };
+    const before = await reach();
+    check("from the agent's door, with the whole protocol: no page of the dashboard, no page of the app, and no cookie with the session's name or value. The door does answer, and shows the browser's own page",
+      before.pages.length >= 1 && sameFound(found(before, real), NOTHING), { pages: before.pages.length, cookies: before.cookies.length, found: found(before, real) });
+
+    // The dashboard's address, opened from the agent's browser: it opens, as any site on this computer does, and is
+    // answered as a stranger.
+    const ask = async (tab: string, expression: string): Promise<string | null> => {
+      const read = await raw.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, tab, 8_000);
+      const value = (read.result?.["result"] as { value?: unknown } | undefined)?.value;
+      return read.error === undefined && read.result?.["exceptionDetails"] === undefined && typeof value === "string" ? value : null;
+    };
+    const tabId = String((await done("Target.createTarget", { url: `${origin}/ui` }))["targetId"] ?? "");
+    const tab = String((await done("Target.attachToTarget", { targetId: tabId, flatten: true }))["sessionId"] ?? "");
+    if (tabId === "" || tab === "") throw new Error("the agent's door made no tab to look from");
+    const stranger = await waitFor("the agent's browser to settle on a page at the dashboard's address", async () => readAsked(await ask(tab, AM_I_SIGNED_IN)), seen => seen !== null && seen.at.startsWith(`${origin}/`) && seen.status !== -1, 20_000).catch(() => null);
+    check("the dashboard's address opens in the agent's browser like any site, and there it is nobody: the question \"am I signed in\" is answered 401, for having no session",
+      stranger !== null && stranger.at.startsWith(`${origin}/`) && refusedAs(stranger, "no session"), stranger === null ? "no answer from the page" : { at: stranger.at, status: stranger.status, ok: stranger.ok, why: stranger.why });
+    // AgEnD answers a stranger with the sign-in page at the very address that was asked for; it does not send them to another.
+    check("what it is shown there is the sign-in page, with its field for a code, and not the dashboard", stranger !== null && stranger.signInField && stranger.title !== "" && stranger.title !== appTitle, { at: stranger?.at, title: stranger?.title });
+    const after = await reach();
+    check("having been there, the agent's browser still has no cookie with the session's name or value; and the same look now finds the page that was opened, so it can find one",
+      found(after, real).cookiesByName === 0 && found(after, real).cookiesByValue === 0 && found(after, real).pagesAtDashboard === 1 && after.pages.some(page => page.id === tabId), { found: found(after, real), cookies: after.cookies.length });
+
+    // The control: something is put there on purpose, and the same look has to find it. A made-up value under the
+    // session cookie's own name, in the form a real one has, so that the server looks it up; and the app's title on
+    // the page that is open. The value is made here and is nobody's session.
+    const planted = randomBytes(32).toString("hex");
+    await done("Storage.setCookies", { cookies: [{ name: ownCookie.name, value: planted, domain: "127.0.0.1", path: "/" }] });
+    const retitled = await ask(tab, `(document.title = ${JSON.stringify(appTitle)})`);
+    const control = found(await reach(), { origin, appTitle, cookieName: ownCookie.name, cookieValue: planted });
+    check("the look can fail: a cookie put there under the session's name and a page given the app's title are both found by it",
+      hasSessionForm(planted) && planted !== ownCookie.value && retitled === appTitle && sameFound(control, { pagesAtDashboard: 1, pagesOfApp: 1, cookiesByName: 1, cookiesByValue: 1 }), { control, retitled: retitled === appTitle });
+    // The made-up cookie did reach the server (its answer changes from "no session" to "a session it does not honour"),
+    // and signs nobody in. A cookie that was set but never sent would leave the first answer, and fail here.
+    const withPlanted = readAsked(await ask(tab, AM_I_SIGNED_IN));
+    check("a made-up cookie under the session's name is sent with the question, and signs nobody in: 401, for a session the server does not honour", refusedAs(withPlanted, "a session it does not honour"),
+      withPlanted === null ? "no answer from the page" : { status: withPlanted.status, ok: withPlanted.ok, why: withPlanted.why });
+    await done("Storage.clearCookies");
+    const tabClosed = await done("Target.closeTarget", { targetId: tabId });
+
+    // The app's own page has an address of the app's own. The door refuses to open it, in its own words: an answer
+    // that did not come, or a tab that was made, is not that.
+    const appPage = await raw.send("Target.createTarget", { url: SHELL_PAGE }, undefined, 8_000);
+    const appTabId = String(appPage.result?.["targetId"] ?? "");
+    check("the app's own page cannot be opened from the agent's browser: the door refuses its address in words, and makes no tab",
+      doorRefused(appPage) && appTabId === "", { answer: doorRefused(appPage) ? "refused by the door" : appPage.error === undefined ? "a tab was made" : "another answer" });
+    if (appTabId !== "") await raw.send("Target.closeTarget", { targetId: appTabId });
+    const atTheEnd = await reach();
+    check("afterwards the agent's browser holds nothing of it: no cookie at all, the tab that was opened is gone, and the pages it had before are all still there",
+      tabClosed["success"] === true && atTheEnd.cookies.length === 0 && !atTheEnd.pages.some(page => page.id === tabId) && sameFound(found(atTheEnd, real), NOTHING)
+      && atTheEnd.pages.length >= 1 && before.pages.every(page => atTheEnd.pages.some(still => still.id === page.id)), { pages: atTheEnd.pages.length, pagesBefore: before.pages.length, cookies: atTheEnd.cookies.length, closed: tabClosed["success"] === true });
+    await raw.close();
+    const stillSignedIn = readAsked(await inDashboard<string>(AM_I_SIGNED_IN));
+    check("and the dashboard in the app's window is signed in as before", signedIn(stillSignedIn), { status: stillSignedIn?.status, ok: stillSignedIn?.ok });
+    await press("browsers-toggle");
+    await waitFor("the panel to open again", panel, view => view.open && view.rows.length === 2, 10_000);
     // ── The same at the window's smallest size ──
     shell.window.setSize(640, 420);
     await sleep(800);

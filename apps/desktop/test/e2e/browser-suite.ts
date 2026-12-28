@@ -89,7 +89,7 @@ function browserProcesses(profileDir: string): Array<{ pid: number; line: string
   return found;
 }
 
-interface Door { cdpEndpoint: string; cdpHeaders: { Authorization: string } }
+export interface Door { cdpEndpoint: string; cdpHeaders: { Authorization: string } }
 const doorOf = (session: AgentBrowserSession): Door => (JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: Door }).browser;
 
 /** A WebSocket attempt: the open socket, or the HTTP status it was refused with (0: nothing answered). */
@@ -103,7 +103,7 @@ function dial(url: string, headers: Record<string, string>): Promise<WebSocket |
 }
 
 /** A bare protocol client, for what Playwright MCP has no tool for. One command at a time. */
-class RawCdp {
+export class RawCdp {
   #id = 0;
   private constructor(readonly socket: WebSocket) {}
   static async open(door: Door): Promise<RawCdp | number> {
