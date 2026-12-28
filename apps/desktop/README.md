@@ -203,6 +203,48 @@ and from the person's own browser, and it is **off until a person turns it on**.
     shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
     Windows run fails when the two lists together are not exactly what the pinned server offers (run 51392327861:
     they are).
+  - **AgEnD reads what Claude Code reports about its own tools at the start of each such message, and ends the
+    message if the report is not what it should be.** While an agent's browser is on, the worker reads Claude
+    Code's start report as it comes. The message is ended at once, with the whole program tree, when the report
+    names a browser tool that is not one of the sixteen (one of the nine, a tool on neither list, or a browser tool
+    of any other server), when it shows the browser's server in a state that is neither connected nor failed, or
+    when the model or a tool speaks before any report came. The person reads why, and the message is never run
+    again by itself. A server shown as failed offers nothing, so that message runs, without a browser.
+    - **Nothing of an ended message's answer stays.** Whatever text had come before the end is dropped, however the
+      output was cut into pieces, and the agent's next message goes on in the conversation it had before this one.
+      The reason wins over a cancel or the time limit that crossed it, and is what the chat shows, also after an
+      import of the conversation.
+    - **The end is called finished only when it is established: the kill of the whole tree succeeded, and the
+      program's own exit was seen.** A kill that ends with an error or gives no answer is tried once more, but never
+      once the program has ended (its number may be another program's by then); after that the program alone is
+      ended, which leaves whatever it had started. In every other case the message is not called finished: the
+      agent stays blocked until a person has looked at its Windows processes, and the turn says that first and the
+      reason after it. That includes a program that ends by itself in the moment it is stopped: its own exit says
+      nothing about what it had started, and neither does its closed output, because a program on pipes of its own
+      (an MCP server is one) holds none of it. (A cancel and the time limit still free the agent once the program
+      is gone, as before.) **After an unknown end the program may still be running:** AgEnD's worker has ended by
+      then, so nothing reads that program's output any more and nothing will stop it. That is what the person looks
+      for before unlocking the agent.
+    - The last line of the output is judged too, when it has no line end; every line that is a JSON object is read,
+      and a line longer than 256 KB before any report counts as no report, whichever way the output arrives.
+    - **It acts at the start of a message, not before the model's first turn.** Claude Code prints its report only
+      after it has read its prompt (with nothing on its input it prints none and gives up after 3 seconds), and it
+      asks the model right after the report: about 20 ms later in the runs measured, which had no account. The
+      worker ends the program on the very read that finds the problem; a tool call needs the model's whole answer
+      first. That is a margin and not a rule.
+    - **The guard sees the start only. After the start, the two lists in the arguments are what holds,** as before
+      it. By its documentation Claude Code also takes a changed tool list during such a run, and starts a server
+      again that exited.
+    - **With the browser off the guard does not run.** AgEnD attached nothing then, and a Playwright that a person
+      added by hand, as the `browser` skill describes, goes on working.
+    - Measured on GitHub's Windows machine with Claude Code 2.1.355 and nobody signed in (run 52242439944): six
+      reports in seven starts, each with the server connected and its sixteen tools; the seventh start was the one
+      without input. A report waited for a server that started 8 seconds late. **Not measured:** a server that
+      never comes, and a start with a signed-in account.
+    - It does not cover tools that are no browser tools, a tool that a server adds after the report, or a Claude
+      Code that reports one list and uses another. And "the whole tree" is what `taskkill /T` finds: it follows
+      each program to the ones it started, so a program whose own parent has already ended is not found. The
+      browser's server is started by Claude Code itself, so this does not concern it today.
   - **Whether this computer's Claude Code can be given a browser is read from AgEnD's kept detection of the CLIs,
     by one function that both sides use** (`agentBrowserDetection`, in the rule file the shell keeps a copy of).
     AgEnD attaches a browser only on its "yes": Claude Code could run at the last detection, is not signed out,
@@ -305,10 +347,11 @@ browser runs as the person, and the protocol that drives it controls everything 
   the browser's server as connected (run 52231425515, on a side branch that holds this code unchanged; behind the
   door stood a stand-in, not a browser). It then ended with "Not logged in". What AgEnD relies on for a signed-in
   start is narrow: that the nine names it passes as `--disallowedTools` stay denied whatever an account's or an
-  organisation's settings say. Claude Code's page on permissions says so for the version tested (read on
-  2026-12-28: "If a tool is denied at any level, no other level can allow it", and "`--disallowedTools` can add
-  restrictions beyond what managed settings define"). An older Claude Code may differ, and the same page calls
-  settings that come from a server a control on the client's side that a session does not always apply.
+  organisation's settings say. Claude Code's page on permissions says so, as read on 2026-12-28: "If a tool is
+  denied at any level, no other level can allow it", and "`--disallowedTools` can add restrictions beyond what
+  managed settings define". The page names no version, and an older Claude Code may differ. On settings that an
+  organisation delivers from a server, the same page says: "Server-managed settings are a client-side control",
+  and points to cases where a session does not apply them.
   **Not shown in any run:** a signed-in start, a model's own turn, the real Claude Code behind AgEnD's own worker
   (the worker's way to those arguments is shown with the stand-in, the arguments' effect with the real program,
   never the two together), and a real Claude Code using a real page.

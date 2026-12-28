@@ -54,6 +54,118 @@ export const AGENT_BROWSER_DENIED_TOOLS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * S-599: why AgEnD ends a message at its start, after reading what Claude Code reports about its own tools.
+ *   - "tool": the report names a browser tool that is not one of the sixteen. `tool` is its name when that name is
+ *     plain enough to show to a person (it comes from another program), and "" otherwise
+ *   - "not-ready": the report shows this message's browser server in a state that is neither connected nor failed
+ *     (still starting, or a state this code does not know). Its tools could come after the report
+ *   - "no-report": nobody knows what is offered. The model or a tool spoke before any report, or the report has no
+ *     tool list, no list of servers, or does not name this message's browser server
+ */
+export type AgentBrowserStartEnd = { reason: "tool"; tool: string } | { reason: "not-ready" } | { reason: "no-report" };
+export function isAgentBrowserStartEnd(value: unknown): value is AgentBrowserStartEnd {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const end = value as { reason?: unknown; tool?: unknown }, keys = Object.keys(end);
+  if (end.reason === "tool") return keys.length === 2 && typeof end.tool === "string" && (end.tool === "" || SHOWN_TOOL_NAME.test(end.tool));
+  return (end.reason === "not-ready" || end.reason === "no-report") && keys.length === 1;
+}
+/** A tool's name as it may be shown to a person: letters, digits, `_` and `-`, of a limited length. */
+const SHOWN_TOOL_NAME = /^[A-Za-z0-9_-]{1,96}$/;
+
+/**
+ * The rule for one start report of Claude Code (its `system`/`init` event), for a message whose agent browser is on.
+ * `serverName` is this message's own browser server (`agend_browser_<12 hex>`). Null: the message may go on.
+ *   - Every tool of that server must be one of the sixteen. One rule catches the nine denied tools and a tool that
+ *     is on neither list (a newer Playwright MCP, say: `--allowedTools` does not hide a tool).
+ *   - A browser tool of ANY other server (a name with `__browser_` in it) ends the message too: Playwright that
+ *     arrived another way, past the two lists AgEnD passes.
+ *   - The server must be shown as connected or as failed, in every row that has its name (a report that named it
+ *     twice, once failed and once still starting, is not ready). A failed server offers nothing, now or later, so
+ *     the message runs without a browser; any tool of it that the report names all the same is judged like every
+ *     other.
+ * THE GUARD SEES THE START ONLY. Claude Code also takes a changed tool list during a run, and starts a server again
+ * that exited. After the start, the two lists in the arguments are what holds, as before this guard.
+ */
+export function agentBrowserStartReport(report: unknown, serverName: string): AgentBrowserStartEnd | null {
+  const event = typeof report === "object" && report !== null && !Array.isArray(report) ? report as { tools?: unknown; mcp_servers?: unknown } : null;
+  if (event === null || !Array.isArray(event.tools) || !Array.isArray(event.mcp_servers)) return { reason: "no-report" };
+  const own = `mcp__${serverName}__`;
+  for (const name of event.tools as unknown[]) {
+    if (typeof name !== "string") return { reason: "no-report" };
+    const tool = name.startsWith(own) ? name.slice(own.length) : name.includes("__browser_") ? name : null;
+    if (tool === null || (name.startsWith(own) && AGENT_BROWSER_TOOLS.includes(tool))) continue;
+    return { reason: "tool", tool: SHOWN_TOOL_NAME.test(tool) ? tool : "" };
+  }
+  const rows = (event.mcp_servers as unknown[]).filter(entry => typeof entry === "object" && entry !== null && (entry as { name?: unknown }).name === serverName) as Array<{ status?: unknown }>;
+  if (rows.length === 0) return { reason: "no-report" };
+  return rows.every(row => row.status === "connected" || row.status === "failed") ? null : { reason: "not-ready" };
+}
+
+/** How long a line of Claude Code's output may be, in bytes, before any report has come: 256 KB. A longer one counts as no report. */
+export const AGENT_BROWSER_REPORT_LINE_LIMIT = 256 * 1024;
+/**
+ * Reads Claude Code's output as it comes, for a message whose agent browser is on, and says when the message must
+ * end (S-599). `read` takes each piece of output in order; `end` is called once when the output has ended. Each
+ * answers an end, once, or null. What they answer depends on the output alone, never on how it was cut into pieces.
+ *   - Every line that is a JSON object is looked at, the last one too when no line end follows it (`end`).
+ *   - Every start report is judged by the rule above, also a second one.
+ *   - Lines that are no report (a warning, another event of the system) are passed over.
+ *   - An `assistant` or `user` event before any report ends the message: the model or a tool is already speaking,
+ *     and nobody has said what is offered. So does a line longer than the limit, ended or not, before any report.
+ *   - A program that ends by itself before any report, without the model having spoken, is not this reader's
+ *     matter: nothing is found then, and its own error is shown.
+ * It acts AT THE START of a message, not before the model's first turn: Claude Code prints its report only after
+ * it has read its prompt (with nothing on its input it prints none and gives up after 3 seconds), and it asks the
+ * model right after the report. The caller therefore ends the program on the same call that returns an end.
+ */
+export function agentBrowserStartGuard(serverName: string): { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } {
+  let pending = "", reported = false, ended = false;
+  const done = (end: AgentBrowserStartEnd): AgentBrowserStartEnd => { ended = true; pending = ""; return end; };
+  /** One whole line. Null: nothing to end for. */
+  const judge = (line: string): AgentBrowserStartEnd | null => {
+    if (!reported && Buffer.byteLength(line) > AGENT_BROWSER_REPORT_LINE_LIMIT) return { reason: "no-report" };
+    let event: { type?: unknown; subtype?: unknown } | null = null;
+    try { const parsed: unknown = JSON.parse(line); if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) event = parsed as { type?: unknown; subtype?: unknown }; } catch { /* not an event */ }
+    if (event === null) return null;
+    if (event.type === "system" && event.subtype === "init") { reported = true; return agentBrowserStartReport(event, serverName); }
+    return !reported && (event.type === "assistant" || event.type === "user") ? { reason: "no-report" } : null;
+  };
+  return {
+    read(chunk: string): AgentBrowserStartEnd | null {
+      if (ended) return null;
+      pending += chunk;
+      for (let at = pending.indexOf("\n"); at >= 0; at = pending.indexOf("\n")) {
+        const line = pending.slice(0, at);
+        pending = pending.slice(at + 1);
+        const end = judge(line);
+        if (end !== null) return done(end);
+      }
+      // A line that has not ended yet and is already too long: the same answer as when its end comes.
+      return !reported && Buffer.byteLength(pending) > AGENT_BROWSER_REPORT_LINE_LIMIT ? done({ reason: "no-report" }) : null;
+    },
+    end(): AgentBrowserStartEnd | null {
+      if (ended) return null;
+      const last = pending;
+      ended = true; pending = "";
+      return last === "" ? null : judge(last);
+    },
+  };
+}
+
+/**
+ * What a person reads when a message was ended by that guard, in English. AgEnD's own side shows it in the fleet's
+ * language (`windows.agent_browser_guard.*` in locale.ts, with the same three cases); this text is what is kept
+ * with the turn. The tool's name is shown only when the rule found it plain enough.
+ */
+export function agentBrowserStartEndText(end: AgentBrowserStartEnd): string {
+  const tail = "The message was not answered and will not be sent again by itself.";
+  if (end.reason === "not-ready") return `AgEnD stopped this message at its start: this agent's browser was not ready. ${tail} Send it again. If this keeps happening, turn this agent's browser off.`;
+  const off = "To go on, turn this agent's browser off and send it again.";
+  if (end.reason === "no-report") return `AgEnD stopped this message at its start: Claude Code did not say which tools it has, so AgEnD cannot tell what the agent's browser offers. ${tail} ${off}`;
+  return `AgEnD stopped this message at its start: Claude Code was offered a browser tool that is not on AgEnD's list${end.tool ? ` (${end.tool})` : ""}. ${tail} ${off}`;
+}
+
+/**
  * What AgEnD's kept detection of this computer's CLIs says about giving Claude Code a browser. One reading for both
  * sides: AgEnD attaches a browser only on "yes", and the desktop app's panel offers On only on "yes" and shows the
  * other answers as what to do. So the panel cannot promise what AgEnD then withholds.

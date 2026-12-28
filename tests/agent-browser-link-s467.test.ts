@@ -5,14 +5,15 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal, detectionRow,
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_REPORT_LINE_LIMIT, agentBrowserDetection, agentBrowserRefusal, agentBrowserStartEndText, agentBrowserStartGuard, agentBrowserStartReport, detectionRow, isAgentBrowserStartEnd,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
   agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
   validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
 } from "../src/agent-browser-link.js";
 import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
-import { nativeCliEnvironment, probeNativeClis } from "../src/windows-cli-worker.js";
+import { endOwnedProcessTree, guardProgramOutput, nativeCliEnvironment, nativeTaskEndIsKnown, probeNativeClis, type TreeKill } from "../src/windows-cli-worker.js";
+import { spawn, type ChildProcess } from "node:child_process";
 import { nativeInstanceName } from "../src/native-instance-registry.js";
 
 const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
@@ -504,5 +505,377 @@ describe("S-599: one way to find a row in the kept detection, and \"too old\" on
     expect(agentBrowserDetection(kept([row({}, { mcp: false, denyTools: undefined })]))).toBe("too-old");
     // And a yes needs both said outright.
     expect(agentBrowserDetection(kept([row()]))).toBe("yes");
+  });
+});
+
+describe("S-599: the guard that reads Claude Code's start report, for a message whose agent browser is on", () => {
+  const SERVER = "agend_browser_0123456789ab", own = (tool: string): string => `mcp__${SERVER}__${tool}`;
+  const sixteen = AGENT_BROWSER_TOOLS.map(own);
+  /** A start report as Claude Code 2.1.355 prints it (run 52231425515): its tools, and each server with its state. */
+  const report = (tools: unknown = ["Read", "Bash", ...sixteen], servers: unknown = [{ name: SERVER, status: "connected" }]): Record<string, unknown> =>
+    ({ type: "system", subtype: "init", session_id: "s", tools, mcp_servers: servers });
+  const judge = (value: unknown) => agentBrowserStartReport(value, SERVER);
+
+  it("exactly the sixteen, with the server connected, lets the message go on", () => {
+    expect(judge(report())).toBeNull();
+    // Fewer than sixteen is no violation: nothing is offered that is not allowed.
+    expect(judge(report(["Read", ...sixteen.slice(0, 3)]))).toBeNull();
+  });
+
+  it("a tool of the browser's server that is not one of the sixteen ends the message: a denied one, and one on neither list", () => {
+    for (const denied of AGENT_BROWSER_DENIED_TOOLS) expect(judge(report([...sixteen, own(denied)])), denied).toEqual({ reason: "tool", tool: denied });
+    expect(judge(report([...sixteen, own("browser_new_thing")]))).toEqual({ reason: "tool", tool: "browser_new_thing" });
+    // Also a tool of that server that is no browser_ name at all.
+    expect(judge(report([own("shell")]))).toEqual({ reason: "tool", tool: "shell" });
+  });
+
+  it("a browser tool of any other server ends the message too; another server's other tools do not", () => {
+    expect(judge(report([...sixteen, "mcp__playwright__browser_navigate"]))).toEqual({ reason: "tool", tool: "mcp__playwright__browser_navigate" });
+    expect(judge(report([...sixteen, "mcp__agend_browser_ffffffffffff__browser_click"]))).toEqual({ reason: "tool", tool: "mcp__agend_browser_ffffffffffff__browser_click" });
+    expect(judge(report([...sixteen, "mcp__agend_native_0123456789ab__send_to_instance", "mcp__files__read"]))).toBeNull();
+  });
+
+  it("a tool's name is shown only when it is plain: letters, digits, _ and -, of a limited length", () => {
+    for (const odd of ["browser_<b>&x y", "browser_\u0007", `browser_${"a".repeat(200)}`, "browser_\u202eabc"]) expect(judge(report([...sixteen, own(odd)])), JSON.stringify(odd)).toEqual({ reason: "tool", tool: "" });
+    expect(judge(report([...sixteen, "mcp__evil server__browser_x"]))).toEqual({ reason: "tool", tool: "" });
+  });
+
+  it("the server's state: connected and failed let the message go on, anything else is not ready", () => {
+    // A failed server offers nothing, now or later: the message runs without a browser.
+    expect(judge(report(["Read", "Bash"], [{ name: SERVER, status: "failed" }]))).toBeNull();
+    // Failed, and the report names tools of it all the same: they are judged like every other.
+    expect(judge(report(["Read", ...sixteen], [{ name: SERVER, status: "failed" }]))).toBeNull();
+    expect(judge(report([own("browser_evaluate")], [{ name: SERVER, status: "failed" }]))).toEqual({ reason: "tool", tool: "browser_evaluate" });
+    for (const status of ["pending", "needs-auth", "disabled", "", undefined, null, 5, true]) expect(judge(report(undefined, [{ name: SERVER, status }])), String(status)).toEqual({ reason: "not-ready" });
+    // A tool that is not allowed is named before the state is looked at.
+    expect(judge(report([own("browser_evaluate")], [{ name: SERVER, status: "pending" }]))).toEqual({ reason: "tool", tool: "browser_evaluate" });
+    // A report that names the server more than once: every row of that name counts, in whatever order.
+    for (const rows of [["failed", "pending"], ["pending", "failed"], ["connected", "pending"], ["connected", undefined]])
+      expect(judge(report(undefined, rows.map(status => ({ name: SERVER, status })))), rows.join()).toEqual({ reason: "not-ready" });
+    expect(judge(report(undefined, [{ name: SERVER, status: "failed" }, { name: SERVER, status: "connected" }, { name: "other", status: "pending" }]))).toBeNull();
+  });
+
+  it("a report that does not say what is offered is no report: no tool list, no servers, this server not named, another shape", () => {
+    for (const tools of [undefined, null, "Read", {}, [5], [null]]) expect(judge({ ...report(), tools }), JSON.stringify(tools)).toEqual({ reason: "no-report" });
+    for (const servers of [undefined, null, {}, [], [null], [{ name: "agend_browser_ffffffffffff", status: "connected" }], [{ status: "connected" }]]) expect(judge({ ...report(), mcp_servers: servers }), JSON.stringify(servers)).toEqual({ reason: "no-report" });
+    for (const other of [null, undefined, "init", 5, [], [report()]]) expect(judge(other), JSON.stringify(other)).toEqual({ reason: "no-report" });
+  });
+
+  it("the three ends and nothing else are an end; the name in one must be plain", () => {
+    for (const end of [{ reason: "tool", tool: "browser_evaluate" }, { reason: "tool", tool: "" }, { reason: "not-ready" }, { reason: "no-report" }]) expect(isAgentBrowserStartEnd(end), JSON.stringify(end)).toBe(true);
+    for (const other of [null, undefined, "tool", [], {}, { reason: "tool" }, { reason: "tool", tool: 5 }, { reason: "tool", tool: "a b" }, { reason: "tool", tool: "<b>" }, { reason: "tool", tool: "x", more: 1 }, { reason: "not-ready", tool: "x" }, { reason: "other" }])
+      expect(isAgentBrowserStartEnd(other), JSON.stringify(other)).toBe(false);
+  });
+
+  describe("reading the output as it comes", () => {
+    const line = (event: unknown): string => `${JSON.stringify(event)}\n`;
+    const assistant = { type: "assistant", message: { content: [{ type: "text", text: "hello" }] } };
+    const read = (pieces: string[]) => { const guard = agentBrowserStartGuard(SERVER); return pieces.map(piece => guard.read(piece)); };
+
+    it("a good report, then the model: nothing ends", () => {
+      expect(read([line(report()), line(assistant), line({ type: "result", subtype: "success" })])).toEqual([null, null, null]);
+    });
+
+    it("the report in two pieces, after lines that are no report: it is found all the same", () => {
+      const bad = line(report([...sixteen, own("browser_new_thing")])), good = line(report());
+      expect(read(["Warning: something\n", line({ type: "system", subtype: "hook_started" }), bad.slice(0, 40), bad.slice(40)])).toEqual([null, null, null, { reason: "tool", tool: "browser_new_thing" }]);
+      expect(read(["not json\n{\"type\":\"system\"}\n" + good.slice(0, 10), good.slice(10, 200), good.slice(200)])).toEqual([null, null, null]);
+      // Two events in one piece: the report is found in the very read that holds it.
+      expect(read([line({ type: "system", subtype: "other" }) + bad + line(assistant)])).toEqual([{ reason: "tool", tool: "browser_new_thing" }]);
+    });
+
+    it("the model or a tool speaking before any report ends the message; a program that only ends does not", () => {
+      expect(read([line(assistant)])).toEqual([{ reason: "no-report" }]);
+      expect(read([line({ type: "user", message: { content: [] } })])).toEqual([{ reason: "no-report" }]);
+      expect(read([line({ type: "system", subtype: "warning" }), line(assistant)])).toEqual([null, { reason: "no-report" }]);
+      // An error of Claude Code before any report is its own end: the guard adds nothing.
+      expect(read([line({ type: "result", subtype: "error_during_execution", is_error: true }), "Error: no input\n"])).toEqual([null, null]);
+    });
+
+    it("every report is judged, also a second one", () => {
+      expect(read([line(report()), line(assistant), line(report([...sixteen, own("browser_evaluate")]))])).toEqual([null, null, { reason: "tool", tool: "browser_evaluate" }]);
+      expect(read([line(report()), line(report(undefined, [{ name: SERVER, status: "pending" }]))])).toEqual([null, { reason: "not-ready" }]);
+    });
+
+    it("a first line that does not end within the limit is no report; after a report passed, a long line is only a long answer", () => {
+      const guard = agentBrowserStartGuard(SERVER), half = "x".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT / 2);
+      expect(guard.read(half)).toBeNull();
+      expect(guard.read(half)).toBeNull();
+      expect(guard.read("x")).toEqual({ reason: "no-report" });
+      const later = agentBrowserStartGuard(SERVER);
+      expect(later.read(line(report()))).toBeNull();
+      expect(later.read("y".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT + 10))).toBeNull();
+    });
+
+    it("an end is said once; after it nothing more is read", () => {
+      const guard = agentBrowserStartGuard(SERVER);
+      expect(guard.read(line(assistant))).toEqual({ reason: "no-report" });
+      expect(guard.read(line(report([own("browser_evaluate")])))).toBeNull();
+      expect(guard.end()).toBeNull();
+    });
+
+    it("the last line counts also without a line end: it is judged when the output ends", () => {
+      const last = (...pieces: string[]) => { const guard = agentBrowserStartGuard(SERVER); for (const piece of pieces) expect(guard.read(piece)).toBeNull(); return guard.end(); };
+      // The model speaking with no report, as the last thing printed.
+      expect(last(JSON.stringify(assistant))).toEqual({ reason: "no-report" });
+      // A wrong report as the last thing printed, the first one and a second one.
+      expect(last(JSON.stringify(report([...sixteen, own("browser_evaluate")])))).toEqual({ reason: "tool", tool: "browser_evaluate" });
+      expect(last(line(report()), line(assistant), JSON.stringify(report([...sixteen, own("browser_new_thing")])))).toEqual({ reason: "tool", tool: "browser_new_thing" });
+      // A good last line, a line that is no event, and nothing at all end nothing.
+      expect(last(JSON.stringify(report()))).toBeNull();
+      expect(last(line(report()), "Error: something")).toBeNull();
+      expect(last()).toBeNull();
+      // After the end of the output nothing more is said.
+      const guard = agentBrowserStartGuard(SERVER);
+      expect(guard.end()).toBeNull();
+      expect(guard.read(line(assistant))).toBeNull();
+    });
+
+    it("a report is found however its line is written: no word in it is looked for before it is read as JSON", () => {
+      // The same report with its `subtype` written in escapes, and with the keys in another order and spaces between.
+      const escaped = `{"mcp_servers":[{"name":"${SERVER}","status":"connected"}], "tools" : ["${own("browser_evaluate")}"], "subtype":"\\u0069nit","type":"system"}`;
+      expect(JSON.parse(escaped).subtype).toBe("init");
+      const guard = agentBrowserStartGuard(SERVER);
+      expect(guard.read(line(report()))).toBeNull();
+      expect(guard.read(`${escaped}\n`)).toEqual({ reason: "tool", tool: "browser_evaluate" });
+    });
+
+    it("the same output gives the same answer however it is cut into pieces, the end of the output included", () => {
+      const long = "x".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT + 1), bad = report([...sixteen, own("browser_new_thing")]);
+      const outputs: Array<[string, string]> = [
+        ["a good report and an answer", line(report()) + line(assistant) + line({ type: "result", subtype: "success" })],
+        ["a wrong report after a warning", "Warning: x\r\n" + line(bad) + line(assistant)],
+        ["the model before any report", line({ type: "system", subtype: "other" }) + line(assistant) + line(report())],
+        ["a second, wrong report", line(report()) + line(assistant) + line(bad)],
+        ["a wrong report with no line end", line(report()) + JSON.stringify(bad)],
+        ["the model with no report and no line end", JSON.stringify(assistant)],
+        ["a line beyond the limit, then its end and a good report", `${long}\n${line(report())}`],
+        ["a line beyond the limit with no end", long],
+        ["a line of exactly the limit, then a good report", `${"y".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT)}\n${line(report())}`],
+        ["a long line after a good report", line(report()) + `${long}\n` + line(assistant)],
+        ["characters of more than one byte, up to the limit in bytes", `${"\u00e9".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT / 2)}\n${line(report())}`],
+        ["characters of more than one byte, one over the limit in bytes", `${"\u00e9".repeat(AGENT_BROWSER_REPORT_LINE_LIMIT / 2)}x\n${line(report())}`],
+        ["a program that only ends", line({ type: "result", subtype: "error_during_execution", is_error: true }) + "Error: no input"],
+      ];
+      /** The first end that is said, by the reads or by the end of the output. */
+      const answer = (pieces: string[]) => { const guard = agentBrowserStartGuard(SERVER); for (const piece of pieces) { const end = guard.read(piece); if (end) return end; } return guard.end(); };
+      const cut = (text: string, sizes: number[]): string[] => { const pieces: string[] = []; for (let at = 0, turn = 0; at < text.length; turn += 1) { const size = sizes[turn % sizes.length]!; pieces.push(text.slice(at, at + size)); at += size; } return pieces; };
+      const expected: Record<string, unknown> = {
+        "a good report and an answer": null, "a wrong report after a warning": { reason: "tool", tool: "browser_new_thing" }, "the model before any report": { reason: "no-report" },
+        "a second, wrong report": { reason: "tool", tool: "browser_new_thing" }, "a wrong report with no line end": { reason: "tool", tool: "browser_new_thing" }, "the model with no report and no line end": { reason: "no-report" },
+        "a line beyond the limit, then its end and a good report": { reason: "no-report" }, "a line beyond the limit with no end": { reason: "no-report" }, "a line of exactly the limit, then a good report": null,
+        "a long line after a good report": null, "characters of more than one byte, up to the limit in bytes": null, "characters of more than one byte, one over the limit in bytes": { reason: "no-report" }, "a program that only ends": null,
+      };
+      for (const [name, text] of outputs) {
+        const whole = answer([text]);
+        expect(whole, name).toEqual(expected[name]);
+        // Cut after every line end, into pieces of uneven sizes, into halves at every tenth of its length, and (short ones) by single characters.
+        const ways: string[][] = [text.split(/(?<=\n)/), cut(text, [7, 1, 4096, 13]), cut(text, [65_536]), cut(text, [AGENT_BROWSER_REPORT_LINE_LIMIT, 1]), cut(text, [1, AGENT_BROWSER_REPORT_LINE_LIMIT])];
+        for (let tenth = 1; tenth < 10; tenth += 1) { const at = Math.floor(text.length * tenth / 10); ways.push([text.slice(0, at), text.slice(at)]); }
+        if (text.length < 5000) ways.push([...text]);
+        for (const pieces of ways) { expect(pieces.join("")).toBe(text); expect(answer(pieces), `${name}, in ${pieces.length} pieces`).toEqual(whole); }
+      }
+    });
+  });
+
+  it("what the person reads: at its start, not answered, never sent again by itself, and what to do", () => {
+    const texts = [agentBrowserStartEndText({ reason: "tool", tool: "browser_evaluate" }), agentBrowserStartEndText({ reason: "tool", tool: "" }), agentBrowserStartEndText({ reason: "no-report" }), agentBrowserStartEndText({ reason: "not-ready" })];
+    for (const text of texts) {
+      expect(text).toMatch(/^AgEnD stopped this message at its start: /);
+      expect(text).toContain("The message was not answered and will not be sent again by itself.");
+      expect(text).not.toMatch(/before the model/i);
+    }
+    expect(texts[0]).toContain("a browser tool that is not on AgEnD's list (browser_evaluate).");
+    expect(texts[1]).toContain("a browser tool that is not on AgEnD's list. ");
+    expect(texts[2]).toContain("Claude Code did not say which tools it has");
+    // A browser that was not ready: sending again may help, so that comes first.
+    expect(texts[3]).toMatch(/this agent's browser was not ready\. .* Send it again\. If this keeps happening, turn this agent's browser off\.$/);
+    for (const text of texts.slice(0, 3)) expect(text).toMatch(/To go on, turn this agent's browser off and send it again\.$/);
+  });
+});
+
+describe("S-599: ending the program a worker started, and when its end may be called finished", () => {
+  /** `taskkill`'s exit code for a process that is not there: an error like any other (simulated; never asked of a real system). */
+  const NOT_FOUND = 128;
+  /** A stand-in for the tree: what each `taskkill` answers, and when the root is gone. */
+  const tree = (codes: Array<number | null>, root: { goneAfterKill?: number; goneAfterRootKill?: boolean; goneFromStart?: boolean } = {}) => {
+    const seen = { taskkills: 0, rootKills: 0, waits: 0 };
+    let gone = root.goneFromStart === true;
+    return { seen, host: {
+      taskkill: async () => { const code = codes[seen.taskkills] ?? null; seen.taskkills += 1; if (code === 0 || root.goneAfterKill === seen.taskkills) gone = true; return code; },
+      killRoot: () => { seen.rootKills += 1; if (root.goneAfterRootKill) gone = true; },
+      rootExited: () => gone,
+      wait: async () => { seen.waits += 1; },
+    } };
+  };
+
+  it("the first taskkill is started before the call gives control back", () => {
+    const one = tree([0]);
+    void endOwnedProcessTree(one.host);
+    expect(one.seen.taskkills).toBe(1);
+  });
+
+  it("a taskkill that succeeds is the end; one that ends with an error or gives no answer is tried once more", async () => {
+    const first = tree([0]);
+    expect(await endOwnedProcessTree(first.host)).toBe("killed");
+    expect(first.seen).toMatchObject({ taskkills: 1, rootKills: 0 });
+    for (const failure of [1, 5, NOT_FOUND, null]) {
+      const second = tree([failure, 0]);
+      expect(await endOwnedProcessTree(second.host), String(failure)).toBe("killed");
+      expect(second.seen).toMatchObject({ taskkills: 2, rootKills: 0 });
+    }
+  });
+
+  it("a started kill that ends with an error twice, with the program still there: the root alone is ended, and that is not the tree's end", async () => {
+    // The case the review asked for: taskkill runs, says no, and the CLI lives on. Before S-599 nothing looked at that.
+    for (const failure of [1, NOT_FOUND]) {
+      const live = tree([failure, failure], { goneAfterRootKill: true });
+      expect(await endOwnedProcessTree(live.host), String(failure)).toBe("failed");
+      expect(live.seen).toMatchObject({ taskkills: 2, rootKills: 1 });
+    }
+    // No answer at all, twice, and a root that cannot be ended either: it is waited for, for a bounded time.
+    const stuck = tree([null, null]);
+    expect(await endOwnedProcessTree(stuck.host)).toBe("failed");
+    expect(stuck.seen).toMatchObject({ taskkills: 2, rootKills: 1, waits: 30 });
+    expect(stuck.host.rootExited()).toBe(false);
+  });
+
+  it("once the root has ended, taskkill is never called again: its number may be another program's by then", async () => {
+    // The first try fails or gives no answer, and the root ends meanwhile: no second try, although it would \"succeed\".
+    for (const first of [1, 5, NOT_FOUND, null]) {
+      const ended = tree([first, 0], { goneAfterKill: 1 });
+      expect(await endOwnedProcessTree(ended.host), String(first)).toBe("failed");
+      expect(ended.seen, String(first)).toMatchObject({ taskkills: 1, rootKills: 0 });
+    }
+  });
+
+  it("\"no such process\" is an error like any other: a root that had ended by itself says nothing about what it had started", async () => {
+    const gone = tree([NOT_FOUND], { goneFromStart: true });
+    expect(await endOwnedProcessTree(gone.host)).toBe("failed");
+    expect(gone.seen).toMatchObject({ taskkills: 1, rootKills: 0 });
+  });
+
+  it("a program that ends by itself in the moment the guard stops it, while something it started on pipes of its own lives on: unknown, and blocked", async () => {
+    // The root is gone when taskkill looks, so no kill of the tree succeeds. Its output has closed all the same: what
+    // it started holds pipes of its own (an MCP server does), and so neither the root's exit nor its closed output
+    // says anything about that program. Nobody may call such a message finished.
+    for (const answer of [NOT_FOUND, 1, null]) {
+      const gone = tree([answer, 0], { goneFromStart: true });
+      const treeKill = await endOwnedProcessTree(gone.host);
+      expect(treeKill, String(answer)).toBe("failed");
+      expect(gone.seen, String(answer)).toMatchObject({ taskkills: 1, rootKills: 0 });
+      expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill }), String(answer)).toBe(false);
+    }
+    // And when the root's exit was seen before any kill could be started at all: no kill was made, and that is not known either.
+    expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill: null })).toBe(false);
+  });
+
+  describe("a real program's two pipes, through the lines the worker uses for them", () => {
+    const SERVER = "agend_browser_0123456789ab", own = AGENT_BROWSER_TOOLS.map(tool => `mcp__${SERVER}__${tool}`);
+    const report = (tools: string[]): string => JSON.stringify({ type: "system", subtype: "init", session_id: "s", tools, mcp_servers: [{ name: SERVER, status: "connected" }] });
+    const good = report(own), bad = report([...own, `mcp__${SERVER}__browser_new_thing`]);
+    /** A Node program that writes what its script says and then, if the script keeps it, goes on running: 20 seconds at most, by its own timer. */
+    const program = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["ignore", "pipe", "pipe"] });
+    const running = (child: ChildProcess): boolean => child.exitCode === null && child.signalCode === null;
+    /**
+     * What the guard says of that program's output, whether the program was still running at that moment, and what was
+     * passed on from each pipe (read when asked, so also what came later). Null end: the program ended, or 10 seconds
+     * passed, with nothing said. `guarded: false`: no guard at all, as for a message without a browser.
+     */
+    const watch = (child: ChildProcess, guarded = true) => new Promise<{ end: unknown; alive: boolean; out: () => string; err: () => string; code: () => number | null }>(resolve => {
+      const passed = { stdout: "", stderr: "" };
+      let said = false;
+      const answer = (end: unknown): void => { if (said) return; said = true; clearTimeout(limit); resolve({ end, alive: running(child), out: () => passed.stdout, err: () => passed.stderr, code: () => child.exitCode }); };
+      const limit = setTimeout(() => answer(null), 10_000);
+      guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, guarded ? agentBrowserStartGuard(SERVER) : undefined, end => answer(end), (pipe, chunk) => { passed[pipe] += chunk; });
+      child.on("close", () => setImmediate(() => answer(null)));
+    });
+
+    // On Windows a Node program cannot close its own output while it goes on running (Node keeps that descriptor
+    // open on purpose), so this is shown here, where it can: with a real program and a real pipe.
+    it.skipIf(process.platform === "win32")("a wrong report as the last bytes of the output, with no line end, by a program that then closes its output and goes on running: the end is said while the program is still alive", async () => {
+      const child = program('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n"); fs.writeSync(1, process.argv[2]); fs.closeSync(1); setTimeout(() => {}, 20000);', good, bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        expect(seen.alive).toBe(true);
+      } finally { child.kill(); }
+    });
+
+    it("a wrong report whose line end comes in a later piece, by a program that goes on running: the end is said when the line end comes, and nothing after it is passed on", async () => {
+      // The pipe is made to cut just before the line end: the wrong report's bytes come first, alone, and are
+      // passed on while nobody can know yet that the line is complete; 0.3 seconds later its line end; then more.
+      const child = program('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n" + process.argv[2]); setTimeout(() => { fs.writeSync(1, "\\n"); setTimeout(() => fs.writeSync(1, "more\\n"), 300); }, 300); setTimeout(() => {}, 20000);', good, bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        expect(seen.alive).toBe(true);
+        // What had been passed on before the end is exactly the first piece, the wrong report's bytes included: the
+        // guard cannot take back a piece it had to let through. AgEnD's bridge drops all of it at the end (its own test).
+        expect(seen.out()).toBe(`${good}\n${bad}`);
+        // The program writes once more after the end: that is not passed on.
+        await new Promise(done => setTimeout(done, 800));
+        expect(seen.out()).toBe(`${good}\n${bad}`);
+      } finally { child.kill(); }
+    });
+
+    it("a good report and an answer, by a program that then ends: nothing is said, and everything is passed on", async () => {
+      const answer = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } });
+      const child = program('process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n");', good, answer);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toBeNull();
+        expect(seen.out()).toBe(`${good}\n${answer}\n`);
+        expect(seen.err()).toBe("");
+      } finally { child.kill(); }
+    });
+
+    it("a megabyte on the error output before anything on the output: the program is not stalled, and both pipes are passed on whole", async () => {
+      // A program whose error output nobody reads stops as soon as that pipe is full (64 KB here), and would never get to its output.
+      const answer = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } });
+      for (const guarded of [true, false]) {
+        const child = program('process.stderr.write("e".repeat(1024 * 1024), () => process.stdout.write(process.argv[1] + "\\n" + process.argv[2] + "\\n"));', good, answer);
+        try {
+          const seen = await watch(child, guarded);
+          expect(seen.end, String(guarded)).toBeNull();
+          expect(seen.code(), String(guarded)).toBe(0);
+          expect(seen.err().length, String(guarded)).toBe(1024 * 1024);
+          expect(seen.out(), String(guarded)).toBe(`${good}\n${answer}\n`);
+        } finally { child.kill(); }
+      }
+    });
+
+    it("a program that fails with words on its error output alone: they are passed on, and the guard says nothing", async () => {
+      const child = program('process.stderr.write("Error: the program could not start\\n", () => process.exit(3));');
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toBeNull();
+        expect(seen.code()).toBe(3);
+        expect(seen.err()).toBe("Error: the program could not start\n");
+        expect(seen.out()).toBe("");
+      } finally { child.kill(); }
+    });
+
+    it("the error output is passed on also after the guard has said an end", async () => {
+      const child = program('process.stdout.write(process.argv[1] + "\\n", () => setTimeout(() => process.stderr.write("still talking\\n"), 300)); setTimeout(() => {}, 20000);', bad);
+      try {
+        const seen = await watch(child);
+        expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
+        await new Promise(done => setTimeout(done, 800));
+        expect(seen.err()).toBe("still talking\n");
+        expect(seen.out()).toBe("");
+      } finally { child.kill(); }
+    });
+  });
+
+  it("finished is said only when the root's own exit was seen, and for a guard's end only after a kill of the whole tree that succeeded", () => {
+    const kills: Array<TreeKill | null> = [null, "killed", "failed"];
+    // The root's exit not seen: never, whoever stopped the program and however the kill went.
+    for (const guardEnded of [true, false]) for (const treeKill of kills) expect(nativeTaskEndIsKnown({ rootExitSeen: false, guardEnded, treeKill }), `${guardEnded} ${treeKill}`).toBe(false);
+    // A cancel, the time limit, a program that ended by itself: finished once the root is gone, also after a kill that failed.
+    for (const treeKill of kills) expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: false, treeKill }), String(treeKill)).toBe(true);
+    // The start guard: only a kill of the tree that succeeded. A program that was already gone (no kill was made)
+    // and a kill that failed leave the outcome unknown, and the agent blocked.
+    expect(kills.map(treeKill => nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill }))).toEqual([false, true, false]);
   });
 });

@@ -4,6 +4,7 @@
  */
 import { execFile, spawn } from "./child-process.js";
 import type { ChildProcess } from "node:child_process";
+import type { Readable } from "node:stream";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
@@ -13,7 +14,7 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserStartEndText, agentBrowserStartGuard, type AgentBrowserStartEnd, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
 import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -629,19 +630,134 @@ async function checkAnswerOnlyCli(executable:NativeCliExecutable,folder:string,m
   return result;
 }
 
+/** What ending a process tree needs from its host. A test gives stand-ins; the worker gives the real things. */
+export interface OwnedProcessTree {
+  /** `taskkill /PID <root> /T /F`, once. Its exit code; null when it could not be started or gave no answer in time. */
+  taskkill(): Promise<number | null>;
+  /** Ends the root process alone, as a last resort. */
+  killRoot(): void;
+  /** Whether the root process has ended. */
+  rootExited(): boolean;
+  wait(ms: number): Promise<void>;
+}
+/**
+ * How ending a process tree went (S-599):
+ *   - "killed": a `taskkill` of the whole tree ended with success, within its time limit
+ *   - "failed": anything else. `taskkill` ended with an error or gave no answer, or the root had ended before a
+ *     second try. An error is an error whatever its code: "no such process" for a root that had just ended by
+ *     itself says nothing about what that root had started, so it is no better than any other.
+ */
+export type TreeKill = "killed" | "failed";
+/**
+ * Ends a process tree this worker started. The first `taskkill` is started before this function gives control
+ * back, so a caller that must end a program "on the same read" does so by calling it. If `taskkill` ends with an
+ * error or gives no answer, it is tried once more, BUT ONLY WHILE THE ROOT IS STILL THERE: once the root has ended,
+ * Windows may give its number to another program, and a second `taskkill` of that number would end a stranger's
+ * program with everything under it. (It could not help either: with the root gone there is no tree to find.)
+ * If the root is still there after that, the root alone is ended: `child.kill()` ENDS ONLY THE ROOT PROGRAM, and
+ * whatever that program started is left running. So it is a last resort, and what it leaves behind is "failed":
+ * nobody ended the rest.
+ * Only the process this worker created is named: never a process by its name, and never a process id that came
+ * from somewhere else.
+ */
+export async function endOwnedProcessTree(tree: OwnedProcessTree): Promise<TreeKill> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0 && tree.rootExited()) break;
+    if (await tree.taskkill() === 0) return "killed";
+  }
+  if (!tree.rootExited()) {
+    tree.killRoot();
+    for (let look = 0; look < 30 && !tree.rootExited(); look += 1) await tree.wait(100);
+  }
+  return "failed";
+}
+/**
+ * Whether the worker may report a task as finished, or must end without that word, which leaves the task's outcome
+ * unknown and its agent blocked until a person has looked at its Windows processes (S-599).
+ *   - The root program's own exit was not seen: never finished, whatever stopped it. Nothing is called finished or
+ *     cancelled while the program this worker started may still be running.
+ *   - A message that the start guard ended is finished only when a kill of its whole tree succeeded. Nothing else
+ *     is evidence about what the root had started: not the root's own exit, and not its closed output, because a
+ *     program it started on pipes of its own (an MCP server is one) holds none of the root's. So a program that
+ *     ends by itself in the moment the guard stops it leaves its agent blocked. That is the price of not guessing.
+ *   - A cancel, the time limit and every other stop: finished once the root is gone. What the root had started is
+ *     then not known to have ended. That is as before S-599, and deliberately so: a kill that reports an error is
+ *     there most often a program that had just ended by itself, and an agent locked for it would be locked for nothing.
+ */
+export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; guardEnded: boolean; treeKill: TreeKill | null }): boolean {
+  if (!facts.rootExitSeen) return false;
+  return !facts.guardEnded || facts.treeKill === "killed";
+}
+
+/**
+ * Connects a program's two pipes to whoever takes its output, with the start guard in between (S-599).
+ *   - The output: each piece goes to the guard first, and only what the guard lets through is passed on. `ended` is
+ *     called once, on the very read that finds an end, and nothing of the output is passed on from then. The last
+ *     line may have no line end; it is judged too, when the output ends: a report, or the model speaking with no
+ *     report, must not get past the guard by being the last thing printed. A program that has closed its output
+ *     need not be ending, so `ended` is called at once there as well, like on any other read.
+ *   - The error output: passed on as it comes, always, whatever the guard has said. It is never read as an answer;
+ *     but a program whose error output nobody reads stalls as soon as that pipe is full, and what it says there is
+ *     what AgEnD shows when it fails.
+ * Its own function, so that a test can give it a real program. Without a guard everything is passed on.
+ */
+export function guardProgramOutput(program: { stdout: Readable; stderr: Readable }, guard: { read(chunk: string): AgentBrowserStartEnd | null; end(): AgentBrowserStartEnd | null } | undefined,
+  ended: (end: AgentBrowserStartEnd) => void, pass: (pipe: "stdout" | "stderr", chunk: string) => void): void {
+  let over = false;
+  program.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    if (over) return;
+    const end = guard?.read(chunk) ?? null;
+    if (end) { over = true; ended(end); return; }
+    pass("stdout", chunk);
+  });
+  program.stdout.on("end", () => {
+    if (over) return;
+    const end = guard?.end() ?? null;
+    if (end) { over = true; ended(end); }
+  });
+  program.stderr.setEncoding("utf8").on("data", (chunk: string) => pass("stderr", chunk));
+}
+
 async function workerMain(): Promise<void> {
   const emit = (value: unknown): void => { process.stdout.write(`${JSON.stringify(value)}\n`); };
   const finish = (value: unknown, code: number): void => { process.stdout.write(`${JSON.stringify(value)}\n`, () => process.exit(code)); };
   if (process.platform !== "win32") { emit({ type: "error", message: "The native CLI worker must run on Windows Node" }); return; }
   process.chdir(homedir());
-  let first = true, child: ChildProcess | null = null, stopping = false, killing = false, completed = false, disconnected = false, bytes = 0, personal = false, timedOut = false, outputLimit = false;
+  let first = true, child: ChildProcess | null = null, stopping = false, completed = false, disconnected = false, bytes = 0, personal = false, timedOut = false, outputLimit = false;
+  /** Set once a stop has started ending the program's tree: how that went (S-599). */
+  let treeEnd: Promise<TreeKill> | undefined;
+  /** `taskkill /PID <pid> /T /F` once: its exit code, or null when it could not be started or gave no answer within 5 seconds. */
+  const taskkillTree = (pid: number): Promise<number | null> => new Promise(done => {
+    let settled = false;
+    const answer = (code: number | null): void => { if (!settled) { settled = true; clearTimeout(limit); done(code); } };
+    // Only the process created by this worker; never process-name matching or a shared adb/server PID.
+    const kill = spawn(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    const limit = setTimeout(() => { answer(null); try { kill.kill(); } catch { /* it is gone */ } }, 5000);
+    kill.on("error", () => answer(null));
+    kill.on("exit", code => answer(code));
+  });
   const stop = (): void => {
     stopping = true;
-    if (killing || !child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-    killing = true;
-    // Only the process created by this worker; never process-name matching or a shared adb/server PID.
-    const kill = spawn(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    kill.on("error", () => { child?.kill(); });
+    const owned = child;
+    if (treeEnd || !owned?.pid) return;
+    // The root has ended already: nothing is killed (its number may be another program's by now). But its close may
+    // never come, when something it had started still holds its output open; so the close gets its ten seconds here too.
+    if (owned.exitCode !== null || owned.signalCode !== null) { closeClock(); return; }
+    const pid = owned.pid, gone = (): boolean => owned.exitCode !== null || owned.signalCode !== null;
+    // The first taskkill is started inside this call. A kill that ends with an error or gives no answer is tried
+    // once more, and after that the root alone is ended: before S-599 such a kill was never looked at again.
+    treeEnd = endOwnedProcessTree({ taskkill: () => taskkillTree(pid), killRoot: () => { try { owned.kill(); } catch { /* it is gone */ } }, rootExited: gone, wait: ms => new Promise(done => setTimeout(done, ms)) });
+    // The program's close is waited for elsewhere. After a stop it may never come: the root could not be ended, or
+    // something the root had started still holds its output open. So once the kill is through, the close gets ten
+    // more seconds, and then whoever waits for it is told to go on without it.
+    void treeEnd.then(closeClock);
+  };
+  /** After a stop: the kill is through, or was not needed, and the close had its time (see `stop`). */
+  let stopSettled: (() => void) | undefined, closeSeen = false, clockStarted = false;
+  const closeClock = (): void => {
+    if (clockStarted) return;
+    clockStarted = true;
+    void (async () => { for (let look = 0; look < 100 && !closeSeen; look += 1) await new Promise(done => setTimeout(done, 100)); stopSettled?.(); })();
   };
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("close", () => { disconnected = true; if (!completed) stop(); });
@@ -706,7 +822,7 @@ async function workerMain(): Promise<void> {
       let tempDirectory: string | undefined, promptFile: string | undefined, connectionFile: string | undefined, mcpConfigFile: string | undefined, personalStage: PersonalStage | undefined, browserOutput: string | undefined;
       const personalReader = personal && isPersonalAgentCli(input.cli) ? new PersonalAgentAnswerReader(input.cli, {answerOnly}) : undefined;
       const createdFiles:string[]=[];
-      let code: number | null = null, browserOutputLeft = 0;
+      let code: number | null = null, browserOutputLeft = 0, browserGuardEnd: AgentBrowserStartEnd | undefined, rootExitSeen = false;
       const prompt = request.context ? `${input.prompt}\n\nAgEnD task context:\n${request.context}` : input.prompt;
       try {
         if (nativeProvider(input.cli).promptTransport === "file" || mcp || browser) tempDirectory = mkdtempSync(join(tmpdir(), "agend-windows-cli-"));
@@ -759,13 +875,30 @@ async function workerMain(): Promise<void> {
           else if (personalReader) { if (type === "stdout") { personalReader.write(Buffer.from(chunk)); if(personalReader.actionRefused) stop(); } }
           else emit({ type, text: chunk });
         };
-        child.stdout!.setEncoding("utf8").on("data", c => bounded("stdout", c));
-        child.stderr!.setEncoding("utf8").on("data", c => bounded("stderr", c));
+        // S-599: while this message's browser is attached, Claude Code's own start report is read here, as it comes.
+        // If it names a browser tool that is not allowed, shows the browser's server as not ready, or does not come
+        // at all before the model speaks, the message ends AT ITS START: the program's whole tree is ended on this
+        // very read, before anything else is done with the output. It is not "before the model's first turn": the
+        // report comes only after the prompt was read, and Claude Code asks the model right after it. A message
+        // without a browser is not read: AgEnD attached nothing there, and a Playwright that a person added by hand
+        // must go on working.
+        const startGuard = browserLaunch ? agentBrowserStartGuard(browserLaunch.serverName) : undefined;
+        const guardEnds = (end: AgentBrowserStartEnd): void => {
+          browserGuardEnd = end;
+          stop();
+          emit({ type: "error", message: agentBrowserStartEndText(end), browserGuard: end });
+        };
+        // Both pipes: the output through the guard, the error output always (a personal agent's stays private in `bounded`).
+        guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, startGuard, guardEnds, bounded);
         child.on("error", e => emit({ type: "error", message: personal ? "Personal agent could not start" : e.message }));
         child.on("spawn", () => { emit({ type: "started", executable: executable.path, cwd: input.cwd }); if (stopping || disconnected) stop(); });
-        const closed = new Promise<number | null>(done => child!.on("close", exitCode => { completed = true; clearTimeout(timeout); done(exitCode); }));
+        const closed = new Promise<"closed">(done => child!.on("close", exitCode => { closeSeen = true; completed = true; clearTimeout(timeout); code = exitCode; done("closed"); }));
+        const settled = new Promise<"settled">(done => { stopSettled = () => done("settled"); });
         writeInput();
-        code = await closed;
+        // The close of the program, or, after a stop whose kill is through, the end of the time that close was given.
+        if (await Promise.race([closed, settled]) === "settled") { completed = true; clearTimeout(timeout); }
+        // Seen by the root's own exit, not by its close: a program it had started may hold the output open.
+        rootExitSeen = child.exitCode !== null || child.signalCode !== null;
       } finally {
         // Only our exact prompt and empty directory; never recursively remove CLI-created files.
         for(const path of createdFiles) { try { unlinkSync(path); } catch { /* already removed or locked */ } }
@@ -779,7 +912,19 @@ async function workerMain(): Promise<void> {
       }
       const personalResult: PersonalAnswer | { ok: false; reason: "timeout" } | undefined = personalReader
         ? timedOut ? { ok: false, reason: "timeout" } : outputLimit ? { ok: false, reason: "output-limit" } : personalReader.finish(code, stopping) : undefined;
-      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
+      // S-599: may this task be called finished? (`nativeTaskEndIsKnown` says when.) If not, the worker ends without
+      // that word: AgEnD's bridge then takes the outcome as unknown and keeps this agent blocked until a person has
+      // looked at its Windows processes, as it does for a worker that was lost.
+      const treeKill = treeEnd ? await treeEnd : null;
+      if (!nativeTaskEndIsKnown({ rootExitSeen, guardEnded: browserGuardEnd !== undefined, treeKill })) {
+        // What the browser's tools wrote and could not be removed is said here too: a program that is still there
+        // is exactly what holds such a file open.
+        finish({ type: "error", ...(browserGuardEnd ? { message: agentBrowserStartEndText(browserGuardEnd), browserGuard: browserGuardEnd } : { message: "The Windows program could not be ended; its outcome is unknown" }),
+          outcomeUnknown: true, ...(browserOutputLeft ? { browserOutputLeft } : {}) }, 1);
+        return;
+      }
+      // A message that the start guard ended was not cancelled by anybody: it ends as failed, with the guard's reason.
+      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping && !browserGuardEnd, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}), ...(browserGuardEnd ? { browserGuard: browserGuardEnd } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
     })().catch(error => {
       const message = personal ? "Personal agent profile or execution is unavailable" : error instanceof Error ? error.message : "Worker failed";
       const reason = personal ? error instanceof PersonalAgentStageError ? error.reason : "failed" : undefined;

@@ -1,4 +1,4 @@
-import { agentBrowserDetection, detectionRow, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
+import { agentBrowserDetection, agentBrowserStartEndText, detectionRow, isAgentBrowserStartEnd, validateNativeBrowserRequest, type AgentBrowserStartEnd, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -38,6 +38,8 @@ export interface WindowsCliTask {
   threadId?: string; outcomeConfirmed?: boolean;
   /** S-467: how many agent browser output folders the worker could not remove after this task (a file was still held). */
   browserOutputLeft?: number;
+  /** S-599: the worker ended this message at its start, after reading Claude Code's start report; why. The fleet's side shows it in the fleet's language. */
+  browserGuard?: AgentBrowserStartEnd;
   /** Owned worker input evidence, never inferred from a starting or terminal status. */
   execInputProof?: Readonly<NativeExecInputProof>;
   /** Only the dedicated personal profile supplies this field, after terminal process completion. */
@@ -396,7 +398,20 @@ export class WindowsCliBridge {
         const child = this.child = spawn(transport.executable, transport.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(transport.cwd ? { cwd: transport.cwd } : {}) });
         this.physicalWorkers.add(child); child.once("close", () => this.physicalWorkers.delete(child));
         let wire = "", provider = "", stderr = "", received = 0, finished = false, turnCompleted = false, mainStarted = false;
-        const fail = (message: string): void => { if (options.personal) delete task.answer; task.error = message.slice(0,8192); if (task.status !== "cancelling") task.status = "failed"; };
+        // S-599: a valid end by the start guard wins through settlement. No later error replaces its reason: not a
+        // cancel that crossed it, not the time limit, not a broken event. The person reads why the message was stopped.
+        const fail = (message: string): void => { if (task.browserGuard) return; if (options.personal) delete task.answer; task.error = message.slice(0,8192); if (task.status !== "cancelling") task.status = "failed"; };
+        /**
+         * The start guard ended this message. Nothing of its answer stays, whatever had come before the end and however
+         * the output was cut into pieces: the text so far is dropped, and so is the conversation id this run reported, so
+         * that the agent's next message goes on in the conversation it had before this one. The turn is failed, also
+         * when a cancel was under way.
+         */
+        const guarded = (end: AgentBrowserStartEnd): void => {
+          if (task.browserGuard) return;
+          task.browserGuard = end; task.output = ""; delete task.threadId; provider = ""; turnCompleted = false;
+          task.error = agentBrowserStartEndText(end); task.status = "failed";
+        };
         const append = (text: string): void => { task.output = (task.output + text + (input.cli === "grok" ? "" : "\n")).slice(-TEXT_LIMIT); };
         const providerEvent = (line: string): void => {
           const event = parseNativeProviderEvent(input.cli, line);
@@ -427,7 +442,7 @@ export class WindowsCliBridge {
                 if(task.execInputProof){if(JSON.stringify(task.execInputProof)!==JSON.stringify(proof))throw Error("Native exec input proof changed");}
                 else {task.execInputProof=proof;options.onInputWritten?.(proof);}
               }
-              if (!options.personal && e.type === "stdout" && typeof e.text === "string") {
+              if (!options.personal && e.type === "stdout" && typeof e.text === "string" && !task.browserGuard) {
                 provider += e.text;
                 let end: number;
                 while ((end = provider.indexOf("\n")) >= 0) {
@@ -438,7 +453,14 @@ export class WindowsCliBridge {
               if (!options.personal && e.type === "stderr" && typeof e.text === "string") stderr = (stderr + e.text).slice(-8192);
               if (e.type === "error") {
                 if (options.personal) task.personalFailure = personalTaskFailure(e.reason) ? e.reason : "failed";
-                fail(options.personal ? `Personal agent: ${task.personalFailure}` : String(e.message));
+                // S-599: a worker that ends without "finished" says here, with its last word, that an output folder of
+                // the browser's tools could not be removed: something that still runs is what holds such a file.
+                if (!options.personal && e.outcomeUnknown === true && e.browserOutputLeft === 1) task.browserOutputLeft = 1;
+                // S-599: an end by the start guard counts only for a message that was given a browser, and only in
+                // one of its three forms. The sentence is made here from that form, not taken from the worker's text.
+                const guardEnd = !options.personal && options.browser && isAgentBrowserStartEnd(e.browserGuard) ? e.browserGuard : undefined;
+                if (guardEnd) guarded(guardEnd);
+                else fail(options.personal ? `Personal agent: ${task.personalFailure}` : String(e.message));
                 if (e.terminal === true) finished = true;
               }
               if (e.type === "finished") {
@@ -451,10 +473,11 @@ export class WindowsCliBridge {
                     fail(`Personal agent: ${task.personalFailure}`);
                   }
                 }
-                if (provider.trim()) { providerEvent(provider); provider = ""; }
+                if (provider.trim() && !task.browserGuard) { providerEvent(provider); provider = ""; }
                 if (!options.personal && e.browserOutputLeft === 1) task.browserOutputLeft = 1;
                 finished = true;
-                if (task.status === "cancelling" || e.cancelled) task.status = "cancelled";
+                if (task.browserGuard) task.status = "failed";
+                else if (task.status === "cancelling" || e.cancelled) task.status = "cancelled";
                 else if (task.status !== "failed") task.status = e.code === 0 && turnCompleted ? "completed" : "failed";
                 if (e.code === 0 && !turnCompleted && task.status !== "cancelled" && !task.error) task.error = "CLI exited without a turn-completed event; task outcome is unknown";
                 if (e.code !== 0 && !task.error && task.status !== "cancelled") task.error = options.personal ? "Personal agent failed" : stderr || "Windows CLI exited without completing the task";
@@ -465,6 +488,9 @@ export class WindowsCliBridge {
         child.stderr!.setEncoding("utf8").on("data", (s: string) => { if (!options.personal) stderr = (stderr+s).slice(-8192); });
         child.on("close", () => {
           clearTimeout(timer);
+          // S-599: the worker ends without "finished" also when it could not make sure that the program the start
+          // guard stopped has ended. The guard's reason stays as it is (`fail` leaves it alone); the slot stays blocked
+          // below, and whoever shows the turn puts the warning about its Windows processes in front of that reason.
           if (!finished) { task.status = "failed"; fail(stderr || task.error || "Worker connection ended; task outcome is unknown. Verify the Windows process before restarting AgEnD; do not retry automatically."); }
           task.finishedAt = Date.now(); this.child = null;
           task.outcomeConfirmed = finished;
