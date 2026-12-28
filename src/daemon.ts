@@ -15285,7 +15285,7 @@ export class Daemon extends EventEmitter {
     // for the first and recovers on the second, which is what it did before —
     // the fix here is for backends that CAN be read, not a new guess for those
     // that cannot.
-    if (!this.readsInput()) {
+    if (!this.readsInput() && !(signature.requireTakenMarker && this.backend?.busyQueueInput)) {
       const seen = this.paneEvidence(pane, signature);
       if (signature.unique && seen.payload > 0) return "unverifiable";
       return seen.payload > (baseline?.payload ?? Infinity) || seen.queued > (baseline?.queued ?? Infinity)
