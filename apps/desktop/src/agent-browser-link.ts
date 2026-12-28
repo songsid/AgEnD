@@ -59,7 +59,8 @@ export const AGENT_BROWSER_DENIED_TOOLS: readonly string[] = Object.freeze([
  * other answers as what to do. So the panel cannot promise what AgEnD then withholds.
  *   - "yes": Claude Code could run at the last detection, is not signed out, and its help named the flags the
  *     browser needs (AgEnD's own tool flags, and `--disallowedTools` for the nine denied tools)
- *   - "too-old": it could run, and its help was read, but a flag is missing. Only a check that worked says this
+ *   - "too-old": it could run, and its help was read, but a flag is missing. Only a check that worked says this,
+ *     with an explicit `false`; a value that is missing or of another kind is "not-checked"
  *   - "sign-in": it is signed out
  *   - "check-failed": it could not run at the last detection for another reason (its help or version check gave
  *     nothing usable, say). The person presses Detect again
@@ -70,18 +71,28 @@ export const AGENT_BROWSER_DENIED_TOOLS: readonly string[] = Object.freeze([
  * file AgEnD would throw away is "not-checked" here too.
  */
 export type AgentBrowserDetection = "yes" | "too-old" | "sign-in" | "check-failed" | "not-checked";
+/**
+ * One CLI's row in a kept detection's list. An entry that is no object (a `null`, a number) is passed over. Both
+ * sides find a row this way: the reading below, and AgEnD's bridge before it starts a message. A list with such an
+ * entry before Claude Code's row then gives both the same row, where the bridge alone used to throw on it.
+ */
+export function detectionRow<Row extends object = Record<string, unknown>>(clis: readonly unknown[], id: string): Row | undefined {
+  return clis.find(entry => typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === id) as Row | undefined;
+}
 export function agentBrowserDetection(detection: unknown): AgentBrowserDetection {
   const kept = typeof detection === "object" && detection !== null && !Array.isArray(detection) ? detection as { clis?: unknown; home?: unknown; probedAt?: unknown } : null;
   if (kept === null || !Array.isArray(kept.clis) || typeof kept.home !== "string" || typeof kept.probedAt !== "number") return "not-checked";
-  const row = (kept.clis as unknown[]).find(entry => typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === "claude-code") as { authenticated?: unknown; runnable?: unknown; supports?: unknown } | undefined;
+  const row = detectionRow<{ authenticated?: unknown; runnable?: unknown; supports?: unknown }>(kept.clis as unknown[], "claude-code");
   if (row === undefined) return "not-checked";
   if (row.authenticated === false) return "sign-in";
   if (row.runnable !== true) return "check-failed";
   // A row that says nothing about what its CLI supports is no detection's row: nothing is read into it.
   if (typeof row.supports !== "object" || row.supports === null) return "not-checked";
   const supports = row.supports as { mcp?: unknown; denyTools?: unknown };
-  if (supports.mcp !== true || supports.denyTools === false) return "too-old";
-  return supports.denyTools === true ? "yes" : "not-checked";
+  // "Too old" is said only by an explicit no. A value that is missing or is no yes-or-no says nothing about the
+  // CLI's age: that is a row to detect again.
+  if (supports.mcp === false || supports.denyTools === false) return "too-old";
+  return supports.mcp === true && supports.denyTools === true ? "yes" : "not-checked";
 }
 
 /** Where a browser's door is, and what opens it. */

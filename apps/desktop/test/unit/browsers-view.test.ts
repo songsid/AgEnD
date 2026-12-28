@@ -267,3 +267,19 @@ test("agents whose name cannot be a folder's name are not listed, and the panel 
     assert.equal(browsersView("stopped", [], strings, true, true, {}, {}, 3).empty, strings.browsers.notRunning);
   }
 });
+
+test("S-599: a row that turns blocked while its browser is on shows the reason and Off, and neither the file nor the steps for setting it up by hand", () => {
+  const blocked = ["read-only", "persistent", "other-cli", "other-computer", "same-name", "work-folder", "detect-again", "cli-too-old", "sign-in", "unknown"] as const;
+  const facts = { ...Object.fromEntries(blocked.map(fact => [`a-${fact}`, fact])), scout: "automatic", linux: "manual" } as Record<string, (typeof blocked)[number] | "automatic" | "manual">;
+  for (const strings of [en, stringsFor("zh-TW")]) {
+    const words = strings.browsers, rows = Object.fromEntries(browsersView("running", [...blocked.map(fact => on(`a-${fact}`)), on("scout"), on("linux")], strings, true, true, facts).rows.map(row => [row.agent, row]));
+    for (const fact of blocked) {
+      const row = rows[`a-${fact}`]!;
+      assert.deepEqual([row.action, row.detail, row.configPath, row.howTo, row.restartNote], ["off", words.blocked[fact], "", "", ""], fact);
+    }
+    // A browser that is on for an agent that may have one is shown as before: the file, and what stands under it.
+    assert.deepEqual([rows.scout!.configPath, rows.scout!.howTo, rows.scout!.restartNote], [on("scout").configPath, words.automatic, ""]);
+    assert.deepEqual([rows.linux!.configPath, rows.linux!.howTo, rows.linux!.restartNote], [on("linux").configPath, words.howTo, words.restartNote]);
+  }
+});
+

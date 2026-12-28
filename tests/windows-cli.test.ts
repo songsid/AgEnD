@@ -339,6 +339,26 @@ describe("one Windows task at a time", () => {
     await detectAgain(service, false);
     expect(await send(service, 4)).toEqual({ op: "run", task: task(4) });
   });
+  it("S-599: an entry of the kept detection that is no row, standing before Claude Code's row, costs neither the message nor the browser", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-s599-bridge-")), cli = join(dir, "cli.js"), kept = join(dir, "windows-cli-inventory.json");
+    writeFileSync(cli, "");
+    const browser = { endpoint: `ws://127.0.0.1:41234/${"ab".repeat(16)}`, authorization: `Bearer ${"A".repeat(43)}`, cli };
+    const task = { ...input, requestId: "12345678-1234-4321-abcd-123456789099", cli: "claude-code" as const, sandbox: "workspace-write" as const };
+    const rows = JSON.parse(readFileSync(DETECTED, "utf8")) as { home: string; probedAt: number; clis: Array<{ id: string; supports: Record<string, unknown> }> };
+    // A detection never writes such an entry; a file changed by hand or by another program can hold one.
+    writeFileSync(kept, JSON.stringify({ ...rows, clis: [null, 5, ...rows.clis.map(row => row.id === "claude-code" ? { ...row, supports: { ...row.supports, denyTools: true } } : row)] }));
+    const service = new WindowsCliBridge(launcher, kept);
+    vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+    // Before S-599 the bridge's own lookup read `.id` of the first entry and threw, while the shared reading said "yes".
+    expect(() => service.start(task, () => true, { browser })).not.toThrow();
+    await launched();
+    expect(JSON.parse(child.stdin.read().toString())).toEqual({ op: "run", task, browser });
+    child.send({ type: "finished", code: 1 }); child.close();
+    await vi.waitFor(() => expect(service.get(task.requestId)?.finishedAt).toBeTruthy());
+    // The bridge's other lookup of a row: a sign-out noted for Claude Code finds its row past the same entries.
+    expect(() => service.noteAuthenticated("claude-code", false)).not.toThrow();
+    expect(((await service.probe()).clis as unknown[]).find(row => (row as { id?: string } | null)?.id === "claude-code")).toMatchObject({ authenticated: false });
+  });
   it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
     // What the worker now answers when the cancel arrives during its look at the agent browser's door.
     const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();

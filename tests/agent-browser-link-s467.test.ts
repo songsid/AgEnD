@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal,
+import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal, detectionRow,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
   agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
@@ -477,5 +477,32 @@ describe("S-467: is the door there?", () => {
     } finally { await close(page.server); await close(wordy.server); await close(silent.server); }
     expect(await agentBrowserDoorAnswers(page.endpoint)).toBe(false);          // nothing listens there any more
     expect(await agentBrowserDoorAnswers("ws://evil.example:80/x")).toBe(false);
+  });
+});
+
+describe("S-599: one way to find a row in the kept detection, and \"too old\" only for an explicit no", () => {
+  const row = (over: Record<string, unknown> = {}, supports: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", authenticated: true, runnable: true, readOnlySupport: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, models: [], ...over });
+  const kept = (rows: unknown[]): Record<string, unknown> => ({ home: "C:\\Users\\ann", probedAt: 1_800_000_000_000, clis: rows });
+
+  it("an entry that is no object is passed over, wherever it stands, and the first row of that CLI counts", () => {
+    expect(detectionRow([null, 5, "claude-code", [], row()], "claude-code")).toEqual(row());
+    expect(detectionRow([null, { id: "codex" }], "claude-code")).toBeUndefined();
+    expect(detectionRow([], "claude-code")).toBeUndefined();
+    expect(detectionRow([row({ authenticated: false }), row()], "claude-code")).toMatchObject({ authenticated: false });
+    // The reading uses the same finder: such an entry before Claude Code's row changes nothing.
+    expect(agentBrowserDetection(kept([null, 5, row()]))).toBe("yes");
+    expect(agentBrowserDetection(kept([null, row({ authenticated: false })]))).toBe("sign-in");
+  });
+
+  it("a flag that is missing or is no yes-or-no means \"detect again\"; only an explicit false means \"too old\"", () => {
+    for (const mcp of [undefined, null, "true", "false", 1, 0, {}]) expect(agentBrowserDetection(kept([row({}, { mcp })])), String(mcp)).toBe("not-checked");
+    expect(agentBrowserDetection(kept([row({}, { mcp: false })]))).toBe("too-old");
+    expect(agentBrowserDetection(kept([row({}, { denyTools: false })]))).toBe("too-old");
+    // An explicit no on one flag is enough, whatever the other says.
+    expect(agentBrowserDetection(kept([row({}, { mcp: undefined, denyTools: false })]))).toBe("too-old");
+    expect(agentBrowserDetection(kept([row({}, { mcp: false, denyTools: undefined })]))).toBe("too-old");
+    // And a yes needs both said outright.
+    expect(agentBrowserDetection(kept([row()]))).toBe("yes");
   });
 });

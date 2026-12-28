@@ -107,11 +107,14 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
       stateText: words.state[status.state],
       action,
       actionText: action === "off" ? words.turnOff : words.turnOn,
-      // A path is shown only for a browser that is on: the file does not exist otherwise.
-      configPath: status.state === "on" ? status.configPath : "",
+      // A path is shown only for a browser that is on: the file does not exist otherwise. And never for an agent
+      // that gets no browser: a row can turn blocked while its browser is still on (a detection that changed, a
+      // setting), and until Off is pressed it would otherwise show the file and the steps for setting it up by
+      // hand, right under the sentence that says this agent cannot use a browser (S-599).
+      configPath: status.state === "on" && !blocked ? status.configPath : "",
       detail: blocked ? words.blocked[fact] : status.state === "failed" ? status.detail : "",
-      howTo: fact === "automatic" ? words.automatic : words.howTo,
-      restartNote: fact === "automatic" ? "" : words.restartNote,
+      howTo: blocked ? "" : fact === "automatic" ? words.automatic : words.howTo,
+      restartNote: blocked || fact === "automatic" ? "" : words.restartNote,
     };
   });
   const empty = notHere === "held" ? words.otherApp : notHere === "unknown" ? words.cannotHold : notHere === "unsupported" ? words.notOnThisSystem : state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";

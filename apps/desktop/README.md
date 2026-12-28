@@ -212,6 +212,14 @@ and from the person's own browser, and it is **off until a person turns it on**.
     when it is signed out. A kept file that is missing, cannot be understood, or lacks a field of its envelope
     counts as "not checked yet", never as a yes. **After an update to this version nothing is said yet, so Detect
     again must be pressed once.** The message of an agent that gets no browser runs as always.
+  - **The panel and AgEnD read two snapshots of that detection.** AgEnD keeps the last detection in memory and
+    goes on with it when the file could not be written; the panel reads the file whenever it lists the agents.
+    After a failed write, a file changed by hand, or one read that went wrong, the two can differ for a while. What
+    a person then sees: a row with On whose agent says it has no browser tools (the panel read a yes that AgEnD
+    does not have), or a row without On, with "press Detect again", although the last detection was fine (the
+    panel could not read what AgEnD has). Neither gives an agent more than AgEnD's own reading allows: that
+    reading decides at every message, and On is checked once more after its question. Opening the panel again
+    reads the file anew, and Detect again writes both.
   - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
     hard, with no door behind it, costs the agent nothing: the message runs without a browser.
   - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are
@@ -288,8 +296,16 @@ browser runs as the person, and the protocol that drives it controls everything 
   file's mode), and the dashboard. The file's mode keeps other users out on Linux and macOS only. On Windows a mode
   protects nothing: there it rests on the permissions of the folder the file is in, which is why AgEnD's home must stay
   inside the person's profile. On Windows the agent browser has been turned on and off with the installed Chrome on
-  GitHub's Windows machine, and used by a stand-in for Claude Code through AgEnD (S-467); a real Claude Code with a
-  sign-in has not used it in any run.
+  GitHub's Windows machine, and used by a stand-in for Claude Code through AgEnD (S-467).
+- **What a real Claude Code is offered has been shown once, without a sign-in.** Claude Code 2.1.355, started on
+  GitHub's Windows machine with the arguments AgEnD builds for an agent with a browser, and with nobody signed in,
+  reported its tools at its start: exactly the sixteen allowed browser tools, none of the nine denied ones, and
+  the browser's server as connected (run 52231425515, on a side branch that holds this code unchanged; behind the
+  door stood a stand-in, not a browser). It then ended with "Not logged in". By Claude Code's documentation an
+  organisation's settings that come with an account can only narrow this: a tool denied at any level stays denied.
+  **Not shown in any run:** a signed-in start, a model's own turn, the real Claude Code behind AgEnD's own worker
+  (the worker's way to those arguments is shown with the stand-in, the arguments' effect with the real program,
+  never the two together), and a real Claude Code using a real page.
 - **Between an agent's messages nobody holds the door.** An agent that runs once per message is connected only while
   a message runs; the door refuses a second caller only then. In between, any program of this person that reads the
   file can use that browser.
