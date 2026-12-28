@@ -75,7 +75,6 @@ import { resolveToolSet, toolsFor } from "./tool-permissions.js";
 import { TOOLS } from "./channel/mcp-tools.js";
 import { dashboardAccessProblem, dashboardFeaturesOff, withoutFeatures } from "./dashboard-permissions.js";
 import { getAgendHome } from "./paths.js";
-import { launchReference } from "./sub-topic-conversion.js";
 import { legacyTmuxSocket, tmuxSocket } from "./tmux-binary.js";
 import { migrateLegacyWindow, tagWindowId } from "./tmux-legacy.js";
 import { scopedFleetConfigEnvironment } from "./web-experimental.js";
@@ -3483,7 +3482,7 @@ export class Daemon extends EventEmitter {
     const autoPauseMinutes = isGeneral ? 0 : (typeof config.auto_pause_after === "number" ? config.auto_pause_after : 0); // default: disabled
     // Use the normal idle/lease checks and wake-on-delivery path, independent of inherited settings.
     const child = subTopicOf(config);
-    // Even an unoccupied curated folder can contain an older CLI conversation.
+    // A converted agent starts fresh even if the CLI remembers an older session for the same path.
     if (config.agent_nonce && existsSync(join(instanceDir, "conversion-fresh"))) this.skipResume = true;
     const inbound = readLastInboundAt(instanceDir);
     this.autoPauseController = new AutoPauseController(
@@ -16291,8 +16290,6 @@ export class Daemon extends EventEmitter {
       effort: (this.config as InstanceConfig & { effort?: string }).effort,
       kiroUi: this.config.kiro_ui,
       skipResume: this.skipResume,
-      ...(forLaunch && !this.classicRestriction && this.config.conversion_reference
-        ? { conversionReference: launchReference(this.config) } : {}),
       ...(this.cliRepairSessionId ? { resumeSessionId: this.cliRepairSessionId } : {}),
       instructions,
       agentMode: isCliMode ? "cli" : "mcp",

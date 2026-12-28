@@ -790,26 +790,20 @@ describe("conversion uses an independent private instance", () => {
     expect(offered()).toEqual(["dev", "target"]);
   });
 
-  it("leaves an existing folder intact on start failure", async () => {
+  it("launches only in a new managed folder and rolls back on start failure", async () => {
     const { fm, dataDir } = fleet();
-    const folder = mkdtempSync(join(tmpdir(), "curated-")); dirs.push(folder);
-    const { readFileSync, readdirSync } = await import("node:fs");
-    writeFileSync(join(folder, "README"), "preserved");
+    const parent = structuredClone(fm.fleetConfig.instances.dev);
     const host = fm.subTopicHost();
     vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
     vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
     const name = "converted", nonce = "test-nonce";
-    const folderId = host.conversion.folder(folder);
-    expect(folderId).toBeTruthy();
-    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code",
-      conversion_reference: { path: folderId.path, dev: String(folderId.dev), ino: String(folderId.ino), nonce } };
+    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code" };
     expect(await host.conversion.launch({ name, nonce, settings, current: () => true })).toBe(false);
     expect(fm.lifecycle.start).toHaveBeenCalledWith(name, expect.objectContaining({
-      working_directory: join(dataDir, "workspaces", name), conversion_reference: settings.conversion_reference,
+      working_directory: join(dataDir, "workspaces", name),
     }), true);
     expect(await host.conversion.rollback(name, nonce)).toBe(true);
     expect(fm.fleetConfig.instances[name]).toBeUndefined();
-    expect(readdirSync(folder)).toEqual(["README"]);
-    expect(readFileSync(join(folder, "README"), "utf8")).toBe("preserved");
+    expect(fm.fleetConfig.instances.dev).toEqual(parent);
   });
 });

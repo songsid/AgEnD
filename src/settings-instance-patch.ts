@@ -11,7 +11,7 @@ export function removesInstanceOverride(key: string, value: unknown): boolean {
 }
 /** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker,
  *  which agent created which (M-4372, instance-provenance.ts), and a sub-topic's parent and record (M-4350, sub-topic.ts). */
-export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce", "parent", "sub_topic", "conversion_reference", "linux_location"] as const;
+export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce", "parent", "sub_topic", "linux_location"] as const;
 
 /** Fleet-written fields never enter a defaults patch (#5123): projection and the save drop them alike. */
 export function normalizeSettingsDefaultsPatch(body: Record<string, unknown>): Record<string, unknown> {

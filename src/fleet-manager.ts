@@ -45,7 +45,7 @@ import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./
 import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
-import { conversionFolder, launchReference, pendingConversions } from "./sub-topic-conversion.js";
+import { pendingConversions } from "./sub-topic-conversion.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -21222,22 +21222,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             && !this.waitsForPerson(name) && this.getInstanceInteraction(name)?.phase !== "waiting"
             && (!this.daemons.has(name) || this.lifecycle.isPaused(name) || this.getInstanceExecutionState(name) === "idle");
         },
-        folder: (selected, previous) => {
-          const expand = (path: string) => resolvePath(path.replace(/^~/, homedir()));
-          const occupied = Object.values(this.fleetConfig!.instances)
-            .filter(c => c.working_directory)
-            .map(c => expand(c.working_directory));
-          // Classic working directories are under getAgendHome()/workspaces.
-          return conversionFolder(selected, (this.fleetConfig!.project_roots ?? []).map(expand),
-            [getAgendHome(), this.dataDir, ...occupied], previous);
-        },
         launch: plan => new Promise<boolean>(resolve => {
           this.lifecycle.handleCreate({ topic_name: plan.name, backend: plan.settings.backend },
             (value, error) => {
               const made = value as { name?: string; status?: string } | null;
-              const created = this.fleetConfig?.instances[plan.name];
-              resolve(!error && made?.name === plan.name && made.status !== "already_exists"
-                && (!plan.settings.conversion_reference || (!!created && launchReference(created) === plan.settings.conversion_reference.path)));
+              resolve(!error && made?.name === plan.name && made.status !== "already_exists");
             }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, plan)
             .catch(() => resolve(false));
         }),

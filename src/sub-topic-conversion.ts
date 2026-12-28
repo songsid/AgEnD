@@ -1,5 +1,3 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { CLASSIC_RESTRICTED_TOOLS } from "./contact-auth-types.js";
 import { redactDiagnostics } from "./diagnostic-redaction.js";
 import { escapeInboundBody } from "./inbound-presentation.js";
@@ -45,52 +43,6 @@ export function conversionContext(input: unknown): string | null {
     "<record>", quoted, "</record>"].join("\n");
 }
 
-/** Server-side preview snapshot. Never accept an identity supplied by the browser. */
-export interface ConversionFolder {
-  path: string;
-  dev: bigint;
-  ino: bigint;
-}
-
-function containsDirectory(root: string, target: string): boolean {
-  const delta = relative(root, target);
-  return !isAbsolute(delta) && delta !== ".." && !delta.startsWith(".." + sep);
-}
-
-/** For an existing folder only. Call again with current roots and exclusions
- * before creation. The managed-folder path is allocated separately. */
-export function conversionFolder(
-  selected: string, roots: readonly string[], excluded: readonly string[], preview?: ConversionFolder,
-): ConversionFolder | null {
-  if (!isAbsolute(selected) || /[\r\n\0]/.test(selected)) return null;
-  try {
-    const path = realpathSync(selected);
-    const stat = statSync(path, { bigint: true });
-    if (!stat.isDirectory() || !stat.ino || /[\r\n\0]/.test(path)) return null;
-    // A linked Git worktree has a .git file pointing out of the curated tree.
-    for (let dir = path; ; dir = dirname(dir)) {
-      try {
-        if (!lstatSync(join(dir, ".git")).isDirectory()) return null;
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
-      }
-      if (dir === dirname(dir)) break;
-    }
-    const { dev, ino } = stat;
-    if (preview && (preview.path !== path || preview.dev !== dev || preview.ino !== ino)) return null;
-    if (roots.length && !roots.some(root => containsDirectory(realpathSync(root), path))) return null;
-    for (const folder of excluded) {
-      const other = realpathSync(folder);
-      if (containsDirectory(other, path) || containsDirectory(path, other)) return null;
-      const identity = statSync(other, { bigint: true });
-      if (identity.dev === dev && identity.ino === ino) return null;
-    }
-    return { path, dev, ino };
-  } catch { return null; }
-}
-
-
 /** The first sweep runs AFTER Fleet starts its agents. An interrupted launch
  * cannot start again or be offered for sharing while it awaits rollback.
  * The nonce keeps an old marker from suppressing a replacement by name. */
@@ -108,7 +60,6 @@ export interface ConversionHost {
   rows(child: string): WebChatMessage[];
   restricted(child: string): boolean;
   idle(child: string): boolean;
-  folder(path: string, previous?: ConversionFolder): ConversionFolder | null;
   launch(plan: ConversionLaunch): Promise<boolean>;
   rollback(name: string, nonce: string): Promise<boolean>;
 }
@@ -119,26 +70,10 @@ export interface ConversionLaunch {
   current(): boolean;
 }
 
-/** Only launchers verified to read an additional folder may offer it. */
-export function supportsConversionReference(config: InstanceConfig): boolean {
-  return (config.backend ?? "claude-code") === "claude-code" && config.cli_adapter !== "acp"
-    && !config.runtime && !config.machine_id;
-}
-
-/** Recheck on every spawn so replacing the folder cannot redirect an old grant. */
-export function launchReference(config: InstanceConfig): string | undefined {
-  const ref = config.conversion_reference;
-  if (!ref || !supportsConversionReference(config) || !ref.nonce || ref.nonce !== config.agent_nonce
-    || config.skipPermissions !== false || subTopicOf(config)) return undefined;
-  const folder = conversionFolder(ref.path, [], [config.working_directory]);
-  if (!folder || ref.path !== folder.path || ref.dev !== String(folder.dev) || ref.ino !== String(folder.ino)) return undefined;
-  return folder.path;
-}
-
 export function conversionSource(child: string, config: InstanceConfig, parent: InstanceConfig, host: ConversionHost) {
   const record = subTopicOf(config)!;
   return {
-    canReference: supportsConversionReference(config), key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
+    key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
     title: record.title, backend: config.backend ?? "claude-code", model: config.model, effort: config.effort,
     adapter: config.cli_adapter, instructions: config.systemPrompt && !systemPromptParts(config.systemPrompt).some(part => part.startsWith("file:")) ? config.systemPrompt : "",
     connectors: (config.mcp_servers ?? []).filter(id => parent.mcp_servers?.includes(id)),
@@ -150,16 +85,14 @@ export interface ConversionPreview {
   child: string;
   expires: number;
   source: ReturnType<typeof conversionSource>;
-  folder?: ConversionFolder;
-  selected?: string;
 }
 
 export function conversionPlan(preview: ConversionPreview, body: Record<string, unknown>) {
-  const { source, folder } = preview;
+  const { source } = preview;
   const { profile, connectors, instructions } = body;
   const title = cleanTitle(body.title);
   const context = conversionContext(body.summary);
-  if (!context || !title || (folder && !source.canReference)
+  if (!context || !title
     || typeof instructions !== "string" || (instructions !== "" && instructions !== source.instructions)
     || !isWritableToolSetName(profile) || !source.profiles.includes(profile)
     || !Array.isArray(connectors) || connectors.length > source.connectors.length
@@ -168,7 +101,6 @@ export function conversionPlan(preview: ConversionPreview, body: Record<string, 
   const name = sanitizeInstanceName(title.replace(/[^A-Za-z0-9-]/g, "-")).slice(0, 40).replace(/-$/, "") + "-" + nonce.slice(0, 12);
   // An allowlist, independent of SUB_TOPIC_INHERITED_KEYS and Fleet defaults.
   const settings: Partial<InstanceConfig> = {
-    ...(folder ? { conversion_reference: { path: folder.path, dev: String(folder.dev), ino: String(folder.ino), nonce } } : {}),
     agent_nonce: nonce, backend: source.backend, model: source.model, effort: source.effort,
     cli_adapter: source.adapter, display_name: title.trim(), tool_set: profile, general_topic: false,
     only_agend_connectors: true, mcp_servers_in_hub_answers: false, mcp_servers: [...new Set<string>(connectors)],

@@ -191,7 +191,6 @@ export function getEffectiveInstanceDefaults(
     // M-4350: a sub-topic's parent and record are its own; never a default. Phase 2's switch is per agent, off by default.
     parent: _parent,
     sub_topic: _subTopic,
-    conversion_reference: _conversionReference,
     card_sub_chats: _cardSubChats,
     // M-4553 (Carbon Review #5313): the soul.md reminder is each agent's own switch, off by default; never a default.
     reread_soul_after_compact: _rereadSoul,

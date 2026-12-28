@@ -19,14 +19,10 @@ register("subTopic", {
     convert: "Convert to a separate agent", converted: "Converted to {0}",
     convertHint: "The new agent starts a fresh conversation and stays private until you share it. The sub-topic will be archived.",
     handoff: "Handoff summary", handoffHint: "Review the summary and remove anything you don't want the new agent to know.",
-    emptyFolder: "New empty folder", unusedFolder: "Let it read an existing folder",
-    referenceHint: "The agent starts in its own new folder and can read the folder you choose. Your files stay where they are.",
-    referenceWarning: "The agent can also change files in that folder.",
-    noReference: "Not available for this CLI yet.", carry: "Settings to carry over",
+    emptyFolder: "New empty folder", carry: "Settings to carry over",
     tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
     accessHint: "The tool set doesn't limit which files the agent can read. Hub answers can reveal what's in its files and connectors.",
     conversionBusy: "Wait until the sub-topic is idle and has nothing waiting for an answer.",
-    conversionFolder: "Choose another folder. This one can't be used or has changed.",
     conversionProfile: "No tool set fits this agent's current permissions.",
     shareDiscord: "Share to Discord", discordAudience: "Anyone who can see the parent channel can read this thread.",
     discordOff: "Discord sharing is unavailable because Web echo is off.",
@@ -63,14 +59,10 @@ register("subTopic", {
     convert: "轉為獨立 Agent", converted: "已轉為 {0}",
     convertHint: "新 Agent 會從新的對話開始，在你分享之前只有你看得到。原本的子主題會封存。",
     handoff: "交接摘要", handoffHint: "請檢查摘要，刪掉不想讓新 Agent 知道的內容。",
-    emptyFolder: "新的空白資料夾", unusedFolder: "讓它讀取現有資料夾",
-    referenceHint: "Agent 會在自己的新資料夾裡啟動，並能讀取你選的資料夾，檔案都會留在原處。",
-    referenceWarning: "Agent 也能修改那個資料夾裡的檔案。",
-    noReference: "這個 CLI 目前還不能使用這個選項。", carry: "要沿用的設定",
+    emptyFolder: "新的空白資料夾", carry: "要沿用的設定",
     tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
     accessHint: "工具組不會限制 Agent 能讀哪些檔案。Hub 上的回答可能透露它的檔案和連接器裡的內容。",
     conversionBusy: "請等子主題閒置、而且沒有等待回覆的事項。",
-    conversionFolder: "請選擇其他資料夾，這個資料夾不能使用或已經變更。",
     conversionProfile: "沒有符合這個 Agent 目前權限的工具組。",
     shareDiscord: "分享到 Discord", discordAudience: "看得到原頻道的人都能閱讀這個討論串。",
     discordOff: "Web 同步已關閉，無法分享到 Discord。",
@@ -504,42 +496,25 @@ export function hasProposal(rows) {
 
 function ConversionDialog({ child }) {
   const [source, setSource] = useState(null), [error, setError] = useState("");
-  const [existing, setExisting] = useState(false), [path, setPath] = useState("");
   const [title, setTitle] = useState(""), [summary, setSummary] = useState("");
   const [profile, setProfile] = useState(""), [instructions, setInstructions] = useState(false);
   const [connectors, setConnectors] = useState([]), [busy, setBusy] = useState(false);
-  const selected = existing ? path.trim() : "";
-  const reason = (r) => ["conversionBusy", "conversionFolder", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
+  const reason = (r) => ["conversionBusy", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
   useEffect(() => {
     let active = true;
-    post("/ui/sub-topics/preview_conversion", { child, path: "" }).then((r) => {
+    post("/ui/sub-topics/preview_conversion", { child }).then((r) => {
       if (!active) return;
       if (!r.ok) { setError(reason(r)); return; }
       setSource(r); setTitle(r.title); setSummary(r.summary); setProfile(r.profiles[0]);
     });
     return () => { active = false; };
   }, [child]);
-  const [checked, setChecked] = useState(null);
-  useEffect(() => {
-    setChecked(null);
-    if (!selected) return;
-    let active = true;
-    const timer = setTimeout(async () => {
-      const r = await post("/ui/sub-topics/preview_conversion", { child, path: selected });
-      if (!active) return;
-      if (!r.ok) { setError(reason(r)); return; }
-      const { token: _a, ...a } = source, { token: _b, ...b } = r;
-      if (JSON.stringify(a) !== JSON.stringify(b)) { setError(ts("conversionBusy")); return; }
-      setChecked({ path: selected, token: r.token }); setError("");
-    }, 450);
-    return () => { active = false; clearTimeout(timer); };
-  }, [selected, child, source]);
-  const token = existing ? (checked?.path === selected && checked.token) : source?.token;
+  const token = source?.token;
   async function commit() {
     if (!token || busy) return;
     setBusy(true);
     const result = await post("/ui/sub-topics/convert", { child, token, title, summary, profile, connectors,
-      path: selected, instructions: instructions ? source.instructions : "" });
+      instructions: instructions ? source.instructions : "" });
     setBusy(false);
     if (!result.ok) { setError(reason(result)); return; }
     closeStart();
@@ -553,11 +528,7 @@ function ConversionDialog({ child }) {
       <label class="field">${ts("title")}<input value=${title} maxLength="100" onInput=${e => setTitle(e.target.value)} /></label>
       <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
         <small>${ts("handoffHint")}</small></label>
-      ${source.canReference ? html`<label class="field">${ts("folder")}<select value=${existing ? "existing" : "empty"} onChange=${e => { setExisting(e.target.value === "existing"); setError(""); }}>
-        <option value="empty">${ts("emptyFolder")}</option><option value="existing">${ts("unusedFolder")}</option></select></label>`
-        : html`<p>${ts("emptyFolder")}<br /><small>${ts("noReference")}</small></p>`}
-      ${existing && html`<label class="field">${ts("unusedFolder")}<input value=${path} onInput=${e => { setPath(e.target.value); setError(""); }} />
-        <small>${ts("referenceHint")} ${ts("referenceWarning")}</small></label>`}
+      <p>${ts("emptyFolder")}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
       <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>

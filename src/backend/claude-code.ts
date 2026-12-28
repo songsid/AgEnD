@@ -3136,11 +3136,6 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // M-4112: a manual-family defaultMode in the person's own Claude settings (acceptEdits, plan) is kept.
     else { const mode = claudeLaunchPermissionMode(claudeConfigDirFor(profileDir), config.workingDirectory); cmd += ` --permission-mode ${mode}`; args.push("--permission-mode", mode); }
 
-    if (!guard && config.skipPermissions === false && config.conversionReference) {
-      cmd += " --add-dir " + shellQuote(config.conversionReference);
-      args.push("--add-dir", config.conversionReference);
-    }
-
     const sessionIdFile = join(this.instanceDir, "session-id");
     // `session-id` belongs to the instance, not the backend. A ClassicBot can
     // switch from Kiro (or another CLI) to Claude while retaining that marker.

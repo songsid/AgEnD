@@ -1317,7 +1317,7 @@ describe("conversion cutover", () => {
     instances.dev!.mcp_servers = ["review"];
     instances.topic = { ...child("dev"), tool_set: "worker", mcp_servers: ["review"], skipPermissions: true };
     host.conversion = {
-      idle: () => true, restricted: () => false, rows: () => [], folder: () => null,
+      idle: () => true, restricted: () => false, rows: () => [],
       launch: async plan => {
         expect(state.paused.has("topic")).toBe(true);
         if (!plan.current()) return false;
@@ -1329,9 +1329,9 @@ describe("conversion cutover", () => {
         return true;
       },
     };
-    const preview = ctl.previewConversion("topic", "");
+    const preview = ctl.previewConversion("topic");
     if (!("token" in preview)) throw Error(preview.error);
-    const body = { token: preview.token, title: "Review", path: "", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" };
+    const body = { token: preview.token, title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" };
     return { ...h, body, commit: () => ctl.convert("topic", body, () => true) };
   }
 
@@ -1359,6 +1359,7 @@ describe("conversion cutover", () => {
     h.host.conversion!.idle = () => true;
     expect(await h.ctl.convert("topic", { ...h.body, connectors: ["other"] }, () => true)).toHaveProperty("error");
     expect(await h.ctl.convert("topic", h.body, () => false)).toHaveProperty("error");
+    expect(await h.ctl.convert("topic", { ...h.body, path: "/existing" }, () => true)).toHaveProperty("error");
     h.instances.dev!.tool_set = "standard";
     expect(await h.commit()).toHaveProperty("error");
     expect(h.calls.told).toEqual([]);

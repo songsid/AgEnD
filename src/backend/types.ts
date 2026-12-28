@@ -141,8 +141,6 @@ export interface CliBackendConfig {
   kiroUi?: "legacy" | "tui" | "v3";
   /** When true, backend should not resume a previous session (crash recovery). */
   skipResume?: boolean;
-  /** Checked by the daemon at launch, never supplied by backend options. */
-  conversionReference?: string;
   /** Daemon-owned same-session CLI repair only; never a new conversation fallback. */
   resumeSessionId?: string;
   /** Fleet instructions content to inject into the CLI's additive system prompt mechanism. */

@@ -4203,7 +4203,7 @@ export function handleWebRequest(
           case "convert": {
             const child = name("child");
             if (!child || !registeredChatInstance(ctx, child)) { json(res, 404, { error: "Instance not found" }); return; }
-            done(subTopicAction[1] === "convert" ? await ctl.convert(child, b, stillAdmitted) : ctl.previewConversion(child, b.path));
+            done(subTopicAction[1] === "convert" ? await ctl.convert(child, b, stillAdmitted) : ctl.previewConversion(child));
             return;
           }
           case "start": {
