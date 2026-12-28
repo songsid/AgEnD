@@ -15,7 +15,7 @@
  * fleet that can't start is worse. It is refused only for a proven live update of another install.
  */
 import { dirname, join } from "node:path";
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { acquireInstallLock, holderState, parseInstallLock, type InstallLockDeps, type InstallLockRecord } from "./install-lock.js";
 
 export const HOME_UPDATE_LOCK_FILE = ".update.lock";
@@ -64,6 +64,9 @@ export function installPrefixOf(packageDir: string | null): string | null {
   try { return realpathSync(prefix); } catch { return prefix; }
 }
 
+/** Nothing at this path, not even a link that leads nowhere. A path that cannot be looked at is not "nothing". */
+const nothingAt = (path: string): boolean => { try { lstatSync(path); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT"; } };
+
 export type FleetStartAdmission = { ok: true; release(): void; note?: string } | { ok: false; reason: string };
 
 /**
@@ -78,11 +81,11 @@ export function admitFleetStart(home: string, ownPrefix: string | null, deps: In
     if (ownPrefix !== null && holder.record.installPrefix === ownPrefix) return { ok: true, release: () => {}, note: "the update of this install is restarting it" };
     return { ok: false, reason: `An AgEnD update from another install (${holder.record.installPrefix}, pid ${holder.record.pid}, installing ${holder.record.targetSpec}) is running for this home (${home}). This fleet (${ownPrefix ?? "not a global install"}) waits until it finishes; start it again then.` };
   }
-  // S-583: on Windows without WSL there is no `ps`, so no process there can read its own start time. Whoever takes this
-  // lock needs that time first (acquireInstallLock), `agend update` included, so nobody there can hold it: a start
-  // without it misses nothing and has nothing to tell. Only for exactly that: with a lock file there, whatever it is,
-  // the start says why it goes on, as below.
-  if (platform === "win32" && holder.state === "free" && deps.processStart(deps.pid) === null) return { ok: true, release: () => {} };
+  // S-583: Windows has no `ps`, so a process there cannot read its own start time (unless a `ps` that works is on its
+  // PATH). Whoever takes this lock needs that time first, `agend update` included. So a start that lacks only that,
+  // with nothing at all at the lock's path, is the ordinary case there and has nothing to tell. Everything else is
+  // said below: another failure, or an entry at that path, whatever it is.
+  if (platform === "win32" && taken.cause === "own-start" && nothingAt(taken.path)) return { ok: true, release: () => {} };
   // Anything else is this lock's own trouble (another start's brief hold, an unreadable record, a holder whose start
   // can't be read): fleet.lock still keeps one fleet per home, so the start goes on and says why.
   return { ok: true, release: () => {}, note: `the home update lock could not be taken (${taken.reason}); starting without it` };

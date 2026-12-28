@@ -60,7 +60,8 @@ export interface InstallLockDeps {
 
 export type InstallLock =
   | { ok: true; path: string; token: string; release(): void }
-  | { ok: false; path: string; reason: string };
+  /** `cause`: set only when the one thing missing was this process's own start time; nothing was written then. */
+  | { ok: false; path: string; reason: string; cause?: "own-start" };
 
 /** The record, or why it is not one (unreadable, unparsable, wrong shape). */
 export function parseInstallLock(text: string): InstallLockRecord | null {
@@ -126,7 +127,7 @@ export function acquireInstallLock(prefix: string, target: { spec: string; agend
   try { canonical = realpathSync(prefix); } catch { return { ok: false, path: join(prefix, file), reason: `the ${opts.file ? "directory" : "npm prefix"} ${prefix} does not exist` }; }
   const path = join(canonical, file);
   const ownStart = deps.processStart(deps.pid);
-  if (!ownStart) return { ok: false, path, reason: "this process's own start time cannot be read, so its lock could not be told from a stale one" };
+  if (!ownStart) return { ok: false, path, cause: "own-start", reason: "this process's own start time cannot be read, so its lock could not be told from a stale one" };
   const ownTicks = deps.startTicks?.(deps.pid) ?? null;
   const ownBoot = deps.bootId?.() ?? null;
   const record: InstallLockRecord = {
