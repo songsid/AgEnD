@@ -69,9 +69,9 @@ jobs:
       - name: Claude Code's start report, with nobody signed in (recorded)
         if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
         run: node apps/desktop/test/pc-rehearsal/ci/claude-start-report.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
-      # 5. For the guard's design (S-599): does the start report come before Claude Code has read its input? Nothing
-      #    is written to its input for 10 seconds. It decides nothing.
-      - name: Does the start report come before the input is read (recorded)
+      # 5. For the guard's design (S-599), three measurements of Claude Code's start report: with no input for 10
+      #    seconds, with a browser server that starts 8 seconds late, and in five normal starts. It decides nothing.
+      - name: Claude Code's start report - before the input, with a late server, five times (recorded)
         if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
         run: node apps/desktop/test/pc-rehearsal/ci/report-before-input.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
       # Only what the five scripts wrote through the filter: no start output of AgEnD, nothing of the test folder.
