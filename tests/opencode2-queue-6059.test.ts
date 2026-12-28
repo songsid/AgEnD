@@ -66,6 +66,15 @@ it("requires the empty busy composer, exact draft and most recent user bubble", 
   expect(backend.readTakenMarkers(bubble + "\n\nother reply" + empty)).toEqual([]);
 });
 
+it("counts the marker and newline in the OpenCode 2.5.1 paste limit", () => {
+  const backend = new OpenCode2Backend(temp());
+  const prefix = "[hid:hmsg-0f0f0f0f-1111-2222-3333-444444444441]\n";
+  expect(prefix).toHaveLength(48);
+  expect(backend.busyQueueFits(prefix + "x".repeat(102))).toBe(true);
+  expect(backend.busyQueueFits(prefix + "x".repeat(103))).toBe(false);
+  expect(backend.busyQueueFits(prefix + "字".repeat(54))).toBe(true);
+});
+
 it("defers lossy or wrapping rows before a busy paste", () => {
   const backend = new OpenCode2Backend(temp());
   const wire = "[hid:hmsg-6059-1]\n";

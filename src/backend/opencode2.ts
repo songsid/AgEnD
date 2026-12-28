@@ -262,8 +262,9 @@ export class OpenCode2Backend implements CliBackend {
     const rows = wire.split("\n");
     // Before pasting, require literal cells we can compare against the pane.
     // Other text (including tabs, controls and composed glyphs) waits for idle.
-    // OpenCode 2.5.1 can replace multiline bodies with a [Pasted ~N lines]
-    // chip. Only hand off the marker and a single visible body row.
+    // OpenCode 2.5.1 collapsed a 151-character paste to [Pasted ~2 lines].
+    // Count the marker and newline too. All accepted characters are in the BMP.
+    if (wire.length > 150) return false;
     return rows.length <= 2 && rows.every(row => /^[ -~\u3001-\u3002\u4e00-\u9fff\uff01-\uff5e]+$/u.test(row)
       && row.trimEnd() === row && displayWidth(row) <= 108);
   }
