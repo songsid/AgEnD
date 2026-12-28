@@ -4,5 +4,6 @@
     "outDir": "dist-test",
     "rootDir": "."
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["test/s974/capture-25.mts"]
 }
