@@ -296,7 +296,7 @@ describe("Fleet Windows runtime adapter",()=>{
         expect(shown,locale).toEqual([agentBrowserGuardText(end,true)]);
         expect(shown[0]).toBe(`${agentBrowserGuardText(end)} ${tForLocale(locale,"windows.agent_browser_guard.end_unknown")}`);
         if (locale==="en") expect(shown[0]).toBe(`${agentBrowserStartEndText(end)} ${AGENT_BROWSER_END_UNKNOWN}`);
-        else { expect(shown[0]).toContain("AgEnD 無法確認它停止的程式是否已經結束。");expect(shown[0]).not.toContain("；"); }
+        else { expect(shown[0]).toContain("AgEnD 無法確認它停止的程式是否已經結束。請先確認相關程序已停止，再解除鎖定這個 Agent。");expect(shown[0]).not.toContain("；"); }
       }
     } finally { setLocale(was); }
   });

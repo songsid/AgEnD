@@ -739,6 +739,19 @@ describe("S-599: ending the program a worker started, and when its end may be ca
     expect(partly.seen.rootKills).toBe(0);
   });
 
+  it("once the root has ended, taskkill is never called again: its number may be another program's by then", async () => {
+    // The first try fails or gives no answer, and the root ends meanwhile: no second try, and not "gone already".
+    for (const first of [1, 5, null]) {
+      const ended = tree([first, 0], { goneAfterKill: 1 });
+      expect(await endOwnedProcessTree(ended.host), String(first)).toBe("failed");
+      expect(ended.seen, String(first)).toMatchObject({ taskkills: 1, rootKills: 0 });
+    }
+    // "No such process" on the one try that was made, with the root gone: gone already, and still only one try.
+    const gone = tree([TASKKILL_NOT_FOUND, 0], { goneAfterKill: 1 });
+    expect(await endOwnedProcessTree(gone.host)).toBe("gone-already");
+    expect(gone.seen.taskkills).toBe(1);
+  });
+
   it("\"no such process\" from every taskkill, with the root gone: the program had ended by itself", async () => {
     const gone = tree([TASKKILL_NOT_FOUND], { goneFromStart: true });
     expect(await endOwnedProcessTree(gone.host)).toBe("gone-already");
@@ -752,10 +765,14 @@ describe("S-599: ending the program a worker started, and when its end may be ca
   it("finished is said only when the root's own exit was seen, and for a guard's end only when the tree's end is established", () => {
     const kills: Array<TreeKill | null> = [null, "killed", "gone-already", "failed"];
     // The root's exit not seen: never, whoever stopped the program and however the kill went.
-    for (const guardEnded of [true, false]) for (const treeKill of kills) expect(nativeTaskEndIsKnown({ rootExitSeen: false, guardEnded, treeKill }), `${guardEnded} ${treeKill}`).toBe(false);
-    // A cancel, the time limit, a program that ended by itself: finished once the root is gone, also after a kill that failed.
-    for (const treeKill of kills) expect(nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: false, treeKill }), String(treeKill)).toBe(true);
-    // The start guard: only with a kill that succeeded, a program that was gone already, or no kill because it ended by itself.
-    expect(kills.map(treeKill => nativeTaskEndIsKnown({ rootExitSeen: true, guardEnded: true, treeKill }))).toEqual([true, true, true, false]);
+    for (const guardEnded of [true, false]) for (const outputClosed of [true, false]) for (const treeKill of kills)
+      expect(nativeTaskEndIsKnown({ rootExitSeen: false, outputClosed, guardEnded, treeKill }), `${guardEnded} ${outputClosed} ${treeKill}`).toBe(false);
+    // A cancel, the time limit, a program that ended by itself: finished once the root is gone, also after a kill
+    // that failed, and also when something still holds its output open.
+    for (const outputClosed of [true, false]) for (const treeKill of kills) expect(nativeTaskEndIsKnown({ rootExitSeen: true, outputClosed, guardEnded: false, treeKill }), `${outputClosed} ${treeKill}`).toBe(true);
+    // The start guard: a kill of the tree that succeeded; or a program that had ended by itself, with its output closed.
+    expect(kills.map(treeKill => nativeTaskEndIsKnown({ rootExitSeen: true, outputClosed: true, guardEnded: true, treeKill }))).toEqual([true, true, true, false]);
+    // Its output still open after the root has ended: something the root started is still running. Only a kill of the tree settles that.
+    expect(kills.map(treeKill => nativeTaskEndIsKnown({ rootExitSeen: true, outputClosed: false, guardEnded: true, treeKill }))).toEqual([false, true, false, false]);
   });
 });

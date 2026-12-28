@@ -653,7 +653,10 @@ export type TreeKill = "killed" | "gone-already" | "failed";
 /**
  * Ends a process tree this worker started. The first `taskkill` is started before this function gives control
  * back, so a caller that must end a program "on the same read" does so by calling it. If `taskkill` ends with an
- * error or gives no answer, it is tried once more. If the root is still there after that, the root alone is ended:
+ * error or gives no answer, it is tried once more, BUT ONLY WHILE THE ROOT IS STILL THERE: once the root has ended,
+ * Windows may give its number to another program, and a second `taskkill` of that number would end a stranger's
+ * program with everything under it. (It could not help either: with the root gone there is no tree to find.)
+ * If the root is still there after that, the root alone is ended:
  * `child.kill()` ENDS ONLY THE ROOT PROGRAM, and whatever that program started is left running. So it is a last
  * resort, and what it leaves behind is "failed": nobody ended the rest.
  * Only the process this worker created is named: never a process by its name, and never a process id that came
@@ -662,10 +665,10 @@ export type TreeKill = "killed" | "gone-already" | "failed";
 export async function endOwnedProcessTree(tree: OwnedProcessTree): Promise<TreeKill> {
   const codes: Array<number | null> = [];
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0 && tree.rootExited()) break;
     const code = await tree.taskkill();
     codes.push(code);
     if (code === 0) return "killed";
-    if (code === TASKKILL_NOT_FOUND && tree.rootExited()) break;
   }
   if (tree.rootExited() && codes.every(code => code === TASKKILL_NOT_FOUND)) return "gone-already";
   if (!tree.rootExited()) {
@@ -679,16 +682,19 @@ export async function endOwnedProcessTree(tree: OwnedProcessTree): Promise<TreeK
  * unknown and its agent blocked until a person has looked at its Windows processes (S-599).
  *   - The root program's own exit was not seen: never finished, whatever stopped it. Nothing is called finished or
  *     cancelled while the program this worker started may still be running.
- *   - A message that the start guard ended is finished only when its tree's end is established: no kill was needed
- *     because the program had ended by itself (`treeKill` null), or the kill was "killed" or "gone-already".
+ *   - A message that the start guard ended is finished only when its tree's end is established: the kill was
+ *     "killed"; or the program had ended by itself (no kill was made, `treeKill` null, or the kill found it
+ *     "gone-already") AND its output has closed. An output that stays open after the root has ended is held by
+ *     something the root had started, which is then still running.
  *   - A cancel, the time limit and every other stop: finished once the root is gone. What the root had started is
  *     then not known to have ended. That is as before S-599, and deliberately so: a kill that reports an error is
  *     there most often a program that had just ended by itself, and an agent locked for it would be locked for nothing.
  */
-export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; guardEnded: boolean; treeKill: TreeKill | null }): boolean {
+export function nativeTaskEndIsKnown(facts: { rootExitSeen: boolean; outputClosed: boolean; guardEnded: boolean; treeKill: TreeKill | null }): boolean {
   if (!facts.rootExitSeen) return false;
   if (!facts.guardEnded) return true;
-  return facts.treeKill === null || facts.treeKill === "killed" || facts.treeKill === "gone-already";
+  if (facts.treeKill === "killed") return true;
+  return (facts.treeKill === null || facts.treeKill === "gone-already") && facts.outputClosed;
 }
 
 async function workerMain(): Promise<void> {
@@ -712,7 +718,10 @@ async function workerMain(): Promise<void> {
   const stop = (): void => {
     stopping = true;
     const owned = child;
-    if (treeEnd || !owned?.pid || owned.exitCode !== null || owned.signalCode !== null) return;
+    if (treeEnd || !owned?.pid) return;
+    // The root has ended already: nothing is killed (its number may be another program's by now). But its close may
+    // never come, when something it had started still holds its output open; so the close gets its ten seconds here too.
+    if (owned.exitCode !== null || owned.signalCode !== null) { closeClock(); return; }
     const pid = owned.pid, gone = (): boolean => owned.exitCode !== null || owned.signalCode !== null;
     // The first taskkill is started inside this call. A kill that ends with an error or gives no answer is tried
     // once more, and after that the root alone is ended: before S-599 such a kill was never looked at again.
@@ -720,10 +729,15 @@ async function workerMain(): Promise<void> {
     // The program's close is waited for elsewhere. After a stop it may never come: the root could not be ended, or
     // something the root had started still holds its output open. So once the kill is through, the close gets ten
     // more seconds, and then whoever waits for it is told to go on without it.
-    void treeEnd.then(async () => { for (let look = 0; look < 100 && !closeSeen; look += 1) await new Promise(done => setTimeout(done, 100)); stopSettled?.(); });
+    void treeEnd.then(closeClock);
   };
-  /** After a stop: the kill is through and the close had its time (see `stop`). */
-  let stopSettled: (() => void) | undefined, closeSeen = false;
+  /** After a stop: the kill is through, or was not needed, and the close had its time (see `stop`). */
+  let stopSettled: (() => void) | undefined, closeSeen = false, clockStarted = false;
+  const closeClock = (): void => {
+    if (clockStarted) return;
+    clockStarted = true;
+    void (async () => { for (let look = 0; look < 100 && !closeSeen; look += 1) await new Promise(done => setTimeout(done, 100)); stopSettled?.(); })();
+  };
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("close", () => { disconnected = true; if (!completed) stop(); });
   const timeout = setTimeout(() => { timedOut = true; emit({ type: "error", message: "Task exceeded the five-minute preview limit", ...(personal ? { reason: "timeout" } : {}) }); stop(); }, 300_000);
@@ -897,7 +911,7 @@ async function workerMain(): Promise<void> {
       // that word: AgEnD's bridge then takes the outcome as unknown and keeps this agent blocked until a person has
       // looked at its Windows processes, as it does for a worker that was lost.
       const treeKill = treeEnd ? await treeEnd : null;
-      if (!nativeTaskEndIsKnown({ rootExitSeen, guardEnded: browserGuardEnd !== undefined, treeKill })) {
+      if (!nativeTaskEndIsKnown({ rootExitSeen, outputClosed: closeSeen, guardEnded: browserGuardEnd !== undefined, treeKill })) {
         finish(browserGuardEnd ? { type: "error", message: agentBrowserStartEndText(browserGuardEnd), browserGuard: browserGuardEnd, outcomeUnknown: true }
           : { type: "error", message: "The Windows program could not be ended; its outcome is unknown", outcomeUnknown: true }, 1);
         return;
