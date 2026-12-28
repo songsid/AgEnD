@@ -46,10 +46,21 @@ function compare(names) {
   return { missing: SIXTEEN.filter(name => !names.includes(name)), denied: NINE.filter(name => names.includes(name)), other: names.filter(name => !SIXTEEN.includes(name) && !NINE.includes(name)) };
 }
 /** The link as Claude Code wrote it, or null. Its host must be exactly one of Claude's two. Nothing of it is changed. */
+/** What Claude Code printed, as lines: colours and cursor moves taken out, each line trimmed, empty ones left out. `ended`: a line end came after it. */
+function screenLines(raw) {
+  const pieces = String(raw).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]/g, "").replace(/\r/g, "\n").split("\n");
+  return pieces.map((piece, at) => ({ text: piece.trim(), ended: at < pieces.length - 1 })).filter(line => line.text !== "");
+}
+const LINK_SENTENCE = /^If the browser didn't open, visit:\s*(.*)$/;
+/** The link stands on the sentence's own line, or is the whole next line that is not empty (Claude Code 2.1.358 prints it so); nothing may stand between. */
 function linkIn(raw) {
-  const lines = String(raw).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]/g, "").replace(/\r/g, "\n").split("\n").map(line => line.trim());
-  for (const line of lines) {
-    const found = /^If the browser didn't open, visit:\s*(https:\/\/[\x21-\x7e]{1,4000})$/.exec(line);
+  const lines = screenLines(raw);
+  for (let at = 0; at < lines.length; at += 1) {
+    const said = LINK_SENTENCE.exec(lines[at].text);
+    if (!said) continue;
+    // On a line of its own, the link counts only when its line has ended: a link still being printed is not taken.
+    const text = said[1] !== "" ? said[1] : lines[at + 1]?.ended ? lines[at + 1].text : "";
+    const found = /^(https:\/\/[\x21-\x7e]{1,4000})$/.exec(text);
     if (!found) continue;
     let parsed; try { parsed = new URL(found[1]); } catch { return { link: null, why: "the link cannot be read as an address" }; }
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port || !LINK_HOSTS.includes(parsed.hostname.toLowerCase())) return { link: null, why: "the link's host is not claude.com or claude.ai" };
@@ -73,6 +84,13 @@ if (process.argv[2] === "--self-test") {
     linkIn("If the browser didn't open, visit: https://user@claude.ai/x").link === null,
     linkIn("If the browser didn't open, visit: https://login.claude.ai/x").link === null,
     linkIn("nothing here") === null,
+    linkIn("Opening browser to sign in\r\nIf the browser didn't open, visit:\r\nhttps://claude.ai/oauth/authorize?code=true&x=1\r\nPaste code here if prompted > ").link === "https://claude.ai/oauth/authorize?code=true&x=1",
+    linkIn("If the browser didn't open, visit:\n\n  \n\x1b[1mhttps://claude.com/cai/oauth/authorize?a=b\x1b[0m\n").link === "https://claude.com/cai/oauth/authorize?a=b",
+    linkIn("If the browser didn't open, visit:\nanother line\nhttps://claude.ai/oauth/authorize?a=b\n") === null,
+    linkIn("If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?a=b") === null,
+    linkIn("If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?a=b and more\n") === null,
+    linkIn("If the browser didn't open, visit:\nhttps://claude.ai.example.org/x\n").link === null,
+    linkIn("https://claude.ai/oauth/authorize?a=b\nIf the browser didn't open, visit:\n") === null,
   ];
   console.log(checks.every(Boolean) ? "self-test passed" : `self-test FAILED: ${checks.map((ok, at) => (ok ? "" : at)).filter(String).join(",")}`);
   process.exit(checks.every(Boolean) ? 0 : 1);
@@ -225,7 +243,11 @@ async function signInOnce(words) {
   try {
     let found = null;
     for (let look = 0; look < 60 && found === null && child.exitCode === null; look += 1) { await sleep(1000); found = linkIn(raw); }
-    if (found === null) { say("Claude Code printed no sign-in link within 60 s"); return false; }
+    if (found === null) {
+      say("Claude Code printed no sign-in link within 60 s");
+      say(`   it printed ${screenLines(raw).length} lines; the sentence that comes before the link was among them: ${yesNo(screenLines(raw).some(line => LINK_SENTENCE.test(line.text)))}; its sign-in had ended by itself: ${yesNo(child.exitCode !== null)}`);
+      return false;
+    }
     if (found.link === null) { say(`${found.why}; it is not printed, and nothing is asked of the person`); return false; }
     // A browser must not have been opened on this PC with that address. Counted, never listed.
     const host = new URL(found.link).hostname;

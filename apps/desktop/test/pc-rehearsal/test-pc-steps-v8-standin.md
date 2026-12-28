@@ -26,6 +26,19 @@ The first run of step 8b (shape B, 12-28) stopped at its step b: Chrome does not
 
 **Still open after this run, whatever it shows: a real Claude Code using a real page.**
 
+## The second run of step 8b (12-28), and the one change after it
+The second run, with the stand-in door, came to `READY FOR SIGN-IN` and got its `GO`. Then Claude Code's sign-in printed no link that the program could find within 60 seconds. Nobody was asked to sign in, no code was asked for, and the end left the PC clean (step 8c said the same).
+
+**The reason, found by the leader on the Linux host with Claude Code 2.1.358:** the link stands on a line of its own, right after the sentence `If the browser didn't open, visit:`. The program wanted both on one line. That 2.1.355 on the PC prints it the same way is a conclusion, not shown.
+
+**The change, in the link finder only (`linkIn`):**
+- The link may stand on the sentence's own line, as before, or be the whole next line that is not empty.
+- If another line stands between the sentence and the link, that is no link.
+- On a line of its own the link counts only when its line has ended, so a link that is still being printed is never taken as the whole one.
+- Unchanged: printable characters only, the host exactly `claude.com` or `claude.ai`, and the link is printed as Claude Code gave it.
+- The self-test has both forms, and the forms that are no link.
+- **If no link is found, one more line is printed:** how many lines Claude Code printed, whether the sentence was among them, and whether its sign-in had ended by itself. No text of them.
+
 ## Step S1. Copy the changed program. Starts nothing
 `s602-run.mjs` is copied again to `agend3-test\tmp` (scp, its own connection); it replaces the copy from step 8a. The line of step 8b compares its SHA-256 before anything starts.
 
@@ -33,6 +46,6 @@ The first run of step 8b (shape B, 12-28) stopped at its step b: Chrome does not
 The line is the one in the first addition under "Step 8b, shape B", unchanged, with the SHA-256 of the changed `s602-run.mjs` in place of `<sha256 of s602-run.mjs>`. Its input is the leader's pipe, as before. Afterwards step 8c, step 9 and the clean-up, as written in version 8.
 
 ## `s602-run.mjs`
-The file is `s602-run.mjs` next to this text: 36545 bytes, plain ASCII, SHA-256 `ef5a38d3fb81f5a776a3674eb85f5cbb02284b9a93baec55f35f73475012a58a`. Its difference from the approved one (`c69db076e3f508e5f1dab676499a07ed4ff0790c0ed2bce884f687f5bf15236b`) is 53 lines in and 31 out, all in the places named above and in the comment at its top.
+The file is `s602-run.mjs` next to this text: 38547 bytes, plain ASCII, SHA-256 `398e29975881406092de2b0b297dd0a5f109b837fdd8aa026d27e24951d1647b`. Its difference from the approved one (`c69db076e3f508e5f1dab676499a07ed4ff0790c0ed2bce884f687f5bf15236b`) is 79 lines in and 35 out, all in the places named above and below and in the comment at its top.
 
-**Not tried anywhere:** the changed program has never run. On Linux only its syntax and its self-test (the comparison of names and the check of a link) were checked. The listener and the file it writes have not run anywhere.
+**Not tried anywhere:** the changed program has never run. On Linux only its syntax and its self-test (the comparison of names and the check of a link) were checked. On the PC, the version before this one ran up to the sign-in: the start of AgEnD, the wait for `GO` and the end worked. The listener and the file it writes, and the sign-in itself, have not run anywhere.
