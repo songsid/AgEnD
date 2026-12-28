@@ -9,6 +9,8 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { Daemon } from "../src/daemon.js";
+import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -769,17 +771,46 @@ describe("conversion uses an independent private instance", () => {
     }
   });
 
-  it.each(["home", "ancestor"])("holds a read-only agent pointed at the AgEnD %s before launch", async choice => {
-    if (process.platform !== "linux" || process.arch !== "x64") return;
-    const { fm, dataDir } = fleet();
-    const config = { ...fm.fleetConfig.instances.dev, backend: "claude-code", workspace_read_only: true,
-      working_directory: choice === "home" ? dataDir : join(dataDir, ".."), agent_mode: "mcp",
-      only_agend_connectors: true, skipPermissions: false, mcp_servers: [], mcp_servers_in_hub_answers: false };
-    fm.fleetConfig.instances.dev = config;
-    fm.lifecycle.start.mockRestore();
-    await expect(fm.lifecycle.start("dev", config, true)).rejects.toThrow("read_only_unavailable");
-    expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "dev", reason: "read_only_unavailable" }));
-  });
+  it.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+    "holds unsafe folders at Fleet start and daemon respawn before any CLI preparation", async () => {
+      const { fm, dataDir, parentDir } = fleet();
+      const ancestor = join(dataDir, ".."), homeLink = join(dataDir, "home-link"), parentLink = join(dataDir, "parent-link");
+      symlinkSync(dataDir, homeLink);
+      symlinkSync(ancestor, parentLink);
+      const unsafe = [dataDir, ancestor, homeLink, parentLink];
+      const config = { ...fm.fleetConfig.instances.dev, backend: "claude-code", workspace_read_only: true,
+        working_directory: parentDir, agent_mode: "mcp", only_agend_connectors: true, skipPermissions: false,
+        mcp_servers: [], mcp_servers_in_hub_answers: false };
+      fm.fleetConfig.instances.dev = config;
+      fm.lifecycle.start.mockRestore();
+      vi.stubEnv("IS_SANDBOX", "1");
+      vi.spyOn(availability, "resolveBackendBinary").mockResolvedValue(process.execPath);
+      const start = vi.spyOn(Daemon.prototype, "start").mockResolvedValue(undefined);
+      const held = () => fm.needsYouItems().some((item: any) => item.instance === "dev" && item.reason === "read_only_unavailable");
+      for (const working_directory of unsafe) {
+        fm.lifecycle.readOnlyHolds.clear();
+        await expect(fm.lifecycle.start("dev", { ...config, working_directory }, true)).rejects.toThrow("read_only_unavailable");
+        expect(held(), working_directory).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+      }
+      // Start a normal reader with only the final daemon start stubbed, retaining Fleet's hold listener.
+      fm.lifecycle.readOnlyHolds.clear();
+      await fm.lifecycle.start("dev", config, true);
+      expect(start).toHaveBeenCalledOnce();
+      expect(held()).toBe(false);
+      const daemon = fm.daemons.get("dev") as any;
+      daemon.spawnGate = undefined;
+      daemon.assertSessionOomAdmission = vi.fn();
+      daemon.buildBackendConfig = vi.fn(() => { throw Error("unexpected CLI preparation"); });
+      for (const working_directory of unsafe) {
+        daemon.emit("read_only_hold", false);
+        expect(held()).toBe(false);
+        daemon.config = { ...config, working_directory };
+        await expect(daemon.trySpawn(true)).rejects.toThrow("read_only_unavailable");
+        expect(held(), working_directory).toBe(true);
+        expect(daemon.buildBackendConfig).not.toHaveBeenCalled();
+      }
+    });
 
   it("persists the read-only choice, caps Hub and owner tools, and surfaces an incompatible restart", async () => {
     const { fm, dataDir } = fleet();

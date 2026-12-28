@@ -68,15 +68,3 @@ it("reports a needed restart when a running room releases its CLI restriction", 
   initial.setClassicRestriction({ mode: "legacy", roomTools: { publicRead: true, allowedMcpTools: [] } });
   expect(initial.classicNativeGuard()).toMatchObject({ state: "not-covered", reason: "legacy-mode" });
 });
-
-it("refuses a read-only respawn in AgEnD home before preparing the CLI", async () => {
-  const { d, root } = owner("claude");
-  vi.stubEnv("AGEND_HOME", root);
-  try {
-    d.config = { workspace_read_only: true, working_directory: root, skipPermissions: false, agent_mode: "mcp" };
-    d.assertSessionOomAdmission = vi.fn();
-    d.buildBackendConfig = vi.fn(() => { throw Error("unexpected CLI preparation"); });
-    await expect(d.trySpawnInsideGate(true)).rejects.toThrow("read_only_unavailable");
-    expect(d.buildBackendConfig).not.toHaveBeenCalled();
-  } finally { vi.unstubAllEnvs(); }
-});
