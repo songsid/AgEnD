@@ -28363,6 +28363,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   webAuthority(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer; instance?: string; authorization?: SessionAuthorization | null }): WebAuthorityResult {
     const state = this.webAuthorityState();
     // A private login code and an explicit DM confirmation are independent proofs.
+    const guestGrant = input.session?.tier === "guest" && input.authorization && this.guestGrants?.get(input.session) === input.authorization;
     const guest = input.session?.tier === "guest" && input.session.surface === (input.gateway ? "gateway" : "local") && input.authorization === undefined
       ? this.currentGuestGrant(input.session, input.peer, state, input.instance) : null;
     if (guest) return guest;
@@ -28372,7 +28373,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(input.instance !== undefined ? { target: { adapterId: this.getInstanceAdapterId(input.instance) } } : {}),
       isAdmin: (userId, adapterId) => this.adminGate(userId, adapterId) === "ok",
       authorization: input.authorization !== undefined ? input.authorization : input.session ? this.sessionAuthorizationStore()?.get(input.session.handle) ?? null : null,
-      policy: { ...webAuthorityPolicy(this.fleetConfig?.web), enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now: Date.now(),
+      policy: { ...webAuthorityPolicy(this.fleetConfig?.web),
+        ...(guestGrant ? { maxSessionMs: guestGrantMs(this.fleetConfig?.web) } : {}), enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now: Date.now(),
       hostOperator: this.isWebOnlyFleet(), outside: this.outsideLink(),
     });
   }
@@ -28557,7 +28559,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * admin from outside the switch and the last revocation of remote authority (Prism P2 2).
    */
   receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string): HumanAuthority {
-    if (stored.tier === "admin" && stored.actor && stored.actor.adapter_id !== "host"
+    if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
         && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok")
       return { kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" };
     return authorityNow(stored, { ...state, guestCurrent: a => {

@@ -249,8 +249,8 @@ export function ComposerAuth() {
     const lift = Math.max(0, Math.round(row.getBoundingClientRect().top - composer.getBoundingClientRect().top));
     el.style.setProperty("bottom", `calc(100% + ${lift + 4}px)`);
   }, [open]);
+  if (guestPage()) return (a.st && guestLine(a)) || html`<span class="guest-note" data-composer-focus>${t("chat.guestNote")}</span>`;
   if (!a.st) return null;
-  if (guestPage()) return guestLine(a);
   const st = a.st, id = tip.current;
   const said = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
   // The words in the row, a button whose tap shows `text` in the bubble; `title` keeps the hover on a desk.

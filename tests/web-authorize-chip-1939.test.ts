@@ -2,7 +2,7 @@
  * #1939 S2b: the "Authorize this browser" line (under the composer, and in the session menu), as rendered against a fake
  * /ui/authorization: verified (until when), waiting for the card (with its countdown), "Not verified · Authorize this
  * browser", every reason it can't be authorized here (the switch off links to Settings → Web), the refusals an ask can get,
- * and the temporary public link (says why, never asks). A guest's page has none.
+ * and the temporary public link (says why, never asks). Guests get their own status and can ask for their own DM card.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
@@ -217,6 +217,19 @@ describe("this browser's authorization line", () => {
     await p.mount(h(AuthorizeChip, {})); await settle(8);
     expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("verified");
     expect(sent.filter(s => s.path === "/ui/authorization")).toEqual([]);
+  });
+  it("the guest composer offers authorization and never displays the administrator badge", async () => {
+    p.document.body.setAttribute("data-tier", "guest");
+    const { ComposerAuth, resetWebAuthorization } = await import("/assets/web-authorize.js");
+    for (const authorized of [false, true]) {
+      resetWebAuthorization();
+      state = authorized ? { state: "guest-authorized", until: Date.now() + 3600000 } : { state: "none", reason: "not_authorized" };
+      await p.mount(h(ComposerAuth, {}));
+      await flush();
+      expect(p.root.textContent).toContain(authorized ? "Authorized guest" : "Authorize");
+      expect(p.root.querySelector('[data-state="verified"]')).toBeNull();
+      await p.unmount();
+    }
   });
   it("a guest can ask for its own DM card", async () => {
     p.document.body.setAttribute("data-tier", "guest");
