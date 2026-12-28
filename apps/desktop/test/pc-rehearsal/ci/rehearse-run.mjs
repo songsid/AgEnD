@@ -54,7 +54,10 @@ if (sha256 !== APPROVED) finish();
 
 // -- The program, started as step 8b starts it on the PC (shape B), without the hash comparison done above --
 const line = `"call "${envCmd}" && "${node}" "${program}" "${test}" "${src}" ${port}"`;
-const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", line], { windowsVerbatimArguments: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+// The program gets this job's environment without what marks the machine as a CI machine. On the PC nothing says
+// so, and a program that looks for such a mark (Claude Code may) would act here as it does not act there.
+const asOnAPc = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:CI|GITHUB_.*|RUNNER_.*|ACTIONS_.*)$/i.test(name)));
+const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", line], { env: asOnAPc, windowsVerbatimArguments: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 const seen = [], links = [];
 let rest = "", errorBytes = 0, errorRaw = "", exited = false, exitCode = null, notACodeEchoed = false;
 /** One line of the program: what is printed and kept is the cut form. The line as it came is not stored anywhere. */
