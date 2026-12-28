@@ -106,7 +106,21 @@ both are needed.
   itself, without npm. A mismatch stops the script. The sign-in and sign-out windows speak Traditional Chinese with
   English below, printed by one small program (`scripts/test-folder-tools/claude-session.mjs`) so that they are
   readable in any command window. They say that the PC's browser stays signed in after a sign-out of Claude Code,
-  recommend a private window, and end with the person's own step: signing out of claude.ai in that browser. Where
+  recommend a private window, and end with the person's own step: signing out of claude.ai in that browser.
+  **The browser that the sign-in opens gets the person's own folders, not the test folder's.** Claude Code runs with
+  the folder's `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, and a browser it starts would inherit them, keep its own
+  data in the test folder and stand in the way of deleting it (that happened on a test PC, with Edge). So `env.cmd`
+  keeps the person's own four values under other names before it changes them, and `sign-in-claude.cmd`, and only
+  that script, names a program of the folder's own in `BROWSER` (`tools/open-sign-in.cmd`, two lines that start the
+  folder's Node with `open-sign-in.mjs`). Claude Code 2.1.355 on Windows was measured to start that program with its
+  sign-in address as one whole argument. The program opens the address the way Windows does (`rundll32.exe`, no
+  shell) with the four values put back and the folder's own names taken out. It opens exactly one thing: an https
+  address at one of Claude's sign-in hosts (`claude.com`, `claude.ai`, `platform.claude.com`,
+  `console.anthropic.com`), with no user name, password or port. Anything else, or a start where the person's own
+  folders are not known, opens nothing. It never prints or keeps the address, and nothing waits for it: Claude Code
+  prints its link either way, and the window tells the person to open that link themselves if no browser comes.
+  What is not solved: the scripts' short `PATH` is not put back, so a browser that starts fresh by this sign-in
+  keeps it (a browser that is already open keeps its own). Other versions of Claude Code are not measured. Where
   the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
   test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
   `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made

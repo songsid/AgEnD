@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { madeByTheMachine } from "./outside-names.mjs";
 
 const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
@@ -70,6 +71,28 @@ const lock = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const health = async () => { try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return { answering: true, ...(await answer.json()) }; } catch { return { answering: false }; } };
 const filesUnder = dir => { try { return readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? filesUnder(join(dir, entry.name)) : [join(dir, entry.name)]); } catch { return []; } };
+/**
+ * S-481: the names of the programs that run right now (`running`), of those whose command line names the test
+ * folder (`naming`), and of those whose command line holds an address at one of Claude's two hosts (`withAddress`).
+ * NAMES ONLY. A command line is searched where it is, inside PowerShell, and never comes back from there: a
+ * browser's command line holds the sign-in address it was started with. The folder's path goes in through a
+ * variable, so that this look does not name the folder in its own command line. Null: could not be listed.
+ */
+const programs = () => {
+  const asked = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$needle = $env:E2E_NEEDLE.ToLower(); Get-CimInstance Win32_Process | ForEach-Object { $line = if ($_.CommandLine) { $_.CommandLine.ToLower() } else { '' }; $flags = ''; if ($line.Contains($needle)) { $flags += 'n' }; if ($line.Contains('claude.com/') -or $line.Contains('claude.ai/')) { $flags += 'a' }; ($flags + '|' + $_.Name) }"],
+    { encoding: "utf8", timeout: 120_000, env: { ...process.env, E2E_NEEDLE: folder }, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  if (asked.status !== 0) return null;
+  const rows = String(asked.stdout ?? "").split(/\r?\n/).map(line => line.trim().split("|")).filter(row => row.length === 2 && /^[na]{0,2}$/.test(row[0]) && /^[A-Za-z0-9._ ()-]{1,60}$/.test(row[1]));
+  const named = flag => rows.filter(row => row[0].includes(flag)).map(row => row[1].toLowerCase());
+  return { running: rows.map(row => row[1].toLowerCase()), naming: named("n"), withAddress: named("a") };
+};
+const BROWSERS = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"];
+const browsersIn = list => [...new Set((list ?? []).filter(name => BROWSERS.includes(name)))];
+/** Set when a sign-in started from the folder opened a browser: the folder is then deleted, at the very end, with that browser still open. */
+let browserFromSignIn = null;
+/** Set before that sign-in: from then on a browser of the machine runs with its own profile, so new names outside the folder are its own and are not judged. */
+let outsideClosed = false;
 
 function runApp(phase) {
   return new Promise(resolveRun => {
@@ -218,6 +241,128 @@ try {
       { exit: refusedStart.status, processes: startedAnyway });
     const acceptedAgain = spawnSync(process.execPath, [join(folder, "tools", "verify-build.mjs"), join(folder, "build-record.json")], { encoding: "utf8", timeout: 120_000 });
     check("and with that file gone again the folder's record fits its build once more", acceptedAgain.status === 0, { exit: acceptedAgain.status });
+
+    // ── S-481: a sign-in from the folder opens the machine's browser with the machine's own folders ──
+    // No account and nobody at the keyboard: the sign-in is started, a browser comes, and everything is ended again.
+    // Nothing a child writes is read here (Claude Code prints its sign-in address): its output goes to a console
+    // nobody sees, or to pipes that are emptied without a look.
+    if (withClaude) {
+      const tool = await import(pathToFileURL(join(folder, "tools", "sign-in-browser.mjs")).href);
+      const opener = join(folder, "tools", "open-sign-in.cmd");
+      const claudeProgram = filesUnder(join(folder, "data", "appdata", "npm")).filter(file => /[\\/]claude(\.exe)?$/.test(file)).find(file => { try { return statSync(file).size > 10 * 1024 * 1024; } catch { return false; } });
+      const envCmd = readFileSync(join(folder, "env.cmd"), "utf8"), setNames = [...envCmd.matchAll(/^(?:if not defined \S+ )?set "([^=]+)=/gm)].map(found => found[1]);
+      const keepLines = tool.RESTORED.map(name => `if not defined ${tool.keptAs(name)} set "${tool.keptAs(name)}=%${name}%"`);
+      check("env.cmd keeps the person's own four folders before it changes them, one line each and only once, and every name it sets is one the browser's start knows",
+        keepLines.every(line => envCmd.includes(`${line}\r\n`)) && tool.RESTORED.every(name => envCmd.indexOf(`set "${tool.keptAs(name)}=`) < envCmd.indexOf(`\r\nset "${name}=`))
+          && setNames.length > 12 && tool.unclassified(setNames).length === 0 && !/set "BROWSER=/i.test(envCmd), { names: setNames.length, unknown: tool.unclassified(setNames) });
+      check("BROWSER is set by the sign-in script only, and the opener's command file is its two fixed lines", readFileSync(join(folder, "sign-in-claude.cmd"), "utf8").includes(`\r\nset "BROWSER=${opener}"\r\n`)
+        && !/set "BROWSER=/i.test(readFileSync(join(folder, "start-app.cmd"), "utf8")) && !/set "BROWSER=/i.test(readFileSync(join(folder, "sign-out.cmd"), "utf8"))
+        && readFileSync(opener, "utf8") === '@echo off\r\n"%~dp0..\\node\\node.exe" "%~dp0open-sign-in.mjs" %*\r\n');
+
+      // The opener, started the way Claude Code starts a .cmd (through cmd, the address in quotation marks), with
+      // what must be refused. Made-up addresses that lead nowhere. It must end with 3 and say nothing at all.
+      const own = Object.fromEntries(tool.RESTORED.map(name => [tool.keptAs(name), process.env[name] ?? ""]));
+      const asClaudeCode = { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, BROWSER: opener };
+      const throughCmd = (address, env) => { const ran = spawnSync(cmd, ["/d", "/s", "/c", `""${opener}" "${address}""`], { env, encoding: "utf8", timeout: 60_000, windowsVerbatimArguments: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); return { exit: ran.status, silent: `${ran.stdout ?? ""}${ran.stderr ?? ""}` === "" }; };
+      const madeUp = "https://claude.com/cai/oauth/authorize?code=true&client_id=made-up&state=made-up";
+      // A browser that this part opened is known by the Claude address in its command line. GitHub's machine starts
+      // browsers of its own now and then (a scheduled task of Firefox's, for one); those hold no such address.
+      const browsersAtFirst = browsersIn(programs()?.withAddress);
+      const refusals = {
+        "another host": throughCmd("https://example.invalid/cai/oauth/authorize?code=true&state=made-up", { ...asClaudeCode, ...own }),
+        "http": throughCmd("http://claude.com/cai/oauth/authorize?code=true&state=made-up", { ...asClaudeCode, ...own }),
+        "the person's own folders were not kept": throughCmd(madeUp, asClaudeCode),
+        "a kept folder that is the test folder's own": throughCmd(madeUp, { ...asClaudeCode, ...own, [tool.keptAs("LOCALAPPDATA")]: join(folder, "data", "localappdata") }),
+      };
+      await sleep(3000);
+      const browsersAfterRefusals = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+      check("the opener refuses what is not Claude's sign-in address, and any address when the person's own folders are not known: exit 3, not a word, and no browser",
+        Object.values(refusals).every(one => one.exit === 3 && one.silent) && browsersAfterRefusals.length === 0, { refusals, browsers: browsersAfterRefusals });
+
+      // What does Claude Code do when the program in BROWSER ends with an error? If it then opened a browser its
+      // own way, every refusal above would bring the browser back into the folder. Measured with a stand-in that
+      // only notes that it was called and ends with 3. Pipes here; the pipes are emptied and never read.
+      const standIn = join(scratch, "ends-with-an-error.cmd"), standInCalled = join(scratch, "ends-with-an-error.called");
+      writeFileSync(standIn, `@echo off\r\necho called> "${standInCalled}"\r\nexit /b 3\r\n`);
+      const endTree = child => { if (child.pid && child.exitCode === null && child.signalCode === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 30_000, stdio: "ignore", windowsHide: true }); };
+      let ownWay = [];
+      if (claudeProgram) {
+        const asked = spawn(claudeProgram, ["auth", "login", "--claudeai"], { env: { ...asClaudeCode, ...own, BROWSER: standIn }, cwd: scratch, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        asked.on("error", () => { /* the check below says what came */ });
+        for (const stream of [asked.stdout, asked.stderr]) { stream?.on("error", () => { /* the same */ }); stream?.resume(); }
+        for (let i = 0; i < 40 && !existsSync(standInCalled); i += 1) await sleep(1000);
+        await sleep(8000);
+        ownWay = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+        endTree(asked);
+        await sleep(2000);
+      }
+      check("when the program in BROWSER ends with an error, Claude Code opens no browser its own way: so the opener's refusal may end with an error", claudeProgram !== undefined && existsSync(standInCalled) && ownWay.length === 0, { standInCalled: existsSync(standInCalled), browsers: ownWay });
+
+      if (ownWay.length > 0) console.log("info: the sign-in from the folder was not tried after that: a browser already runs with the folder's own environment, and nothing after it could be told apart");
+      else {
+        // A console of its own for the script, so that Claude Code has a terminal as on a person's PC: cmd is this
+        // run's own child, started with a console that has no window, and hands that console to what it starts.
+        const probe = join(scratch, "console-probe.mjs"), probed = join(scratch, "console-probe.json");
+        writeFileSync(probe, 'import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify({ input: process.stdin.isTTY === true, output: process.stdout.isTTY === true }));\n');
+        const inConsole = line => ["/d", "/s", "/c", `"${line} <CONIN$ >CONOUT$ 2>&1"`];
+        spawnSync(cmd, inConsole(`"${process.execPath}" "${probe}" "${probed}"`), { timeout: 60_000, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+        let terminal = { input: false, output: false };
+        try { terminal = JSON.parse(readFileSync(probed, "utf8")); } catch { /* no console: reported */ }
+        check("a console can be had on GitHub's machine: a program started in it has a terminal for its input and its output", terminal.input === true && terminal.output === true, terminal);
+
+        // From here on the machine's browser runs with its own profile and writes where it always does. So the
+        // names outside the folder are looked at once more now, and not judged after this.
+        lookOutside("everything before the sign-in from the folder");
+        outsideClosed = true;
+        const filesBefore = new Set(filesUnder(join(folder, "data")));
+        const startedAt = Date.now();
+        const comes = async child => {
+          for (let i = 0; i < 15; i += 1) {
+            await sleep(3000);
+            const now = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+            if (now.length > 0) return now;
+            if (child.exitCode !== null) break;
+          }
+          return [];
+        };
+        // First the folder's own script, as a person double-clicks it. It runs `claude auth login` with no method
+        // named. Should Claude Code wait for a key there, nobody presses one, and the same is tried with the method.
+        let by = "the folder's own sign-in-claude.cmd", signIn = spawn(cmd, inConsole(`"${join(folder, "sign-in-claude.cmd")}"`), { env: process.env, cwd: scratch, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+        signIn.on("error", () => { /* reported by the check */ });
+        let came = await comes(signIn);
+        if (came.length === 0 && claudeProgram) {
+          endTree(signIn);
+          await sleep(2000);
+          const withMethod = join(scratch, "sign-in-with-the-method.cmd");
+          writeFileSync(withMethod, ["@echo off", `call "${join(folder, "env.cmd")}"`, `set "BROWSER=${opener}"`, `"${claudeProgram}" auth login --claudeai`, ""].join("\r\n"));
+          by = "the script's own steps with the sign-in method named (--claudeai), because its own start opened no browser while nobody pressed a key";
+          signIn = spawn(cmd, inConsole(`"${withMethod}"`), { env: process.env, cwd: scratch, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+          signIn.on("error", () => { /* reported by the check */ });
+          came = await comes(signIn);
+        }
+        console.log(`info: the sign-in was started by ${by}`);
+        check("a sign-in started from the folder, in a console, opens the machine's browser through the folder's opener: a browser runs with a Claude address in its command line", browsersAtFirst.length === 0 && came.length > 0, { by, browsers: came, browsersWithSuchAnAddressBefore: browsersAtFirst });
+        if (came.length > 0) {
+          // Where each browser keeps its data when it is the machine's own: looked at by the time it was last written.
+          const homes = { "msedge.exe": join(outside.localAppData, "Microsoft", "Edge", "User Data"), "chrome.exe": join(outside.localAppData, "Google", "Chrome", "User Data"), "brave.exe": join(outside.localAppData, "BraveSoftware"), "firefox.exe": join(outside.appData, "Mozilla", "Firefox") };
+          const written = dir => [dir, join(dir, "Local State"), join(dir, "Default"), join(dir, "profiles.ini")].some(path => { try { return statSync(path).mtimeMs >= startedAt - 2000; } catch { return false; } });
+          let ownProfile = [];
+          for (let i = 0; i < 10 && ownProfile.length < came.length; i += 1) { await sleep(2000); ownProfile = came.filter(name => written(homes[name])); }
+          const now = programs();
+          const newInFolder = filesUnder(join(folder, "data")).filter(file => !filesBefore.has(file)).map(file => file.slice(folder.length + 1));
+          const traces = tool.browserTraces(newInFolder);
+          check("that browser keeps its data in the machine's own profile", ownProfile.length === came.length, { browsers: came, writtenInTheOwnProfile: ownProfile });
+          check("nothing of a browser is new in the folder, and no browser's command line names the folder", now !== null && traces.length === 0 && browsersIn(now.naming).length === 0
+            && tool.browserTraces([join("data", "localappdata", "Microsoft", "Edge", "User Data", "made-up")]).length === 1,
+            { newFilesInTheFolder: newInFolder.length, ofABrowser: traces.slice(0, 5), programsNamingTheFolder: [...new Set(now?.naming ?? [])] });
+          browserFromSignIn = { names: came };
+        }
+        // The tree of the cmd this run started, while it is this run's own child. The browser is left: nothing
+        // proves it to be this run's, and the machine is thrown away.
+        endTree(signIn);
+        await sleep(3000);
+      }
+    }
   } else {
     console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
   }
@@ -280,7 +425,8 @@ try {
   }
   // ── Nothing new outside the test folder ──
   try {
-    lookOutside("the end of the run");
+    if (!outsideClosed) lookOutside("the end of the run");
+    else console.log("info: names outside the folder were last looked at before the sign-in from the folder; after it the machine's own browser writes there, as it should");
     // What the machine itself made, shown by this same run (outside-names.mjs: one narrow case), is known. All else fails.
     let taskLines = [];
     if (appearedOutside.length > 0 && process.platform === "win32") {
@@ -318,6 +464,19 @@ try {
   await sleep(1500);
   const left = lock();
   if (left !== null && alive(left.pid)) { try { process.kill(left.pid); } catch { /* gone */ } }
+  // S-481: the thing that went wrong on a person's PC. The browser that the sign-in opened is still open, and the
+  // whole test folder is deleted now. Everything above that needed the folder is done.
+  if (browserFromSignIn !== null) {
+    let deleted = false;
+    for (let i = 0; i < 8 && !deleted; i += 1) {
+      try { rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 }); } catch { /* something still holds a file: tried again, and reported */ }
+      deleted = !existsSync(folder);
+      if (!deleted) await sleep(1500);
+    }
+    const stillOpen = browsersIn(programs()?.running);
+    check("the test folder can be deleted while the browser that the sign-in opened is still open", deleted && browserFromSignIn.names.every(name => stillOpen.includes(name)), { deleted, browsersStillOpen: stillOpen });
+    if (!checks.every(entry => entry.ok)) exit = 1;
+  }
   const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
   // The result repeats the checks from memory, so it is searched like any kept file before it is written: a secret
   // found in it is cut out, and the run has failed.

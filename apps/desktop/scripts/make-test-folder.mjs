@@ -18,6 +18,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, r
 import { gunzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { recordOf, uncleanInputs } from "./test-folder-tools/build-record.mjs";
+import { RESTORED, keptAs, unclassified } from "./test-folder-tools/sign-in-browser.mjs";
 
 const args = process.argv.slice(2);
 const folder = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
@@ -217,10 +218,23 @@ writeFileSync(buildRecord, `${JSON.stringify(recordOf(commit, [join(repo, "dist"
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
 copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
 for (const tool of ["build-record.mjs", "verify-build.mjs"]) copyFileSync(join(desktop, "scripts", "test-folder-tools", tool), join(dirs.tools, tool));
+// S-481: the program the sign-in names in BROWSER, so that the person's browser starts with the person's own folders
+// and not this folder's. Two fixed lines: Node by its full path from where this file is, and whatever it was given,
+// handed on untouched. Nothing in it is expanded late, and Node is never looked for on PATH.
+for (const tool of ["sign-in-browser.mjs", "open-sign-in.mjs"]) copyFileSync(join(desktop, "scripts", "test-folder-tools", tool), join(dirs.tools, tool));
+const browserOpener = join(dirs.tools, "open-sign-in.cmd");
+writeFileSync(browserOpener, ["@echo off", `"%~dp0..\\node\\node.exe" "%~dp0open-sign-in.mjs" %*`, ""].join("\r\n"));
 
 // ── The three scripts. Each sets the same environment first, from its own place on disk. ──
 const q = text => `"${text}"`;
-const envCmd = ["@echo off", "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
+// Every name env.cmd sets must be one the browser's start knows what to do with (sign-in-browser.mjs): put back,
+// taken out, or left. A new name here stops the folder being made until it is in one of those lists.
+const unsorted = unclassified([...Object.keys(env), "AGEND_DESKTOP_CONFIG"]);
+if (unsorted.length > 0) { console.error(`env.cmd would set ${unsorted.join(", ")}, which sign-in-browser.mjs does not know: say there whether a browser gets it back, loses it or keeps it. The folder was not made.`); process.exit(1); }
+// The person's own four folders are kept under other names BEFORE they are changed, and only once, so that a second
+// call in the same window cannot keep this folder's. One line each and no brackets: a path may hold a bracket.
+const keepOwn = RESTORED.map(name => `if not defined ${keptAs(name)} set "${keptAs(name)}=%${name}%"`);
+const envCmd = ["@echo off", "rem The person's own folders, kept for the browser that a sign-in opens.", ...keepOwn, "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
 writeFileSync(join(folder, "env.cmd"), envCmd);
 writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"',
   // Nothing is started unless the built files are still the ones this folder was made with. The window stays open on a refusal, so that it can be read.
@@ -230,7 +244,8 @@ if (claudeExe !== null) {
   // Each of these sets the folder's environment and hands over to the one program, which prints every sentence
   // itself (Traditional Chinese with English below) and keeps or shows only names of Claude or Anthropic.
   const session = mode => `${q(nodeExe)} ${q(join(dirs.tools, "claude-session.mjs"))} ${mode} ${q(claudeExe)} ${q(data)}`;
-  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-in"), "pause", ""].join("\r\n"));
+  // BROWSER is set here and nowhere else: the opener is for Claude's sign-in, and opens nothing but that.
+  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", 'call "%~dp0env.cmd"', `set "BROWSER=${browserOpener}"`, session("sign-in"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-out"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("status"), ""].join("\r\n"));
 }

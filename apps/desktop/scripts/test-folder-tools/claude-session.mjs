@@ -56,6 +56,9 @@ if (mode === "sign-in") {
   say("接下來 Claude Code 會請你登入。這個視窗不會保存你輸入的任何內容。", "Claude Code will now ask you to sign in. Nothing you type here is kept by this window.");
   say("登入會在這台電腦的瀏覽器開啟網頁。登出 Claude Code 並不會讓瀏覽器登出。建議用無痕（私密）視窗開啟登入網址。否則請在結束後到那個瀏覽器登出 claude.ai。",
     "The sign-in opens a page in this PC's browser. Signing out of Claude Code does not sign that browser out. We recommend opening the address in a private window. Otherwise, sign out of claude.ai in that browser afterwards.");
+  // S-481: the browser is opened by a program of this folder's own (open-sign-in.mjs), which refuses whatever is not
+  // plainly Claude's sign-in address and then opens nothing. Claude Code prints its address either way.
+  say("如果瀏覽器沒有自動開啟，請把 Claude Code 顯示的網址複製到瀏覽器開啟。", "If no browser opens by itself, copy the address that Claude Code shows into your browser.");
   spawnSync(claude, ["auth", "login"], { stdio: "inherit" });
   console.log("");
   const state = signedIn();
