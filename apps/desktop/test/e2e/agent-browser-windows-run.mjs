@@ -70,6 +70,7 @@ const entries = () => {
     if (line.kind === "server") record.serverPid = line.serverPid;
     else if (line.kind === "report") record.report = line.report;
     else if (line.kind === "opened") record.browser = { ...line.browser, calls: [] };
+    else if (line.kind === "calling") (record.asked ??= []).push(line.tool);
     else if (line.kind === "call") record.browser?.calls.push(line.call);
     else if (line.kind === "failed") record.failed = line.failed;
     else if (line.kind === "end") { record.ended = true; record.server = line.server; }
@@ -83,12 +84,25 @@ const processesNaming = folder => {
   return listed.status === 0 ? String(listed.stdout ?? "").split(/\r?\n/).filter(line => line.toLowerCase().includes(folder.toLowerCase())).length : -1;
 };
 
-/** How many of these processes are still there. -1: the list could not be made. */
+/**
+ * How many of these processes are still there. -1: not known. That is the answer when an id is missing or is no
+ * positive number, when the list could not be made, and when the answer is not a plain number: "gone" is said only
+ * for an explicit 0.
+ */
 const alive = pids => {
-  const wanted = pids.filter(pid => Number.isInteger(pid) && pid > 0);
-  if (wanted.length === 0) return 0;
-  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-Process -Id ${wanted.join(",")} -ErrorAction SilentlyContinue).Count`], { encoding: "utf8", timeout: 120_000 });
-  return listed.status === 0 ? Number(String(listed.stdout ?? "").trim() || "0") : -1;
+  if (pids.length === 0 || !pids.every(pid => Number.isInteger(pid) && pid > 0)) return -1;
+  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-Process -Id ${pids.join(",")} -ErrorAction SilentlyContinue).Count`], { encoding: "utf8", timeout: 120_000 });
+  const said = String(listed.stdout ?? "").trim();
+  return listed.status === 0 && /^\d+$/.test(said) ? Number(said) : -1;
+};
+/**
+ * `taskkill /PID <pid> /T /F`, as AgEnD's worker calls it: its exit code, which is what the worker goes by, and
+ * whether it wrote anything. `tree: false` leaves `/T` out: for the one call below that names a process of the
+ * system, so that nothing but that one process is ever asked for.
+ */
+const taskkill = (pid, tree = true) => {
+  const ran = spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), ...(tree ? ["/T"] : []), "/F"], { encoding: "utf8", timeout: 60_000, windowsHide: true });
+  return { code: ran.status, wrote: (String(ran.stdout ?? "") + String(ran.stderr ?? "")).trim().length > 0 };
 };
 
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
@@ -264,41 +278,89 @@ try {
 
   // ── 3b. S-599: the start guard. AgEnD's worker reads Claude Code's start report and ends the message at its start ──
   // The stand-in prints a start report as Claude Code does; a word in the message makes it a wrong one. After a
-  // report it waits 1.5 seconds before its first tool, the least a model would take: a tool call in its record
+  // report it waits 1.5 seconds before its first tool, the least a model would take: a tool that was asked for
   // would mean the worker was slower than that.
   const sentence = end => rules.agentBrowserStartEndText(end);
-  const ended = async (word, end, what) => {
-    const sent = await message(agent, `report:${word} tabs`), record = sent.record, steps = record?.steps ?? [];
-    // The whole tree: the stand-in itself and the server it started. Looked at for up to 5 seconds after the turn's end.
+  const lastReportOf = record => record?.report ?? null;
+  /** One message that must be ended. `wrong`: what its report must have held, so that the case shows what it says. */
+  const ended = async (word, end, what, wrong) => {
+    const sent = await message(agent, `report:${word} tabs`), record = sent.record, steps = record?.steps ?? [], report = lastReportOf(record);
+    check(`the start guard: ${what}: the stand-in was given a browser, opened its server, and its report was the wrong one this case is about`,
+      record !== null && browserServer(record) !== null && record.browser?.opened === true && report?.variant === word && wrong(report, steps) === true,
+      { server: browserServer(record) !== null, opened: record?.browser?.opened, report });
+    // The whole tree: the stand-in itself and the server it started. Both ids must be known, and "gone" is an explicit 0.
+    const pids = [record?.pid, record?.serverPid];
     let left = -1;
-    for (let look = 0; look < 10 && left !== 0; look += 1) { left = alive([record?.pid, record?.serverPid]); if (left !== 0) await sleep(500); }
-    check(`the start guard: ${what}: the message ends as failed, with the guard's sentence`, sent.status === "failed" && sent.error === sentence(end) && !sent.answered,
-      { status: sent.status, error: sent.error.slice(0, 300), seconds: sent.seconds, steps });
-    check(`the start guard: ${what}: no tool was called, and the stand-in and its server are gone`, record !== null && record.ended === false && !steps.some(step => step.startsWith("call@")) && (record.browser?.calls ?? []).length === 0 && left === 0,
-      { ended: record?.ended, steps, processesLeft: left, report: record?.report });
-    // Never again by itself: the same message under the same id gives the kept turn and starts nothing.
+    for (let look = 0; look < 10 && left !== 0; look += 1) { left = alive(pids); if (left !== 0) await sleep(500); }
+    check(`the start guard: ${what}: the message ends as failed, with the guard's sentence, and with nothing of an answer`, sent.status === "failed" && sent.error === sentence(end) && !sent.answered && sent.output === "",
+      { status: sent.status, error: sent.error.slice(0, 300), output: sent.output.slice(0, 120), seconds: sent.seconds, steps });
+    check(`the start guard: ${what}: no tool was asked for, and the stand-in and its server are gone from the process list`,
+      record !== null && record.ended === false && (record.asked ?? []).length === 0 && !steps.some(step => step.startsWith("calling@") || step.startsWith("call@")) && (record.browser?.calls ?? []).length === 0
+      && pids.every(pid => Number.isInteger(pid) && pid > 0) && left === 0,
+      { ended: record?.ended, asked: record?.asked ?? [], steps, pids: pids.map(pid => Number.isInteger(pid) && pid > 0), processesLeft: left });
+    // Never again by itself: the same message under the same id is answered as accepted, with the kept turn, and starts nothing.
     const startedBefore = entries().length;
-    let again = "";
-    try { await call("POST", `/ui/instances/${encodeURIComponent(agent)}/messages`, { requestId: sent.requestId, prompt: sent.prompt }); } catch (error) { again = String(error?.message ?? error).slice(0, 200); }
+    let again = null, refused = "";
+    try { again = await call("POST", `/ui/instances/${encodeURIComponent(agent)}/messages`, { requestId: sent.requestId, prompt: sent.prompt }); } catch (error) { refused = String(error?.message ?? error).slice(0, 200); }
     await sleep(1500);
+    const kept = again?.agent?.turns?.find(candidate => candidate.id === sent.requestId);
     const turn = (await call("GET", `/ui/instances/${encodeURIComponent(agent)}`)).agent.turns.find(candidate => candidate.id === sent.requestId);
-    check(`the start guard: ${what}: the same message sent again starts nothing, and its turn stays as it ended`, entries().length === startedBefore && turn?.status === "failed" && turn?.error === sentence(end), { startedAgain: entries().length - startedBefore, status: turn?.status, refusedWith: again });
+    check(`the start guard: ${what}: the same message sent again is answered with its kept turn and starts nothing`,
+      refused === "" && again?.accepted === true && kept?.status === "failed" && kept?.error === sentence(end) && entries().length === startedBefore && turn?.status === "failed" && turn?.error === sentence(end),
+      { refusedWith: refused, accepted: again?.accepted, keptStatus: kept?.status, startedAgain: entries().length - startedBefore, status: turn?.status });
     return sent;
   };
-  await ended("extra", { reason: "tool", tool: "browser_new_thing" }, "a tool of the browser's server that is on neither list");
-  await ended("denied", { reason: "tool", tool: "browser_evaluate" }, "one of the nine denied tools");
-  await ended("other", { reason: "tool", tool: "mcp__playwright__browser_navigate" }, "a browser tool of another server");
-  await ended("odd", { reason: "tool", tool: "" }, "a tool whose name is not plain");
-  await ended("pending", { reason: "not-ready" }, "the browser's server shown as still starting");
-  await ended("second", { reason: "tool", tool: "browser_new_thing" }, "a second report with a tool too many");
-  const silent = await ended("none", { reason: "no-report" }, "no report before the model speaks");
-  note("the start guard: how long each ended message took, and the stand-in's steps of the last one", { seconds: silent.seconds, steps: silent.record?.steps ?? [] });
-  // And the messages the guard lets go on.
+  const names = (report, ...tools) => JSON.stringify(report.notAllowed) === JSON.stringify(tools);
+  const state = (report, ...servers) => JSON.stringify(report.servers) === JSON.stringify(servers);
+  const OWN = "agend_browser_<id>";
+  await ended("extra", { reason: "tool", tool: "browser_new_thing" }, "a tool of the browser's server that is on neither list", report => report.printed && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`));
+  await ended("denied", { reason: "tool", tool: "browser_evaluate" }, "one of the nine denied tools", report => report.printed && names(report, "mcp__<own>__browser_evaluate") && state(report, `${OWN} connected`));
+  await ended("other", { reason: "tool", tool: "mcp__playwright__browser_navigate" }, "a browser tool of another server", report => report.printed && names(report, "mcp__playwright__browser_navigate") && state(report, `${OWN} connected`, "playwright connected"));
+  await ended("odd", { reason: "tool", tool: "" }, "a tool whose name is not plain", report => report.printed && names(report, "mcp__<own>__browser_<b>&x y") && state(report, `${OWN} connected`));
+  await ended("pending", { reason: "not-ready" }, "the browser's server shown as still starting", report => report.printed && names(report) && report.ownTools === 16 && state(report, `${OWN} pending`));
+  await ended("second", { reason: "tool", tool: "browser_new_thing" }, "a second report with a tool too many", report => report.printed && report.second === true && names(report, "mcp__<own>__browser_new_thing") && state(report, `${OWN} connected`));
+  const silent = await ended("none", { reason: "no-report" }, "no report before the model speaks", (report, steps) => report.printed === false && steps.some(step => step.startsWith("spoke@")));
+  note("the start guard: how long the last ended message took, and the stand-in's steps of it", { seconds: silent.seconds, steps: silent.record?.steps ?? [] });
+  // The last line of the output, with no line end after it: the worker judges it when the output ends. Here the
+  // stand-in has ended by itself, so nothing is killed; the message must still end as failed, with nothing of an answer.
+  const lastLine = await message(agent, "report:last");
+  check("the start guard: a wrong report as the very last thing printed, with no line end: the message ends as failed with the guard's sentence, though the program ended by itself",
+    lastLine.status === "failed" && lastLine.error === sentence({ reason: "tool", tool: "browser_new_thing" }) && !lastLine.answered && lastLine.output === ""
+    && lastLine.record?.ended === true && lastLine.record.failed === undefined && lastLine.record.report?.last === true && names(lastLine.record.report, "mcp__<own>__browser_new_thing"),
+    { status: lastLine.status, error: lastLine.error.slice(0, 300), output: lastLine.output.slice(0, 120), ended: lastLine.record?.ended, report: lastLine.record?.report });
+  // And the messages the guard lets go on. Each must show that it really was the case it names, and that the stand-in itself did not fail.
   const failedServer = await message(agent, "report:failed");
-  check("the start guard: a browser server shown as failed, with none of its tools: the message is answered", failedServer.status === "completed" && failedServer.answered, { status: failedServer.status, error: failedServer.error, report: failedServer.record?.report });
+  check("the start guard: a browser server shown as failed, with none of its tools: the message is answered",
+    failedServer.status === "completed" && failedServer.answered && failedServer.record?.ended === true && failedServer.record.failed === undefined
+    && browserServer(failedServer.record) !== null && failedServer.record.report?.variant === "failed" && failedServer.record.report.ownTools === 0 && state(failedServer.record.report, `${OWN} failed`),
+    { status: failedServer.status, error: failedServer.error, attached: browserServer(failedServer.record) !== null, standInFailed: failedServer.record?.failed, report: failedServer.record?.report });
   const split = await message(agent, "report:split tabs");
-  check("the start guard: a good report that comes in two pieces after lines that are no report: the message is answered and used its browser", split.status === "completed" && split.answered && /browser tools used: browser_tabs/.test(split.output),
-    { status: split.status, error: split.error, output: split.output.slice(0, 200) });
+  check("the start guard: a good report that comes in two pieces after lines that are no report: the message is answered and used its browser",
+    split.status === "completed" && split.answered && split.record?.ended === true && split.record.failed === undefined && /browser tools used: browser_tabs/.test(split.output)
+    && split.record.report?.variant === "split" && names(split.record.report) && split.record.report.ownTools === 16 && state(split.record.report, `${OWN} connected`) && JSON.stringify(split.record.asked) === '["browser_tabs"]',
+    { status: split.status, error: split.error, output: split.output.slice(0, 200), standInFailed: split.record?.failed, report: split.record?.report, asked: split.record?.asked });
+
+  // ── 3c. S-599: what `taskkill` answers, by its exit code. AgEnD's worker goes by the code, never by the text ──
+  // A process that is there, one that has just ended, and one that taskkill will not end: three codes that must
+  // differ, or the worker could not tell "the program had ended by itself" from "the kill failed". The third is
+  // the system's idle process (id 0), which taskkill itself refuses; it is asked for WITHOUT /T, so that no other
+  // process of the system is named, and nothing is ended by it.
+  const worker = await import(pathToFileURL(join(dirname(cli), "windows-cli-worker.js")).href);
+  const idle = () => spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore", windowsHide: true });
+  const there = idle();
+  await sleep(1000);
+  const killedThere = taskkill(there.pid);
+  const gone = idle();
+  await sleep(1000);
+  const goneExit = new Promise(done => gone.once("exit", done));
+  gone.kill();
+  await Promise.race([goneExit, sleep(10_000)]);
+  await sleep(500);
+  const killedGone = taskkill(gone.pid), refusedKill = taskkill(0, false);
+  note("taskkill's exit codes: a process that is there, one that has just ended, and the system's own idle process", { there: killedThere, justEnded: killedGone, refused: refusedKill, goneExited: gone.exitCode !== null || gone.signalCode !== null });
+  check("taskkill ends a process that is there with exit code 0", killedThere.code === 0, killedThere);
+  check("taskkill says \"no such process\" for one that has just ended with the exit code AgEnD's worker takes for it", killedGone.code === worker.TASKKILL_NOT_FOUND && (gone.exitCode !== null || gone.signalCode !== null), { code: killedGone.code, expected: worker.TASKKILL_NOT_FOUND });
+  check("a kill that taskkill refuses has another exit code than both", Number.isInteger(refusedKill.code) && refusedKill.code !== 0 && refusedKill.code !== worker.TASKKILL_NOT_FOUND, refusedKill);
 
   // ── 4. A read-only agent, with a file put there by hand: the file alone gives no browser ──
   mkdirSync(join(home, "agent-browsers", readOnly), { recursive: true });
@@ -322,7 +384,10 @@ try {
   // S-599: with the browser off the guard does not run. A Playwright that a person added by hand shows in the report
   // as a browser tool of another server, and the message runs as it did before the guard.
   const byHand = await message(agent, "report:other");
-  check("browser off: a start report that names a browser tool of another server (a Playwright added by hand) ends nothing", byHand.status === "completed" && byHand.answered && noBrowser(byHand.record), { status: byHand.status, error: byHand.error, report: byHand.record?.report });
+  check("browser off: a start report that names a browser tool of another server (a Playwright added by hand) ends nothing",
+    byHand.status === "completed" && byHand.answered && noBrowser(byHand.record) && byHand.record.ended === true && byHand.record.failed === undefined
+    && byHand.record.report?.variant === "other" && byHand.record.report.printed === true && JSON.stringify(byHand.record.report.notAllowed) === '["mcp__playwright__browser_navigate"]' && JSON.stringify(byHand.record.report.servers) === '["playwright connected"]',
+    { status: byHand.status, error: byHand.error, standInFailed: byHand.record?.failed, report: byHand.record?.report });
   check("after Off the next message has no browser", afterOff.status === "completed" && afterOff.answered && noBrowser(afterOff.record), { status: afterOff.status, servers: Object.keys(afterOff.record?.mcp?.servers ?? {}) });
 
   // ── 7. A file left behind by an app that ended hard: the door is gone ──

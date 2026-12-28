@@ -32,6 +32,8 @@
 //   report:none      no report at all
 //   report:second    a good report, and a second one with a tool too many
 //   report:split     a good report in two pieces, after two lines that are no report
+//   report:last      a good report, and as the very last thing printed, with no line end after it, a second one
+//                    with a tool too many; then the stand-in ends by itself
 // After a report it waits 1.5 seconds before its first tool, only when such a word was given: a real Claude Code
 // needs its model's answer before any tool, and this leaves the worker the least time a model would.
 "use strict";
@@ -116,6 +118,8 @@ else if (args.includes("--print")) {
     const run = randomUUID(), began = Date.now(), session_id = resumed ?? randomUUID();
     const variant = /\breport:([a-z]+)\b/.exec(message)?.[1] ?? "";
     const pause = ms => new Promise(done => setTimeout(done, ms));
+    /** For report:last: what is printed last of all, with no line end. */
+    let lastLine = null;
     /** The start report, as Claude Code prints it. `own`: the browser server's name and what it offered, or null. */
     const report = async own => {
       const deniedAt = args.indexOf("--disallowedTools"), denied = deniedAt < 0 ? [] : String(args[deniedAt + 1]).split(",");
@@ -131,16 +135,23 @@ else if (args.includes("--print")) {
       }
       if (variant === "other") { tools.push("mcp__playwright__browser_navigate"); servers.push({ name: "playwright", status: "connected" }); }
       const event = JSON.stringify({ type: "system", subtype: "init", session_id, tools, mcp_servers: servers });
-      step("report", { report: { variant, tools: tools.length, servers: servers.map(server => `${server.name.replace(/[0-9a-f]{12}$/, "<id>")} ${server.status}`) } });
+      // What this report holds, for the run's own checks: each browser tool in it that is not one of the browser
+      // server's allowed ones (that server's id cut), and each server with its state.
+      const shape = (names, printed) => ({ variant, printed, tools: names.length,
+        ownTools: own === null ? 0 : names.filter(name => name.startsWith(`mcp__${own.name}__`)).length,
+        notAllowed: names.filter(name => name.includes("__browser_") && (own === null || !name.startsWith(`mcp__${own.name}__`) || denied.includes(name) || !own.tools.includes(name.slice(`mcp__${own.name}__`.length)))).map(name => (own === null ? name : name.replace(own.name, "<own>")).slice(0, 80)),
+        servers: servers.map(server => `${server.name.replace(/[0-9a-f]{12}$/, "<id>")} ${server.status}`) });
+      step("report", { report: shape(tools, variant !== "none") });
       // No report: like a Claude Code that prints none, it speaks first (a real one prints the model's message,
       // with the tool it asks for, before that tool runs), and only then goes on to its tools.
-      if (variant === "none") { line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text: "(no start report was printed)" }] } }); await pause(1500); return; }
+      if (variant === "none") { step("spoke", {}); line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text: "(no start report was printed)" }] } }); await pause(1500); return; }
       if (variant === "split") {
         process.stdout.write('Warning: a line that is no event\n{"type":"system","subtype":"hook_started"}\n' + event.slice(0, 40));
         await pause(200);
         process.stdout.write(event.slice(40) + "\n");
       } else process.stdout.write(event + "\n");
-      if (variant === "second") { await pause(300); line({ type: "system", subtype: "init", session_id, tools: [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`], mcp_servers: servers }); }
+      if (variant === "last") { const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`]; step("report", { report: { ...shape(more, true), last: true } }); lastLine = JSON.stringify({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }); }
+      if (variant === "second") { await pause(300); const more = [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`]; step("report", { report: { ...shape(more, true), second: true } }); line({ type: "system", subtype: "init", session_id, tools: more, mcp_servers: servers }); }
       // The least time a model takes before it can ask for a tool.
       if (variant !== "") await pause(1500);
     };
@@ -167,7 +178,9 @@ else if (args.includes("--print")) {
         await report({ name: browserName, ok: opened.ok, tools: opened.tools ?? [] });
         step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, toolNames: (opened.tools ?? []).slice(0, 200).map(name => String(name).slice(0, 80)), offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
         if (opened.ok) {
-          const use = async (name, toolArgs) => { const done = await client.call(name, toolArgs); calls.push(done); step("call", { call: done }); };
+          // "calling" is written before the tool is asked for, "call" when it has answered: a stand-in that is ended
+          // while a tool runs then still shows that it had asked for one.
+          const use = async (name, toolArgs) => { step("calling", { tool: name }); const done = await client.call(name, toolArgs); calls.push(done); step("call", { call: done }); };
           const url = /browse:(http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9/_?=&.-]*)/.exec(message)?.[1];
           if (url) { await use("browser_navigate", { url }); await use("browser_snapshot", {}); }
           if (/\btabs\b/.test(message)) await use("browser_tabs", { action: "list" });
@@ -179,8 +192,11 @@ else if (args.includes("--print")) {
       }
     } catch (error) { entry.failed = cut(String(error?.message ?? error)).slice(0, 400); said = `the stand-in failed: ${entry.failed}`; step("failed", { failed: entry.failed }); }
     step("end", { said, server: client?.state() ?? null });
-    const marker = message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
+    // A stand-in that failed does not give the message's marker back: its failure must not read as an answer.
+    const marker = entry.failed ? "no marker, the stand-in failed" : message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
     const text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
+    // report:last: nothing of an answer, and the wrong report as the last bytes of the output.
+    if (lastLine !== null) { process.stdout.write(lastLine); return; }
     line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text }] } });
     line({ type: "result", subtype: "success", is_error: false, result: text, session_id });
   });
