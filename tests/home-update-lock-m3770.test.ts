@@ -1,7 +1,7 @@
 // M-3770 slice 1.3 (design #4480 §4.2): the home lock `<home>/.update.lock`, on a real directory with fake process
 // identities: `agend update` takes it for the install prefix it updates; a fleet start takes it briefly, is refused
 // while another install's live update holds it, and goes through for its own update's restart.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,6 +74,43 @@ describe("M-3770: the home update lock", () => {
     const brief = admitFleetStart(home, "/opt/a", deps(700, [700]));
     expect(admitFleetStart(home, "/opt/b", deps(701, [700, 701]))).toMatchObject({ ok: true, note: expect.stringContaining("starting without it") });
     if (brief.ok) brief.release();
+  });
+
+  it("S-583: on Windows a start that lacks only its own start time, with nothing at the lock's path, is quiet; every other trouble is still told", () => {
+    const home = scratch(), path = homeUpdateLockPath(home), told = { ok: true, note: expect.stringContaining("starting without it") };
+    let probes = 0;
+    /** No `ps`: no process's start time can be read, this one's included. */
+    const blind: InstallLockDeps = { ...deps(800, [800]), processStart: () => { probes += 1; return null; } };
+    // Why nothing is missed there: an update that cannot read its start time cannot take the lock either.
+    expect(acquireHomeUpdateLock(home, { spec: "x", installPrefix: "/opt/a" }, blind)).toMatchObject({ ok: false, cause: "own-start" });
+    probes = 0;
+    const quiet = admitFleetStart(home, "/opt/a", blind, "win32");
+    expect(quiet.ok && quiet.note === undefined).toBe(true);
+    expect(probes).toBe(1);                                                                   // asked once: each question can take 15 seconds
+    expect(existsSync(path)).toBe(false);
+    // The same trouble elsewhere is unusual, and is said.
+    expect(admitFleetStart(home, "/opt/a", blind, "linux")).toMatchObject(told);
+    // Windows with a readable start time takes the lock as everywhere.
+    const taken = admitFleetStart(home, "/opt/a", deps(801, [801]), "win32");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ pid: 801 });
+    if (taken.ok) taken.release();
+    // Something is at the path, whatever it is, a link that leads nowhere included: the start goes on and says so.
+    writeFileSync(path, "not json");
+    expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject(told);
+    rmSync(path);
+    if (process.platform !== "win32") {                                                       // making a link can need rights of its own there
+      symlinkSync(join(home, "nowhere"), path);
+      expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject(told);
+      rmSync(path);
+    }
+    // Another failure is not covered by a start time that cannot be read as well: here the home itself is gone.
+    expect(admitFleetStart(join(home, "gone"), "/opt/a", blind, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("does not exist") });
+    // A start time that was read, and then the lock's file could not be written, is that failure, also when a second question would get no answer.
+    // Here the home goes away in between, which fails the write for everybody, root included.
+    const going = scratch();
+    let asked = 0;
+    const once: InstallLockDeps = { ...deps(802, [802]), processStart: () => { if ((asked += 1) > 1) return null; rmSync(going, { recursive: true }); return START; } };
+    expect(admitFleetStart(going, "/opt/a", once, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("could not be created") });
   });
 
   it("installPrefixOf: a global install's prefix (POSIX lib/node_modules), null for a checkout", () => {

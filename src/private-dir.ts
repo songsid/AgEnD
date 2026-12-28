@@ -126,7 +126,12 @@ export function tightenInstanceDirs(dataDir: string): TightenReport {
   note(root, rootOutcome);
 
   let names: string[];
-  try { names = readdirSync(root); } catch { report.skipped.push({ dir: root, why: "unreadable" }); return report; }
+  try { names = readdirSync(root); } catch (err) {
+    // S-493: not there is "no instances yet", and quiet. On Windows this listing is the first to find that out, because
+    // tightenDir answers "ok" there without looking.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") report.skipped.push({ dir: root, why: "unreadable" });
+    return report;
+  }
   for (const name of names) {
     const dir = join(root, name);
     // A stray file or a symlink is not an instance directory: ignored here, and tightenDir would refuse it anyway.
