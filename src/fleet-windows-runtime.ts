@@ -389,7 +389,7 @@ export class FleetWindowsRuntime {
     const projection=this.host.projectRequestContextOutput?.(name,task,completion);
     if(!projection||!completion.current())return null;
     return {messageId:`native:${task.id}:reply`,role:task.status==="completed"?"agent":"status",sender:this.config(name)?.display_name||agent.name,
-      text:task.status==="completed"?task.output||"(No text output)":[task.output,task.browserGuard?agentBrowserGuardText(task.browserGuard, task.outcomeConfirmed === false):task.error||task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt).toISOString(),...projection};
+      text:task.status==="completed"?task.output||"(No text output)":[task.output,task.browserGuard?agentBrowserGuardText(task.browserGuard):task.error||task.status].filter(Boolean).join("\n"),ts:new Date(task.finishedAt).toISOString(),...projection};
   }
   /** Idempotently bring existing native conversations into shared chat history and search. */
   importHistory(instance?:string): void {
