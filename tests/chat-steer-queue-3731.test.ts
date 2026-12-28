@@ -81,7 +81,9 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
       scroller.appendChild(list);
       const sentNow: string[] = [];
       const tMap: Record<string, string> = {
-        "chat.queuedMark": "Queued · sent when this turn ends",
+        "chat.handedMark": "Handed to the CLI",
+        "chat.consumedMark": "Received by the CLI",
+        "chat.queuedMark": "Waiting in AgEnD · sends after this turn ends",
         "chat.sendNow": "Send now",
         "chat.sendNowTitle": "Stop waiting and put this into the turn that is running",
         "chat.steerMark": "Interjection",
@@ -111,10 +113,26 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     const { list, sentNow } = await draw([row(1, "user", "wait", "06:50", { delivery: "queued", messageId: "web-q1" })], {}, (l) => {
       l.querySelector(".send-now")?.click();
     });
-    expect(list.querySelector(".queue-mark")?.textContent).toBe("Queued · sent when this turn ends");
+    expect(list.querySelector(".queue-mark")?.textContent).toBe("Waiting in AgEnD · sends after this turn ends");
     expect(list.querySelector(".send-now")?.textContent).toBe("Send now");
     expect(list.querySelector(".msg-actions")).toBeNull();
     expect(sentNow).toEqual(["web-q1"]);
+  });
+
+  it.each([["handed", "Handed to the CLI"], ["consumed", "Received by the CLI"]])("renders %s without Send now", async (delivery, label) => {
+    const { list } = await draw([row(1, "user", "wait", "06:50", { delivery, messageId: "web-q1" })]);
+    expect(list.querySelector(".queue-mark")?.textContent).toBe(label);
+    expect(list.querySelector(".send-now")).toBeNull();
+    expect(list.querySelector(".tick")?.getAttribute("aria-label")).toBe(label);
+  });
+
+  it("keeps proof across a late Stop or best-effort tick", () => {
+    const update = (prev: string, next: string) => render.applyDelivery([{ messageId: "web-1", delivery: prev }], "web-1", next)[0].delivery;
+    expect(update("handed", "cancelled")).toBe("handed");
+    expect(update("handed", "delivered")).toBe("handed");
+    expect(update("handed", "consumed")).toBe("consumed");
+    expect(update("consumed", "handed")).toBe("consumed");
+    expect(update("queued", "consumed")).toBe("consumed");
   });
 
   it("shows held interjection mark and hides Send now once steer is held", async () => {

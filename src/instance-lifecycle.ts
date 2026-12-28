@@ -437,6 +437,7 @@ export interface LifecycleContext {
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
   noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void;
+  reportCliStage?(instanceName: string, messageId: string, stage: "handed" | "consumed"): void;
   /** #3731: a web message that asked to interject went another way (see WebSteerState). */
   reportSteer?(instanceName: string, messageId: string, steer: "interrupted" | "refused" | "held" | "held_unverified"): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
@@ -1240,6 +1241,9 @@ export class InstanceLifecycle {
     daemon.on("message_queued", (data: { chatId: string; messageId: string; threadId?: string }) => {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "queued", data.threadId);
     });
+    daemon.on("message_cli_stage", safeHandler((data: { messageId: string; stage: string }) => {
+      if (data.stage === "handed" || data.stage === "consumed") this.ctx.reportCliStage?.(name, data.messageId, data.stage);
+    }, this.ctx.logger, `daemon.message_cli_stage[${name}]`));
     // processing: the agent has the message; delivered: it started on it.
     // The emoji for each comes from config (#1005).
     daemon.on("message_delivered", (data: { chatId: string; messageId: string; threadId?: string }) => {

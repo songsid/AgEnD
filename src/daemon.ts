@@ -3906,6 +3906,7 @@ export class Daemon extends EventEmitter {
     if (outcome === "taken") {
       if (meta.hub_room_context_generation) this.roomInputHandedOff(meta);
       this.logger.info({ handoff: entry.id, proof, redeliveries: entry.redeliveries }, "Queued hand-off taken by the CLI");
+      if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
       if (status) this.emit("message_confirmed", status);
       return;
     }
@@ -14457,6 +14458,7 @@ export class Daemon extends EventEmitter {
                 verdict.phase = steer ? "steer-accepted" : "composer-accepted";
                 verdict.proof = `${steer ? "steer" : "handoff"}-composer-${after}`;
                 verdict.roomInputQueued = after === "queue";
+                if (status && verdict.roomInputQueued) this.emit("message_cli_stage", { ...status, stage: "handed" });
                 if (status) this.emit("message_confirmed", status); // ✅ taken from the box
                 return true;
               }
@@ -14476,6 +14478,8 @@ export class Daemon extends EventEmitter {
         }
         const proof = await this.confirmSubmitted(signature, pasteBaseline);
         if (proof === "submitted") {
+          // Enter alone, or the unverified fallback below, is not a queue acknowledgement.
+          if (status && !steer) this.emit("message_cli_stage", { ...status, stage: verdict.transcriptProof && markerConsumed(verdict.transcriptProof) ? "consumed" : "handed" });
           // ✅ native queue accepted — unless it is on record (#3030): then ✅ waits for the turn that takes it.
           if (status && !verdict.handoff) this.emit("message_confirmed", status);
           return true;

@@ -67,7 +67,7 @@ async function boot(opts: { dir?: string; state?: string; config?: Partial<Insta
   const outbox = new FakeOutbox();
   runner.setDeliveryOutboxPort(outbox as any);
   const events: Record<string, any[]> = {};
-  for (const name of ["message_queued", "message_delivered", "message_confirmed", "message_failed", "crash_respawn", "crash_loop", "human_messages_cancelled", "backend_launch_warning"]) {
+  for (const name of ["message_cli_stage", "message_queued", "message_delivered", "message_confirmed", "message_failed", "crash_respawn", "crash_loop", "human_messages_cancelled", "backend_launch_warning"]) {
     runner.on(name, (data: unknown) => (events[name] ??= []).push(data));
   }
   await runner.start();
@@ -105,6 +105,7 @@ describe("a turn through the IPC socket", () => {
     expect(s[0]).toMatchObject({ body: "hello there #linger" });
     expect(s[1]).toMatchObject({ kind: "thinking", body: "Let me think." }); // two chunks, one step
     expect(s[2]).toMatchObject({ kind: "assistant", body: "OK", status: "done" });
+    expect(h.events.message_cli_stage).toEqual([{ chatId: "chat-1", messageId: "msg-1", stage: "consumed" }]);
     expect(h.events.message_delivered).toEqual([{ chatId: "chat-1", messageId: "msg-1" }]);
     expect(h.events.message_confirmed).toEqual([{ chatId: "chat-1", messageId: "msg-1" }]);
     // the agent used no reply tool: its text is sent as the reply, to this chat
@@ -138,6 +139,7 @@ describe("a turn through the IPC socket", () => {
     await until(() => steps(h).filter(s => s.kind === "turn_end").length === 2, 6000, "both turns");
     expect(steps(h).filter(s => s.kind === "user").map(s => s.body)).toEqual(["one", "two"]);
     expect(h.events.message_queued).toEqual([{ chatId: "chat-1", messageId: "m-2" }]);
+    expect(h.events.message_cli_stage).toEqual(["m-1", "m-2"].map(messageId => ({ chatId: "chat-1", messageId, stage: "consumed" })));
   });
 
   it("while it runs the instance has the fleet's pid in daemon.pid (what `agend ls` reads without the API), and not after a stop", async () => {
