@@ -18,6 +18,22 @@
 // One thing is added to the server's environment that Claude Code would not add: DEBUG=pw:api, so that the server's
 // own error output says what it was doing when a tool does not answer. Its last lines are kept, cut like the rest.
 // It decides nothing about which tools are allowed: that is Claude Code's part, by the arguments recorded here.
+//
+// S-599: like Claude Code, it prints its START REPORT first (the `system`/`init` event), after its servers have
+// answered and before it uses any tool: the tools it would show its model (the browser server's own, without the
+// ones named in --disallowedTools, as `mcp__<server>__<tool>`) and each server with its state. AgEnD's worker reads
+// that report and ends the message at its start when it must. A word in the message makes the report a wrong one:
+//   report:extra     a tool of the browser's server that is on neither of AgEnD's lists
+//   report:denied    one of the nine denied tools, as if the flag had been ignored
+//   report:other     a browser tool of another server (also with the browser off: a Playwright added by hand)
+//   report:odd       a tool whose name holds characters that are not shown to a person
+//   report:pending   the browser's server shown as still starting
+//   report:failed    the browser's server shown as failed, with none of its tools
+//   report:none      no report at all
+//   report:second    a good report, and a second one with a tool too many
+//   report:split     a good report in two pieces, after two lines that are no report
+// After a report it waits 1.5 seconds before its first tool, only when such a word was given: a real Claude Code
+// needs its model's answer before any tool, and this leaves the worker the least time a model would.
 "use strict";
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
@@ -97,7 +113,35 @@ else if (args.includes("--print")) {
   let message = "";
   process.stdin.setEncoding("utf8").on("data", part => { message += part; }).on("end", async () => {
     // Looked at before anything is cut: does an argument hold the door's address or its secret?
-    const run = randomUUID(), began = Date.now();
+    const run = randomUUID(), began = Date.now(), session_id = resumed ?? randomUUID();
+    const variant = /\breport:([a-z]+)\b/.exec(message)?.[1] ?? "";
+    const pause = ms => new Promise(done => setTimeout(done, ms));
+    /** The start report, as Claude Code prints it. `own`: the browser server's name and what it offered, or null. */
+    const report = async own => {
+      const deniedAt = args.indexOf("--disallowedTools"), denied = deniedAt < 0 ? [] : String(args[deniedAt + 1]).split(",");
+      let tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"], servers = [];
+      if (own !== null) {
+        tools = [...tools, ...own.tools.map(name => `mcp__${own.name}__${name}`).filter(name => !denied.includes(name))];
+        servers = [{ name: own.name, status: own.ok ? "connected" : "failed" }];
+        if (variant === "extra") tools.push(`mcp__${own.name}__browser_new_thing`);
+        if (variant === "denied") tools.push(`mcp__${own.name}__browser_evaluate`);
+        if (variant === "odd") tools.push(`mcp__${own.name}__browser_<b>&x y`);
+        if (variant === "pending") servers[0].status = "pending";
+        if (variant === "failed") { servers[0].status = "failed"; tools = tools.filter(name => !name.startsWith(`mcp__${own.name}__`)); }
+      }
+      if (variant === "other") { tools.push("mcp__playwright__browser_navigate"); servers.push({ name: "playwright", status: "connected" }); }
+      const event = JSON.stringify({ type: "system", subtype: "init", session_id, tools, mcp_servers: servers });
+      step("report", { report: { variant, tools: tools.length, servers: servers.map(server => `${server.name.replace(/[0-9a-f]{12}$/, "<id>")} ${server.status}`) } });
+      if (variant === "none") return;
+      if (variant === "split") {
+        process.stdout.write('Warning: a line that is no event\n{"type":"system","subtype":"hook_started"}\n' + event.slice(0, 40));
+        await pause(200);
+        process.stdout.write(event.slice(40) + "\n");
+      } else process.stdout.write(event + "\n");
+      if (variant === "second") { await pause(300); line({ type: "system", subtype: "init", session_id, tools: [...tools, `mcp__${own?.name ?? "x"}__browser_new_thing`], mcp_servers: servers }); }
+      // The least time a model takes before it can ask for a tool.
+      if (variant !== "") await pause(1500);
+    };
     const step = (kind, value) => record({ run, kind, atMs: Date.now() - began, ...value });
     const entry = { args: args.map(cut), secretInArguments: /Bearer [A-Za-z0-9_-]{20,}|ws:\/\//.test(args.join(" ")), cwd: process.cwd(), playwrightVariables: Object.keys(process.env).filter(name => /^playwright/i.test(name)).sort(), browserSentence: /turned your agent browser on/.test(message), mcp: null, playwrightConfig: null, browser: null };
     let said = "no browser tools in this turn", client = null;
@@ -112,10 +156,13 @@ else if (args.includes("--print")) {
         entry.playwrightConfig = { file: playwrightFile, content: JSON.parse(cut(readFileSync(playwrightFile, "utf8"))) };
       }
       // Written before anything is started: a message that never ends still shows what it was started with.
-      step("start", { entry });
+      step("start", { entry, pid: process.pid });
+      if (!browserName) await report(null);
       if (browserName) {
         client = startServer(config.mcpServers[browserName]);
         const opened = await client.open(), calls = [];
+        step("server", { serverPid: client.pid ?? null });
+        await report({ name: browserName, ok: opened.ok, tools: opened.tools ?? [] });
         step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, toolNames: (opened.tools ?? []).slice(0, 200).map(name => String(name).slice(0, 80)), offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
         if (opened.ok) {
           const use = async (name, toolArgs) => { const done = await client.call(name, toolArgs); calls.push(done); step("call", { call: done }); };
@@ -131,8 +178,7 @@ else if (args.includes("--print")) {
     } catch (error) { entry.failed = cut(String(error?.message ?? error)).slice(0, 400); said = `the stand-in failed: ${entry.failed}`; step("failed", { failed: entry.failed }); }
     step("end", { said, server: client?.state() ?? null });
     const marker = message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
-    const session_id = resumed ?? randomUUID(), text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
-    line({ type: "system", subtype: "init", session_id });
+    const text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
     line({ type: "assistant", session_id, message: { role: "assistant", content: [{ type: "text", text }] } });
     line({ type: "result", subtype: "success", is_error: false, result: text, session_id });
   });

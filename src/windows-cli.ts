@@ -1,4 +1,4 @@
-import { agentBrowserDetection, detectionRow, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
+import { agentBrowserDetection, agentBrowserStartEndText, detectionRow, isAgentBrowserStartEnd, validateNativeBrowserRequest, type AgentBrowserStartEnd, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -38,6 +38,8 @@ export interface WindowsCliTask {
   threadId?: string; outcomeConfirmed?: boolean;
   /** S-467: how many agent browser output folders the worker could not remove after this task (a file was still held). */
   browserOutputLeft?: number;
+  /** S-599: the worker ended this message at its start, after reading Claude Code's start report; why. The fleet's side shows it in the fleet's language. */
+  browserGuard?: AgentBrowserStartEnd;
   /** Owned worker input evidence, never inferred from a starting or terminal status. */
   execInputProof?: Readonly<NativeExecInputProof>;
   /** Only the dedicated personal profile supplies this field, after terminal process completion. */
@@ -433,7 +435,11 @@ export class WindowsCliBridge {
               if (!options.personal && e.type === "stderr" && typeof e.text === "string") stderr = (stderr + e.text).slice(-8192);
               if (e.type === "error") {
                 if (options.personal) task.personalFailure = personalTaskFailure(e.reason) ? e.reason : "failed";
-                fail(options.personal ? `Personal agent: ${task.personalFailure}` : String(e.message));
+                // S-599: an end by the start guard counts only for a message that was given a browser, and only in
+                // one of its three forms. The sentence is made here from that form, not taken from the worker's text.
+                const guardEnd = !options.personal && options.browser && isAgentBrowserStartEnd(e.browserGuard) ? e.browserGuard : undefined;
+                if (guardEnd) task.browserGuard = guardEnd;
+                fail(options.personal ? `Personal agent: ${task.personalFailure}` : guardEnd ? agentBrowserStartEndText(guardEnd) : String(e.message));
                 if (e.terminal === true) finished = true;
               }
               if (e.type === "finished") {

@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserStartEndText, agentBrowserStartGuard, type AgentBrowserStartEnd, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
 import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -706,7 +706,7 @@ async function workerMain(): Promise<void> {
       let tempDirectory: string | undefined, promptFile: string | undefined, connectionFile: string | undefined, mcpConfigFile: string | undefined, personalStage: PersonalStage | undefined, browserOutput: string | undefined;
       const personalReader = personal && isPersonalAgentCli(input.cli) ? new PersonalAgentAnswerReader(input.cli, {answerOnly}) : undefined;
       const createdFiles:string[]=[];
-      let code: number | null = null, browserOutputLeft = 0;
+      let code: number | null = null, browserOutputLeft = 0, browserGuardEnd: AgentBrowserStartEnd | undefined;
       const prompt = request.context ? `${input.prompt}\n\nAgEnD task context:\n${request.context}` : input.prompt;
       try {
         if (nativeProvider(input.cli).promptTransport === "file" || mcp || browser) tempDirectory = mkdtempSync(join(tmpdir(), "agend-windows-cli-"));
@@ -759,7 +759,25 @@ async function workerMain(): Promise<void> {
           else if (personalReader) { if (type === "stdout") { personalReader.write(Buffer.from(chunk)); if(personalReader.actionRefused) stop(); } }
           else emit({ type, text: chunk });
         };
-        child.stdout!.setEncoding("utf8").on("data", c => bounded("stdout", c));
+        // S-599: while this message's browser is attached, Claude Code's own start report is read here, as it comes.
+        // If it names a browser tool that is not allowed, shows the browser's server as not ready, or does not come
+        // at all before the model speaks, the message ends AT ITS START: the program's whole tree is ended on this
+        // very read, before anything else is done with the output. It is not "before the model's first turn": the
+        // report comes only after the prompt was read, and Claude Code asks the model right after it. A message
+        // without a browser is not read: AgEnD attached nothing there, and a Playwright that a person added by hand
+        // must go on working.
+        const startGuard = browserLaunch ? agentBrowserStartGuard(browserLaunch.serverName) : undefined;
+        child.stdout!.setEncoding("utf8").on("data", (c: string) => {
+          if (browserGuardEnd) return;
+          const end = startGuard?.read(c) ?? null;
+          if (end) {
+            browserGuardEnd = end;
+            stop();
+            emit({ type: "error", message: agentBrowserStartEndText(end), browserGuard: end });
+            return;
+          }
+          bounded("stdout", c);
+        });
         child.stderr!.setEncoding("utf8").on("data", c => bounded("stderr", c));
         child.on("error", e => emit({ type: "error", message: personal ? "Personal agent could not start" : e.message }));
         child.on("spawn", () => { emit({ type: "started", executable: executable.path, cwd: input.cwd }); if (stopping || disconnected) stop(); });
@@ -779,7 +797,8 @@ async function workerMain(): Promise<void> {
       }
       const personalResult: PersonalAnswer | { ok: false; reason: "timeout" } | undefined = personalReader
         ? timedOut ? { ok: false, reason: "timeout" } : outputLimit ? { ok: false, reason: "output-limit" } : personalReader.finish(code, stopping) : undefined;
-      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
+      // A message that the start guard ended was not cancelled by anybody: it ends as failed, with the guard's reason.
+      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping && !browserGuardEnd, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}), ...(browserGuardEnd ? { browserGuard: browserGuardEnd } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
     })().catch(error => {
       const message = personal ? "Personal agent profile or execution is unavailable" : error instanceof Error ? error.message : "Worker failed";
       const reason = personal ? error instanceof PersonalAgentStageError ? error.reason : "failed" : undefined;
