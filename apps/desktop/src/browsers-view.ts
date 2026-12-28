@@ -97,7 +97,7 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
     // The facts are read only while the fleet runs. In any other state nothing can be turned on anyway, and no reason is shown.
     // No facts given at all: a caller that knows nothing of Windows agents, whose agents are all "manual".
     const fact: AgentBrowserFact = state === "running" && facts !== undefined ? browserFactOf(facts, status.agent) : "manual", blocked = blocksBrowser(fact);
-    /** Neither the file nor any steps: for an agent that gets no browser, and while the fleet is not known to be running. */
+    /** Neither the file nor any steps: for an agent that gets no browser, and while the panel shows the fleet as anything but running. */
     const quiet = blocked || state !== "running";
     const action = status.state === "on" ? "off" : !blocked && notHere === "" && mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
     const names = agentNames(status.agent, labels);
@@ -114,9 +114,11 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
       // setting), and until the browser is off (Off is pressed, or the app's own watch turns it off) it would
       // otherwise show the file and the steps for setting it up by hand, right under the sentence that says this
       // agent cannot use a browser (S-599).
-      // Nor while the fleet is not known to be running: the facts are not read then, so nothing is known of how
-      // this agent gets its browser, and an agent that AgEnD serves by itself would be shown the steps for setting
-      // it up by hand. Such a row has Off and nothing else.
+      // Nor while the panel shows the fleet as anything but running: the facts are not read then, so nothing is
+      // known of how this agent gets its browser, and an agent that AgEnD serves by itself would be shown the
+      // steps for setting it up by hand. Such a row has Off and nothing else. It goes by the state that is shown:
+      // after a first check that gave no answer the panel can still show "running" for a moment, and in that
+      // moment a row keeps its path (On is off already).
       configPath: status.state === "on" && !quiet ? status.configPath : "",
       detail: blocked ? words.blocked[fact] : status.state === "failed" ? status.detail : "",
       howTo: quiet ? "" : fact === "automatic" ? words.automatic : words.howTo,

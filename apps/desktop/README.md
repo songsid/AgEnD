@@ -328,10 +328,11 @@ browser runs as the person, and the protocol that drives it controls everything 
   the browser's server as connected (run 52231425515, on a side branch that holds this code unchanged; behind the
   door stood a stand-in, not a browser). It then ended with "Not logged in". What AgEnD relies on for a signed-in
   start is narrow: that the nine names it passes as `--disallowedTools` stay denied whatever an account's or an
-  organisation's settings say. Claude Code's page on permissions says so for the version tested (read on
-  2026-12-28: "If a tool is denied at any level, no other level can allow it", and "`--disallowedTools` can add
-  restrictions beyond what managed settings define"). An older Claude Code may differ, and the same page calls
-  settings that come from a server a control on the client's side that a session does not always apply.
+  organisation's settings say. Claude Code's page on permissions says so, as read on 2026-12-28: "If a tool is
+  denied at any level, no other level can allow it", and "`--disallowedTools` can add restrictions beyond what
+  managed settings define". The page names no version, and an older Claude Code may differ. On settings that an
+  organisation delivers from a server, the same page says: "Server-managed settings are a client-side control",
+  and points to cases where a session does not apply them.
   **Not shown in any run:** a signed-in start, a model's own turn, the real Claude Code behind AgEnD's own worker
   (the worker's way to those arguments is shown with the stand-in, the arguments' effect with the real program,
   never the two together), and a real Claude Code using a real page.
