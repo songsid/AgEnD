@@ -85,22 +85,29 @@ const processesNaming = folder => {
 };
 
 /**
- * Which of these processes are still there, `{ left, later, who }`. A number alone does not name a process: Windows
- * gives a number that has become free to the next program, and that can be the very PowerShell that looks here. So
- * each one found is told apart by its start time: one that started after the message had ended (`endedAt`, this same
- * computer's clock) is another program and counts as `later`. One whose start time cannot be read counts as left.
- * `left` -1: not known. That is the answer when an id is missing or is no positive number, and when the list did not
- * come to its end: "gone" is said only for an explicit 0. `who`: name and start time of each one found.
+ * Which of a message's two processes are still there, `{ left, later, who }`. A number alone does not name a process:
+ * Windows gives a number that has become free to the next program, and that can be the very PowerShell that looks here.
+ * So one that is there under such a number counts as another program (`later`) in two cases only:
+ *   - it is this look's own PowerShell, which knows its own number; or
+ *   - its name is known and is not Node's, and it started after the message had ended (`endedAt`).
+ * Both processes looked for are Node. So a Node, whatever its start time says (a clock can be set back), a nameless
+ * one, and one whose start time cannot be read all count as left.
+ * `left` -1: not known, and never "gone". The list is made once, whole, and any error ends the look; it must answer
+ * once for each of two different numbers, "absent" or "present", and nothing else. `who` names each one present.
  */
 const look = (pids, endedAt) => {
-  if (pids.length === 0 || !pids.every(pid => Number.isInteger(pid) && pid > 0) || !(endedAt > 0)) return { left: -1, later: 0, who: [] };
+  const unknown = why => ({ left: -1, later: 0, who: [why] });
+  if (pids.length !== 2 || pids[0] === pids[1] || !pids.every(pid => Number.isInteger(pid) && pid > 0) || !(endedAt > 0)) return unknown("the two numbers or the message's end are not known");
   const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    `Get-Process -Id ${pids.join(",")} -ErrorAction SilentlyContinue | ForEach-Object { $at = ''; try { $at = $_.StartTime.ToUniversalTime().ToString('o') } catch { }; '{0}|{1}|{2}' -f $_.Id, $_.ProcessName, $at }; 'end of list'; exit 0`], { encoding: "utf8", timeout: 120_000 });
+    `$ErrorActionPreference = 'Stop'; $all = @(Get-Process); foreach ($id in ${pids.join(",")}) { $one = @($all | Where-Object { $_.Id -eq $id }); if ($one.Count -eq 0) { '{0}|absent' -f $id } else { $at = ''; try { $at = $one[0].StartTime.ToUniversalTime().ToString('o') } catch { }; '{0}|present|{1}|{2}|{3}' -f $id, $one[0].ProcessName, $at, ($id -eq $PID) } }; 'end of list'; exit 0`], { encoding: "utf8", timeout: 120_000 });
   const lines = String(listed.stdout ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (listed.status !== 0 || lines.pop() !== "end of list") return { left: -1, later: 0, who: [] };
-  const found = lines.map(line => { const [pid, name, at] = line.split("|"); return { which: pids.indexOf(Number(pid)), name, startedAt: at ? Date.parse(at) : NaN }; });
-  const later = found.filter(one => one.startedAt > endedAt);
-  return { left: found.length - later.length, later: later.length, who: found.map(one => `${one.which === 0 ? "the stand-in's number" : one.which === 1 ? "its server's number" : "?"}: ${one.name}, started ${Number.isFinite(one.startedAt) ? `${one.startedAt - endedAt} ms after the message's end` : "at a time that cannot be read"}`) };
+  if (listed.status !== 0 || lines.pop() !== "end of list" || lines.length !== 2) return unknown("the list of processes could not be made");
+  const rows = pids.map(pid => lines.map(line => line.split("|")).filter(row => row[0] === String(pid)));
+  if (!rows.every(([row, more]) => row && !more && ((row[1] === "absent" && row.length === 2) || (row[1] === "present" && row.length === 5)))) return unknown("the list of processes gave no single answer for each number");
+  const found = rows.map(([row], at) => ({ which: at === 0 ? "the stand-in's number" : "its server's number", there: row[1] === "present", name: row[2] ?? "", startedAt: row[3] ? Date.parse(row[3]) : NaN, looker: row[4] === "True" })).filter(one => one.there);
+  const another = one => one.looker || (one.name !== "" && !/^node$/i.test(one.name) && one.startedAt > endedAt);
+  const later = found.filter(another).length;
+  return { left: found.length - later, later, who: found.map(one => `${one.which}: ${one.looker ? "this look's own PowerShell" : one.name || "no name"}, started ${Number.isFinite(one.startedAt) ? `${one.startedAt - endedAt} ms after the message's end` : "at a time that cannot be read"}`) };
 };
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
 try {
