@@ -205,7 +205,8 @@ describe("private Hub owner decisions", () => {
 describe("#6086 safeguard recovery requires an administrator and explicit confirmation", () => {
   it.each(["admin", "read", "guest"] as const)("checks the %s session on the server", async tier => {
     const store = new WebSessionStore();
-    const s = store.create({ tier, surface: "local", label: "t", tokenEpoch: tokenEpoch(token) });
+    const s = store.create({ tier, surface: "local", label: "t", tokenEpoch: tokenEpoch(token),
+      ...(tier === "guest" ? { owner: { adapterId: "dc", userId: "guest-6086" } } : {}) });
     const c = ctx(store);
     c.resolveClaudeSafeguard = vi.fn(async () => ({ ok: true }));
     for (const confirmed of [false, true]) {
