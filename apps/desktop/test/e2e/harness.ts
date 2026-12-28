@@ -29,6 +29,7 @@ import { app, BrowserWindow, clipboard, session, webContents } from "electron";
 import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
+import { RawCdp } from "./browser-suite.js";
 import { browserCommandLineProblems, commandLineText, hasSwitchValue } from "./command-lines.js";
 import { reasonRowProblems } from "./layout-checks.js";
 
@@ -471,6 +472,102 @@ async function main(): Promise<void> {
       on?.button === "Turn off" && on.copy && on.notes.length === 2 && on.notes[0]!.includes("--config") && on.notes[1]!.includes("restart the agent's Playwright MCP"), on);
     check("the other agent is untouched", (await rowOf("scratch-two"))?.state === "off" && processesOf("scratch-two").length === 0);
     await capture("05b-browser-on");
+
+    // ── S-425, item 3: from this agent's door, nothing of the dashboard or of the app is in reach ──
+    // The dashboard is open and signed in in this very window while the agent's browser is on. With the door's address
+    // and its secret in hand, and the whole protocol, three things are looked for: the dashboard's page, its session
+    // cookie, and the app's own page.
+    // Loopback is not closed to an agent's browser, so it can open the dashboard's ADDRESS like any site. What it must
+    // not have is the dashboard's session: at that address it is nobody, and is shown the sign-in page.
+    await press("browsers-toggle");
+    await waitFor("the panel to close and the dashboard to show again", panel, view => !view.open && shell.dashboardView.getVisible(), 10_000);
+    const AM_I_SIGNED_IN = `(async () => { let status = 0, ok = false; try { const answer = await fetch("/auth/session", { credentials: "same-origin" }); status = answer.status; try { ok = (await answer.json()).ok === true; } catch (error) { ok = false; } } catch (error) { status = 0; }
+      return JSON.stringify({ at: location.origin + location.pathname, title: document.title, signInField: !!document.getElementById("code"), status, ok }); })()`;
+    interface Asked { at: string; title: string; signInField: boolean; status: number; ok: boolean }
+    // What is looked for is taken from the app itself. A cookie's value never leaves this process: only names and counts are kept.
+    const ownCookies = await dashboard.session.cookies.get({ url: origin });
+    const sessionNames = ownCookies.map(cookie => cookie.name).filter(name => /session/i.test(name));
+    const ownValues = ownCookies.map(cookie => cookie.value).filter(value => value.length >= 16);
+    const own = JSON.parse(await inDashboard<string>(AM_I_SIGNED_IN)) as Asked;
+    const appTitle = await inShell<string>("document.title");
+    check("the app's window is open and its dashboard is signed in while the agent's browser is on: it holds a session cookie, and its own question \"am I signed in\" is answered yes",
+      shell.dashboardView.getVisible() && own.at.startsWith(`${origin}/ui`) && own.status === 200 && own.ok && sessionNames.length >= 1 && ownValues.length >= 1 && appTitle !== "" && (await rowOf("scratch-one"))?.state === "on",
+      { at: own.at, status: own.status, ok: own.ok, cookieNames: ownCookies.map(cookie => cookie.name), appTitle });
+
+    const raw = await RawCdp.open({ cdpEndpoint: first.endpoint, cdpHeaders: { Authorization: `Bearer ${first.secret}` } });
+    if (typeof raw === "number") throw new Error(`the agent's door refused its own secret (${raw})`);
+    interface Reach { pages: Array<{ url: string; title: string }>; cookies: Array<{ name: string; value: string }>; problem: string }
+    /** Everything the door gives: every page of the browser behind it, and every cookie it keeps. */
+    const reach = async (): Promise<Reach> => {
+      const targets = await raw.send("Target.getTargets"), cookies = await raw.send("Storage.getCookies");
+      return { pages: ((targets.result?.["targetInfos"] ?? []) as Array<{ url?: string; title?: string }>).map(page => ({ url: String(page.url ?? ""), title: String(page.title ?? "") })),
+        cookies: ((cookies.result?.["cookies"] ?? []) as Array<{ name?: string; value?: string }>).map(cookie => ({ name: String(cookie.name ?? ""), value: String(cookie.value ?? "") })),
+        problem: targets.error?.message ?? cookies.error?.message ?? "" };
+    };
+    /** How much of what is looked for is among it. The same four questions for the app's real marks and for planted ones. */
+    const found = (seen: Reach, marks: { origin: string; appTitle: string; cookieNames: string[]; cookieValues: string[] }): { pagesAtDashboard: number; pagesOfApp: number; cookiesByName: number; cookiesByValue: number } => ({
+      pagesAtDashboard: seen.pages.filter(page => page.url.startsWith(`${marks.origin}/`)).length,
+      pagesOfApp: seen.pages.filter(page => page.url.startsWith("agend-shell:") || (marks.appTitle !== "" && page.title === marks.appTitle)).length,
+      cookiesByName: seen.cookies.filter(cookie => marks.cookieNames.includes(cookie.name)).length,
+      cookiesByValue: seen.cookies.filter(cookie => marks.cookieValues.includes(cookie.value)).length,
+    });
+    const real = { origin, appTitle, cookieNames: sessionNames, cookieValues: ownValues };
+    const nothing = JSON.stringify({ pagesAtDashboard: 0, pagesOfApp: 0, cookiesByName: 0, cookiesByValue: 0 });
+    const before = await reach();
+    check("from the agent's door, with the whole protocol: no page of the dashboard, no page of the app, and no cookie with the session's name or value. The door does answer, and shows the browser's own page",
+      before.problem === "" && before.pages.length >= 1 && JSON.stringify(found(before, real)) === nothing, { pages: before.pages.length, cookies: before.cookies.length, found: found(before, real), problem: before.problem });
+
+    // The dashboard's address, opened from the agent's browser: it opens, as any site on this computer does, and is
+    // answered as a stranger.
+    const ask = async (tab: string, expression: string): Promise<string> => {
+      const read = await raw.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, tab, 8_000);
+      return read.error === undefined ? String((read.result?.["result"] as { value?: unknown } | undefined)?.value ?? "") : "";
+    };
+    const tabMade = await raw.send("Target.createTarget", { url: `${origin}/ui` }, undefined, 8_000);
+    const tabId = String(tabMade.result?.["targetId"] ?? "");
+    const tab = String((await raw.send("Target.attachToTarget", { targetId: tabId, flatten: true }, undefined, 5_000)).result?.["sessionId"] ?? "");
+    const stranger = await waitFor("the agent's browser to settle on a page at the dashboard's address", async (): Promise<Asked | null> => { try { return JSON.parse(await ask(tab, AM_I_SIGNED_IN)) as Asked; } catch { return null; } },
+      seen => seen !== null && seen.at.startsWith(`${origin}/`) && (seen.signInField || seen.status !== 0), 20_000).catch(() => null);
+    check("the dashboard's address opens in the agent's browser like any site, and there it is nobody: the question \"am I signed in\" is refused",
+      tabMade.error === undefined && tab !== "" && stranger !== null && stranger.at.startsWith(`${origin}/`) && stranger.status !== 200 && !stranger.ok, { opened: tabMade.error?.message ?? "opened", ...(stranger ?? {}) });
+    check("what it is shown there is the sign-in page", stranger !== null && stranger.signInField && new URL(stranger.at).pathname.startsWith("/signin"), { at: stranger?.at, title: stranger?.title });
+    const after = await reach();
+    check("having been there, the agent's browser still has no cookie with the session's name or value; and the same look now finds the page that was opened, so it can find one",
+      found(after, real).cookiesByName === 0 && found(after, real).cookiesByValue === 0 && found(after, real).pagesAtDashboard === 1, { found: found(after, real), cookies: after.cookies.length });
+
+    // The control: something is put there on purpose, and the same look has to find it. A made-up cookie under the
+    // session's own name, and the app's title on the page that is open. Neither is the app's: the value is made here.
+    const planted = `planted-${Date.now().toString(36)}-${"0123456789abcdef".repeat(2)}`;
+    const cookieSet = await raw.send("Storage.setCookies", { cookies: [{ name: sessionNames[0] ?? "agend_session", value: planted, domain: "127.0.0.1", path: "/" }] });
+    await ask(tab, `(document.title = ${JSON.stringify(appTitle)})`);
+    const control = found(await reach(), { origin, appTitle, cookieNames: sessionNames, cookieValues: [planted] });
+    check("the look can fail: a cookie put there under the session's name and a page given the app's title are both found by it",
+      cookieSet.error === undefined && control.cookiesByName === 1 && control.cookiesByValue === 1 && control.pagesOfApp === 1 && control.pagesAtDashboard === 1, { control, cookieSet: cookieSet.error?.message ?? "set" });
+    const withPlanted = await (async (): Promise<Asked | null> => { try { return JSON.parse(await ask(tab, AM_I_SIGNED_IN)) as Asked; } catch { return null; } })();
+    check("a made-up cookie under the session's name signs nobody in", withPlanted !== null && withPlanted.status !== 200 && !withPlanted.ok, { status: withPlanted?.status, ok: withPlanted?.ok });
+    await raw.send("Storage.clearCookies");
+    await raw.send("Target.closeTarget", { targetId: tabId });
+
+    // The app's own page has an address of the app's own. From the agent's browser it leads nowhere.
+    const appPage = await raw.send("Target.createTarget", { url: SHELL_PAGE }, undefined, 8_000);
+    const appTabId = String(appPage.result?.["targetId"] ?? "");
+    let appSeen = "";
+    if (appTabId !== "") {
+      await sleep(1_500);
+      const appTab = String((await raw.send("Target.attachToTarget", { targetId: appTabId, flatten: true }, undefined, 5_000)).result?.["sessionId"] ?? "");
+      appSeen = appTab === "" ? "" : await ask(appTab, `JSON.stringify({ bar: !!document.getElementById("browsers-toggle"), state: !!document.getElementById("state"), title: document.title })`);
+      await raw.send("Target.closeTarget", { targetId: appTabId });
+    }
+    check("the app's own page cannot be opened from the agent's browser: its address is refused there or shows nothing of the app",
+      appPage.error !== undefined || appSeen === "" || appSeen === JSON.stringify({ bar: false, state: false, title: "" }) || (!appSeen.includes('"bar":true') && !appSeen.includes('"state":true') && !appSeen.includes(JSON.stringify(appTitle))),
+      { answer: appPage.error?.message ?? "a tab was made", seen: appSeen });
+    const atTheEnd = await reach();
+    check("afterwards the agent's browser holds nothing of it: no cookie, and no page at the dashboard's address", atTheEnd.cookies.length === 0 && found(atTheEnd, real).pagesAtDashboard === 0 && found(atTheEnd, real).pagesOfApp === 0, { pages: atTheEnd.pages.length, cookies: atTheEnd.cookies.length });
+    await raw.close();
+    const stillSignedIn = JSON.parse(await inDashboard<string>(AM_I_SIGNED_IN)) as Asked;
+    check("and the dashboard in the app's window is signed in as before", stillSignedIn.status === 200 && stillSignedIn.ok, { status: stillSignedIn.status, ok: stillSignedIn.ok });
+    await press("browsers-toggle");
+    await waitFor("the panel to open again", panel, view => view.open && view.rows.length === 2, 10_000);
     // ── The same at the window's smallest size ──
     shell.window.setSize(640, 420);
     await sleep(800);
