@@ -15,9 +15,7 @@ import { guardProgramOutput } from "../src/windows-cli-worker.js";
 const SERVER = "agend_browser_0123456789ab";
 const dir = mkdtempSync(join(tmpdir(), "agend-s599-stand-in-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-// The stand-in writes its record beside itself, so it runs from a copy in a folder of this test's own.
-const standIn = join(dir, "stand-in-claude-browser.cjs");
-copyFileSync(join(__dirname, "..", "apps", "desktop", "test", "e2e", "stand-in-claude-browser.cjs"), standIn);
+const standInSource = join(__dirname, "..", "apps", "desktop", "test", "e2e", "stand-in-claude-browser.cjs");
 // A browser server that offers the 25 names and answers a call, speaking as Playwright MCP does: one JSON message per line.
 const server = join(dir, "server.cjs");
 writeFileSync(server, `const names = ${JSON.stringify([...AGENT_BROWSER_TOOLS, ...AGENT_BROWSER_DENIED_TOOLS])};
@@ -49,6 +47,11 @@ interface Ran { output: string; events: Array<{ type?: string; subtype?: string 
  * one they are passed on unread. Nobody ends the stand-in here, so it runs to its own end; `output` is all it printed.
  */
 const run = (message: string, withBrowser = true): Promise<Ran> => new Promise((resolve, reject) => {
+  // The stand-in writes its record beside itself. Each start runs from a copy in a new folder of its own, so the
+  // record it reads back holds this start's lines and no other's: nothing is looked up by a process id, which the
+  // system may give out again.
+  const own = mkdtempSync(join(dir, "start-")), standIn = join(own, "stand-in-claude-browser.cjs");
+  copyFileSync(standInSource, standIn);
   const marker = `marker-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`;
   const child = spawn(process.execPath, [standIn, "--print", "--mcp-config", withBrowser ? attached : none, ...(withBrowser ? ["--disallowedTools", denied] : [])], { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
   let output = "", passed = "", end: AgentBrowserStartEnd | null = null;
@@ -59,10 +62,10 @@ const run = (message: string, withBrowser = true): Promise<Ran> => new Promise((
   child.on("close", code => {
     clearTimeout(limit);
     const events = output.split("\n").map(line => { try { return JSON.parse(line) as { type?: string; subtype?: string }; } catch { return null; } }).filter((event): event is { type?: string; subtype?: string } => event !== null && typeof event === "object");
-    // This message's own lines of the record: the stand-in gives each message an id of its own, found by its process id.
-    const all = readFileSync(join(dir, "started.jsonl"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, any>);
-    const id = all.find(line => line.kind === "start" && typeof line.pid === "number" && line.pid === child.pid)?.run;
-    const record = all.filter(line => line.run === id);
+    // This start's record: every line in its own folder's file. It must hold one start, this program's, and one run's lines.
+    const record = readFileSync(join(own, "started.jsonl"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, any>);
+    const starts = record.filter(line => line.kind === "start");
+    if (starts.length !== 1 || starts[0]!.pid !== child.pid || record.some(line => line.run !== starts[0]!.run)) { reject(new Error(`the record of this start is not its own: ${starts.length} starts for: ${message}`)); return; }
     resolve({ output, events, steps: record.map(line => String(line.kind)), record, code, end, passed });
   });
   child.stdin.end(`Please answer with ${marker}. ${message}`);

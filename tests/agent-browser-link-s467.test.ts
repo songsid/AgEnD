@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_REPORT_LINE_LIMIT, agentBrowserDetection, agentBrowserRefusal, agentBrowserStartEndText, agentBrowserStartGuard, agentBrowserStartReport, detectionRow, isAgentBrowserStartEnd,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
@@ -776,18 +776,25 @@ describe("S-599: ending the program a worker started, and when its end may be ca
     const good = report(own), bad = report([...own, `mcp__${SERVER}__browser_new_thing`]);
     /** A Node program that writes what its script says and then, if the script keeps it, goes on running: 20 seconds at most, by its own timer. */
     const program = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["ignore", "pipe", "pipe"] });
+    /**
+     * The same, but the program writes each further piece only when it is told to, by one byte on its input. A test
+     * then says when a piece comes, and depends neither on how long a piece takes nor on a write arriving whole.
+     */
+    const told = (script: string, ...words: string[]): ChildProcess => spawn(process.execPath, ["-e", script, ...words], { stdio: ["pipe", "pipe", "pipe"] });
+    const goOn = (child: ChildProcess): void => { child.stdin!.write("."); };
     const running = (child: ChildProcess): boolean => child.exitCode === null && child.signalCode === null;
     /**
      * What the guard says of that program's output, whether the program was still running at that moment, and what was
      * passed on from each pipe (read when asked, so also what came later). Null end: the program ended, or 10 seconds
-     * passed, with nothing said. `guarded: false`: no guard at all, as for a message without a browser.
+     * passed, with nothing said. `guarded: false`: no guard at all, as for a message without a browser. `passedOn` is
+     * told, at each piece passed on, all that this pipe has passed on so far.
      */
-    const watch = (child: ChildProcess, guarded = true) => new Promise<{ end: unknown; alive: boolean; out: () => string; err: () => string; code: () => number | null }>(resolve => {
+    const watch = (child: ChildProcess, guarded = true, passedOn?: (pipe: "stdout" | "stderr", all: string) => void) => new Promise<{ end: unknown; alive: boolean; out: () => string; err: () => string; code: () => number | null }>(resolve => {
       const passed = { stdout: "", stderr: "" };
       let said = false;
       const answer = (end: unknown): void => { if (said) return; said = true; clearTimeout(limit); resolve({ end, alive: running(child), out: () => passed.stdout, err: () => passed.stderr, code: () => child.exitCode }); };
       const limit = setTimeout(() => answer(null), 10_000);
-      guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, guarded ? agentBrowserStartGuard(SERVER) : undefined, end => answer(end), (pipe, chunk) => { passed[pipe] += chunk; });
+      guardProgramOutput({ stdout: child.stdout!, stderr: child.stderr! }, guarded ? agentBrowserStartGuard(SERVER) : undefined, end => answer(end), (pipe, chunk) => { passed[pipe] += chunk; passedOn?.(pipe, passed[pipe]); });
       child.on("close", () => setImmediate(() => answer(null)));
     });
 
@@ -803,19 +810,28 @@ describe("S-599: ending the program a worker started, and when its end may be ca
     });
 
     it("a wrong report whose line end comes in a later piece, by a program that goes on running: the end is said when the line end comes, and nothing after it is passed on", async () => {
-      // The pipe is made to cut just before the line end: the wrong report's bytes come first, alone, and are
-      // passed on while nobody can know yet that the line is complete; 0.3 seconds later its line end; then more.
-      const child = program('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n" + process.argv[2]); setTimeout(() => { fs.writeSync(1, "\\n"); setTimeout(() => fs.writeSync(1, "more\\n"), 300); }, 300); setTimeout(() => {}, 20000);', good, bad);
+      // The cut just before the line end is made, not hoped for: the program writes the wrong report's bytes without
+      // their line end and waits. It is told to write the line end only when the reader has all of that first piece,
+      // in however many pieces it came, and to write more only after the end was said.
+      const child = told('const fs = require("node:fs"); fs.writeSync(1, process.argv[1] + "\\n" + process.argv[2]); const next = ["\\n", "more\\n"]; process.stdin.on("data", bytes => { for (let i = 0; i < bytes.length; i += 1) { const piece = next.shift(); if (piece) fs.writeSync(1, piece); } }); setTimeout(() => {}, 20000);', good, bad);
+      const first = `${good}\n${bad}`;
+      let written = "", lineEndAskedFor = false;
       try {
-        const seen = await watch(child);
+        const watching = watch(child, true, (pipe, all) => { if (pipe === "stdout" && !lineEndAskedFor && all === first) { lineEndAskedFor = true; goOn(child); } });
+        // All the program wrote, guard or no guard. This listener comes after the guard's, so the guard has had a piece before it is counted here.
+        child.stdout!.on("data", (part: string) => { written += part; });
+        const seen = await watching;
         expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
         expect(seen.alive).toBe(true);
+        // The first piece was passed on whole, while nobody could know yet that its last line was complete.
+        expect(lineEndAskedFor).toBe(true);
         // What had been passed on before the end is exactly the first piece, the wrong report's bytes included: the
         // guard cannot take back a piece it had to let through. AgEnD's bridge drops all of it at the end (its own test).
-        expect(seen.out()).toBe(`${good}\n${bad}`);
-        // The program writes once more after the end: that is not passed on.
-        await new Promise(done => setTimeout(done, 800));
-        expect(seen.out()).toBe(`${good}\n${bad}`);
+        expect(seen.out()).toBe(first);
+        // The program writes once more after the end. It arrives, and it is not passed on.
+        goOn(child);
+        await vi.waitFor(() => expect(written).toBe(`${first}\nmore\n`), { timeout: 3000 });
+        expect(seen.out()).toBe(first);
       } finally { child.kill(); }
     });
 
@@ -856,14 +872,23 @@ describe("S-599: ending the program a worker started, and when its end may be ca
       } finally { child.kill(); }
     });
 
-    it("the error output is passed on also after the guard has said an end", async () => {
-      const child = program('process.stdout.write(process.argv[1] + "\\n", () => setTimeout(() => process.stderr.write("still talking\\n"), 300)); setTimeout(() => {}, 20000);', bad);
+    it("the error output is passed on also after the guard has said an end, and nothing of the output is", async () => {
+      // After the end the program is told to write once more to its output, and then to its error output.
+      const child = told('process.stdout.write(process.argv[1] + "\\n"); process.stdin.once("data", () => process.stdout.write("more\\n", () => process.stderr.write("still talking\\n"))); setTimeout(() => {}, 20000);', bad);
+      let written = "";
       try {
-        const seen = await watch(child);
+        const watching = watch(child);
+        child.stdout!.on("data", (part: string) => { written += part; });
+        const seen = await watching;
         expect(seen.end).toEqual({ reason: "tool", tool: "browser_new_thing" });
-        await new Promise(done => setTimeout(done, 800));
-        expect(seen.err()).toBe("still talking\n");
-        expect(seen.out()).toBe("");
+        // One write may arrive in more than one piece. What was passed on before the end is then a beginning of the
+        // wrong report's line, without its line end: nothing, when the line came whole.
+        const before = seen.out();
+        expect(bad.startsWith(before)).toBe(true);
+        goOn(child);
+        await vi.waitFor(() => { expect(written).toBe(`${bad}\nmore\n`); expect(seen.err()).toBe("still talking\n"); }, { timeout: 3000 });
+        // Nothing of the output came after the end, though the program wrote more.
+        expect(seen.out()).toBe(before);
       } finally { child.kill(); }
     });
   });
