@@ -489,10 +489,9 @@ export class WindowsCliBridge {
         child.on("close", () => {
           clearTimeout(timer);
           // S-599: the worker ends without "finished" also when it could not make sure that the program the start
-          // guard stopped has ended. The guard's reason stays as it is; the slot stays blocked below, and whoever
-          // shows the turn puts the warning about its Windows processes in front of that reason.
-          if (!finished && task.browserGuard) task.status = "failed";
-          else if (!finished) { task.status = "failed"; fail(stderr || task.error || "Worker connection ended; task outcome is unknown. Verify the Windows process before restarting AgEnD; do not retry automatically."); }
+          // guard stopped has ended. The guard's reason stays as it is (`fail` leaves it alone); the slot stays blocked
+          // below, and whoever shows the turn puts the warning about its Windows processes in front of that reason.
+          if (!finished) { task.status = "failed"; fail(stderr || task.error || "Worker connection ended; task outcome is unknown. Verify the Windows process before restarting AgEnD; do not retry automatically."); }
           task.finishedAt = Date.now(); this.child = null;
           task.outcomeConfirmed = finished;
           // Losing the worker is not proof its native descendants stopped. Keep the slot blocked in that case.
