@@ -10,20 +10,26 @@ Step 8a of version 8 showed that the ssh session's shell on the test PC is Power
 ## Step I2. The input test, in the two shapes step 8b could have
 Each run is its own ssh call, without a terminal. **Its input is a pipe of the sender's own.** The leader's pipe and the person are not part of this step. Each shape gets three runs:
 
-- **Run 1, a line arrives.** The input stays open for 35 seconds: after 3 seconds the line `PING`, after 15 seconds the line `SECOND-LINE-FOR-NOBODY`, then nothing until it closes.
+- **Run 1, a line arrives. Done twice in a row.** The input stays open for 35 seconds. The line `PING` is written only after the program's own line "waiting" has come back. After 15 seconds a second line is written, shaped like a code and not like a command: `Zz9-Zz9#Zz9`. Then nothing until the input closes.
 - **Run 2, the input ends early.** The input closes after 3 seconds, and no line is ever written.
 - **Run 3, the session is cut.** The input stays open and no line is written; the sender ends its own ssh call after 6 seconds, as a dropped connection would. Ten seconds later step I3 looks at what still runs.
 
 A shape passes only if all of these hold:
 1. **Run 1:** "waiting" is printed and then "the first line was PING": the line reached the program while the input was still open.
-2. **Run 1:** the exit code that comes back is 0, and the call took under 15 seconds: the session ended with the program, before the second line was even sent.
-3. **Run 1:** nothing in the output or the error output holds `SECOND-LINE`: no shell ran or printed the second line.
-4. **Run 2:** "the input ended before a line came" is printed, the call ends within a few seconds of the input's end, and the exit code that comes back is not 0: a program's failure comes through.
-5. **Run 3:** step I3 then finds no program running from the folder.
+2. **Run 1:** the word `PING` is nowhere else in the output or the error output than in that one sentence of the program: nothing echoed the line.
+3. **Run 1:** the exit code that comes back is 0, and the call took under 15 seconds: the session ended by itself with the program, before the second line was even sent and without the sender closing the input.
+4. **Run 1:** nothing in the output or the error output holds `Zz9`, and no error text appears: no shell ran, printed or complained about the second line.
+5. **Run 1, the second time:** the same result.
+6. **Run 2:** "the input ended before a line came" is printed, the call ends within a few seconds of the input's end, and the exit code that comes back is not 0: a program's failure comes through.
+7. **Run 3:** step I3 then finds no program running from the folder.
 
-If run 1 takes 35 seconds or more, a shell kept the session open until the input ended. That fails point 2; it is reported with the output, and it is the security reviewer's to judge.
+**A shape whose session stays open until the input closes has failed.** It is not helped along by closing the pipe early. Every call has a time limit of 50 seconds on the sender's side, so that nothing can hold a session open; after a call that ran into that limit, step I3 is sent.
 
-**Shape A: an encoded PowerShell command that starts Node,** as every other step is sent.
+**Which shell runs what.** In every shape the ssh session itself starts the PC's PowerShell, which runs the line that is sent. In shapes A and A2 that line starts a second PowerShell with the encoded text, and this second one starts Node. In shape B that line starts cmd.exe, and cmd.exe starts Node.
+
+**Shape A: an encoded PowerShell command that starts Node,** sent as `powershell -NoProfile -NonInteractive -EncodedCommand <text>`, as every other step is.
+
+**Shape A2: the same text,** sent as `powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand <text>`. The switch is meant to keep that PowerShell from reading its own input. Tried only if shape A fails.
 ```powershell
 $ErrorActionPreference = 'Stop'
 $R = Join-Path $env:USERPROFILE 'agend3-test'; $prog = "$R\tmp\stdin-test.mjs"
@@ -49,10 +55,10 @@ $own | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }
 ```
 A program that is still there is left alone and reported; it ends by itself within 60 seconds, and the look is sent once more after that.
 
-**Which shape step 8b then uses:** shape A if it passes all four. Otherwise shape B if it passes all four. If neither passes, step 8b is not sent, and the person does not sign in.
+**Which shape step 8b then uses:** the first one that passes all seven points, in the order A, A2, B. A later shape is tried only when the ones before it failed. If none passes, step 8b is not sent, and the person does not sign in.
 
 ## Step 8b, shape A. The run through an encoded PowerShell command
-Sent only if shape A passed step I2. Its input is the leader's pipe; nothing else is ever written to it than the line `GO` and one sign-in code per attempt.
+Sent only if shape A, or shape A2, passed step I2, and then with the same first words as that shape (with `-InputFormat None` for A2). Its input is the leader's pipe; nothing else is ever written to it than the line `GO` and one sign-in code per attempt.
 ```powershell
 $ErrorActionPreference = 'Stop'
 $Port = 19480
@@ -65,7 +71,7 @@ if ($code) { throw "the run failed with exit code $code" }
 ```
 
 ## Step 8b, shape B. The run through cmd.exe
-Sent only if shape A did not pass step I2 and shape B did. The same input.
+Sent only if neither A nor A2 passed step I2 and shape B did. The same input.
 ```cmd
 cmd --% /d /s /c "certutil -hashfile "%USERPROFILE%\agend3-test\tmp\s602-run.mjs" SHA256 < NUL > "%USERPROFILE%\agend3-test\tmp\s602-hash.txt" && findstr /x /i /c:"<sha256 of s602-run.mjs>" "%USERPROFILE%\agend3-test\tmp\s602-hash.txt" > NUL && call "%USERPROFILE%\agend3-test\test\env.cmd" && "%USERPROFILE%\agend3-test\test\node\node.exe" "%USERPROFILE%\agend3-test\tmp\s602-run.mjs" "%USERPROFILE%\agend3-test\test" "%USERPROFILE%\agend3-test\src" 19480"
 ```
