@@ -1,5 +1,6 @@
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
+import { guestPage } from "/assets/app-store.js";
 import * as prefs from "/assets/app-prefs.js";
 
 register("quick", {
@@ -86,7 +87,7 @@ export function QuickReplies({ scope, lists, addRef, settings = false, draft = "
   }, [menu]);
   if (!lists) return null;
   const writable = source.writable();
-  if (!writable && !items.length) return null;
+  if ((settings && guestPage()) || (!writable && !items.length)) return null;
   const save = async next => {
     if (!writable || saving || source.current() !== lists) return;
     busy(true);
@@ -105,7 +106,7 @@ export function QuickReplies({ scope, lists, addRef, settings = false, draft = "
   // be edited, moved or shortened, never added to, until it is under the limit again.
   const limit = source.limit?.() ?? 3, room = items.length < limit;
   const add = () => !room ? undefined : valid(draft) ? save([...items, draft]) : start(items.length, draft);
-  if (addRef) addRef.current = add;
+  if (addRef) addRef.current = writable ? add : null;
   if (!settings && !items.length && !editor && !error) return null;
   const controls = i => html`
     ${settings && writable ? html`

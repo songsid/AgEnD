@@ -9,7 +9,7 @@ async function mount(options: { legacy?: boolean; guest?: boolean; temporary?: b
   vi.resetModules();
   const { h, page: create } = await import("./helpers/app-harness.js");
   page = create();
-  const lists = { "team:ops": options.replies ?? ["👋".repeat(45), "second"] };
+  const lists = { [options.guest ? "agent:a" : "team:ops"]: options.replies ?? ["👋".repeat(45), "second"] };
   const view: { rev: number; values: Record<string, unknown> } = { rev: 1, values: { "chat.quickReplies": lists } };
   if (options.limit !== undefined) view.values["chat.quickRepliesLimit"] = options.limit;   // M-4755
   const sets: any[] = [];
@@ -80,8 +80,20 @@ it("temporary link can send and insert but cannot edit", async () => {
   await settle();
   expect(page.root.querySelectorAll(".qr-menu button")).toHaveLength(1);
 });
-it("guests get no row", async () => {
-  expect((await mount({ guest: true })).q(".qr")).toBeNull();
+it("#6064 guests can insert without sending or changing a list", async () => {
+  const { q, click, insert, send, sets } = await mount({ guest: true, replies: ["Hello"] });
+  expect(q(".qr-add")).toBeNull();
+  expect(q(".qr-chip").draggable).toBeFalsy();
+  fire(q(".qr-chip"), "contextmenu");
+  await settle();
+  expect(page.root.querySelectorAll(".qr-menu button")).toHaveLength(1);
+  await click(".qr-menu button");
+  expect(insert).toHaveBeenCalledWith("Hello");
+  expect(send).not.toHaveBeenCalled();
+  expect(sets).toEqual([]);
+});
+it("#6064 guests get no settings or limit controls", async () => {
+  expect((await mount({ guest: true, settings: true })).q(".qr")).toBeNull();
 });
 it("settings can move an entry without dragging", async () => {
   const { writes } = await mount({ settings: true });
