@@ -336,11 +336,15 @@ try {
 
       if (ownWay === null || ownWay.length > 0) console.log("info: the sign-in from the folder was not tried after that: whether a browser already runs with the folder's own environment is not known, or one does, and nothing after it could be told apart");
       else {
-        // A console of its own for the script, so that Claude Code has a terminal as on a person's PC: cmd is this
-        // run's own child, started with a console that has no window, and hands that console to what it starts.
+        // A console of its own for the script, so that Claude Code has a terminal as on a person's PC. `start` opens
+        // a new console for what it starts, and that program's input and output are then the console's own handles,
+        // which it may read and write. (The first Windows run handed a console on with `<CONIN$ >CONOUT$`: cmd opens
+        // the output side for writing only, and a program can tell a console only on a handle it may also read, so the
+        // output was not seen as a terminal.) `/wait` keeps this run's own cmd alive above it: one tree, ended as one.
+        // What is printed goes to that console's window and nowhere else.
         const probe = join(scratch, "console-probe.mjs"), probed = join(scratch, "console-probe.json");
         writeFileSync(probe, 'import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify({ input: process.stdin.isTTY === true, output: process.stdout.isTTY === true }));\n');
-        const inConsole = line => ["/d", "/s", "/c", `"${line} <CONIN$ >CONOUT$ 2>&1"`];
+        const inConsole = line => ["/d", "/s", "/c", `"start "" /wait /min ${line}"`];
         spawnSync(cmd, inConsole(`"${process.execPath}" "${probe}" "${probed}"`), { timeout: 60_000, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
         let terminal = { input: false, output: false };
         try { terminal = JSON.parse(readFileSync(probed, "utf8")); } catch { /* no console: reported */ }
@@ -352,7 +356,7 @@ try {
         const filesBefore = new Set(filesUnder(join(folder, "data"))), startedAt = Date.now();
         // Started INSIDE the folder, as a double-click starts it: everything below it has the folder as its working folder.
         const attempt = async file => {
-          const child = spawn(cmd, inConsole(`"${file}"`), { env: process.env, cwd: folder, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+          const child = spawn(cmd, inConsole(`"${cmd}" /d /c "${file}"`), { env: process.env, cwd: folder, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
           child.on("error", () => { /* reported by the check */ });
           for (let i = 0; i < 15 && child.exitCode === null; i += 1) { await sleep(3000); const now = addressed(look(needles)); if (now === null || now.length > 0) return { child, came: now }; }
           return { child, came: [] };
