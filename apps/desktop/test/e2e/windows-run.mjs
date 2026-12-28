@@ -5,9 +5,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { madeByTheMachine } from "./outside-names.mjs";
+import { listed, publish, resultTextOf, secretsIn, secretsOfPhases } from "./kept-files.mjs";
 import { BROWSERS, LOOK_COMMAND, addressed, holdsSignInAddress, namesOf, readLook, stillThere } from "./sign-in-run-checks.mjs";
 
 const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
@@ -105,7 +106,10 @@ let browserFromSignIn = null;
 /** Set before that sign-in: from then on a browser of the machine runs with its own profile, so only names of ours outside the folder are judged. */
 let outsideClosed = false;
 
+/** The phases of the app's test that were started, in their order: each must leave a record of its secrets. */
+const ran = [];
 function runApp(phase) {
+  ran.push(phase);
   return new Promise(resolveRun => {
     const log = [];
     const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: withClaude ? "1" : "0", E2E_AGENT_BROWSER: process.env.E2E_AGENT_BROWSER ?? "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
@@ -125,32 +129,14 @@ const take = (phase, label) => {
 
 let exit = 1;
 const secrets = {};
-const secretsIn = bytes => Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
-/** Set when the secrets to look for are known to be real: without them nothing that was kept can be shown to be clean. */
-let secretsKnown = false;
-/** Every file under a folder. Unlike `filesUnder`, it throws when a folder cannot be listed: "could not look" is not "nothing there". */
-const listed = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? listed(join(dir, entry.name)) : [join(dir, entry.name)]));
+/** The dashboard's session values. Looked for in what is kept, not in what the app wrote: the app's own cookie file rightly holds them. */
+const sessionSecrets = {};
 /**
- * Copies what was kept into the upload folder: each file is read once, those bytes are searched for the secrets and
- * for a sign-in address, and only clean bytes are written there. A folder that cannot be listed, a file that cannot
- * be read or written, and a file with a hit are all hits, and are not uploaded. Returns the hits and the count copied.
+ * Set when every secret to look for is known (kept-files.mjs): the web token is real, and every phase that ran left a
+ * record of its own that is whole and fits what that phase says it issued. Without that nothing that was kept can be
+ * shown to be clean, and nothing of it is uploaded.
  */
-function publish() {
-  const hits = [];
-  let files, copied = 0;
-  try { files = listed(out); } catch { return { hits: [{ file: "<kept>", labels: ["what was kept could not be listed, so nothing of it is uploaded"] }], copied }; }
-  for (const file of files) {
-    const name = file.slice(out.length + 1);
-    try {
-      const bytes = readFileSync(file), labels = [...secretsIn(bytes), ...(holdsSignInAddress(bytes) ? ["a sign-in address, or a value of one"] : [])];
-      if (labels.length > 0) { hits.push({ file: name, labels }); continue; }
-      mkdirSync(dirname(join(upload, name)), { recursive: true });
-      writeFileSync(join(upload, name), bytes);
-      copied += 1;
-    } catch { hits.push({ file: name, labels: ["could not be read or copied, so it is not uploaded"] }); }
-  }
-  return { hits, copied };
-}
+let secretsKnown = false;
 /** AgEnD's own logs and the output of the start command, copied to what is kept. Also after a failure: then above all. */
 function keepLogs() {
   for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
@@ -424,14 +410,15 @@ try {
     try { keepLogs(); } catch { /* nothing to keep */ }
     const token = read(join(home, "web.token"));
     if (token.length >= 16) secrets["the web token"] = token;
-    const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
-    codes.forEach((code, index) => { if (typeof code === "string" && code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
-    // The secret of each agent browser's door that the run turned on: the test main noted it in its private folder.
-    let doors = [];
-    try { doors = JSON.parse(readFileSync(join(priv, "browser-secrets.json"), "utf8")); } catch { /* no browser was turned on */ }
-    doors.forEach((secret, index) => { if (typeof secret === "string" && secret.length >= 16) secrets[`the secret of agent browser ${index + 1}'s door`] = secret; });
-    secretsKnown = /^[0-9a-f]{48}$/.test(token) && codes.length >= 1;
-    check("the secrets to look for are real: the web token and at least one sign-in code", secretsKnown, { token: token.length, codes: codes.length });
+    // Each phase's own record of the secrets it made or saw (win-harness.ts writes it when the phase begins, and
+    // again at once for each one): there for every phase that was started, whole, and with as many of each kind as
+    // that phase's result says it issued.
+    const phases = secretsOfPhases(ran, phase => readFileSync(join(priv, `secrets-${phase}.json`), "utf8"), result, existsSync(join(priv, "kill-me.json")));
+    Object.assign(secrets, phases.secrets);
+    Object.assign(sessionSecrets, phases.sessions);
+    secretsKnown = /^[0-9a-f]{48}$/.test(token) && phases.codes >= 1 && phases.known;
+    check("the secrets to look for are all known: the web token, at least one sign-in code, and for every phase that ran its own whole record of codes, door secrets and sessions, as many as it says it issued", secretsKnown,
+      { token: token.length, codes: phases.codes, phases: Object.fromEntries(Object.entries(phases.phases).map(([phase, known]) => [phase, known ? "known" : "not known"])) });
     const hits = [];
     // Everything the app itself wrote. (What is kept is searched at the very end, file by file, as it is copied to
     // what is uploaded.) The fleet's own folder is not searched: its web.token file is the token, and its database
@@ -439,7 +426,7 @@ try {
     for (const file of [...filesUnder(join(folder, "data", "appdata")), ...filesUnder(join(folder, "data", "localappdata")), ...filesUnder(join(folder, "data", "temp"))]) {
       let bytes;
       try { bytes = readFileSync(file); } catch { continue; }
-      const labels = secretsIn(bytes);
+      const labels = secretsIn(bytes, secrets);
       if (labels.length > 0) hits.push({ file: file.replace(scratch, "<scratch>"), labels });
     }
     // The app's own data folder, now that it is inside the test folder: looked at for the first time in this run, so
@@ -448,7 +435,7 @@ try {
     for (const file of filesUnder(join(folder, "data", "app"))) {
       let bytes;
       try { bytes = readFileSync(file); } catch { continue; }
-      const labels = secretsIn(bytes);
+      const labels = secretsIn(bytes, secrets);
       if (labels.length > 0) inAppData.push({ file: file.replace(scratch, "<scratch>"), labels });
     }
     console.log(`info: the app's own data folder: ${inAppData.length} file(s) hold a secret${inAppData.length > 0 ? `: ${JSON.stringify(inAppData.slice(0, 10))}` : ""}`);
@@ -518,7 +505,7 @@ try {
   } else if (outsideClosed) check("the test folder can be deleted while the browser that the sign-in opened is still open: the same process, by its number and the time it was made", false, "no browser from the sign-in could be followed");
   if (!checks.every(entry => entry.ok)) exit = 1;
   // ── Only checked files reach the upload folder. Here, after everything else, so that every kept file is there. ──
-  const published = secretsKnown ? publish() : { hits: [{ file: "<kept>", labels: ["the secrets to look for are not known, so nothing that was kept is uploaded"] }], copied: 0 };
+  const published = secretsKnown ? publish(out, upload, { ...secrets, ...sessionSecrets }) : { hits: [{ file: "<kept>", labels: ["the secrets to look for are not known, so nothing that was kept is uploaded"] }], copied: 0 };
   let inUpload = -1;
   try { inUpload = listed(upload).length; } catch { /* reported as -1 */ }
   check("only checked files are uploaded: every log, result and picture that was kept could be read, holds no token, no sign-in code and no sign-in address, and the upload folder holds these files and no other", published.hits.length === 0 && published.copied > 0 && inUpload === published.copied, { copied: published.copied, inTheUploadFolder: inUpload, notUploaded: published.hits.slice(0, 5) });
@@ -526,11 +513,11 @@ try {
   const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
   // The result repeats the checks from memory, so it is searched like any kept file before it is written: a secret
   // found in it is cut out, and the run has failed.
-  let resultText = JSON.stringify({ ok: exit === 0, total: checks.length, failed, checks }, null, 2);
+  let resultText = resultTextOf(secretsKnown, exit, checks, failed);
   if (holdsSignInAddress(Buffer.from(resultText, "utf8"))) { resultText = JSON.stringify({ ok: false, total: checks.length, failed: ["the result itself held a sign-in address or a value of one; its details were left out"], checks: checks.map(entry => ({ name: entry.name, ok: entry.ok })) }, null, 2); exit = 1; console.log("FAIL the result itself held a sign-in address or a value of one; its details were left out"); }
-  const leaked = Object.entries(secrets).filter(([, secret]) => resultText.includes(secret)).map(([label]) => label);
+  const leaked = Object.entries({ ...secrets, ...sessionSecrets }).filter(([, secret]) => resultText.includes(secret)).map(([label]) => label);
   if (leaked.length > 0) {
-    for (const [, secret] of Object.entries(secrets)) resultText = resultText.replaceAll(secret, "[removed]");
+    for (const [, secret] of Object.entries({ ...secrets, ...sessionSecrets })) resultText = resultText.replaceAll(secret, "[removed]");
     resultText = resultText.replace('"ok": true', '"ok": false');
     exit = 1;
     console.log(`FAIL the result itself held ${leaked.join(", ")}; it was cut out`);
