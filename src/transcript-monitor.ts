@@ -1,3 +1,4 @@
+import { claudeSafeguardError } from "./claude-safeguards.js";
 import { ClaudeTurnBoundaries, type ClaudeTurnBinding } from "./claude-turn-boundaries.js";
 import { parseClaudeRequestObservation } from "./claude-request-observation.js";
 import { claudeTranscriptRecord, claudeTranscriptLongHead } from "./transcript-records.js";
@@ -405,6 +406,14 @@ export class TranscriptMonitor extends EventEmitter {
     if (autocompact) this.emit("autocompact", autocompact);
     // M-3791: private same-turn draft evidence; history is never a new answer.
     if (!history && Number.isFinite(at)) this.emit("reply_draft_record", entry);
+    if (!history && !this.source && entry.isApiErrorMessage === true &&
+        at > this.modelResetAt && at <= Date.now() + HISTORY_SKEW_MS) {
+      const error = claudeSafeguardError(entry);
+      const binding = error && this.claudeTurnBinding();
+      if (error && binding && error.session === binding.sessionId && at >= binding.startedAt) {
+        this.emit("claude_safeguard_stop", error);
+      }
+    }
     this.processModelEntry(entry);
     if(!history) { this.processCredentialEntry(entry); this.processClaudeTurnEntry(entry); }
     claudeTranscriptRecord(entry, (...event) => {
