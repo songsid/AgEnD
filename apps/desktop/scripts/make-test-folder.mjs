@@ -18,6 +18,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, r
 import { gunzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { recordOf, uncleanInputs } from "./test-folder-tools/build-record.mjs";
+import { RESTORED, keptAs, unclassified } from "./test-folder-tools/sign-in-browser.mjs";
 
 const args = process.argv.slice(2);
 const folder = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
@@ -108,8 +109,27 @@ for (const [what, path] of [["AgEnD's built entry", cli], ["the app's build", jo
 
 const data = join(folder, "data");
 const dirs = { app: join(data, "app"), home: join(data, "agend-home"), appData: join(data, "appdata"), localAppData: join(data, "localappdata"), temp: join(data, "temp"), claude: join(data, "claude"), node: join(folder, "node"), tools: join(folder, "tools") };
-for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
 const npmPrefix = join(dirs.appData, "npm");     // where AgEnD looks for a person's npm installs on Windows
+
+// ── What AgEnD and the app are given: this folder and Windows, and nothing else of the PC ──
+const sys = process.env.SystemRoot ?? "C:\\Windows";
+const pathFolders = [dirs.node, npmPrefix, join(sys, "System32"), sys, join(sys, "System32", "WindowsPowerShell", "v1.0")];
+const env = {
+  PATH: pathFolders.join(process.platform === "win32" ? ";" : ":"),
+  SystemRoot: sys, SystemDrive: process.env.SystemDrive ?? "C:", windir: sys, ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  USERPROFILE: process.env.USERPROFILE ?? "", USERNAME: process.env.USERNAME ?? "",
+  // Where Windows keeps installed programs: the app looks there for Chrome, for the agents' browsers.
+  ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
+  APPDATA: dirs.appData, LOCALAPPDATA: dirs.localAppData, TEMP: dirs.temp, TMP: dirs.temp,
+  AGEND_HOME: dirs.home, CLAUDE_CONFIG_DIR: dirs.claude, DISABLE_AUTOUPDATER: "1",
+};
+// Every name env.cmd will set must be one the browser's start knows what to do with (sign-in-browser.mjs): put back,
+// taken out, or left. This is asked here, before the first folder or file of the test folder is made, so that a
+// refusal leaves nothing half made. (The two builds above are the checkout's, not the folder's.)
+const unsorted = unclassified([...Object.keys(env), "AGEND_DESKTOP_CONFIG"]);
+if (unsorted.length > 0) { console.error(`env.cmd would set ${unsorted.join(", ")}, which sign-in-browser.mjs does not know: say there whether a browser gets it back, loses it or keeps it. Nothing of the folder was made.`); process.exit(1); }
+
+for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
 mkdirSync(npmPrefix, { recursive: true });
 
 // Node, copied in, so that the scripts need nothing from the PC.
@@ -190,18 +210,6 @@ if (claudeVersion !== null) {
   if (claudeExe === null) { console.error("Claude Code was unpacked, but its platform package holds no program of the expected size"); process.exit(1); }
 }
 
-// ── What AgEnD and the app are given: this folder and Windows, and nothing else of the PC ──
-const sys = process.env.SystemRoot ?? "C:\\Windows";
-const pathFolders = [dirs.node, npmPrefix, join(sys, "System32"), sys, join(sys, "System32", "WindowsPowerShell", "v1.0")];
-const env = {
-  PATH: pathFolders.join(process.platform === "win32" ? ";" : ":"),
-  SystemRoot: sys, SystemDrive: process.env.SystemDrive ?? "C:", windir: sys, ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
-  USERPROFILE: process.env.USERPROFILE ?? "", USERNAME: process.env.USERNAME ?? "",
-  // Where Windows keeps installed programs: the app looks there for Chrome, for the agents' browsers.
-  ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
-  APPDATA: dirs.appData, LOCALAPPDATA: dirs.localAppData, TEMP: dirs.temp, TMP: dirs.temp,
-  AGEND_HOME: dirs.home, CLAUDE_CONFIG_DIR: dirs.claude, DISABLE_AUTOUPDATER: "1",
-};
 if (!existsSync(join(dirs.home, "fleet.yaml"))) writeFileSync(join(dirs.home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
 const configPath = join(folder, "desktop.json");
 // The app's own data is named outright: Electron does not follow a changed APPDATA on Windows (the second Windows
@@ -217,10 +225,19 @@ writeFileSync(buildRecord, `${JSON.stringify(recordOf(commit, [join(repo, "dist"
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
 copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
 for (const tool of ["build-record.mjs", "verify-build.mjs"]) copyFileSync(join(desktop, "scripts", "test-folder-tools", tool), join(dirs.tools, tool));
+// S-481: the program the sign-in names in BROWSER, so that the person's browser starts with the person's own folders
+// and not this folder's. Two fixed lines: Node by its full path from where this file is, and whatever it was given,
+// handed on untouched. Nothing in it is expanded late, and Node is never looked for on PATH.
+for (const tool of ["sign-in-browser.mjs", "open-sign-in.mjs"]) copyFileSync(join(desktop, "scripts", "test-folder-tools", tool), join(dirs.tools, tool));
+const browserOpener = join(dirs.tools, "open-sign-in.cmd");
+writeFileSync(browserOpener, ["@echo off", `"%~dp0..\\node\\node.exe" "%~dp0open-sign-in.mjs" %*`, ""].join("\r\n"));
 
 // ── The three scripts. Each sets the same environment first, from its own place on disk. ──
 const q = text => `"${text}"`;
-const envCmd = ["@echo off", "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
+// The person's own four folders are kept under other names BEFORE they are changed, and only once, so that a second
+// call in the same window cannot keep this folder's. One line each and no brackets: a path may hold a bracket.
+const keepOwn = RESTORED.map(name => `if not defined ${keptAs(name)} set "${keptAs(name)}=%${name}%"`);
+const envCmd = ["@echo off", "rem The person's own folders, kept for the browser that a sign-in opens.", ...keepOwn, "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
 writeFileSync(join(folder, "env.cmd"), envCmd);
 writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"',
   // Nothing is started unless the built files are still the ones this folder was made with. The window stays open on a refusal, so that it can be read.
@@ -230,7 +247,10 @@ if (claudeExe !== null) {
   // Each of these sets the folder's environment and hands over to the one program, which prints every sentence
   // itself (Traditional Chinese with English below) and keeps or shows only names of Claude or Anthropic.
   const session = mode => `${q(nodeExe)} ${q(join(dirs.tools, "claude-session.mjs"))} ${mode} ${q(claudeExe)} ${q(data)}`;
-  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-in"), "pause", ""].join("\r\n"));
+  // BROWSER is set here and nowhere else: the opener is for Claude's sign-in, and opens nothing but that. `setlocal`
+  // keeps it, and everything env.cmd sets, inside this script: started from a command prompt that is already open,
+  // it leaves that prompt's own variables as they were, a BROWSER of the person's included.
+  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", "setlocal DisableDelayedExpansion", 'call "%~dp0env.cmd"', `set "BROWSER=${browserOpener}"`, session("sign-in"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-out"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("status"), ""].join("\r\n"));
 }
