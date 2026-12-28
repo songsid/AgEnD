@@ -746,3 +746,44 @@ it("creates a room child through handleCreate, retains requester identity both w
   room.createdAt = "replacement";
   expect(await ctl.reopen("room-sub1")).toHaveProperty("error");
 });
+
+describe("conversion uses an independent private instance", () => {
+  it.each([false, true])("never publishes under connector sharing default %s", async enabled => {
+    const { createHubMemberExposureApi } = await import("../src/hub/member/exposure-api.js");
+    const { fm, topic } = fleet();
+    fm.fleetConfig.defaults = { ...fm.fleetConfig.defaults, mcp_servers_in_hub_answers: enabled,
+      skipPermissions: true, tool_set: "full", mcp_servers: ["secret"], systemPrompt: "private" };
+    const host = fm.subTopicHost();
+    const publish = vi.fn();
+    const hub = createHubMemberExposureApi({
+      agents: () => fm.hubMemberAgents(), store: { list: () => [], publish } as any, afterCommit: vi.fn(),
+    });
+    fm.hubMemberExposureApi = hub;
+    const name = "independent-agent";
+    expect(await host.conversion.launch({ name, nonce: "test-nonce", current: () => true,
+      settings: { agent_nonce: "test-nonce", backend: "claude-code", tool_set: "minimal", general_topic: false,
+        mcp_servers: [], skipPermissions: false, systemPrompt: "", mcp_servers_in_hub_answers: false } })).toBe(true);
+    expect(topic).not.toHaveBeenCalled();
+    expect(fm.fleetConfig.instances[name]).toMatchObject({ mcp_servers_in_hub_answers: false, tool_set: "minimal",
+      mcp_servers: [], skipPermissions: false, systemPrompt: "" });
+    expect(hub.list().find(row => row.agent === name)).toMatchObject({ state: "withdrawn", exposureId: null });
+    expect(publish).not.toHaveBeenCalled();
+    expect(existsSync(join(fm.getInstanceDir(name), "conversion-fresh"))).toBe(true);
+  });
+
+  it("leaves an existing folder intact on start failure", async () => {
+    const { fm } = fleet();
+    const folder = mkdtempSync(join(tmpdir(), "curated-")); dirs.push(folder);
+    const { readFileSync, readdirSync } = await import("node:fs");
+    writeFileSync(join(folder, "README"), "preserved");
+    const host = fm.subTopicHost();
+    vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    const name = "converted", nonce = "test-nonce";
+    expect(await host.conversion.launch({ name, nonce, path: folder, settings: { agent_nonce: nonce }, current: () => true })).toBe(false);
+    expect(await host.conversion.rollback(name, nonce)).toBe(true);
+    expect(fm.fleetConfig.instances[name]).toBeUndefined();
+    expect(readdirSync(folder)).toEqual(["README"]);
+    expect(readFileSync(join(folder, "README"), "utf8")).toBe("preserved");
+  });
+});

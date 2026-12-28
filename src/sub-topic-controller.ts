@@ -15,6 +15,7 @@
  * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
  * delivery is accepted.
  */
+import { conversionPlan, conversionSource, conversionSummary, type ConversionHost, type ConversionPreview } from "./sub-topic-conversion.js";
 import { checkWorkspace, MAIN_BRANCH_REFUSAL, ownWorkspace, resolveMainCommit, workspaceHead, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -32,7 +33,7 @@ import { WEB_CHAT_FILE } from "./web-chat-store.js";
 
 /** What a status line in a web chat may carry for the page (sub-topic cards). */
 export interface SubTopicLineMeta {
-  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
+  kind: "converted" | "started" | "closed" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
   child?: string;
   title: string;
   /** "closed": the conclusion, or null when the turn didn't finish. */
@@ -46,6 +47,7 @@ export interface SubTopicLineMeta {
 }
 
 export interface SubTopicHost {
+  conversion?: ConversionHost;
   classicParent?(name: string): InstanceConfig | undefined;
   verifyRoom?(name: string): Promise<boolean>;
   foldOrigin?(child: string, parent: string): void;
@@ -134,6 +136,7 @@ type UncommittedLike = Error & { code?: string; path?: string; changes?: number 
 const SUB_TOPIC_CARRY_WAIT_MS = 15 * 60_000;
 
 export class SubTopicController {
+  private previews = new Map<string, ConversionPreview>();
   private notes = new Map<string, SubTopicNote[]>();
   private proposals = new Map<string, SubTopicProposal & { parentNonce: string }>();
   private pendingDeletes = new Map<string, SubTopicPendingDelete>();
@@ -463,6 +466,85 @@ export class SubTopicController {
   }
 
   // ── close (§9) ──────────────────────────────────────────────────────────────
+  previewConversion(child: string, path: unknown) {
+    const host = this.host.conversion, config = this.config(child), record = subTopicOf(config);
+    if (!host || !config || !record || record.state !== "open" || !this.parentCurrent(config)
+      || !host.idle(child)) return { error: "conversionBusy" };
+    const source = conversionSource(child, config, this.config(config.parent!)!, host);
+    if (!source.profiles.length) return { error: "conversionProfile" };
+    const selected = typeof path === "string" ? path : "";
+    const folder = selected ? host.folder(selected) : undefined;
+    if (folder === null) return { error: "conversionFolder" };
+    const token = randomBytes(16).toString("hex");
+    for (const [id, p] of this.previews) if (p.expires <= this.host.now() || this.previews.size >= 100) this.previews.delete(id);
+    this.previews.set(token, { child, source, selected, folder, expires: this.host.now() + 600_000 });
+    return { token, ...source, summary: conversionSummary(child, record.started_at, host.rows(child)) };
+  }
+
+  async convert(child: string, body: Record<string, unknown>, admitted: () => boolean) {
+    const request = typeof body.token === "string" ? body.token : "";
+    const record = this.record(child), host = this.host.conversion, preview = this.previews.get(request);
+    if (!host || !admitted() || !record) return { error: "conversionBusy" };
+    const prior = record.converted_to;
+    if (prior && prior.request === request && this.config(prior.name)?.agent_nonce === prior.nonce) return { name: prior.name };
+    if (!preview || preview.child !== child || record.state !== "open" || this.closing.has(child)
+      || preview.expires <= this.host.now() || preview.selected !== body.path) return { error: "conversionFolder" };
+    if (!this.parentCurrent(this.config(child)!) || preview.source.key !== subTopicKeyOf(record)
+      || preview.source.reopened !== record.reopened_at) return { error: "conversionBusy" };
+    const plan = conversionPlan(preview, body);
+    if (!plan) return { error: "conversionProfile" };
+    const { name, nonce } = plan;
+    const current = () => {
+      const config = this.config(child), live = subTopicOf(config);
+      if (!config || !live || !this.parentCurrent(config) || !admitted() || !host.idle(child)) return false;
+      if (live.state !== "closing" || live.conversion?.nonce !== nonce || !this.host.paused(child)) return false;
+      return JSON.stringify(conversionSource(child, config, this.config(config.parent!)!, host)) === JSON.stringify(preview.source)
+        && (!preview.folder || !!host.folder(preview.selected!, preview.folder, name));
+    };
+    if (!host.idle(child)) return { error: "conversionBusy" };
+    this.closing.add(child);
+    const marker = { name, nonce, request, wake: !this.host.paused(child) };
+    try {
+      this.setRecord(child, r => { r.state = "closing"; r.conversion = marker; });
+      if (record.room && !await this.host.verifyRoom?.(preview.source.parent!)) return { error: "conversionBusy" };
+      if (marker.wake) await this.host.pause(child);
+      if (!current()) return { error: preview.folder ? "conversionFolder" : "conversionBusy" };
+      if (!await host.launch({ ...plan, current })) return { error: "conversionBusy" };
+      const ready = () => current() && this.config(name)?.agent_nonce === nonce;
+      if (!ready() || !await this.host.tell(name, plan.context, { stillCurrent: ready })) return { error: "conversionBusy" };
+      this.setRecord(child, r => { if (r.conversion?.nonce === nonce) r.conversion.accepted = true; });
+      this.previews.delete(request);
+      return { name };
+    } finally {
+      try {
+        const live = this.record(child)?.conversion;
+        if (live?.nonce === nonce) await this.recoverConversion(child, live);
+      } finally { this.closing.delete(child); }
+    }
+  }
+
+  private async recoverConversion(child: string, marker: NonNullable<SubTopicRecord["conversion"]>) {
+    const host = this.host.conversion;
+    if (!host) return;
+    const { name, nonce, request } = marker;
+    if (!marker.accepted) {
+      if (!await host.rollback(name, nonce) || this.record(child)?.conversion?.nonce !== nonce) return;
+      this.setRecord(child, r => { r.state = "open"; delete r.conversion; });
+      if (marker.wake && this.host.paused(child)) await this.host.wake(child);
+      return;
+    }
+    const config = this.config(child)!;
+    this.setRecord(child, r => {
+      r.state = "archived"; r.archived_at = r.retention_from = this.iso(); r.archived_by = "converted";
+      r.converted_to = { name, nonce, request };
+      delete r.conversion; delete r.keep_open; delete r.idle_from; delete r.reminded_for;
+    });
+    this.host.settleIdleReminder?.(child, "archived");
+    if (this.parentCurrent(config)) this.host.chatLine(config.parent!, "Converted to " + name,
+      { label: name, route: "/ui/chat/" + encodeURIComponent(name) }, { kind: "converted", child, title: name });
+    this.host.event(child, "sub_topic_archived", { parent: config.parent, reason: "converted" });
+  }
+
   /** Preserve the clock even if the daemon and chat history are gone at the next sweep. */
   private archive(child: string, reason: "close" | "idle" | "orphan", last = 0): void {
     // A failed history read must not strand a manual close or shorten retention.
@@ -660,7 +742,7 @@ export class SubTopicController {
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
     const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
     if (capped) return capped;
-    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.retention_from; delete rec.archived_by; delete rec.keep; delete rec.keep_open; delete rec.idle_from; delete rec.reminded_for; delete rec.reminder_message; });
+    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.retention_from; delete rec.archived_by; delete rec.converted_to; delete rec.keep; delete rec.keep_open; delete rec.idle_from; delete rec.reminded_for; delete rec.reminder_message; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
     if (!this.parentCurrent(config)) return { ok: true };
@@ -722,6 +804,10 @@ export class SubTopicController {
   private async sweepChild(name: string, r: SubTopicRecord): Promise<void> {
     const liveConfig = this.config(name), live = subTopicOf(liveConfig);
     if (!liveConfig || !live || live.state !== r.state) return;
+    if (live.conversion) {
+      if (!this.closing.has(name)) await this.recoverConversion(name, live.conversion);
+      return;
+    }
     const orphan = !this.parentCurrent(liveConfig);
     if (r.state === "closing" && !this.closing.has(name)) {
       if (closeIdentity(live) !== closeIdentity(r)) return;

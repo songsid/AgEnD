@@ -16,6 +16,15 @@ import { namesOf } from "/assets/instance-nav.js";
 
 register("subTopic", {
   en: {
+    convert: "Convert to a separate agent", converted: "Converted to {0}",
+    convertHint: "The new agent starts a fresh conversation and stays private until you share it. The sub-topic will be archived.",
+    handoff: "Handoff summary", handoffHint: "Review the summary and remove anything you don't want the new agent to know.",
+    emptyFolder: "New empty folder", unusedFolder: "Existing folder no agent is using", carry: "Settings to carry over",
+    tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
+    accessHint: "The tool set doesn't limit which files the agent can read. Hub answers can reveal what's in its files and connectors.",
+    conversionBusy: "Wait until the sub-topic is idle and has nothing waiting for an answer.",
+    conversionFolder: "Choose another folder. This one can't be used or has changed.",
+    conversionProfile: "No tool set fits this agent's current permissions.",
     shareDiscord: "Share to Discord", discordAudience: "Anyone who can see the parent channel can read this thread.",
     discordOff: "Discord sharing is unavailable because Web echo is off.",
     discordPaused: "Discord sync paused. You can keep chatting here.",
@@ -48,6 +57,15 @@ register("subTopic", {
     notCreated: "The sub-topic couldn't be started. Try again in a moment.",
   },
   "zh-TW": {
+    convert: "轉為獨立 Agent", converted: "已轉為 {0}",
+    convertHint: "新 Agent 會從新的對話開始，在你分享之前只有你看得到。原本的子主題會封存。",
+    handoff: "交接摘要", handoffHint: "請檢查摘要，刪掉不想讓新 Agent 知道的內容。",
+    emptyFolder: "新的空白資料夾", unusedFolder: "沒有 Agent 在用的現有資料夾", carry: "要沿用的設定",
+    tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
+    accessHint: "工具組不會限制 Agent 能讀哪些檔案。Hub 上的回答可能透露它的檔案和連接器裡的內容。",
+    conversionBusy: "請等子主題閒置、而且沒有等待回覆的事項。",
+    conversionFolder: "請選擇其他資料夾，這個資料夾不能使用或已經變更。",
+    conversionProfile: "沒有符合這個 Agent 目前權限的工具組。",
     shareDiscord: "分享到 Discord", discordAudience: "看得到原頻道的人都能閱讀這個討論串。",
     discordOff: "Web 同步已關閉，無法分享到 Discord。",
     discordPaused: "Discord 同步已暫停，你可以繼續在這裡聊天。",
@@ -161,6 +179,7 @@ async function parentRepo(parent) {
 /** The form for `name`'s chat, when one is open for it. */
 export function SubTopicStartHost({ name }) {
   const open = useStore(startStore).open;
+  if (open?.convert === name && name && !guestPage()) return html`<${ConversionDialog} key=${name} child=${name} />`;
   return open && open.parent === name ? html`<${SubTopicStartDialog} key=${`${open.parent}:${open.branchMessage || ""}`} parent=${open.parent}
     branchMessage=${open.branchMessage} onClose=${closeStart} />` : null;
 }
@@ -243,6 +262,7 @@ export function subTopicMenuItems(name, inst, instances, { narrow = false, onArc
   if (sub) {
     return [
       { key: "subTopicUp", label: ts("up", shownAs(inst.parent)), icon: "up", onSelect: () => navigate(chatPath(inst.parent)) },
+      sub.state === "open" ? { key: "subTopicConvert", label: ts("convert"), onSelect: () => startStore.set({ open: { convert: name } }) } : null,
       sub.state === "open" ? { key: "subTopicArchive", label: ts("close"), icon: "clock", onSelect: () => { void closeSubTopic(name); } } : null,
       // #5733: Keep open (a checkbox item: the menu stays open and shows its state).
       sub.state === "open" ? { key: "subTopicKeepOpen", label: ts("keepOpen"), checkbox: true, checked: !!sub.keep_open, onSelect: () => { void setKeepOpen(name, !sub.keep_open); } } : null,
@@ -347,6 +367,7 @@ export function SubTopicNotice({ name, inst }) {
     if (!r.ok) setRefusal(r);
   };
   return html`<div class="sub-topic-notice" role="status"><p>${ts("archived")}</p>
+    ${!guestPage() && SAFE_NAME.test(sub.converted_to || "") ? html`<a class="st-link" href=${chatPath(sub.converted_to)}>${ts("converted", sub.converted_to)}</a>` : null}
     ${guestPage() ? null : html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${reopen}>${ts("reopen")}</button>`}
     ${refusal ? html`<${Refusal} r=${refusal} onOpen=${(child) => navigate(chatPath(child))} />` : null}</div>`;
 }
@@ -399,6 +420,7 @@ export function subTopicCardHtml(x, parent) {
   switch (s.kind) {
     case "started": return `${line(ts("started", s.title), openLink(s.child))}</div>`;
     case "reopened": return `${line(ts("reopened", s.title), openLink(s.child))}</div>`;
+    case "converted": return `${line(ts("converted", s.title), guestPage() ? "" : openLink(s.title))}</div>`;
     case "archived_idle": return `${line(ts("archivedIdle", s.title), openLink(s.child))}</div>`;
     case "closed": {
       const text = String(x.text || ""), cut = text.indexOf("\n");
@@ -472,4 +494,74 @@ export async function subTopicThreadAction(arg, el, parent) {
 /** Whether `rows` hold a proposal card (the chat then reads its proposals' states). */
 export function hasProposal(rows) {
   return (rows || []).some((x) => x && x.role === "status" && x.subTopic && x.subTopic.kind === "proposal");
+}
+
+function ConversionDialog({ child }) {
+  const [source, setSource] = useState(null), [error, setError] = useState("");
+  const [existing, setExisting] = useState(false), [path, setPath] = useState("");
+  const [title, setTitle] = useState(""), [summary, setSummary] = useState("");
+  const [profile, setProfile] = useState(""), [instructions, setInstructions] = useState(false);
+  const [connectors, setConnectors] = useState([]), [busy, setBusy] = useState(false);
+  const selected = existing ? path.trim() : "";
+  const reason = (r) => ["conversionBusy", "conversionFolder", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
+  useEffect(() => {
+    let active = true;
+    post("/ui/sub-topics/preview_conversion", { child, path: "" }).then((r) => {
+      if (!active) return;
+      if (!r.ok) { setError(reason(r)); return; }
+      setSource(r); setTitle(r.title); setSummary(r.summary); setProfile(r.profiles[0]);
+    });
+    return () => { active = false; };
+  }, [child]);
+  const [checked, setChecked] = useState(null);
+  useEffect(() => {
+    setChecked(null);
+    if (!selected) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const r = await post("/ui/sub-topics/preview_conversion", { child, path: selected });
+      if (!active) return;
+      if (!r.ok) { setError(reason(r)); return; }
+      const { token: _a, ...a } = source, { token: _b, ...b } = r;
+      if (JSON.stringify(a) !== JSON.stringify(b)) { setError(ts("conversionBusy")); return; }
+      setChecked({ path: selected, token: r.token }); setError("");
+    }, 450);
+    return () => { active = false; clearTimeout(timer); };
+  }, [selected, child, source]);
+  const token = existing ? (checked?.path === selected && checked.token) : source?.token;
+  async function commit() {
+    if (!token || busy) return;
+    setBusy(true);
+    const result = await post("/ui/sub-topics/convert", { child, token, title, summary, profile, connectors,
+      path: selected, instructions: instructions ? source.instructions : "" });
+    setBusy(false);
+    if (!result.ok) { setError(reason(result)); return; }
+    closeStart();
+    navigate(chatPath(result.name));
+  }
+  return html`<${Dialog} title=${ts("convert")} onClose=${closeStart} busy=${busy} cls="sub-topic-start"
+    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${closeStart}>${ts("cancel")}</button>
+      <button type="button" class="btn btn-primary" disabled=${busy || !token || !summary.trim() || !title.trim()} onClick=${commit}>${ts("convert")}</button>`}>
+    <p>${ts("convertHint")}</p>
+    ${source && html`<fieldset disabled=${busy}>
+      <label class="field">${ts("title")}<input value=${title} maxLength="100" onInput=${e => setTitle(e.target.value)} /></label>
+      <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
+        <small>${ts("handoffHint")}</small></label>
+      <label class="field">${ts("folder")}<select value=${existing ? "existing" : "empty"} onChange=${e => { setExisting(e.target.value === "existing"); setError(""); }}>
+        <option value="empty">${ts("emptyFolder")}</option><option value="existing">${ts("unusedFolder")}</option></select></label>
+      ${existing && html`<label class="field">${ts("unusedFolder")}<input value=${path} onInput=${e => setPath(e.target.value)} /></label>`}
+      <h3>${ts("carry")}</h3>
+      <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
+      <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>
+        ${source.profiles.map(id => html`<option key=${id} value=${id}>${id}</option>`)}</select></label>
+      ${source.instructions && html`<label class="field"><span><input type="checkbox" checked=${instructions} onChange=${e => setInstructions(e.target.checked)} /> ${ts("instructions")}</span>
+        <textarea rows="3" readOnly value=${source.instructions}></textarea></label>`}
+      ${source.connectors.length > 0 && html`<fieldset><legend>${ts("connectors")}</legend>
+        ${source.connectors.map(id => html`<label key=${id}><input type="checkbox" checked=${connectors.includes(id)}
+          onChange=${e => setConnectors(e.target.checked ? [...connectors, id] : connectors.filter(v => v !== id))} /> ${id}</label>`)}
+      </fieldset>`}
+      <p>${ts("accessHint")}</p>
+    </fieldset>`}
+    ${error && html`<p class="feedback error" role="alert">${error}</p>`}
+  </${Dialog}>`;
 }

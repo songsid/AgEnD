@@ -4169,7 +4169,7 @@ export function handleWebRequest(
     });
     return true;
   }
-  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending|keep|reminder)$/.exec(path);
+  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending|keep|reminder|preview_conversion|convert)$/.exec(path);
   if (method === "POST" && subTopicAction) {
     const admission = adminAdmissionOf(req, url, ctx);
     if (!admission || guestRequestOf(req)) { req.resume(); json(res, 403, { error: "admin_only" }); return true; }
@@ -4199,6 +4199,13 @@ export function handleWebRequest(
       };
       try {
         switch (subTopicAction[1]) {
+          case "preview_conversion":
+          case "convert": {
+            const child = name("child");
+            if (!child || !registeredChatInstance(ctx, child)) { json(res, 404, { error: "Instance not found" }); return; }
+            done(subTopicAction[1] === "convert" ? await ctl.convert(child, b, stillAdmitted) : ctl.previewConversion(child, b.path));
+            return;
+          }
           case "start": {
             const parent = name("parent");
             if (!parent || !registeredChatInstance(ctx, parent)) { json(res, 404, { error: "Instance not found" }); return; }

@@ -3457,6 +3457,7 @@ export class InstanceLifecycle {
       admit?: () => string | null;
       /** After the commit, before the CLI starts: the parent's soul.md and skills copied in (§8.1). Never throws out. */
       beforeStart?: (workDir: string) => void },
+    conversion?: import("./sub-topic-conversion.js").ConversionLaunch,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
@@ -3596,7 +3597,7 @@ export class InstanceLifecycle {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
         // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
-        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
+        if (subTopic || conversion) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3714,7 +3715,7 @@ export class InstanceLifecycle {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
         // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
-        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
+        if (subTopic || conversion) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3741,7 +3742,7 @@ export class InstanceLifecycle {
     try {
       // #2910: a web-only fleet has no topics to create — the agent is reached from the dashboard. M-4350: nor has a
       // sub-topic, on any fleet (no Telegram topic, D5; Discord threads come in a later PR).
-      const webOnly = this.ctx.isWebOnlyFleet?.() === true || !!subTopic;
+      const webOnly = this.ctx.isWebOnlyFleet?.() === true || !!subTopic || !!conversion;
       if (!webOnly) { check(); createdTopicId = await this.ctx.createForumTopic(topicName!, adapterId); check(); }
 
       // Use explicit topic_name as name base when provided; fall back to directory basename
@@ -3756,6 +3757,9 @@ export class InstanceLifecycle {
       if (exact) {
         if (exactTaken(exact.name)) throw new Error(EXACT_NAME_TAKEN);   // taken while the topic was created
         newInstanceName = exact.name;
+      } else if (conversion) {
+        if (exactTaken(conversion.name) || conversion.name !== sanitizeInstanceName(conversion.name)) throw new Error(EXACT_NAME_TAKEN);
+        newInstanceName = conversion.name;
       } else if (subTopic) {
         if (exactTaken(subTopic.name)) throw new Error(EXACT_NAME_TAKEN);
         newInstanceName = subTopic.name;
@@ -3792,15 +3796,21 @@ export class InstanceLifecycle {
       // If no directory was provided, auto-create default workspace
       if (!directory) {
         workDir = join(getAgendHome(), "workspaces", newInstanceName);
+        if (conversion) {
+          const base = dirname(workDir);
+          mkdirSync(base, { recursive: true, mode: 0o700 });
+          if (realpathSync(base) !== join(realpathSync(getAgendHome()), "workspaces")) throw new Error(WORKSPACE_REFUSAL);
+          mkdirSync(workDir, { mode: 0o700 });
+        }
         const existed = existsSync(workDir);
         mkdirSync(workDir, { recursive: true, mode: 0o700 });
         if (!existed) acquiredDirectory = statSync(workDir);
-        ensureWorkspaceGit(workDir);
+        if (!conversion) ensureWorkspaceGit(workDir);
       }
 
       const instanceConfig = {
         ...DEFAULT_INSTANCE_CONFIG,
-        ...getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {}),
+        ...(conversion ? {} : getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {})),
         working_directory: workDir,
         ...(createdTopicId != null ? { topic_id: createdTopicId } : {}),
         // The topic was made in the caller's world (a Discord General in a fleet that lists Telegram first, or the
@@ -3838,6 +3848,14 @@ export class InstanceLifecycle {
       Object.assign(instanceConfig, NEW_INSTANCE_CONNECTORS_ONLY);   // S-341, C23
       // M-4350: a sub-topic is its parent's copy (its CLI, model, account and tool set: D3), and the Fleet's record of it.
       if (subTopic) Object.assign(instanceConfig, structuredClone(subTopic.inherited), { parent: subTopic.parent, sub_topic: structuredClone(subTopic.record) });
+      if (conversion) {
+        Object.assign(instanceConfig, conversion.settings);
+        if (!conversion.current() || exactTaken(newInstanceName)) throw new Error(WORKSPACE_REFUSAL);
+        const stateDir = this.ctx.getInstanceDir(newInstanceName);
+        mkdirSync(dirname(stateDir), { recursive: true, mode: 0o700 });
+        mkdirSync(stateDir, { mode: 0o700 });
+        writeFileSync(join(stateDir, "conversion-fresh"), conversion.nonce, { flag: "wx", mode: 0o600 });
+      }
       createdConfig = instanceConfig;
       const beforeCreate = structuredClone(this.ctx.fleetConfig);
       const persist = (): void => {
@@ -3858,6 +3876,9 @@ export class InstanceLifecycle {
         if (!stampChild(this.ctx.fleetConfig!.instances, instanceConfig, creatorPin) && creatorPin) {
           this.ctx.logger.info({ name: newInstanceName, caller: creatorPin.caller }, "The creating agent changed during the create; the new agent has no creator");
         }
+        // stampChild clears provenance on owner-created agents. Pin this new
+        // identity *after* stamping without crediting the parent as creator.
+        if (conversion) instanceConfig.agent_nonce = conversion.nonce;
         if (createdTopicId != null) this.ctx.routing.register(createdTopicId, { kind: "instance", name: newInstanceName! });
         try { this.ctx.saveFleetConfig(); }
         finally { createUndo = settingsUndo((this.ctx.getSettingsConfigPath?.() ?? join(this.ctx.dataDir, "fleet.yaml")), beforeCreate, this.ctx.fleetConfig, [["instances", newInstanceName!]]); }
@@ -3880,6 +3901,9 @@ export class InstanceLifecycle {
         ...(worktreePath ? { worktree_path: worktreePath, branch } : {}),
       });
     } catch (err) {
+      // The controller owns conversion rollback, including restart recovery. Keep
+      // its nonce-bound entry until stop succeeds and never remove workspace files.
+      if (conversion) { respond(null, "conversionBusy"); return; }
       // Rollback in reverse order
       if (newInstanceName && createdDaemon && this.daemons.get(newInstanceName) === createdDaemon) {
         await this.stop(newInstanceName).catch(e => this.ctx.logger.error({ err: e, name: newInstanceName }, "Failed to stop instance during rollback"));

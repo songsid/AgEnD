@@ -62,7 +62,10 @@ export interface SubTopicRecord {
   /** Last activity frozen at archive. Earlier archives retain their original clock from archived_at. */
   retention_from?: string;
   /** Why it was archived: closed by a person (with or without a conclusion), or 7 days idle. */
-  archived_by?: "close" | "idle" | "orphan";
+  archived_by?: "close" | "idle" | "orphan" | "converted";
+  /** A closing child with this marker is never sent the normal conclusion prompt. */
+  conversion?: { name: string; nonce: string; wake: boolean; request: string; accepted?: true };
+  converted_to?: { name: string; nonce: string; request: string };
   /** A person chose Keep on the uncommitted-work card: retention leaves it (§8). */
   keep?: true;
   /** #5733: a Fleet admin's Keep open (an open child only): the idle archive skips it, so retention never reaches it.

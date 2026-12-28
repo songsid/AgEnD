@@ -45,6 +45,7 @@ import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./
 import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
+import { conversionFolder } from "./sub-topic-conversion.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -21208,6 +21209,48 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       instanceDir: name => this.getInstanceDir(name),
       // Wall-clock: the record's times are ISO and outlive a restart (7 days idle, 30 days since activity).
       now: () => Date.now(),
+      conversion: {
+        rows: history,
+        restricted: name => this.classicContactRestricted(name),
+        idle: name => {
+          const worker = this.queueWorkers.get(name);
+          return !this.shuttingDown && !this.lifecycle.hasWorkLease(name)
+            && !worker?.busy && !worker?.inFlight && !this.deliveryOutbox?.countForTarget(name, DELIVERY_ON_ITS_WAY_STATES)
+            && !this.waitsForPerson(name) && this.getInstanceInteraction(name)?.phase !== "waiting"
+            && (!this.daemons.has(name) || this.lifecycle.isPaused(name) || this.getInstanceExecutionState(name) === "idle");
+        },
+        folder: (selected, previous, destination) => {
+          const expand = (path: string) => resolvePath(path.replace(/^~/, homedir()));
+          const occupied = Object.entries(this.fleetConfig!.instances)
+            .filter(([key, c]) => key !== destination && c.working_directory)
+            .map(([, c]) => expand(c.working_directory));
+          return conversionFolder(selected, (this.fleetConfig!.project_roots ?? []).map(expand),
+            [getAgendHome(), this.dataDir, ...occupied], previous);
+        },
+        launch: plan => new Promise<boolean>(resolve => {
+          this.lifecycle.handleCreate({ topic_name: plan.name, directory: plan.path, backend: plan.settings.backend },
+            (value, error) => {
+              const made = value as { name?: string; status?: string } | null;
+              resolve(!error && made?.name === plan.name && made.status !== "already_exists");
+            }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, plan)
+            .catch(() => resolve(false));
+        }),
+        rollback: async (name, nonce) => {
+          const destination = this.fleetConfig!.instances[name];
+          if (!destination || destination.agent_nonce !== nonce) return !this.daemons.has(name);
+          const guard = () => {
+            if (this.fleetConfig?.instances[name]?.agent_nonce !== nonce) throw new Error("Conversion destination changed");
+          };
+          await this.lifecycle.stop(name, undefined, undefined, guard, true);
+          guard();
+          if (this.daemons.has(name)) return false;
+          delete this.fleetConfig!.instances[name];
+          try { this.saveFleetConfig(); }
+          catch (error) { this.fleetConfig!.instances[name] = destination; throw error; }
+          this.markStatusDirty();
+          return true;
+        },
+      },
       create: (args, sub) => new Promise(resolve => {
         const lifecycle = this.lifecycle;
         if (!lifecycle) { resolve({ error: "The Fleet is stopping." }); return; }
@@ -41706,6 +41749,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(parent === undefined ? {} : { reports_to: parent }),
         ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
           ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
+          ...(subTopic.converted_to && this.fleetConfig!.instances[subTopic.converted_to.name]?.agent_nonce === subTopic.converted_to.nonce
+            ? { converted_to: subTopic.converted_to.name } : {}),
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
           ...(subTopic.key ? { key: subTopic.key } : {}),
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),

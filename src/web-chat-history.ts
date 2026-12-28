@@ -265,7 +265,7 @@ export interface WebChatMessage {
 
 /** M-4350 PR 2: what a sub-topic status line carries for the page. Only the server's own lines; validated on the way in. */
 export interface WebChatSubTopic {
-  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
+  kind: "started" | "closed" | "converted" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
   title: string;
   child?: string;
   /** "closed": the conclusion was written (false: the turn didn't finish). */
@@ -277,7 +277,7 @@ export interface WebChatSubTopic {
   /** "idle_reminder": the idle stretch it was for (ISO time); its buttons show only while it is the child's current one. */
   stretch?: string;
 }
-const SUB_TOPIC_KINDS: ReadonlySet<string> = new Set(["started", "closed", "archived_idle", "reopened", "proposal", "idle_reminder"]);
+const SUB_TOPIC_KINDS: ReadonlySet<string> = new Set(["started", "closed", "converted", "archived_idle", "reopened", "proposal", "idle_reminder"]);
 export function webChatSubTopic(v: unknown): WebChatSubTopic | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const r = v as Record<string, unknown>;
