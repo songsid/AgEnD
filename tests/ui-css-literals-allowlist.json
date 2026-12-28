@@ -252,7 +252,7 @@
     "spacing-px margin: 18px 0 8px": 1,
     "spacing-px margin: 20px 0 12px": 1,
     "spacing-px margin: 2px 0": 1,
-    "spacing-px margin: 2px 0 0": 3,
+    "spacing-px margin: 2px 0 0": 2,
     "spacing-px margin: 2px 0 var(--s-2)": 1,
     "spacing-px margin: 2px 8px 0 0": 1,
     "spacing-px margin: 3px 0 0": 1,
