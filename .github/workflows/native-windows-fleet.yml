@@ -1,10 +1,12 @@
-# AgEnD 3.0 prototype (M-5204, S-426): a fleet with no WSL, on a real Windows. Only for pushes to exp/agend3-windows, and
-# on demand. (GitHub offers the manual run only for workflows on the default branch; this one is not there.)
+# AgEnD 3.0 prototype (M-5204, S-602). THIS BRANCH IS NEVER MERGED: on it, this workflow holds one job only, and it
+# runs only when a person starts it by hand for this branch. (On exp/agend3 the file has three other jobs.)
+#
+# The job settles, on GitHub's Windows machine, what the sign-in run on the test PC could not show without costing a
+# person's time: whether the run program finds Claude Code's sign-in link there, and whether Playwright MCP names its
+# tools with nothing behind the door. No account, no secret, nobody signs in, no code is entered, no browser.
 name: Native Windows fleet
 
 on:
-  push:
-    branches: [exp/agend3-windows]
   workflow_dispatch:
 
 permissions:
@@ -15,54 +17,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fleet:
+  s602-checks:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
       - name: Keep line endings as committed
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-      # better-sqlite3 ships its Windows binary; with install scripts on, npm ci compiles it instead (no toolchain here).
-      - name: Install
-        run: npm ci --ignore-scripts
-      - name: The database opens with the shipped binary
-        run: node -e "const D=require('better-sqlite3');console.log(new D(':memory:').prepare('select sqlite_version() v').get().v)"
-      - name: Build
-        id: build
-        run: npm run build --script-shell bash
-      - name: Unit tests of the Windows host code
-        run: npx --no-install vitest run tests/native-windows-host-s426.test.ts --maxWorkers=1
-      - name: Start, use, stop and restart a scratch fleet
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          OUT: ${{ runner.temp }}/native-windows-check
-        run: node scripts/ci/native-windows-fleet-check.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: native-windows-fleet-logs
-          path: ${{ runner.temp }}/native-windows-check
-          retention-days: 7
-
-  # S-447: the desktop app on the same Windows. It opens the app's window, starts and stops a scratch fleet through it,
-  # and keeps logs and pictures of the app's own pages. No account, no secret; the scratch folder is deleted at the end.
-  desktop-app:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
+      # Both in this machine's own scratch folder, outside the checkout: what the checks keep, and the test folder.
+      - name: Where things go
+        run: |
+          echo "OUT=$RUNNER_TEMP/s602-checks" >> "$GITHUB_ENV"
+          echo "TEST_FOLDER=$RUNNER_TEMP/agend3-test/test" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -71,79 +39,40 @@ jobs:
           node-version: '22'
       - name: Install AgEnD
         run: npm ci --ignore-scripts
-      - name: Build AgEnD
-        run: npm run build --script-shell bash
       - name: Install the app
         working-directory: apps/desktop
         run: npm ci --ignore-scripts
-      # electron@45 has no install script of its own any more: its program is fetched by this step. The download is
-      # checked against the checksums that come inside the npm package (node_modules/electron/checksums.json), which
-      # the lockfile's integrity covers. No setting here asks for checksums from the network instead.
+      # The folder script asks for Electron's program, as on the PC. Nothing here starts it.
       - name: Fetch Electron's program
         working-directory: apps/desktop
         run: node node_modules/electron/install.js
-      - name: Build the app
-        id: app
-        working-directory: apps/desktop
-        run: npm run build
-      # The app's unit tests were written and run on Linux. Here they are recorded, to learn what Windows changes, and
-      # do not decide the job yet.
-      - name: The app's unit tests on Windows (recorded)
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        continue-on-error: true
-        working-directory: apps/desktop
-        run: |
-          mkdir -p "$RUNNER_TEMP/desktop-windows-check-unit"
-          node --test --test-timeout=30000 --test-force-exit "dist-test/test/unit/*.test.js" > "$RUNNER_TEMP/desktop-windows-check-unit/unit-tests.txt" 2>&1
-      - name: Start, close, reopen and stop through the app's window
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        env:
-          OUT: ${{ runner.temp }}/desktop-windows-check
-        run: node apps/desktop/test/e2e/windows-run.mjs
+      - name: The filter that cuts links, tried on this machine
+        run: node apps/desktop/test/pc-rehearsal/ci/cut-links.mjs --self-test
+      # The same script that made the folder on the test PC: both builds, Claude Code 2.1.355 pinned by hash, env.cmd.
+      - name: The test folder, made as on the PC
+        id: folder
+        run: node apps/desktop/scripts/make-test-folder.mjs "$TEST_FOLDER" --port 19480 --agent-browser on
+      # 1. The run program itself, byte for byte, with its input on a pipe: GO, the link found, a line that is no
+      #    code refused, the end of the input. Its link is cut before anything is printed or kept.
+      - name: The run program, as far as it goes without an account
+        if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
+        run: node apps/desktop/test/pc-rehearsal/ci/rehearse-run.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE" 19480
+      # 2. The pinned Playwright MCP, asked for its tools with a closed port and with a stand-in door behind it.
+      - name: Playwright MCP names its tools with nothing behind the door
+        if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
+        run: node apps/desktop/test/pc-rehearsal/ci/playwright-tool-list.mjs "$GITHUB_WORKSPACE"
+      # 3. For M-5763 too: the form of the sign-in's output in four versions of Claude Code. Nothing is entered.
+      - name: The form of what Claude Code prints at its sign-in
+        if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
+        run: node apps/desktop/test/pc-rehearsal/ci/signin-shape.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
+      # 4. An extra: whether Claude Code reports its tools at its start with nobody signed in. It decides nothing.
+      - name: Claude Code's start report, with nobody signed in (recorded)
+        if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
+        run: node apps/desktop/test/pc-rehearsal/ci/claude-start-report.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
+      # Only what the four scripts wrote through the filter: no start output of AgEnD, nothing of the test folder.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: desktop-app-windows
-          path: |
-            ${{ runner.temp }}/desktop-windows-check
-            ${{ runner.temp }}/desktop-windows-check-unit
-          retention-days: 7
-
-  # S-467: an agent whose agent browser is on gets Playwright's tools for its message, and nothing it should not get.
-  # The built AgEnD on a scratch home, a stand-in for Claude Code, and the Chrome installed on this machine, started
-  # by the app's own browser code. No account, no secret, no Electron window.
-  agent-browser:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-      - name: Install AgEnD
-        run: npm ci --ignore-scripts
-      - name: Build AgEnD
-        run: npm run build --script-shell bash
-      - name: Install the app
-        working-directory: apps/desktop
-        run: npm ci --ignore-scripts
-      - name: Build the app
-        working-directory: apps/desktop
-        run: npm run build
-      - name: An agent uses its agent browser
-        env:
-          OUT: ${{ runner.temp }}/agent-browser-windows-check
-        run: node apps/desktop/test/e2e/agent-browser-windows-run.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: agent-browser-windows
-          path: ${{ runner.temp }}/agent-browser-windows-check
+          name: s602-checks-windows
+          path: ${{ runner.temp }}/s602-checks
           retention-days: 7
