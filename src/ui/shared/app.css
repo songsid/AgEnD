@@ -686,11 +686,6 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .setup-guide-slot > .setup-guide, .setup-guide.in-settings { padding: var(--s-4); }
   .setup-guide .btn, .setup-starter, .first-agent-defaults .btn { min-height: var(--tap); }
 }
-@media (pointer: coarse) {
-  /* M-5771: grow only the dialog close button's invisible hit area to 44x44 (--tap), matching #6060's tick pattern. */
-  .dlg-head > .icon-btn:last-child { position: relative; }
-  .dlg-head > .icon-btn:last-child::before { content: ""; position: absolute; inset: calc(-1 * var(--s-1)); }
-}
 .error-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); padding: var(--s-8) var(--s-4); color: var(--danger); text-align: center; }
 .error-state p { color: var(--text); }
 .skeleton { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-6) var(--s-5); max-width: var(--col); margin: 0 auto; width: 100%; opacity: 0; animation: appear 0s linear 300ms forwards; }
