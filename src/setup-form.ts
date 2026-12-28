@@ -328,7 +328,13 @@ export const SETUP_FORM_HTML = `<!DOCTYPE html>
     if (!res.ok) { $("planOut").hidden = false; sayHost("planOut", res.body?.error, "failed"); return; }
     state.plan = res.body;
     $("planOut").hidden = false;
-    show($("planOut"), el => { el.textContent = JSON.stringify(res.body, null, 2); });
+    // Translate only the warning prose on each redraw. Keep the original plan and its configuration values intact.
+    show($("planOut"), el => {
+      const plan = res.body;
+      const preview = LANG === "zh-TW" && Array.isArray(plan?.warnings)
+        ? { ...plan, warnings: plan.warnings.map(trHost) } : plan;
+      el.textContent = JSON.stringify(preview, null, 2);
+    });
     $("finish").disabled = !(state.platform === "web" || state.identity?.valid);
   };
 

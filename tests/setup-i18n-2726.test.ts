@@ -125,7 +125,7 @@ describe("#2726 one table for the setup pages and the dashboard (src/ui/shared/s
 });
 
 /** The setup form's own script with an inert DOM (as tests/settings-setup-browser-1423.test.ts), in a language. */
-function form(opts: { language?: string; stored?: string | null } = {}) {
+function form(opts: { language?: string; stored?: string | null; plan?: object } = {}) {
   const elements = new Map<string, any>();
   const element = (tag = "input"): any => {
     const item: any = { tag, dataset: {}, children: [], disabled: false, hidden: false, value: "", textContent: "", className: "", listeners: new Map(),
@@ -142,7 +142,7 @@ function form(opts: { language?: string; stored?: string | null } = {}) {
   const document: any = { title: "", documentElement, getElementById: (id: string) => elements.get(id), createElement: element,
     querySelectorAll: () => [...elements.values()].filter(e => ["input", "select", "button"].includes(e.tag) && e.id !== "finish") };
   const fetch = vi.fn(async (path: string) => ({ ok: true, status: 200, json: async () =>
-    path === "api/settings/quickstart/environment" ? { backends: ["kiro-cli"], workspaces_dir: "/root/.agend/workspaces" } : path === "api/settings/pending" ? [] : {} }));
+    path === "api/settings/quickstart/environment" ? { backends: ["kiro-cli"], workspaces_dir: "/root/.agend/workspaces" } : path === "api/settings/pending" ? [] : path === "api/settings/quickstart/plan" ? opts.plan : {} }));
   runInContext(script(SETUP_FORM_HTML), createContext({ fetch, document, localStorage, navigator: { language: opts.language ?? "en-US" },
     crypto: { randomUUID: () => "k" }, setTimeout: vi.fn(), Date, performance: { now: () => 0 } }));
   const flush = async () => { for (let n = 0; n < 15; n++) await Promise.resolve(); };
@@ -150,6 +150,24 @@ function form(opts: { language?: string; stored?: string | null } = {}) {
 }
 
 describe("#2726 the setup form in a language", () => {
+  it.each(["pickWeb", "pickTelegram", "pickDiscord"])("redraws only the review warnings when switching languages (%s)", async platform => {
+    const warning = "claude-code was not found on this host; the agent will fail to start until it is installed.";
+    const plan = { instance: { name: "agent-1", backend: "claude-code", working_directory: "/work" },
+      warnings: [warning, "Unknown warning"] };
+    const original = JSON.stringify(plan, null, 2);
+    const p = form({ language: "zh-TW", plan }); await p.flush();
+    p.$(platform).onclick();
+    await p.$("preview").onclick();
+    const output = p.$("planOut");
+    expect(output.hidden).toBe(false);
+    const translated = original.replace(warning, "這台主機上找不到 claude-code；安裝之前，Agent 會無法啟動。");
+    expect(output.textContent).toBe(translated);
+    expect(JSON.stringify(plan, null, 2)).toBe(original);
+    p.$("lang").onclick();
+    expect(output.textContent).toBe(original);
+    p.$("lang").onclick();
+    expect(output.textContent).toBe(translated);
+  });
   it("the browser's 繁體中文: its words, the default folder under the field, the title and <html lang>", async () => {
     const p = form({ language: "zh-TW" }); await p.flush();
     expect(p.document.documentElement.lang).toBe("zh-Hant");
