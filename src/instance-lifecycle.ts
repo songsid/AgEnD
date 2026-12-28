@@ -3464,6 +3464,8 @@ export class InstanceLifecycle {
       admit?: () => string | null;
       /** After the commit, before the CLI starts: the parent's soul.md and skills copied in (§8.1). Never throws out. */
       beforeStart?: (workDir: string) => void },
+    /** M-5771: admin web short form creating the fleet's first agent as General (never from MCP tool args). */
+    firstGeneral?: boolean,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
@@ -3768,9 +3770,10 @@ export class InstanceLifecycle {
         newInstanceName = subTopic.name;
       } else if (webOnly) {
         // No topic to suffix with: the name as asked, else the first free "-2", "-3"…. "general" is never handed out
-        // here (#2919 review): that name alone makes an instance the General (its create/start tools, never paused).
+        // here (#2919 review), except when a web admin creates the fleet's very first agent via the first-use short form (M-5771).
         const instances = this.ctx.fleetConfig?.instances ?? {};
-        const taken = (candidate: string) => candidate === GENERAL_NAME || candidate in instances || existsSync(this.ctx.getInstanceDir(candidate));
+        const allowGeneral = firstGeneral === true && !grantCaller && Object.keys(instances).length === 0;
+        const taken = (candidate: string) => (!allowGeneral && candidate === GENERAL_NAME) || candidate in instances || existsSync(this.ctx.getInstanceDir(candidate));
         const clean = sanitizeInstanceName(nameBase);
         newInstanceName = clean;
         for (let n = 2; taken(newInstanceName); n++) newInstanceName = `${clean}-${n}`;
@@ -3805,10 +3808,12 @@ export class InstanceLifecycle {
         ensureWorkspaceGit(workDir);
       }
 
+      const makeFirstGeneral = firstGeneral === true && !grantCaller && !subTopic && Object.keys(this.ctx.fleetConfig?.instances ?? {}).length === 0 && !addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: true });
       const instanceConfig = {
         ...DEFAULT_INSTANCE_CONFIG,
         ...getEffectiveInstanceDefaults(this.ctx.fleetConfig!.defaults ?? {}),
         working_directory: workDir,
+        ...(makeFirstGeneral ? { general_topic: true } : {}),
         ...(createdTopicId != null ? { topic_id: createdTopicId } : {}),
         // The topic was made in the caller's world (a Discord General in a fleet that lists Telegram first, or the
         // inverse): the instance is bound to that adapter, so routing and replies use it — not the fleet's first one.

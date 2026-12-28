@@ -20876,6 +20876,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       now: () => performance.now(), sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }),
       log: (message, extra) => this.logger.info(extra ?? {}, message),
+      isGeneral: name => isGeneralInstance(this.fleetConfig, name),
+      toolState: () => {
+        const names = Object.keys(this.fleetConfig?.instances ?? {});
+        const first = names.find(n => isGeneralInstance(this.fleetConfig, n)) ?? names[0] ?? null;
+        const defaultBackend = this.fleetConfig?.defaults?.backend ?? "claude-code";
+        const rows = this.backendAvailabilityRows();
+        const labelOf = (id: string): string => ({ "claude-code": "Claude Code", codex: "Codex", "kiro-cli": "Kiro", antigravity: "Antigravity", grok: "Grok", muse: "Muse", opencode: "OpenCode", opencode2: "OpenCode 2" }[id] ?? id);
+        const capOf = (id: string) => ({ canInstall: hostFacts(id, "install") !== null, canSignIn: hostFacts(id, "dashboardSignIn") !== null });
+        if (first) {
+          const backend = this.backendNameForInstance(first);
+          const row = rows.find(r => r.backend === backend);
+          const signInNeeded = (this.needsYou?.webItems() ?? []).some(item =>
+            (item.type === "backend" && item.detail === backend || (item.type === "instance" || item.type === "prompt") && item.instance === first)
+            && ["login", "backend_signin", "stale_auth", "auth_paused", "claude_session_refused"].includes(item.reason));
+          const installed = row ? row.state !== "not_installed" && row.path !== null : true;
+          const ready = !signInNeeded && (row ? row.state === "usable" : false);
+          return { ready, installed, backend, label: labelOf(backend), ...capOf(backend) };
+        }
+        const usable = rows.find(r => r.state === "usable");
+        if (usable) return { ready: true, installed: true, backend: usable.backend, label: labelOf(usable.backend), ...capOf(usable.backend) };
+        const installedRow = rows.find(r => r.backend === defaultBackend && r.state !== "not_installed" && r.path !== null)
+          ?? rows.find(r => r.state !== "not_installed" && r.path !== null);
+        if (installedRow) return { ready: false, installed: true, backend: installedRow.backend, label: labelOf(installedRow.backend), ...capOf(installedRow.backend) };
+        return { ready: false, installed: false, backend: defaultBackend, label: labelOf(defaultBackend), ...capOf(defaultBackend) };
+      },
     });
   }
 

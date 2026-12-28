@@ -90,20 +90,25 @@ describe("its buttons", () => {
   it("Later that didn't reach the host keeps the card", async () => {
     await show(); host.status = 500; fire(buttons()[0], "click"); await settle(); expect(card()).not.toBeNull();
   });
-  it("the answer: it keeps its place although the frame no longer names a setup, until it is closed; then it doesn't come back", async () => {
-    await show(); host.body = { state: "answered", agent: "helper", line: "helper answered. Setup is complete." };
-    fire(primary(), "click"); await settle(); frame(); await settle();
-    expect(card().textContent).toContain("Setup is complete."); expect(buttons().map(b => b.textContent)).toEqual(["Close"]);
-    fire(primary(), "click"); await settle(); expect(card()).toBeNull();
-    await p.unmount(); await show(); expect(card()).toBeNull();
+  it("the answer: turns into the dismissible starter panel until Dismiss is pressed; then it doesn't come back", async () => {
+    await show(); host.body = { state: "answered", agent: "helper", isGeneral: true, line: "helper answered. Setup is complete.", dismissed: false };
+    fire(primary(), "click"); await settle(); frame({ agent: "helper", later: false, answered: true }); await settle();
+    expect(card().textContent).toContain("Setup complete");
+    expect(p.root.querySelectorAll(".setup-starter")).toHaveLength(5);
+    expect(buttons()[0].textContent).toBe("Dismiss");
+    host.body = { state: "answered", agent: "helper", isGeneral: true, line: "helper answered. Setup is complete.", dismissed: true };
+    fire(buttons()[0], "click"); await settle();
+    expect(calls).toContain("POST /ui/setup-check/dismiss?lang=en");
+    expect(card()).toBeNull();
+    frame(); await p.unmount(); await show(); expect(card()).toBeNull();
   });
   it("speaks the page's language, and asks the host for it", async () => {
     setLang("zh-TW"); await show(); expect(card().textContent).toContain("完成設定"); expect(calls).toEqual(["GET /ui/setup-check?lang=zh-TW"]);
   });
 });
 
-it("one fixed height, whatever it says", () => {
-  const css = readFileSync("src/ui/shared/app.css", "utf8"), rows = [...css.matchAll(/\.setup-finish-row \{[^}]*\}/g)].map(m => m[0]);
-  expect(rows).toHaveLength(2); for (const row of rows) expect(row).toMatch(/[; ]height: [\d.]+rem;/);
-  expect(css).toMatch(/\.setup-finish-words \{[^}]*max-height: 100%; overflow-y: auto/);
+it("in-chat card aligns to --col inside .setup-guide-slot, and dialog close button grows its coarse hit area without visual resize", () => {
+  const css = readFileSync("src/ui/shared/app.css", "utf8");
+  expect(css).toMatch(/\.setup-guide-slot > \.setup-guide \{[^}]*max-width: var\(--col\)/);
+  expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.dlg-head > \.icon-btn:last-child::before \{[^}]*inset: calc\(-1 \* var\(--s-1\)\)/);
 });

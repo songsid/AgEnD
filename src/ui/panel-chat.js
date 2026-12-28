@@ -7,7 +7,8 @@ import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
-import { SetupFinishCard } from "./setup-finish-card.js";
+import { SetupFinishCard, useSetupGuideEmpty } from "./setup-finish-card.js";
+import { openFirstAgentDialog } from "./first-agent-dialog.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
 // for /ui and /ui/chat/<name>.
@@ -737,6 +738,9 @@ export function ChatPanel({ route, navKey }) {
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
+  const emptyGuide = useSetupGuideEmpty();
+  const [emptyGuideAway, setEmptyGuideAway] = useState(false);
+  useEffect(() => { if (!emptyGuide) setEmptyGuideAway(false); }, [emptyGuide]);
   const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
   // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
@@ -766,13 +770,14 @@ export function ChatPanel({ route, navKey }) {
   useEffect(() => { shown.current?.focus(pane?.focused !== false); }, [name, !!inst, pane?.focused]);
   useEffect(() => { if (pane?.focused !== false) setTitle(seen?.runtime === "windows" ? seen.display_name || name : subTitleOf(seen) || name || t("app.chat")); }, [name, navKey, seen?.runtime, seen?.display_name, seen?.sub_topic?.title, pane?.focused]);
   if (!name) {
-    // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
-    // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
+    // #1854 (rank 7) / M-5771: when no agents exist yet, show the three-step first-use guide while setup is active,
+    // otherwise the Empty state opening the short first-agent dialog.
     const none = app.ready && app.none;
     return html`<div class="panel p-chat"><${PanelHeader} title=${t("app.chat")} />
       <div class="panel-body center">
-        ${none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
-          action=${html`<button type="button" class="btn btn-primary" onClick=${requestNewInstance}><${Icon} name="plus" size=${16} />${t("chat.newAgent")}</button>`} />`
+        ${none && emptyGuide && !emptyGuideAway ? html`<${SetupFinishCard} empty=${true} onPutAway=${() => setEmptyGuideAway(true)} />`
+        : none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
+          action=${html`<button type="button" class="btn btn-primary" onClick=${() => openFirstAgentDialog({ isEmptyFleet: true, onMoreSettings: requestNewInstance })}><${Icon} name="plus" size=${16} />${t("chat.newAgent")}</button>`} />`
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
@@ -998,7 +1003,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
         ${theme && theme.background ? html`<img ref=${bg} class=${`th-bg th-bg-${theme.background.fit}`} src=${themeImageUrl(name, theme.background.image)} alt="" aria-hidden="true" decoding="async" />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="layer" />
         <${AmbientMotionNote} name=${name} />
-        <${SetupFinishCard} name=${name} />
+        <${SetupFinishCard} name=${name} onSendStarter=${(text) => {
+          if (!store || !text) return;
+          if (typeof store.sendQuickReply === "function") void store.sendQuickReply(name, text);
+          else { store.setDraft(name, text); void store.send(name); }
+        }} />
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<${TopNotice} cls="windows-agent-blocked" role="alert" summary=${stripText("blocked")} actions=${html`<button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button>`}><p>${t("chat.nativeBlocked")}</p></${TopNotice}>` : null}

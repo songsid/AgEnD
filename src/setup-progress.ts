@@ -36,6 +36,8 @@ export interface SetupProgress {
   answeredAt?: string;
   /** The person put the dashboard's card away for good ("Later"). Settings keeps the way back. */
   laterAt?: string;
+  /** M-5771: the person dismissed the post-answer "What General can do" starter panel. Gone for good. */
+  dismissedAt?: string;
 }
 
 const str = (v: unknown, max = 512): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}]/u.test(v);
@@ -82,7 +84,7 @@ export function readSetupProgress(dataDir: string): SetupProgress | null {
   if (!raw || typeof raw !== "object" || raw.v !== 1 || !time(raw.startedAt) || !(raw.by === "quickstart" || raw.by === "init" || raw.by === "setup")) return null;
   return { v: 1, startedAt: raw.startedAt, by: raw.by, ...(raw.answers ? { answers: answersOf(raw.answers) } : {}),
     ...(time(raw.askedAt) ? { askedAt: raw.askedAt } : {}), ...(time(raw.answeredAt) ? { answeredAt: raw.answeredAt } : {}),
-    ...(time(raw.laterAt) ? { laterAt: raw.laterAt } : {}) };
+    ...(time(raw.laterAt) ? { laterAt: raw.laterAt } : {}), ...(time(raw.dismissedAt) ? { dismissedAt: raw.dismissedAt } : {}) };
 }
 
 function write(dataDir: string, progress: SetupProgress): SetupProgress {
@@ -114,6 +116,10 @@ export function noteAnswered(dataDir: string, now = new Date()): void {
 export function noteLater(dataDir: string, now = new Date()): void {
   const p = readSetupProgress(dataDir);
   if (p && !p.answeredAt && !p.laterAt) write(dataDir, { ...p, laterAt: now.toISOString() });
+}
+export function noteDismissed(dataDir: string, now = new Date()): void {
+  const p = readSetupProgress(dataDir);
+  if (p && p.answeredAt && !p.dismissedAt) write(dataDir, { ...p, dismissedAt: now.toISOString() });
 }
 /** A setup was begun here and no agent has answered yet. */
 export const setupUnfinished = (p: SetupProgress | null): p is SetupProgress => !!p && !p.answeredAt;
