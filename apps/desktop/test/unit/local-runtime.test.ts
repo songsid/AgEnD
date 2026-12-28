@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sep } from "node:path";
 import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
@@ -6,12 +7,13 @@ import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identit
 import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserDetection, agentBrowserForMessage } from "../../src/agent-browser-link.js";
 import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, DETECTION_FILE, agentBrowserSnapshotFrom, agentNamesFrom, browserDetectionFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
+import { here } from "./paths.js";
 
-const HOME = "/scratch/ag";
+const HOME = here("/scratch/ag");
 const TOKEN = "f".repeat(48);
-const NODE = "/opt/agend/node_modules/@songsid/agend-node-linux-x64/bin/node";
-const ENTRY = "/opt/agend/dist/cli.js";
-const CONFIG: LocalRuntimeConfig = { kind: "local", agendHome: HOME, agendCommand: "/opt/agend/launcher/agend", env: { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: "/somewhere/else" } };
+const NODE = here("/opt/agend/node_modules/@songsid/agend-node-linux-x64/bin/node");
+const ENTRY = here("/opt/agend/dist/cli.js");
+const CONFIG: LocalRuntimeConfig = { kind: "local", agendHome: HOME, agendCommand: here("/opt/agend/launcher/agend"), env: { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: "/somewhere/else" } };
 
 const FLEET_PID = 4242;
 const FLEET_CMD = `${NODE} ${ENTRY} fleet start`;
@@ -81,7 +83,7 @@ function harness(options: Options = {}): World {
       seen.runs.push({ file, args: [...args], env });
       if (args[0] === "--agend-select-json") {
         options.onSelect?.(world);
-        return options.select ?? { code: 0, stdout: JSON.stringify({ node: NODE, source: "bundled", pkgDir: "/opt/agend", entry: ENTRY, warning: null }) + "\n", stderr: "" };
+        return options.select ?? { code: 0, stdout: JSON.stringify({ node: NODE, source: "bundled", pkgDir: here("/opt/agend"), entry: ENTRY, warning: null }) + "\n", stderr: "" };
       }
       return options.stop ?? { code: 0, stdout: "Fleet stopped\n", stderr: "" };
     },
@@ -90,7 +92,7 @@ function harness(options: Options = {}): World {
       return { pid: FLEET_PID, exited: new Promise(resolve => { world.childExit = () => resolve({ code: 0, signal: null }); }) };
     },
     readFile: path => {
-      assert.ok(path.startsWith(`${HOME}/`), `read outside the fleet's folder: ${path}`);
+      assert.ok(path.startsWith(`${HOME}${sep}`), `read outside the fleet's folder: ${path}`);
       const content = files[path.slice(HOME.length + 1)];
       if (content === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       if (content instanceof Error) throw content;
@@ -111,12 +113,12 @@ function harness(options: Options = {}): World {
       }
       return options.respond(url);
     },
-    ownExecutable: options.ownExecutable ?? "/opt/AgEnD Desktop/electron",
+    ownExecutable: options.ownExecutable ?? here("/opt/AgEnD Desktop/electron"),
   };
   return world;
 }
 
-const runtimeWith = (h: { deps: LocalRuntimeDeps }, config: LocalRuntimeConfig = CONFIG): LocalRuntime => new LocalRuntime(config, { PATH: "/shell/bin" }, "/shell/logs", h.deps);
+const runtimeWith = (h: { deps: LocalRuntimeDeps }, config: LocalRuntimeConfig = CONFIG): LocalRuntime => new LocalRuntime(config, { PATH: "/shell/bin" }, here("/shell/logs"), h.deps);
 function json(status: number, body: unknown): LoopbackResponse { return { status, text: JSON.stringify(body) }; }
 const presence = async (options: Options): Promise<FleetPresence> => (await runtimeWith(harness(options)).probe()).fleet;
 const credentialed = (seen: Recorded): number => seen.requests.filter(request => Object.keys(request.headers).some(name => /^(x-agend-token|cookie|authorization)$/i.test(name))).length;
@@ -143,14 +145,14 @@ test("start runs AgEnD's own Node on AgEnD's CLI, detached, for this fleet's fol
   const h = harness();
   const runtime = runtimeWith(h);
   await runtime.start();
-  assert.deepEqual(h.seen.runs.map(run => [run.file, ...run.args]), [["/opt/agend/launcher/agend", "--agend-select-json"]]);
+  assert.deepEqual(h.seen.runs.map(run => [run.file, ...run.args]), [[here("/opt/agend/launcher/agend"), "--agend-select-json"]]);
   assert.equal(h.seen.spawns.length, 1);
   const spawned = h.seen.spawns[0]!;
   assert.equal(spawned.file, NODE);
   assert.deepEqual(spawned.args, [ENTRY, "fleet", "start"]);
   assert.equal(spawned.cwd, HOME);
-  assert.equal(spawned.logPath, "/shell/logs/fleet-start.log");
-  assert.equal(runtime.startLogPath, "/shell/logs/fleet-start.log");
+  assert.equal(spawned.logPath, here("/shell/logs/fleet-start.log"));
+  assert.equal(runtime.startLogPath, here("/shell/logs/fleet-start.log"));
   // The configured environment, and AGEND_HOME forced to this fleet whatever that environment said.
   assert.deepEqual(spawned.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: HOME });
   // The launcher is asked once, not once per command.
@@ -160,14 +162,14 @@ test("start runs AgEnD's own Node on AgEnD's CLI, detached, for this fleet's fol
 
 test("without a configured environment the daemon inherits the shell's, minus Electron's", async () => {
   const h = harness();
-  const runtime = new LocalRuntime({ kind: "local", agendHome: HOME, agendCommand: "agend" }, { PATH: "/shell/bin", ELECTRON_RUN_AS_NODE: "1", AGEND_HOME: "/other" }, "/shell/logs", h.deps);
+  const runtime = new LocalRuntime({ kind: "local", agendHome: HOME, agendCommand: "agend" }, { PATH: "/shell/bin", ELECTRON_RUN_AS_NODE: "1", AGEND_HOME: "/other" }, here("/shell/logs"), h.deps);
   await runtime.start();
   assert.deepEqual(h.seen.spawns[0]!.env, { PATH: "/shell/bin", AGEND_HOME: HOME });
   assert.equal(h.seen.runs[0]!.file, "agend");
 });
 
 test("the daemon is never started on the shell's own binary", async () => {
-  const h = harness({ ownExecutable: "/link/to/node", realpath: path => (path === "/link/to/node" ? NODE : path) });
+  const h = harness({ ownExecutable: here("/link/to/node"), realpath: path => (path === here("/link/to/node") ? NODE : path) });
   await assert.rejects(runtimeWith(h).start(), (err: unknown) => err instanceof RuntimeError && /this app/.test(err.message));
   assert.equal(h.seen.spawns.length, 0);
 });
@@ -459,7 +461,7 @@ test("a fleet.yaml that cannot be used: it stops the construction, or, where a p
     ["unreadable", Object.assign(new Error("EACCES"), { code: "EACCES" }), /fleet.yaml cannot be read/]] as const) {
     const world = harness({ ...RUNNING, files: { ...RUNNING.files, "fleet.yaml": yaml } });
     assert.throws(() => runtimeWith(world), RuntimeError, what);
-    const told = new LocalRuntime(CONFIG, { PATH: "/shell/bin" }, "/shell/logs", world.deps, "report");
+    const told = new LocalRuntime(CONFIG, { PATH: "/shell/bin" }, here("/shell/logs"), world.deps, "report");
     const look = await told.probe();
     assert.deepEqual([look.answering, look.fleet.kind, look.listenerIsFleet], [false, "unknown", null], what);
     assert.match((look.fleet as { reason: string }).reason, words, what);
@@ -499,7 +501,7 @@ test("S-467: what the app itself tells the AgEnD it starts is set whatever the s
   const cli = "/opt/app/node_modules/@playwright/mcp/cli.js";
   // The settings name an environment, and name the same variable otherwise: the app's own value counts.
   const named = harness();
-  const withSettings = new LocalRuntime({ ...CONFIG, env: { ...CONFIG.env, AGEND_AGENT_BROWSER_MCP_CLI: "/somewhere/else/cli.js" } }, { PATH: "/shell/bin" }, "/shell/logs", named.deps, "throw", { AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: "/not/this" });
+  const withSettings = new LocalRuntime({ ...CONFIG, env: { ...CONFIG.env, AGEND_AGENT_BROWSER_MCP_CLI: "/somewhere/else/cli.js" } }, { PATH: "/shell/bin" }, here("/shell/logs"), named.deps, "throw", { AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: "/not/this" });
   await withSettings.start();
   assert.deepEqual(named.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: HOME });
   // Nothing to tell: the environment is what it was.
@@ -521,12 +523,6 @@ const detected = (supports: Record<string, unknown> = {}, row: Record<string, un
   clis: [{ id: "codex", runnable: true, authenticated: true, supports: { execution: true, mcp: true } },
     { id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", runnable: true, authenticated: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, ...row }], ...envelope });
 const DETECTED_YES = detected();
-/**
- * This file's stand-in keeps its files under "/" paths, so a runtime made with it reads nothing on Windows (S-500).
- * The new checks that go through such a runtime are for the other systems until that is corrected; what they check
- * of the text itself runs everywhere.
- */
-const STAND_IN_FILES_READABLE = process.platform !== "win32";
 
 test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgEnD itself only for a Windows agent of this computer, once per message, Claude Code, workspace-write", () => {
   const yaml = [
@@ -551,12 +547,10 @@ test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgE
   assert.deepEqual(Object.keys(snapshot.facts), snapshot.agents);
   assert.equal(snapshot.unlisted, 1);
   for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) { const none = agentBrowserSnapshotFrom(nothing, WIN_HOME, asWritten); assert.deepEqual({ ...none, facts: { ...none.facts }, labels: { ...none.labels } }, { agents: [], facts: {}, labels: {}, unlisted: 0 }); }
-  if (STAND_IN_FILES_READABLE) {
-    const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
-    assert.equal(runtime.agentBrowserSnapshot().facts.reader, "read-only");
-    assert.equal(runtime.agentBrowserSnapshot().facts.linux, "manual");
-    assert.deepEqual(runtime.agentBrowserSnapshot().agents, runtime.agents());
-  }
+  const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
+  assert.equal(runtime.agentBrowserSnapshot().facts.reader, "read-only");
+  assert.equal(runtime.agentBrowserSnapshot().facts.linux, "manual");
+  assert.deepEqual(runtime.agentBrowserSnapshot().agents, runtime.agents());
 });
 
 test("S-467: the app says 'automatic' only where AgEnD would give the browser: a work folder that touches the browsers' folder gets none", () => {
@@ -620,14 +614,12 @@ test("S-467: the panel offers On only where AgEnD's own reading of its kept dete
     assert.deepEqual([facts.reader, facts.linux], ["read-only", "manual"]);
   }
   // Through the runtime: the file is read from AgEnD's home, beside fleet.yaml; with no such file the answer is "detect again".
-  if (STAND_IN_FILES_READABLE) {
-    const files = (detection?: string): Record<string, string> => ({ "fleet.yaml": `health_port: 29411\n${yaml}`, ...(detection === undefined ? {} : { [DETECTION_FILE]: detection }) });
-    assert.equal(runtimeWith(harness({ files: files(DETECTED_YES) })).agentBrowserSnapshot().facts.scout, "automatic");
-    assert.equal(runtimeWith(harness({ files: files(detected({ denyTools: false })) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
-    assert.equal(runtimeWith(harness({ files: files(detected({}, { authenticated: false })) })).agentBrowserSnapshot().facts.scout, "sign-in");
-    assert.equal(runtimeWith(harness({ files: files() })).agentBrowserSnapshot().facts.scout, "detect-again");
-    assert.equal(runtimeWith(harness({ files: files("not json") })).agentBrowserSnapshot().facts.scout, "detect-again");
-  }
+  const files = (detection?: string): Record<string, string> => ({ "fleet.yaml": `health_port: 29411\n${yaml}`, ...(detection === undefined ? {} : { [DETECTION_FILE]: detection }) });
+  assert.equal(runtimeWith(harness({ files: files(DETECTED_YES) })).agentBrowserSnapshot().facts.scout, "automatic");
+  assert.equal(runtimeWith(harness({ files: files(detected({ denyTools: false })) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
+  assert.equal(runtimeWith(harness({ files: files(detected({}, { authenticated: false })) })).agentBrowserSnapshot().facts.scout, "sign-in");
+  assert.equal(runtimeWith(harness({ files: files() })).agentBrowserSnapshot().facts.scout, "detect-again");
+  assert.equal(runtimeWith(harness({ files: files("not json") })).agentBrowserSnapshot().facts.scout, "detect-again");
   assert.equal(DETECTION_FILE, "windows-cli-inventory.json");
 });
 
@@ -652,12 +644,12 @@ test("S-467: what the person called an agent is read from fleet.yaml, as a line 
     "",
   ].join("\n");
   assert.deepEqual({ ...agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).labels }, { "windows-0a1b2c3d-1111-2222-3333-444455556666": "小幫手", scout: "Scout the reader" });
-  if (STAND_IN_FILES_READABLE) assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().labels.scout, "Scout the reader");
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().labels.scout, "Scout the reader");
 });
 
 test("the agents that are left out of the list are counted: names a folder cannot safely be made from", () => {
   const yaml = "instances:\n  scout: {}\n  classic-小幫手-1234: {}\n  ../x: {}\n  windows-0a1b2c3d-1111-2222-3333-444455556666: {}\n";
   assert.equal(agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten).unlisted, 2);
   assert.deepEqual(agentNamesFrom(yaml), ["scout", "windows-0a1b2c3d-1111-2222-3333-444455556666"]);
-  if (STAND_IN_FILES_READABLE) assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().unlisted, 2);
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentBrowserSnapshot().unlisted, 2);
 });

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FromHelper } from "../../src/agent-browser/helper.js";
+import { assertMode } from "./paths.js";
 
 const helperPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "agent-browser", "helper.js");
 
@@ -51,6 +52,22 @@ process.on("SIGTERM", () => { fs.writeFileSync(path.join(path.dirname(profile), 
 setTimeout(() => process.exit(0), 45000);
 `;
 
+/**
+ * The stand-in browsers are scripts with a "#!" line, which Windows does not start as a program. There this is loaded
+ * into the helper before its own code (S-500): the start of exactly that file becomes a start of Node with that file.
+ * The arguments, the environment and the pipes stay the ones the helper gives. Elsewhere nothing is loaded.
+ */
+const startThroughNode = (browser: string): string => `
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const spawn = childProcess.spawn, browser = ${JSON.stringify(browser)};
+childProcess.spawn = (file, args, options) => file === browser ? spawn(process.execPath, [file, ...args], options) : spawn(file, args, options);
+syncBuiltinESMExports();
+`;
+const STARTS_SCRIPTS = process.platform !== "win32";
+/** Windows lets go of a process's files a moment after its end. */
+const remove = (dir: string): void => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+
 interface Rig { dir: string; dataDir: string; browser: string; helper: ChildProcess; messages: FromHelper[]; next: (type: FromHelper["type"]) => Promise<FromHelper>; exited: Promise<number | null> }
 
 function rig(source: string = FAKE_BROWSER): Rig {
@@ -58,7 +75,10 @@ function rig(source: string = FAKE_BROWSER): Rig {
   const browser = join(dir, "fake-chrome");
   writeFileSync(browser, source);
   chmodSync(browser, 0o755);
-  const helper = fork(helperPath, ["--agend-agent-browser-helper"], { stdio: ["ignore", "ignore", "ignore", "ipc"], env: { PATH: process.env.PATH ?? "", HOME: dir } });
+  const preload = join(dir, "start-through-node.mjs");
+  if (!STARTS_SCRIPTS) writeFileSync(preload, startThroughNode(browser));
+  const execArgv = [...process.execArgv, ...(STARTS_SCRIPTS ? [] : ["--import", pathToFileURL(preload).href])];
+  const helper = fork(helperPath, ["--agend-agent-browser-helper"], { execArgv, stdio: ["ignore", "ignore", "ignore", "ipc"], env: { PATH: process.env.PATH ?? "", HOME: dir } });
   const messages: FromHelper[] = [];
   const waiting: Array<{ type: string; resolve: (message: FromHelper) => void }> = [];
   helper.on("message", message => {
@@ -94,7 +114,7 @@ test("the helper starts the agent's browser, reports the config file's path and 
     r.helper.send({ type: "start", agent: "scout", dataDir: r.dataDir, browser: { path: r.browser, kind: "chromium" } });
     const started = await r.next("started") as Extract<FromHelper, { type: "started" }>;
     assert.deepEqual(started, { type: "started", agent: "scout", configPath: join(r.dataDir, "scout", "playwright-mcp.json"), profileDir: join(r.dataDir, "scout", "profile") });
-    assert.equal(statSync(started.configPath).mode & 0o777, 0o600);
+    assertMode(started.configPath, 0o600);
     const secret = (JSON.parse(readFileSync(started.configPath, "utf-8")) as { browser: { cdpHeaders: { Authorization: string } } }).browser.cdpHeaders.Authorization.slice(7);
     assert.ok(secret.length === 43 && !JSON.stringify(r.messages).includes(secret), "the secret crossed the channel");
     const browserPid = await browserPidIn(r.dataDir);
@@ -109,12 +129,11 @@ test("the helper starts the agent's browser, reports the config file's path and 
     assert.equal(existsSync(join(r.dataDir, "mapper")), false);
   } finally {
     r.helper.kill("SIGKILL");
-    rmSync(r.dir, { recursive: true, force: true });
+    remove(r.dir);
   }
 });
 
-// The stand-in browser is a script with a "#!" line, which Windows does not start (S-500, like this file's other tests).
-test("Off while the browser is still starting: the browser is told to quit and is gone before the helper says it ended", { skip: process.platform === "win32" }, async () => {
+test("Off while the browser is still starting: the browser is told to quit and is gone before the helper says it ended", async () => {
   for (const how of ["stop", "parent gone"] as const) {
     const r = rig(STARTING_BROWSER);
     let browserPid = 0;
@@ -141,12 +160,12 @@ test("Off while the browser is still starting: the browser is told to quit and i
       r.helper.kill("SIGKILL");
       // Whatever the test found: the stand-in is not left running. It ignores a lost pipe on purpose, so it is ended by its id.
       if (browserPid > 0) { try { process.kill(browserPid, "SIGKILL"); } catch { /* gone already, as it should be */ } }
-      rmSync(r.dir, { recursive: true, force: true });
+      remove(r.dir);
     }
   }
 });
 
-test("the test's own stand-in browser cannot outlive the suite: a helper that leaves it behind is cleaned up after, and the stand-in ends by itself", { skip: process.platform === "win32" }, async () => {
+test("the test's own stand-in browser cannot outlive the suite: a helper that leaves it behind is cleaned up after, and the stand-in ends by itself", { skip: process.platform === "win32" && "on Windows a killed helper takes the browser it started with it, so none can be left behind" }, async () => {
   // What a return of the fault would look like: the helper is gone at once (here: killed), and the stand-in, which
   // ignores a lost pipe, is still there.
   const r = rig(STARTING_BROWSER);
@@ -161,7 +180,7 @@ test("the test's own stand-in browser cannot outlive the suite: a helper that le
   } finally {
     r.helper.kill("SIGKILL");
     if (browserPid > 0) { try { process.kill(browserPid, "SIGKILL"); } catch { /* gone */ } }
-    rmSync(r.dir, { recursive: true, force: true });
+    remove(r.dir);
   }
   // The same clean-up the test above runs in every case leaves nothing.
   assert.ok(await until(() => !isAlive(browserPid)), "the stand-in was ended by the clean-up");
@@ -182,7 +201,7 @@ test("when the shell goes away, the helper ends the browser and deletes the secr
     assert.equal(existsSync(started.configPath), false);
   } finally {
     r.helper.kill("SIGKILL");
-    rmSync(r.dir, { recursive: true, force: true });
+    remove(r.dir);
   }
 });
 
@@ -197,7 +216,7 @@ test("a browser that goes away by itself ends the helper; a start that cannot wo
     assert.equal(existsSync(started.configPath), false);
   } finally {
     closed.helper.kill("SIGKILL");
-    rmSync(closed.dir, { recursive: true, force: true });
+    remove(closed.dir);
   }
   const bad = rig();
   try {
@@ -207,6 +226,6 @@ test("a browser that goes away by itself ends the helper; a start that cannot wo
     assert.equal(existsSync(bad.dataDir), false);
   } finally {
     bad.helper.kill("SIGKILL");
-    rmSync(bad.dir, { recursive: true, force: true });
+    remove(bad.dir);
   }
 });

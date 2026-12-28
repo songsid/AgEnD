@@ -86,15 +86,15 @@ jobs:
         id: app
         working-directory: apps/desktop
         run: npm run build
-      # The app's unit tests were written and run on Linux. Here they are recorded, to learn what Windows changes, and
-      # do not decide the job yet.
-      - name: The app's unit tests on Windows (recorded)
+      # They decide the job (S-500): a failed one and one ended at its time limit. What cannot apply on Windows is skipped, with its reason.
+      - name: The app's unit tests on Windows
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        continue-on-error: true
         working-directory: apps/desktop
         run: |
-          mkdir -p "$RUNNER_TEMP/desktop-windows-check-unit"
-          node --test --test-timeout=30000 --test-force-exit "dist-test/test/unit/*.test.js" > "$RUNNER_TEMP/desktop-windows-check-unit/unit-tests.txt" 2>&1
+          out="$RUNNER_TEMP/desktop-windows-check-unit/unit-tests.txt"; mkdir -p "$(dirname "$out")"; code=0
+          node --test --test-timeout=30000 --test-force-exit "dist-test/test/unit/*.test.js" > "$out" 2>&1 || code=$?
+          grep -E "^not ok|^# (tests|pass|fail|cancelled|skipped) " "$out" || true
+          exit $code
       - name: Start, close, reopen and stop through the app's window
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
