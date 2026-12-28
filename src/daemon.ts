@@ -1,3 +1,5 @@
+import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
+import { readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
 import { AutoPauseController, readLastInboundAt, writeLastInboundAt } from "./auto-pause.js";
 export { AutoPauseController, readLastInboundAt, writeLastInboundAt };
@@ -156,7 +158,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { claudeConversationContinued, claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -2036,7 +2038,130 @@ export class Daemon extends EventEmitter {
     return issue && issue.generation === this.spawnGeneration ? { model: issue.model, since: issue.since } : null;
   }
 
-  /** A process-local login failure cannot be repaired by a valid auth file or idle chrome. */
+  private safeguardHold: SafeguardHold | null = null;
+  private safeguardPaneArmed = false;
+  private previousSafeguardPane: string | null = null;
+
+  claudeSafeguardIssue(): SafeguardHold | null {
+    return this.safeguardHold ? { ...this.safeguardHold } : null;
+  }
+
+  private holdClaudeSafeguard(error: ClaudeSafeguardError, paneOnly = false): void {
+    const old = this.safeguardHold;
+    const repeat = old && !old.paneOnly && old.session === error.session && old.id !== error.id && error.since > old.since;
+    if (old && !repeat && (!old.paneOnly || paneOnly || old.session !== error.session)) return;
+    const target = this.turnReplyGuard.snapshot()?.target;
+    const wire = target && !target.hubRoute && !this.requestContextLifecycle && target.deliveredText;
+    const hold: SafeguardHold = { ...error, ...(paneOnly ? { paneOnly: true as const } : {}),
+      ...(wire ? { retryHash: promptDigest(wire) } : {}) };
+    this.safeguardHold = hold;
+    try { saveSafeguardHold(this.instanceDir, hold); }
+    catch (err) { this.logger.error({ err }, "Could not persist Claude delivery hold"); }
+    this.clearReplyGuardConfirm();
+    clearInFlightTurnMarker(this.instanceDir);
+    this.pendingWork.recordInbound();
+    this.emit("claude_safeguard_stop", { model: hold.model, announce: !old || !!repeat });
+  }
+
+  private safeguardCheckedFile = "";
+
+  private releaseObsoleteSafeguard(hold: SafeguardHold): void {
+    if (this.safeguardHold !== hold || this.deliveryWritesStopping || this.startupAborted) return;
+    try {
+      const saved = readSafeguardHold(this.instanceDir);
+      if (saved && (saved.id !== hold.id || saved.session !== hold.session)) return;
+      if (saved) saveSafeguardHold(this.instanceDir, null);
+    } catch (err) {
+      this.logger.warn({ err }, "Could not remove obsolete Claude delivery hold");
+      return;
+    }
+    this.safeguardHold = null;
+    this.safeguardCheckedFile = "";
+    // Existing waiters and the outbox retain their ordering. Never retry the old prompt here.
+    this.emit("claude_safeguard_stop", { announce: false, released: true });
+  }
+
+  private reconcileSafeguard(): void {
+    const hold = this.safeguardHold;
+    if (!hold || this.spawning || this.runtimeMonitorsFrozen || this.processStatus !== "running" || this.nativePaneLifecycle) return;
+    const launch = this.backend?.modelObservationLaunch?.();
+    const binding = launch && claudeStatuslineBinding(this.instanceDir, launch);
+    if (!binding || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(binding.sessionId)) return;
+    const root = join(this.claudeConfigDir(), "projects", claudeProjectKey(this.config.working_directory || process.cwd()));
+    const path = join(root, binding.sessionId + ".jsonl");
+    if (binding.transcriptPath !== path) return;
+    if (binding.sessionId !== hold.session) return this.releaseObsoleteSafeguard(hold);
+    try {
+      const st = lstatSync(path);
+      if (!st.isFile() || st.nlink !== 1) return;
+      const key = [hold.id, launch.id, st.dev, st.ino, st.size, st.ctimeMs].join(":");
+      if (this.safeguardCheckedFile === key) return;
+      if (claudeConversationContinued(path, hold)) this.releaseObsoleteSafeguard(hold);
+      else this.safeguardCheckedFile = key;
+    } catch { /* An absent or unreadable transcript cannot prove progress. */ }
+  }
+
+  private observeSafeguardPane(state: string, pane?: string): void {
+    if (!pane || this.nativePaneLifecycle || !this.backend?.modelObservationLaunch || !this.isClaudeCodeBackend()) return;
+    if (state === "working") this.safeguardPaneArmed = true;
+    if (state !== "idle") return;
+    const model = claudeSafeguardPane(pane);
+    const fresh = this.safeguardPaneArmed && this.previousSafeguardPane !== model;
+    this.previousSafeguardPane = model;
+    this.safeguardPaneArmed = false;
+    if (!fresh || !model || this.safeguardHold) return;
+    const launch = this.backend.modelObservationLaunch();
+    const session = launch && claudeStatuslineBinding(this.instanceDir, launch)?.sessionId;
+    if (session) this.holdClaudeSafeguard({ id: randomUUID(), session, model, since: Date.now(), parent: null }, true);
+  }
+
+  // Recovery owns the only allowed write while the durable hold is set. Consume
+  // the retry authorization before the first paste, including on uncertain exit.
+  async finishSafeguardRecovery(id: string, session: string, text: string, current: () => boolean): Promise<boolean> {
+    const hold = this.safeguardHold;
+    if (!hold || hold.id !== id || hold.session !== session) return false;
+    const epoch = this.deliveryEpoch;
+    const valid = () => current() && this.safeguardHold === hold && this.isDeliveryEpochCurrent(epoch)
+      && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen && !this.claudeSessionIssue() && !this.staleAuthIssue();
+    const bound = () => this.subagentSource()?.sessionId === session;
+    const deadline = Date.now() + 30_000;
+    while (valid() && Date.now() < deadline) {
+      if (this.tmux && bound()) {
+        const empty = (pane: string) => {
+          const box = this.backend?.readInputRow?.(pane);
+          return !!box && !box.text.trim() && !box.queued && !box.collapsedPastes &&
+            !this.backend?.getBusyPattern?.()?.test(pane) && this.deliveryInputReadyPane(pane);
+        };
+        const pane = await this.tmux.capturePane().catch(() => "");
+        if (pane && empty(pane)) return this.paneWriteLock.run(async () => {
+          if (!valid() || !bound() || readSafeguardHold(this.instanceDir)?.id !== id) return false;
+          if (text) {
+            if (hold.retryHash !== promptDigest(text) || hold.paneOnly || hold.backup) return false;
+            delete hold.retryHash;
+            saveSafeguardHold(this.instanceDir, hold);
+            if (!await this.submitSystemPaste(text, "safeguard-retry", { current: () => valid() && bound(), accept: empty })) return false;
+          }
+          if (!valid() || !bound()) return false;
+          saveSafeguardHold(this.instanceDir, null);
+          this.safeguardHold = null;
+          this.emit("claude_safeguard_stop", { announce: false });
+          return true;
+        });
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    return false;
+  }
+
+  private async waitForSafeguard(cancelled: () => boolean, status?: DeliveryStatus): Promise<boolean> {
+    if (status) this.emit("message_queued", status);
+    while (this.safeguardHold) {
+      if (cancelled() || this.deliveryWritesStopping || this.startupAborted) return false;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return !cancelled();
+  }
+
   private refusedClaudeSession: { generation: number; session: string; since: number } | null = null;
 
   claudeSessionIssue(): { since: number } | null {
@@ -3472,6 +3597,7 @@ export class Daemon extends EventEmitter {
       model: config.model ?? "default",
     };
     this.logger = rootLogger.child({ instance: name }, { level: config.log_level });
+    if (this.isClaudeCodeBackend()) this.safeguardHold = readSafeguardHold(instanceDir);
     if (backend instanceof MuseBackend) {
       const log = this.logger;
       backend.setPlaceholderDebug((rec) => {
@@ -4245,6 +4371,7 @@ export class Daemon extends EventEmitter {
     if (this.sessionOomStopUnpersisted) return t("inst.session_oom_hold");
     const oomStop = readSessionOomStop(this.instanceDir);
     if (oomStop.blocked) return sessionOomStopHint(oomStop);
+    if (this.safeguardHold) return t("needs.reason.claude_safeguard", this.safeguardHold.model);
     if (this.claudeSessionIssue()) return t("needs.reason.claude_session_refused");
     if (this.staleAuthIssue()) return t("inst.codex_stale_auth");
     if (this.pauseWakeState !== "active") return t("delivery.hold_state", this.pauseWakeState);
@@ -6846,14 +6973,14 @@ export class Daemon extends EventEmitter {
       if (!path) return;
       try { const st = statSync(path); checkpoint = { path, ino: st.ino, size: st.size }; } catch { checkpoint = null; }
     };
-    if (!this.tmux || !this.isDeliveryEpochCurrent(deliveryEpoch)) {
+    if (this.safeguardHold || !this.tmux || !this.isDeliveryEpochCurrent(deliveryEpoch)) {
       if (durableAttempt) this.retryDurableDeliveryBeforeBegin(durableAttempt, "raw_paste target unavailable before pane queue");
       reportSwitch({ outcome: "not_sent" });
       tellWritten(false);
       return;
     }
     this.pasteLock = this.pasteLock.then(async () => {
-      if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+      if (this.safeguardHold || !this.isDeliveryEpochCurrent(deliveryEpoch)) {
         reportSwitch({ outcome: "not_sent" });
         tellWritten(false);
         this.logger.info("Pending raw delivery dropped by user cancel");
@@ -6865,7 +6992,7 @@ export class Daemon extends EventEmitter {
       let cliBefore: CliSwitchBefore | null = null;
       try {
         await this.wake();
-        if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+        if (this.safeguardHold || !this.isDeliveryEpochCurrent(deliveryEpoch)) {
           if (durableAttempt) this.retryDurableDeliveryBeforeBegin(durableAttempt, "raw_paste epoch changed while waking");
           reportSwitch({ outcome: "not_sent" });   // #1690: cancelled before anything was typed — said at once, nothing saved
           tellWritten(false);
@@ -8619,6 +8746,8 @@ export class Daemon extends EventEmitter {
       const unblockedTurn = this.turnReplyGuard.snapshot();
       if (unblockedTurn && unblockedTurn.phase === "awaiting") this.maybeProxyReplyOnTurnEnd(pane);
     }
+    this.observeSafeguardPane(snapshot.state, pane);
+    if (this.safeguardHold && snapshot.state === "idle") this.reconcileSafeguard();
     this.noteWorkSeen(snapshot, pane);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
@@ -8669,7 +8798,7 @@ export class Daemon extends EventEmitter {
     if (snapshot.state === "idle" && previous !== "idle") {
       // Claude can return to idle without having sent the input. Publish the real pane state
       // while keeping that input pending for the operator.
-      const acceptedIdle = !this.claudeSessionIssue() && this.pendingWork.recordIdle(snapshot.observedAt);
+      const acceptedIdle = !this.safeguardHold && !this.claudeSessionIssue() && this.pendingWork.recordIdle(snapshot.observedAt);
       // The turn is over. A transcript can end on a tool_use with no matching
       // tool_result (interrupted, crashed, cancelled), which would otherwise leave
       // the last tool pinned to the progress line for the rest of the session.
@@ -8734,7 +8863,7 @@ export class Daemon extends EventEmitter {
     // fleet just woke for queued work, or one with a submission in flight, must
     // not be put back to sleep before that work reaches it. The auth-deferred
     // pause above and operator pauses never consult it.
-    if (!this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
+    if (!this.safeguardHold && !this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
       && !this.workLeaseActive()
       // M-5708: not while a prompt waits for a person. pauseInner reads the screen again; this only keeps the request from repeating.
       && !(typeof pane === "string" && this.promptWaitsForPerson(pane))) {
@@ -8828,7 +8957,7 @@ export class Daemon extends EventEmitter {
     // writing a marker would re-inject a continuation for a finished turn.
     // #3030: a message only queued in the busy CLI has not started a turn: the interrupted turn is still the running one,
     // and a queued message lost to a restart is the hand-off record's to redeliver, not a continuation's.
-    if (!this.claudeSessionIssue() && !armed.target.hubRoute && !this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
+    if (!this.safeguardHold && !this.claudeSessionIssue() && !armed.target.hubRoute && !this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
       const resumeBackend = this.config.backend ?? this.backend?.binaryName ?? this.runtimeIdentity?.backend;
       const resumeCwd = this.config.working_directory ?? "";
       writeInFlightTurnMarker(this.instanceDir, {
@@ -8983,7 +9112,7 @@ export class Daemon extends EventEmitter {
    * idle; anything else dissolves the confirmation and leaves the turn armed.
    */
   private maybeConfirmReplyGuardIdle(pane?: string): void {
-    if (this.claudeSessionIssue()) return;
+    if (this.safeguardHold || this.claudeSessionIssue()) return;
     const pending = this.replyGuardIdleConfirm;
     // #1377: if a successful settle already cleared the confirmation window,
     // check if completionDelivered became true — if so, complete the guard
@@ -9008,7 +9137,7 @@ export class Daemon extends EventEmitter {
 
   private maybeProxyReplyOnTurnEnd(pane?: string, confirmed = false): void {
     const turn = this.turnReplyGuard.snapshot();
-    if (!turn || this.isPaused || this.claudeSessionIssue()) return;
+    if (!turn || this.isPaused || this.safeguardHold || this.claudeSessionIssue()) return;
 
     if (turn.completionDelivered) {
       if (turn.phase === "recovering") {
@@ -9503,11 +9632,18 @@ export class Daemon extends EventEmitter {
     };
     // M-4086: a record accepted from a later launch is read against that launch's model, never the first one's.
     const followLaunch = (observer: ClaudeModelObserver) => observer.relaunch(this.backend?.modelObservationLaunch?.()?.model);
+    monitor.on("claude_safeguard_stop", (error: ClaudeSafeguardError) => {
+      if (this.transcriptMonitor !== monitor || !ownsLaunch() || source || !this.isClaudeCodeBackend() ||
+          this.deliveryWritesStopping || this.startupAborted) return;
+      // The monitor has already matched this stop to the current launch and session.
+      if (this.safeguardHold && this.safeguardHold.session !== error.session) this.releaseObsoleteSafeguard(this.safeguardHold);
+      this.holdClaudeSafeguard(error);
+    });
     monitor.on("claude_session_refused", (session: string, since: number) => {
       if (this.transcriptMonitor !== monitor || !ownsLaunch() ||
           !this.isClaudeCodeBackend() || this.deliveryWritesStopping || this.startupAborted ||
           (source && (!modelCurrent() || source.modelObservationSession?.() !== session))) return;
-      if (this.claudeSessionIssue()) return;
+      if (this.safeguardHold || this.claudeSessionIssue()) return;
       this.refusedClaudeSession = { generation: this.spawnGeneration, session, since };
       this.pendingWork.recordInbound();
       this.clearReplyGuardConfirm();
@@ -10439,7 +10575,7 @@ export class Daemon extends EventEmitter {
     // scan forever. The notification is also useless — it offers Restart/Wait
     // and asks General for help, but only the user re-logging in fixes this, and
     // they have already been told exactly that by the auth alert.
-    if (this.authFailureUnresolved) {
+    if (this.safeguardHold || this.authFailureUnresolved) {
       this.logger.debug(diagnostic, "Suppressing stuck notification — unresolved auth failure (re-login required)");
       return;
     }
@@ -11558,6 +11694,7 @@ export class Daemon extends EventEmitter {
       || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery())
       || this.hubInputWithdrawn(opts?.hubQuestion ?? opts?.withdrawnWith);
     if (cancelled() || this.stormWindow?.isStopped()) return false;
+    if (this.safeguardHold && !await this.waitForSafeguard(cancelled, status)) return false;
     const admittedReceiptId=opts?.humanMeta?.verification_id??opts?.humanVerificationId;
     const admittedInputId=opts?.requestContextInputId??(admittedReceiptId?`human:${admittedReceiptId}`:opts?.durableAttempt?`delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}`:null);
     // Captured once for this input, before waiting. An ended steer never turns into a fresh owner root.
@@ -11632,7 +11769,7 @@ export class Daemon extends EventEmitter {
     let handOffWireTooLong = false;
     const waitStop = async (): Promise<boolean> => {
       if (cancelled()) return true;
-      if (!handOffEligible || handOffWireTooLong || !gateWindowId || performance.now() - handOffCheckedAt < HANDOFF_RECHECK_MS) return false;
+      if (this.safeguardHold || !handOffEligible || handOffWireTooLong || !gateWindowId || performance.now() - handOffCheckedAt < HANDOFF_RECHECK_MS) return false;
       handOffCheckedAt = performance.now();
       return (await this.paneReadinessForDelivery(gateWindowId)) === "busy" && await handOffAdmissible() && !cancelled();
     };
@@ -11737,7 +11874,8 @@ export class Daemon extends EventEmitter {
     // it clears by itself and closes a repaint race immediately before paste.
     let hubContactCurrent: (() => boolean) | undefined;
     for (let round = 0; ; round++) {
-      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "dialog" | "spawn-started" | "request-context-held" | "handoff-wire-too-long" | KiroPendingDelivery> => {
+      if (this.safeguardHold && !await this.waitForSafeguard(cancelled, status)) return false;
+      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "safeguard" | "dialog" | "spawn-started" | "request-context-held" | "handoff-wire-too-long" | KiroPendingDelivery> => {
         if (cancelled()) return false;
         if (this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted) return "request-context-held";
         // A spawn that started after the settle wait above invalidates the
@@ -11748,6 +11886,7 @@ export class Daemon extends EventEmitter {
         // here (startup dismissal needs this lock) — back out and redo the
         // delivery from the top, where the settle wait runs again outside it.
         if (!settledClean || settleGeneration !== this.spawnGeneration || this.spawning) return "spawn-started";
+        if (this.safeguardHold) return "safeguard";
         if (this.refuseBlockedDelivery(verdict, status, formatted)) return false;
         // The Fleet arms the in-memory restriction immediately and confirms its
         // durable write before this pane's final readiness check and first paste.
@@ -11787,13 +11926,13 @@ export class Daemon extends EventEmitter {
         const writeCurrent = () => !cancelled()
           && (hubContactCurrent?.() ?? true)
           && (!this.requestContextAdmission || admissionCurrent() && (this.requestContextAdmission.available(continuation) || !!verdict.paneWriteStarted || !!verdict.durableBeginCommitted))
-          && !this.claudeSessionIssue() && !this.staleAuthIssue()
+          && !this.safeguardHold && !this.claudeSessionIssue() && !this.staleAuthIssue()
           && !this.deliveryWritesStopping
           && !this.runtimeMonitorsFrozen
           && !this.spawning
           && settleGeneration === this.spawnGeneration
           && settleFence === this.launchFenceEpoch;
-        const stale = () => this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted
+        const stale = () => this.safeguardHold && !verdict.paneWriteStarted ? "safeguard" as const : this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted
           ? "request-context-held" as const : this.spawning || settleGeneration !== this.spawnGeneration ? "spawn-started" as const : false;
         const residue = await this.clearRestoredInputDraft(handingOffToNativeQueue, writeCurrent);
         if (residue === "stale") return stale();
@@ -11852,6 +11991,7 @@ export class Daemon extends EventEmitter {
         // Fenced before its first write: not attempted — redo after a spawn, else drop without a ❌.
         return written === false && verdict.fenced ? stale() : written;
       });
+      if (outcome === "safeguard") { round--; continue; }
       if (outcome === "handoff-wire-too-long") {
         handOffWireTooLong = true;
         handingOffToNativeQueue = false;
@@ -13188,7 +13328,7 @@ export class Daemon extends EventEmitter {
    * pane proves nothing. The silence gate comes first and costs no capture.
    */
   private async paneReadinessForDelivery(windowId: string): Promise<"ready" | "busy" | "dialog" | "transient" | "unknown"> {
-    if (this.claudeSessionIssue() || this.staleAuthIssue()) { this.resetFooterFallback(); return "dialog"; }
+    if (this.safeguardHold || this.claudeSessionIssue() || this.staleAuthIssue()) { this.resetFooterFallback(); return "dialog"; }
     // Each early return below is the pane seen outside the footer-fallback
     // candidate state, and never reaches deliveryInputReadyPane: reset here.
     if (!this.isPaneIdleForDelivery(windowId)) { this.resetFooterFallback(); return "busy"; }
@@ -13254,17 +13394,24 @@ export class Daemon extends EventEmitter {
     // Every backend polls: readiness now also means "no blocking dialog on
     // screen", and a dialog disappears without any output edge the silence
     // gate could see.
-    const deadline = Date.now() + timeoutMs;
+    let deadline = Date.now() + timeoutMs;
     const bottomGated = this.backend?.dropsEnterWhileBusy?.() === true
       || this.needsStartupInputProof();
     let unknownStreak = 0;
     let transientBudget: ReturnType<Daemon["transientProgressBudget"]> | null = null;
     for (;;) {
+      if (this.safeguardHold) {
+        const paused = Date.now();
+        const epoch = this.deliveryEpoch;
+        if (!await this.waitForSafeguard(() => !this.isDeliveryEpochCurrent(epoch))) return false;
+        deadline += Date.now() - paused;
+      }
       const remaining = deadline - Date.now();
       if (remaining <= 0) return false;
       const idle = stop ? await this.waitForPaneIdleForDelivery(windowId, remaining, stop)
         : await this.waitForPaneIdleForDelivery(windowId, remaining);
       if (idle !== true) return idle;
+      if (this.safeguardHold) continue;
       // M-2267: a person left the pane in a tmux mode (copy-mode): its keys would go to the mode. Hold — never take the
       // pane out of it — and look again; the delivery goes once the mode ends (or this wait's own deadline).
       if (await this.paneInTmuxMode("readiness")) {
@@ -14269,6 +14416,7 @@ export class Daemon extends EventEmitter {
       : undefined;
     const steerCurrent = () => (!stillCurrent || stillCurrent()) && !this.deliveryWritesStopping
       && this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite;
+    if (this.safeguardHold) return false;
     // Alpha (S-36, Prism #2989 P2): a NATIVE pane keeps #2958's pre-paste owner fence through the initial Enter and every
     // retry Enter (a pane replaced while the paste awaits never takes this delivery's Enter). An exact Hub reply
     // recovery keeps that same caller fence on tmux too: an ACK or cancellation during paste-settle retires its Enter.
@@ -15582,12 +15730,16 @@ export class Daemon extends EventEmitter {
   private async submitSystemPaste(text: string, label: string, guard?: { current: () => boolean; accept: (pane: string) => boolean; beforePaste?: () => boolean }, admission?: () => void, pasteOutcome?: (outcome: "possibly-sent" | "not-sent") => void): Promise<boolean> {
     // Alpha (S-36, Prism #2989 P2): a NATIVE pane's system paste keeps the pane owner from before its first await
     // (#2958's fence, reverted on main for tmux panes) — a pane replaced while the paste awaits never takes its Enter.
+    if (this.safeguardHold && label !== "safeguard-retry") return false;
     const native = !!this.nativePaneLifecycle;
     const ownerTmux = this.tmux, ownerGeneration = this.spawnGeneration, ownerFence = this.launchFenceEpoch;
     const ownerWindow = native ? ownerTmux?.getWindowId() : undefined;
     const owner = () => !native || (!!ownerTmux && !!ownerWindow && this.tmux === ownerTmux && ownerTmux.getWindowId() === ownerWindow
       && this.spawnGeneration === ownerGeneration && this.launchFenceEpoch === ownerFence && !this.deliveryWritesStopping);
-    const current = guard || admission || native ? () => { admission?.(); return owner() && (guard?.current() ?? true); } : undefined;
+    const current = guard || admission || native || this.isClaudeCodeBackend() ? () => {
+      admission?.();
+      return (!this.safeguardHold || label === "safeguard-retry") && owner() && (guard?.current() ?? true);
+    } : undefined;
     if (current && !current()) return false;
     if (!this.tmux) return false;
     // The capacity nudge goes on with the agent's own turn; every other text here is AgEnD's housekeeping.
@@ -16532,7 +16684,8 @@ export class Daemon extends EventEmitter {
       effort: (this.config as InstanceConfig & { effort?: string }).effort,
       kiroUi: this.config.kiro_ui,
       skipResume: this.skipResume,
-      ...(this.cliRepairSessionId ? { resumeSessionId: this.cliRepairSessionId } : {}),
+      ...(this.cliRepairSessionId ? { resumeSessionId: this.cliRepairSessionId } :
+        this.safeguardHold && !this.safeguardHold.paneOnly ? { resumeSessionId: this.safeguardHold.session } : {}),
       instructions,
       agentMode: isCliMode ? "cli" : "mcp",
       agentPort: isCliMode ? agentPort : undefined,
@@ -16818,6 +16971,7 @@ export class Daemon extends EventEmitter {
     this.startupAdmission?.(); this.setAsideForeignSession();
     // A crash-loop-resume boot should attempt resume even though skipResume is false:
     // bootCrashLoopResume set at boot means we had a crash loop but try resume first.
+    const priorHold = this.safeguardHold;
     const attemptedResume = !this.skipResume;
     // A resume launch may get a longer budget than a fresh one (kiro: the
     // conversation must come back from the backend before anything paints).
@@ -16976,6 +17130,9 @@ export class Daemon extends EventEmitter {
     if (this.skipResume && this.config.agent_nonce && existsSync(join(this.instanceDir, "conversion-fresh"))) {
       unlinkSync(join(this.instanceDir, "conversion-fresh"));
     }
+    // A successful fresh spawn can have no statusline until its first prompt.
+    // Use the actual launch mode (a retained General can override skipResume).
+    if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or

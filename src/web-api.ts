@@ -981,6 +981,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
   /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
   saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string; text?: string }>;
+  resolveClaudeSafeguard?(id: string, action: "models" | "switch" | "rewind", model: string,
+    authorized: () => boolean): Promise<{ models?: { id: string; label?: string }[]; ok?: boolean; backup?: string } | null>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -5070,6 +5072,32 @@ export function handleWebRequest(
       const out = await ctx.saveHubPolicyChoice(agent, id, level, () => ctx.contactActor?.(req, url) ?? null);
       json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true, ...(out.text ? { text: out.text } : {}) } : { error: out.code }) });
     })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
+    return true;
+  }
+  if (method === "POST" && path === "/ui/needs/claude-safeguard") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const first = prefsViewer(req, url, ctx);
+    const authorized = () => {
+      const v = prefsViewer(req, url, ctx);
+      return !!first?.epoch && v?.epoch === first.epoch && v.via === "session" && !!v.person &&
+        v.person === first.person && !v.guest && v.canWrite && !linkRestricted(req, url, ctx);
+    };
+    if (!authorized()) { json(res, 403, {}); return true; }
+    (async () => {
+      let body;
+      try { body = await parseBody(req); } catch { json(res, 400, {}); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      const { id, action, model, confirmed } = body ?? {};
+      if (typeof id !== "string" || id.length > 250 || !id.startsWith("safeguard:") ||
+          (action !== "models" && action !== "switch" && action !== "rewind") || (action === "rewind" && confirmed !== true) ||
+          (action === "switch" && (typeof model !== "string" || !model || model.length > 200))) {
+        json(res, 400, {}); return;
+      }
+      if (!authorized()) { json(res, 403, {}); return; }
+      const result = await ctx.resolveClaudeSafeguard?.(id, action, action === "switch" && typeof model === "string" ? model : "", authorized);
+      if (!authorized()) { json(res, 403, {}); return; }
+      json(res, result ? 200 : 409, result ?? {});
+    })().catch(() => { if (!res.headersSent) json(res, 500, {}); });
     return true;
   }
   // M-3632: Needs you → "Try again" on held Hub work: back through the Hub's checks, never a blind delivery.

@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the
+▎ ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ CAPTURE6086 synthetic greeting
+
+● Fixture reply.
+
+∷ Sonnet 5.6's safeguards stopped the response above · continuing once with that noted
+
+● Fixture reply.
+
+∷ API Error: Sonnet 5.6's safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations.
+  Claude Code can't respond to this message with Sonnet 5.6.
+
+  Double press esc to edit your last message, or try a different model with /model.
+
+  You can learn more: https://support.claude.com/en/articles/8106465
+
+  Details: `[frontier_llm]`
+
+  Message ID: msg_1798478182301043566
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

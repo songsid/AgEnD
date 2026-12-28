@@ -149,7 +149,7 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin" | "deliveries_held" | "unsent_text"  // instance
+  | "claude_safeguard" | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin" | "deliveries_held" | "unsent_text"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
@@ -223,6 +223,7 @@ export interface InstanceInput {
   /** The pause marker's reason, for a paused instance; and when it was paused. */
   pauseReason?: string | null;
   /** Process-local login hold, including General/busy agents before a pause completes. */
+  safeguard?: { id: string; since: number; model: string } | null;
   claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
   /** M-4293: Claude recorded that this agent's sign-in ended and no pause holds it (General): detail names the login. */
@@ -416,7 +417,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       items.push({ id: `auth:${inst.name}:${inst.pausedAt ?? 0}`, type: "instance", instance: inst.name, reason: "auth_paused", detail: "", since: inst.pausedAt ?? 0,
         ...(inst.signIn ? { signIn: { backend: inst.signIn.backend, ...(inst.signIn.profile ? { profile: inst.signIn.profile } : {}) } } : {}) });
     }
-    if (inst.modelSwitch) {
+    if (inst.safeguard) {
+      const { id, model, since } = inst.safeguard;
+      items.push({ id: `safeguard:${inst.name}:${id}`, type: "instance", instance: inst.name,
+        reason: "claude_safeguard", detail: model, since });
+    } else if (inst.modelSwitch) {
       items.push({ id: `model:${inst.name}:${inst.modelSwitch.id}`, type: "instance", instance: inst.name, reason: "model_switch",
         modelSwitch: inst.modelSwitch, ...(inst.modelSwitch.baseline ? { quiet: true as const } : {}), detail: `${inst.modelSwitch.original} → ${inst.modelSwitch.served}`, since: inst.modelSwitch.since });
     }

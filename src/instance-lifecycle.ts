@@ -367,6 +367,7 @@ export interface LifecycleContext {
   retireRemoteCard?(name: string, identity: string | null): void;
   /** #1386: an instance's interaction observation, pause or wake changed ("Needs you" recomputes at once, not at its tick). */
   onAttentionChanged?(name: string): void;
+  onSafeguardReleased?(): void;
   /** M-4293: a message kept for after this agent's sign-in (swallowed by the ended login, or held before any write). */
   onSignInHeld?(name: string, held: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }): void;
   /** M-3749: a Claude launch found (or no longer has) MCP servers missing after a profile switch: tell the agent once. */
@@ -1822,6 +1823,11 @@ export class InstanceLifecycle {
 
     daemon.on("instance_interaction", () => this.ctx.onAttentionChanged?.(name));
     // #2822: a usage-limit hold began or ended — Needs you lists it while it lasts.
+    daemon.on("claude_safeguard_stop", ({ model, announce, released }) => {
+      if (released) this.ctx.onSafeguardReleased?.();
+      this.ctx.onAttentionChanged?.(name);
+      if (announce && this.ctx.instanceNoticeRoute?.(name) !== "fallback") this.ctx.notifyInstanceTopic(name, t("needs.reason.claude_safeguard", model));
+    });
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
     // M-4600 (#5372): a claude.ai connector sign-in held for the person began or ended — Needs you lists it while it lasts.

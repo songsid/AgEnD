@@ -1,0 +1,10 @@
+{
+  "continuation": "∷ Sonnet 5.6's safeguards stopped the response above · continuing once with that noted",
+  "fallback": "● Sonnet 5.6's safeguards flagged this message. This sometimes happens with safe, normal conversations. Sonnet 5 is answering instead, or you can edit and retry with Sonnet 5.6.",
+  "message": "∷ API Error: Sonnet 5.6's safeguards flagged this message. Sonnet 5 is answering instead.",
+  "session": "∷ API Error: Sonnet 5.6's safeguards flagged this session yesterday.",
+  "image": "∷ API Error: The flag was for an image.",
+  "otherError": "∷ API Error: 500 Internal server error",
+  "incomplete": "∷ API Error: Sonnet 5 can't help with this.",
+  "quoted": "● API Error: Sonnet 5 can't help with this. Start a new session to continue."
+}

@@ -9,7 +9,7 @@ const visibility = {
   contact_restricted_suggestion: true, hang: false, exited: false, assist: false, question: false,
   permission: false, dangerous_command: false, login: false, dialog: false, grok_free_usage: false,
   terminal_input: false, codex_policy_recourse: false, general_windows_offline: false, general_location_hold: false,
-  model_unavailable: false, model_switch: true, auth_paused: false, stale_auth: false, claude_session_refused: false,
+  model_unavailable: false, model_switch: true, auth_paused: false, stale_auth: false, claude_session_refused: false, claude_safeguard: false,
   crashed: false, usage_limit: false, native_pane_hold: false, backend_missing: false, mcp_missing: true,
   connector_signin: false, delivery_uncertain: false, delivery_failed: false, deliveries_held: false, unsent_text: false, missed_offline: true, task_review: false,
   task_blocked: false, task_stalled: false, backend_signin: false, config_invalid: false, config_fallback: false,

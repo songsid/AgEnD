@@ -1,3 +1,4 @@
+import { cutSafeguardTurn, inspectSafeguardTurn, promptDigest, readSafeguardHold, stoppedSafeguardTurn } from "./claude-safeguard-recovery.js";
 import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
@@ -949,6 +950,7 @@ class CodexRestartDeferred extends Error {}
 
 /** restartSingleInstance's options. `carry` (#1753): a credential-profile switch; its outcome is written into `result`. */
 export interface RestartOpts {
+  safeguard?: { beforeStop(): boolean; stopped(backend: string, profile: string | null): void };
   /** A switch cannot invalidate credentials or stop a CLI if new work arrived in the restart queue. */
   codexIdle?: () => Promise<(() => boolean) | null>;
   /** Internal ownership of a complete migration workflow. Never supplied by tool input. */
@@ -5928,6 +5930,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** Native CLIs are headless: the manager owns the durable delivery generation instead of a tmux daemon. */
   private deliveryBootId(name: string): string | null {
+    // Leave work in the durable queue across a recovery restart.
+    if (this.daemons.get(name)?.claudeSafeguardIssue?.()) return null;
     const config=this.fleetConfig?.instances[name];
     if(isNativeExecInstance(config)){
       if(!this.nativeInstanceRuntime().available(name))return null;
@@ -16610,6 +16614,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // interleaved with the first tears down the window the first just created.
     // Later callers join the in-flight restart instead — its opts win.
     const inFlight = this.restartsInFlight.get(name);
+    if (inFlight && opts?.safeguard) throw new Error("Restart in progress");
     if (inFlight) {
       // Do not let a late explicit caller clear a stop belonging to the
       // automatic flight it would join. That action must be retried afterwards.
@@ -16631,7 +16636,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // spawn gate is taken inside the transition, never the other way round, so
     // the start being waited for can still get its own gate slot.
     // A conditional restart must keep the active agent's credentials usable until its final idle check.
-    if (!opts?.codexIdle) this.lifecycle.invalidate(name);
+    if (!opts?.codexIdle && !opts?.safeguard) this.lifecycle.invalidate(name);
     const gap = { carry: opts?.carry, reached: false };
     this.restartGaps.set(name, gap);
     const run = this.lifecycle.runTransition(name, transition => this.spawnGate.run({
@@ -16734,6 +16739,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const betweenStopAndStart = async (launching: () => { backend: string; profile: string | null }) => {
       // Clearing is synchronous, after the old daemon is stopped and inside
       // this action's serialized transition; an unseen later stop is retained.
+      if (opts?.safeguard) {
+        const { backend, profile } = launching();
+        opts.safeguard.stopped(backend, profile);
+      }
       if (retry) clearSessionOomStopForRetry(this.getInstanceDir(name), retry);
       else assertNoSessionOomStop(this.getInstanceDir(name));
       // #1753: this restart's own carry, or one a caller joined it with before this point (restartSingleInstance).
@@ -16760,6 +16769,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
+    if (opts?.safeguard) {
+      if (!opts.safeguard.beforeStop()) throw new Error("Safeguard hold changed");
+      this.lifecycle.invalidate(name);
+    }
     if (opts?.codexIdle) {
       // The spawn gate and wake slot may have waited behind another task. Re-read
       // the pane here and keep the final synchronous check adjacent to the stop.
@@ -27128,6 +27141,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (held.first) this.notifyInstanceTopic(name, t("delivery.signin_held_person", name, label));
   }
 
+  onSafeguardReleased(): void { this.scheduleDeliveryOutboxPump(); }
+
   onAttentionChanged(name: string): void {
     this.needsPauseCache.delete(name);
     this.needsYou?.poke();
@@ -27252,6 +27267,61 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.needsYou?.poke();
     return { status: code === "closed" || code === "answered" ? 200 : code === "not-found" ? 404 : 503, code };
   }
+  private readonly safeguardActions = new Set<string>();
+
+  async resolveClaudeSafeguard(id: string, action: "models" | "switch" | "rewind", model: string, authorized: () => boolean) {
+    const item = this.needsYouItems().find(i => i.id === id && i.reason === "claude_safeguard");
+    const name = item?.instance;
+    if (!name || !authorized() || this.safeguardActions.has(name) || this.isInstanceRestarting(name)) return null;
+    const agent = this.daemons.get(name), hold = agent?.claudeSafeguardIssue?.();
+    if (!agent || !hold || id !== `safeguard:${name}:${hold.id}` || this.instanceRunsAcp(name)) return null;
+    const source = agent.subagentSource();
+    if (!source || source.backend !== "claude-code" || source.sessionId !== hold.session) return null;
+    const same = () => authorized() && this.daemons.get(name) === agent && agent.claudeSafeguardIssue?.()?.id === hold.id
+      && agent.subagentSource()?.owner === source.owner && agent.subagentSource()?.path === source.path;
+    this.safeguardActions.add(name);
+    try {
+      if (action !== "rewind") {
+        const catalog = await this.listModelCatalog({ instanceName: name });
+        if (!same() || catalog.backend !== "claude-code") return null;
+        const key = (s: string) => s.toLowerCase().replace(/^claude[ -]/, "").replace(/[^a-z0-9]/g, "");
+        const models = catalog.models.filter(m => m.id !== catalog.current_model &&
+          !["default", key(hold.model)].includes(key(m.id)) && key(m.label || m.id) !== key(hold.model))
+          .map(({ id, label }) => ({ id, label }));
+        if (action === "models") return { models };
+        if (!models.some(m => m.id === model)) return null;
+      }
+      const dir = this.getInstanceDir(name);
+      const turn = action === "rewind" || hold.retryHash && !hold.paneOnly
+        ? inspectSafeguardTurn(source.root, source.path, hold) : null;
+      const text = action === "switch" && turn?.promptText && promptDigest(turn.promptText) === hold.retryHash ? turn.promptText : "";
+      const profile = instanceCredentialProfile(agent.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
+      let prepared = false, backup = "";
+      await this.restartSingleInstance(name, { ownerCurrent: same, safeguard: {
+        beforeStop: same,
+        stopped: (backend, nextProfile) => {
+          // Always let the replacement come up held if recovery fails.
+          try {
+            if (!authorized() || backend !== "claude-code" || profile !== nextProfile || readSafeguardHold(dir)?.id !== hold.id) return;
+            if (action === "rewind" && turn) backup = cutSafeguardTurn(dir, turn, hold);
+            else if (action === "switch") {
+              if (turn) stoppedSafeguardTurn(dir, turn, hold);
+              if (!this.persistInstanceModel(name, model)) return;
+            } else return;
+            prepared = true;
+          } catch (err) { this.logger.warn({ err, name }, "Safeguard recovery left delivery held"); }
+        },
+      } });
+      const next = this.daemons.get(name);
+      if (!prepared || !next || next === agent || action === "switch" && next.getConfigSnapshot().model !== model) return null;
+      const ok = await next.finishSafeguardRecovery?.(hold.id, hold.session, text, () => authorized() && this.daemons.get(name) === next);
+      if (!ok) return null;
+      this.onAttentionChanged(name);
+      this.scheduleDeliveryOutboxPump();
+      return { ok, backup };
+    } finally { this.safeguardActions.delete(name); }
+  }
+
   retryHubHeld(itemId: string): { status: 200 | 404 | 409; code: "queued" | "not-found" | "not-retryable" } {
     const id = itemId.startsWith("hub:") ? itemId.slice(4) : itemId;
     if (!this.hubHeldRetry || !id.startsWith("hold:")) return { status: 404, code: "not-found" };
@@ -27594,6 +27664,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         kiroCompatibility: this.kiroCompatibilityHolds?.get(name),
         backendMissing: this.missingBinaryHold(name),
         pauseReason, pausedAt,
+        safeguard: this.daemons.get(name)?.claudeSafeguardIssue?.(),
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,

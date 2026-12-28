@@ -14,6 +14,7 @@ import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageCla
 import type { ContactGuardStatus } from "../contact-auth-types.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { isClaudeMainRecord } from "../claude-model-observation.js";
 import { connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
@@ -756,6 +757,23 @@ function lastTranscriptEntry<T>(transcript: string, hint: string, pick: (entry: 
     return null;
   } catch { return "unreadable"; } finally { closeSync(fd); }
 }
+// A terminal rewind can remove the original error entirely. Require positive
+// evidence of newer conversation activity, never just a missing error or file.
+export function claudeConversationContinued(path: string, hold: { session: string; id: string; since: number }): boolean {
+  return lastTranscriptEntry(path, '"message"', row => {
+    if (row.uuid === hold.id) return false;
+    if (row.type !== "user" && row.type !== "assistant") return;
+    if (!isClaudeMainRecord({ ...row, isApiErrorMessage: false })) return;
+    if (row.isApiErrorMessage || row.sessionId !== hold.session || (row.session_id && row.session_id !== hold.session)) return false;
+    const msg = row.message as { role?: string; content?: unknown; stop_reason?: string } | undefined;
+    if (!msg || msg.role !== row.type || msg.stop_reason === "refusal") return false;
+    const content = msg.content;
+    if (!(typeof content === "string" && content.length || Array.isArray(content) &&
+        content.some(b => b?.type === "text" && b.text || b?.type === "image"))) return;
+    return typeof row.uuid === "string" && !!row.uuid && typeof row.timestamp === "string" && Date.parse(row.timestamp) > hold.since;
+  }) === true;
+}
+
 /**
  * The session's current title: the last `custom-title` entry in its transcript (the CLI writes it again as the session
  * goes on, so it is near the end); null when it has none; "unreadable" as lastTranscriptEntry.

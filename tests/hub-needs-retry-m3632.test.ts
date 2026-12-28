@@ -201,3 +201,22 @@ describe("private Hub owner decisions", () => {
     expect(c.decideOwnerQuestion).toHaveBeenCalledTimes(mode === "same" ? 1 : 0);
   });
 });
+
+describe("#6086 safeguard recovery requires an administrator and explicit confirmation", () => {
+  it.each(["admin", "read", "guest"] as const)("checks the %s session on the server", async tier => {
+    const store = new WebSessionStore();
+    const s = store.create({ tier, surface: "local", label: "t", tokenEpoch: tokenEpoch(token),
+      ...(tier === "guest" ? { owner: { adapterId: "dc", userId: "guest-6086" } } : {}) });
+    const c = ctx(store);
+    c.resolveClaudeSafeguard = vi.fn(async () => ({ ok: true }));
+    for (const confirmed of [false, true]) {
+      const r = request("/ui/needs/claude-safeguard", "POST", { cookie: `agend_session=${s.sessionId}`, origin: local, "x-agend-csrf": csrfTokenFor(s.sessionId) });
+      handleWebRequest(r.req as never, r.res as never, new URL(r.req.url, local), c);
+      r.feed({ id: "safeguard:worker:stop", action: "rewind", confirmed });
+      await flush();
+      if (tier === "admin") expect(r.status()).toBe(confirmed ? 200 : 400);
+      else expect(r.status()).toBeGreaterThanOrEqual(400);
+      expect(c.resolveClaudeSafeguard).toHaveBeenCalledTimes(tier === "admin" && confirmed ? 1 : 0);
+    }
+  });
+});

@@ -270,3 +270,15 @@ it("projects the Claude session refusal for a running agent until its session is
   hold = null; fm.needsYou.recompute();
   expect(fm.needsYouItems().some((item: any) => item.reason === "claude_session_refused")).toBe(false);
 });
+
+it("keeps one safeguard stop on the idle agent without publishing the transcript or backup path", async () => {
+  const { fm } = fleet();
+  const hold = { id: "stop", model: "Sonnet 5.6", since: 1000, backup: "private-path" };
+  fm.lifecycle.daemons.set("gen", { getProcessStatus: () => "running", isPaused: false, getInteractionSnapshot: () => null,
+    getInstanceState: () => "idle", claudeSafeguardIssue: () => hold, bootId: "held" });
+  expect(fm.deliveryBootId("gen")).toBeNull();
+  fm.startNeedsYou(); await flush(); fm.needsYou.recompute();
+  const items = fm.needsYouItems().filter((i: any) => i.reason === "claude_safeguard");
+  expect(items).toEqual([expect.objectContaining({ instance: "gen", detail: hold.model, since: hold.since, id: "safeguard:gen:stop" })]);
+  expect(JSON.stringify(items)).not.toContain(hold.backup);
+});

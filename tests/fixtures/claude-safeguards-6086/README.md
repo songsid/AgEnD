@@ -1,0 +1,3 @@
+The 2.1.358 files come from Claude Code with a loopback Messages API returning a scripted refusal to a synthetic greeting. The switch-stop case exhausted the automatic fallback. The message case had model fallback disabled for that isolated run. Screens have trailing whitespace removed. JSONL excerpts keep the initial prompt, notices and final error, omitting unrelated rows and metadata. Only the synthetic prompt is included.
+
+The session and image examples are **reconstructions** from the reported screen text and CLI string constants, using the captured prompt footer. Neither wording was reproduced offline. The near misses are synthetic except for the switch and continuation lines taken from the first capture.
