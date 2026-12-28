@@ -1020,7 +1020,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   removeInstanceAndTopic?(name: string, authorization: ExplicitInstanceRemoval, opts: { deleteTopic: boolean; execution?: SettingsExecution }): Promise<TopicDeleteOutcome>;
   lastInboundUser: Map<string, string>;
   saveFleetConfig(): void;
-  readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution): Promise<void> };
+  readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution, toolSetCaller?: string, originCaller?: string, deployedBy?: string, exact?: undefined, deploymentCreator?: undefined, subTopic?: undefined, firstGeneral?: boolean): Promise<void> };
   connectIpcToInstance(name: string): Promise<void>;
   /**
    * M-4320 (#5053): the Muse door's owner service with the calling token's
@@ -4142,17 +4142,28 @@ export function handleWebRequest(
     return true;
   }
 
-  // M-5487: setup's last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
+  // M-5487 / M-5771: setup's guide & last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
   // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
-  // POST …/later puts the dashboard's card away for good on this computer. `lang` words the line for the page that asks.
-  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || (path === "/ui/setup-check/later" && method === "POST")) {
+  // POST …/later puts the dashboard's card away for good on this computer (Settings keeps the way back).
+  // POST …/dismiss hides the post-answer "What General can do" starter panel for good. `lang` words the line for the page that asks.
+  if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || ((path === "/ui/setup-check/later" || path === "/ui/setup-check/dismiss") && method === "POST")) {
     req.resume();
     if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
     if (path.endsWith("/later")) { check.later(); statusChanged(ctx); }   // every open page, and one reloaded right away, knows it at once
+    if (path.endsWith("/dismiss")) { check.dismiss?.(); statusChanged(ctx); }
     const view = path === "/ui/setup-check" && method === "POST" ? check.start(url.searchParams.get("agent") ?? undefined) : check.view();
-    json(res, 200, { ...view, line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view), later: check.putAway });
+    const tool = check.toolView?.() ?? null;
+    const agent = "agent" in view ? view.agent : null;
+    json(res, 200, {
+      ...view,
+      line: setupLine(url.searchParams.get("lang") === "zh-TW" ? "zh-TW" : "en", view),
+      later: check.putAway,
+      dismissed: check.dismissed === true,
+      ...(tool ? { tool } : {}),
+      isGeneral: check.agentIsGeneral?.(agent) ?? (agent === "general"),
+    });
     return true;
   }
 
@@ -5471,6 +5482,7 @@ export function handleWebRequest(
         const body = await parseBody(req);
         if (!permitWebContinuation(req, res, ctx)) return;
         if (body?.runtime === "windows") { await createNativeInstance(req,res,url,ctx,body); return; }
+        const firstGeneral = body?.first_general === true && Object.keys(ctx.fleetConfig?.instances ?? {}).length === 0;
         const v = validateArgs(CreateInstanceArgs, body, "create_instance");
         if (!v.ok) { json(res, 400, { error: v.error }); return; }
         // The account the form picked for this host's CLI: checked here, before anything is created, and written as the
@@ -5478,6 +5490,7 @@ export function handleWebRequest(
         const account = resolveCreateAccount(ctx.dataDir, v.data as Record<string, unknown>, ctx.fleetConfig?.defaults?.backend);
         if (!account.ok) { const { ok: _ok, status, ...rest } = account; json(res, status, rest); return; }
         delete (v.data as Record<string, unknown>).credentialProfile;
+        delete (v.data as Record<string, unknown>).first_general;
         if (account.backendOptions) v.data.backend_options = account.backendOptions;
         // How the new agent runs (#3731): `cli_adapter`, judged against the backend it will use.
         const adapterFields = createInstanceAdapterFields(v.data, ctx.fleetConfig?.defaults?.backend);
@@ -5487,7 +5500,8 @@ export function handleWebRequest(
         let error: string | undefined;
         const respond = (r: unknown, e?: string): void => { result = r; error = e; };
         const execution = settingsRequestExecution(req);
-        if (execution) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution);
+        if (firstGeneral) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution, undefined, undefined, undefined, undefined, undefined, undefined, true);
+        else if (execution) await ctx.lifecycle.handleCreate(createArgs, respond, undefined, execution);
         else await ctx.lifecycle.handleCreate(createArgs, respond);
         if (error) {
           json(res, 400, { error });
