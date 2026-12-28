@@ -33,6 +33,8 @@ export interface AuthorizationOwner { adapterId: string; userId: string }
 
 /** M-4333: a live card as kept on disk. Wall-clock times only (a monotonic clock does not survive a restart). */
 export interface PersistedAuthorizationCard {
+  /** Private-code guest sign-in notice. Never a restorable guest challenge. */
+  guestNotice?: true;
   nonce: string;
   handle: string;
   owner: AuthorizationOwner;
@@ -52,7 +54,7 @@ export interface AuthorizationCardStore {
   save(cards: PersistedAuthorizationCard[]): void;
 }
 
-/** At most this many live cards kept (one per signed-in session, as the authorizations). */
+/** Live card limit per tier. Guest traffic must leave administrator capacity available. */
 export const AUTHORIZATION_CARDS_MAX = 256;
 const PEERS: readonly string[] = ["loopback", "lan", "named_link", "quick_link"];
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -83,13 +85,18 @@ export function fileAuthorizationCardStore(path: string, log: { warn(obj: object
       try {
         const v = JSON.parse(raw) as { v?: unknown; cards?: unknown };
         if (v.v !== 1 || !Array.isArray(v.cards)) return [];
-        return v.cards.slice(0, AUTHORIZATION_CARDS_MAX).filter(validCard).map(c => ({ nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId },
+        return v.cards.slice(0, 2 * AUTHORIZATION_CARDS_MAX).filter(validCard).map(c => ({
+          ...(c.state === "confirmed" && c.guestNotice === true ? { guestNotice: true as const } : {}),
+          nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId },
           label: c.label, peer: c.peer, state: c.state, where: { chatId: c.where.chatId, messageId: c.where.messageId },
           ...(c.state === "pending" ? { expiresAtWall: c.expiresAtWall } : { until: c.until }) }));
       } catch { log.warn({ path }, "Web authorization cards unreadable; none are kept"); return []; }
     },
     save(cards) {
-      atomicWriteFileSync(path, JSON.stringify({ v: 1, cards: cards.slice(-AUTHORIZATION_CARDS_MAX) }) + "\n", { mode: 0o600 });
+      // Preserve Not me across restarts without guest notices evicting administrator cards.
+      const admins = cards.filter(c => !c.guestNotice).slice(-AUTHORIZATION_CARDS_MAX);
+      const guests = cards.filter(c => c.guestNotice).slice(-AUTHORIZATION_CARDS_MAX);
+      atomicWriteFileSync(path, JSON.stringify({ v: 1, cards: [...admins, ...guests] }) + "\n", { mode: 0o600 });
     },
   };
 }
@@ -101,6 +108,7 @@ interface GuestChallenge {
   until: number;
 }
 interface Card {
+  guestNotice?: true;
   guestChallenge?: GuestChallenge;
   nonce: string;
   handle: string;
@@ -194,7 +202,7 @@ export class SessionAuthorizationRequests {
     const wall = this.deps.wallNow();
     for (const p of cards) {
       if (this.byNonce.has(p.nonce)) continue;
-      const c: Card = { nonce: p.nonce, handle: p.handle, owner: { ...p.owner }, label: p.label, peer: p.peer, state: p.state, where: { ...p.where },
+      const c: Card = { ...(p.guestNotice ? { guestNotice: true } : {}), nonce: p.nonce, handle: p.handle, owner: { ...p.owner }, label: p.label, peer: p.peer, state: p.state, where: { ...p.where },
         expiresAt: this.deps.now() + Math.max(0, (p.expiresAtWall ?? wall) - wall), ...(p.until !== undefined ? { until: p.until } : {}) };
       this.byNonce.set(c.nonce, c);
       if (c.state === "pending") {
@@ -216,7 +224,7 @@ export class SessionAuthorizationRequests {
     for (const c of this.byNonce.values()) {
       // Guest challenges are bound to this boot. Never restore one as an admin challenge.
       if (c.guestChallenge || !c.where || (c.state !== "pending" && c.state !== "confirmed")) continue;
-      cards.push({ nonce: c.nonce, handle: c.handle, owner: { ...c.owner }, label: c.label, peer: c.peer, state: c.state, where: { ...c.where },
+      cards.push({ ...(c.guestNotice ? { guestNotice: true } : {}), nonce: c.nonce, handle: c.handle, owner: { ...c.owner }, label: c.label, peer: c.peer, state: c.state, where: { ...c.where },
         ...(c.state === "pending" ? { expiresAtWall: this.deps.wallNow() + Math.max(0, c.expiresAt - this.deps.now()) } : { until: c.until }) });
     }
     try { this.deps.store.save(cards); } catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web authorization cards could not be saved"); }
@@ -272,7 +280,12 @@ export class SessionAuthorizationRequests {
     const key = `${input.owner.adapterId}:${input.owner.userId}`;
     const recent = this.recentAsks(key);
     if (recent.length >= AUTHORIZATION_ASKS_PER_HOUR) return { ok: false, refusal: "rate_limited", retryAfterMs: Math.max(0, recent[0]! + HOUR_MS - this.deps.now()) };
-    if (this.byNonce.size >= AUTHORIZATION_CARDS_MAX) return { ok: false, refusal: "rate_limited", retryAfterMs: AUTHORIZATION_CARD_TTL_MS };
+    let used = 0;
+    for (const card of this.byNonce.values()) {
+      const guest = card.guestChallenge !== undefined || card.guestNotice === true;
+      if (guest === (input.guestChallenge !== undefined)) used++;
+    }
+    if (used >= AUTHORIZATION_CARDS_MAX) return { ok: false, refusal: "rate_limited", retryAfterMs: AUTHORIZATION_CARD_TTL_MS };
     recent.push(this.deps.now());
     this.asks.set(key, recent);
     const c: Card = { nonce: randomBytes(16).toString("hex"), handle: input.handle, owner: { ...input.owner }, label: input.label, peer: input.peer,
@@ -289,6 +302,7 @@ export class SessionAuthorizationRequests {
     } catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web authorization card could not be sent"); }
     if (!where) {
       this.forget(c);
+      this.byNonce.delete(c.nonce);
       if (!c.guestChallenge) try { await this.deps.sendGeneralHint(c.owner, this.deps.text.generalHint()); } catch { /* best effort: the app says why */ }
       this.deps.event("session_authorization_failed", { session: c.handle, actor: key, peer: c.peer, reason: "dm_unavailable" });
       return { ok: false, refusal: "dm_unavailable" };
@@ -311,7 +325,7 @@ export class SessionAuthorizationRequests {
   async noteAuthorized(input: { handle: string; owner: AuthorizationOwner; label: string; peer: WebPeer; until: number; guest?: boolean }): Promise<{ sent: boolean }> {
     const key = `${input.owner.adapterId}:${input.owner.userId}`;
     const c: Card = { nonce: randomBytes(16).toString("hex"), handle: input.handle, owner: { ...input.owner }, label: input.label, peer: input.peer,
-      expiresAt: this.deps.now(), state: "confirmed", where: null, until: input.until };
+      ...(input.guest ? { guestNotice: true } : {}), expiresAt: this.deps.now(), state: "confirmed", where: null, until: input.until };
     let where: { chatId: string; messageId: string } | null = null;
     try { where = await this.deps.sendDirect(c.owner, this.deps.text.signedIn({ label: c.label, peer: c.peer, until: input.until, ...(input.guest ? { guest: true } : {}) }), this.choices(c, false)); }
     catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web sign-in notice could not be sent"); }

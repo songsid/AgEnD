@@ -18,7 +18,7 @@ vi.mock("node:inspector", () => ({ Session: class { constructor() { throw Error(
 vi.mock("../src/backend/index.js", async original => ({ ...await original<typeof import("../src/backend/index.js")>(), createBackend: () => { throw Error("No backend"); } }));
 vi.mock("../src/tmux-manager.js", async original => ({ ...await original<typeof import("../src/tmux-manager.js")>(), TmuxManager: new Proxy({}, { get: () => () => { throw Error("No tmux"); } }) }));
 vi.mock("../src/logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), child() { return this; } }) }));
-import { AUTHORIZATION_CARD_TTL_MS, SessionAuthorizationRequests, type SessionAuthorizationDeps } from "../src/web-session-authorization.js";
+import { AUTHORIZATION_CARDS_MAX, AUTHORIZATION_CARD_TTL_MS, fileAuthorizationCardStore, SessionAuthorizationRequests, type SessionAuthorizationDeps } from "../src/web-session-authorization.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
@@ -58,6 +58,59 @@ const SESSION_END = Date.UTC(2026, 9, 25, 9, 0, 0);                             
 const ask = (h: ReturnType<typeof rig>, handle = H, sessionEnd = SESSION_END) => h.r.ask({ handle, owner: OWNER, label: "Firefox on Mac", peer: "loopback", sessionEnd });
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("guest card capacity", () => {
+  const guest = (i: number) => ({
+    handle: i.toString(16).padStart(16, "0"), owner: { adapterId: "owner", userId: `guest-${i}` },
+    label: "Browser", peer: "loopback" as const, sessionEnd: SESSION_END,
+    guestChallenge: { generation: 1, epoch: 1, until: SESSION_END },
+  });
+
+  it("limits pending and confirmed guest cards together without consuming administrator slots", async () => {
+    const h = rig();
+    for (let i = 0; i < AUTHORIZATION_CARDS_MAX; i++) {
+      expect((await h.r.ask(guest(i))).ok).toBe(true);
+      if (i % 2 === 0) await h.r.handleCallback({ callbackData: h.sent[i]!.choices[0]!,
+        userId: guest(i).owner.userId, chatId: "dm", messageId: `m${i + 1}` }, "owner");
+    }
+    expect(h.authorized).toHaveLength(AUTHORIZATION_CARDS_MAX / 2);
+    expect(await h.r.ask(guest(999))).toMatchObject({ refusal: "rate_limited" });
+    expect((await ask(h)).ok).toBe(true);
+    await h.r.handleCallback({ callbackData: h.sent[0]!.choices[1]!, userId: guest(0).owner.userId,
+      chatId: "dm", messageId: "m1" }, "owner");
+    expect(h.signedOut).toEqual([guest(0).handle]);
+    expect((await h.r.ask(guest(999))).ok).toBe(true);
+  });
+
+  it("releases the slot when a DM cannot be delivered", async () => {
+    const h = rig({ sendDirect: async () => null });
+    for (let i = 0; i <= AUTHORIZATION_CARDS_MAX; i++) {
+      expect(await h.r.ask(guest(i))).toMatchObject({ refusal: "dm_unavailable" });
+    }
+  });
+
+  it("restores guest sign-in notices separately and keeps the administrator card usable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "guest-cards-"));
+    try {
+      const store = fileAuthorizationCardStore(join(dir, "cards.json"), { warn: vi.fn() });
+      const h = rig({ store });
+      await ask(h);
+      await h.r.noteAuthorized({ ...guest(0), guest: true, until: SESSION_END });
+      const [admin, notice] = store.load();
+      expect(notice?.guestNotice).toBe(true);
+      const notices = Array.from({ length: AUTHORIZATION_CARDS_MAX }, (_, i) => ({
+        ...notice!, nonce: i.toString(16).padStart(32, "0"), handle: guest(i).handle, owner: guest(i).owner,
+      }));
+      store.save([admin!, ...notices]);
+      const reboot = rig({ store });
+      expect(reboot.r.pending(H)).toBeTruthy();
+      expect(await reboot.r.ask(guest(999))).toMatchObject({ refusal: "rate_limited" });
+      expect((await ask(reboot, "abcdef0123456789")).ok).toBe(true);
+      await reboot.r.handleCallback({ callbackData: h.sent[0]!.choices[1]!, userId: OWNER.userId }, OWNER.adapterId);
+      expect(reboot.signedOut).toEqual([H]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
 
 describe("the card: what it says, and the limits against confirm fatigue", () => {
   it("says what it authorizes (the device, where, when asked, until when) with Confirm and Not me", async () => {
