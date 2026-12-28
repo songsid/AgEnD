@@ -69,7 +69,12 @@ jobs:
       - name: Claude Code's start report, with nobody signed in (recorded)
         if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
         run: node apps/desktop/test/pc-rehearsal/ci/claude-start-report.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
-      # Only what the four scripts wrote through the filter: no start output of AgEnD, nothing of the test folder.
+      # 5. For the guard's design (S-599): does the start report come before Claude Code has read its input? Nothing
+      #    is written to its input for 10 seconds. It decides nothing.
+      - name: Does the start report come before the input is read (recorded)
+        if: ${{ !cancelled() && steps.folder.outcome == 'success' }}
+        run: node apps/desktop/test/pc-rehearsal/ci/report-before-input.mjs "$TEST_FOLDER" "$GITHUB_WORKSPACE"
+      # Only what the five scripts wrote through the filter: no start output of AgEnD, nothing of the test folder.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
