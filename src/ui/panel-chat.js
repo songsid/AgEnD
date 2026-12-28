@@ -7,7 +7,8 @@ import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
-import { SetupFinishCard, useSetupGuideEmpty } from "./setup-finish-card.js";
+import { SetupFinishCard } from "./setup-finish-card.js";
+import * as setupFinishCard from "./setup-finish-card.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
 // for /ui and /ui/chat/<name>.
@@ -737,7 +738,7 @@ export function ChatPanel({ route, navKey }) {
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
-  const emptyGuide = useSetupGuideEmpty();
+  const emptyGuide = typeof setupFinishCard.useSetupGuideEmpty === "function" ? setupFinishCard.useSetupGuideEmpty() : false;
   const [emptyGuideAway, setEmptyGuideAway] = useState(false);
   useEffect(() => { if (!emptyGuide) setEmptyGuideAway(false); }, [emptyGuide]);
   const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
