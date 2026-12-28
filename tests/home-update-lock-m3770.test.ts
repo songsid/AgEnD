@@ -1,7 +1,7 @@
 // M-3770 slice 1.3 (design #4480 §4.2): the home lock `<home>/.update.lock`, on a real directory with fake process
 // identities: `agend update` takes it for the install prefix it updates; a fleet start takes it briefly, is refused
 // while another install's live update holds it, and goes through for its own update's restart.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -97,17 +97,20 @@ describe("M-3770: the home update lock", () => {
     // Something is at the path, whatever it is, a link that leads nowhere included: the start goes on and says so.
     writeFileSync(path, "not json");
     expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject(told);
-    rmSync(path); symlinkSync(join(home, "nowhere"), path);
-    expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject(told);
+    rmSync(path);
+    if (process.platform !== "win32") {                                                       // making a link can need rights of its own there
+      symlinkSync(join(home, "nowhere"), path);
+      expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject(told);
+      rmSync(path);
+    }
     // Another failure is not covered by a start time that cannot be read as well: here the home itself is gone.
     expect(admitFleetStart(join(home, "gone"), "/opt/a", blind, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("does not exist") });
     // A start time that was read, and then the lock's file could not be written, is that failure, also when a second question would get no answer.
+    // Here the home goes away in between, which fails the write for everybody, root included.
+    const going = scratch();
     let asked = 0;
-    const once: InstallLockDeps = { ...deps(802, [802]), processStart: () => ((asked += 1) === 1 ? START : null) };
-    rmSync(path);
-    chmodSync(home, 0o500);
-    try { if (process.getuid?.() !== 0) expect(admitFleetStart(home, "/opt/a", once, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("could not be created") }); }
-    finally { chmodSync(home, 0o700); }
+    const once: InstallLockDeps = { ...deps(802, [802]), processStart: () => { if ((asked += 1) > 1) return null; rmSync(going, { recursive: true }); return START; } };
+    expect(admitFleetStart(going, "/opt/a", once, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("could not be created") });
   });
 
   it("installPrefixOf: a global install's prefix (POSIX lib/node_modules), null for a checkout", () => {
