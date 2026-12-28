@@ -83,3 +83,40 @@ it("announces once, blocks every paste while held, and restores silently after r
   expect(pasteBuffer).not.toHaveBeenCalled();
   expect(readSafeguardHold(dir)).toEqual(hold);
 });
+
+it("keeps the same persisted stop actionable after restart and backs up Claude's final cost-state", () => {
+  const { dir, path, all, prefix, hold } = setup();
+  saveSafeguardHold(dir, hold);
+  const cost = (totalDuration: number) => JSON.stringify({ type: "cost-state", sessionId: hold.session, totalDuration }) + "\n";
+  appendFileSync(path, cost(3214));
+  const restored = readSafeguardHold(dir)!;
+  const before = inspectSafeguardTurn(dir, path, restored);
+  appendFileSync(path, cost(4163));
+  const backup = cutSafeguardTurn(dir, before, restored);
+  expect(readFileSync(backup, "utf8")).toBe(all + cost(3214) + cost(4163));
+  expect(readFileSync(path, "utf8")).toBe(prefix);
+});
+
+it("rejects an admin action for a different stop even if the transcript has not moved", () => {
+  const { dir, path, all, hold } = setup();
+  saveSafeguardHold(dir, hold);
+  const before = inspectSafeguardTurn(dir, path, readSafeguardHold(dir)!);
+  const next = { ...hold, id: "12345678-1234-4234-8234-123456789abc" };
+  saveSafeguardHold(dir, next);
+  expect(() => cutSafeguardTurn(dir, before, hold)).toThrow("Stale safeguard action");
+  expect(readSafeguardHold(dir)).toEqual(next);
+  expect(readFileSync(path, "utf8")).toBe(all);
+});
+
+it.each(["user", "unknown", "foreign"])("refuses %s appended after the restart inspection", kind => {
+  const { dir, path, all, hold, lines } = setup();
+  saveSafeguardHold(dir, hold);
+  const before = inspectSafeguardTurn(dir, path, readSafeguardHold(dir)!);
+  const row = kind === "user" ? lines[0] : { type: kind === "foreign" ? "cost-state" : kind,
+    sessionId: kind === "foreign" ? "other" : hold.session, totalDuration: 4163 };
+  const tail = JSON.stringify(row) + "\n";
+  appendFileSync(path, tail);
+  expect(() => cutSafeguardTurn(dir, before, hold)).toThrow();
+  expect(readSafeguardHold(dir)).toEqual(hold);
+  expect(readFileSync(path, "utf8")).toBe(all + tail);
+});

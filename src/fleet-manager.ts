@@ -1,4 +1,4 @@
-import { cutSafeguardTurn, inspectSafeguardTurn, promptDigest, readSafeguardHold } from "./claude-safeguard-recovery.js";
+import { cutSafeguardTurn, inspectSafeguardTurn, promptDigest, readSafeguardHold, stoppedSafeguardTurn } from "./claude-safeguard-recovery.js";
 import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
@@ -27276,7 +27276,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           try {
             if (!authorized() || backend !== "claude-code" || profile !== nextProfile || readSafeguardHold(dir)?.id !== hold.id) return;
             if (action === "rewind" && turn) backup = cutSafeguardTurn(dir, turn, hold);
-            else if (action !== "switch" || !this.persistInstanceModel(name, model)) return;
+            else if (action === "switch") {
+              if (turn) stoppedSafeguardTurn(dir, turn, hold);
+              if (!this.persistInstanceModel(name, model)) return;
+            } else return;
             prepared = true;
           } catch (err) { this.logger.warn({ err, name }, "Safeguard recovery left delivery held"); }
         },

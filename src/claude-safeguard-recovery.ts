@@ -79,18 +79,33 @@ export function inspectSafeguardTurn(root: string, path: string, hold: Safeguard
       start = end + 1;
     }
     if (!terminal || boundary < 0) throw Error("Missing refusal boundary");
-    return { bytes, boundary, path, promptText, dev: stat.dev, ino: stat.ino };
+    return { bytes, boundary, root, path, promptText, dev: stat.dev, ino: stat.ino };
   } finally { closeSync(fd); }
 }
 
-export function cutSafeguardTurn(dir: string, before: ReturnType<typeof inspectSafeguardTurn>, hold: SafeguardHold): string {
-  const { path, bytes, boundary } = before;
-  const current = () => {
-    const stat = lstatSync(path);
-    return stat.isFile() && stat.nlink === 1 && stat.dev === before.dev && stat.ino === before.ino &&
-      stat.size === bytes.length && readFileSync(path).equals(bytes);
-  };
-  if (!current() || readSafeguardHold(dir)?.id !== hold.id) throw Error("Stale safeguard action");
+type SafeguardTurn = ReturnType<typeof inspectSafeguardTurn>;
+
+// Claude Code 2.1.358 flushes usage on exit. Preserve that final accounting
+// in the backup, but never accept a replaced file or a changed conversation.
+export function stoppedSafeguardTurn(dir: string, before: SafeguardTurn, hold: SafeguardHold): SafeguardTurn {
+  const saved = readSafeguardHold(dir);
+  if (!saved || saved.id !== hold.id || saved.session !== hold.session || saved.parent !== hold.parent ||
+      saved.backup || saved.paneOnly || saved.retryHash !== hold.retryHash) throw Error("Stale safeguard action");
+  const after = inspectSafeguardTurn(before.root, before.path, saved);
+  if (after.dev !== before.dev || after.ino !== before.ino || after.boundary !== before.boundary ||
+      !after.bytes.subarray(0, before.bytes.length).equals(before.bytes)) throw Error("Changed transcript");
+  for (let start = before.bytes.length; start < after.bytes.length;) {
+    const end = after.bytes.indexOf(10, start);
+    const row = JSON.parse(after.bytes.toString("utf8", start, end));
+    if (row.type !== "cost-state" || row.sessionId !== saved.session || !Number.isFinite(row.totalDuration) ||
+        row.message || row.uuid) throw Error("Unexpected transcript append");
+    start = end + 1;
+  }
+  return after;
+}
+
+export function cutSafeguardTurn(dir: string, before: SafeguardTurn, hold: SafeguardHold): string {
+  const { path, bytes, boundary } = stoppedSafeguardTurn(dir, before, hold);
   const folder = join(dir, "safeguard-backups");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   if (realpathSync(folder) !== resolve(folder)) throw Error("Unsafe backup folder");
@@ -100,7 +115,11 @@ export function cutSafeguardTurn(dir: string, before: ReturnType<typeof inspectS
   const tmp = path + "." + randomUUID();
   writePrivate(tmp, bytes.subarray(0, boundary));
   try {
-    if (!current()) throw Error("Transcript moved during backup");
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== before.dev || stat.ino !== before.ino ||
+        stat.size !== bytes.length || !readFileSync(path).equals(bytes) || readSafeguardHold(dir)?.id !== hold.id) {
+      throw Error("Transcript moved during backup");
+    }
     saveSafeguardHold(dir, { ...hold, backup });
     renameSync(tmp, path);
   } catch (error) {
