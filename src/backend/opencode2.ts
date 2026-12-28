@@ -323,6 +323,13 @@ export class OpenCode2Backend implements CliBackend {
   getCompactCommand() { return "/compact"; }
   getClearCommand() { return "/clear"; }
   getCancelKey() { return "Escape"; }
+  interruptFooter(pane: string): "busy" | "confirm" | null {
+    // Match the live spinner below the composer, never a quote in the transcript.
+    const rows = pane.trimEnd().split(/\r?\n/);
+    const footer = /^ +[⬝■]{8} esc (again to )?interrupt +shift\+tab agents +ctrl\+p commands$/.exec(rows.pop() ?? "");
+    if (!footer || !/^  ╹▀+$/.test(rows.pop() ?? "") || !/^  ┃  \S.* · \S/.test(rows.pop() ?? "")) return null;
+    return footer[1] ? "confirm" : "busy";
+  }
   getRuntimeDialogs(): RuntimeDialog[] {
     return [{
       interactionKind: "permission", pattern: /△ Permission required/, keys: [],

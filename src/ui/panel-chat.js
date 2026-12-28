@@ -8,6 +8,7 @@ import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, r
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 import { SetupFinishCard } from "./setup-finish-card.js";
+import * as setupFinishCard from "./setup-finish-card.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
 // for /ui and /ui/chat/<name>.
@@ -737,6 +738,9 @@ export function ChatPanel({ route, navKey }) {
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
+  const emptyGuide = typeof setupFinishCard.useSetupGuideEmpty === "function" ? setupFinishCard.useSetupGuideEmpty() : false;
+  const [emptyGuideAway, setEmptyGuideAway] = useState(false);
+  useEffect(() => { if (!emptyGuide) setEmptyGuideAway(false); }, [emptyGuide]);
   const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
   // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
@@ -766,12 +770,13 @@ export function ChatPanel({ route, navKey }) {
   useEffect(() => { shown.current?.focus(pane?.focused !== false); }, [name, !!inst, pane?.focused]);
   useEffect(() => { if (pane?.focused !== false) setTitle(seen?.runtime === "windows" ? seen.display_name || name : subTitleOf(seen) || name || t("app.chat")); }, [name, navKey, seen?.runtime, seen?.display_name, seen?.sub_topic?.title, pane?.focused]);
   if (!name) {
-    // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
-    // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
+    // #1854 (rank 7) / M-5771: when no agents exist yet, show the three-step first-use guide while setup is active,
+    // otherwise the Empty state opening the short first-agent dialog.
     const none = app.ready && app.none;
     return html`<div class="panel p-chat"><${PanelHeader} title=${t("app.chat")} />
       <div class="panel-body center">
-        ${none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
+        ${none && emptyGuide && !emptyGuideAway ? html`<${SetupFinishCard} empty=${true} onPutAway=${() => setEmptyGuideAway(true)} />`
+        : none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
           action=${html`<button type="button" class="btn btn-primary" onClick=${requestNewInstance}><${Icon} name="plus" size=${16} />${t("chat.newAgent")}</button>`} />`
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
@@ -998,7 +1003,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
         ${theme && theme.background ? html`<img ref=${bg} class=${`th-bg th-bg-${theme.background.fit}`} src=${themeImageUrl(name, theme.background.image)} alt="" aria-hidden="true" decoding="async" />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="layer" />
         <${AmbientMotionNote} name=${name} />
-        <${SetupFinishCard} name=${name} />
+        <${SetupFinishCard} name=${name} onSendStarter=${(text) => {
+          if (!store || !text) return;
+          if (typeof store.sendQuickReply === "function") void store.sendQuickReply(name, text);
+          else { store.setDraft(name, text); void store.send(name); }
+        }} />
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<${TopNotice} cls="windows-agent-blocked" role="alert" summary=${stripText("blocked")} actions=${html`<button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button>`}><p>${t("chat.nativeBlocked")}</p></${TopNotice}>` : null}
@@ -1666,7 +1675,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   }
   // M-3166 (Argon 0): a phone's one line above the box — model · effort · context, or what the agent is doing — instead of
   // the working bar; the line under the box goes with it (its Not verified is this line's right end).
-  const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)") && !guestPage();
+  const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
   // M-5473 (the user): what comes and goes while the agent works — its state and Stop, its subagents, "Waking…" — has one
   // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
@@ -1681,7 +1690,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
   </div></div></div>`;
 }
@@ -1997,7 +2006,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];
   const tail = pct != null ? ` · ${pct}%` : "";
-  const commands = supportsInstanceFeature(inst, "commands");
+  const commands = !guestPage() && supportsInstanceFeature(inst, "commands");
   const model = shortModelName(modelLabel(inst?.model || modelText(inst || {})));
   const effort = supportsInstanceFeature(inst, "effort") ? effortChip(inst || {}) : "";
   const doing = kind ? `${t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking")}${
@@ -2074,8 +2083,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // M-3167: both read live, so a window resized across them redraws (read once, a phone's ring and picker stayed on a
   // desk, unstyled). Between the phone's width and a wide desk the composer has the ring and a short model chip too.
   const narrow = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"), toolsHere = useMedia(COMPOSER_TOOLS_Q);
-  const phone = narrow && !guestPage();
-  const stopNow = phone && busy && !content;
+  const stopNow = narrow && busy && !content;
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
   const guest = guestPage();

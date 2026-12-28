@@ -58,7 +58,7 @@ export const HOST_MESSAGES = [
   ["Discord replied {0}", "Discord 回應 {0}"],
   ["Telegram replied {0}", "Telegram 回應 {0}"],
   // The plan's warning (quickstart-api.ts planQuickstart and the web-only plan).
-  ["{0} was not found on this host; the agent will fail to start until it is installed.", "這台主機上找不到 {0}；安裝之前，Agent 會無法啟動。"],
+  ["{0} was not found on this host; the agent will fail to start until it is installed.", "這台電腦上找不到 {0}，安裝之前 Agent 無法啟動。"],
 ];
 
 /** What the host answers with a code instead of words (the confirmation gate, settings-effect.ts; the finish step). */

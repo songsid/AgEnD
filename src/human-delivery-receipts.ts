@@ -167,7 +167,7 @@ export function initializeHumanReceipts(db: Database.Database): void {
 
 /** Server-only admission; no origin is read from an agent payload or tool argument. */
 export function createHumanReceipt(db: Database.Database, input: {
-  targetInstance: string; originalBody: string; origin: HumanOrigin; inputKind: string; managerBootId: string;
+  targetInstance: string; originalBody: string; origin: HumanOrigin; inputKind: string; managerBootId: string; platformTier?: "admin" | "guest";
 }): HumanReceiptRow {
   if (!input.targetInstance || Buffer.byteLength(input.originalBody, "utf8") > 64 * 1024
     || !["discord", "telegram", "web"].includes(input.origin.platform)
@@ -183,7 +183,7 @@ export function createHumanReceipt(db: Database.Database, input: {
     || (input.origin.authority !== undefined && (input.origin.platform !== "web" || !isHumanAuthority(input.origin.authority)
       || input.origin.authority.kind === "platform"))) throw new Error("Human verification evidence is unavailable");
   const { authority: webAuthority, ...stored } = input.origin;
-  const authority = JSON.stringify(stored.platform === "web" ? webAuthority ?? { kind: "none", actor: null, authority_epoch: 0 } : platformAuthority(stored, 0));
+  const authority = JSON.stringify(stored.platform === "web" ? webAuthority ?? { kind: "none", actor: null, authority_epoch: 0 } : { ...platformAuthority(stored, 0), tier: input.platformTier });
   const origin = JSON.stringify(stored);
   if (Buffer.byteLength(origin, "utf8") > 4096) throw new Error("Human verification origin exceeds its bound");
   const id = randomUUID(), now = new Date().toISOString();
@@ -320,7 +320,7 @@ export function queryHumanReceipt(db: Database.Database, caller: string | null, 
   const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : null;
   const item: DeliveryStatusItem = {
     delivery_id: row.receipt_id, operation_id: row.receipt_id, correlation_id: null,
-    source_instance: authority.kind === "web-verified" && authority.actor
+    source_instance: (authority.kind === "web-verified" || authority.kind === "web-guest-authorized") && authority.actor
       ? "human:web:" + authority.actor.adapter_id + ":" + authority.actor.user_id
       : identity ? "human:web:" + identity.adapter_id + ":" + identity.user_id
       : "human:" + origin.platform + ":" + (origin.user_id ?? "unknown"),

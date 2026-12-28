@@ -7,7 +7,7 @@
  * - Waiting: the short countdown; the ask in its tooltip.
  * - Why it can't be authorized: "Not verified" with the reason in its tooltip and for screen readers; the switch off
  *   links to Settings → Web.
- * - The temporary public link: its sentence; a guest's page: nothing (the chat shows the guest's note).
+ * - The temporary public link: its sentence; a guest uses the same authorization row.
  * - The chat's dock: one row, the authority before the hint.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -100,7 +100,7 @@ describe("the composer row's authority: a few words, the rest in its tooltip", (
     expect([admin.querySelector("button.webauth-why").getAttribute("title"), admin.querySelector("a")]).toEqual(["Your account is not a fleet admin here.", null]);
   });
   // §0.3: the public link's row is the server's state like any other (its option off: why, in the tooltip; on: Authorize).
-  it("the temporary public link: the option off says why (in the tooltip, no Settings link); on, Authorize; a guest's page: nothing", async () => {
+  it("the temporary public link: the option off says why (in the tooltip, no Settings link); on, Authorize; a guest has the same action", async () => {
     p.document.body.setAttribute("data-public-link", "1");
     const off = await row({ state: "none", reason: "quick_link_off" });
     const why = "Over the temporary public link: turn on \"Also over the temporary public link\" in Settings → Access & security on this computer.";
@@ -112,7 +112,9 @@ describe("the composer row's authority: a few words, the rest in its tooltip", (
     expect(on.querySelector("button.webauth-ask")?.textContent).toBe("Authorize");
     p.document.body.removeAttribute("data-public-link");
     p.document.body.setAttribute("data-tier", "guest");
-    expect(await row({ state: "none", reason: "not_admin_session" })).toBeNull();
+    const guest = await row({ state: "none", reason: "not_authorized" });
+    expect(guest.querySelector("button.webauth-ask")?.textContent).toBe("Authorize");
+    expect(guest.textContent).toContain("Not verified");
   });
 });
 

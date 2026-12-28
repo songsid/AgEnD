@@ -334,6 +334,48 @@ describe("a click", () => {
     expect(h.rec.settles).toHaveLength(1);
   });
 
+  it("keeps a web-only press identity-only even when the agent has a different connection", async () => {
+    const h = fleet();
+    const buttons = h.fm.replyButtons()!;
+    const { id } = buttons.prepare({ instance: "w", adapterId: "web", chatId: "web" },
+      [{ label: "Yes", value: "yes" }]);
+    buttons.bind(id, "web-message");
+    const check = vi.spyOn(h.any, "mayAnswerReplyButtons").mockReturnValue(false);
+    const deliver = vi.spyOn(h.any, "deliverHumanToInstance").mockResolvedValue(true);
+    const actor = { adapter_id: "tg", user_id: "123" };
+    const session = { handle: "b".repeat(16), peer: "loopback" as const, signed_in_at: "now", authorized_at: "now" };
+    const voter = { key: "tg:123", userId: "123", name: "Guest", guest: true as const,
+      authority: { kind: "web-guest-authorized" as const, tier: "guest" as const, actor, authority_epoch: 0,
+        grant_id: "a".repeat(32), session } };
+    expect((await h.fm.clickWebReplyButton("w", id, 0, { ...voter, key: "dc:123" })).status).toBe(403);
+    expect((await h.fm.clickWebReplyButton("w", id, 0, voter)).status).toBe(200);
+    expect(check).not.toHaveBeenCalled();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0]![2]).toMatchObject({ authority: { kind: "web-guest", tier: "guest", actor, session } });
+    expect(deliver.mock.calls[0]![2]).not.toHaveProperty("authority.grant_id");
+    expect(voter.authority.kind).toBe("web-guest-authorized");
+  });
+
+  it("an authorized guest must pass the platform check before consuming a button", async () => {
+    const h = fleet();
+    await h.reply({ text: "Continue?", buttons: [{ label: "Yes" }, { label: "No" }] });
+    const setId = callbacksOf(h.rec)[0]!.id.split(":")[1]!;
+    const press = (adapter: string, user: string) => h.fm.clickWebReplyButton("w", setId, 0, {
+      key: `${adapter}:${user}`, userId: user, name: user, guest: true,
+      authority: { kind: "web-guest-authorized", tier: "guest", actor: { adapter_id: adapter, user_id: user }, authority_epoch: 0,
+        grant_id: "a".repeat(32), session: { handle: "b".repeat(16), peer: "loopback", signed_in_at: "now", authorized_at: "now" } },
+    });
+    expect((await press("dc", "bob")).status).toBe(403);
+    expect((await press("dc", "bot-self")).status).toBe(403);
+    expect(h.delivered).toHaveLength(0);
+    const world = (h.fm as any).worlds.get("dc");
+    vi.spyOn(world.accessManager, "isAllowed").mockReturnValue(true);
+    expect((await press("other", "bob")).status).toBe(403);
+    vi.spyOn(h.fm as any, "deliverHumanToInstance").mockResolvedValue(true);
+    expect((await press("dc", "bob")).status).toBe(200);
+    expect((await press("dc", "bob")).status).toBe(409);
+  });
+
   it("a web click: delivered as the web user (a web message id), the platform message shows it", async () => {
     const h = fleet();
     await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }, { label: "Wait" }] });

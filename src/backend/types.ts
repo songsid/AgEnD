@@ -1239,6 +1239,8 @@ export interface CliBackend {
    * /cancel. Values are tmux send-keys names.
    */
   getCancelKey(): string;
+  /** A second Escape is valid only on this backend's active interrupt confirmation. */
+  interruptFooter?(pane: string): "busy" | "confirm" | null;
 
   /**
    * M-4044: the daemon has just sent getCancelKey() for the person's Stop (cancel button, /cancel). A backend whose CLI

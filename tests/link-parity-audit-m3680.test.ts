@@ -29,6 +29,7 @@ const NAMED: Record<string, string> = {
   "/ui/send-now": "#3731 ACP Send now: never over the public link (refused for a gateway request, as /ui/permission)",
   "/ui/setup-check": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
   "/ui/setup-check/later": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
+  "/ui/setup-check/dismiss": "M-5771 first-use guide: dismiss the post-answer starter panel on this computer's own admin dashboard only (never the public link; the route refuses a gateway request)",
   "/ui/scene-sessions/x/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions/x/close": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",

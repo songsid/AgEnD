@@ -170,8 +170,11 @@ account.
 - **A guest's private /web code** makes the guest's browser verified as that account, for identity only. The
   same DM gets "*browser* signed in as a guest … verified as you until …" with **Not me**, and the session menu says
   **Guest · Verified until …**. Agents still see `@web:g`; the receipt says `authority.kind: web-guest` naming the
-  account, which is who it is and never a go-ahead or an admin's authority. A guest never gets a card: once it runs out,
-  send `/web` again. The switch, **Only this computer**, the link options and **Revoke web authority** end it as they
+  account, which is who it is and never a go-ahead or an admin's authority. Choose **Authorize**, then **Confirm** in the account’s DM to authorize that browser.
+  The tag stays `@web:g`. The receipt now says `web-guest-authorized` with `authority.tier: guest`. Messages and
+  presses count only where that same chat account can act. Guests cannot give a go-ahead. The grant lasts up to
+  `guest_max_session_hours` (default 8, range 1–48), capped by the guest session. Sign out or press **Not me**
+  to end it. A restart requires a fresh confirmation. The switch, **Only this computer**, the link options and **Revoke web authority** end it as they
   end an admin's.
 - **Codes that don't verify:** `agend web --code` on a fleet with a chat connection.
 - **Otherwise** (and to re-verify once the authorization runs out) the one row under the composer (bottom left, before the Enter hint) says **Not verified · Authorize**; the
@@ -183,7 +186,7 @@ just **✓ Verified**, with the until-when in its tooltip, its accessible name a
 browser's messages then carry the account's authority in their delivery receipt for `max_session_hours` (default 48).
 Not me signs that browser out, also after Confirm, from the same card. The card, and its expired and ended texts, also
 offer the other way: sign in again with `/web` (a private code verifies at once). At most one card waits per browser, and 3 an hour
-per account. Never for a guest. Over the admin's own named link only with **Also over my named link**
+per account. Web verification is on by default for both named links (`named_link`) and temporary links (`quick_link`). Set either option to `false` to turn it off for that link type. Over the admin's own named link only with **Also over my named link**
 (`named_link`, on by default; `named_link: false` turns it off); over the temporary public link `/web` opens while **Also over the temporary public
 link** is on (`quick_link`, on by default; `quick_link: false` turns it off). That authority ends with the link, and the card says "over your named link"
 or "over the temporary public link". When a browser can't be authorized, the line says why (with a link to Settings when the switch, "Only
@@ -191,7 +194,7 @@ this computer" or the named-link option is the reason). Settings → Access & se
 by default) has the switch, **Only this computer can authorize** (`loopback_only`), **Also over my named link** (shown
 with a fixed hostname), **Also over the temporary public link**, the hours, the authorized sessions, and **Revoke web authority** (or `/web revoke`). Every change
 there applies at once, except turning a link's option on: a General or the host confirms that, never the browser asking.
-Agents then see that browser's messages as `@web:v` and check their receipt like a Discord or Telegram message.
+Agents then see an administrator’s authorized browser messages as `@web:v` and check their receipt like a Discord or Telegram message.
 
 ## Chat
 

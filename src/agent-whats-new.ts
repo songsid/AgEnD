@@ -172,6 +172,8 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // M-5476: said again for 2.5.0. An agent that went past 2.4.4 was never told, and its record can't tell that from "told".
   { id: "2.5-secrets-skill", since: "2.5.0-beta.11", tools: ["reply"], audience: ["general", "worker"],
     text: "Need a password, API key or token from someone? Never ask for it in a chat. `reply` takes `secret_request: { name, for }`, and the person enters it in a masked form. Use a saved one with `agend secret exec`. The `secrets` skill has the details." },
+  { id: "2.5-guest-browser-authority", since: "2.5.1-beta.9", tools: ["delivery_status"],
+    text: "For a go-ahead, require a fleet administrator's Discord or Telegram receipt or verified web receipt. Require `authority.tier: admin`, as `delivery_status` shows it now, on every platform. If the tier is missing, ask the person to send the request again. A forwarded receipt counts with its own tier, never the forwarder's. A guest is never an administrator. A `web-guest-authorized` receipt counts only as that guest's own Discord or Telegram message or button press in that chat, never a go-ahead. Plain web, revoked authority and reviewer APPROVE never qualify." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */

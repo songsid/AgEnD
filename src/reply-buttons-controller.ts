@@ -232,6 +232,19 @@ export class ReplyButtonsController {
     const set = this.deps.store.get(id);
     if (!set) return { status: 409, error: promptReason("unknown") };
     if (set.instance !== instance) return { status: 403, error: "This button belongs to another instance" };
+    let authority = voter?.authority;
+    if (authority?.kind === "web-guest-authorized") {
+      const actor = authority.actor;
+      if (!voter?.guest || !actor || actor.user_id !== voter.userId
+          || voter.key !== `${actor.adapter_id}:${actor.user_id}` || set.messageId === null)
+        return { status: 403, error: promptReason("allowed-users") };
+      if (set.adapterId === "web") {
+        // No platform press exists here. Keep the guest identity without borrowing the agent's adapter.
+        authority = { kind: "web-guest", tier: "guest", actor, session: authority.session, authority_epoch: authority.authority_epoch };
+      } else if (actor.adapter_id !== set.adapterId || !this.deps.mayClick(set, actor.user_id)) {
+        return { status: 403, error: promptReason("allowed-users") };
+      }
+    }
     if (set.poll) {
       if (!voter) return { status: 403, error: "A vote needs a signed-in session" };
       const r = this.vote(id, voter.key, voter.name, index);
@@ -240,7 +253,7 @@ export class ReplyButtonsController {
     let notice: string | undefined;
     // #1827: the choice is the web person's (their web id and name; "web-user" when there is none) — still `via web`
     // with no verified platform actor (webHumanOrigin); #1939: the receipt records the session's authority.
-    const ok = await this.choose(id, index, { userId: voter?.userId ?? "web-user", username: voter?.name ?? "web-user", source: "web", humanOrigin: webHumanOrigin(true, voter?.authority, voter?.identity, !!voter?.guest, voter?.sessionHandle), ...(voter?.guest ? { guest: true as const } : {}) }, n => { notice = n; });
+    const ok = await this.choose(id, index, { userId: voter?.userId ?? "web-user", username: voter?.name ?? "web-user", source: "web", humanOrigin: webHumanOrigin(true, authority, voter?.identity, !!voter?.guest, voter?.sessionHandle), ...(voter?.guest ? { guest: true as const } : {}) }, n => { notice = n; });
     return ok ? { status: 200 } : { status: 409, error: notice ?? t("reply_buttons.closed") };
   }
 

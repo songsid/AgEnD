@@ -647,7 +647,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -8582,7 +8582,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const fleet = this.fleetConfig;
         return !fleet || (fleet.channels ?? (fleet.channel ? [fleet.channel] : [])).some(ch => (ch.id ?? ch.type) === adapterId);
       },
-      mayClick: (set, userId) => this.mayAnswerReplyButtons(set.instance, set.adapterId, userId),
+      mayClick: (set, userId) => {
+        const adapter = set.adapterId === "web" ? this.getInstanceAdapterId(set.instance) : set.adapterId;
+        return !!adapter && this.mayAnswerReplyButtons(set.instance, adapter, userId);
+      },
       deliver: (set, button, by) => this.deliverReplyButtonChoice(set, button, by),
       publish: (instance, view) => this.emitSseEvent("reply_buttons", { instance, buttons: view }),
       admitResults: (set, key, text) => this.admitPollResults(set, key, text),
@@ -8828,7 +8831,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * while it is an administrator of one of the fleet's chats (evaluateWebAuthority's isAdmin).
    */
   private mayAnswerSecretOnWeb(platform: string, userId: string): boolean {
-    if (platform === "web:g") return false;
+    if (platform.startsWith("web:g")) return false;
     if (userId === WEB_NAME_FALLBACK) return this.isWebOnlyFleet();
     return [...this.worlds.keys()].some(adapterId => this.adminGate(userId, adapterId) === "ok");
   }
@@ -10858,8 +10861,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const human = (item: DeliveryStatusItem): DeliveryStatusItem => {
       if(selector.messageId){const projection=this.requestDeliveryView(item.delivery_id);if(projection)item={...item,request_provenance:projection.view};}
       if (!item.authority || !state) return item;
-      const authority = this.receiptAuthorityNow(item.authority, state);
-      return { ...item, authority, ...(authority.downgraded && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
+      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance);
+      return { ...item, authority, ...(authority.downgraded && item.authority.kind !== "platform" && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
     };
     // #1641: a sender that sees only `queued` cannot tell "next in line" from "the target is stuck": say which.
     return {
@@ -14273,7 +14276,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const steer=parent&&daemon?{parent,current:()=>this.daemons.get(instance)===daemon&&daemon.requestContextTurnCurrent(parent),canManage:(actor:RequestContextV1["initiatingActor"])=>{
         if(actor.kind!=="person"||actor.platform==="hub")return false;const adapter=actor.platform==="host"?"host":this.contactAdapter(instance)?.id;
         return !!adapter&&this.contactAdminOf(instance,{platform:actor.platform,adapterId:adapter,userId:actor.userId,label:actor.userId});}}:undefined;
-      const captured=box.createHumanReceiptWithRequestContext({targetInstance:instance,originalBody:body,origin:{...origin},inputKind:String(payload.type),managerBootId:this.managerBootId},
+      const captured=box.createHumanReceiptWithRequestContext({targetInstance:instance,originalBody:body,origin:{...origin},platformTier:this.platformReceiptTier(origin),inputKind:String(payload.type),managerBootId:this.managerBootId},
         {incarnation:this.contactGeneration(instance),steer,room:room?{restricted:room.restrictedMode===true}:null,
           web:webBasis,
           classic:room&&origin.platform!=="web"&&nativeBasis?{...nativeBasis,adapterId:origin.adapter_id!}:null,
@@ -14296,7 +14299,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private contactPersonOf(origin: HumanOrigin): ContactPerson | undefined {
     const authority = origin.authority;
     const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
-    const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
+    const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized" ? authority.actor : null)
       : { adapter_id: origin.adapter_id, user_id: origin.user_id };
     const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
     const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
@@ -14331,12 +14334,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
   }
 
+  private platformReceiptTier(origin: HumanOrigin): "admin" | "guest" | undefined {
+    if (origin.platform === "web" || !origin.user_id || !origin.adapter_id) return undefined;
+    return this.fleetConfig && this.adminGate(origin.user_id, origin.adapter_id) === "ok" ? "admin" : "guest";
+  }
+
   /** Evidence-only admission. Bots/system/agent payloads have no trusted origin. */
   private humanReceiptPayload(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string): Record<string, unknown> {
     // #1939 S3: "via web (verified)" comes only from the receipt written here — never from a caller's meta.
     const given = payload.meta as Record<string, unknown> | undefined;
     if (given && "web_verified" in given) { const { web_verified: _claimed, ...rest } = given; payload = { ...payload, meta: rest }; }
     if (!origin || !this.deliveryOutbox) return payload;
+    if (origin.authority?.kind === "web-guest-authorized"
+        && this.receiptAuthorityNow(origin.authority, this.webAuthorityState(), instanceName).kind !== "web-guest-authorized")
+      throw Error("Guest authorization ended before delivery");
     const installed=requestContextPolicyInstalled(this.requestContextPolicy);
     // A committed but unpublished bridge can retain exact input metadata while the actual write stays fenced.
     const prepared=this.requestContextBoot?.publication.heldUnpublished()===true&&this.requestContextModes?.current()===true;
@@ -14344,7 +14355,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if(scoped&&!this.requestContextHumanAdmission)throw Error("Accepted human input admission is unavailable");
     const row = scoped?this.requestContextHumanAdmission!(instanceName,payload,origin,originalBody)
       :this.deliveryOutbox.createHumanReceipt({ targetInstance: instanceName, originalBody,
-        origin: { ...origin }, inputKind: String(payload.type), managerBootId: this.managerBootId });
+        origin: { ...origin }, platformTier: this.platformReceiptTier(origin), inputKind: String(payload.type), managerBootId: this.managerBootId });
     // Installed work uses its admitted request only; lifetime history is no longer a permission input or shadow.
     const contactStore = scoped?undefined:this.deliveryOutbox.contactAuthorizations;
     const restricted = !scoped && this.takesPersonOrigin(instanceName);
@@ -14359,16 +14370,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // #1939 §7: each ordinary verified web message, for the S1 beta to watch. No text, cookie or session id: the handle.
     const authority = origin.authority;
-    if (authority?.kind === "web-verified" && authority.actor && authority.session) {
+    if ((authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized") && authority.actor && authority.session) {
       try {
         this.eventLog?.insert(instanceName, "web_authority", { receipt_id: row.receipt_id, session: authority.session.handle,
-          peer: authority.session.peer, surface: "local", actor: `${authority.actor.adapter_id}:${authority.actor.user_id}`,
-          input_kind: String(payload.type), outcome: "web-verified", authority_epoch: authority.authority_epoch });
+          peer: authority.session.peer, surface: authority.session.peer.endsWith("_link") ? "gateway" : "local", actor: `${authority.actor.adapter_id}:${authority.actor.user_id}`,
+          input_kind: String(payload.type), outcome: authority.kind, authority_epoch: authority.authority_epoch });
       } catch (err) { this.logger.warn({ err, instanceName }, "Could not record web authority"); }
     }
     const verified = origin.platform === "web" && authority?.kind === "web-verified";
     const admitted={ ...payload, meta: { ...(payload.meta as Record<string, unknown> ?? {}),
-      ...(origin.platform === "web" && origin.ingress === "web" && authority?.kind !== "web-guest"
+      ...(origin.platform === "web" && origin.ingress === "web" && authority?.kind !== "web-guest" && authority?.kind !== "web-guest-authorized"
         && !admittedHumanWebIngress(origin)?.guest ? { human_web_chat: "1" } : {}),
       human_receipt_id: row.receipt_id, verification_id: row.message_id, ...(verified ? { web_verified: "1" } : {}) } };
     if(this.requestContextBoot){const continuation=this.requestContextHumanContinuation(instanceName,row.receipt_id);if(continuation)requestPayloadContinuations.set(admitted,continuation);}
@@ -20876,6 +20887,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       now: () => performance.now(), sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }),
       log: (message, extra) => this.logger.info(extra ?? {}, message),
+      isGeneral: name => isGeneralInstance(this.fleetConfig, name),
+      toolState: () => {
+        const names = Object.keys(this.fleetConfig?.instances ?? {});
+        const first = names.find(n => isGeneralInstance(this.fleetConfig, n)) ?? names[0] ?? null;
+        const defaultBackend = this.fleetConfig?.defaults?.backend ?? "claude-code";
+        const rows = this.backendAvailabilityRows();
+        const labelOf = (id: string): string => ({ "claude-code": "Claude Code", codex: "Codex", "kiro-cli": "Kiro", antigravity: "Antigravity", grok: "Grok", muse: "Muse", opencode: "OpenCode", opencode2: "OpenCode 2" }[id] ?? id);
+        const capOf = (id: string) => ({ canInstall: hostFacts(id, "install") !== null, canSignIn: hostFacts(id, "dashboardSignIn") !== null });
+        if (first) {
+          const backend = this.backendNameForInstance(first);
+          const row = rows.find(r => r.backend === backend);
+          const signInNeeded = (this.needsYou?.webItems() ?? []).some(item =>
+            (item.type === "backend" && item.detail === backend || (item.type === "instance" || item.type === "prompt") && item.instance === first)
+            && ["login", "backend_signin", "stale_auth", "auth_paused", "claude_session_refused"].includes(item.reason));
+          const installed = row ? row.state !== "not_installed" && row.path !== null : true;
+          const ready = !signInNeeded && (row ? row.state === "usable" : false);
+          return { ready, installed, backend, label: labelOf(backend), ...capOf(backend) };
+        }
+        const usable = rows.find(r => r.state === "usable");
+        if (usable) return { ready: true, installed: true, backend: usable.backend, label: labelOf(usable.backend), ...capOf(usable.backend) };
+        const installedRow = rows.find(r => r.backend === defaultBackend && r.state !== "not_installed" && r.path !== null)
+          ?? rows.find(r => r.state !== "not_installed" && r.path !== null);
+        if (installedRow) return { ready: false, installed: true, backend: installedRow.backend, label: labelOf(installedRow.backend), ...capOf(installedRow.backend) };
+        return { ready: false, installed: false, backend: defaultBackend, label: labelOf(defaultBackend), ...capOf(defaultBackend) };
+      },
     });
   }
 
@@ -28351,16 +28387,43 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   webAuthority(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer; instance?: string; authorization?: SessionAuthorization | null }): WebAuthorityResult {
     const state = this.webAuthorityState();
-    // M-3651: a guest's session is asked only whether it is its account, verified (`web-guest`, identity only).
+    // A private login code and an explicit DM confirmation are independent proofs.
+    const guestGrant = input.session?.tier === "guest" && input.authorization && this.guestGrants?.get(input.session) === input.authorization;
+    const guest = input.session?.tier === "guest" && input.session.surface === (input.gateway ? "gateway" : "local") && input.authorization === undefined
+      ? this.currentGuestGrant(input.session, input.peer, state, input.instance) : null;
+    if (guest) return guest;
     return (input.session?.tier === "guest" ? evaluateGuestIdentity : evaluateWebAuthority)({
       session: input.session, gateway: input.gateway, peer: input.peer,
       tokenEpoch: this.webToken ? tokenEpoch(this.webToken) : null,
       ...(input.instance !== undefined ? { target: { adapterId: this.getInstanceAdapterId(input.instance) } } : {}),
       isAdmin: (userId, adapterId) => this.adminGate(userId, adapterId) === "ok",
       authorization: input.authorization !== undefined ? input.authorization : input.session ? this.sessionAuthorizationStore()?.get(input.session.handle) ?? null : null,
-      policy: { ...webAuthorityPolicy(this.fleetConfig?.web), enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now: Date.now(),
+      policy: { ...webAuthorityPolicy(this.fleetConfig?.web),
+        ...(guestGrant ? { maxSessionMs: guestGrantMs(this.fleetConfig?.web) } : {}), enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now: Date.now(),
       hostOperator: this.isWebOnlyFleet(), outside: this.outsideLink(),
     });
+  }
+
+  // Key by the exact live session object. A restart, sign-out or session replacement loses the grant.
+  private readonly guestGrants = new WeakMap<SessionRecord, SessionAuthorization & { id: string; peer: WebPeer; exposure?: string; generation: number }>();
+  // Closing a link retires only that link's pending cards and grants, including after it reopens.
+  private readonly guestGrantGeneration: Record<WebPeer, number> = { loopback: 0, lan: 0, named_link: 0, quick_link: 0 };
+
+  private currentGuestGrant(session: SessionRecord, peer: WebPeer, state: AuthorityState, instance?: string): WebAuthorityResult | null {
+    const grant = this.guestGrants?.get(session);
+    if (!grant) return null;
+    const now = Date.now(), owner = session.owner;
+    const until = Math.min(grant.until, grant.authorizedAt + guestGrantMs(this.fleetConfig?.web), session.absoluteExpiry);
+    if (!owner || !this.guestSignInAllowed(owner) || this.webSessions?.findByHandle(session.handle) !== session
+        || session.tier !== "guest" || grant.generation !== this.guestGrantGeneration[grant.peer] || grant.exposure !== session.exposureId
+        || grant.epoch !== state.epoch || now >= until || this.fleetConfig?.web?.guests?.chat === false) {
+      this.guestGrants.delete(session);
+      return null;
+    }
+    if (peer !== grant.peer || (instance !== undefined && !this.guestScope(owner).has(instance))) return null;
+    const checked = this.webAuthority({ session, peer, gateway: session.surface === "gateway", instance, authorization: grant });
+    if (checked.refusal) return checked;
+    return { refusal: null, authority: { ...checked.authority, kind: "web-guest-authorized", tier: "guest", grant_id: grant.id } };
   }
 
   private sessionAuthorizations: SessionAuthorizations | null = null;
@@ -28398,8 +28461,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-3651 (auth-api's /auth/session): until when this guest session is verified as its account now; null when it is not. */
   guestVerifiedUntil(req: IncomingMessage, session: SessionRecord): number | null {
     if (session.tier !== "guest") return null;
-    const v = this.webSessionAuthorization({ session, gateway: !!gatewayRequestContext(req), peer: webPeerOf(req) });
-    return v.state === "verified" ? v.until : null;
+    const authorization = this.sessionAuthorizationStore()?.get(session.handle);
+    if (!authorization || this.webAuthority({ session, gateway: !!gatewayRequestContext(req), peer: webPeerOf(req), authorization }).refusal) return null;
+    return Math.min(authorization.until, session.absoluteExpiry, authorization.authorizedAt + webAuthorityPolicy(this.fleetConfig?.web).maxSessionMs);
   }
 
   /**
@@ -28520,8 +28584,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #1939 §10 / #3008: a stored receipt's authority as it reads now — the web authority state, and for this computer's
    * admin from outside the switch and the last revocation of remote authority (Prism P2 2).
    */
-  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState()): HumanAuthority {
-    return authorityNow(stored, { ...state, outside: this.outsideOn(), outsideHandles: this.webRemoteAccess()?.admitted ?? new Set() });
+  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string): HumanAuthority {
+    if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
+        && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok")
+      return { kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" };
+    return authorityNow(stored, { ...state, guestCurrent: a => {
+      const session = a.session && this.webSessions?.findByHandle(a.session.handle);
+      if (!session || !a.session || !instance) return false;
+      const current = this.currentGuestGrant(session, a.session.peer, state, instance)?.authority;
+      return !!current && current.grant_id === a.grant_id && current.actor?.adapter_id === a.actor?.adapter_id
+        && current.actor?.user_id === a.actor?.user_id && current.session?.authorized_at === a.session.authorized_at;
+    }, outside: this.outsideOn(), outsideHandles: this.webRemoteAccess()?.admitted ?? new Set() });
   }
 
   /** #3008 (the sign-in page): this exposure is the outside link, open now. */
@@ -28941,6 +29014,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // good: their authorizations go (a later "on" can never bring one back without its account's Confirm). A record from
     // before §0.3 has no peer: over the gateway, only a named-link session could have been authorized then.
     if (state.namedLinkClosed || state.quickLinkClosed) {
+      if (state.namedLinkClosed) this.guestGrantGeneration.named_link++;
+      if (state.quickLinkClosed) this.guestGrantGeneration.quick_link++;
       const ended = (a: SessionAuthorization): boolean => {
         const session = this.webSessions?.findByHandle(a.handle);
         if (!session) return true;
@@ -29042,11 +29117,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await adapter.editMessage(at.chatId, at.messageId, text);
         if (adapter.replaceMessageButtons) await adapter.replaceMessageButtons(at.chatId, at.messageId, choices);
       },
-      authorize: (handle, peer, owner) => {
+      authorize: (handle, peer, owner, challenge) => {
         const record = this.webSessions?.findByHandle(handle);
         // M-4333 (Fable): a card authorizes only the session of the account it was sent to (a stored card names both).
         if (!record || record.owner?.adapterId !== owner.adapterId || record.owner?.userId !== owner.userId) return { ok: false, refusal: "session_gone" };
         // §0.2 / §0.3: a session over a link is judged as the gateway request it is (its exposure still the current one).
+        if (challenge) {
+          const gate = this.webAuthorityQualifies({ session: record, gateway: record.surface === "gateway", peer });
+          const now = Date.now(), epoch = this.webAuthorityState().epoch;
+          const until = Math.min(challenge.until, now + guestGrantMs(this.fleetConfig?.web), record.absoluteExpiry);
+          if (gate || record.tier !== "guest" || challenge.epoch !== epoch || challenge.exposure !== record.exposureId
+              || challenge.generation !== this.guestGrantGeneration[peer] || now >= until) return { ok: false, refusal: gate ?? "session_gone" };
+          this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now,
+            exposure: record.exposureId, generation: challenge.generation, id: randomBytes(16).toString("hex") });
+          return { ok: true, until };
+        }
         const r = this.authorizeWebSession(record, peer, peer === "named_link" || peer === "quick_link");
         // What the card says: the end of the authorization, or the session's own end when that comes first.
         return r.ok ? { ok: true, until: Math.min(r.authorization.until, record.absoluteExpiry) } : { ok: false, refusal: r.refusal };
@@ -29061,7 +29146,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(this.dataDir ? { store: fileAuthorizationCardStore(join(this.dataDir, "web-authorization-cards.json"), this.logger) } : {}),
       removeButtons: async (adapterId, at) => { await adapterOf(adapterId)?.removeMessageButtons?.(at.chatId, at.messageId, at.threadId); },
       text: {
-        ask: (c) => t("web_auth.card_ask", c.label, where(c.peer), when(c.askedAt), when(c.until)),
+        ask: (c) => t("web_auth.card_ask", c.label, where(c.peer), when(c.askedAt), when(c.until))
+          + "\n" + t(c.guest ? "web_auth.card_guest_hint" : "web_auth.card_admin_hint"),
         confirmed: (c) => t("web_auth.card_confirmed", c.label, where(c.peer), when(c.until)),
         signedIn: (c) => t(c.guest ? "web_auth.signed_in_guest" : "web_auth.signed_in", c.label, where(c.peer), when(c.until)),
         signedInHint: () => t("web_auth.signed_in_hint"),
@@ -29086,7 +29172,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const s = input.session;
     const gate = this.webAuthorityQualifies(input);
     if (gate) return { ok: false, refusal: gate };
-    return this.sessionAuthorizationRequests().ask({ handle: s!.handle, owner: s!.owner!, label: s!.label, peer: input.peer, sessionEnd: s!.absoluteExpiry });
+    return this.sessionAuthorizationRequests().ask({ handle: s!.handle, owner: s!.owner!, label: s!.label, peer: input.peer, sessionEnd: s!.absoluteExpiry,
+      ...(s?.tier === "guest" ? { guestChallenge: { epoch: this.webAuthorityState().epoch, exposure: s.exposureId,
+        generation: this.guestGrantGeneration[input.peer], until: Math.min(s.absoluteExpiry, Date.now() + guestGrantMs(this.fleetConfig?.web)) } } : {}) });
   }
 
   /**
@@ -29095,7 +29183,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private webAuthorityQualifies(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): WebAuthorityRefusal | null {
     const s = input.session, state = this.webAuthorityState(), now = Date.now(), policy = webAuthorityPolicy(this.fleetConfig?.web);
-    const r = evaluateWebAuthority({
+    if (s?.tier === "guest" && (!s.owner || this.webSessions?.findByHandle(s.handle) !== s || !this.guestSignInAllowed(s.owner)
+        || this.fleetConfig?.web?.guests?.chat === false || !guestGrantMs(this.fleetConfig?.web))) return "not_guest_session";
+    const r = (s?.tier === "guest" ? evaluateGuestIdentity : evaluateWebAuthority)({
       session: s, gateway: input.gateway, peer: input.peer, tokenEpoch: this.webToken ? tokenEpoch(this.webToken) : null,
       isAdmin: (userId, adapterId) => this.adminGate(userId, adapterId) === "ok",
       authorization: s?.owner ? { handle: s.handle, owner: s.owner, authorizedAt: now, until: now + policy.maxSessionMs, epoch: state.epoch } : null,
@@ -29108,9 +29198,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** #1939 S2b: what the app shows for this browser — verified (until when), a card pending, or why not. */
   webSessionAuthorization(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }):
-    { state: "verified"; until: number } | { state: "pending"; expiresInMs: number } | { state: "none"; reason: WebAuthorityRefusal } {
+    { state: "verified" | "guest-authorized"; until: number } | { state: "pending"; expiresInMs: number } | { state: "none"; reason: WebAuthorityRefusal } {
     const s = input.session;
     const verdict = this.webAuthority(input);
+    if (s?.tier === "guest") {
+      const grant = this.guestGrants.get(s);
+      if (grant && verdict.authority.kind === "web-guest-authorized")
+        return { state: "guest-authorized", until: Math.min(grant.until, grant.authorizedAt + guestGrantMs(this.fleetConfig?.web), s.absoluteExpiry) };
+      const pending = this.sessionAuthorizationRequests().pending(s.handle);
+      if (pending) return { state: "pending", expiresInMs: pending.expiresInMs };
+      return { state: "none", reason: this.webAuthorityQualifies(input) ?? "not_authorized" };
+    }
     if (!verdict.refusal && verdict.authority.session) {
       const a = this.sessionAuthorizationStore()?.get(s!.handle);
       const max = webAuthorityPolicy(this.fleetConfig?.web).maxSessionMs;
