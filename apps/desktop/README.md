@@ -348,8 +348,9 @@ browser runs as the person, and the protocol that drives it controls everything 
   and the app's own page. It finds none, and it finds each of them once one is put there on purpose (S-425).
   **Loopback is not closed to an agent's browser,** so the dashboard's address opens there like any site on this
   computer. It is answered there as a stranger and shown the sign-in page; a made-up cookie under the session's name
-  signs nobody in. This is no wall against an agent that reads the person's files: such an agent can read the
-  fleet's web token from disk, as any program of that person can (see "What these limits do not do", above).
+  signs nobody in. **The sign-in page is no wall** against an agent that reads the person's files: such an agent can
+  read the fleet's web token from disk, as any program of that person can, and sign in with it at that address
+  itself (see "What these limits do not do", above).
 - **What a real Claude Code is offered has been shown once, without a sign-in.** Claude Code 2.1.355, started on
   GitHub's Windows machine with the arguments AgEnD builds for an agent with a browser, and with nobody signed in,
   reported its tools at its start: exactly the sixteen allowed browser tools, none of the nine denied ones, and
