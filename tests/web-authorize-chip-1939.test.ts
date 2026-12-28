@@ -2,7 +2,7 @@
  * #1939 S2b: the "Authorize this browser" line (under the composer, and in the session menu), as rendered against a fake
  * /ui/authorization: verified (until when), waiting for the card (with its countdown), "Not verified · Authorize this
  * browser", every reason it can't be authorized here (the switch off links to Settings → Web), the refusals an ask can get,
- * and the temporary public link (says why, never asks). A guest's page has none.
+ * and the temporary public link (says why, never asks). Guests get their own status and can ask for their own DM card.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
@@ -63,7 +63,8 @@ describe("this browser's authorization line", () => {
     expect(c.textContent).toMatch(/Verified · speaks as you until /);
     expect(c.querySelector("button")).toBeNull();
   });
-  it("not authorized: the button; pressing it asks once (POST) and says it was sent", async () => {
+  it.each(["admin", "guest"])("%s sees the same button, POST and pending card", async tier => {
+    p.document.body.setAttribute("data-tier", tier);
     const c = await chip({ state: "none", reason: "not_authorized" });
     const btn = c.querySelector("button");
     expect(btn.textContent).toBe("Authorize this browser");
@@ -218,10 +219,35 @@ describe("this browser's authorization line", () => {
     expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("verified");
     expect(sent.filter(s => s.path === "/ui/authorization")).toEqual([]);
   });
-  it("a guest's page has none, and asks nothing", async () => {
+  it("the guest composer offers authorization and never displays the administrator badge", async () => {
+    p.document.body.setAttribute("data-tier", "guest");
+    const { ComposerAuth, resetWebAuthorization } = await import("/assets/web-authorize.js");
+    for (const authorized of [false, true]) {
+      resetWebAuthorization();
+      state = authorized ? { state: "guest-authorized", until: Date.now() + 3600000 } : { state: "none", reason: "not_authorized" };
+      await p.mount(h(ComposerAuth, {}));
+      await flush();
+      expect(p.root.textContent).toContain(authorized ? "Authorized guest" : "Authorize");
+      expect(p.root.querySelector('[data-state="verified"]')).toBeNull();
+      expect(p.root.querySelector(authorized ? ".webauth-tip" : ".webauth-row .note")?.textContent)
+        .toContain(authorized ? "Authorized guest · speaks as you until" : "Not verified");
+      await p.unmount();
+    }
+  });
+  it("a guest has the shared session status without Settings or host rebind", async () => {
+    p.document.body.setAttribute("data-tier", "guest");
+    const active = await chip({ state: "guest-authorized", until: Date.now() + 3600000 });
+    expect(active.querySelector(".webauth-ok").textContent).toContain("Authorized guest · speaks as you until");
+    for (const reason of ["disabled", "loopback_only", "host_sign_in"]) {
+      const blocked = await chip({ state: "none", reason });
+      expect(blocked.querySelector("a")).toBeNull();
+      expect(blocked.querySelector("button")).toBeNull();
+    }
+  });
+  it("a guest can ask for its own DM card", async () => {
     p.document.body.setAttribute("data-tier", "guest");
     const c = await chip({ state: "none", reason: "not_authorized" });
-    expect(c).toBeNull();
-    expect(sent.filter(s => s.path === "/ui/authorization")).toEqual([]);
+    expect(c?.textContent).toContain("Authorize");
+    expect(sent.filter(s => s.path === "/ui/authorization")).toHaveLength(1);
   });
 });

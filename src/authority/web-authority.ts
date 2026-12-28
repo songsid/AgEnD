@@ -26,7 +26,11 @@ export interface HumanAuthority {
    * verified, and never more. No gate grants on it (every one asks for `web-verified` or an admin), and agents never take
    * it as a go-ahead; an older reader, not knowing the kind, reads it as none.
    */
-  kind: "platform" | "web-verified" | "web-guest" | "none";
+  kind: "platform" | "web-verified" | "web-guest" | "web-guest-authorized" | "none";
+  /** Absent on legacy evidence. Never infer an admin tier from a missing value. */
+  tier?: "guest" | "admin";
+  /** Distinguishes separate guest confirmations, even in the same millisecond. */
+  grant_id?: string;
   /** The platform sender, or the web session's bound account. */
   actor: { adapter_id: string; user_id: string } | null;
   /** web-verified and web-guest only. `handle` is the opaque one the device list shows; `authorized_at`: when its account authorized it. */
@@ -67,6 +71,11 @@ export interface WebAuthorityResult {
 
 /** §0: a session's authorization lasts at most this long after it was given (web.verified_authority.max_session_hours). */
 export const VERIFIED_SESSION_HOURS = { min: 1, max: 48, default: 48 } as const;
+
+export function guestGrantMs(web: WebConfig | undefined): number {
+  const hours = web?.verified_authority?.guest_max_session_hours ?? 8;
+  return Number.isFinite(hours) && hours >= 1 && hours <= 48 ? hours * 3_600_000 : 0;
+}
 
 export interface WebAuthorityPolicy {
   /** The server switch as in force (authority-state.ts: off while its state cannot be written). */
@@ -234,7 +243,7 @@ export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
   if (!(i.now <= Math.min(a.until, a.authorizedAt + i.policy.maxSessionMs))) return refuse(host ? "host_sign_in" : remote ? "outside_sign_in" : "authorization_expired");
   return {
     authority: {
-      kind: "web-verified", actor: { adapter_id: owner.adapterId, user_id: owner.userId },
+      kind: "web-verified", tier: "admin", actor: { adapter_id: owner.adapterId, user_id: owner.userId },
       session: { handle: s.handle, peer: i.peer, signed_in_at: new Date(s.created).toISOString(), authorized_at: new Date(a.authorizedAt).toISOString() },
       authority_epoch: i.epoch,
     },
@@ -272,7 +281,7 @@ export function evaluateGuestIdentity(i: WebAuthorityInput): WebAuthorityResult 
   if (!(i.now <= Math.min(a.until, a.authorizedAt + i.policy.maxSessionMs))) return refuse("authorization_expired");
   return {
     authority: {
-      kind: "web-guest", actor: { adapter_id: owner.adapterId, user_id: owner.userId },
+      kind: "web-guest", tier: "guest", actor: { adapter_id: owner.adapterId, user_id: owner.userId },
       session: { handle: s.handle, peer: i.peer, signed_in_at: new Date(s.created).toISOString(), authorized_at: new Date(a.authorizedAt).toISOString() },
       authority_epoch: i.epoch,
     },
@@ -287,6 +296,9 @@ export function evaluateGuestIdentity(i: WebAuthorityInput): WebAuthorityResult 
 export function confirmAfterBody(arrival: WebAuthorityResult, now: WebAuthorityResult): WebAuthorityResult {
   if (arrival.refusal) return { authority: noAuthority(now.authority.authority_epoch), refusal: arrival.refusal };
   if (now.refusal) return now;
+  if ((arrival.authority.kind === "web-guest-authorized" || now.authority.kind === "web-guest-authorized")
+      && (!arrival.authority.grant_id || arrival.authority.grant_id !== now.authority.grant_id))
+    return { authority: noAuthority(now.authority.authority_epoch), refusal: "session_changed" };
   if (now.authority.session?.handle !== arrival.authority.session?.handle) return { authority: noAuthority(now.authority.authority_epoch), refusal: "session_changed" };
   return now;
 }
@@ -297,11 +309,12 @@ export function confirmAfterBody(arrival: WebAuthorityResult, now: WebAuthorityR
  * authorize" is on, or (named_link, §0.2; quick_link, §0.3) while that link's option is off.
  * Platform and none are unchanged. The receiver applies the rule to this, never to the stored value.
  */
-export function authorityNow(stored: HumanAuthority, state: { enabled: boolean; loopbackOnly: boolean; namedLink: boolean; quickLink: boolean; epoch: number; outside?: boolean; outsideHandles?: ReadonlySet<string> }): HumanAuthority {
+export function authorityNow(stored: HumanAuthority, state: { enabled: boolean; loopbackOnly: boolean; namedLink: boolean; quickLink: boolean; epoch: number; outside?: boolean; outsideHandles?: ReadonlySet<string>; guestCurrent?: (a: HumanAuthority) => boolean }): HumanAuthority {
   // M-3651: a guest's verified identity reads as none on the same terms as an admin's authority.
-  if (stored.kind !== "web-verified" && stored.kind !== "web-guest") return stored;
+  if (stored.kind !== "web-verified" && stored.kind !== "web-guest" && stored.kind !== "web-guest-authorized") return stored;
   const down = (downgraded: AuthorityDowngrade): HumanAuthority => ({ kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded });
   if (!state.enabled) return down("disabled");
+  if (stored.kind === "web-guest-authorized" && !state.guestCurrent?.(stored)) return down("revoked");
   if (stored.authority_epoch < state.epoch) return down("revoked");
   if (state.loopbackOnly && stored.session?.peer !== "loopback") return down("loopback_only");
   // #3008: this computer's admin signed in from outside (over the link connections from outside opened) — its receipts
@@ -336,10 +349,15 @@ export function isHumanAuthority(v: unknown): v is HumanAuthority {
   const actor = a.actor as Record<string, unknown> | null;
   const actorOk = actor !== null && typeof actor === "object" && typeof actor.adapter_id === "string" && !!actor.adapter_id
     && typeof actor.user_id === "string" && !!actor.user_id;
-  if (a.kind === "none") return a.actor === null && a.session === undefined;
+  if (a.tier !== undefined && a.tier !== "guest" && a.tier !== "admin") return false;
+  if (a.kind === "web-guest-authorized") {
+    if (a.tier !== "guest" || typeof a.grant_id !== "string" || !/^[a-f0-9]{32}$/.test(a.grant_id)) return false;
+  } else if (a.grant_id !== undefined) return false;
+  if (a.kind === "web-guest" && a.tier === "admin" || a.kind === "web-verified" && a.tier === "guest") return false;
+  if (a.kind === "none") return a.tier === undefined && a.actor === null && a.session === undefined;
   if (a.kind === "platform") return actorOk && a.session === undefined;
   // S1's observe-only "web-session" is not authority any more (§0: never an authorization): it fails here, so reads none.
-  if ((a.kind !== "web-verified" && a.kind !== "web-guest") || !actorOk) return false;
+  if ((a.kind !== "web-verified" && a.kind !== "web-guest" && a.kind !== "web-guest-authorized") || !actorOk) return false;
   const s = a.session as Record<string, unknown> | undefined;
   return !!s && typeof s === "object" && typeof s.handle === "string" && !!s.handle && (s.peer === "loopback" || s.peer === "lan" || s.peer === "named_link" || s.peer === "quick_link")
     && typeof s.signed_in_at === "string" && typeof s.authorized_at === "string";
@@ -355,7 +373,7 @@ export function receiptAuthority(origin: { platform: string; adapter_id: string 
   try { parsed = JSON.parse(stored); } catch { return noAuthority(0); }
   if (!isHumanAuthority(parsed)) return noAuthority(0);
   // Web traffic is never platform authority, and platform traffic never web-verified (§4).
-  const crossed = parsed.kind === "platform" ? origin.platform === "web" : (parsed.kind === "web-verified" || parsed.kind === "web-guest") && origin.platform !== "web";
-  if (crossed) return noAuthority(parsed.authority_epoch);
+  const crossed = parsed.kind === "platform" ? origin.platform === "web" : (parsed.kind === "web-verified" || parsed.kind === "web-guest" || parsed.kind === "web-guest-authorized") && origin.platform !== "web";
+  if (crossed || (parsed.kind === "platform" && (parsed.actor?.adapter_id !== origin.adapter_id || parsed.actor.user_id !== origin.user_id))) return noAuthority(parsed.authority_epoch);
   return parsed;
 }

@@ -74,7 +74,7 @@ function harness(mode: "idle" | "native" | "steer" = "idle", behavior = "accepte
   vi.spyOn(daemon, "hasPositiveDeliveryInput").mockResolvedValue(true);
   vi.spyOn(daemon, "markTurnStarted").mockImplementation(() => {});
   fm = Object.assign(Object.create(FleetManager.prototype), {
-    managerBootId: "manager", deliveryOutbox: outbox, logger: log, shuttingDown: false,
+    worlds: new Map(), managerBootId: "manager", deliveryOutbox: outbox, logger: log, shuttingDown: false,
     deliveryEpochs: new Map(), lastDeliveryAt: new Map(), ipcWaitTails: new Map(),
     lifecycle: { daemons: new Map([["leader", daemon]]), epochOf: () => state.epoch, isPaused: () => false },
     instanceIpcClients: new Map([["leader", { connected: true, send: vi.fn((p: any) => {

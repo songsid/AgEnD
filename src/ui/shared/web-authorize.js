@@ -8,7 +8,8 @@ import { dateTimeText, timeText } from "./clock-text.js";
 
 register("webauth", {
   en: {
-    verified: "Verified · speaks as you until {0}",
+    authorizedGuestShort: "Authorized guest",
+    verified: "{0} · speaks as you until {1}",
     notVerified: "Not verified",
     authorize: "Authorize this browser",
     waiting: "Waiting for your Confirm in Discord or Telegram ({0})",
@@ -48,7 +49,8 @@ register("webauth", {
     rebindNetwork: "Could not reach the fleet. Try again.",
   },
   "zh-TW": {
-    verified: "已驗證 · 以你的身分發言到 {0}",
+    authorizedGuestShort: "已授權訪客",
+    verified: "{0} · 以你的身分發言到 {1}",
     notVerified: "未驗證",
     authorize: "授權這個瀏覽器",
     waiting: "等你在 Discord 或 Telegram 按下確認（{0}）",
@@ -89,7 +91,9 @@ register("webauth", {
 });
 const tn = (k, ...v) => t(`webauth.${k}`, ...v);
 // The switch and "Only this computer" are changed in Settings on this computer — never over the public link (#2525 review).
-const fixable = (reason) => reason === "disabled" || reason === "loopback_only";   // M-3278: its Settings card is reachable over the link too
+const statusLabel = st => tn(st.state === "verified" ? "verifiedShort" : "authorizedGuestShort");
+const statusUntil = st => tn("verified", statusLabel(st), clock(st.until));
+const fixable = (reason) => !guestPage() && (reason === "disabled" || reason === "loopback_only");   // M-3278: its Settings card is reachable over the link too
 const REASONS = ["disabled", "loopback_only", "no_account", "host_sign_in", "not_admin", "not_admin_session", "token_rotated", "public_link", "named_link_off", "quick_link_off", "not_session"];
 // Until when: the time, with the day when it isn't today (an authorization lasts up to 48 h).
 const clock = (ms) => {
@@ -157,8 +161,7 @@ export function useWebAuthorization({ live = false } = {}) {
   const alive = useRef(true);
   const load = async () => {
     // §0.2 / §0.3: over the public link too — the server says whether this browser may be authorized there (its link's
-    // option on) or why not; a guest never asks.
-    if (guestPage()) return;
+    // option on) or why not. Guest authorization has its own status, never the admin verified state.
     const body = await readStatus();
     if (!alive.current) return;
     if (signedOut) { setSt(null); setNotice(null); return; }
@@ -183,7 +186,7 @@ export function useWebAuthorization({ live = false } = {}) {
   }, [st && st.state]);
   // "Verified · until X" is read again at X (a page left open must not keep saying verified after it ends).
   useEffect(() => {
-    if (!st || st.state !== "verified" || typeof st.until !== "number") return undefined;
+    if (!st || (st.state !== "verified" && st.state !== "guest-authorized") || typeof st.until !== "number") return undefined;
     const at = setTimeout(() => { resetWebAuthorization(); load(); }, Math.max(0, Math.min(st.until - Date.now() + 1000, 2 ** 31 - 1)));
     return () => clearTimeout(at);
   }, [st && st.state, st && st.until]);
@@ -211,7 +214,6 @@ export function resetWebAuthorization() { shared = null; answered = false; infli
 /** The line under the composer: verified, waiting, or "Not verified" with the button (or why not, with the fix). */
 export function AuthorizeChip() {
   const a = useWebAuthorization();
-  if (guestPage()) return null;
   if (!a.st) return null;
   return html`<div class="webauth-chip" data-state=${a.st.state}>${body(a)}${a.notice ? html` <span class="note" role="status">${a.notice}</span>` : null}</div>`;
 }
@@ -248,7 +250,6 @@ export function ComposerAuth() {
     const lift = Math.max(0, Math.round(row.getBoundingClientRect().top - composer.getBoundingClientRect().top));
     el.style.setProperty("bottom", `calc(100% + ${lift + 4}px)`);
   }, [open]);
-  if (guestPage()) return null;
   if (!a.st) return null;
   const st = a.st, id = tip.current;
   const said = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
@@ -257,9 +258,9 @@ export function ComposerAuth() {
       aria-expanded=${open ? "true" : "false"} aria-controls=${id} onClick=${() => setOpen((v) => !v)} onBlur=${() => setOpen(false)}
       onKeyDown=${(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>${label}</button><span
       id=${id} ref=${bubble} class="webauth-tip" role="tooltip" hidden=${!open}>${text}</span>`;
-  if (st.state === "verified") {
-    const until = tn("verified", clock(st.until));
-    return html`<span class="webauth-row" data-state="verified">${tipped("webauth-ok", `✓ ${tn("verifiedShort")}`, `✓ ${until}`, until)}${said}</span>`;
+  if (st.state === "verified" || st.state === "guest-authorized") {
+    const until = statusUntil(st);
+    return html`<span class="webauth-row" data-state=${st.state}>${tipped("webauth-ok", `✓ ${statusLabel(st)}`, `✓ ${until}`, until)}${said}</span>`;
   }
   if (st.state === "pending") {
     const asks = tn("waiting", mmss(a.left));
@@ -305,11 +306,11 @@ export function Rebind() {
 
 function body(a) {
   const st = a.st;
-  if (st.state === "verified") return html`<span class="webauth-ok">✓ ${tn("verified", clock(st.until))}</span>`;
+  if (st.state === "verified" || st.state === "guest-authorized") return html`<span class="webauth-ok">✓ ${statusUntil(st)}</span>`;
   if (st.state === "pending") return html`<span class="note">${tn("waiting", mmss(a.left))}</span>`;
   if (st.reason === "not_authorized" || st.reason === "authorization_expired")
     return html`<span class="note">${tn("notVerified")} ·</span> <button type="button" class="btn btn-sm" onClick=${a.ask}>${tn("authorize")}</button>`;
   const why = REASONS.includes(st.reason) ? tn(`reason_${st.reason}`) : tn("reason_other");
   // The fix, where there is one the person can take here: the switch lives in Settings → Web.
-  return html`<span class="note">${tn("notVerifiedWhy", why)}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
+  return html`<span class="note">${tn("notVerifiedWhy", why)}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${!guestPage() && st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
 }

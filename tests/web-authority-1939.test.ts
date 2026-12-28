@@ -55,8 +55,13 @@ describe("§3.4 where one request comes from: loopback only when the peer, the H
 });
 
 describe("§3 every check, in order, for one request", () => {
+  it("a local web-only operator's code also produces an administrator tier", () => {
+    const result = evaluateWebAuthority(input({ session: record({ owner: undefined, host: true }), hostOperator: true,
+      authorization: { ...AUTH, owner: { adapterId: "host", userId: "operator" } } }));
+    expect(result.authority).toMatchObject({ kind: "web-verified", tier: "admin", actor: { adapter_id: "host", user_id: "operator" } });
+  });
   it("a qualifying, authorized session: web-verified, bound to its account, with its handle, peer, sign-in and authorization times", () => {
-    expect(evaluateWebAuthority(input())).toEqual({ refusal: null, authority: { kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" },
+    expect(evaluateWebAuthority(input())).toEqual({ refusal: null, authority: { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
       session: { handle: "a1b2c3d4e5f60718", peer: "loopback", signed_in_at: "2026-10-18T09:00:00.000Z", authorized_at: "2026-10-18T09:30:00.000Z" }, authority_epoch: 0 } });
     expect(evaluateWebAuthority(input({ peer: "lan" })).authority.session?.peer).toBe("lan");     // §11.3: LAN qualifies by default
   });
@@ -199,7 +204,7 @@ describe("/ui/send: the receipt's origin carries the session's authority (and is
     const { origin } = h.got[0]!;
     expect(origin).toMatchObject({ platform: "web", adapter_id: null, user_id: null, username: null, ingress: "web" });
     const handle = h.s.webSessions.list(undefined, () => true)[0]!.handle;
-    expect(origin.authority).toEqual({ kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" },
+    expect(origin.authority).toEqual({ kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
       session: { handle, peer: "loopback", signed_in_at: new Date(T0).toISOString(), authorized_at: new Date(T0).toISOString() }, authority_epoch: 1 });
   });
   it("S3: what the agent sees — authorized: `@web:v`; before its account authorized it: plain `@web`", async () => {
@@ -249,7 +254,7 @@ describe("/ui/send: the receipt's origin carries the session's authority (and is
   it("#2819: the temporary public link by default — an authorized admin session's receipt is web-verified (peer quick_link)", async () => {
     const h = rig();
     expect(await send(h, session(h, { surface: "gateway", exposureId: "e1" }))).toBe(200);
-    expect(h.got[0]!.origin.authority).toMatchObject({ kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" }, session: { peer: "quick_link" } });
+    expect(h.got[0]!.origin.authority).toMatchObject({ kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" }, session: { peer: "quick_link" } });
   });
   it("an instance of another adapter: none (the same user id on Discord is another account)", async () => {
     const h = rig();
@@ -298,7 +303,7 @@ describe("/ui/command and /ui/reply-button carry it too", () => {
     await web(h, "/ui/command", a, { instance: "general", command: "steer", args: "look here" });
     expect(steer).toHaveBeenCalled();
     const meta = steer.mock.calls[0]![2] as any;
-    expect(meta.humanOrigin).toMatchObject({ platform: "web", adapter_id: null, user_id: null, ingress: "action", authority: { kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" } } });
+    expect(meta.humanOrigin).toMatchObject({ platform: "web", adapter_id: null, user_id: null, ingress: "action", authority: { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" } } });
   });
   it("a /steer re-checks after the body", async () => {
     const h = rig(); const a = session(h);
@@ -312,7 +317,7 @@ describe("/ui/command and /ui/reply-button carry it too", () => {
     const h = rig(); const a = session(h);
     const click = vi.spyOn(h.fm, "clickWebReplyButton").mockResolvedValue({ status: 200 });
     await web(h, "/ui/reply-button", a, { instance: "general", id: "f".repeat(32), index: 0 });
-    expect(click.mock.calls[0]![3]!.authority).toMatchObject({ kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" } });
+    expect(click.mock.calls[0]![3]!.authority).toMatchObject({ kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" } });
     await web(h, "/ui/reply-button", session(h, { owner: null }), { instance: "general", id: "f".repeat(32), index: 0 });
     expect(click.mock.calls[1]![3]!.authority).toEqual(NONE1);
   });
@@ -334,7 +339,7 @@ describe("/ui/command and /ui/reply-button carry it too", () => {
 
 describe("the receipt stores it apart from origin; delivery_status returns it", () => {
   const db = () => { const d = new Database(":memory:"); initializeHumanReceipts(d); d.exec("CREATE TABLE delivery_forward_edges (reference_kind TEXT, reference_id TEXT, receiver_instance TEXT, sender_instance TEXT, forwarding_message_id TEXT, created_at TEXT, forwarding_delivery_id TEXT)"); return d; };
-  const web1: HumanAuthority = { kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" },
+  const web1: HumanAuthority = { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
     session: { handle: "a1b2c3d4e5f60718", peer: "lan", signed_in_at: "2026-10-18T09:00:00.000Z", authorized_at: "2026-10-18T09:05:00.000Z" }, authority_epoch: 0 };
   const status = (d: Database.Database, id: string) => queryHumanReceipt(d, "general", { messageId: "hmsg-" + id } as never)!.items[0]!;
   const make = (d: Database.Database, origin: any) => createHumanReceipt(d, { targetInstance: "general", originalBody: "ship it", origin, inputKind: "fleet_inbound", managerBootId: "m" });
@@ -410,7 +415,7 @@ describe("admission writes it, and the event log records each verified web messa
     const outbox = new DeliveryOutbox(join(dir, "outbox.db"), "m");
     const insert = vi.fn();
     const fm: any = Object.assign(Object.create(FleetManager.prototype), { managerBootId: "m", deliveryOutbox: outbox, eventLog: { insert }, logger: { warn: vi.fn() } });
-    const web1: HumanAuthority = { kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" },
+    const web1: HumanAuthority = { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
       session: { handle: "a1b2c3d4e5f60718", peer: "loopback", signed_in_at: "2026-10-18T09:00:00.000Z", authorized_at: "2026-10-18T09:05:00.000Z" }, authority_epoch: 0 };
     const out = fm.humanReceiptPayload("general", { type: "fleet_inbound", content: "secret plan", meta: {} }, webHumanOrigin(false, web1), "secret plan");
     expect(insert).toHaveBeenCalledTimes(1);
@@ -430,7 +435,7 @@ describe("admission writes it, and the event log records each verified web messa
     const outbox = new DeliveryOutbox(join(dir, "outbox.db"), "m");
     const warn = vi.fn();
     const fm: any = Object.assign(Object.create(FleetManager.prototype), { managerBootId: "m", deliveryOutbox: outbox, eventLog: { insert: () => { throw new Error("locked"); } }, logger: { warn } });
-    const web1: HumanAuthority = { kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" },
+    const web1: HumanAuthority = { kind: "web-verified", tier: "admin", actor: { adapter_id: "owner", user_id: "admin" },
       session: { handle: "h", peer: "lan", signed_in_at: "2026-10-18T09:00:00.000Z", authorized_at: "2026-10-18T09:05:00.000Z" }, authority_epoch: 0 };
     expect(fm.humanReceiptPayload("general", { type: "fleet_inbound", content: "x", meta: {} }, webHumanOrigin(false, web1), "x").meta.verification_id).toMatch(/^hmsg-/);
     expect(warn).toHaveBeenCalled();

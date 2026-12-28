@@ -1780,7 +1780,7 @@ img.amb-p { object-fit: contain; }
 .composer-row > .hint { flex-shrink: 1000; }
 .composer-row > :not(.hint) + .hint::before { content: "·"; margin-right: var(--s-2); }
 /* A guest's note and the public link's sentence are kept whole: on a narrow screen they wrap rather than lose words. */
-.composer-row .guest-note, .composer-row .webauth-row[data-state="public"] { margin: 0; text-align: left; white-space: normal; flex-shrink: 1; }
+.composer-row .webauth-row[data-state="public"] { margin: 0; text-align: left; white-space: normal; flex-shrink: 1; }
 .webauth-row { display: inline-flex; align-items: center; gap: var(--s-1); }
 .webauth-row .webauth-ok, .webauth-row .webauth-ask, .webauth-row .webauth-why { font: inherit; padding: 0 2px; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .webauth-row .webauth-ok { color: var(--ok); }
@@ -1882,7 +1882,6 @@ img.amb-p { object-fit: contain; }
 .s-web-authority .s-va-warn, .s-devices .s-va-warn, .dlg .s-va-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-line); border-radius: var(--r-sm); padding: var(--s-1) var(--s-2); }
 .s-web-authority .save-row { flex-wrap: wrap; }
 /* #1920: a guest's note under the composer — on a phone too, where the key hints are hidden. */
-.guest-note { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--text-3); text-align: center; }
 .pending-files { display: flex; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-2) var(--s-2) 0; max-height: 9rem; overflow-y: auto; }   /* M-5346: up to 100 files; three rows and half of the next, so it shows there is more */
 /* #2272: replying — the bar above the composer (who and what is answered; ✕ / Esc cancels). */
 .reply-bar { display: flex; align-items: center; gap: var(--s-2); min-width: 0; margin: var(--s-2) var(--s-2) 0; padding: 4px var(--s-2) 4px calc(var(--s-3) + 3px);
@@ -2026,7 +2025,7 @@ img.amb-p { object-fit: contain; }
   .sb-back .sb-badge { display: block; position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-full); background: var(--danger-fill); color: var(--on-danger); font-size: var(--fs-xs); line-height: 16px; text-align: center; font-weight: var(--fw-semibold); }
   /* ✓ Verified moved into ⋯: a line under the composer that would say only that is not drawn (Not verified, waiting for
      Confirm, and what pressing Authorize answered still are). */
-  .composer-row:has(.webauth-row[data-state="verified"]):not(:has(.webauth-notice, .guest-note)) { display: none; }
+  .composer-row:has(.webauth-row:is([data-state="verified"], [data-state="guest-authorized"])):not(:has(.webauth-notice)) { display: none; }
   /* #2478: with the keyboard up the line under the composer goes too — the box sits on the keyboard; back on blur. */
   .kb-open .composer-row { display: none; }
   /* M-2733: on a phone the line under the composer was flush with the box's rounded edge, 4px under it and on the tab

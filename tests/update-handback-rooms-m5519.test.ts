@@ -24,7 +24,7 @@ function held(platform: "telegram" | "web" = "telegram") {
   cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
   const rooms = [{ instanceName: "room", adapterId: "bot" }], sendText = vi.fn(async () => ({}));
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
-    dataDir: dir, deliveryOutbox: outbox, managerBootId: "boot-old", fleetConfig: { defaults: {}, instances: { general: { general_topic: true } } },
+    worlds: new Map(), dataDir: dir, deliveryOutbox: outbox, managerBootId: "boot-old", fleetConfig: { defaults: {}, instances: { general: { general_topic: true } } },
     classicChannels: { getAll: () => rooms }, adapters: new Map([["bot", { id: "bot", type: "telegram", sendText }]]),
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, scheduleDeliveryOutboxPump: vi.fn(), notifyFleetError: vi.fn(() => true),
     scheduler: { runDeferredOccurrence: vi.fn(), recordInterruptedOccurrence: vi.fn() },

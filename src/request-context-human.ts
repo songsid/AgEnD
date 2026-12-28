@@ -77,11 +77,11 @@ export class RequestHumanInputStore {
    const identity=origin.platform==="web"&&isWebSessionIdentity(origin.web_identity)?origin.web_identity:null;
    const native=origin.platform!=="web"&&origin.adapter_id&&origin.user_id?{platform:origin.platform,userId:origin.user_id}:null;
    const webActor:{platform:"discord"|"telegram"|"host"|null;userId:string}|null=identity?{platform:identity.platform,userId:identity.user_id}
-    :origin.platform==="web"&&["web-verified","web-guest"].includes(authority?.kind)&&authority.actor
+    :origin.platform==="web"&&["web-verified","web-guest","web-guest-authorized"].includes(authority?.kind)&&authority.actor
      ?{platform:authority.actor.adapter_id==="host"&&authority.actor.user_id==="operator"?"host":facts.platform(authority.actor.adapter_id),userId:authority.actor.user_id}:null;
    const person=native??webActor;
    if(person?.platform)actor={kind:"person",platform:person.platform,userId:person.userId};
-   const ingress:RequestContextV1["ingress"]=(facts.web?.guest||authority?.kind==="web-guest")?"guest":actor.kind==="unknown"?"restricted-room":facts.room?facts.room.restricted?"restricted-room":"free-room":"owner";
+   const ingress:RequestContextV1["ingress"]=(facts.web?.guest||authority?.kind==="web-guest"||authority?.kind==="web-guest-authorized")?"guest":actor.kind==="unknown"?"restricted-room":facts.room?facts.room.restricted?"restricted-room":"free-room":"owner";
    const id=requestHumanContextId(receiptId),context=RequestContextV1Schema.parse({ref:{version:1,contextId:id,rootContextId:id},rootEvidenceRef:`human:${receipt.message_id}`,initiatingActor:actor,ingress,
     source:{instance:receipt.target_instance,incarnation:facts.incarnation},sourceAudience:{kind:route.kind,ref:requestHumanContextId(receiptId,"audience")}});
    let steer:RequestHumanSteer|undefined;

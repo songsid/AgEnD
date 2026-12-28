@@ -49,7 +49,8 @@ describe("M-4860: Antigravity deduplicated version E steering text", () => {
     const agyFullBytes = Buffer.byteLength(agyFull, "utf8");
     const claudeFullBytes = Buffer.byteLength(claudeFull, "utf8");
 
-    expect(agyBaseBytes).toBeLessThan(7_500);
+    // #6068 adds only the reviewed receipt rules to the byte budget: header (+67), web chat (+399) and peer verification (+398).
+    expect(agyBaseBytes).toBeLessThan(7_500 + 864);
     expect(agyFullBytes).toBeLessThan(10_000);
     expect(claudeFullBytes - agyFullBytes).toBeGreaterThan(3_500);
 

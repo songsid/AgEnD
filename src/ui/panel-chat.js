@@ -1675,7 +1675,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   }
   // M-3166 (Argon 0): a phone's one line above the box — model · effort · context, or what the agent is doing — instead of
   // the working bar; the line under the box goes with it (its Not verified is this line's right end).
-  const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)") && !guestPage();
+  const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
   // M-5473 (the user): what comes and goes while the agent works — its state and Stop, its subagents, "Waking…" — has one
   // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
@@ -1690,7 +1690,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
   </div></div></div>`;
 }
@@ -2006,7 +2006,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];
   const tail = pct != null ? ` · ${pct}%` : "";
-  const commands = supportsInstanceFeature(inst, "commands");
+  const commands = !guestPage() && supportsInstanceFeature(inst, "commands");
   const model = shortModelName(modelLabel(inst?.model || modelText(inst || {})));
   const effort = supportsInstanceFeature(inst, "effort") ? effortChip(inst || {}) : "";
   const doing = kind ? `${t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking")}${
@@ -2083,8 +2083,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // M-3167: both read live, so a window resized across them redraws (read once, a phone's ring and picker stayed on a
   // desk, unstyled). Between the phone's width and a wide desk the composer has the ring and a short model chip too.
   const narrow = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"), toolsHere = useMedia(COMPOSER_TOOLS_Q);
-  const phone = narrow && !guestPage();
-  const stopNow = phone && busy && !content;
+  const stopNow = narrow && busy && !content;
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
   const guest = guestPage();

@@ -1814,7 +1814,7 @@ export class DeliveryOutbox extends EventEmitter {
     return row ? mapRow(row) : undefined;
   }
 
-  createHumanReceipt(input: { targetInstance: string; originalBody: string; origin: HumanOrigin; inputKind: string; managerBootId: string }): HumanReceiptRow {
+  createHumanReceipt(input: { targetInstance: string; originalBody: string; origin: HumanOrigin; inputKind: string; managerBootId: string; platformTier?: "admin" | "guest" }): HumanReceiptRow {
     const row = createHumanReceipt(this.db, input);
     // #2348: a platform sender (never the web, never a bot: nativeHumanOrigin) is someone an admin may grant guest access.
     const o = input.origin;

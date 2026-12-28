@@ -32,9 +32,10 @@ beforeAll(async () => {
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } calls.length = 0; });
 const PANELS = () => new Map<string, any>([["chat", { load: async () => chat.ChatPanel }],
   ...["view", "fleet", "settings", "needs", "details", "log"].map((k) => [k, { Component: () => h("div", { class: `stub-${k}` }, k) }] as [string, any])]);
-async function app(inst: Record<string, unknown> = {}, { narrow = true, name = "web-dev" } = {}) {
+async function app(inst: Record<string, unknown> = {}, { narrow = true, name = "web-dev", guest = false } = {}) {
   const pg = page({ url: `http://127.0.0.1:19280/ui/chat/${name}`, storage: { agend_tour_done: "1" }, matchNarrow: narrow });
   mounted.push(pg);
+  if (guest) pg.document.body.setAttribute("data-tier", "guest");
   (globalThis as any).fetch = fakeFetch;
   const { startRouter } = await import("/assets/app-nav.js");
   const { applyStatus } = await import("/assets/app-store.js");
@@ -78,11 +79,11 @@ describe("M-3166: the meta line (phone)", () => {
     for (const rule of [".chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: 26px; padding: 0 var(--s-1); font-size: var(--fs-xs);",
       "min-height: 32px; margin: -3px 0;", ".p-chat .dock:has(.chat-meta) .composer-row { display: none; }",
       ".p-chat .composer textarea { max-height: calc(4 * var(--lh-md) + var(--tap)); overflow-y: auto; }", ".p-chat .composer-box .pending-files { flex-wrap: nowrap; overflow-x: auto; }",
-      '.chat-meta-right .webauth-row[data-state="verified"] > :not(.webauth-notice) { display: none; }']) expect(phone).toContain(rule);
+      '.chat-meta-right .webauth-row:is([data-state="verified"], [data-state="guest-authorized"]) > :not(.webauth-notice) { display: none; }']) expect(phone).toContain(rule);
   });
 
   // M-3198 (#4001 review P3): an empty text box hides the phone's other Stop only when nothing is waiting to go. With a file
-  // attached, Send is Send (the file can go), so Stop must stay — the meta line's, and a guest's working-bar Stop alike.
+  // attached, Send is Send (the file can go), so Stop must stay — the same meta line for guests and admins.
   it("the CSS: an empty box hides the other Stop only with no file waiting (a files-only draft keeps a Stop)", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/chat-work-bar.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const hides = css.split("\n").filter((l) => /textarea:placeholder-shown\)/.test(l) && /(chat-meta-stop|\.btn-stop) \{ display: none; \}/.test(l));
@@ -90,12 +91,13 @@ describe("M-3166: the meta line (phone)", () => {
     for (const l of hides) expect(l, l.trim()).toContain(":not(:has(.pending-files))");
   });
 
-  it("not verified: the composer's own Not verified · Authorize at the right end (and nowhere else)", async () => {
+  it.each([false, true])("one Not verified · Authorize at the right end (guest %s)", async guest => {
     (await import("/assets/web-authorize.js")).resetWebAuthorization();
     authAnswer = { state: "none", reason: "not_authorized" };
     try {
-      const { pg } = await app();
+      const { pg } = await app({}, { guest });
       await settle(8);
+      if (guest) expect($(pg, ".chat-meta-model")).toBeNull();
       const row = $(pg, ".chat-meta-right .webauth-row");
       expect([row?.getAttribute("data-state"), row?.querySelector(".webauth-ask")?.textContent, pg.root.querySelectorAll(".webauth-row").length]).toEqual(["none", "Authorize", 1]);
     } finally { authAnswer = null; (await import("/assets/web-authorize.js")).resetWebAuthorization(); }

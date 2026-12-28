@@ -265,6 +265,8 @@ code (`web.guests`, #1920). Guests see only the agents they are granted, in
 chat they could already use.
 
 - Can: chat with granted agents; sign out with `/web revoke` (own sessions); use (not change) the quick replies of granted agents.
+  After DM confirmation, a guest's web press counts only as that account's own
+  press in the same chat, never for anything that requires a fleet administrator.
   A Trusted guest (#2855) also gets a read-only View of those agents — for
   Claude Code with its earlier conversation, tool results included, like
   anyone who may open the View (#3069).
@@ -638,12 +640,18 @@ signed in this way is the verified owner, the same as the host operator.
 ## web session and the verified web go-ahead
 
 A web session is a signed-in browser (dashboard reached directly, a LAN, a
-tailnet, or opt-in over a link). A session carries the account's authority —
-its messages read as `@web:v` — only after that account confirms
-on Discord or Telegram (#1939); a guest session never qualifies. Agents check a
-`web-verified` receipt like a Discord or Telegram message. A go-ahead action
-(see "go-ahead" below) needs a Discord/Telegram receipt or a `web (verified)`
-one — an open browser alone proves nothing.
+tailnet, or opt-in over a link). An administrator's verified browser
+shows `@web:v` and carries a `web-verified` receipt. Guests always show `@web:g`.
+A guest sign-in identifies the account (`web-guest`). Confirming a browser in
+that account's Discord or Telegram DM lets its messages and button presses count
+as the account's own in eligible chats (`web-guest-authorized`). A button
+available only on the web carries identity alone. Restarting AgEnD ends guest
+authorization.
+
+For a go-ahead, check the original receipt in `delivery_status`. Only a fleet
+administrator's Discord or Telegram receipt or a `web-verified` receipt counts,
+and each must show `authority.tier: admin` now. If the tier is missing, ask
+the person to send the request again. Forwarding never adds authority.
 
 Device-code sign-in: on a web-only fleet with web
 authorization on, a new device shows an 8-character code and the verified owner
@@ -670,8 +678,7 @@ request is decided on its own card instead: Clear retained origin is gone, and t
 - Can: with verification, stand behind the same acts as a chat message; sign
   itself out. The verified owner can also approve a new device and end another
   session.
-- Can't: without verification, authorize anything; plain `@web` and guests
-  never carry authority. A session made by a device approval (or any other
+- Can't: give a go-ahead from plain `@web` or any guest account. A session made by a device approval (or any other
   non-owner session) cannot approve a device or end another session, only its
   own. Device-code sign-in is not offered on a fleet with a chat connection, or
   while web authorization is off.
