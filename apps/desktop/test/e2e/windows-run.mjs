@@ -107,9 +107,9 @@ let browserFromSignIn = null;
 let outsideClosed = false;
 
 /** The phases of the app's test that were started, in their order: each must leave a record of its secrets. */
-const ran = [];
+const phasesRun = [];
 function runApp(phase) {
-  ran.push(phase);
+  phasesRun.push(phase);
   return new Promise(resolveRun => {
     const log = [];
     const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: withClaude ? "1" : "0", E2E_AGENT_BROWSER: process.env.E2E_AGENT_BROWSER ?? "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
@@ -413,7 +413,7 @@ try {
     // Each phase's own record of the secrets it made or saw (win-harness.ts writes it when the phase begins, and
     // again at once for each one): there for every phase that was started, whole, and with as many of each kind as
     // that phase's result says it issued.
-    const phases = secretsOfPhases(ran, phase => readFileSync(join(priv, `secrets-${phase}.json`), "utf8"), result, existsSync(join(priv, "kill-me.json")));
+    const phases = secretsOfPhases(phasesRun, phase => readFileSync(join(priv, `secrets-${phase}.json`), "utf8"), result, existsSync(join(priv, "kill-me.json")));
     Object.assign(secrets, phases.secrets);
     Object.assign(sessionSecrets, phases.sessions);
     secretsKnown = /^[0-9a-f]{48}$/.test(token) && phases.codes >= 1 && phases.known;
