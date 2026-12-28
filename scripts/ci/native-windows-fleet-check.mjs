@@ -193,6 +193,15 @@ try {
   if (process.platform === "win32") await step("AgEnD's look at a process is quick and gives the old values", lookIsQuickAndTheSame);
   if (process.platform === "win32") await step("AgEnD's own installer runs to its end", () => installerRunsToItsEnd(scratch));
   await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return ready(fleet); });
+  // S-493, S-583: two lines said at every start of a new fleet on Windows that something was wrong where nothing was.
+  await step("a new fleet's start gives no false alarm", async () => {
+    const said = fleet.text(), log = readFileSync(join(home, "daemon.log"), "utf8");
+    must(said.includes("Fleet started") && / INFO: /.test(log), "the start's output or its log was not read, so this proves nothing");
+    must(!existsSync(join(home, "instances")), "there is an instances folder already, so its absence was not what the start met");
+    for (const [line, words] of [["the home update lock", /home update lock/i], ["the instance folders", /Could not tighten these instance directories/]])
+      must(!words.test(said) && !words.test(log), `the start still speaks of ${line}`);
+    return "nothing about the home update lock or the instance folders";
+  });
   // S-444: the fleet shows a program on this computer who it is. The asker has only this folder's files and the port.
   await step("the fleet proves who it is", async () => {
     const { FLEET_IDENTITY_PATH, newFleetIdentityChallenge, verifyFleetIdentityProof } = await import(pathToFileURL(resolve("dist/fleet-identity-proof.js")).href);

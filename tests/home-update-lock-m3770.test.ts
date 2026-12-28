@@ -76,6 +76,26 @@ describe("M-3770: the home update lock", () => {
     if (brief.ok) brief.release();
   });
 
+  it("S-583: on Windows without WSL nobody can take the lock, so a start without it is quiet; a lock file that is there is still told about", () => {
+    const home = scratch();
+    /** No `ps`: no process's start time can be read, this one's included. */
+    const blind: InstallLockDeps = { ...deps(800, [800]), processStart: () => null };
+    // Why nothing is missed there: an update cannot take the lock either.
+    expect(acquireHomeUpdateLock(home, { spec: "x", installPrefix: "/opt/a" }, blind)).toMatchObject({ ok: false, reason: expect.stringContaining("own start time cannot be read") });
+    const quiet = admitFleetStart(home, "/opt/a", blind, "win32");
+    expect(quiet.ok && quiet.note === undefined).toBe(true);
+    expect(existsSync(homeUpdateLockPath(home))).toBe(false);
+    // The same trouble elsewhere is unusual, and is said.
+    expect(admitFleetStart(home, "/opt/a", blind, "linux")).toMatchObject({ ok: true, note: expect.stringContaining("starting without it") });
+    // Windows with a readable start time takes the lock as everywhere.
+    const taken = admitFleetStart(home, "/opt/a", deps(801, [801]), "win32");
+    expect(JSON.parse(readFileSync(homeUpdateLockPath(home), "utf8"))).toMatchObject({ pid: 801 });
+    if (taken.ok) taken.release();
+    // Something is there, whatever wrote it: the start goes on and says so.
+    writeFileSync(homeUpdateLockPath(home), "not json");
+    expect(admitFleetStart(home, "/opt/a", blind, "win32")).toMatchObject({ ok: true, note: expect.stringContaining("starting without it") });
+  });
+
   it("installPrefixOf: a global install's prefix (POSIX lib/node_modules), null for a checkout", () => {
     const base = scratch();
     const pkg = join(base, "prefix", "lib", "node_modules", "@songsid", "agend");

@@ -70,7 +70,7 @@ export type FleetStartAdmission = { ok: true; release(): void; note?: string } |
  * A fleet start on `home`, before it claims `fleet.lock`. `ownPrefix`: the install prefix this fleet runs from (null:
  * a checkout or unknown). Free: taken now and released by the caller once `fleet.lock` is held.
  */
-export function admitFleetStart(home: string, ownPrefix: string | null, deps: InstallLockDeps): FleetStartAdmission {
+export function admitFleetStart(home: string, ownPrefix: string | null, deps: InstallLockDeps, platform: NodeJS.Platform = process.platform): FleetStartAdmission {
   const taken = acquireInstallLock(home, { spec: "fleet start", agendHome: home }, deps, { file: HOME_UPDATE_LOCK_FILE, name: NAME });
   if (taken.ok) return { ok: true, release: taken.release };
   const holder = homeUpdateLockHolder(home, deps);
@@ -78,6 +78,11 @@ export function admitFleetStart(home: string, ownPrefix: string | null, deps: In
     if (ownPrefix !== null && holder.record.installPrefix === ownPrefix) return { ok: true, release: () => {}, note: "the update of this install is restarting it" };
     return { ok: false, reason: `An AgEnD update from another install (${holder.record.installPrefix}, pid ${holder.record.pid}, installing ${holder.record.targetSpec}) is running for this home (${home}). This fleet (${ownPrefix ?? "not a global install"}) waits until it finishes; start it again then.` };
   }
+  // S-583: on Windows without WSL there is no `ps`, so no process there can read its own start time. Whoever takes this
+  // lock needs that time first (acquireInstallLock), `agend update` included, so nobody there can hold it: a start
+  // without it misses nothing and has nothing to tell. Only for exactly that: with a lock file there, whatever it is,
+  // the start says why it goes on, as below.
+  if (platform === "win32" && holder.state === "free" && deps.processStart(deps.pid) === null) return { ok: true, release: () => {} };
   // Anything else is this lock's own trouble (another start's brief hold, an unreadable record, a holder whose start
   // can't be read): fleet.lock still keeps one fleet per home, so the start goes on and says why.
   return { ok: true, release: () => {}, note: `the home update lock could not be taken (${taken.reason}); starting without it` };

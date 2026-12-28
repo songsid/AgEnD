@@ -220,6 +220,17 @@ describe("tightenInstanceDirs — the one-time startup repair", () => {
     } finally { chmodSync(root, 0o700); }
   });
 
+  it("S-493: on Windows (no getuid, so nothing is looked at first) a fleet with no instances directory yet is quiet, and one that cannot be listed is still reported", () => {
+    const getuid = process.getuid;
+    try {
+      Object.defineProperty(process, "getuid", { value: undefined, configurable: true, writable: true });
+      const dataDir = tmp();
+      expect(tightenInstanceDirs(dataDir)).toEqual({ tightened: [], skipped: [] });
+      writeFileSync(join(dataDir, "instances"), "x");
+      expect(tightenInstanceDirs(dataDir)).toEqual({ tightened: [], skipped: [{ dir: join(dataDir, "instances"), why: "unreadable" }] });
+    } finally { Object.defineProperty(process, "getuid", { value: getuid, configurable: true, writable: true }); }
+  });
+
   it("reports directories it is not allowed to change instead of failing", () => {
     const f = fixture();
     vi.spyOn(process, "getuid").mockReturnValue(statSync(f.a).uid + 1);
