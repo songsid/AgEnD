@@ -85,15 +85,29 @@ const processesNaming = folder => {
 };
 
 /**
- * How many of these processes are still there. -1: not known. That is the answer when an id is missing or is no
- * positive number, when the list could not be made, and when the answer is not a plain number: "gone" is said only
- * for an explicit 0.
+ * Which of a message's two processes are still there, `{ left, later, who }`. A number alone does not name a process:
+ * Windows gives a number that has become free to the next program, and that can be the very PowerShell that looks here.
+ * So one that is there under such a number counts as another program (`later`) in two cases only:
+ *   - it is this look's own PowerShell, which knows its own number; or
+ *   - its name is known and is not Node's, and it started after the message had ended (`endedAt`).
+ * Both processes looked for are Node. So a Node, whatever its start time says (a clock can be set back), a nameless
+ * one, and one whose start time cannot be read all count as left.
+ * `left` -1: not known, and never "gone". The list is made once, whole, and any error ends the look; it must answer
+ * once for each of two different numbers, "absent" or "present", and nothing else. `who` names each one present.
  */
-const alive = pids => {
-  if (pids.length === 0 || !pids.every(pid => Number.isInteger(pid) && pid > 0)) return -1;
-  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-Process -Id ${pids.join(",")} -ErrorAction SilentlyContinue).Count`], { encoding: "utf8", timeout: 120_000 });
-  const said = String(listed.stdout ?? "").trim();
-  return listed.status === 0 && /^\d+$/.test(said) ? Number(said) : -1;
+const look = (pids, endedAt) => {
+  const unknown = why => ({ left: -1, later: 0, who: [why] });
+  if (pids.length !== 2 || pids[0] === pids[1] || !pids.every(pid => Number.isInteger(pid) && pid > 0) || !(endedAt > 0)) return unknown("the two numbers or the message's end are not known");
+  const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    `$ErrorActionPreference = 'Stop'; $all = @(Get-Process); foreach ($id in ${pids.join(",")}) { $one = @($all | Where-Object { $_.Id -eq $id }); if ($one.Count -eq 0) { '{0}|absent' -f $id } else { $at = ''; try { $at = $one[0].StartTime.ToUniversalTime().ToString('o') } catch { }; '{0}|present|{1}|{2}|{3}' -f $id, $one[0].ProcessName, $at, ($id -eq $PID) } }; 'end of list'; exit 0`], { encoding: "utf8", timeout: 120_000 });
+  const lines = String(listed.stdout ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (listed.status !== 0 || lines.pop() !== "end of list" || lines.length !== 2) return unknown("the list of processes could not be made");
+  const rows = pids.map(pid => lines.map(line => line.split("|")).filter(row => row[0] === String(pid)));
+  if (!rows.every(([row, more]) => row && !more && ((row[1] === "absent" && row.length === 2) || (row[1] === "present" && row.length === 5)))) return unknown("the list of processes gave no single answer for each number");
+  const found = rows.map(([row], at) => ({ which: at === 0 ? "the stand-in's number" : "its server's number", there: row[1] === "present", name: row[2] ?? "", startedAt: row[3] ? Date.parse(row[3]) : NaN, looker: row[4] === "True" })).filter(one => one.there);
+  const another = one => one.looker || (one.name !== "" && !/^node$/i.test(one.name) && one.startedAt > endedAt);
+  const later = found.filter(another).length;
+  return { left: found.length - later, later, who: found.map(one => `${one.which}: ${one.looker ? "this look's own PowerShell" : one.name || "no name"}, started ${Number.isFinite(one.startedAt) ? `${one.startedAt - endedAt} ms after the message's end` : "at a time that cannot be read"}`) };
 };
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
 try {
@@ -177,7 +191,7 @@ try {
     for (;;) {
       const { agent } = await call("GET", at), turn = agent.turns.find(candidate => candidate.id === requestId);
       must(Date.now() < until, `the turn did not end within 150 s (${turn?.status ?? "not started"})`);
-      if (turn?.finishedAt) return { status: turn.status, output: String(turn.output ?? ""), error: String(turn.error ?? ""), answered: String(turn.output ?? "").includes(marker), seconds: Math.round((Date.now() - began) / 100) / 10, record: entries().slice(before).at(-1) ?? null, requestId, prompt };
+      if (turn?.finishedAt) return { status: turn.status, output: String(turn.output ?? ""), error: String(turn.error ?? ""), answered: String(turn.output ?? "").includes(marker), seconds: Math.round((Date.now() - began) / 100) / 10, record: entries().slice(before).at(-1) ?? null, requestId, prompt, endedAt: Number(turn.finishedAt) };
       await sleep(300);
     }
   };
@@ -280,8 +294,9 @@ try {
       { server: browserServer(record) !== null, opened: record?.browser?.opened, report });
     // The whole tree: the stand-in itself and the server it started. Both ids must be known, and "gone" is an explicit 0.
     const pids = [record?.pid, record?.serverPid];
-    let left = -1;
-    for (let look = 0; look < 10 && left !== 0; look += 1) { left = alive(pids); if (left !== 0) await sleep(500); }
+    let seen = look(pids, sent.endedAt);
+    for (let looks = 1; looks < 10 && seen.left !== 0; looks += 1) { await sleep(500); seen = look(pids, sent.endedAt); }
+    if (seen.later > 0) note(`the start guard: ${what}: a number of this message's processes belongs to another program by now`, { who: seen.who });
     // The record is read again now, at least two seconds after the turn's end: a stand-in that was not ended would
     // have asked for its tool by then (it waits 1.5 seconds), and that must not escape a look taken too early.
     await sleep(2000);
@@ -290,8 +305,8 @@ try {
       { status: sent.status, error: sent.error.slice(0, 300), output: sent.output.slice(0, 120), seconds: sent.seconds, steps });
     check(`the start guard: ${what}: no tool was asked for, and the stand-in and its server are gone from the process list`,
       later !== null && later.ended === false && (later.asked ?? []).length === 0 && !laterSteps.some(step => step.startsWith("calling@") || step.startsWith("call@")) && (later.browser?.calls ?? []).length === 0
-      && pids.every(pid => Number.isInteger(pid) && pid > 0) && left === 0,
-      { ended: later?.ended, asked: later?.asked ?? [], steps: laterSteps, pids: pids.map(pid => Number.isInteger(pid) && pid > 0), processesLeft: left });
+      && pids.every(pid => Number.isInteger(pid) && pid > 0) && seen.left === 0,
+      { ended: later?.ended, asked: later?.asked ?? [], steps: laterSteps, pids: pids.map(pid => Number.isInteger(pid) && pid > 0), processesLeft: seen.left, who: seen.who });
     // Never again by itself: the same message under the same id is answered as accepted, with the kept turn, and starts nothing.
     const startedBefore = entries().length;
     let again = null, refused = "";

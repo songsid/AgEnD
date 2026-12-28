@@ -224,6 +224,20 @@ try {
     must(api.status === 200 && Array.isArray((await api.json()).instances), `its data did not load: ${api.status}`);
     return "page, script and fleet data";
   });
+  // S-493, S-583: two lines said at every start of a new fleet on Windows that something was wrong where nothing was.
+  // One of them goes only to daemon.log, which is written a moment later by another thread. So this waits for the line
+  // of the sign-in just above: it is logged after the whole start, and the log keeps its order.
+  await step("a new fleet's start gives no false alarm", async () => {
+    const log = () => { try { return readFileSync(join(home, "daemon.log"), "utf8"); } catch { return ""; } };
+    const until = Date.now() + 15_000;
+    while (!/INFO: Web sign-in/.test(log()) && Date.now() < until) await sleep(100);
+    const said = fleet.text(), kept = log();
+    must(said.includes("Fleet started") && /INFO: Web sign-in/.test(kept), "the start's output or its log was not read to its end, so this proves nothing");
+    must(!existsSync(join(home, "instances")), "there is an instances folder already, so its absence was not what the start met");
+    for (const [line, words] of [["the home update lock", /home update lock/i], ["the instance folders", /Could not tighten these instance directories/]])
+      must(!words.test(said) && !words.test(kept), `the start still speaks of ${line}`);
+    return "nothing about the home update lock or the instance folders";
+  });
   await step("a second start is refused", async () => {
     const second = run("start-second", ["fleet", "start"]), end = await within(second.ended, 40_000);
     must(end, "the second start did not end"); must(end.code !== 0, "the second start exited with 0");
