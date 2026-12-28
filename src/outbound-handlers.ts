@@ -527,7 +527,13 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
     const callerCurrent = () => !ctx.getDaemonBootId || ctx.getDaemonBootId(meta.instanceName) === bootSent;
     let lease: import("./contact-auth-files.js").ContactFileLease | undefined;
     try { lease = meta.hubExtras?.files?.length ? await ctx.prepareContactFiles?.(meta.instanceName, meta.hubExtras.files) : undefined; }
-    catch { respond(null, "Restricted room answers may attach only files from this room's own inbox or scratch"); return; }
+    catch {
+      if (ctx.fleetConfig?.instances[meta.instanceName]?.workspace_read_only) { respond(null, "read_only_unavailable"); return; }
+      respond(null, "Restricted room answers may attach only files from this room's own inbox or scratch"); return;
+    }
+    if (meta.hubExtras?.files?.length && ctx.fleetConfig?.instances[meta.instanceName]?.workspace_read_only && !lease) {
+      respond(null, "read_only_unavailable"); return;
+    }
     try {
       if (!callerCurrent()) { respond(null, "Source daemon generation is no longer current; outcome is unknown"); return; }
       const extras = lease ? { ...meta.hubExtras, files: lease.paths } : meta.hubExtras;

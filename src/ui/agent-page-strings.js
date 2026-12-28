@@ -17,6 +17,7 @@ register("agentPage", {
     cat_overview: "Overview", cat_basic: "Basic info", cat_runtime: "Runtime & model", cat_work: "Workspace", cat_channel: "Channels", cat_adv: "Advanced",
     cat_classicChannel: "Channels & replies", openSettings: "Settings",
     // Cards
+    workspaceReadOnly: "Read-only", workspaceReadOnlyHint: "This agent can read files only in its own folder. It can't change files or run commands.",
     cardName: "Name & description", cardRuntime: "Runtime & CLI", cardModel: "Model", cardWorkdir: "Working directory", cardIdle: "Idle & protection", cardTools: "Tools & modes",
     cardChannel: "Channel & visibility", cardEmojis: "Status emojis", cardSystemPrompt: "System prompt — existing field", cardLogging: "Logging & recovery", cardBoard: "Task board",
     cardDashboard: "Dashboard access", cardElsewhere: "Other settings live elsewhere", cardDanger: "Danger zone", cardWorkspace: "Workspace & permissions",
@@ -95,6 +96,7 @@ register("agentPage", {
     actions: "動作", actionsNote: "與標題列「⋯」選單同一組動作（那裡另有識別顏色、鎖定／重設網頁主題）。",
     cat_overview: "概覽", cat_basic: "基本資料", cat_runtime: "Runtime 與模型", cat_work: "工作目錄", cat_channel: "頻道", cat_adv: "進階",
     cat_classicChannel: "頻道與回覆", openSettings: "設定",
+    workspaceReadOnly: "唯讀", workspaceReadOnlyHint: "這個 Agent 只能讀取自己資料夾裡的檔案，不能修改檔案或執行指令。",
     cardName: "名稱與描述", cardRuntime: "Runtime 與 CLI", cardModel: "模型", cardWorkdir: "工作目錄", cardIdle: "閒置與保護", cardTools: "工具與模式",
     cardChannel: "頻道與可見度", cardEmojis: "Status emojis", cardSystemPrompt: "系統提示詞（原有欄位）", cardLogging: "記錄與恢復", cardBoard: "任務看板",
     cardDashboard: "儀表板權限", cardElsewhere: "其他設定在別處", cardDanger: "危險操作", cardWorkspace: "工作區與權限",

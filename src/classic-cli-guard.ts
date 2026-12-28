@@ -1,13 +1,13 @@
 /** Classic CLI policy control. This is not an OS boundary against same-user processes. */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactRoomTool } from "./contact-auth-types.js";
 import type { McpServerEntry } from "./backend/types.js";
 
 export const READ_ONLY_COMMUNICATION = ["reply", "report_result"] as const;
 export function readOnlyPlan(instance: string): ClassicRestrictedPlan {
-  return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 1,
+  return { workspaceReadOnly: true, roomKey: "workspace:" + instance, policyRevision: 2,
     allowedAgendTools: READ_ONLY_COMMUNICATION, publicRead: false, allowedMcpTools: [] };
 }
 
@@ -112,6 +112,50 @@ const publicTarget = value => { try {
   return !["localhost","local","localdomain","internal","intranet","lan","home","corp","private","test","invalid","example","onion","arpa"]
     .some(s => host === s || host.endsWith("." + s));
 } catch { return false; } };
+// Validate the tool's actual arguments on every call. The CLI opens the file after
+// this hook returns, so this does not sandbox concurrent changes by a local writer.
+const path = require("node:path");
+const safeGlob = s => typeof s === "string" && s.length > 0 && s.length <= 4096
+  && !s.startsWith("/") && !s.startsWith("-") && !s.startsWith("~")
+  && !/[\\\x00-\x1f{}!()]/.test(s) && !s.split("/").includes("..");
+const workspaceRead = (p, tool, args) => {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+  const root = p.cwd, stat = fs.lstatSync(root, {bigint:true});
+  if (!stat.isDirectory() || fs.realpathSync.native(root) !== root ||
+      String(stat.dev) !== p.workspace.dev || String(stat.ino) !== p.workspace.ino) return false;
+  const raw = tool === "Read" ? args.file_path : args.path === undefined ? "." : args.path;
+  if (typeof raw !== "string" || !raw || raw.trim() !== raw || /^[~-]/.test(raw)
+      || /[\\\x00-\x1f]/.test(raw) || raw.split("/").includes("..")) return false;
+  const target = path.resolve(root, raw);
+  if (target !== root && !target.startsWith(root + "/")) return false;
+  if (fs.realpathSync.native(target) !== target) return false;
+  const file = s => s.isFile() && s.nlink === 1n && s.dev === stat.dev;
+  const start = fs.lstatSync(target, {bigint:true});
+  if (tool === "Read") return file(start);
+  if (tool === "Glob" && !safeGlob(args.pattern)) return false;
+  if (tool === "Grep") {
+    if (typeof args.pattern !== "string" || (args.glob !== undefined && !safeGlob(args.glob))) return false;
+    if (file(start)) return true;
+  }
+  // Do not rely on the search engine's handling of nested links or ignore files.
+  // Bound both work and memory and refuse the whole search on incomplete inspection.
+  const pending = [target], deadline = Date.now() + 800;
+  let left = 10000;
+  while (pending.length) {
+    const name = pending.pop(), entry = fs.lstatSync(name, {bigint:true});
+    if (Date.now() > deadline || entry.dev !== stat.dev) return false;
+    if (file(entry) && name !== target) continue;
+    if (!entry.isDirectory()) return false;
+    const dir = fs.opendirSync(name);
+    try {
+      for (let child; (child = dir.readSync());) {
+        if (--left < 0 || child.name.includes("\ufffd")) return false;
+        pending.push(path.join(name, child.name));
+      }
+    } finally { dir.closeSync(); }
+  }
+  return true;
+};
 const hash = s => crypto.createHash("sha256").update(s).digest("hex");
 const read = path => { const s = fs.lstatSync(path); if (!s.isFile() || s.size > 262144) throw Error("guard-file"); return fs.readFileSync(path,"utf8"); };
 const deny = () => { process.stderr.write("Restricted room: tool or launch policy refused.\n"); process.exit(2); };
@@ -133,6 +177,8 @@ process.stdin.on("end", () => { try {
   if (receipt.launch !== p.launch || receipt.digest !== p.digest || receipt.session !== event.session_id) return deny();
   if (event.hook_event_name === "UserPromptSubmit") return;
   if (event.hook_event_name !== "PreToolUse" || !p.allowed.includes(event.tool_name)) return deny();
+  if (["Read", "Grep", "Glob"].includes(event.tool_name)
+      && !workspaceRead(p, event.tool_name, event.tool_input)) return deny();
   if (event.tool_name === "WebFetch" && !publicTarget(event.tool_input?.url)) {
     process.stderr.write("Restricted room: WebFetch requires a public HTTP(S) target.\n"); return deny();
   }
@@ -164,6 +210,14 @@ export function stageClaudeClassicGuard(input: {
   if (input.platform !== "linux" || (input.architecture ?? process.arch) !== "x64") return { status: reason("not-covered", "unsupported-platform") };
   if (input.agentMode === "cli") return { status: reason("not-covered", "cli-mode") };
   if (input.plan.workspaceReadOnly && input.version !== "2.1.358") return { status: reason("not-covered", "unsupported-version") };
+  let workspace: { dev: string; ino: string } | undefined;
+  if (input.plan.workspaceReadOnly) {
+    try {
+      const root = lstatSync(input.cwd, { bigint: true });
+      if (!root.isDirectory() || input.cwd === "/" || realpathSync.native(input.cwd) !== input.cwd) throw Error();
+      workspace = { dev: String(root.dev), ino: String(root.ino) };
+    } catch { return { status: reason("failed", "invalid-workspace") }; }
+  }
   if (!CLASSIC_GUARD_CLAUDE_VERSIONS.includes(input.version as typeof CLASSIC_GUARD_CLAUDE_VERSIONS[number]))
     return { status: reason("not-covered", "unsupported-version") };
   let digest: string;
@@ -198,7 +252,7 @@ export function stageClaudeClassicGuard(input: {
   writeFileSync(settingsPath, settings, { mode: 0o600 });
   const mcpText = JSON.stringify({ mcpServers: servers }), mcpSha = sha(mcpText);
   writeFileSync(mcpPath, mcpText, { mode: 0o600 });
-  const policyText = JSON.stringify({ launch, digest, allowed, cwd: input.cwd, current: currentPath, settings: settingsPath,
+  const policyText = JSON.stringify({ launch, digest, allowed, cwd: input.cwd, workspace, current: currentPath, settings: settingsPath,
     settingsSha, mcp: mcpPath, mcpSha, hookSha: sha(CLASSIC_GUARD_HOOK), receipt: receiptPath }), policySha = sha(policyText);
   writeFileSync(policyPath, policyText, { mode: 0o600 });
   put(currentPath, JSON.stringify({ launch, digest, policySha }));

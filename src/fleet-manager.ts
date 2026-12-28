@@ -9129,8 +9129,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const context = this.contactService().host.store.roomContext(instance, this.contactGeneration(instance));
     return { adapterId: adapter.id, chatId: room.channelId, ...(context.threadId ? { threadId: context.threadId } : {}) };
   }
-  async prepareContactFiles(instance: string, paths: readonly string[]): Promise<ContactFileLease | undefined> {
-    if (!this.classicContactRestricted(instance) || paths.length === 0) return undefined;
+  async prepareContactFiles(instance: string, paths: readonly string[], requireReadOnly = false): Promise<ContactFileLease | undefined> {
+    if (paths.length === 0) return undefined;
+    const cfg = this.fleetConfig?.instances[instance];
+    if (cfg?.workspace_read_only) {
+      const home = realpathSync(this.dataDir), workspace = cfg.working_directory;
+      if (!isSafeInstanceDirName(instance) || !workspace || workspace === "/" || !isAbsolute(workspace)
+          || realpathSync.native(workspace) !== workspace) throw Error("read_only_unavailable");
+      return stageContactFiles(paths, home, join(home, "workspaces", instance, "inbox"), { owner: instance, workspace });
+    }
+    if (requireReadOnly) throw Error("read_only_unavailable");
+    if (!this.classicContactRestricted(instance)) return undefined;
     const incarnation = this.contactGeneration(instance), home = realpathSync(getAgendHome());
     const inbox = join(home, "workspaces", instance, "inbox");
     const lease = await stageContactFiles(paths, home, inbox);
@@ -22817,7 +22826,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const restrictedBoot = restrictedRoute ? this.getDaemonBootId(instanceName) : undefined;
     if (restrictedRoute && Array.isArray(args.previews) && args.previews.length) { respond(null, "File previews are not available in restricted rooms; use the room's own attachments"); return; }
     let replyBookkeeping = Promise.resolve();
-    const restrictedExtras = restrictedRoute || originatingCall ? {
+    const readOnlyReply = this.fleetConfig?.instances[instanceName]?.workspace_read_only === true;
+    const restrictedExtras = restrictedRoute || originatingCall || readOnlyReply ? {
+      ...(readOnlyReply ? { prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths, true) } : {}),
       ...(restrictedRoute ? { exactChannel: true, prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
       downloadAttachment: (id: string) => this.downloadRoomAttachment(instanceName, id) } : {}),
       replyFinished: () => replyBookkeeping,

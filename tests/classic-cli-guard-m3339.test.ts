@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -185,12 +185,57 @@ it("permits only file reads and answer tools in a converted workspace", () => {
   const w = stage("2.1.358", "linux", "read-only-", policy);
   expect(w.launch.tools).toEqual(["Read", "Grep", "Glob"]);
   expect(w.load().status).toBe(0);
-  const run = (tool_name: string) => w.run({ hook_event_name: "PreToolUse", tool_name }).status;
+  writeFileSync(join(w.root, "notes.txt"), "demo");
+  const run = (tool_name: string) => w.run({ hook_event_name: "PreToolUse", tool_name,
+    tool_input: tool_name === "Read" ? { file_path: "notes.txt" } : { pattern: "*.txt" } }).status;
   for (const tool of ["Read", "Grep", "Glob", "mcp__agend__reply", "mcp__agend__report_result"]) expect(run(tool), tool).toBe(0);
   for (const tool of ["Write", "Edit", "Bash", "Agent", "NotebookEdit", "mcp__agend__delegate_task", "mcp__selected__lookup"])
     expect(run(tool), tool).toBe(2);
   writeFileSync(w.launch.settingsPath, "{}");
   expect(run("Read")).toBe(2);
+});
+
+it("confines native reads and searches to the original workspace", () => {
+  const w = stage("2.1.358", "linux", "workspace-", readOnlyPlan("review"));
+  expect(w.load().status).toBe(0);
+  const check = (tool_name: string, tool_input: object, expected = 2) => {
+    const result = w.run({ hook_event_name: "PreToolUse", tool_name, tool_input });
+    expect(result.status, JSON.stringify({ tool_name, tool_input })).toBe(expected);
+  };
+  const outside = w.root + "-other";
+  mkdirSync(outside); roots.push(outside);
+  const sub = join(w.root, "docs");
+  mkdirSync(sub);
+  for (const dir of [sub, outside]) writeFileSync(join(dir, "notes.txt"), "fixture");
+  check("Read", { file_path: join(sub, "notes.txt") }, 0);
+  check("Grep", { pattern: "fixture", path: "docs", glob: "*.txt" }, 0);
+  check("Glob", { pattern: "**/*.txt", path: sub }, 0);
+  check("Read", {});
+  check("Read", { file_path: "~/notes.txt" });
+  check("Read", { file_path: "../" + outside.split("/").pop() + "/notes.txt" });
+  check("Read", { file_path: join(outside, "notes.txt") });
+  check("Grep", { pattern: "fixture", glob: "../*" });
+  for (const pattern of ["../*", "/tmp/*", "{../*,*}", "docs/../../*"]) check("Glob", { pattern });
+  symlinkSync(outside, join(sub, "escape"));
+  check("Read", { file_path: "docs/escape/notes.txt" });
+  for (const tool of ["Grep", "Glob"]) {
+    check(tool, { pattern: "notes", path: outside });
+    check(tool, { pattern: "notes", path: "docs/escape" });
+    check(tool, { pattern: "notes" });
+  }
+  linkSync(join(outside, "notes.txt"), join(sub, "alias"));
+  check("Read", { file_path: "docs/alias" });
+}, 20000);
+
+it("refuses a replacement workspace even at the same path", () => {
+  const w = stage("2.1.358", "linux", "workspace-", readOnlyPlan("review"));
+  expect(w.load().status).toBe(0);
+  const moved = w.root + "-original";
+  renameSync(w.root, moved); roots.push(moved);
+  mkdirSync(w.root);
+  renameSync(join(moved, "classic-cli-guard"), join(w.root, "classic-cli-guard"));
+  writeFileSync(join(w.root, "notes.txt"), "replacement");
+  expect(w.run({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "notes.txt" } }).status).toBe(2);
 });
 
 it("refuses an unguarded launch when the CLI changes or staged settings drift", async () => {
