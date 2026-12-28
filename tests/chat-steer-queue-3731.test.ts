@@ -109,6 +109,16 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     } finally { dom.restore(); }
   }
 
+  it("an idle send keeps its queued tick without a waiting label, then shows handoff", async () => {
+    const message = row(1, "user", "hello", "06:50", { messageId: "web-1" });
+    const opts = { showWaiting: () => false, canSendNow: () => false };
+    const { list } = await draw([{ ...message, delivery: "queued" }], opts);
+    expect(list.querySelector(".tick-queued")).not.toBeNull();
+    expect(list.querySelector(".queue-mark")).toBeNull();
+    const handed = await draw([{ ...message, delivery: "handed" }], opts);
+    expect(handed.list.querySelector(".queue-mark")?.textContent).toBe("Handed to the CLI");
+  });
+
   it("renders queued mark + Send now button on a waiting message and suppresses the hover reply strip", async () => {
     const { list, sentNow } = await draw([row(1, "user", "wait", "06:50", { delivery: "queued", messageId: "web-q1" })], {}, (l) => {
       l.querySelector(".send-now")?.click();
@@ -191,6 +201,24 @@ describe("chat-store.js sendNow & steer handling", () => {
     s.setCurrent("w");
     return { s, calls, toasts };
   }
+
+  it.each(["idle", "working"])("uses %s at send time whether the echo or POST arrives first", async state => {
+    for (const streamFirst of [true, false]) {
+      const { s, calls } = await storeWith({ sent: true, messageId: "web-1" });
+      s.applyActivity({ instance: "w", state });
+      s.setDraft("w", "hello");
+      const sent = s.send("w");
+      if (!streamFirst) await sent;
+      expect(calls[0].body).not.toHaveProperty("busyAtSend");
+      s.applyActivity({ instance: "w", state: state === "idle" ? "working" : "idle" });
+      s.ingest(row(1, "user", "hello", "06:50", { instance: "w", messageId: "web-1",
+        ...(streamFirst ? { clientId: calls[0].body.clientId } : {}) }));
+      s.applyDeliveries([{ instance: "w", messageId: "web-1", delivery: "queued" }]);
+      expect(s.showWaiting(s.threadRows("w")[0])).toBe(state === "working");
+      await sent;
+      expect(s.showWaiting(s.threadRows("w")[0])).toBe(state === "working");
+    }
+  });
 
   it("sends steer: true only when asked, and toasts on interrupted / unsupported / held / held_unverified", async () => {
     for (const [steer, expected] of [

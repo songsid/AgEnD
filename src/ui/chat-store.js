@@ -179,6 +179,8 @@ export function createChatStore(deps) {
     liveReplies.message(m, extra);
     // Even while scrolled back, a late echo proves the server accepted a lost POST.
     if (m.role === "user" && m.clientId) {
+      const pending = s.outgoing[m.instance]?.find(e => e.clientId === m.clientId);
+      if (pending) rememberSend(pending, m.messageId);
       for (const attempt of reviews.values()) {
         if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.markAccepted();
       }
@@ -485,6 +487,17 @@ export function createChatStore(deps) {
   // marked, with Retry and Delete: nothing is lost, and nothing is put back into the composer behind the person's back.
   // Sends of one chat go out in order, one at a time; a later one waits behind an earlier one still going.
   let outSeq = 0;
+  // The send itself may start a turn before its echo arrives. Keep the observation local
+  // to this tab and attempt, regardless of whether the stream or POST answers first.
+  const busyAtSend = new Map();
+  function rememberSend(e, messageId) {
+    if (!messageId) return;
+    busyAtSend.set(messageId, e.busyAtSend);
+    if (busyAtSend.size > LIVE_HELD) busyAtSend.delete(busyAtSend.keys().next().value);
+  }
+  function showWaiting(m) {
+    return busyAtSend.get(m.messageId) ?? (m.kept || R().isBusy(s.exec[m.instance]));
+  }
   const objectUrl = (f) => { try { return globalThis.URL && typeof URL.createObjectURL === "function" && /^image\/(png|jpeg|gif|webp)$/.test(f.type || "") ? URL.createObjectURL(f) : null; } catch { return null; } };
   const freeUrl = (u) => { try { if (u) URL.revokeObjectURL(u); } catch { /* gone */ } };
   const newClientId = () => {
@@ -607,7 +620,7 @@ export function createChatStore(deps) {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
       ts: new Date().toISOString(), clientId: review?.clientId ?? newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
-      quote, outgoing: { state: "queued" }, ...(opts.steer ? { steerAsked: true } : {}),
+      quote, busyAtSend: R().isBusy(s.exec[target]), outgoing: { state: "queued" }, ...(opts.steer ? { steerAsked: true } : {}),
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
@@ -675,7 +688,10 @@ export function createChatStore(deps) {
     if (r && !r.error && r.sent !== false) {
       e.outgoing = { state: "sent" };
       e.finishReview?.(true);
-      if (typeof r.messageId === "string") e.messageId = r.messageId;
+      if (typeof r.messageId === "string") {
+        e.messageId = r.messageId;
+        rememberSend(e, r.messageId);
+      }
       // #3731: how the interjection went. Only a message that did not go as asked is said in a line; the rest is the bubble's mark.
       if (typeof r.steer === "string") {
         e.steer = r.steer;
@@ -725,6 +741,7 @@ export function createChatStore(deps) {
   function retryOutgoing(target, clientId) {
     const e = (s.outgoing[target] || []).find((x) => x.clientId === clientId);
     if (!e || e.outgoing.state !== "failed") return;
+    e.busyAtSend = R().isBusy(s.exec[target]);
     e.outgoing = { state: "queued" };
     for (const f of e.files) if (f.state === "failed") f.state = "waiting";
     changed(target, "msgs");
@@ -1229,7 +1246,7 @@ export function createChatStore(deps) {
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, sendNow,
-    uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
+    uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, showWaiting, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptLookup: (name) => lookups.get(name) ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, hold, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
