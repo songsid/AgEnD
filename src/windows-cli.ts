@@ -1,4 +1,4 @@
-import { agentBrowserDetection, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
+import { agentBrowserDetection, detectionRow, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -234,7 +234,9 @@ export class WindowsCliBridge {
    */
   noteAuthenticated(id: string, authenticated: boolean): void {
     const probe = this.cachedProbe;
-    const at = probe ? probe.clis.findIndex(row => row.id === id) : -1;
+    // The row is found as everywhere (`detectionRow`): an entry of the kept list that is no object is passed over.
+    const row = probe ? detectionRow<NativeCliRow>(probe.clis, id) : undefined;
+    const at = probe && row ? probe.clis.indexOf(row) : -1;
     if (!probe || at < 0 || probe.clis[at]!.authenticated === authenticated) return;
     const clis = probe.clis.slice(); clis[at] = withAuthenticated(clis[at]!, authenticated);
     this.cachedProbe = { ...probe, clis };
@@ -322,7 +324,7 @@ export class WindowsCliBridge {
     }
     if (this.submitted.has(input.requestId)) throw new Error("This requestId was already used; its task history has expired");
     // M-2239 P1-2: a task starts no probe; the administrator's last detection says whether this CLI can run here.
-    const detected = this.cachedProbe?.clis.find(row => row.id === input.cli);
+    const detected = this.cachedProbe ? detectionRow<NativeCliRow>(this.cachedProbe.clis, input.cli) : undefined;
     if (!detected) throw new Error("Detect the Windows CLIs first (Settings → Windows CLI → Detect again)");
     if (!detected.runnable) throw new Error(detected.reason || "This Windows CLI could not run at the last detection; detect again after fixing it");
     if (options.mcp && !detected.supports?.mcp) throw new Error("Update this Windows CLI and detect it again to use scoped AgEnD MCP tools");
@@ -332,6 +334,20 @@ export class WindowsCliBridge {
     // where this line attaches). Any other answer gives no browser: a CLI without the flag would otherwise refuse
     // the whole message. The message itself runs as always, with AgEnD's own tools. Nothing is probed here: the
     // person presses Detect again, and the panel says so for such an agent.
+    // Which cases refuse the whole message, and which only take the browser away (S-599):
+    //   - The whole message is refused by the three lines above, before the browser is looked at: no detection or
+    //     no row for this CLI; a CLI that could not run at the last detection; and, for a message that carries
+    //     AgEnD's own tools, a CLI whose row does not say it has AgEnD's tool flags. A CLI that is signed out is
+    //     among these: a detection writes it as one that could not run.
+    //   - Only the browser is dropped, by the line below, and only for a message that passed those three: a
+    //     missing yes for the browser alone leaves an otherwise accepted message intact. That is a row without
+    //     `--disallowedTools` in its help or from before that was looked at, a `supports` of an unexpected shape,
+    //     a row that says signed out and yet could run (no detection writes that), or a detection held in memory
+    //     whose envelope the reading does not accept.
+    // The three lines above ask whether a value is there at all; the reading asks for an outright `true`. So a row
+    // that contradicts itself can pass a plain message and never a browser.
+    // The two sides can name different reasons for one row: a signed-out CLI is "sign in" in the panel, while the
+    // message is refused here because that CLI could not run. Neither gives a browser.
     if (options.browser && agentBrowserDetection(this.cachedProbe) !== "yes") { const { browser: _noBrowser, ...rest } = options; options = rest; }
     if(options.answerOnly && (!["sandbox-unavailable","profile-unavailable"].includes(detected.personalStatus??"") || detected.answerOnlyStatus!=="ready"))throw Error("Answer only has not passed on this computer");
     if (input.sandbox === "read-only" && !detected.readOnlySupport) throw new Error("The installed Windows CLI cannot enforce the selected read-only policy");
