@@ -3853,10 +3853,10 @@ export class InstanceLifecycle {
       if (conversion) {
         Object.assign(instanceConfig, conversion.settings);
         if (!conversion.current() || exactTaken(newInstanceName)) throw new Error(WORKSPACE_REFUSAL);
-        const stateDir = this.ctx.getInstanceDir(newInstanceName);
-        mkdirSync(dirname(stateDir), { recursive: true, mode: 0o700 });
-        mkdirSync(stateDir, { mode: 0o700 });
-        writeFileSync(join(stateDir, "conversion-fresh"), conversion.nonce, { flag: "wx", mode: 0o600 });
+        const instanceDir = this.ctx.getInstanceDir(newInstanceName);
+        mkdirSync(dirname(instanceDir), { recursive: true, mode: 0o700 });
+        mkdirSync(instanceDir, { mode: 0o700 });
+        writeFileSync(join(instanceDir, "conversion-fresh"), conversion.nonce, { flag: "wx", mode: 0o600 });
       }
       createdConfig = instanceConfig;
       const beforeCreate = structuredClone(this.ctx.fleetConfig);

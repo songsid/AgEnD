@@ -215,14 +215,18 @@ describe("item 2: a sub-topic's own replies by its title (the rig at 008e91f1)",
 });
 
 describe("items 3 and 11: the chat ⋯ menu", () => {
-  it("a child: Back to its parent and Archive while open; archived: Back only", async () => {
+  it("an open child offers conversion, archive and keep open; an archived child only links back", async () => {
     const c = child("open", 1, "計畫");
     const { sub } = await load([parent, c], "zh-TW");
     const items = sub.subTopicMenuItems("fleet-lead-sub1", c, [parent, c], {});
-    expect(items.map((i: any) => [i.key, i.label])).toEqual([["subTopicUp", "回到 Lead"], ["subTopicArchive", "封存子主題"], ["subTopicKeepOpen", "保持開啟"]]);
-    // #5733: Keep open is a checkbox item showing the child's state.
-    expect(items[2]).toMatchObject({ checkbox: true, checked: false });
-    expect(sub.isSubTopicMenuItem(items[2])).toBe(true);
+    expect(items.map((i: any) => [i.key, i.label])).toEqual([
+      ["subTopicUp", "回到 Lead"],
+      ["subTopicConvert", "轉為獨立 Agent"],
+      ["subTopicArchive", "封存子主題"],
+      ["subTopicKeepOpen", "保持開啟"],
+    ]);
+    expect(items.every(sub.isSubTopicMenuItem)).toBe(true);
+    expect(items.find((i: any) => i.key === "subTopicKeepOpen")).toMatchObject({ checkbox: true, checked: false });
     items[0].onSelect();
     expect((mounted.at(-1) as any).window.location.pathname).toBe("/ui/chat/fleet-lead");
     expect(sub.subTopicMenuItems("fleet-lead-sub1", child("archived"), [parent], {}).map((i: any) => i.key)).toEqual(["subTopicUp"]);
