@@ -27141,6 +27141,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (held.first) this.notifyInstanceTopic(name, t("delivery.signin_held_person", name, label));
   }
 
+  onSafeguardReleased(): void { this.scheduleDeliveryOutboxPump(); }
+
   onAttentionChanged(name: string): void {
     this.needsPauseCache.delete(name);
     this.needsYou?.poke();

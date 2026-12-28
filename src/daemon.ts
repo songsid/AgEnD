@@ -158,7 +158,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { claudeConversationContinued, claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -2061,6 +2061,44 @@ export class Daemon extends EventEmitter {
     clearInFlightTurnMarker(this.instanceDir);
     this.pendingWork.recordInbound();
     this.emit("claude_safeguard_stop", { model: hold.model, announce: !old || !!repeat });
+  }
+
+  private safeguardCheckedFile = "";
+
+  private releaseObsoleteSafeguard(hold: SafeguardHold): void {
+    if (this.safeguardHold !== hold || this.deliveryWritesStopping || this.startupAborted) return;
+    try {
+      const saved = readSafeguardHold(this.instanceDir);
+      if (saved && (saved.id !== hold.id || saved.session !== hold.session)) return;
+      if (saved) saveSafeguardHold(this.instanceDir, null);
+    } catch (err) {
+      this.logger.warn({ err }, "Could not remove obsolete Claude delivery hold");
+      return;
+    }
+    this.safeguardHold = null;
+    this.safeguardCheckedFile = "";
+    // Existing waiters and the outbox retain their ordering. Never retry the old prompt here.
+    this.emit("claude_safeguard_stop", { announce: false, released: true });
+  }
+
+  private reconcileSafeguard(): void {
+    const hold = this.safeguardHold;
+    if (!hold || this.spawning || this.runtimeMonitorsFrozen || this.processStatus !== "running" || this.nativePaneLifecycle) return;
+    const launch = this.backend?.modelObservationLaunch?.();
+    const binding = launch && claudeStatuslineBinding(this.instanceDir, launch);
+    if (!binding || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(binding.sessionId)) return;
+    const root = join(this.claudeConfigDir(), "projects", claudeProjectKey(this.config.working_directory || process.cwd()));
+    const path = join(root, binding.sessionId + ".jsonl");
+    if (binding.transcriptPath !== path) return;
+    if (binding.sessionId !== hold.session) return this.releaseObsoleteSafeguard(hold);
+    try {
+      const st = lstatSync(path);
+      if (!st.isFile() || st.nlink !== 1) return;
+      const key = [hold.id, launch.id, st.dev, st.ino, st.size, st.ctimeMs].join(":");
+      if (this.safeguardCheckedFile === key) return;
+      if (claudeConversationContinued(path, hold)) this.releaseObsoleteSafeguard(hold);
+      else this.safeguardCheckedFile = key;
+    } catch { /* An absent or unreadable transcript cannot prove progress. */ }
   }
 
   private observeSafeguardPane(state: string, pane?: string): void {
@@ -8709,6 +8747,7 @@ export class Daemon extends EventEmitter {
       if (unblockedTurn && unblockedTurn.phase === "awaiting") this.maybeProxyReplyOnTurnEnd(pane);
     }
     this.observeSafeguardPane(snapshot.state, pane);
+    if (this.safeguardHold && snapshot.state === "idle") this.reconcileSafeguard();
     this.noteWorkSeen(snapshot, pane);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
@@ -9596,6 +9635,8 @@ export class Daemon extends EventEmitter {
     monitor.on("claude_safeguard_stop", (error: ClaudeSafeguardError) => {
       if (this.transcriptMonitor !== monitor || !ownsLaunch() || source || !this.isClaudeCodeBackend() ||
           this.deliveryWritesStopping || this.startupAborted) return;
+      // The monitor has already matched this stop to the current launch and session.
+      if (this.safeguardHold && this.safeguardHold.session !== error.session) this.releaseObsoleteSafeguard(this.safeguardHold);
       this.holdClaudeSafeguard(error);
     });
     monitor.on("claude_session_refused", (session: string, since: number) => {
@@ -16930,6 +16971,7 @@ export class Daemon extends EventEmitter {
     this.startupAdmission?.(); this.setAsideForeignSession();
     // A crash-loop-resume boot should attempt resume even though skipResume is false:
     // bootCrashLoopResume set at boot means we had a crash loop but try resume first.
+    const priorHold = this.safeguardHold;
     const attemptedResume = !this.skipResume;
     // A resume launch may get a longer budget than a fresh one (kiro: the
     // conversation must come back from the backend before anything paints).
@@ -17088,6 +17130,9 @@ export class Daemon extends EventEmitter {
     if (this.skipResume && this.config.agent_nonce && existsSync(join(this.instanceDir, "conversion-fresh"))) {
       unlinkSync(join(this.instanceDir, "conversion-fresh"));
     }
+    // A successful fresh spawn can have no statusline until its first prompt.
+    // Use the actual launch mode (a retained General can override skipResume).
+    if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or

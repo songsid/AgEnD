@@ -1,8 +1,9 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, utimesSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon.js";
+import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { claudeSafeguardError } from "../src/claude-safeguards.js";
 import { inspectSafeguardTurn, cutSafeguardTurn, readSafeguardHold, saveSafeguardHold } from "../src/claude-safeguard-recovery.js";
 
@@ -132,4 +133,104 @@ it.each(["shrink", "rewrite"])("rejects a %s even with the same refusal UUID int
   expect(() => cutSafeguardTurn(dir, before, hold)).toThrow("Changed transcript");
   expect(readFileSync(path, "utf8")).toBe(changed);
   expect(readSafeguardHold(dir)).toEqual(hold);
+});
+
+function heldAgent(kind = "message") {
+  const { dir, hold, all, lines } = setup(kind);
+  saveSafeguardHold(dir, hold);
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const d = new Daemon("worker", { working_directory: dir, backend: "claude-code",
+    restart_policy: { max_retries: 0 }, context_guardian: { grace_period_ms: 600000 } } as any,
+    dir, false, undefined, undefined, { child: () => logger } as any) as any;
+  d.backend = { binaryName: "claude", modelObservationLaunch: () => ({ id: "launch", startedAt: Date.now() }) };
+  d.processStatus = "running";
+  d.claudeConfigDir = () => dir;
+  const root = join(dir, "projects", claudeProjectKey(dir));
+  mkdirSync(root, { recursive: true });
+  const bind = (session: string, launch = "launch") => writeFileSync(join(dir, "statusline.json"), JSON.stringify({
+    session_id: session, _agendLaunchId: launch, transcript_path: join(root, session + ".jsonl"),
+  }));
+  const path = join(root, hold.session + ".jsonl");
+  writeFileSync(path, all);
+  bind(hold.session);
+  const changed = vi.fn();
+  d.on("claude_safeguard_stop", changed);
+  const released = (expected: string) => {
+    expect(d.claudeSafeguardIssue()).toBeNull();
+    expect(readSafeguardHold(dir)).toBeNull();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ announce: false, released: true });
+    expect(readFileSync(path, "utf8")).toBe(expected);
+  };
+  return { d, dir, bind, hold, lines, path, all, released };
+}
+
+it("a successful fresh launch releases the old hold before any statusline is written", async () => {
+  const { d, dir, all, released } = heldAgent();
+  rmSync(join(dir, "statusline.json"));
+  d.skipResume = true;
+  d.trySpawn = async () => true;
+  d.backend.launchedConversation = () => "fresh";
+  await d.spawnClaudeWindow();
+  released(all);
+});
+
+it("Start a new session releases only on a different current-launch session", () => {
+  const { d, bind, all, released, hold } = heldAgent("switch-stop");
+  const other = "12345678-1234-4234-8234-123456789abc";
+  bind(other, "previous");
+  d.reconcileSafeguard();
+  expect(d.claudeSafeguardIssue()).toEqual(hold);
+  bind(other);
+  d.reconcileSafeguard();
+  released(all);
+});
+
+it.each(["user", "assistant"])("later terminal %s releases without editing the conversation or replaying", async role => {
+  const { d, hold, path, all, released } = heldAgent();
+  const waiting = d.waitForSafeguard(() => false);
+  const later = { sessionId: hold.session, timestamp: new Date(hold.since + 5000).toISOString(),
+    type: role, uuid: "12345678-1234-4234-8234-123456789abc", message: { role, content: "continued" } };
+  const metadata = [ { type: "cost-state", sessionId: hold.session }, { ...later, isMeta: true },
+    { ...later, isSidechain: true } ].map(r => JSON.stringify(r) + "\n").join("");
+  appendFileSync(path, metadata);
+  d.reconcileSafeguard();
+  expect(d.claudeSafeguardIssue()).toEqual(hold);
+  const line = JSON.stringify(later) + "\n";
+  appendFileSync(path, line);
+  d.reconcileSafeguard();
+  expect(await waiting).toBe(true);
+  released(all + metadata + line);
+});
+
+it("never clears a replacement stop from disk", () => {
+  const { d, dir, hold, bind } = heldAgent();
+  const replacement = { ...hold, id: "12345678-1234-4234-8234-123456789abc" };
+  saveSafeguardHold(dir, replacement);
+  bind(replacement.id);
+  d.reconcileSafeguard();
+  expect(readSafeguardHold(dir)).toEqual(replacement);
+  expect(d.claudeSafeguardIssue()).toEqual(hold);
+});
+
+it("retains the newest five verified backups across sessions and ignores unrelated files", () => {
+  const { dir, path, all, hold } = setup();
+  const folder = join(dir, "safeguard-backups");
+  mkdirSync(folder);
+  const old = Array.from({ length: 6 }, (_, i) => {
+    const file = join(folder, "12345678-1234-4234-8234-123456789abc-12345678-1234-4234-8234-123456789ab" + i + ".jsonl");
+    writeFileSync(file, "old");
+    utimesSync(file, i + 1, i + 1);
+    return file;
+  });
+  writeFileSync(join(folder, "manual.jsonl"), "keep");
+  saveSafeguardHold(dir, hold);
+  const before = inspectSafeguardTurn(dir, path, hold);
+  appendFileSync(path, "incomplete");
+  expect(() => cutSafeguardTurn(dir, before, hold)).toThrow();
+  expect(old.every(p => existsSync(p))).toBe(true);
+  writeFileSync(path, all);
+  const backup = cutSafeguardTurn(dir, before, hold);
+  expect(readFileSync(backup, "utf8")).toBe(all);
+  expect(old.map(p => existsSync(p))).toEqual([false, false, true, true, true, true]);
+  expect(readFileSync(join(folder, "manual.jsonl"), "utf8")).toBe("keep");
 });

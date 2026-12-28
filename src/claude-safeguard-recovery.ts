@@ -1,4 +1,4 @@
-import { closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { claudeSafeguardError, type ClaudeSafeguardError } from "./claude-safeguards.js";
@@ -104,6 +104,20 @@ export function stoppedSafeguardTurn(dir: string, before: SafeguardTurn, hold: S
   return after;
 }
 
+// Only our UUID-UUID files count. Always keep the just-verified backup,
+// even on a filesystem with coarse timestamps or after a clock correction.
+function pruneSafeguardBackups(folder: string, newest: string): void {
+  const older = readdirSync(folder).flatMap(name => {
+    const path = join(folder, name);
+    if (path === newest || name.length !== 79 || name[36] !== "-" || !name.endsWith(".jsonl") ||
+        !uuid.test(name.slice(0, 36)) || !uuid.test(name.slice(37, 73))) return [];
+    const stat = lstatSync(path);
+    return stat.isFile() && stat.nlink === 1 ? [{ path, time: stat.mtimeMs }] : [];
+  });
+  older.sort((a, b) => b.time - a.time || b.path.localeCompare(a.path));
+  for (const entry of older.slice(4)) unlinkSync(entry.path);
+}
+
 export function cutSafeguardTurn(dir: string, before: SafeguardTurn, hold: SafeguardHold): string {
   const { path, bytes, boundary } = stoppedSafeguardTurn(dir, before, hold);
   const folder = join(dir, "safeguard-backups");
@@ -120,6 +134,7 @@ export function cutSafeguardTurn(dir: string, before: SafeguardTurn, hold: Safeg
         stat.size !== bytes.length || !readFileSync(path).equals(bytes) || readSafeguardHold(dir)?.id !== hold.id) {
       throw Error("Transcript moved during backup");
     }
+    pruneSafeguardBackups(folder, backup);
     saveSafeguardHold(dir, { ...hold, backup });
     renameSync(tmp, path);
   } catch (error) {
