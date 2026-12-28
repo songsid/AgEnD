@@ -210,6 +210,18 @@ and from the person's own browser, and it is **off until a person turns it on**.
     of any other server), when it shows the browser's server in a state that is neither connected nor failed, or
     when the model or a tool speaks before any report came. The person reads why, and the message is never run
     again by itself. A server shown as failed offers nothing, so that message runs, without a browser.
+    - **Nothing of an ended message's answer stays.** Whatever text had come before the end is dropped, however the
+      output was cut into pieces, and the agent's next message goes on in the conversation it had before this one.
+      The reason wins over a cancel or the time limit that crossed it, and is what the chat shows, also after an
+      import of the conversation.
+    - **The end is called finished only when it is established:** the kill of the whole tree succeeded and the
+      program's own exit was seen, or the program had ended by itself. A kill that ends with an error or gives no
+      answer is tried once more, and then the program alone is ended, which leaves whatever it had started. In
+      that case the message is not called finished: the agent stays blocked until a person has looked at its
+      Windows processes, and the reason says so. (A cancel and the time limit still free the agent once the
+      program is gone: a kill that reports an error is there most often a program that had just ended by itself.)
+    - The last line of the output is judged too, when it has no line end; every line that is a JSON object is read,
+      and a line longer than 256 KB before any report counts as no report, whichever way the output arrives.
     - **It acts at the start of a message, not before the model's first turn.** Claude Code prints its report only
       after it has read its prompt (with nothing on its input it prints none and gives up after 3 seconds), and it
       asks the model right after the report: about 20 ms later in the runs measured, which had no account. The
