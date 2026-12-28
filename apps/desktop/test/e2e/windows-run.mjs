@@ -78,7 +78,7 @@ const filesUnder = dir => { try { return readdirSync(dir, { withFileTypes: true 
  * browser's command line holds the sign-in address it was started with. The folder's path goes in through a
  * variable, so that this look does not name the folder in its own command line. Null: could not be listed.
  */
-const programs = () => {
+const programNames = () => {
   const asked = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
     "$needle = $env:E2E_NEEDLE.ToLower(); Get-CimInstance Win32_Process | ForEach-Object { $line = if ($_.CommandLine) { $_.CommandLine.ToLower() } else { '' }; $flags = ''; if ($line.Contains($needle)) { $flags += 'n' }; if ($line.Contains('claude.com/') -or $line.Contains('claude.ai/')) { $flags += 'a' }; ($flags + '|' + $_.Name) }"],
     { encoding: "utf8", timeout: 120_000, env: { ...process.env, E2E_NEEDLE: folder }, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
@@ -267,7 +267,7 @@ try {
       const madeUp = "https://claude.com/cai/oauth/authorize?code=true&client_id=made-up&state=made-up";
       // A browser that this part opened is known by the Claude address in its command line. GitHub's machine starts
       // browsers of its own now and then (a scheduled task of Firefox's, for one); those hold no such address.
-      const browsersAtFirst = browsersIn(programs()?.withAddress);
+      const browsersAtFirst = browsersIn(programNames()?.withAddress);
       const refusals = {
         "another host": throughCmd("https://example.invalid/cai/oauth/authorize?code=true&state=made-up", { ...asClaudeCode, ...own }),
         "http": throughCmd("http://claude.com/cai/oauth/authorize?code=true&state=made-up", { ...asClaudeCode, ...own }),
@@ -275,7 +275,7 @@ try {
         "a kept folder that is the test folder's own": throughCmd(madeUp, { ...asClaudeCode, ...own, [tool.keptAs("LOCALAPPDATA")]: join(folder, "data", "localappdata") }),
       };
       await sleep(3000);
-      const browsersAfterRefusals = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+      const browsersAfterRefusals = browsersIn(programNames()?.withAddress).filter(name => !browsersAtFirst.includes(name));
       check("the opener refuses what is not Claude's sign-in address, and any address when the person's own folders are not known: exit 3, not a word, and no browser",
         Object.values(refusals).every(one => one.exit === 3 && one.silent) && browsersAfterRefusals.length === 0, { refusals, browsers: browsersAfterRefusals });
 
@@ -292,7 +292,7 @@ try {
         for (const stream of [asked.stdout, asked.stderr]) { stream?.on("error", () => { /* the same */ }); stream?.resume(); }
         for (let i = 0; i < 40 && !existsSync(standInCalled); i += 1) await sleep(1000);
         await sleep(8000);
-        ownWay = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+        ownWay = browsersIn(programNames()?.withAddress).filter(name => !browsersAtFirst.includes(name));
         endTree(asked);
         await sleep(2000);
       }
@@ -319,7 +319,7 @@ try {
         const comes = async child => {
           for (let i = 0; i < 15; i += 1) {
             await sleep(3000);
-            const now = browsersIn(programs()?.withAddress).filter(name => !browsersAtFirst.includes(name));
+            const now = browsersIn(programNames()?.withAddress).filter(name => !browsersAtFirst.includes(name));
             if (now.length > 0) return now;
             if (child.exitCode !== null) break;
           }
@@ -348,7 +348,7 @@ try {
           const written = dir => [dir, join(dir, "Local State"), join(dir, "Default"), join(dir, "profiles.ini")].some(path => { try { return statSync(path).mtimeMs >= startedAt - 2000; } catch { return false; } });
           let ownProfile = [];
           for (let i = 0; i < 10 && ownProfile.length < came.length; i += 1) { await sleep(2000); ownProfile = came.filter(name => written(homes[name])); }
-          const now = programs();
+          const now = programNames();
           const newInFolder = filesUnder(join(folder, "data")).filter(file => !filesBefore.has(file)).map(file => file.slice(folder.length + 1));
           const traces = tool.browserTraces(newInFolder);
           check("that browser keeps its data in the machine's own profile", ownProfile.length === came.length, { browsers: came, writtenInTheOwnProfile: ownProfile });
@@ -473,7 +473,7 @@ try {
       deleted = !existsSync(folder);
       if (!deleted) await sleep(1500);
     }
-    const stillOpen = browsersIn(programs()?.running);
+    const stillOpen = browsersIn(programNames()?.running);
     check("the test folder can be deleted while the browser that the sign-in opened is still open", deleted && browserFromSignIn.names.every(name => stillOpen.includes(name)), { deleted, browsersStillOpen: stillOpen });
     if (!checks.every(entry => entry.ok)) exit = 1;
   }
