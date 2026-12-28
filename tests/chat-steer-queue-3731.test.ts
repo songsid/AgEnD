@@ -119,11 +119,26 @@ describe("chat-thread.js marks, Send now button, and hover strip suppression on 
     expect(sentNow).toEqual(["web-q1"]);
   });
 
-  it.each([["handed", "Handed to the CLI"], ["consumed", "Received by the CLI"]])("renders %s without Send now", async (delivery, label) => {
-    const { list } = await draw([row(1, "user", "wait", "06:50", { delivery, messageId: "web-q1" })]);
-    expect(list.querySelector(".queue-mark")?.textContent).toBe(label);
+  it("keeps the handed label visible without Send now", async () => {
+    const { list } = await draw([row(1, "user", "wait", "06:50", { delivery: "handed", messageId: "web-q1" })]);
+    expect(list.querySelector(".queue-mark")?.textContent).toBe("Handed to the CLI");
     expect(list.querySelector(".send-now")).toBeNull();
-    expect(list.querySelector(".tick")?.getAttribute("aria-label")).toBe(label);
+    expect(list.querySelector(".tick")?.getAttribute("aria-label")).toBe("Handed to the CLI");
+  });
+
+  it("folds proven receipt into the double tick with a tooltip, accessible name and tap notice", async () => {
+    const notices: unknown[][] = [];
+    const { list, sentNow } = await draw([row(1, "user", "done", "06:50", { delivery: "consumed", messageId: "web-q1" })],
+      { notice: (...args: unknown[]) => notices.push(args) }, l => l.querySelector(".tick-consumed").click());
+    const tick = list.querySelector(".tick-consumed");
+    expect(tick.tagName).toBe("BUTTON");
+    expect(tick.textContent).toBe("✓✓");
+    expect(tick.getAttribute("aria-label")).toBe("Received by the CLI");
+    expect(tick.getAttribute("title")).toBe("Received by the CLI");
+    expect(list.querySelector(".queue-mark")).toBeNull();
+    expect(list.querySelector(".send-now")).toBeNull();
+    expect(notices).toEqual([["Received by the CLI", true]]);
+    expect(sentNow).toEqual([]);
   });
 
   it("keeps proof across a late Stop or best-effort tick", () => {

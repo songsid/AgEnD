@@ -569,6 +569,9 @@
   function deliveryHtml(state, labels) {
     if (!Object.prototype.hasOwnProperty.call(TICK_GLYPH, state)) return "";
     var label = escapeHtml((labels && labels[state]) || state);
+    if (state === "consumed") {
+      return '<button type="button" class="tick tick-consumed" data-trust="thread-control" data-act="showReceipt" aria-label="' + label + '" title="' + label + '">' + TICK_GLYPH[state] + "</button>";
+    }
     return '<span class="tick tick-' + state + '" role="img" aria-label="' + label + '" title="' + label + '">' + TICK_GLYPH[state] + "</span>";
   }
 

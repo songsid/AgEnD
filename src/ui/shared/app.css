@@ -1141,6 +1141,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* Delivery ticks: always visible, in colour, with their label on hover and for screen readers (rough edge 10). */
 .tick { margin-left: var(--s-1); font-size: var(--fs-xs); color: var(--text-3); }
 .tick-delivered, .tick-consumed { color: var(--ok); }
+button.tick-consumed { position: relative; border: 0; background: none; padding: 0; cursor: pointer; }
+button.tick-consumed::before { content: ""; position: absolute; inset: -5px -4px; }
+button.tick-consumed:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .tick-failed { color: var(--danger); font-weight: var(--fw-bold); }
 .tick-cancelled { color: var(--text-3); }
 /* #3731: a message that asked to interject (with how it went), and one waiting for the running turn. */

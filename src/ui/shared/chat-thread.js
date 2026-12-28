@@ -342,7 +342,7 @@ export function createThread(list, scroller, opts) {
     const sendNow = u && x.delivery === "queued" && !x.steer && typeof x.messageId === "string" && opts.canSendNow?.(x) === true;
     const sendNowBtn = sendNow ? `<button type="button" data-trust="thread-control" class="send-now" data-act="sendNow" data-arg="${escAttr(x.messageId)}" title="${escAttr(tr("chat.sendNowTitle"))}" aria-label="${escAttr(tr("chat.sendNowTitle"))}"${opts.sendNowBusy?.(x.messageId) ? " disabled" : ""}>${escAttr(tr("chat.sendNow"))}</button>`
       : x.kept && waiting && !x.steer && opts.roomForSendNow?.() === true ? `<span class="send-now to-come" aria-hidden="true">${escAttr(tr("chat.sendNow"))}</span>` : "";   // M-5573: its room, so the line is as high as it will be
-    const mark = waiting ? "chat.queuedMark" : x.delivery === "handed" ? "chat.handedMark" : x.delivery === "consumed" ? "chat.consumedMark" : null;
+    const mark = waiting ? "chat.queuedMark" : x.delivery === "handed" ? "chat.handedMark" : null;
     const marks = u ? steerMarkHtml(x.steer, false) + (mark ? `<span class="queue-mark" role="status">${escAttr(tr(mark))}</span>` : "") + sendNowBtn : "";
     // M-4127: a short note about my own message, right under it where the resend line goes (a Hub 1:1's "why it waits").
     const ownNote = u && typeof x.statusNote === "string" && x.statusNote ? `<div class="msg-note" role="status">${escAttr(x.statusNote)}</div>` : "";
@@ -1488,6 +1488,7 @@ export function createThread(list, scroller, opts) {
     }
     const act = el.dataset.act;
     if (act === "copyMsg") { const x = messageOf(el.dataset.arg); if (x) copyFrom(el, x.text); }
+    else if (act === "showReceipt") opts.notice?.(tr("chat.consumedMark"), true);
     else if (act === "openReview") opts.openReview?.();
     else if (act === "copyCode") { const pre = el.closest(".codeblock")?.querySelector("pre"); if (pre) copyFrom(el, pre.textContent); }
     else if (act === "statusAction") opts.statusAction?.(el.dataset.arg);

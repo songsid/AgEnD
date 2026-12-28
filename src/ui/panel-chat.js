@@ -1353,7 +1353,7 @@ function threadEntry(name, doc) {
     onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
     onBottom: () => { void store.loadNewer(name); },
     detached: () => store.pagingState(name).detached,
-    notice: (text) => toast(text, false),
+    notice: (text, ok = false) => toast(text, ok),
     replyButtonBusy: (id) => store.state.rbBusy.has(id),
     // #3731: "Send now" on a message that waits for the running turn — only while the agent works, for an ACP agent, never for a guest or public link,
     // and only for the message's author or a fleet admin (must-fix 3; server enforces author-or-admin as well).
