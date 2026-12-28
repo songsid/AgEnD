@@ -6445,6 +6445,8 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  private confirmingInterrupt = false;
+
   /**
    * Interrupt the CLI's current generation (cancel button / `/cancel`).
    * Direct tmux key event (not a paste) so it registers as the interrupt key.
@@ -6459,6 +6461,34 @@ export class Daemon extends EventEmitter {
   async sendEscape(): Promise<void> {
     const backend = this.backend, tmux = this.tmux;
     if (this.queueStop === "clearing") return;
+    if (backend?.interruptFooter && tmux) {
+      if (this.confirmingInterrupt) return;
+      this.confirmingInterrupt = true;
+      try {
+        const win = tmux.getWindowId(), spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
+        const until = performance.now() + 750;
+        const current = () => !!win && this.backend === backend && this.tmux === tmux && tmux.getWindowId() === win
+          && this.spawnGeneration === spawn && this.launchFenceEpoch === fence && !this.deliveryWritesStopping
+          && !this.runtimeMonitorsFrozen && performance.now() < until;
+        if (!await this.sendCancelKey()) return;
+        // Allow one repaint. Only poll while the original busy footer remains.
+        while (current()) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          if (!current()) return;
+          const screen = await tmux.capturePane(Math.ceil(until - performance.now())).catch(() => "");
+          if (!current()) return;
+          const state = backend.interruptFooter(screen);
+          if (state === "busy") continue;
+          if (state === "confirm") {
+            await tmux.sendSpecialKey("Escape", undefined, { kind: "dialog", screen, cancelTurn: true, current });
+          }
+          return;
+        }
+      } finally {
+        this.confirmingInterrupt = false;
+      }
+      return;
+    }
     if (this.config?.backend !== "antigravity" || !backend?.busyQueueSession || !tmux || this.nativePaneLifecycle) {
       await this.sendCancelKey();
       return;
