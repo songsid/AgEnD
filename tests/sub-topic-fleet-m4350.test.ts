@@ -8,6 +8,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadFleetConfig } from "../src/config.js";
+import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
@@ -745,4 +747,99 @@ it("creates a room child through handleCreate, retains requester identity both w
   child.sub_topic.state = "archived";
   room.createdAt = "replacement";
   expect(await ctl.reopen("room-sub1")).toHaveProperty("error");
+});
+
+describe("conversion uses an independent private instance", () => {
+  it.each(["claude-code", "codex"])("starts with the same restricted settings as reload under %s defaults", async backend => {
+    const { fm, dataDir } = fleet(CHANNEL + `defaults:
+  backend: ${backend}
+  model: sonnet
+  backend_options:
+    claude-code: { credential_profile: team }
+  skipPermissions: true
+  systemPrompt: private
+  tool_set: full
+  mcp_servers: [secret]
+  mcp_servers_in_hub_answers: true
+  auto_pause_after: 45
+`);
+    fm.saveFleetConfig.mockRestore();
+    const host = fm.subTopicHost().conversion;
+    const parent = { ...fm.fleetConfig.instances.dev, backend: "claude-code",
+      backend_options: { "claude-code": { credential_profile: "personal" } } };
+    const child = { ...parent, parent: "dev", sub_topic: record, model: "" };
+    const source = conversionSource("topic", child, parent, host);
+    expect(source.account).toBe("team");
+    const plan = conversionPlan({ child: "topic", source, expires: Date.now() + 10000 },
+      { title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" })!;
+    expect(plan.settings).not.toHaveProperty("backend_options");
+    expect(await host.launch({ ...plan, current: () => true })).toBe(true);
+    const launched = fm.lifecycle.start.mock.calls[0][1];
+    const reloaded = loadFleetConfig(join(dataDir, "fleet.yaml")).instances[plan.name];
+    for (const config of [launched, reloaded]) {
+      expect(config).toMatchObject({ backend: "claude-code", backend_options: { "claude-code": { credential_profile: "team" } },
+        auto_pause_after: 45, systemPrompt: "", skipPermissions: false, general_topic: false,
+        tool_set: "minimal", only_agend_connectors: true, mcp_servers: [], mcp_servers_in_hub_answers: false });
+      expect(config.model).toBe(backend === "claude-code" ? "sonnet" : undefined);
+    }
+  });
+
+  it.each([false, true])("never publishes under connector sharing default %s", async enabled => {
+    const { createHubMemberExposureApi } = await import("../src/hub/member/exposure-api.js");
+    const { fm, topic } = fleet();
+    fm.fleetConfig.defaults = { ...fm.fleetConfig.defaults, mcp_servers_in_hub_answers: enabled,
+      skipPermissions: true, tool_set: "full", mcp_servers: ["secret"], systemPrompt: "private" };
+    const host = fm.subTopicHost();
+    const publish = vi.fn();
+    const hub = createHubMemberExposureApi({
+      agents: () => fm.hubMemberAgents(), store: { list: () => [], publish } as any, afterCommit: vi.fn(),
+    });
+    fm.hubMemberExposureApi = hub;
+    const name = "independent-agent";
+    expect(await host.conversion.launch({ name, nonce: "test-nonce", current: () => true,
+      settings: { agent_nonce: "test-nonce", backend: "claude-code", tool_set: "minimal", general_topic: false,
+        mcp_servers: [], skipPermissions: false, systemPrompt: "", mcp_servers_in_hub_answers: false } })).toBe(true);
+    expect(topic).not.toHaveBeenCalled();
+    expect(fm.fleetConfig.instances[name]).toMatchObject({ general_topic: false, mcp_servers_in_hub_answers: false, tool_set: "minimal",
+      mcp_servers: [], skipPermissions: false, systemPrompt: "" });
+    expect(hub.list().find(row => row.agent === name)).toMatchObject({ state: "withdrawn", exposureId: null });
+    expect(publish).not.toHaveBeenCalled();
+    expect(existsSync(join(fm.getInstanceDir(name), "conversion-fresh"))).toBe(true);
+  });
+
+  it("keeps an interrupted launch out of startup and sharing without blocking a replacement", () => {
+    const { fm } = fleet();
+    const instances = fm.fleetConfig.instances;
+    const conversion = { name: "target", nonce: "a".repeat(32), wake: true, request: "example" };
+    instances.child = { working_directory: "/child", parent: "dev", sub_topic: { ...record, state: "closing", conversion } };
+    instances.target = { working_directory: "/new", agent_nonce: conversion.nonce };
+    const offered = () => fm.hubMemberAgents().map((row: { name: string }) => row.name);
+    const boot = () => fm.configuredStartupInstanceNames(fm.fleetConfig, false);
+    expect(boot()).not.toContain("target");
+    expect(offered()).toEqual(["dev"]);
+    instances.child.sub_topic.conversion.accepted = true;
+    expect(boot()).toContain("target");
+    expect(offered()).toEqual(["dev", "target"]);
+    instances.child.sub_topic.conversion.accepted = false;
+    instances.target.agent_nonce = "b".repeat(32);
+    expect(boot()).toContain("target");
+    expect(offered()).toEqual(["dev", "target"]);
+  });
+
+  it("launches only in a new managed folder and rolls back on start failure", async () => {
+    const { fm, dataDir } = fleet();
+    const parent = structuredClone(fm.fleetConfig.instances.dev);
+    const host = fm.subTopicHost();
+    vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    const name = "converted", nonce = "test-nonce";
+    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code" };
+    expect(await host.conversion.launch({ name, nonce, settings, current: () => true })).toBe(false);
+    expect(fm.lifecycle.start).toHaveBeenCalledWith(name, expect.objectContaining({
+      working_directory: join(dataDir, "workspaces", name),
+    }), true);
+    expect(await host.conversion.rollback(name, nonce)).toBe(true);
+    expect(fm.fleetConfig.instances[name]).toBeUndefined();
+    expect(fm.fleetConfig.instances.dev).toEqual(parent);
+  });
 });

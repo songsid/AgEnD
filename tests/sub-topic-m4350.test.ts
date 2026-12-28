@@ -194,7 +194,7 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
     sleep: async ms => { state.now += ms; },
     logger: { info: () => {}, warn: () => {} },
   };
-  return { ctl: new SubTopicController(host), instances, calls, state, home };
+  return { ctl: new SubTopicController(host), instances, calls, state, home, host };
 }
 
 describe("SubTopicController", () => {
@@ -1307,5 +1307,90 @@ describe("#5733 Keep open and the idle reminder", () => {
     h.state.now = T0 + 7 * DAY;
     await h.ctl.sweep();
     expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+  });
+});
+
+describe("conversion cutover", () => {
+  function prepare() {
+    const h = harness();
+    const { host, state, instances, ctl } = h;
+    instances.dev!.mcp_servers = ["review"];
+    instances.topic = { ...child("dev"), tool_set: "worker", mcp_servers: ["review"], skipPermissions: true };
+    host.conversion = {
+      account: () => "fleet",
+      idle: () => true, restricted: () => false, rows: () => [],
+      launch: async plan => {
+        expect(state.paused.has("topic")).toBe(true);
+        if (!plan.current()) return false;
+        instances[plan.name] = { ...plan.settings, working_directory: "/new" } as InstanceConfig;
+        return true;
+      },
+      rollback: async (name, nonce) => {
+        if (instances[name]?.agent_nonce === nonce) delete instances[name];
+        return true;
+      },
+    };
+    const preview = ctl.previewConversion("topic");
+    if (!("token" in preview)) throw Error(preview.error);
+    const body = { token: preview.token, title: "Review", summary: "Reviewed.", instructions: "", connectors: [], profile: "minimal" };
+    return { ...h, body, commit: () => ctl.convert("topic", body, () => true) };
+  }
+
+  it("refuses a different fleet account after preview", async () => {
+    const h = prepare();
+    h.host.conversion!.account = () => "changed";
+    expect(await h.commit()).toHaveProperty("error");
+    expect(h.instances.topic!.sub_topic?.state).toBe("open");
+  });
+
+  it("archives once, writes a parent record without a turn and retries by identity", async () => {
+    const { commit, instances, calls, ctl } = prepare();
+    const original = structuredClone(instances.dev);
+    const result = await commit();
+    if (typeof result.name !== "string") throw Error(result.error);
+    expect(await commit()).toEqual(result);
+    expect(instances.dev).toEqual(original);
+    expect(instances.topic!.sub_topic).toMatchObject({ state: "archived", converted_to: { name: result.name } });
+    expect(instances[result.name]).toMatchObject({ mcp_servers: [], skipPermissions: false, tool_set: "minimal", mcp_servers_in_hub_answers: false });
+    expect(instances[result.name]?.parent).toBeUndefined();
+    expect(calls.told).toEqual([[result.name, expect.stringContaining("<record>")]]);
+    expect(calls.lines.map(l => [l.i, l.kind])).toEqual([["dev", "converted"]]);
+    await ctl.reopen("topic");
+    expect(instances.topic!.sub_topic?.converted_to).toBeUndefined();
+    expect(calls.woken).toEqual(["topic"]);
+  });
+
+  it("refuses pending dialogs, lost permission and connector injection", async () => {
+    const h = prepare();
+    h.host.conversion!.idle = () => false;
+    expect(await h.commit()).toHaveProperty("error");
+    h.host.conversion!.idle = () => true;
+    expect(await h.ctl.convert("topic", { ...h.body, connectors: ["other"] }, () => true)).toHaveProperty("error");
+    expect(await h.ctl.convert("topic", h.body, () => false)).toHaveProperty("error");
+    expect(await h.ctl.convert("topic", { ...h.body, path: "/existing" }, () => true)).toHaveProperty("error");
+    h.instances.dev!.tool_set = "standard";
+    expect(await h.commit()).toHaveProperty("error");
+    expect(h.calls.told).toEqual([]);
+    expect(h.instances.topic!.sub_topic!.state).toBe("open");
+  });
+
+  it("stops the new writer before restoring the child if handoff fails", async () => {
+    const h = prepare();
+    h.state.tell = false;
+    h.host.wake = async () => { expect(Object.keys(h.instances)).toEqual(["dev", "topic"]); };
+    expect(await h.commit()).toHaveProperty("error");
+    expect(h.instances.topic!.sub_topic!.state).toBe("open");
+    expect(h.calls.lines).toEqual([]);
+  });
+
+  it.each([true, false])("recovers a crash without replaying context or starting a conclusion, accepted=%s", async accepted => {
+    const h = prepare();
+    h.instances.target = { ...h.instances.dev!, agent_nonce: "nonce" };
+    h.instances.topic!.sub_topic = record({ state: "closing", conversion: { name: "target", nonce: "nonce",
+      request: h.body.token, wake: true, ...(accepted ? { accepted: true } : {}) } });
+    await new SubTopicController(h.host).sweep();
+    expect(h.instances.topic!.sub_topic?.state).toBe(accepted ? "archived" : "open");
+    expect(!!h.instances.target).toBe(accepted);
+    expect(h.calls.told).toEqual([]);
   });
 });

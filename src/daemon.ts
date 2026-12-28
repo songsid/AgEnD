@@ -3488,6 +3488,8 @@ export class Daemon extends EventEmitter {
     const autoPauseMinutes = isGeneral ? 0 : (typeof config.auto_pause_after === "number" ? config.auto_pause_after : 0); // default: disabled
     // Use the normal idle/lease checks and wake-on-delivery path, independent of inherited settings.
     const child = subTopicOf(config);
+    // A converted agent starts fresh even if the CLI remembers an older session for the same path.
+    if (config.agent_nonce && existsSync(join(instanceDir, "conversion-fresh"))) this.skipResume = true;
     const inbound = readLastInboundAt(instanceDir);
     this.autoPauseController = new AutoPauseController(
       child ? SUB_TOPIC_IDLE_PAUSE_MS : Math.max(0, autoPauseMinutes) * 60_000,
@@ -16964,6 +16966,9 @@ export class Daemon extends EventEmitter {
     this.lastSpawnAt = Date.now();
     // #1217: whatever session this CLI writes from here on is this backend's.
     this.recordSessionOwner();
+    if (this.skipResume && this.config.agent_nonce && existsSync(join(this.instanceDir, "conversion-fresh"))) {
+      unlinkSync(join(this.instanceDir, "conversion-fresh"));
+    }
     this.skipResume = false; // CLI started successfully — reset for next spawn
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or

@@ -192,6 +192,31 @@ describe("the header and the child's notice", () => {
     const sub = await import("/ui/js/sub-topics.js") as any;
     return { pg, sub };
   }
+  it("offers conversion only while open, with a new managed folder and opt-in connectors", async () => {
+    const topic = child("open");
+    const { pg, sub } = await load([parent, topic]);
+    const action = (row: any) => sub.subTopicMenuItems(row.name, row, [parent, row]).find((x: any) => x.key === "subTopicConvert");
+    expect(action(child("archived"))).toBeUndefined();
+    const calls = fetchStub({ "/ui/sub-topics/preview_conversion": {
+      token: "example", title: "Review", profiles: ["minimal"], summary: "Draft", backend: "claude-code", connectors: ["examples"],
+    } });
+    expect(action(topic).icon).toBe("external");
+    action(topic).onSelect();
+    await pg.mount(h(sub.SubTopicStartHost, { name: topic.name }));
+    await settle();
+    expect(calls[0]?.body).toEqual({ child: topic.name });
+    expect(pg.root.textContent).toContain("The tool set doesn't limit which files the agent can read.");
+    expect(pg.root.textContent).toContain("examples");
+    expect(pg.root.textContent).not.toContain("Let it read an existing folder");
+    expect(pg.root.textContent).toContain("New empty folder");
+    expect(pg.root.textContent).toContain("Account for the new agent: CLI default account");
+    expect(pg.root.querySelector(".sub-topic-conversion")).toBeTruthy();
+    expect(pg.root.querySelector(".check")?.textContent).toContain("examples");
+    const choice = pg.root.querySelector('input[type="checkbox"]') as any;
+    expect(choice).toBeTruthy();
+    expect(choice.checked).toBeFalsy();
+    sub.startStore.set({ open: null });
+  });
   it("no open sub-topic: New sub-topic opens the form; some: the chip counts them; a child or a Windows agent: none", async () => {
     const { pg, sub } = await load([parent]);
     await pg.mount(h(sub.SubTopicChip, { name: "atlas", inst: parent }));

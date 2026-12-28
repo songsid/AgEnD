@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureInstanceDir, tightenDir, tightenInstanceDirs } from "../src/private-dir.js";
+import { createFreshInstanceDir, ensureInstanceDir, tightenDir, tightenInstanceDirs } from "../src/private-dir.js";
 import { IpcServer } from "../src/channel/ipc-bridge.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { writePausedMarker } from "../src/pause-marker.js";
@@ -99,6 +99,25 @@ describe("tightenDir", () => {
       expect(tightenDir(d)).toEqual({ kind: "skipped", why: "unreadable" });
       expect(mode(d)).toBe(0o300);
     } finally { chmodSync(d, 0o700); }
+  });
+});
+
+describe("createFreshInstanceDir", () => {
+  it("creates private directories and refuses to reuse an instance", () => {
+    const root = join(tmp(), "instances");
+    const dir = join(root, "worker");
+    createFreshInstanceDir(dir);
+    expect([mode(root), mode(dir)]).toEqual([0o700, 0o700]);
+    expect(() => createFreshInstanceDir(dir)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+  });
+
+  it("refuses a symlink without changing its target", () => {
+    const root = tmp();
+    const target = loose(join(root, "existing"));
+    const link = join(root, "worker");
+    symlinkSync(target, link);
+    expect(() => createFreshInstanceDir(link)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+    expect(mode(target)).toBe(0o775);
   });
 });
 
