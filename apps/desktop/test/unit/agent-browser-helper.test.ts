@@ -165,7 +165,7 @@ test("Off while the browser is still starting: the browser is told to quit and i
   }
 });
 
-test("the test's own stand-in browser cannot outlive the suite: a helper that leaves it behind is cleaned up after, and the stand-in ends by itself", { skip: process.platform === "win32" && "on Windows a killed helper takes the browser it started with it, so none can be left behind" }, async () => {
+test("the test's own stand-in browser cannot outlive the suite: a helper that leaves it behind is cleaned up after, and the stand-in ends by itself", { skip: process.platform === "win32" && "on Windows a killed helper normally takes the browser it started with it, so there is none left to clean up" }, async () => {
   // What a return of the fault would look like: the helper is gone at once (here: killed), and the stand-in, which
   // ignores a lost pipe, is still there.
   const r = rig(STARTING_BROWSER);

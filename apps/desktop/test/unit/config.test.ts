@@ -42,7 +42,7 @@ test("a broken configuration is refused, never replaced by the default fleet", (
     ["misspelt key", JSON.stringify({ runtime: { kind: "local", agendHome: here("/a"), agendHomee: here("/b") } })],
     ["other kind", JSON.stringify({ runtime: { kind: "wsl", agendHome: here("/a") } })],
     ["relative home", JSON.stringify({ runtime: { kind: "local", agendHome: "a/b" } })],
-    ["home with ..", JSON.stringify({ runtime: { kind: "local", agendHome: `${here("/a")}/../b` } })],
+    ["home with ..", JSON.stringify({ runtime: { kind: "local", agendHome: here("/a/../b") } })],
     ["missing home", JSON.stringify({ runtime: { kind: "local" } })],
     ["shell line as command", JSON.stringify({ runtime: { kind: "local", agendHome: here("/a"), agendCommand: "agend; rm -rf /" } })],
     ["relative command", JSON.stringify({ runtime: { kind: "local", agendHome: here("/a"), agendCommand: "./agend" } })],
@@ -79,8 +79,9 @@ test("a Chromium for agents' browsers may be named, by absolute path, and nothin
   assert.equal(parseShellConfig(`{${base}}`, "/x.json", isFile).agentBrowser, undefined);
   assert.deepEqual(parseShellConfig(`{${base}, "agentBrowser": {}}`, "/x.json", isFile).agentBrowser, {});
   assert.deepEqual(parseShellConfig(`{${base}, "agentBrowser": {"chromium": ${hereJson("/opt/chromium/chrome")}}}`, "/x.json", isFile).agentBrowser, { chromium: here("/opt/chromium/chrome") });
-  for (const bad of ['{"chromium": "chrome"}', '{"chromium": "./chrome"}', '{"chromium": 5}', `{"chromium": ${JSON.stringify(`${here("/opt")}/../chrome`)}}`, '{"userDataDir": "/home/x/.config/google-chrome"}', '{"on": ["alpha"]}', '[]', '"yes"']) {
-    assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": ${bad}}`, "/x.json", isFile), ConfigError, bad);
+  for (const bad of ['{"chromium": "chrome"}', '{"chromium": "./chrome"}', '{"chromium": 5}', `{"chromium": ${hereJson("/opt/../chrome")}}`, '{"userDataDir": "/home/x/.config/google-chrome"}', '{"on": ["alpha"]}', '[]', '"yes"']) {
+    // Every path names a file here, so that a refusal is about the value itself and not about a missing file.
+    assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": ${bad}}`, "/x.json", () => true), ConfigError, bad);
   }
   // A path that names no file is refused with the reason, and never replaced by something else in silence.
   assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": {"chromium": ${hereJson("/opt/chromium/missing")}}}`, "/x.json", isFile),
@@ -93,7 +94,7 @@ test("Node and the entry are named together, by absolute path, or not at all", (
   const both = parseShellConfig(withRuntime(`, "node": ${hereJson("/opt/node/bin/node")}, "entry": ${hereJson("/opt/agend/dist/cli.js")}`), "/x.json", isFile).runtime;
   assert.deepEqual([both.node, both.entry], [here("/opt/node/bin/node"), here("/opt/agend/dist/cli.js")]);
   assert.deepEqual([parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.node, parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.entry], [undefined, undefined]);
-  for (const bad of [`, "node": ${hereJson("/opt/node/bin/node")}`, `, "entry": ${hereJson("/opt/agend/dist/cli.js")}`, `, "node": "node", "entry": ${hereJson("/opt/agend/dist/cli.js")}`, `, "node": ${hereJson("/opt/node/bin/node")}, "entry": "dist/cli.js"`, ', "node": 5, "entry": "/e"']) {
+  for (const bad of [`, "node": ${hereJson("/opt/node/bin/node")}`, `, "entry": ${hereJson("/opt/agend/dist/cli.js")}`, `, "node": "node", "entry": ${hereJson("/opt/agend/dist/cli.js")}`, `, "node": ${hereJson("/opt/node/bin/node")}, "entry": "dist/cli.js"`, `, "node": 5, "entry": ${hereJson("/e")}`]) {
     assert.throws(() => parseShellConfig(withRuntime(bad), "/x.json", isFile), ConfigError, bad);
   }
 });
@@ -120,5 +121,5 @@ test("the app's data folder may be named in the settings, by absolute path", () 
   const withDir = (value: string): string => `{"dataDir": ${value}, "runtime": {"kind": "local", "agendHome": ${hereJson("/a")}}}`;
   assert.equal(parseShellConfig(withDir(hereJson("/opt/test/data/app")), "/x.json", isFile).dataDir, here("/opt/test/data/app"));
   assert.equal(parseShellConfig(`{"runtime": {"kind": "local", "agendHome": ${hereJson("/a")}}}`, "/x.json", isFile).dataDir, undefined);
-  for (const bad of ['"data/app"', JSON.stringify(`${here("/opt")}/../app`), "5", "null", '""']) assert.throws(() => parseShellConfig(withDir(bad), "/x.json", isFile), ConfigError, bad);
+  for (const bad of ['"data/app"', hereJson("/opt/../app"), "5", "null", '""']) assert.throws(() => parseShellConfig(withDir(bad), "/x.json", isFile), ConfigError, bad);
 });
