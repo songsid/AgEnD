@@ -1185,6 +1185,16 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .shell .thread .codeblock > .cb-head { contain: paint; overflow: clip; overflow-clip-margin: 0px; }
 .msg:hover .msg-tools, .msg:focus-within .msg-tools { opacity: 1; }
 @media (hover: none) { .msg-tools { opacity: 1; } }
+/* M-5899 (the Hub's M-5893): a reply ends with its text. Its Copy sits at the right end of the name's row, not in a row of its
+   own, and the hover strip beside it. The padding keeps the focus ring inside the toolbar's clipped paint. */
+.thread .msg.agent > .msg-tools { position: absolute; inset-block-start: calc(-1 * var(--s-1)); inset-inline-end: calc(-1 * var(--s-1)); margin: 0; padding: var(--s-1); }
+.thread .msg.agent:has(> .msg-tools) > .meta { margin-inline-end: var(--s-7); }
+.thread .msg.agent:has(> .msg-tools) > .msg-actions { right: var(--s-7); }
+@media (max-width: 899px), (pointer: coarse) {
+  /* A full tap around the icon, in the middle of a name row that is one line high, and into the thread's side space. */
+  .thread .msg.agent > .msg-tools { inset-block-start: calc((var(--s-6) - var(--tap)) / 2); inset-inline-end: calc(-1 * var(--s-3)); padding: 0; }
+  .thread .msg.agent > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; outline-offset: -2px; }
+}
 /* Delivery ticks: always visible, in colour, with their label on hover and for screen readers (rough edge 10). */
 .tick { margin-left: var(--s-1); font-size: var(--fs-xs); color: var(--text-3); }
 .tick-delivered, .tick-consumed { color: var(--ok); }
