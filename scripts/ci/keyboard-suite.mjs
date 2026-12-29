@@ -161,7 +161,7 @@ export const CASES = [
   { id: "gap-after-dropped-composition", refs: ["M-5877"], what: "Home-screen app, 注音: the chat ended mid-screen, blank where the keyboard was. A composition that never sent compositionend, its box still focused, kept the shell at the keyboard's height after the keyboard had gone.",
     tests: { [T3111]: ["a composition iOS dropped without a compositionend: the keyboard gone for good, the shell takes the whole screen"] },
     smokes: [],
-    revert: { file: SHELL, from: "      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; return false; }\n", to: "" } },
+    revert: { file: SHELL, from: "      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }\n", to: "" } },
   { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],

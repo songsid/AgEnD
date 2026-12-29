@@ -1612,12 +1612,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     // M-5877 (iPhone, 注音): iOS can drop a composition with no compositionend, the field still focused; the shell then waited
     // for ever, blank where the keyboard was. A keyboard's worth of room back, held DOWN_HOLD_MS, is the keyboard gone.
-    let roomSince = 0, roomTimer = 0;
+    let roomSince = 0, roomTimer = 0, roomBack = false;
     const imeOpen = () => {
+      roomBack = false;
       if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
-      if (!fitH || Math.round(vv.width) !== fitW || !(vv.height - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
+      // reading at all the stand-in is what the shell shows, and that is no room back.
+      if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
+      if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
       if (!roomSince) roomSince = now();
-      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; return false; }
+      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
       if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
       return true;
     };
@@ -1628,7 +1632,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const typing = coarse() && isTextEntry(document.activeElement);
       const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {                                              // turned, or a new width: measured again
-        held = width !== -1 && typing && shellStore.get().keyboard;
+        held = !roomBack && width !== -1 && typing && shellStore.get().keyboard;   // not when turned mid-composition and the keyboard is seen gone
         // M-4054: a turn is a change between portrait and landscape at normal zoom (not the first measure, not a resize).
         const face = vv.width > vv.height ? "landscape" : "portrait";
         if (facing && face !== facing && unzoomed() && !typing) turned = true;
