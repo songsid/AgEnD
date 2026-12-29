@@ -236,15 +236,22 @@ describe("M-5889 Finding 9: quick-reply form, model list, tables, attached files
     }
   });
 
-  it("9.3–9.5 wide table scroll shadows, wrapped phone file chips, and wrapped lightbox bar keeping filename visible", () => {
+  it("9.3–9.5 wide table scroll shadows (--tbl-bg for bubbles), wrapped phone file chips, and narrow-only wrapped lightbox bar", () => {
     const app = readUi("shared/app.css");
     const bar = readUi("shared/chat-work-bar.css");
+    expect(app).toContain(".msg.user .body { --tbl-bg: var(--user-bubble);");
+    expect(app).toContain(".p-chat.th-agent-bubble .msg.agent .body { --tbl-bg: var(--agent-bubble);");
     expect(app).toContain(".msg .md .tbl, .text-card .tc-table-wrap {");
+    expect(app).toContain("linear-gradient(to right, var(--tbl-bg, var(--bg)), var(--tbl-bg, var(--bg)))");
     expect(app).toContain("background-attachment: local, local, scroll, scroll;");
     expect(bar).toContain(".p-chat .composer-box .pending-files { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; }");
     expect(app).toContain(".file-chip { max-width: 100%; }");
-    expect(app).toContain(".lb-bar { flex-wrap: wrap; }");
-    expect(app).toContain(".lb-name { order: -3; flex: 1 1 12rem; min-width: 0; }");
-    expect(app).toContain(".lb-close { order: -1; flex: none; }");
+    const narrowStart = app.indexOf("@media (max-width: 600px) {");
+    expect(narrowStart).toBeGreaterThan(-1);
+    const narrowBlock = app.slice(narrowStart, app.indexOf("\n}", narrowStart));
+    expect(narrowBlock).toContain(".lb-bar { flex-wrap: wrap; }");
+    expect(narrowBlock).toContain(".lb-name { order: -3; flex: 1 1 calc(100% - 8rem); min-width: 0; }");
+    expect(narrowBlock).toContain(".lb-close { order: -1; flex: none; }");
+    expect(narrowBlock).toContain(".lb-stage { padding-top: calc(var(--tap) * 2 + var(--s-4)); }");
   });
 });

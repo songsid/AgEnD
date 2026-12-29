@@ -1088,7 +1088,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* #1773: the bubble hugs its text. The message is as wide as its widest child — usually the meta row (sender, a time
    such as 「昨天 下午03:58」, ticks) — and a block body would stretch to it; fit-content keeps a short message short, on
    the right under its meta, and a long one still wraps at the message's max-width. */
-.msg.user .body { background: var(--user-bubble); border-radius: var(--r-lg); padding: 10px var(--s-4); width: fit-content; max-width: 100%; margin-left: auto; }
+.msg.user .body { --tbl-bg: var(--user-bubble); background: var(--user-bubble); border-radius: var(--r-lg); padding: 10px var(--s-4); width: fit-content; max-width: 100%; margin-left: auto; }
 /* A message this page is sending (chat-thread.js outgoingHtml): shown at once, its text dimmed with "Sending…" until the
    server takes it; failed, a straight red bar with Retry and Delete. Each file: a picture as itself (or a document mark),
    its name, a square-ended bar and its percentage, moved in place. */
@@ -1300,8 +1300,8 @@ html.lb-open .scroller { overflow: hidden; }
 /* M-5889: subtle edge shadows hint a wide table scrolls horizontally even with overlay scrollbars (light & dark). */
 .msg .md .tbl, .text-card .tc-table-wrap {
   background-image:
-    linear-gradient(to right, var(--bg), var(--bg)),
-    linear-gradient(to left, var(--bg), var(--bg)),
+    linear-gradient(to right, var(--tbl-bg, var(--bg)), var(--tbl-bg, var(--bg))),
+    linear-gradient(to left, var(--tbl-bg, var(--bg)), var(--tbl-bg, var(--bg))),
     radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 16%, transparent), transparent),
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 16%, transparent), transparent);
   background-position: left center, right center, left center, right center;
@@ -1433,7 +1433,7 @@ html.lb-open .scroller { overflow: hidden; }
 .p-chat.th-font-mono .thread, .p-chat.th-font-mono .composer textarea, .p-chat.th-font-mono .composer-ph { font-family: var(--font-mono); }
 .p-chat.th-bubble-thin .msg.user .body { box-shadow: inset 0 0 0 1px var(--border); }
 .p-chat.th-bubble-accent .msg.user .body { box-shadow: inset 0 0 0 1px var(--accent); }
-.p-chat.th-agent-bubble .msg.agent .body { background: var(--agent-bubble); border-radius: var(--bubble-radius, var(--r-lg)); padding: 10px var(--s-4); }
+.p-chat.th-agent-bubble .msg.agent .body { --tbl-bg: var(--agent-bubble); background: var(--agent-bubble); border-radius: var(--bubble-radius, var(--r-lg)); padding: 10px var(--s-4); }
 .chat-main.has-th-bg { position: relative; }
 .chat-main.has-th-bg > :not(.th-bg) { position: relative; z-index: 1; }
 .th-bg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: var(--th-bg-opacity, 1); pointer-events: none; z-index: 0; user-select: none; }
@@ -6904,14 +6904,17 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .file-chip .chip-x { min-width: var(--tap); min-height: var(--tap); justify-content: center; align-items: center; margin-inline-end: calc(-1 * var(--s-2)); }
   .file-chip .as-text { min-height: var(--tap); display: inline-flex; align-items: center; }
   .reply-bar .reply-cancel { min-width: var(--tap); min-height: var(--tap); }
+  .lb .lb-bar .icon-btn, .lb .lb-bar .btn, .lb .lb-nav, .lb .lb-trouble .btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
+}
+/* M-5889: wrap .lb-bar into two rows only at narrow widths where controls exceed one row, keeping .lb-close on the right. */
+@media (max-width: 600px) {
   .lb-bar { flex-wrap: wrap; }
-  .lb-name { order: -3; flex: 1 1 12rem; min-width: 0; }
+  .lb-name { order: -3; flex: 1 1 calc(100% - 8rem); min-width: 0; }
   .lb-count { order: -2; flex: none; }
   .lb-close { order: -1; flex: none; }
   .lb-bar > .lb-zoom { order: 1; margin-right: auto; }
   .lb-bar > .lb-annotate { order: 2; }
   .lb-bar > .lb-orig { order: 3; }
-  .lb .lb-bar .icon-btn, .lb .lb-bar .btn, .lb .lb-nav, .lb .lb-trouble .btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
   .lb-stage { padding-top: calc(var(--tap) * 2 + var(--s-4)); }
 }
 @media (max-width: 480px) and (pointer: coarse) {
