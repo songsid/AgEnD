@@ -64,9 +64,9 @@ export function RegisteredBrowsers({ client, scope, admin = false }) {
       <${Parts} text=${`${admin ? `${row.name}${row.login && row.login !== row.name ? ` (${row.login})` : ""} · ` : ""}${host(row.address)}`} /><${Parts} text=${hb("times", day(row.registeredAt), day(row.usedAt))} /></div>
     <button type="button" class="btn danger" disabled=${!!busy} aria-label=${hb("removeOf", name)} onClick=${() => remove(row)}>${hb("remove")}</button></li>`; });
   return html`<section class="card" id="hub-browsers" data-browsers=${admin ? "all" : "mine"}>${admin ? html`<h3>${hb("title")}</h3>` : null}<p class="note">${hb(admin ? "adminLead" : "lead")}</p>
-    ${admin && (rows.length || asked.current) ? html`<form class="hub-browsers-find" role="search" onSubmit=${(e) => { e.preventDefault(); void load(typed.trim()); }}>
-      <div class="field"><input type="search" maxlength="64" aria-label=${hb("search")} placeholder=${hb("placeholder")} value=${typed} onInput=${(e) => { setTyped(e.currentTarget.value); if (!e.currentTarget.value) void load(""); }} /></div>
-      <button type="submit" class="btn">${t("app.search")}</button></form>` : null}
+    ${admin && (rows.length || asked.current) ? html`<form role="search" onSubmit=${(e) => { e.preventDefault(); void load(typed.trim()); }}>
+      <div class="hub-browsers-find"><div class="field"><input type="search" maxlength="64" aria-label=${hb("search")} placeholder=${hb("placeholder")} value=${typed} onInput=${(e) => { setTyped(e.currentTarget.value); if (!e.currentTarget.value) void load(""); }} /></div>
+      <button type="submit" class="btn">${t("app.search")}</button></div></form>` : null}
     ${rows.length ? html`<ul class="os-rows">${rows}</ul>` : html`<${Empty} icon="view" title=${hb(!admin ? "none" : asked.current ? "noMatch" : "noneAdmin")} />`}
     ${read.more ? html`<p class="note">${hb("more", rows.length)}</p>` : null}<p role="status">${said}</p>
     ${admin ? html`<h4>${hb("codes")}</h4><p class="note">${hb("codesNote")}</p>${read.failed?.length ? html`<ul class="os-rows">${read.failed.map((f, i) => html`<li class="os-row" key=${i}><div class="os-what"><strong>${f.login || host(f.address)}</strong>

@@ -5939,6 +5939,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-browsers-find .btn { flex: none; min-height: var(--tap); }
 .hub-parts { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
 .hub-parts > span { min-width: 0; max-width: 100%; }
+/* A very narrow screen: Remove goes under the text, so a date keeps its line. */
+#hub-browsers .os-row { flex-wrap: wrap; }
+#hub-browsers .os-what { flex: 1 1 9.5rem; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
    reset the end date's nowrap). Chinese text keeps breaking between characters (keep-all left long clauses with a lone
