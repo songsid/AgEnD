@@ -10474,7 +10474,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
     // An owner's agent can answer this without being shared. Never expose the rest of the pairing.
     if (operation === "read" && args.external_addresses === true) {
-      const allowed = () => current() && !this.shuttingDown && this.hubAnswerTurns.get(agent) === null && this.heldToOutsideRequest(agent) === false;
+      const allowed = () => current() && !this.shuttingDown && this.hubAnswerTurns.get(agent) === null && this.hubNotificationTurns?.get(agent) === null && this.heldToOutsideRequest(agent) === false;
       if (!allowed()) throw Error("Hub addresses unavailable");
       const pairing = await this.hubMemberPairingView();
       if (!allowed() || pairing.state !== "paired" || pairing.link !== "online" || !pairing.externalAddresses
