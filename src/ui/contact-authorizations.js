@@ -70,10 +70,10 @@ export function TicketCard({ ticket, onChange, onPerson, focus = false }) {
     <div class="contact-ticket-head"><strong>${ca("ticketTitle")}</strong><code class="contact-ticket-id" title=${tk.id}>#${shortTicketId(tk.id)}</code>
       <span class="tag contact-ticket-verb">${ca(`verb_${tk.verb}`)}</span><span class=${`tag contact-ticket-state${TONE[st] === "warn" ? " warn" : TONE[st] === "ok" ? " s-state ok" : TONE[st] === "bad" ? " s-state bad" : ""}`}>${ca(`state_${st}`)}</span></div>
     <div class="contact-ticket-meta">
-      <div class="contact-ticket-route"><span>${ca("from", "")}</span><span class="contact-agent-chip" title=${tk.source}>${agentLabel(tk.source)}</span>
+      <div class="contact-ticket-route"><span>${ca("from", "")}</span><span class="contact-agent-chip" title=${tk.source}>${agentLabel(tk.room?.policyRoom?.source ?? tk.source)}</span>
         <span>→ ${ca("to", "")}</span><span class="contact-agent-chip" title=${tk.target}>${agentLabel(tk.target)}</span></div>
       <div class="contact-ticket-origin">${people.map((p, i) => html`<button type="button" class="link-btn" title=${ca("filterPerson", personLabel(p))}
-          onClick=${() => onPerson?.(p)}>${personLabel(p)}${tk.room ? " (" + p.platform + " · " + p.userId + ")" : ""}${tk.room?.participants?.[i]?.receivedAt ? " · " + ca("received", tk.room.participants[i].receivedAt.slice(0, 16).replace("T", " ") + " UTC") : ""}</button>`)}${originText ? html`<span class="tag warn">${originText}</span>` : null}
+          onClick=${() => onPerson?.(p)}>${personLabel(p)}${tk.room ? " (" + p.platform + " · " + p.userId + ")" : ""}${tk.room?.participants?.[i]?.receivedAt ? " · " + ca("received", new Date(tk.room.participants[i].receivedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })) : ""}</button>`)}${originText ? html`<span class="tag warn">${originText}</span>` : null}
         ${tk.origin?.chain?.length ? html`<span class="contact-hop-chain"><span>${ca("via", "")}</span>${tk.origin.chain.map((name, i) => html`${i ? html`<span aria-hidden="true">→</span>` : null}<span class="contact-hop" title=${name}>${agentLabel(name)}</span>`)}</span>` : null}</div>
     </div>
     ${tk.message ? html`<div class="contact-ticket-message-box"><p class="contact-ticket-label">${ca("messageLabel")}</p><pre class="contact-ticket-message">${tk.message}</pre></div>` : null}

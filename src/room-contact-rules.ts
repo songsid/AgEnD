@@ -196,15 +196,17 @@ export class RoomContactRules {
 
   /** The callback admits exactly one new operation on this connection. Exceptions roll back every debit. */
   admit<T>(request: RoomRoute & { verb: ContactVerb; turn: RoomFence }, auth: RoomAdmissionAuthority,
-    deliver: (ids: string[]) => T): T | undefined {
+    deliver: (ids: string[]) => T, parent?: Pick<RoomRoute, "source" | "sourceGeneration">): T | undefined {
     return this.db.transaction(() => {
       if (!auth.current(request) || request.turn.instance !== request.source ||
           request.turn.generation !== request.sourceGeneration) return undefined;
+      const route = { ...request, ...parent };
+      if (parent && !auth.current(route)) return undefined;
       const writers = this.turns.writers(request.turn, auth, (proof, person) => auth.fleetAdmin(request.source, person, proof));
       if (!writers?.length) return undefined;
       const people = writers.filter(writer => !writer.admin).map(writer => writer.person);
       if (!people.length) return deliver([]);
-      const entry = this.read(request), now = this.now();
+      const entry = this.read(route), now = this.now();
       const eligible = entry.terms.filter(t => live(t, now) && t.verbs.includes(request.verb)
         && auth.managesTarget(request.target, t.createdBy));
       const everyone = eligible.find(t => t.audience.kind === "everyone");

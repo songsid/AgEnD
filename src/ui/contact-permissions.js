@@ -130,12 +130,17 @@ export function wouldDisableMore(roomTools) {
   return would.length ? { label: ca("showAllTools", would.length), lines: would } : null;
 }
 
+function localMinute(iso) {
+  const instant = new Date(iso);
+  return new Date(instant.getTime() - instant.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 function RoomTerm({ entry, term, write, busy, editable, agentLabel }) {
   const people = term.audience.people;
   const key = p => JSON.stringify([p.platform, p.userId]);
   const [keys, select] = useState(people?.map(key));
   const [editing, edit] = useState(false);
-  const [expiry, setExpiry] = useState(term.expiresAt.slice(0, 16));
+  const [expiry, setExpiry] = useState(localMinute(term.expiresAt));
   const base = { source: entry.source, ruleRevision: entry.revision, id: term.id };
   const withdraw = async () => {
     if (await confirmDialog({ message: ca("grantRemoveConfirm"), confirmLabel: ca("grantRemove"), danger: true }))
@@ -143,7 +148,7 @@ function RoomTerm({ entry, term, write, busy, editable, agentLabel }) {
   };
   const save = async () => {
     if (!expiry || keys?.length === 0) return;
-    if (await write({ roomEdit: { ...base, action: "adjust", expiresAt: new Date(expiry + "Z").toISOString(), personKeys: keys } })) edit(false);
+    if (await write({ roomEdit: { ...base, action: "adjust", expiresAt: expiry === localMinute(term.expiresAt) ? term.expiresAt : new Date(expiry).toISOString(), personKeys: keys } })) edit(false);
   };
   return html`<li>
     <strong>${ca("grantRow", agentLabel(entry.source), agentLabel(entry.target))}</strong>
@@ -152,11 +157,11 @@ function RoomTerm({ entry, term, write, busy, editable, agentLabel }) {
       ${personLabel(p)} (${p.platform} · ${p.userId})</label>`) : html`<p>${ca("allMembers")}</p>`}
     <p class="muted">${ca("grantVerbs", term.verbs.map(v => ca("verb_" + v)).join(", "))} · ${ca("grantExpires", contactWhen(term.expiresAt))}
       ${term.remainingUses == null ? "" : ca("grantUses", term.remainingUses)}</p>
-    ${editable ? editing ? html`<label class="field">${ca("roomExpiry")}<input class="input" type="datetime-local" value=${expiry} onInput=${e => setExpiry(e.currentTarget.value)} /></label>
+    ${editable ? editing ? html`<label class="field">${ca("roomExpiry")} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}<input class="input" type="datetime-local" value=${expiry} onInput=${e => setExpiry(e.currentTarget.value)} /></label>
       <div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy || !expiry || keys?.length === 0} onClick=${save}>${ca("grantSave")}</button>
       <button type="button" class="btn btn-sm" onClick=${() => edit(false)}>${ca("cancel")}</button></div>`
       : html`<div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy || Date.parse(term.expiresAt) <= Date.now() || term.remainingUses === 0}
-        onClick=${() => { select(people?.map(key)); setExpiry(term.expiresAt.slice(0, 16)); edit(true); }}>${ca("grantAdjust")}</button>
+        onClick=${() => { select(people?.map(key)); setExpiry(localMinute(term.expiresAt)); edit(true); }}>${ca("grantAdjust")}</button>
       <button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${withdraw}>${ca("grantRemove")}</button></div>` : null}
   </li>`;
 }

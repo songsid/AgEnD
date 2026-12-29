@@ -101,6 +101,17 @@ export class RoomContactTurns {
     })();
   }
 
+  /** Only after the CLI has restored and visibly cleared this exact draft. */
+  dropped(key: RoomFence, receipt: string): void {
+    this.db.transaction(() => {
+      if (!this.matches(key)) return;
+      if (this.db.prepare("DELETE FROM room_contact_inputs_v1 WHERE instance=? AND generation=? AND turn=? AND receipt=?")
+        .run(key.instance, key.generation, key.turn, receipt).changes)
+        this.db.prepare("UPDATE room_contact_turns_v1 SET revision=revision+1, uncertain=1 WHERE instance=? AND generation=?")
+          .run(key.instance, key.generation);
+    })();
+  }
+
   private matches(key: RoomFence): State | undefined {
     const state = this.state(key);
     return state && state.launch === key.launch && state.turn === key.turn && state.revision === key.revision ? state : undefined;
@@ -145,8 +156,9 @@ export class RoomContactTurns {
       for (const row of rows) {
         const origin = storedOrigin(row);
         if (!origin) return null;
-        const person = evidence.author(row);
-        if (!person?.userId) return null;
+        let person: ContactPerson | undefined;
+        try { person = evidence.author(row); } catch { return null; }
+        if (!person?.userId || typeof person.label !== "string") return null;
         const id = contactPersonKey(person);
         if (origin.platform !== "web" && (origin.platform !== person.platform ||
             origin.user_id !== person.userId || origin.adapter_id !== person.adapterId)) return null;

@@ -1,3 +1,4 @@
+import { ClassicChannelManager } from "../src/classic-channel-manager.js";
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -270,7 +271,14 @@ it.each(["approve-once", "standing-grant"].flatMap(via => ["none", "human", "mix
   });
 
 it("binds a room send to its delivered writers, with a fresh set after confirmed idle", async () => {
-  const r = rig(), inputs = roomInputs(r);
+  const r = rig();
+  const channels = new ClassicChannelManager((r.manager as any).dataDir, r.manager.logger);
+  channels.setPrimaryAdapterId("fake-adapter");
+  channels.register("fake-room", "fake-adapter", "room", "Book club", admin.userId);
+  channels.reloadFromDisk();
+  r.manager.classicChannels = channels;
+  expect(r.manager.classicContactRestricted("room")).toBe(true);
+  const inputs = roomInputs(r);
   const send = async (id: string) => (await call(r.manager, "send_to_instance",
     { instance_name: "worker", message: "Check the timetable" }, "room", id)).mock.calls[0][0];
   inputs.submit(member);
@@ -284,5 +292,9 @@ it("binds a room send to its delivered writers, with a fresh set after confirmed
   inputs.idle();
   inputs.submit(member);
   expect(await send("alone")).toMatchObject({ sent: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+  inputs.idle();
+  inputs.submit({ ...member, userId: "other" });
+  expect(await send("other-alone")).toMatchObject({ held: true });
   expect(r.outbox.listPending()).toHaveLength(2);
 });

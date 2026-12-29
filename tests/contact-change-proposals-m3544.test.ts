@@ -375,3 +375,20 @@ it('M-3693: the short id is the web\'s (shortTicketId): the card, the Authorizat
   const respond = vi.fn(); await outboundHandlers.get('contact_state')!(r.fm, {}, respond, { instanceName: 'general' } as any);
   expect(respond.mock.calls[0]![0].held[0].short_id).toBe(shortTicketId(ticket.id));
 });
+
+it("proposes withdrawing a room term but requires a current target admin and unchanged entry", () => {
+  const r = rig();
+  const entry = { source: "room", sourceGeneration: "r1", target: "worker", targetGeneration: "w1", revision: 7,
+    terms: [{ id: "example", audience: { kind: "people" as const, people: [person] }, verbs: ["send_to_instance" as const],
+      expiresAt: new Date(Date.now()+86400000).toISOString(), createdAt: new Date().toISOString(), createdBy: admin, remainingUses: null }] };
+  const host = { ...r.host, roomEntries: () => [entry], write: vi.fn() };
+  const plan = () => prepareContactChange({ kind: "grant-revoke", target: "worker", grant_id: "example" }, host);
+  const expired = plan();
+  expect(() => expired.apply(other)).toThrow();
+  entry.revision++;
+  expect(expired.current()).toBe(false);
+  expect(host.write).not.toHaveBeenCalled();
+  plan().apply(admin);
+  expect(host.write).toHaveBeenCalledWith("worker", { revision: 0,
+    roomEdit: { action: "withdraw", source: "room", id: "example", ruleRevision: 8 } }, admin);
+});

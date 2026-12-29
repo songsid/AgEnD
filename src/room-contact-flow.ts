@@ -6,6 +6,7 @@ import { RoomContactTurns, type RoomFence, type RoomLaunch } from "./room-contac
 
 export interface RoomContactContext {
   flow: RoomContactFlow;
+  policyRoom?: { source: string; sourceGeneration: string };
   authority: RoomAdmissionAuthority;
   generation(name: string): string | undefined;
 }
@@ -47,26 +48,28 @@ export class RoomContactFlow {
         return this.store.hold(safe); // validates payload and never re-evaluates a retry
       this.rules.migrate(request.source, request.sourceGeneration, context.generation);
       const auth = context.authority;
+      const route = { ...request, ...context.policyRoom };
+      if (context.policyRoom) this.rules.migrate(route.source, route.sourceGeneration, context.generation);
       const bound = turn && turn.instance === request.source && turn.generation === request.sourceGeneration ? turn : undefined;
       const writers = bound && this.turns.writers(bound, auth);
-      const room = { participants: writers?.map(({ person, receivedAt }) => ({ person, receivedAt })) ?? null,
-        ruleRevision: this.rules.read(request).revision };
+      const room = { policyRoom: context.policyRoom, participants: writers?.map(({ person, receivedAt }) => ({ person, receivedAt })) ?? null,
+        ruleRevision: this.rules.read(route).revision };
       const ticket = this.store.hold(safe, room);
       if (!bound || !writers?.length) return ticket;
       return this.rules.admit({ ...request, turn: bound }, auth, ids => {
-        const actor = ids.length ? this.rules.read(request).terms.find(term => term.id === ids[0])?.createdBy : writers[0].person;
+        const actor = ids.length ? this.rules.read(route).terms.find(term => term.id === ids[0])?.createdBy : writers[0].person;
         if (!actor) throw Error("invalid-grant");
         return this.store.decide(ticket.id, { decision: "approve-once", revision: ticket.revision }, actor, {
           canDecide: () => true, current: route => auth.current(route), admit, automaticRoomTerms: ids,
         }, true);
-      }) ?? ticket;
+      }, context.policyRoom) ?? ticket;
     })();
   }
 
   allow(ticket: ContactTicket, choice: NonNullable<ContactTicketDecision["roomGrant"]>, actor: ContactPerson,
     auth: RoomAdmissionAuthority): string {
     if (!ticket.room?.participants?.length) throw Error("invalid-grant-origin");
-    const updated = this.rules.allow({ ...ticket, people: ticket.room.participants.map(p => p.person) },
+    const updated = this.rules.allow({ ...ticket, ...ticket.room.policyRoom, people: ticket.room.participants.map(p => p.person) },
       choice.ruleRevision, choice.audience, actor, auth);
     return updated.terms[updated.terms.length - 1].id;
   }

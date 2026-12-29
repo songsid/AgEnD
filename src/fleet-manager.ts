@@ -9237,9 +9237,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const generation = (name: string) => {
       try { return this.contactGeneration(name); } catch { return undefined; }
     };
-    return { flow, generation, authority: {
-      current: route => route.source === source && this.classicContactRestricted(source) && !this.hubContactRestricted(source)
-        && generation(source) === route.sourceGeneration && generation(route.target) === route.targetGeneration,
+    const parent = this.policyRoom(source)?.instanceName;
+    const policyRoom = parent && parent !== source ? { source: parent, sourceGeneration: this.contactGeneration(parent) } : undefined;
+    return { flow, generation, policyRoom, authority: {
+      current: route => (route.source === source || route.source === policyRoom?.source)
+        && this.policyRoom(source)?.instanceName === parent && this.classicContactRestricted(source) && !this.hubContactRestricted(source)
+        && generation(route.source) === route.sourceGeneration && generation(route.target) === route.targetGeneration,
       managesTarget: (target, actor) => this.contactService().canManage(target, actor),
       author: row => {
         const origin = JSON.parse(row.origin_json) as HumanOrigin;
@@ -9260,6 +9263,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Capture before the tool can suspend. A changed turn is held, never rebound to the next author. */
   captureRoomTurn(source: string): RoomFence | undefined {
+    if (!this.classicContactRestricted(source)) return;
     const daemon = this.daemons.get(source);
     const key = daemon && this.roomLaunch(source, daemon);
     if (key) return this.roomContactContext(source)?.flow.attach(key);
@@ -9279,6 +9283,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       edge = undefined;
       writeAt = Date.now();
       room.flow.turns.submit(room.fence, receipt);
+    });
+    daemon.on("room_contact_dropped", (receipt: string) => {
+      const room = live();
+      if (room && !room.flow.consumed(receipt)) room.flow.turns.dropped(room.fence, receipt);
     });
     daemon.on("room_contact_consumed", (receipt: string) => {
       const room = live();
@@ -9321,7 +9329,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(this.daemons.get(request.target)?.requestContextCallsRequired?.()||this.fleetWindowsRuntime?.requestContextCallsRequired?.(request.target))throw Object.assign(Error(t("contact.legacyUpgrade")),{code:"request-context-legacy-decision-upgrade-required"});
         const who = room?.participants?.map(({ person }) => JSON.stringify([person.platform, person.userId])).join(", ");
         const payload = { ...request.payload, contactTicket: { id: ticketId, state: "delivered" },
-          ...(room ? { content: t("contactHeld.roomSource", request.source, who || t("contactHeld.unknownPeople")) + "\n" + request.message } : {}) };
+          ...(room ? { content: t("contactHeld.roomSource", room.policyRoom?.source ?? request.source, who || t("contactHeld.unknownPeople")) + "\n" + request.message } : {}) };
         const admitted = this.deliveryOutbox!.admit({ operationId: request.operationId,
           sourceKey: `contact:${ticketId}`, sourceInstance: request.source,
           sourceDaemonBootId: this.getDaemonBootId(request.source) ?? request.sourceGeneration,
@@ -9365,9 +9373,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private currentRoomEntries(name: string) {
-    return (this.deliveryOutbox?.roomEntries?.(name) ?? []).filter(entry =>
-      this.classicContactRestricted(entry.source) && this.contactSnapshotGeneration(entry.source) === entry.sourceGeneration &&
-      this.contactSnapshotGeneration(entry.target) === entry.targetGeneration);
+    return (this.deliveryOutbox?.roomEntries?.(name) ?? []).filter(entry => {
+      try {
+        return this.classicContactRestricted(entry.source) && this.contactSnapshotGeneration(entry.source) === entry.sourceGeneration
+          && this.contactSnapshotGeneration(entry.target) === entry.targetGeneration;
+      } catch { return false; } // A detached endpoint cannot have a current rule.
+    });
   }
 
   contactPermissions(name: string, actor: ContactPerson): ContactPermissions {
@@ -10713,7 +10724,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const card = ticket.room && roomCard(ticket.room, label(ticket.target), () => this.contactRuleDestination(ticket.id));
     const posting = port && !card ? this.postSameContactCard(port, ticket.id, found) : this.postNonceButtonPromptOrThrow({ prefix: CONTACT_TICKET_PREFIX, alertType: "clear_confirm", instanceName: route.name,
       adapter: route.adapter, adapterId: route.adapterId, chatId: route.chatId, threadId: route.topic,
-      message: [t("contactHeld.title", label(ticket.source), label(ticket.target)), `> ${text.replace(/\n+/g, " ")}`,
+      message: [t("contactHeld.title", label(ticket.room?.policyRoom?.source ?? ticket.source), label(ticket.target)), `> ${text.replace(/\n+/g, " ")}`,
         t("contactHeld.meta", shortId, ticket.verb, left < 2 * 3_600_000 ? t("contactHeld.minutes", Math.max(1, Math.round(left / 60_000))) : t("contactHeld.hours", Math.round(left / 3_600_000))),
         card ? card.detail : route.adapter.type === "discord" && ticket.origin.kind !== "unknown" && ticket.origin.people.length > 0 && ticket.origin.people.length <= 16
           ? this.contactRuleHint(ticket.id, ticket.origin.people.length > 1 ? "many" : "one") : t("contactHeld.hint")].join("\n"),

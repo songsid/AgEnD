@@ -86,6 +86,7 @@ export function contactStateView(host: ContactStateHost, filter: { agent?: strin
       })))) } : {}),
     how_to: [
       "Approve or decline a held message: propose_contact_change { kind: 'ticket-decision', ticket_id (the short_id works), decision }. An admin confirms the card.",
+      ...(host.roomEntries ? ["For room_rules, propose withdrawal with grant-revoke, target and grant_id. Edit in target Permissions."] : []),
       "Change or revoke a rule: propose_contact_change { kind: 'grant-adjust' | 'grant-revoke', target, grant_id }.",
       "Switch a room: propose_contact_change { kind: 'mode', target, mode: 'restricted' | 'legacy' } ('legacy' is unrestricted).",
       "Clear a retained origin: propose_contact_change { kind: 'origin-clear', target } (the agent's target from retained_origins). An admin confirms the card, as on the agent's Permissions tab.",

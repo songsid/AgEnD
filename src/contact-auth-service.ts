@@ -100,7 +100,7 @@ export class ContactAuthService {
     const state = ticket.deliveryId && delivery === "delivered" ? "delivered"
       : ["failed", "uncertain", "cancelled", "reconciliation_pending"].includes(delivery ?? "") ? "unknown" : ticket.state;
     const room = ticket.room && this.host.roomContext?.(ticket.source);
-    if (room && ticket.room) return { ...ticket, state, room: { ...ticket.room, ruleRevision: room.flow.rules.read(ticket).revision },
+    if (room && ticket.room) return { ...ticket, state, room: { ...ticket.room, ruleRevision: room.flow.rules.read({ ...ticket, ...ticket.room.policyRoom }).revision },
       canDecide: canDecide && state === "pending" };
     return { ...ticket, state, reason: ticket.origin.kind === "unknown" ? "unknown-origin" : "earlier-non-admin",
       canDecide: canDecide && state === "pending" };
@@ -113,7 +113,8 @@ export class ContactAuthService {
         && this.host.generation(request.target) === request.targetGeneration,
       allowRoom: (ticket, choice, person) => {
         const room = this.host.roomContext?.(ticket.source);
-        if (!room) throw Error("stale-generation");
+        if (!room || ticket.room?.policyRoom?.source !== room.policyRoom?.source ||
+            ticket.room?.policyRoom?.sourceGeneration !== room.policyRoom?.sourceGeneration) throw Error("stale-generation");
         return room.flow.allow(ticket, choice, person, room.authority);
       },
       admit: (request, ticketId, room) => room ? this.host.admit(request, ticketId, room) : this.host.admit(request, ticketId),

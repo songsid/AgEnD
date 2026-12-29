@@ -6689,6 +6689,7 @@ export class Daemon extends EventEmitter {
               if (!current()) return false;
               if (!this.handoffStore().get(entry.id)) continue;
               if (!this.handoffStore().remove(entry.id)) return false;
+              if (entry.meta.human_receipt_id) this.emit("room_contact_dropped", entry.meta.human_receipt_id);
               const status = channelStatus(entry.meta);
               if (status) this.emit("message_cli_stage", { ...status, stage: "dropped" });
             }

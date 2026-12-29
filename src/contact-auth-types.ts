@@ -55,6 +55,8 @@ export interface ContactGrant {
   createdAt: string;
 }
 export interface RoomTicket {
+  /** A sub-topic retains its own ticket identity and uses the live parent room's rule. */
+  policyRoom?: { source: string; sourceGeneration: string };
   participants: Array<{ person: ContactPerson; receivedAt?: string }> | null;
   ruleRevision: number;
 }

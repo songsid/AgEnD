@@ -145,21 +145,21 @@ export function prepareContactChange(raw: unknown, host: ContactChangeHost): Pre
           term.audience.kind === "everyone" ? t("contactHeld.allMembers") : term.audience.people.map(personName).join(", "),
           t("contactProposal.until", when(term.expiresAt)), t("contactProposal.revoke"));
       } else {
-      const row = policy.grants.find(g => g.id === input.grant_id);
-      if (!row) throw Error("not-found");
-      pins.set(row.source, host.generation(row.source));
-      if (row.sourceGeneration !== pins.get(row.source) || row.targetGeneration !== targetGeneration) throw Error("stale-generation");
-      payload = { revision: policy.revision, grants: policy.grants.filter(g => input.kind !== "grant-revoke" || g.id !== row.id)
-        .map(g => {
-          const { id, person, source, target, verbs, expiresAt, remainingUses } = g;
-          return { id, person, source, target, verbs,
-            expiresAt: id === row.id && input.kind === "grant-adjust" ? input.expires_at : expiresAt,
-            remainingUses: id === row.id && input.kind === "grant-adjust" ? input.remaining_uses : remainingUses };
-        }) };
-      summary.push(t("contactProposal.rule", beforeCjk(personName(row.person))), t("contactProposal.sourceType", typed(row.source, row.verbs)),
-        ...(input.kind === "grant-revoke" ? [t("contactProposal.revoke")] : [t("contactProposal.until", when(input.expires_at)), ...(input.remaining_uses === null ? [] : [t("contactProposal.uses", input.remaining_uses)])]), t("contactProposal.boundary"));
+        const row = policy.grants.find(g => g.id === input.grant_id);
+        if (!row) throw Error("not-found");
+        pins.set(row.source, host.generation(row.source));
+        if (row.sourceGeneration !== pins.get(row.source) || row.targetGeneration !== targetGeneration) throw Error("stale-generation");
+        payload = { revision: policy.revision, grants: policy.grants.filter(g => input.kind !== "grant-revoke" || g.id !== row.id)
+          .map(g => {
+            const { id, person, source, target, verbs, expiresAt, remainingUses } = g;
+            return { id, person, source, target, verbs,
+              expiresAt: id === row.id && input.kind === "grant-adjust" ? input.expires_at : expiresAt,
+              remainingUses: id === row.id && input.kind === "grant-adjust" ? input.remaining_uses : remainingUses };
+          }) };
+        summary.push(t("contactProposal.rule", beforeCjk(personName(row.person))), t("contactProposal.sourceType", typed(row.source, row.verbs)),
+          ...(input.kind === "grant-revoke" ? [t("contactProposal.revoke")] : [t("contactProposal.until", when(input.expires_at)), ...(input.remaining_uses === null ? [] : [t("contactProposal.uses", input.remaining_uses)])]), t("contactProposal.boundary"));
+      }
     }
-  }
   }
   if (input.kind === "grant-adjust" && Date.parse(input.expires_at) <= Date.now()
     || input.kind === "ticket-decision" && input.grant && Date.parse(input.grant.expiresAt) <= Date.now()) throw Error("invalid-grant");
@@ -167,6 +167,11 @@ export function prepareContactChange(raw: unknown, host: ContactChangeHost): Pre
   const current = (): boolean => {
     try {
       if ([...pins].some(([n, g]) => host.generation(n) !== g) || host.mode(target) !== mode || store.policy(target, targetGeneration).revision !== policy.revision) return false;
+      if ("roomEdit" in frozen && frozen.roomEdit) {
+        const edit = frozen.roomEdit;
+        if (!host.roomEntries?.(target).some(e => e.source === edit.source && e.target === target &&
+            e.revision === edit.ruleRevision && e.terms.some(term => term.id === edit.id))) return false;
+      }
       if (input.kind === "origin-clear" && store.originRevision(target) !== originRevision) return false;
       if (ticket) { const now = store.get(ticket.id); return !!now && now.state === "pending" && now.revision === ticket.revision && Date.parse(now.expiresAt) > Date.now(); }
       return true;
