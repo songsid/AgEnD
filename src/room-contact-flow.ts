@@ -54,15 +54,14 @@ export class RoomContactFlow {
       const writers = bound && this.turns.writers(bound, auth);
       const room = { policyRoom: context.policyRoom, participants: writers?.map(({ person, receivedAt }) => ({ person, receivedAt })) ?? null,
         ruleRevision: this.rules.read(route).revision };
-      const ticket = this.store.hold(safe, room);
-      if (!bound || !writers?.length) return ticket;
+      if (!bound || !writers?.length) return this.store.hold(safe, room);
       return this.rules.admit({ ...request, turn: bound }, auth, ids => {
         const actor = ids.length ? this.rules.read(route).terms.find(term => term.id === ids[0])?.createdBy : writers[0].person;
         if (!actor) throw Error("invalid-grant");
-        return this.store.decide(ticket.id, { decision: "approve-once", revision: ticket.revision }, actor, {
+        return this.store.approveCoveredRoom(safe, room, actor, {
           canDecide: () => true, current: route => auth.current(route), admit, automaticRoomTerms: ids,
-        }, true);
-      }, context.policyRoom) ?? ticket;
+        });
+      }, context.policyRoom) ?? this.store.hold(safe, room);
     })();
   }
 

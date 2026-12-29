@@ -92,3 +92,30 @@ it("refuses an unbound, foreign or unresolved author even after a known particip
   expect(ledger.people(b, evidence)).toBeNull();
   expect(ledger.people(ledger.submit(key), evidence)).toBeNull();
 });
+
+it("retires an uncertain receipt after restart only at a fresh worked and confirmed idle boundary", () => {
+  const { db, ledger, evidence, input } = fixture();
+  const lost = input("a");
+  const original = ledger.submit(key, lost.id);
+  ledger.worked(original);
+  expect(ledger.confirmedIdle(original, evidence)).toBe(false); // still queued
+  expect(settleHumanReceipt(db, lost.id, key.instance, "owner", null, "owner")).toBe(false);
+  expect(ledger.people(original, evidence)).toBeNull();
+  const resumed = new RoomContactTurns(db);
+  const next = { ...key, launch: "second" };
+  const opened = resumed.open(next, key.launch);
+  expect(resumed.confirmedIdle(original, evidence)).toBe(false);
+  expect(resumed.confirmedIdle(opened, evidence)).toBe(false);
+  const later = input("b");
+  const mixed = resumed.submit(next, later.id);
+  later.settle();
+  expect(resumed.people(mixed, evidence)).toBeNull();
+  expect(resumed.worked(mixed)).toBe(true);
+  expect(resumed.confirmedIdle(mixed, evidence)).toBe(true);
+  expect(resumed.people(mixed, evidence)).toBeNull();
+  const fresh = input("c");
+  const current = resumed.submit(next, fresh.id);
+  fresh.settle();
+  lost.settle(); // late proof for the retired turn cannot make it part of this one
+  expect(resumed.people(current, evidence)?.map(p => p.userId)).toEqual(["c"]);
+});

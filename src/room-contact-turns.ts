@@ -128,11 +128,15 @@ export class RoomContactTurns {
       .all(key.instance, key.generation, key.turn) as { receipt: string; owner: string }[];
   }
 
-  private proven(key: RoomFence, evidence: RoomEvidence): HumanReceiptRow[] | null {
+  private readInputs(key: RoomFence, evidence: RoomEvidence, purpose: "writers" | "close"): HumanReceiptRow[] | null {
     const result: HumanReceiptRow[] = [];
     for (const { receipt, owner } of this.inputs(key)) {
       const row = getHumanReceipt(this.db, receipt);
-      if (!row || row.owner_key !== owner || row.target_instance !== key.instance || row.state !== "delivered" ||
+      if (!row || row.owner_key !== owner || row.target_instance !== key.instance) return null;
+      // Uncertain proves no writer. Only a fenced work → stable idle may retire that turn.
+      // A queued write or unconsumed handoff can still enter a future turn and must block close.
+      if (purpose === "close" && row.state === "uncertain") continue;
+      if (row.state !== "delivered" ||
           !row.proof_tag || !row.proof_mode || row.proof_mode === "raw_paste" ||
           (row.proof_mode === "native_queue_handoff" && !evidence.consumed(row))) return null;
       result.push(row);
@@ -150,7 +154,7 @@ export class RoomContactTurns {
     return this.db.transaction(() => {
       const state = this.matches(key);
       if (!state || state.uncertain) return null;
-      const rows = this.proven(key, evidence);
+      const rows = this.readInputs(key, evidence, "writers");
       if (!rows?.length) return null;
       const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>();
       for (const row of rows) {
@@ -180,7 +184,7 @@ export class RoomContactTurns {
   /** Only call on a stable idle after work, with no dialog, pending write, handoff or tool. */
   confirmedIdle(key: RoomFence, evidence: RoomEvidence): boolean {
     return this.db.transaction(() => {
-      if (!this.matches(key)?.worked || !this.proven(key, evidence)) return false;
+      if (!this.matches(key)?.worked || !this.readInputs(key, evidence, "close")) return false;
       return !!this.db.prepare(`UPDATE room_contact_turns_v1 SET turn=turn+1, revision=revision+1, worked=0, uncertain=0
         WHERE instance=? AND generation=? AND launch=? AND turn=? AND revision=?`)
         .run(key.instance, key.generation, key.launch, key.turn, key.revision).changes;

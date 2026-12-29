@@ -338,6 +338,17 @@ export class ContactAuthStore {
     return rows.filter(row => !this.retired(row.id)).map(row => this.read(row));   // M-3897: a retired request allows no reply
   }
   hold(input: ContactRequest, room?: ContactTicket["room"]): ContactTicket {
+    return this.recordTicket(input, room);
+  }
+
+  /** A covered send is decided in the insertion transaction. It never occupies a waiting slot. */
+  approveCoveredRoom(input: ContactRequest, room: NonNullable<ContactTicket["room"]>, actor: ContactPerson,
+    authority: ContactDecisionAuthority): ContactTicket {
+    return this.recordTicket(input, room, { actor, authority });
+  }
+
+  private recordTicket(input: ContactRequest, room: ContactTicket["room"],
+    coverage?: { actor: ContactPerson; authority: ContactDecisionAuthority }): ContactTicket {
     if (!input.operationId || !input.source || !input.target || !input.sourceGeneration || !input.targetGeneration
       || !input.correlationId || Buffer.byteLength(JSON.stringify(input), "utf8") > 96 * 1024) throw Error("invalid-request");
     // Generated correlation/message ids and timestamps do not change retry identity.
@@ -360,14 +371,16 @@ export class ContactAuthStore {
         return this.read(previous);
       }
       const now = this.now();
-      // Bound accidental tool retry loops without deleting pending decisions or replaying anything.
-      const active = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
-        + "AND json_extract(ticket_json,'$.state')='pending' AND json_extract(ticket_json,'$.source')=?")
-        .get(now, input.source) as { n: number };
-      if (active.n >= 32) throw Error("application-capacity");
-      const total = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
-        + "AND json_extract(ticket_json,'$.state')='pending'").get(now) as { n: number };
-      if (total.n >= 512) throw Error("application-capacity");
+      if (!coverage) {
+        // Bound accidental tool retry loops without deleting pending decisions or replaying anything.
+        const active = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
+          + "AND json_extract(ticket_json,'$.state')='pending' AND json_extract(ticket_json,'$.source')=?")
+          .get(now, input.source) as { n: number };
+        if (active.n >= 32) throw Error("application-capacity");
+        const total = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
+          + "AND json_extract(ticket_json,'$.state')='pending'").get(now) as { n: number };
+        if (total.n >= 512) throw Error("application-capacity");
+      }
       const scoped = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_context_contacts_v1'").get();
       this.db.prepare("DELETE FROM contact_auth_tickets WHERE created_at<?" + (scoped ? " AND id NOT IN (SELECT ticket_id FROM request_context_contacts_v1)" : ""))
         .run(now - 30 * 24 * 60 * 60_000);
@@ -381,6 +394,8 @@ export class ContactAuthStore {
         createdAt: new Date(now).toISOString(), expiresAt: new Date(now + (room ? ROOM_APPLICATION_TTL_MS : CONTACT_APPLICATION_TTL_MS)).toISOString(), canDecide: false };
       this.db.prepare("INSERT INTO contact_auth_tickets VALUES (?,?,?,?,?,?)")
         .run(ticket.id, key, hash, JSON.stringify(input), JSON.stringify(ticket), now);
+      if (coverage) return this.decide(ticket.id, { decision: "approve-once", revision: ticket.revision },
+        coverage.actor, coverage.authority, true);
       return ticket;
     })();
   }

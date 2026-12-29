@@ -37,7 +37,7 @@ function fixture() {
   const turns = new RoomContactTurns(db);
   const key = { instance: request.source, generation: request.sourceGeneration, launch: "first" };
   let fence = turns.open(key);
-  function turn(people: ContactPerson[] | null, tiers: ("admin" | "guest" | undefined)[] = []) {
+  function turn(people: ContactPerson[] | null, tiers: ("admin" | "guest" | undefined)[] = [], uncertainIndex?: number) {
     turns.worked(fence);
     expect(turns.confirmedIdle(fence, authority)).toBe(true);
     fence = turns.fence(key);
@@ -49,6 +49,10 @@ function fixture() {
           user_id: p.userId, username: p.label, platform_message_id: String(i), ingress: "message" } });
       const row = bindHumanReceipt(db, receipt.receipt_id, key.instance, "writer", "wire", "test");
       fence = turns.submit(key, row.receipt_id);
+      if (i === uncertainIndex) {
+        expect(settleHumanReceipt(db, row.receipt_id, key.instance, "writer", null, "writer")).toBe(false);
+        continue;
+      }
       expect(settleHumanReceipt(db, row.receipt_id, key.instance, "writer", { receipt_id: row.receipt_id,
         verification_id: row.message_id, wire_sha256: row.wire_sha256, owner_key: "writer", tag: "unique-id-pane",
         mode: "idle_submit" }, "writer")).toBe(true);
@@ -333,4 +337,36 @@ it("limits edits to the target administrator, a subset of people and a 30-day ex
   expect(() => edit(owner, [a], ROOM_RULE_MS + 1)).toThrow("invalid-grant");
   expect(edit(owner, [a]).terms[0].audience).toEqual({ kind: "people", people: [alice] });
   expect(() => edit(owner, [a])).toThrow("conflict");
+});
+
+it("a full waiting list still admits verified admins and covered writers without promoting pending retries", () => {
+  const f = wired();
+  const uncovered = f.turn([bob]);
+  for (let i = 0; i < 32; i++) expect(() => f.send("wait-" + i, uncovered)).toThrow(ContactHeldError);
+  const waiting = f.store.pending();
+  expect(waiting).toHaveLength(32);
+  expect(() => f.send("overflow", uncovered)).toThrow("application-capacity");
+  expect(() => f.send("unverified", f.turn([owner], ["guest"]))).toThrow("application-capacity");
+  const admin = f.turn([owner], ["admin"]);
+  expect(() => f.send("wait-0", admin)).toThrow(ContactHeldError);
+  expect(f.send("admin", admin)).toBe("delivery");
+  expect(f.send("admin", admin)).toBe("delivery");
+  f.rules.allow(request, 0, "people", owner, authority);
+  const covered = f.turn([alice]);
+  f.deliver.mockImplementationOnce(() => { throw Error("offline"); });
+  expect(() => f.send("covered", covered)).toThrow("offline");
+  expect(f.store.operationTicket("room", "covered", "worker", request.verb)).toBeUndefined();
+  expect(f.send("covered", covered)).toBe("delivery");
+  expect(f.deliver).toHaveBeenCalledTimes(3);
+  expect(f.store.pending()).toEqual(waiting);
+});
+
+it("an uncertain input holds the whole turn but does not block the next verified admin turn", () => {
+  const f = wired();
+  const turn = f.turn([alice, owner], ["guest", "admin"], 0);
+  expect(() => f.send("uncertain", turn)).toThrow(ContactHeldError);
+  expect(f.store.pending()[0].room?.participants).toBeNull();
+  expect(f.send("next", f.turn([owner], ["admin"]))).toBe("delivery");
+  expect(f.store.pending()).toHaveLength(1);
+  expect(f.deliver).toHaveBeenCalledTimes(1);
 });
