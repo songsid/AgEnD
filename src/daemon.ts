@@ -1489,6 +1489,10 @@ function readHubAnswerTurn(file: string): HubAnswerTurn | null | "unknown" {
 export function isHubQuestionMeta(meta: Record<string, string>): boolean {
   return meta.from_instance === HUB_REPORT_TARGET && meta.request_kind === "query" && /^hub-[A-Za-z0-9-]+$/.test(meta.correlation_id ?? "");
 }
+/** M-5890: a Hub room notification (post reply, mention feedback, answer reminder) — bound to its room, never an owner turn. */
+export function isHubNotificationMeta(meta: Record<string, string>): boolean {
+  return meta.from_instance === HUB_REPORT_TARGET && meta.request_kind === "notification" && /^hub-[A-Za-z0-9-]+$/.test(meta.correlation_id ?? "");
+}
 
 /** M-4418: the IPC routes that put input into the pane (each numbered by the Fleet for the conclusion fence's drain proof). */
 export const INPUT_ROUTES = new Set(["fleet_inbound", "raw_paste", "steer", "btw", "fleet_schedule_trigger"]);
@@ -7912,6 +7916,9 @@ export class Daemon extends EventEmitter {
     if (this.workOrigin === null || rank[origin] > rank[this.workOrigin]) this.workOrigin = origin;
     this.launchOrigins.add(origin);
     if (origin !== "open") this.publishWorkingState("execution");
+    if (meta && meta.from_instance === HUB_REPORT_TARGET && !isHubQuestionMeta(meta)) {
+      this.noteHubNotificationInput(isHubNotificationMeta(meta) ? meta.correlation_id : "hub-notification-unknown");
+    }
   }
   /** An input the CLI took. AgEnD's own notices and continuations are not new work: they name no request, so a crash loop can't use them to be prompted again. */
   private noteWorkInput(meta: Readonly<Record<string, string>> | null, hubReply = false): void {
@@ -9414,21 +9421,74 @@ export class Daemon extends EventEmitter {
    * Deliveries are not held for it: the answer turn itself ends as before. In memory only (a new daemon ends it).
    */
   private hubBackground: { correlationId: string; running: Set<string>; deferred: boolean; timer: ReturnType<typeof setTimeout> | null; doneAt: number; pending?: boolean } | null = null;
+  /** M-5890: active Hub room notification turn and its async subagents (#5011 F1); never alters pane-write or delivery scheduling. */
+  private hubNotificationTurn: { correlationId: string; sawWorking: boolean } | null = null;
+  private hubNotificationBackground: { correlationId: string; running: Set<string>; deferred: boolean; timer: ReturnType<typeof setTimeout> | null; doneAt: number; pending?: boolean } | null = null;
   static readonly HUB_BACKGROUND_MAX_MS = 15 * 60_000;
+  private noteHubNotificationInput(correlationId: string): void {
+    const existing = this.hubNotificationTurn;
+    if (existing) {
+      if (existing.correlationId === correlationId || existing.correlationId === "hub-notification-conflict") return;
+      // A second distinct Hub notification landed in the same turn before idle: fail closed for both rooms.
+      existing.correlationId = "hub-notification-conflict";
+      if (this.hubNotificationBackground) this.hubNotificationBackground.correlationId = "hub-notification-conflict";
+      this.broadcastFleetMessage({ type: "hub_notification_input", correlationId: "hub-notification-conflict" });
+      return;
+    }
+    const bg = this.hubNotificationBackground;
+    const effective = bg?.deferred && bg.correlationId !== correlationId ? "hub-notification-conflict" : correlationId;
+    if (bg && effective === "hub-notification-conflict") bg.correlationId = "hub-notification-conflict";
+    this.hubNotificationTurn = { correlationId: effective, sawWorking: this.instanceState === "working" };
+    this.broadcastFleetMessage({ type: "hub_notification_input", correlationId: effective });
+  }
+  private endHubNotificationTurn(): void {
+    const turn = this.hubNotificationTurn;
+    if (!turn) return;
+    this.hubNotificationTurn = null;
+    const bg = this.hubNotificationBackground, background = bg?.correlationId === turn.correlationId && (bg.running.size > 0 || bg.pending === true);
+    if (bg && background) {
+      bg.deferred = true;
+      bg.timer ??= setTimeout(() => this.settleHubNotificationBackground("cap"), Daemon.HUB_BACKGROUND_MAX_MS);
+      bg.timer.unref?.();
+      this.logger.info({ correlationId: turn.correlationId, running: bg.running.size }, "Hub notification turn ended with background work running: room binding holds");
+    } else if (bg?.correlationId === turn.correlationId) this.settleHubNotificationBackground("follow-up-turn");
+    this.broadcastFleetMessage({ type: "hub_notification_turn_ended", correlationId: turn.correlationId, ...(background ? { background: true } : {}) });
+  }
+  private settleHubNotificationBackground(reason: "follow-up-turn" | "launch" | "next-notification" | "cap"): void {
+    const bg = this.hubNotificationBackground;
+    if (!bg) return;
+    if (bg.timer) clearTimeout(bg.timer);
+    this.hubNotificationBackground = null;
+    if (!bg.deferred) return;
+    this.logger.info({ correlationId: bg.correlationId, reason, stillRunning: bg.running.size }, "Hub notification background work settled");
+    this.broadcastFleetMessage({ type: "hub_notification_background_ended", correlationId: bg.correlationId });
+  }
   private noteHubBackground(phase: "started" | "ended", call: string): void {
     if (phase === "ended") {
       const bg = this.hubBackground;
       if (bg?.running.delete(call) && bg.running.size === 0) bg.doneAt = performance.now();
+      const nbg = this.hubNotificationBackground;
+      if (nbg?.running.delete(call) && nbg.running.size === 0) nbg.doneAt = performance.now();
       return;
     }
     // A launch inside the answer turn, or in a later turn while the question still waits on earlier background work.
     const cid = this.hubAnswerTurn?.correlationId ?? (this.hubBackground?.deferred ? this.hubBackground.correlationId : undefined);
-    if (!cid) return;
-    if (this.hubBackground?.correlationId !== cid) {
-      this.settleHubBackground("next-question");
-      this.hubBackground = { correlationId: cid, running: new Set(), deferred: false, timer: null, doneAt: 0 };
+    if (cid) {
+      if (this.hubBackground?.correlationId !== cid) {
+        this.settleHubBackground("next-question");
+        this.hubBackground = { correlationId: cid, running: new Set(), deferred: false, timer: null, doneAt: 0 };
+      }
+      this.hubBackground!.running.add(call);
     }
-    this.hubBackground!.running.add(call);
+    // M-5890 / #5011 F1: a launch inside a Hub notification turn (or while its background work is still running) keeps room binding until settled.
+    const ncid = this.hubNotificationTurn?.correlationId ?? (this.hubNotificationBackground?.deferred ? this.hubNotificationBackground.correlationId : undefined);
+    if (ncid) {
+      if (this.hubNotificationBackground?.correlationId !== ncid) {
+        this.settleHubNotificationBackground("next-notification");
+        this.hubNotificationBackground = { correlationId: ncid, running: new Set(), deferred: false, timer: null, doneAt: 0 };
+      }
+      this.hubNotificationBackground!.running.add(call);
+    }
   }
   /** The question's background wait is over: if its turn already ended, the fleet may now settle it as unanswered. */
   private settleHubBackground(reason: "follow-up-turn" | "launch" | "next-question" | "cap"): void {
@@ -9477,15 +9537,19 @@ export class Daemon extends EventEmitter {
   private settleHubAnswerTurnAtLaunch(reattached: boolean): void {
     if (reattached) return;
     this.settleHubBackground("launch");                  // a new CLI: the old one's subagents are gone
+    this.settleHubNotificationBackground("launch");
+    this.endHubNotificationTurn();
     if (this.hubAnswerTurn?.restored) this.endHubAnswerTurn();
     this.resolveUnknownHubAnswerTurn();
   }
-  /** M-3660: the current Hub answer turn, told to a fleet connection when it (re)connects (a signal may have been lost). */
+  /** M-3660: the current Hub answer turn (and M-5890 notification turn), told to a fleet connection when it (re)connects (a signal may have been lost). */
   private hubAnswerTurnStateMessage(): Record<string, unknown> {
     const turn = this.hubAnswerTurn;
     if (!turn && this.hubAnswerTurnUnknown) return { type: "hub_question_turn_state", correlationId: null, unknown: true };
+    const notif = this.hubNotificationTurn?.correlationId ?? (this.hubNotificationBackground?.deferred ? this.hubNotificationBackground.correlationId : null);
     return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit, ...(turn.answerOnly ? { answerOnly: true } : {}) } : {}),
-      ...(this.hubBackground?.deferred ? { background: this.hubBackground.correlationId } : {}) };
+      ...(this.hubBackground?.deferred ? { background: this.hubBackground.correlationId } : {}),
+      ...(notif ? { notification: notif } : {}) };
   }
 
   /** M-3239: Claude's and Codex's transcripts tell each tool call and answer; their pane's spinner alone is not a turn. */
@@ -9522,7 +9586,7 @@ export class Daemon extends EventEmitter {
     }
     if (state !== "idle") {
       if (this.turnEndTimer) { clearTimeout(this.turnEndTimer); this.turnEndTimer = null; }
-      if (state === "working") {this.turnWatch.begin(Date.now());this.hubRoomTurnActivityStart??=this.hubRoomTranscriptActivity;{const hubTurn=this.hubAnswerTurn;if(hubTurn)hubTurn.sawWorking=true;}}
+      if (state === "working") {this.turnWatch.begin(Date.now());this.hubRoomTurnActivityStart??=this.hubRoomTranscriptActivity;{const hubTurn=this.hubAnswerTurn;if(hubTurn)hubTurn.sawWorking=true;if(this.hubNotificationTurn)this.hubNotificationTurn.sawWorking=true;}}
       return;
     }
     // Lumen #4420 R2-A: a turn taken up from the record ends on the first idle state, at once (no settle wait, no work proof).
@@ -9559,6 +9623,15 @@ export class Daemon extends EventEmitter {
       // The idle edge must come after the last notification: the yielding turn's own edge settles nothing.
       const bg = this.hubBackground;
       if (!hubTurn && realWork && bg?.deferred && bg.running.size === 0 && idleAt > bg.doneAt) this.settleHubBackground("follow-up-turn");
+      // M-5890 / #5011 F1: a Hub room notification turn ends on confirmed idle with real work, or defers until its background subagents finish.
+      const notifTurn = this.hubNotificationTurn;
+      if (notifTurn?.sawWorking && realWork) {
+        const nbg = this.hubNotificationBackground;
+        if (nbg?.correlationId === notifTurn.correlationId && nbg.doneAt > idleAt) nbg.pending = true;
+        this.endHubNotificationTurn();
+      }
+      const nbg = this.hubNotificationBackground;
+      if (!this.hubNotificationTurn && realWork && nbg?.deferred && nbg.running.size === 0 && idleAt > nbg.doneAt) this.settleHubNotificationBackground("follow-up-turn");
       if(!guardedHub&&turn&&realWork&&roomGeneration&&roomGeneration===this.roomConversationGeneration()&&roomInputEpoch===this.hubRoomInputEpoch)
         this.broadcastFleetMessage({type:"hub_room_turn_ended",generation:roomGeneration,turn:`${this.hubRoomTurnBoot}:${++this.hubRoomTurnSequence}`});
       if (!turn || turn.messaged || !turn.text.trim() || !this.turnEvidence()) return;

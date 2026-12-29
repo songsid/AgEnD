@@ -13,7 +13,8 @@ register("hubConnection", {
   en: {
     rights: "Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.",
     title: "Hub connection", unconnected: "Not connected", connected: "Connected", paused: "Paused", connecting: "Connecting…", attention: "Connection needs attention",
-    external: "External addresses", emailCode: "A new browser needs a code sent by email before sign-in.",
+    external: "External addresses", emailCode: "A new browser needs a code sent to your organization email before sign-in.",
+    externalHint: "Use one of these when you are outside your organization's network.",
     hub: "Hub", fleet: "Fleet", thisFleet: "This Fleet", open: "Open Hub", pause: "Pause connection", resume: "Resume connection",
     companySignInOnHost: "To sign in with your organization account, open Settings › Hub on the AgEnD computer.",
     connectedHint: "This Fleet can use the Hub. Connecting does not share any agent: other people can see and ask one only after you share it.",
@@ -25,11 +26,15 @@ register("hubConnection", {
     pausedSettings: "Resume the connection to use its existing connection settings or revoke it.",
     pending: "Waiting for your confirmation…", review: "Go to the confirm card", retry: "Check again",
     failed: "The connection settings could not be verified. Check again before making another change.", unavailable: "Connection settings could not be read. Check again.",
+    roomHistoryLabel: "Let agents read Hub room history",
+    roomHistoryHint: "Agents can read earlier text messages in the group rooms they belong to. When answering a question in a room, only that room.",
+    roomHistoryFailed: "Couldn't save. Try again.",
   },
   "zh-TW": {
     rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
     title: "Hub 連接", unconnected: "尚未連接", connected: "已連接", paused: "已暫停", connecting: "正在連接…", attention: "連接需要處理",
-    external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入電子郵件收到的驗證碼。",
+    external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入寄到組織信箱的驗證碼。",
+    externalHint: "不在組織內部網路時，請用這裡的位址開啟 Hub。",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
     companySignInOnHost: "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
@@ -41,6 +46,9 @@ register("hubConnection", {
     pausedSettings: "恢復連接後，可使用既有連接設定或撤銷連接。",
     pending: "等待你的確認…", review: "前往確認卡", retry: "再次檢查",
     failed: "無法確認連接設定。請再次檢查，再嘗試其他變更。", unavailable: "無法讀取連接設定，請再次檢查。",
+    roomHistoryLabel: "允許 Agent 讀取 Hub 房間歷史",
+    roomHistoryHint: "Agent 可以讀取自己所在群組房間較早的文字訊息。回答房間裡的提問時，只能讀那個房間。",
+    roomHistoryFailed: "無法儲存，請再試一次。",
   },
 });
 const hc = (key, ...args) => t(`hubConnection.${key}`, ...args), path = "/api/settings/hub/membership";
@@ -60,11 +68,33 @@ function externalLinks(rows) {
       <div class="field"><strong>${origin}</strong>${emailVerification ? html`<small class="note">${hc("emailCode")}</small>` : null}</div>
       <a class="btn" href=${hubLink(origin)} aria-label=${hc("open") + " " + origin} target="_blank" rel="noopener noreferrer">${hc("open")}</a>
     </div>`)}
+    <small class="note">${hc("externalHint")}</small>
   </div>`;
 }
 
 function ModuleLoadFailure() {
   return html`<${ErrorState} retryLabel=${t("app.reloadPage")} onRetry=${() => location.reload()} />`;
+}
+
+export function HubRoomHistorySettings() {
+  const [enabled, setEnabled] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(false), [pending, setPending] = useState(false), live = useRef(true);
+  const endpointPath = "/api/settings/hub/room-history";
+  const read = async () => { const r = await api(endpointPath); if (live.current && r.ok && typeof r.body?.enabled === "boolean") setEnabled(r.body.enabled); };
+  useEffect(() => { live.current = true; read().catch(() => {}); return () => { live.current = false; }; }, []);
+  const change = async value => {
+    if (busy) return; setBusy(true); setError(false); setPending(false);
+    try {
+      const r = await confirmedWrite(endpointPath, { method: "PUT", body: { enabled: value }, resendable: true, label: hc("roomHistoryLabel"), onPending: () => { if (live.current) setPending(true); } });
+      if (!live.current) return;
+      if (!r.ok) { setError(true); return; }
+      await read();
+    } catch { if (live.current) setError(true); }
+    finally { if (live.current) { setBusy(false); setPending(false); } }
+  };
+  if (enabled === null) return null;
+  return html`<div class="form hub-room-history-setting"><label class="check"><input id="hubRoomHistory" class="s-ui-toggle" type="checkbox" role="switch" checked=${enabled} disabled=${busy} onChange=${e => change(e.target.checked)} /><span>${hc("roomHistoryLabel")}</span></label>
+    <p class="note">${hc("roomHistoryHint")}</p>${pending ? html`<p class="note" role="status">${hc("pending")}</p>` : null}
+    ${error ? html`<p class="note" role="alert">${hc("roomHistoryFailed")}</p>` : null}</div>`;
 }
 
 export function HubConnectionSettings({ onMode } = {}) {
@@ -196,6 +226,7 @@ export function HubConnectionSettings({ onMode } = {}) {
       <div class="field-row">${!paused && hubLink(p.hub?.webOrigin) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${hubLink(p.hub?.webOrigin)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
         <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${removeAsk}
       ${online ? externalLinks(p.externalAddresses) : null}
+      <${HubRoomHistorySettings} />
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`
     : view ? html`${p.state === "held" && (!joinWait || companySignInOnHost) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}

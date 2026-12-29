@@ -167,8 +167,10 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [w, primary.id, choices.length]);
-  const item = (key, onSelect) => ({ key, label: word(key), onSelect });
-  const control = (key, onSelect) => ({ key, label: geometryText(key), onSelect });
+  // M-5895 (style guide rules 1, 12, 13): match Fleet chat-workspace.js icons so Split chat and split controls share the menu's icon column.
+  const SPLIT_ICONS = { split: "sidebar", swap: "restart", other: "sidebar", right: "sidebar", stack: "down", float: "external", move: "fullscreen", resize: "fitwidth", center: "sidebar", close: "close" };
+  const item = (key, onSelect) => ({ key, label: word(key), icon: SPLIT_ICONS[key], onSelect });
+  const control = (key, onSelect) => ({ key, label: geometryText(key), icon: SPLIT_ICONS[key], onSelect });
   const floating = id => layout === "float" && w.floating === id;
   const menu = id => w ? [
     item("swap", swap), item("other", () => focus(other(id), true)),

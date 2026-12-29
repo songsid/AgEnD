@@ -101,8 +101,13 @@ describe("one Hub connection card", () => {
     await until(() => f.p.root.querySelector(".hub-exposure-main"));
     const list = f.p.root.querySelector(".hub-external-links");
     expect(list.querySelectorAll("a")).toHaveLength(2);
-    expect(list.querySelectorAll("small")).toHaveLength(1);
-    expect(list.textContent).toContain(language === "en" ? "code sent by email" : "驗證碼");
+    const rows = list.querySelectorAll(".field-row");
+    expect(rows[0].querySelector("small").textContent).toContain(language === "en" ? "your organization email" : "寄到組織信箱");
+    expect(rows[1].querySelector("small")).toBeNull();
+    expect(list.querySelectorAll("small")).toHaveLength(2);
+    expect(list.querySelectorAll("small")[1].textContent).toBe(language === "en"
+      ? "Use one of these when you are outside your organization's network."
+      : "不在組織內部網路時，請用這裡的位址開啟 Hub。");
     expect(list.querySelector('a[href="https://outside.example.org/ui/hub"]').getAttribute("rel")).toBe("noopener noreferrer");
     expect(list.querySelector('a[href="https://other.example.org:8443/ui/hub"]')).toBeTruthy();
   });
@@ -110,6 +115,7 @@ describe("one Hub connection card", () => {
     const f = await fixture({ enabled: true, pairing: paired() }); await until(() => f.p.root.querySelector(".hub-exposure-main"));
     expect(f.p.root.querySelectorAll("section.card")).toHaveLength(1); expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("connected");
     expect(f.p.root.textContent).toContain("Example Hub"); expect(f.p.root.querySelector("#hubCompanyAddress")).toBeNull(); expect(f.p.root.querySelector("#hubAddress")).toBeNull();
+    expect(f.p.root.querySelector(".hub-external-links")).toBeNull();
     expect(f.p.root.querySelector('a[href="https://hub.example.test/ui/hub"]')).toBeTruthy(); expect(f.c.setExposed).not.toHaveBeenCalled();
     const input = f.p.root.querySelector('.hub-exposure-main input'); expect(input.checked).toBe(false); input.checked = true; fire(input, "change"); await settle(15);
     expect(f.c.setExposed).toHaveBeenCalledOnce(); expect(f.c.setExposed.mock.calls[0]).toMatchObject(["atlas", true, 0, { dataViewId: "agent" }]);

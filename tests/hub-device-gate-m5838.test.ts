@@ -6,6 +6,7 @@ import { hubDevices } from "../src/hub/device-gate/devices.js";
 import type { DirectoryLookupResult } from "../src/hub/directory/types.js";
 import { HUB_UI_MODULES } from "../src/hub/http/compose.js";
 import { fakeSmtp } from "./support/hub-email-smtp.js";
+import { personKeyString } from "../src/hub/identity.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 const OUT = "https://hub.example.org", HOST = "hub.example.org";
@@ -193,6 +194,24 @@ it("speaks Traditional Chinese to a browser that asks for it, on the page and in
   expect((await b.visit("/", zh)).text).toContain("確認這個瀏覽器");
   await b.post("/hub/device", { login: "anna", to: "/" }, zh); expect(await w.code()).toMatch(/^\d{6}$/);
   expect(w.smtp.received[0]!.subject).toContain("新瀏覽器的驗證碼");
+});
+it("M-5863: a registered browser whose address is no longer listed ends at the next start, one event each; a second start adds none", async () => {
+  const w = await world(); await w.register(); await w.register("ben", 2);
+  const events = () => w.r.db.prepare("SELECT action, reason, channel, actor_kind, target_id, target_person FROM hub_audit_pending WHERE action='device.ended' ORDER BY target_person").all() as { target_id: string; target_person: string }[];
+  hubDevices.settle(w.r.db, [OUT], w.clock.now); expect(events()).toEqual([]);
+  hubDevices.settle(w.r.db, [], w.clock.now); hubDevices.settle(w.r.db, [], w.clock.now);
+  expect(events()).toHaveLength(2);
+  expect(events().map(e => e.target_person).sort()).toEqual([w.anna, w.ben].map(p => personKeyString(p)).sort());
+  for (const e of events()) expect(e).toMatchObject({ action: "device.ended", reason: "address-removed", channel: "host", actor_kind: "local-host", target_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  expect(w.r.db.prepare("SELECT COUNT(*) FROM hub_devices WHERE ended_by='address'").pluck().get()).toBe(2);
+});
+it("M-5863: a registered browser is removed, and its sign-in ends, also when that can't be recorded", async () => {
+  const w = await world(); await w.register();
+  const admin = await w.r.signIn("admin"), { id } = JSON.parse((await w.r.call(admin, "POST", "/hub/v1/admin/browsers", { q: "" })).text).browsers[0];
+  w.r.setAuditFails(true, "device.removed");
+  expect((await w.r.call(admin, "DELETE", `/hub/v1/admin/browsers/${id}`)).status).toBe(200);
+  expect(w.r.db.prepare("SELECT ended_by FROM hub_devices WHERE id=?").pluck().get(id)).toBe("administrator");
+  expect(w.r.audits.filter(a => a.action === "device.removed")).toEqual([]);
 });
 it("lists a person's own registered browsers and lets them remove one; an administrator sees and removes everyone's", async () => {
   const w = await world(), anna = await w.register(), ben = await w.register("ben", 2), root = w.r.httpDeps.config.webOrigin;
