@@ -1,7 +1,7 @@
 /**
  * M-3168: the first 「標註」 used to paint the bare editor (the picture at the far left) until its stylesheet arrived, then
  * jump into place. annotateCssReady links the stylesheet once and settles when it has arrived (load, error, or a bounded
- * wait); the viewer shows the editor only then. Nothing is linked before the first 「標註」.
+ * wait); the viewer shows the editor only then. Nothing is linked before a viewer that can quote opens (M-5861: annotate-preload-m5861).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,7 +73,7 @@ describe("the viewer waits for it before showing the editor", () => {
     expect(lightbox).toMatch(/Promise\.resolve\(typeof m\.annotateCssReady === "function" \? m\.annotateCssReady\(\) : null\)\.then\(\(\) => m\.AnnotateEditor\);\s*\}\)\]\)\.then\(\(Loaded\) => \{ if \(current\(\)\) setEditor\(\(\) => Loaded\); \}/);
     expect(lightbox.match(/setEditor\(\(\) => /g)).toHaveLength(1);   // no earlier, unstyled show
   });
-  it("still nothing of the editor on a page load: the module is imported on the first 「標註」 only", () => {
+  it("still nothing of the editor on a page load: the module is no import of the viewer's own", () => {
     expect(lightbox).toContain('const loadAnnotate = () => import("./image-annotate.js");');
     expect(lightbox).not.toMatch(/^import .*image-annotate/m);
     expect(lightbox).not.toMatch(/image-annotate\.css/);
