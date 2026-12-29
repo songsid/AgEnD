@@ -76,6 +76,24 @@ describe("M-3115 PR 2: one composer row on a phone", () => {
     expect(pg.root.querySelector(".p-chat .chat-meta .chat-meta-stop"), "the meta line's 停止 (CSS shows it now)").toBeTruthy();
   });
 
+  // M-5887 (the phone walk of 2.5.1-beta.11): Send turned into Stop under the finger, so a double tap stopped the agent.
+  it("a double tap on Send sends once and never stops the agent, busy already or only from the first tap on; Stop works soon after", async () => {
+    for (const before of ["working", "idle"]) {
+      const { pg, status } = await app({ execution_state: before }), send = () => $(pg, "#sendBtn");
+      const stops = () => calls.filter((c) => c.path.startsWith("/ui/cancel/")).length;
+      await type(pg, "one more thing"); fire(send(), "click"); await settle(4);
+      await status({ execution_state: "working" });
+      expect([before, send().className.includes("is-stop")]).toEqual([before, true]);
+      fire(send(), "click"); await settle(4); expect([before, stops()], "the second tap").toEqual([before, 0]);
+      await new Promise((r) => setTimeout(r, 650)); fire(send(), "click"); await settle(4);
+      expect([before, stops()], "a tap meant for Stop").toEqual([before, 1]);
+      await pg.unmount(); pg.restore(); mounted.pop(); calls.length = 0;
+    }
+  });
+  it("no send just before: Stop works at once", async () => {
+    const { pg } = await app({ execution_state: "working" }); fire($(pg, "#sendBtn"), "click"); await settle(4);
+    expect(calls.filter((c) => c.path.startsWith("/ui/cancel/")).length).toBe(1);
+  });
   it("a desk: no tools beside the box, and Send never turns into Stop (Stop stays in the working bar)", async () => {
     const { pg } = await app({ execution_state: "working", context_pct: 80 }, { narrow: false });
     expect([$(pg, ".composer-tools"), $(pg, "#sendBtn").className.includes("is-stop"), $(pg, "#sendBtn").getAttribute("aria-label")]).toEqual([null, false, "Send"]);
