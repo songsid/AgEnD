@@ -19,6 +19,7 @@ import { Skeleton } from "./ui-states.js";
 import { viewStore } from "./view-roster-store.js";
 import { onPrefsChanged, prefInForce, prefsWritable, savePref } from "./app-prefs.js";
 import "./view-strings.js";
+import "./list-row-strings.js";
 import { acpText, unverifiedTitle } from "./acp-mode-shared.js";
 import { themesShown, themesStore } from "./app-themes.js";
 import { machineName } from "./machine-name.js";
@@ -48,11 +49,6 @@ const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent
  *  instance name stays in Agent details only. */
 const subTopicTitle = (it) => (subTopicParent(it) && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 
-// Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
-register("agentRow", {
-  en: { actions: "Actions for {0}", add: "Add to favorites", remove: "Remove from favorites", contextAdd: "Add to favorites", contextRemove: "Remove from favorites", noInfo: "No info" },
-  "zh-TW": { actions: "{0} 的操作", add: "加入最愛", remove: "移出最愛", contextAdd: "加到我的最愛", contextRemove: "從我的最愛移除", noInfo: "無資訊" },
-});
 // M-5775: keep newly localized resolver reasons beside modelText so a retained view-strings.js still resolves them.
 register("modelWhy", {
   en: { restart: "saved shared default waits for next restart", unresolved: "unresolved" },
