@@ -105,8 +105,8 @@ interface Journal {
 }
 interface DirectoryJournal { v: 2; id: string; op: "directory"; phase: "prepared" | "installing" | "done" }
 /** M-4300: the other-addresses op's own journal version (its staged facts live beside it, as the other v2+ ops keep theirs). */
-/** M-5838: v6 seals both lists and the switches together. A v5 one can still be here from before an update: it is recovered, never written. */
-type WebAliasesJournal = { id: string; phase: "prepared" | "committed" | "done" } & ({ v: 5; op: "web-aliases" } | { v: 6; op: "web-addresses" });
+/** v7 adds per-row previews. Older writers must stop before applying a partial row. Recover v5 and v6 on upgrade. */
+type WebAliasesJournal = { id: string; phase: "prepared" | "committed" | "done" } & ({ v: 5; op: "web-aliases" } | { v: 6 | 7; op: "web-addresses" });
 interface WebAliasesStage { old: { digest: string; manifestSha: string }; new: { digest: string; manifestSha: string; aliases?: string[]; addresses?: HubWebAddresses } }
 /** M-4300: the host's owner, as the fleet's Settings session check returned it (the web-address op's actor). */
 export interface HubWebAliasesActor { kind: "host-owner"; sessionId: string; requestId: string }
@@ -229,7 +229,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
   const readJournal = (): Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal | WebAliasesJournal | null => {
     if (!existsSync(file(SETTINGS_JOURNAL))) return null;
     const j = JSON.parse(readFileSync(privatePath(deps.home, SETTINGS_JOURNAL), "utf8")) as Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal | WebAliasesJournal;
-    if ((j?.v === 5 && j.op === "web-aliases" || j?.v === 6 && j.op === "web-addresses") && ["prepared", "committed", "done"].includes(j.phase)
+    if ((j?.v === 5 && j.op === "web-aliases" || (j?.v === 6 || j?.v === 7) && j.op === "web-addresses") && ["prepared", "committed", "done"].includes(j.phase)
       && typeof j.id === "string" && /^[0-9a-f-]{36}$/.test(j.id) && Object.keys(j).sort().join() === "id,op,phase,v") return j;
     if (j?.v === 4 && j.op === "member-address" && ["prepared", "installing", "done"].includes(j.phase)
       && typeof j.id === "string" && /^[0-9a-f-]{36}$/.test(j.id) && Object.keys(j).sort().join() === "id,op,phase,v") return j;
@@ -438,7 +438,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
   const memberAddressOperation = createHubMemberAddressSettingsOperation({ home: deps.home,
     journalPath: SETTINGS_JOURNAL, stagedPath: SETTINGS_STAGED, receiptsPath: SETTINGS_RECEIPTS,
     readHub: deps.readHub, saveHub: deps.saveHub, decision: () => deps.memberAddressDecision?.() ?? null, pending, now, step });
-  // ── M-4300, M-5838: the other addresses (v6; v5 before the switches) ── the rename's sealed path (staged receipt and manifest, journal, a commit point, the
+  // ── M-4300, M-5838: the other addresses (v7, v6 before previews, v5 before switches) ── the rename's sealed path (staged receipt and manifest, journal, a commit point, the
   // manifest, then hub.webAliases), its own journal version so an older AgEnD stops at `recovery` instead of guessing.
   type AliasesPrepared = { addresses: HubWebAddresses; actor: HubWebAliasesActor; oldDigest: string; newDigest: string; manifestSha: string; expiresAt: number; current: () => boolean };
   const aliasesPrepared = new Map<string, AliasesPrepared>();
@@ -497,7 +497,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       writePrivate(SETTINGS_STAGED, staged(id, "receipt"), receiptText);
       writePrivate(SETTINGS_STAGED, staged(id, "manifest"), manifestText);
       writePrivate(SETTINGS_STAGED, aliasesStagePath(id), `${JSON.stringify(stage, null, 2)}\n`);
-      const journal: WebAliasesJournal = { v: 6, id, op: "web-addresses", phase: "prepared" };
+      const journal: WebAliasesJournal = { v: 7, id, op: "web-addresses", phase: "prepared" };
       writeJournal(journal); step("staged");
 
       let again: ReturnType<typeof image> | null = null;
@@ -521,8 +521,8 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     catch { throw new HubSettingsError("recovery", "the staged web-aliases change is unreadable"); }
     const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every(a => typeof a === "string");
     const staged5 = j.v === 5 && strings(st?.new?.aliases) ? st.new.aliases : null;
-    const staged6 = j.v === 6 && strings(st?.new?.addresses?.internal) && Array.isArray(st.new.addresses.external) ? st.new.addresses : null;
-    if (!staged5 && !staged6 || typeof st.new.digest !== "string" || typeof st.old?.digest !== "string")
+    const stagedAddresses = (j.v === 6 || j.v === 7) && strings(st?.new?.addresses?.internal) && Array.isArray(st.new.addresses.external) ? st.new.addresses : null;
+    if (!staged5 && !stagedAddresses || typeof st.new.digest !== "string" || typeof st.old?.digest !== "string")
       throw new HubSettingsError("recovery", "the staged web-aliases change is unreadable");
     const manifestSha = sha(readManifest());
     const stagedManifest = readFileSync(privatePath(deps.home, staged(j.id, "manifest")), "utf8");
@@ -533,7 +533,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     if (manifestSha !== st.new.manifestSha) writePrivate("hub", MANIFEST, stagedManifest);
     step("manifest");
     if (digest !== st.new.digest) {
-      deps.saveHub(staged6 ? hubWebAddressPatches(staged6)
+      deps.saveHub(stagedAddresses ? hubWebAddressPatches(stagedAddresses)
         : [staged5!.length ? { path: ["hub", "webAliases"], value: staged5 } : { path: ["hub", "webAliases"], remove: true as const }]);
       if (hubPlanDigest(obj(deps.readHub())) !== st.new.digest) throw new HubSettingsError("recovery", "the saved settings differ from the sealed ones");
     }
@@ -621,7 +621,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     recover() {
       const j = readJournal();
       if (!j) return;
-      if (j.v === 5 || j.v === 6) { recoverWebAliases(j); return; }
+      if (j.v === 5 || j.v === 6 || j.v === 7) { recoverWebAliases(j); return; }
       if (j.v === 4) { memberAddressOperation.recover(j); return; }
       if (j.v === 3) { webAddressOperation.recover(j); return; }
       if (j.v === 2) { finishDirectory(j); return; }

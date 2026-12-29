@@ -104,6 +104,7 @@ addresses in each list, and links the Hub makes keep using the Hub address.
 - **Preview address (optional)** (預覽位址（選填）): for HTML previews through a tunnel, enable the Hub preview port
   and route a dedicated HTTPS hostname to that port, keeping Host unchanged. Save that address on the corresponding
   external row. Use only a hostname you control. It receives the preview files.
+  The operator of the preview hostname or tunnel can read previews opened there.
   Each needs a different hostname from all web, Fleet and other preview addresses. Blank turns previews
   off there. Reload open tabs after changing it. Shared page links still use the original preview address.
   Clear these addresses before returning to an older version that does not understand them.

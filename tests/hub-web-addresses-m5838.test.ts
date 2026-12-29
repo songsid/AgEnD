@@ -145,6 +145,7 @@ it("reports a new or changed preview destination locally and over the link, once
     await s.change(rows({ [A]: "on" }));
     await set("");
     const lines = hosts.map(host => `Hub address: HTML previews for ${A} now load from ${host}.`);
+    lines.push(`Hub address: HTML previews are now off at ${A}.`);
     expect(s.local).toEqual(over ? [] : lines);
     expect(s.link).toEqual(over ? lines.map(x => "Han: " + x) : []);
   }
