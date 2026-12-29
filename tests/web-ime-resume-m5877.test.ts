@@ -24,7 +24,9 @@ async function chat() {
   (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width: 899px|pointer:\s*coarse/.test(q), addEventListener() {}, removeEventListener() {} });
   const app = await import("/assets/app-store.js" as string);
   const panel = await import("/ui/js/panel-chat.js" as string);
-  const fetch = async (path: string) => ({ ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) });
+  const sent: string[] = [];                                               // the text of every message the page sends
+  const fetch = async (path: string, init: any = {}) => { if (path === "/ui/send") sent.push(JSON.parse(init.body).message); return answer(path); };
+  const answer = (path: string) => ({ ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) });
   const stream = fakeStream();
   stream.on("status", app.applyStatus);
   panel.boot({ stream, boot: null, deps: { fetch, toast() {}, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) } });
@@ -47,9 +49,14 @@ async function chat() {
     stream.emit("message", { instance: "fleet-lead", sender: "fleet-lead", role: "agent", text: "Still on it.", ts: new Date().toISOString(), boot: "b", id: up });
     await new Promise((r) => setTimeout(r, 1100)); await settle(4);          // the working line's own second
   };
-  return { p, doc, box, writes, put, works, now: () => p.root.querySelector("#msgIn"),
+  /** Press Send: what the page sends is its draft, not what the box shows. */
+  const send = async () => { fire(p.root.querySelector("#sendBtn") as any, "click"); await settle(6); return sent; };
+  return { p, doc, box, writes, put, works, send, now: () => p.root.querySelector("#msgIn"),
     start() { composing = true; fire(box, "compositionstart", { data: "" }); },
     key(before: string, k: string) { put(before + k); fire(box, "compositionupdate", { data: k }); fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: k }); },
+    /** The IME puts the chosen word in, still flagged as composing, and no compositionend follows. */
+    commitNoEnd(before: string, chosen: string) { composing = false; put(before + chosen); fire(box, "input", { isComposing: true, inputType: "insertFromComposition", data: chosen }); },
+    blur() { fire(box, "blur"); fire(box, "focus"); fire(box, "focusin"); },
     commit(before: string, chosen: string) { composing = false; put(before + chosen); fire(box, "compositionend", { data: chosen }); fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: chosen }); },
     type(v: string) { put(v); fire(box, "input", { inputType: "insertText", data: v }); } };
 }
@@ -92,6 +99,34 @@ describe("M-5877: composing 注音 while the agent works", () => {
     await c.works();
     expect(c.box.value).toBe("今天");
     expect(c.p.root.querySelector("#sendBtn")!.disabled, "there is something to send").toBe(false);
+  });
+
+  it.each([["right after it", false], ["after one more key of the same composition", true]])("after a lost focus, a commit with no compositionend is final (%s): the draft and the message sent are what the box shows", async (_when, more) => {
+    const c = await chat();
+    c.start(); c.key("", "ㄐ"); c.blur(); await settle(4);
+    if (more) { c.key("", "ㄐㄧㄣ"); await settle(4); }
+    c.commitNoEnd("", "今"); await settle(4); await c.works();
+    expect(c.box.value, "the commit alone is the draft: a redraw leaves it").toBe("今");
+    c.type("今天"); await settle(4);
+    expect(await c.send()).toEqual(["今天"]);
+  });
+
+  it("after a lost focus, a commit with no compositionend is sent as it is, with nothing typed after it", async () => {
+    const c = await chat();
+    c.start(); c.key("", "ㄐ"); c.blur(); await settle(4); c.commitNoEnd("", "今"); await settle(4);
+    expect(await c.send()).toEqual(["今"]);
+  });
+
+  it("the focus lost twice in one composition: the IME goes on both times, and the next word composes as usual", async () => {
+    const c = await chat();
+    c.start(); c.key("", "ㄐ"); c.blur(); c.blur(); await settle(4);
+    c.key("", "ㄐㄧㄣ"); await c.works();
+    expect([c.box.value, c.writes]).toEqual(["ㄐㄧㄣ", []]);
+    c.commitNoEnd("", "今"); await settle(4);
+    c.start(); c.key("今", "ㄊ"); await c.works();
+    expect([c.box.value, c.writes]).toEqual(["今ㄊ", []]);
+    c.commit("今", "天"); await settle(4);
+    expect(await c.send()).toEqual(["今天"]);
   });
 
   it("a composition the blur really ended: what is typed next is the draft", async () => {
