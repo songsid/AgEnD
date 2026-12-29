@@ -562,7 +562,9 @@ export interface RuntimeDialog {
    * #2675: read the live card for a person to answer from the chat (null when it is not live). Only hold-only dialogs
    * carry one; the daemon answers it on a verified cursor, one key at a time, never with `keys`.
    */
-  remoteCard?(pane: string): RemoteCard | null;
+  remoteCard?(pane: string, columns?: number): RemoteCard | null;
+  /** Re-read pane width for cards that need it to distinguish wrapped text from a real border. */
+  remoteCardUsesPaneWidth?: boolean;
   /**
    * M-5671: this dialog can be taller than the window. "grow": its top is off the screen, so the daemon makes the
    * window taller and reads it again; "keep": it is on screen in full, and the window stays as it is until it closes.

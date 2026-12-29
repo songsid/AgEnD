@@ -1355,7 +1355,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   //     change of NUDGE_PX or less is no move while typing (M-3265: 注音 nudges the view on every key while candidates show).
   //     The keyboard coming up (a keyboard shorter) and a turn (a new width) are followed at once (#4026).
   //  3. Mid-composition the box is never under the keyboard or its candidate bar: a view that got shorter is followed (#4057
-  //     M-3244); the shell grows back only after compositionend.
+  //     M-3244); the shell grows back only after compositionend, or once a keyboard's height has come back and holds
+  //     (M-5877: iOS can drop a composition without its end).
   //  4. With an IME, a character is not a move: growing back by a bar's height after a composition waits IME_GROW_HOLD_MS
   //     (2 s), so the next character's bar comes first; when typing stops it goes back once (M-3265).
   //  5. With the keyboard up the shell is the view itself (no band between the box and the keyboard: M-3111), and the
@@ -1609,14 +1610,29 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const step = () => { raf = 0; const active = now() < followUntil; check(); if (active || now() < followUntil) raf = frame(step); };
       raf = frame(step);
     };
+    // M-5877 (iPhone, 注音): iOS can drop a composition with no compositionend, the field still focused; the shell then waited
+    // for ever, blank where the keyboard was. A keyboard's worth of room back, held DOWN_HOLD_MS, is the keyboard gone.
+    let roomSince = 0, roomTimer = 0, roomBack = false;
+    const imeOpen = () => {
+      roomBack = false;
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
+      // reading at all the stand-in is what the shell shows, and that is no room back.
+      if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
+      if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      if (!roomSince) roomSince = now();
+      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
+      if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
+      return true;
+    };
     const check = () => {
       if (tapHeld()) return;
-      if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
+      if (imeOpen()) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
       const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {                                              // turned, or a new width: measured again
-        held = width !== -1 && typing && shellStore.get().keyboard;
+        held = !roomBack && width !== -1 && typing && shellStore.get().keyboard;   // not when turned mid-composition and the keyboard is seen gone
         // M-4054: a turn is a change between portrait and landscape at normal zoom (not the first measure, not a resize).
         const face = vv.width > vv.height ? "landscape" : "portrait";
         if (facing && face !== facing && unzoomed() && !typing) turned = true;
@@ -1781,6 +1797,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
+      if (roomTimer && typeof clearTimeout === "function") clearTimeout(roomTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       unfit(root.current); lift.drop(true);

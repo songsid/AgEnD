@@ -9,6 +9,7 @@ import { applyHubMigrations, createHubUnitOfWork, hubTxDatabase, openHubDatabase
 import { createHubHttp, HUB_HTTP_MIGRATIONS, type HubHttp } from "../src/hub/http/compose.js";
 import { HubPairingService } from "../src/hub/pairing.js";
 import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../src/hub/store.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
 import { issuerKeyId, signAsker } from "../src/hub/identity.js";
 import { createBrowserCertificate } from "../src/hub/init/browser-certificate.js";
 import type { HubDirectory } from "../src/hub/directory/types.js";
@@ -94,6 +95,15 @@ let rig: Awaited<ReturnType<typeof httpsRig>> | undefined;
 afterEach(async () => { await rig?.close(); rig = undefined; vi.restoreAllMocks(); });
 
 describe("directory generation fences on real Hub HTTPS sessions", () => {
+  it("M-5863: new directory settings end every sign-in, recorded once with how many; none signed in, no event", async () => {
+    const r = rig = await httpsRig(); HUB_AUDIT_PENDING_MIGRATION.up(r.db);
+    const events = () => r.db.prepare("SELECT action, reason, channel, actor_kind, affected FROM hub_audit_pending").all();
+    r.advance(); expect(events()).toEqual([]);
+    await rig.close(); const s = rig = await httpsRig(); HUB_AUDIT_PENDING_MIGRATION.up(s.db);
+    await s.signIn(); await s.signIn(); s.advance();
+    expect(s.db.prepare("SELECT action, reason, channel, actor_kind, affected FROM hub_audit_pending").all())
+      .toEqual([{ action: "session.revoked", reason: "directory-changed", channel: "host", actor_kind: "system", affected: 2 }]);
+  });
   it("refuses a held old-directory sign-in after the durable epoch changes, without creating a person or session", async () => {
     const r = rig = await httpsRig(), h = r.holdSignIn();
     const pending = r.signIn(); await h.entered; r.advance(); h.release();

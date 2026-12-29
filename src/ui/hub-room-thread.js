@@ -48,6 +48,7 @@ import { directStatus, workingLine } from "./hub-room-working.js";
 import { activeWorkers, rateStopEnds, rateStopOver, reportedWorking, unansweredQuestion } from "./hub-room-current.js";
 import { endedText, lateText, waitingLine } from "./hub-room-waiting.js";
 import { silentChange } from "./hub-room-silent.js";
+import { RoomStatusRow, silentInfo, statusRow } from "./hub-room-status.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -493,6 +494,9 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     const continues = kind === "person" && !author.via && !!author.id &&
       previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
       Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
+    // M-5893: a 1:1 answer right under its question doesn't quote it: it is the line above. With anything between, it does.
+    // The Hub names the question in answerTo while the agent works and in replyTo once it answered: either one counts.
+    const followsQuestion = direct && kind === "agent" && !!quotedId && previous?.id === quotedId && previous.author?.kind === "person";
     const parentInfo = answersByParent.get(m.id);
     const state = askState(askOfIndexed(m, parentInfo)), sourceBadge = kind === "person" && !author.via && author.id && roomId
       ? { kind: "person", id: author.id, room: roomId } : roomSource(author);
@@ -536,7 +540,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
-      ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),
+      ...(quotedId && !followsQuestion ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),
       ...(!uncertain && m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn","cannot-answer"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):endedText(m, byId.get(m.answerTo)?.ask, ownAgents.has(author.id)) ?? hroom("noAnswer") } : {}) });
     if (uncertain)
       out.push({ boot: BOOT, id: num(`uncertain:${m.id}`), role: "status", sender: "", text: hc("uncertain"), bare: true, wrap: true });
@@ -2361,6 +2365,12 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       activeWorkers(store.workers(), members, now), now);
     return late && { ...late, text: lateText(late, members), mayWithdraw: store.openQuestions().includes(late.question) || store.othersWithdrawable().includes(late.question), working: workingLine({ members: reportedWorking(late.ids, members) })?.text ?? null };
   };
+  // M-5893: the question the row offers to withdraw, and whether it is mine; and the agents my draft names. While the row is
+  // about someone else's (a manager's view), the box offers none and Esc does nothing: they would mean another question.
+  const [rowQuestion, setRowQuestion] = useState(null), [named, setNamed] = useState([]);
+  const inRow = !!rowQuestion && (store.openQuestions?.() || []).includes(rowQuestion), rowOfOther = !!rowQuestion && !inRow;
+  // The note on @ is for someone who hasn't written here yet: not beside my own messages. An empty room says it in its middle.
+  const firstTime = group && store.loaded() && ((rows) => rows.length > 0 && !rows.some((x) => x.mine))(store.messages());
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2423,13 +2433,15 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
             withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
-          : store.pendingAnswers().length ? html`<${RoomWorkingBar} store=${store} lineOf=${workingOfRoom} restingOf=${(now) => waitingLine(store.pendingAnswers(), store.detail()?.members, now)} unansweredOf=${unansweredOfRoom} withdraw=${(q) => ({ busy: withdrawing, onClick: () => { void withdrawQuestion(q); } })} />` : null}
+          : group ? html`<${RoomWorkingBar} store=${store} lineOf=${(now) => (store.pendingAnswers().length ? workingOfRoom(now) : null)} restingOf=${(now) => waitingLine(store.pendingAnswers(), store.detail()?.members, now)} unansweredOf=${unansweredOfRoom}
+            silentOf=${() => (closed || sharePaused ? null : silentInfo(store.detail()?.members, named))} onOffer=${setRowQuestion} withdraw=${(q) => ({ busy: withdrawing, onClick: () => { void withdrawQuestion(q); } })} />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
-          withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
+          onNamed=${setNamed} roomHint=${firstTime}
+          withdraw=${!files.length && !rowOfOther && store.myOpenQuestion?.() ? { busy: withdrawing, inRow, onClick: () => { void withdrawQuestion(inRow ? rowQuestion : undefined); } } : null} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
@@ -2445,34 +2457,27 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   </div>`;
 }
 
-/** M-5892: the waiting question for its row: all of its words, which the row itself cuts between the two quotation marks
- *  (hub-chat.css). `quote`, its first words, is what Withdraw's tooltip says. */
-function questionNote(late) {
-  if (!late.quote || !late.full) return late.quote || "";
-  const [open, close = ""] = t("hubRoomCurrent.quoted", "\n").split("\n");
-  return html`${open}<span class="cut">${late.full}</span>${close}`;
-}
-
 /**
  * M-5370: a group room's bar, worked out again as an agent's state changes and as time passes: who is working (or that the
  * agent asked is paused, offline, busy or hasn't started), or — once a question has had no answer for NO_ANSWER_MS — for
- * how long, with Withdraw for that question when the viewer may.
+ * how long, with Withdraw for that question when the viewer may. M-5893: and an agent's silence, all in one row (statusRow).
+ * `onOffer`: told the question that Withdraw is offered for, or null.
  */
-export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, withdraw = () => null }) {
+export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, silentOf = () => null, withdraw = () => null, onOffer = null }) {
   const [, tick] = useState(0);
   useEffect(() => {
     const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), h = setInterval(bump, 10_000);
     return () => { off(); clearInterval(h); };
   }, [store]);
-  const late = unansweredOf(Date.now()), w = late && late.mayWithdraw !== false ? withdraw(late.question) : null;
-  const stop = w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null;
-  if (late?.working) return html`<${WorkBarView} kind="working" label=${late.working} elapsed=${globalThis.AgendChatRender?.formatElapsed(Math.max(0, Date.now() - late.at)) ?? ""}
-    elapsedTitle=${t("hubRoomCurrent.sinceAsked")} note=${questionNote(late)} noteTitle=${late.full || ""} noteToo=${true} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
-  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${questionNote(late)} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
-  const line = lineOf(Date.now());
-  if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
-  const resting = restingOf(Date.now());   // nobody at it: say why (M-5466)
-  return resting ? html`<${WorkBarView} kind="awaiting" label=${resting} note="" noteTitle="" />` : null;
+  const now = Date.now(), late = unansweredOf(now), line = late ? null : lineOf(now);
+  const row = statusRow({ late, line, resting: late || line ? null : restingOf(now), silent: silentOf(now) });   // nobody at it: why (M-5466)
+  const w = row?.question && late.mayWithdraw !== false ? withdraw(row.question) : null, offered = w ? row.question : null;
+  // M-5893: the box then keeps its Send: one way to take a question back, not two side by side.
+  useEffect(() => { onOffer?.(offered); return () => onOffer?.(null); }, [offered]);
+  if (!row) return null;
+  const elapsed = typeof row.at === "number" ? globalThis.AgendChatRender?.formatElapsed(Math.max(0, now - row.at)) ?? "" : "";
+  return html`<${RoomStatusRow} key=${row.question || "row"} row=${row} names=${(store.detail?.()?.members || []).map((m) => String(m?.name || ""))} elapsed=${elapsed} elapsedTitle=${t("hubRoomCurrent.sinceAsked")}
+    stop=${w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null} />`;
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */

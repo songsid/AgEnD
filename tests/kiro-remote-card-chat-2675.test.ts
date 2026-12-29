@@ -37,9 +37,10 @@ describe("#2675 what a card says in the chat", () => {
       "Tap an answer below, or reply to this message to answer in your own words.",
     ].join("\n"));
     expect(p.choices).toEqual([
-      { action: "opt-1", label: "1. Staged rollout ★" }, { action: "opt-2", label: "2. All at once" },
+      { action: "opt-1", label: "1. Staged rollout ★", webLabel: "1. Staged rollout (recommended)", hint: "Ship to 10% of hosts first, then the rest" }, { action: "opt-2", label: "2. All at once" },
       { action: "opt-3", label: "3. Choose components" }, { action: "skip", label: "⏭ Skip" },
     ]);
+    expect(p.webMessage, "the dashboard's: its buttons hold the options").toBe("❓ deployer is asking you:\nHow should I deploy this change?");
     expect(p.webInput).toEqual({ action: "text", label: "✍️ Answer in words" });
   });
 

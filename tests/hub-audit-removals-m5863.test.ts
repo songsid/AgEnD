@@ -8,10 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyHubMigrations, createHubUnitOfWork } from "../src/hub/db.js";
 import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
 import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
-import { auditHubRemoval, HUB_REMOVAL_ACTIONS, isHubRemoval, onHubAuditGap, unsavedHubAuditGaps } from "../src/hub/audit/removals.js";
+import { auditHubRemoval, HUB_REMOVAL_ACTIONS, isHubRemoval, noteHubAuditGap, onHubAuditGap, settleHubAuditGaps, unsavedHubAuditGaps } from "../src/hub/audit/removals.js";
 import type { HubAuditRecord } from "../src/hub/types.js";
 
 const open: Database.Database[] = [];
+const soon = () => new Promise(done => setImmediate(done));
 afterEach(() => { for (const db of open.splice(0)) db.close(); });
 function hub() {
   const db = new Database(":memory:"); open.push(db);
@@ -48,24 +49,81 @@ describe("taking access away while its record can't be written", () => {
   it("leaves the chain of records whole: the next one follows the last that was written", () => {
     const h = hub();
     h.remove("a"); h.refuse("hub_audit"); h.remove("b"); h.allow("hub_audit"); h.remove("b", "grant.revoked");
-    expect(h.actions()).toEqual(["device.removed", "grant.revoked"]);
-    expect(h.audit.verifyChain()).toEqual({ ok: true, checked: 2 });
+    expect(h.actions()).toEqual(["device.removed", "grant.revoked", "audit.gap"]);
+    expect(h.audit.verifyChain()).toEqual({ ok: true, checked: 3 });
   });
-  it("also when the gap can't be stored: it waits in memory and is stored with the next record", () => {
+  it("also when the gap can't be stored: it waits in memory, and is stored once that is possible", async () => {
     const h = hub();
     h.refuse("hub_audit"); h.refuse("hub_audit_gaps");
     h.remove("a", "device.removed", 20); h.remove("b", "device.removed", 30);
+    await soon();
     expect([h.state("a"), h.state("b"), h.gaps()]).toEqual(["ended", "ended", []]);
     expect([...unsavedHubAuditGaps(h.db)]).toEqual([["device.removed", { first: 20, last: 30, missing: 2 }]]);
-    h.allow("hub_audit"); h.allow("hub_audit_gaps");
-    h.remove("b", "grant.revoked", 40);
+    h.allow("hub_audit_gaps"); settleHubAuditGaps(h.db);
     expect(h.gaps()).toEqual([{ action: "device.removed", first_at: 20, last_at: 30, missing: 2 }]);
     expect(unsavedHubAuditGaps(h.db).size).toBe(0);
+  });
+  it("a gap from memory survives the rollback of a change that comes after it", async () => {
+    const h = hub();
+    h.refuse("hub_audit"); h.refuse("hub_audit_gaps"); h.remove("a", "device.removed", 20); h.allow("hub_audit"); h.allow("hub_audit_gaps");
+    expect(() => h.uow.atomic(() => { h.remove("b", "grant.revoked", 30); settleHubAuditGaps(h.db); throw new Error("undone"); })).toThrow("undone");
+    expect(unsavedHubAuditGaps(h.db).size).toBe(1);
+    await soon();
+    expect([h.gaps(), unsavedHubAuditGaps(h.db).size]).toEqual([[{ action: "device.removed", first_at: 20, last_at: 20, missing: 1 }], 0]);
   });
   it("an audit that answers later counts as a failed one", async () => {
     const h = hub();
     h.uow.atomic(() => auditHubRemoval(h.db, h.record("device.removed"), () => Promise.reject(new Error("later"))));
     expect(h.gaps()).toHaveLength(1);
+  });
+});
+
+describe("the chain says that a record is missing", () => {
+  const reports = (h: ReturnType<typeof hub>) => h.db.prepare("SELECT at, actor, result, reason_code FROM hub_audit WHERE action='audit.gap' ORDER BY sequence").all();
+  it("with the next record that can be written: one per action, how many, from when to when, and only once", () => {
+    const h = hub(); h.refuse("hub_audit");
+    h.remove("a", "device.removed", 20); h.remove("b", "device.removed", 30); h.remove("b", "grant.revoked", 40);
+    h.allow("hub_audit"); h.remove("a", "session.signed-out", 50); h.remove("a", "session.signed-out", 60);
+    const line = { at: 50, actor: '{"kind":"local-host"}', result: "held" };
+    expect(reports(h)).toEqual([{ ...line, reason_code: "device.removed:2:20:30" }, { ...line, reason_code: "grant.revoked:1:40:40" }]);
+    expect([h.gaps(), h.audit.verifyChain()]).toEqual([[], { ok: true, checked: 4 }]);
+  });
+  it("the look for gaps prepares nothing per record, and starts by itself when the table comes after the audit", () => {
+    const h = hub(), prepare = vi.spyOn(h.db, "prepare");
+    h.uow.atomic(tx => { for (let at = 1; at <= 5; at++) h.audit.append(tx, h.record("session.signed-in", at)); });
+    expect(prepare).not.toHaveBeenCalled(); prepare.mockRestore();
+    const db = new Database(":memory:"); open.push(db); applyHubMigrations(db, [HUB_AUDIT_MIGRATION]);
+    const uow = createHubUnitOfWork(db), audit = createHubAudit({ db, contentKey: randomBytes(32) }), signIn = (at: number) => uow.atomic(tx => audit.append(tx, h.record("session.signed-in", at)));
+    signIn(1); applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
+    uow.atomic(() => noteHubAuditGap(db, "device.removed", 2)); signIn(3);
+    expect(db.prepare("SELECT reason_code FROM hub_audit WHERE action='audit.gap'").pluck().all()).toEqual(["device.removed:1:2:2"]);
+  });
+  it("any record brings it, not only a removal's, and a rollback leaves the gap for the next one", () => {
+    const h = hub(); h.refuse("hub_audit"); h.remove("a", "device.removed", 20); h.allow("hub_audit");
+    const signIn = () => h.uow.atomic(tx => h.audit.append(tx, h.record("session.signed-in", 30)));
+    expect(() => h.uow.atomic(() => { signIn(); throw new Error("undone"); })).toThrow("undone");
+    expect([reports(h), h.gaps().length]).toEqual([[], 1]);
+    signIn();
+    expect([h.actions(), h.gaps()]).toEqual([["session.signed-in", "audit.gap"], []]);
+  });
+  it("a report that fails doesn't undo the record that brought it, and stays a gap", () => {
+    const h = hub(); h.refuse("hub_audit"); h.remove("a", "device.removed", 20); h.allow("hub_audit");
+    h.db.exec("CREATE TRIGGER no_report BEFORE INSERT ON hub_audit WHEN NEW.action='audit.gap' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    h.uow.atomic(tx => h.audit.append(tx, h.record("session.signed-in", 30)));
+    expect([h.actions(), h.gaps().length, h.audit.verifyChain()]).toEqual([["session.signed-in"], 1, { ok: true, checked: 1 }]);
+  });
+  it("events that found no room are reported at most once an hour", () => {
+    const h = hub(), hour = 3_600_000, next = (at: number) => h.uow.atomic(tx => h.audit.append(tx, h.record("session.signed-in", at)));
+    const full = (at: number) => h.uow.atomic(() => noteHubAuditGap(h.db, "session.expired", at));
+    full(100); next(200); full(300); next(100 + hour - 1); expect(reports(h)).toEqual([]);
+    next(100 + hour); full(100 + hour); next(200 + hour);
+    expect(reports(h).map((x: any) => x.reason_code)).toEqual(["session.expired:2:100:300"]);
+  });
+  it("a database without the table writes its records as before", () => {
+    const db = new Database(":memory:"); open.push(db); applyHubMigrations(db, [HUB_AUDIT_MIGRATION]);
+    const uow = createHubUnitOfWork(db), audit = createHubAudit({ db, contentKey: randomBytes(32) });
+    uow.atomic(tx => audit.append(tx, { id: randomUUID(), sequence: 0, at: 1, requestId: "r", actor: { kind: "local-host" }, action: "session.signed-in", result: "completed", policyVersion: 0 }));
+    expect(audit.verifyChain()).toEqual({ ok: true, checked: 1 });
   });
 });
 

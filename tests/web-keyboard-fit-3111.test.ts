@@ -31,8 +31,8 @@ const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${nam
   h("button", { id: "send", type: "button", onMouseDown: (e: any) => e.preventDefault() }, "Send")) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
-async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string } = {}) {
-  const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string; hub?: boolean } = {}) {
+  const pg = page({ url: o.hub ? "http://127.0.0.1:19280/ui/hub" : "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
   mounted.push(pg);
   const coarse = (o.pointer ?? "coarse") === "coarse";
   (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)) || (!!o.standalone && /display-mode:\s*standalone/.test(q)), addEventListener() {}, removeEventListener() {} });
@@ -45,11 +45,17 @@ async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?
   (globalThis as any).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
   const { startRouter } = await import("/assets/app-nav.js");
   const { applyStatus } = await import("/assets/app-store.js");
-  const { Shell, shellStore } = await import("/assets/app-shell.js");
-  shellStore.set({ keyboard: false });
   startRouter(pg.window);
-  applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
-  await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {} }));
+  if (o.hub) {
+    const { HubShell, shellStore } = await import("/assets/hub-shell.js");
+    shellStore.set({ keyboard: false });
+    await pg.mount(h(HubShell, { panels: new Map([["hub", Stub("hub")]]) }));
+  } else {
+    const { Shell, shellStore } = await import("/assets/app-shell.js");
+    shellStore.set({ keyboard: false });
+    applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
+    await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {} }));
+  }
   await settle(3);
   const vars = () => { const el = pg.root.querySelector(".shell") as any; return [el.style.height || null, el.style.transform || null]; };   // the mini DOM's style: setProperty writes the key
   const kb = () => (pg.root.querySelector(".shell") as any).classList.contains("kb-open");
@@ -682,6 +688,73 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();   // the candidate bar
     t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();                                 // still composing
     expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
+  });
+
+  // M-5877 (the user, iPhone, 注音: the candidates vanished and the chat then ended mid-screen, blank where the keyboard was):
+  // iOS can drop a composition with no compositionend, the field still focused. A keyboard's worth of room back is the
+  // keyboard gone, whatever the IME last said; a bar's height still waits (the test above).
+  it("a composition iOS dropped without a compositionend: the keyboard gone for good, the shell takes the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
+    t.vv.height = 844; t.vv.emit("resize"); await settle();
+    expect(t.vars()[0], "one reading alone moves nothing").toBe("446px");
+    await wait(1200); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
+  it("the Hub: a composition iOS dropped without a compositionend, the keyboard gone for good: the whole screen", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
+    t.vv.height = 844; t.vv.emit("resize"); await settle();
+    expect(t.vars()[0], "one reading alone moves nothing").toBe("446px");
+    await wait(1200); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
+  // Prism #6142: after a turn, the stand-in for a keyboard iOS doesn't report (M-4054) must end with the first real reading,
+  // a composition open or not; else it stood where the keyboard had been. Each in both shells.
+  describe.each([["the Fleet page", false], ["the Hub", true]] as const)("%s, turned", (_name, hub) => {
+    const turned = async () => { const t = await phone({ standalone: true, hub }); await turn(t.vv, t.pg, 844, 390); await wait(50); await turn(t.vv, t.pg, 390, 844); await wait(50); return { ...t, box: t.pg.root.querySelector("#box") as any }; };
+    const stand = `${844 - Math.round(844 * 0.43)}px`;
+    it("before the focus; the composition starts before the keyboard's first reading and never ends: the keyboard gone, the whole screen", async () => {
+      const t = await turned();
+      await t.focus(); fire(t.box, "compositionstart"); await wait(100);
+      t.vv.height = 446; t.vv.emit("resize"); await wait(900); await settle();
+      expect(t.vars()[0]).toBe("446px");
+      t.vv.height = 844; t.vv.emit("resize"); await wait(2000); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+    });
+    it("before the focus, and no reading ever comes: the stand-in stays, a composition open or started under it", async () => {
+      const t = await turned();
+      await t.focus(); fire(t.box, "compositionstart"); await wait(1600); await settle();
+      expect(t.vars()[0], "started before the stand-in").toBe(stand);
+      fire(t.box, "compositionend"); await wait(400); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([true, stand]);
+      fire(t.box, "compositionstart"); await wait(1200); await settle();
+      expect([t.kb(), t.vars()[0]], "started under it").toEqual([true, stand]);
+    });
+    it("mid-composition, which never ends: the keyboard gone, the whole screen, and no keyboard left on", async () => {
+      const t = await phone({ standalone: true, hub }), box = t.pg.root.querySelector("#box") as any;
+      await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+      fire(box, "compositionstart");
+      t.vv.width = 844; t.vv.height = 205; t.pg.window.innerHeight = 390; t.vv.emit("resize"); await wait(500); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([true, "205px"]);
+      t.vv.height = 390; t.vv.emit("resize"); await wait(1500); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([false, "390px"]);
+    });
+  });
+  it("a full-height reading that comes and goes while composing still moves nothing", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart");
+    for (let i = 0; i < 4; i++) { t.vv.height = 844; t.vv.emit("resize"); await wait(120); t.vv.height = 490; t.vv.emit("resize"); await wait(120); }
+    await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
   });
 
   it("the window's focus with a field focused and its keyboard really up: measured, never reset (the box stays above it)", async () => {

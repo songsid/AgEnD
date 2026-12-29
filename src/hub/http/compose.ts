@@ -141,7 +141,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -677,7 +677,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const person = signedIn().person;
         return send(res, 200, await email.test(personKeyString(person), permit));
       }
-      return send(res, 200, { ...email.admin(permit, input), ...(gated ? { deviceGates: true } : {}) });
+      return send(res, 200, { ...email.admin(permit, method === "PUT" ? { input, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" } } : undefined), ...(gated ? { deviceGates: true } : {}) });
     }
     if (email && path === "/hub/v1/me/email") {
       if (method !== "GET" && method !== "PUT" && method !== "PATCH") throw new HttpError(405, "method");
@@ -2598,6 +2598,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }
 
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
+  let sweepSessionsAt = 0;
   // M-3887 §6: the update this host came back from, once, into the Hub audit.
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
@@ -2608,6 +2609,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => {
       if (closed) return Promise.resolve(0);
       if (!previewLinks) try { clearExpiredPreviewShares(core); } catch { /* next tick */ }
+      // M-5863: sessions nobody came back to end, and are recorded, within the hour.
+      if (core.now() >= sweepSessionsAt) { sweepSessionsAt = core.now() + 3_600_000; try { sessions.sweep(); } catch { /* next hour */ } }
       return withHubOperation("hub.eligibility", () => eligibilityRefresh.tick());
     },
     ...(previewLinks ? { previewShares: previewLinks } : {}),

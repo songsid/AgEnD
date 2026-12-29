@@ -253,14 +253,16 @@ const fullscreenEl = () => { const d = globalThis.document; return (d && (d.full
 
 /** #1770: as the thread shows it — the fleet's zone, with the day when it is not today. */
 const timeOf = (ts) => (ts ? chatTime(ts, { yesterday: (hm) => t("chat.yesterdayAt", hm) }) : "");
+/** Whose message the panel's block is from; `nameShown`: the name the chat shows its own agent by (M-5888), when it passes one. */
+const sourceName = (open, name, nameShown) => (open.sender && open.sender !== name ? open.sender : nameShown || name);
 
 /**
  * The panel, inside the chat's split (`split`: that element — the divider sets its width there, through CSSOM).
- * props: name (the instance), msgs() → its messages, subscribe(fn) → unsubscribe (the chat store's), keyOf(x),
+ * props: name (the instance), nameShown (the name the page shows it by), msgs() → its messages, subscribe(fn) → unsubscribe (the chat store's), keyOf(x),
  * reveal(msgKey) (the thread shows that message), download(code).
  */
 /** allow(commit): this device's opt-in through the chat's one path (setPreviewOptIn: the confirm, then commit(setOptIn)) → the choice. */
-export function PreviewPanel({ name, split, msgs, subscribe, keyOf, reveal, download, allow, popout }) {
+export function PreviewPanel({ name, nameShown, split, msgs, subscribe, keyOf, reveal, download, allow, popout }) {
   const [st, setSt] = useState(state);
   const [view, setView] = useState("preview");
   const [run, setRun] = useState({ state: "idle", reason: "" });
@@ -521,7 +523,7 @@ export function PreviewPanel({ name, split, msgs, subscribe, keyOf, reveal, down
   if (open.kind === "reply-file") return ReplyFileView ? html`${divider0()}<${ReplyFileView} open=${open} panel=${panel} fs=${fs} enterFs=${enterFs} leaveFs=${leaveFs} onKey=${onPanelKey} close=${closePanel} />` : null;
   if (open.kind === "workspace") return WorkspaceView ? html`${divider0()}
     <${WorkspaceView} open=${open} name=${name} panel=${panel} fs=${fs} enterFs=${enterFs} leaveFs=${leaveFs} onKey=${onPanelKey} subscribe=${subscribe} close=${closePanel} />` : null;
-  if (isMd) return html`${divider0()}<${MarkdownPanel} open=${open} name=${name} md=${md} view=${mdView} setView=${setMdView} plain=${mdPlain}
+  if (isMd) return html`${divider0()}<${MarkdownPanel} nameShown=${nameShown} open=${open} name=${name} md=${md} view=${mdView} setView=${setMdView} plain=${mdPlain}
     body=${mdBody} panel=${panel} fs=${fs} enterFs=${enterFs} leaveFs=${leaveFs} onKey=${onPanelKey} reveal=${reveal} />`;
   const going = run.state === "starting" || run.state === "running";
   const a = P().availability();
@@ -540,7 +542,7 @@ export function PreviewPanel({ name, split, msgs, subscribe, keyOf, reveal, down
     setRun({ state: "idle", reason: "" });
     if (want && pending.current === want && panelStore.get().run === want) start();
   };
-  const source = t("chat.pvSource", open.sender || name, timeOf(open.ts));
+  const source = t("chat.pvSource", sourceName(open, name, nameShown), timeOf(open.ts));
   return html`${divider0()}
     <aside data-trust="preview" class=${`pv-panel${fs ? ` pv-fs pv-fs-${fs}` : ""}`} ref=${panel} aria-label=${t("chat.pvPanel")} onKeyDown=${onPanelKey}>
       <div class="pv-panel-head pv-html-head">
@@ -594,8 +596,8 @@ export function PreviewPanel({ name, split, msgs, subscribe, keyOf, reveal, down
  * sheet on a phone), with Rendered / Source and Download. Nothing in the file runs: Rendered is the chat's Markdown
  * renderer (escaped first, no raw HTML), Source is text.
  */
-function MarkdownPanel({ open, name, md, view, setView, plain, body, panel, fs, enterFs, leaveFs, onKey, reveal }) {
-  const source = t("chat.pvSource", open.sender || name, timeOf(open.ts));
+function MarkdownPanel({ open, name, nameShown, md, view, setView, plain, body, panel, fs, enterFs, leaveFs, onKey, reveal }) {
+  const source = t("chat.pvSource", sourceName(open, name, nameShown), timeOf(open.ts));
   const ready = md && md.state === "ready";
   return html`<aside data-trust="preview" class=${`pv-panel pv-md-panel${fs ? ` pv-fs pv-fs-${fs}` : ""}`} ref=${panel} aria-label=${t("chat.pvMdPanel")} onKeyDown=${onKey}>
     <div class="pv-panel-head">

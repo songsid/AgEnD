@@ -14,7 +14,9 @@
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
-import { readHubSqlRow, runHubSql } from "./read-statement.js";
+import type Database from "better-sqlite3";
+import { readHubSqlRow, readHubSqlRows, runHubSql } from "./read-statement.js";
+import { recordHubEnding, type HubPendingReason } from "./audit/pending.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
 import { hubDevices, type HubDevice } from "./device-gate/devices.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -61,6 +63,7 @@ export function hubClearCookie(hubId: string): string {
   return `${hubCookieName(hubId)}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`;
 }
 
+type EndingRow = Pick<SessionRow, "id" | "realm" | "object_id" | "created_at" | "seen_at" | "expires_at"> & { origin: string | null };
 interface SessionRow { id: string; person: string; realm: string; object_id: string; display_name: string; login_label: string; created_at: number; seen_at: number; expires_at: number; state: string; directory_epoch: number }
 export interface HubSessionView { sessionId: string; person: PersonKey; displayName: string; login: string; admin: boolean; csrf: string }
 
@@ -230,24 +233,7 @@ export class HubSessions {
       const row = readHubSqlRow(db, `SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
         FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`, digest(token)) as (SessionRow & { origin: string | null }) | undefined;
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
-      // M-4300: signed in at one of the Hub's other addresses that is no longer listed: that session ends.
-      if (row.origin !== null && !hubAcceptsOrigin(row.origin, this.core.deps.config)) {
-        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
-        return null;
-      }
-      // M-5838: at an address with the device gate, a sign-in lives only as long as the pass it was made with. One made
-      // there before the gate was turned on has no pass, so it ends.
-      if (row.origin !== null && this.core.deps.config.deviceGates?.includes(row.origin) && !hubDevices.sessionLive(db, row.id, row.origin, now)) {
-        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
-        return null;
-      }
-      // M-3592: the administrator's limits now. A lower absolute limit ends a session signed in before it (by its sign-in
-      // time); a higher one never lengthens one (its expires_at was set at sign-in).
-      const limits = hubSessionLimits(db);
-      if (row.expires_at <= now || !withinHubSessionLimits(row, limits, now)) {
-        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
-        return null;
-      }
+      if (this.endIfOver(db, row, now)) return null;
       if (now - row.seen_at > 60_000) runHubSql(db, "UPDATE hub_sessions SET seen_at=? WHERE id=?", now, row.id);
       const person = { realm: row.realm, objectId: row.object_id };
       return { token, sessionId: row.id, person, displayName: row.display_name, login: row.login_label, admin: this.isAdmin(person), csrf: hubCsrfOf(token) };
@@ -255,6 +241,51 @@ export class HubSessions {
       // An old mounted handler/context is no longer an authenticated session. Corrupt authority remains 503.
       if (error instanceof HubProtocolError && error.code === "unavailable") return null;
       throw error;
+    }
+  }
+
+  /**
+   * End this active session if it is over, and record that once (M-5863). The end is final here, whoever notices it: a
+   * session of an address that was taken off the list must not work again when the address comes back. A read may write
+   * this event because only the browser that still has the session's cookie gets here, and only once per sign-in (Fable).
+   * True when it is over.
+   */
+  private endIfOver(db: Database.Database, row: EndingRow, now: number): boolean {
+    const { config } = this.core.deps;
+    let reason: HubPendingReason<"session.expired"> | null = null;
+    // M-4300: signed in at one of the Hub's other addresses that is no longer listed.
+    if (row.origin !== null && !hubAcceptsOrigin(row.origin, config)) reason = "address-removed";
+    // M-5838: at an address with the device gate, a sign-in lives only as long as the pass it was made with. One made
+    // there before the gate was turned on has no pass, so it ends.
+    else if (row.origin !== null && config.deviceGates?.includes(row.origin) && !hubDevices.sessionLive(db, row.id, row.origin, now)) reason = "device-pass-ended";
+    else {
+      // M-3592: the administrator's limits now. A lower absolute limit ends a session signed in before it (by its sign-in
+      // time); a higher one never lengthens one (its expires_at was set at sign-in).
+      const limits = hubSessionLimits(db);
+      if (row.expires_at <= now || now >= row.created_at + limits.absoluteMs) reason = "absolute-limit";
+      else if (!withinHubSessionLimits(row, limits, now)) reason = "idle-limit";
+    }
+    if (reason === null) return false;
+    // Only the statement that ends it records it: a read and the sweep never both do.
+    if (runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=? AND state='active'", row.id).changes === 1) {
+      recordHubEnding(db, { action: "session.expired", reason, channel: "web", actor: { kind: "system" }, at: now, targetPerson: { realm: row.realm, objectId: row.object_id } });
+    }
+    return true;
+  }
+
+  /** End the sessions nobody came back to, a few at a time. Returns how many ended. */
+  sweep(batch = 200): number {
+    const now = this.core.now();
+    let after = "", ended = 0;
+    for (;;) {
+      const next = this.core.atomic(db => {
+        const rows = readHubSqlRows(db, `SELECT s.id, s.created_at, s.seen_at, s.expires_at, p.realm, p.object_id, o.origin FROM hub_sessions s
+          JOIN hub_people p ON p.person=s.person LEFT JOIN hub_session_origins o ON o.session_id=s.id WHERE s.state='active' AND s.id>? ORDER BY s.id LIMIT ?`, after, batch) as EndingRow[];
+        for (const row of rows) if (this.endIfOver(db, row, now)) ended++;
+        return rows.length === batch ? rows.at(-1)!.id : null;
+      });
+      if (next === null) return ended;
+      after = next;
     }
   }
 
