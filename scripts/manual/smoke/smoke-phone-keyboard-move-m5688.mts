@@ -8,7 +8,8 @@
 //               file, closing; the box ends 8 px above the keyboard and stays there.
 //   3-filter  — the sidebar's filter row the same: on the keyboard, no row of the list moves.
 //   4-chat    — "The chat moves with the keyboard": the messages keep their distance to the box on every frame, the header stays;
-//               in a chat with one short message, with room under it, only the box moves; a reply that comes in then stays in view.
+//               in a chat with one short message, with room under it, only the box moves; a reply that comes in then stays in view. Reply, with
+//               quick replies showing: the box ends on the keyboard with its reply bar, the newest message above it.
 //   5-native  — "The phone moves the page": the app moves and resizes nothing.
 //   6-push    — as ever, the control: there the messages do move, so the readings above can see it.
 // PW_ENGINE=webkit runs it in WebKit (Safari's engine), as CI's keyboard-suite job does. A real iPhone is the last word.
@@ -24,7 +25,7 @@ const KB = 364, TOP = 844 - KB;
 const TIGHT = process.env.KB_TIGHT === "1", MOST = TIGHT ? 20 : 120;
 const INIT = `(() => {
   const t = new EventTarget(); let shown = null;
-  const vv = { get width() { return innerWidth; }, get height() { return shown ?? innerHeight; }, offsetTop: 0, offsetLeft: 0, pageTop: 0, scale: 1, addEventListener: t.addEventListener.bind(t), removeEventListener: t.removeEventListener.bind(t) };
+  const vv = { get width() { return innerWidth; }, get height() { return shown ?? innerHeight; }, get offsetTop() { return scrollY; }, offsetLeft: 0, get pageTop() { return scrollY; }, scale: 1, addEventListener: t.addEventListener.bind(t), removeEventListener: t.removeEventListener.bind(t) };
   Object.defineProperty(window, "visualViewport", { configurable: true, get: () => vv });
   let kb = null, timer = 0, focused = -1e9; const tap = {};
   const text = (el) => !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|file|button)$/.test(el.type)));
@@ -50,6 +51,11 @@ const INIT = `(() => {
   window.__tap = () => ({ focus: Math.round(tap.focus - tap.down), click: Math.round(tap.click - tap.down), from: Math.round(tap.down - from) });
   document.addEventListener("click", () => { if (!there && text(document.activeElement) && document.activeElement.closest(".dock, .v-filter")?.contains(finger)) { there = true; keyboard(true); } }, true);
   document.addEventListener("focusout", (e) => { if (there && text(e.target) && !text(e.relatedTarget)) { there = false; keyboard(false); } }, true);
+  // Reply (its menu, a swipe, R): the page focuses the box in the person's own action, so the keyboard comes; and unless told
+  // not to, an iPhone scrolls the page to the field (M-5877). __reply(true) from here on.
+  let asked = false; window.__reply = (v) => { asked = v; if (document.body) document.body.style.height = v ? "1000px" : ""; };
+  const plain = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (o) { plain.call(this, { preventScroll: true }); if (asked && text(this) && !there) { there = true; keyboard(true); if (!(o && o.preventScroll)) { scrollTo(0, 44); t.dispatchEvent(new Event("scroll")); } } };
   let seen = [], on = false, from = 0;
   const px = (v) => Math.round(v * 2) / 2, box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [px(r.top), px(r.bottom)]; };
   const read = () => {
@@ -148,6 +154,20 @@ try {
         need(now.rows.length === few.last.rows.length + Number(n) && end[1] <= now.input[0] + 1 && (n === "1" || end[1] >= now.input[0] - 120) && Math.abs(now.input[1] - TOP + 8) <= 1,
           `4-chat, reply ${n} at the same keyboard: its end is in view, above the box (${JSON.stringify([now.rows.length, end, now.input])})`);
       }
+      // Reply with quick replies showing (the user, M-5877): no tap on the box, the reply bar makes the dock higher. The box ends
+      // on the keyboard, the newest message above the dock, the bar and the quick replies in view; so too with a longer draft, and with the bar gone.
+      fx.fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good, publish it", "Show me the difference first", "Run all tests"]);
+      await chat(); await page.waitForSelector(".dock .qr-chip");
+      const places = async (what: string, bar: boolean) => {
+        const at: any = await page.evaluate(() => { const b = (q: string) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
+          return { dock: b(".dock"), box: b(".composer-box"), bar: b(".reply-bar"), chips: b(".dock .qr-chip"), head: b(".p-chat .panel-head"), last: [...document.querySelectorAll(".thread .msg")].map((e) => Math.round(e.getBoundingClientRect().bottom)).at(-1), scrolled: scrollY, field: document.activeElement?.id }; });
+        need(at.field === "msgIn" && at.scrolled === 0 && Math.abs(at.box[1] - TOP + 8) <= 1 && at.last <= at.dock[0] + 1 && at.chips[0] >= at.head[1] && at.chips[1] <= at.box[1] && !!at.bar === bar && (!bar || (at.bar[0] >= at.box[0] && at.bar[1] <= at.box[1])), `4-chat, ${what}: the box on the keyboard, the newest message above it (${JSON.stringify(at)})`);
+      };
+      await leave(); await page.evaluate(() => (window as any).__reply(true)); await page.locator(".thread .msg[data-key]").last().focus(); await page.keyboard.press("r"); await page.waitForTimeout(1200);
+      await shot("4-chat-reply-bar"); await places("Reply", true);
+      await page.keyboard.type("one\ntwo\nthree"); await page.waitForTimeout(400); await shot("4-chat-reply-bar-draft"); await places("Reply with a longer draft", true);
+      await page.locator(".reply-cancel").tap(); await page.waitForTimeout(500); await places("the reply taken back", false);
+      await page.evaluate(() => (window as any).__reply(false)); await leave(); await page.waitForTimeout(500);
       // 5-native
       await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "5-native opening"); still(await during(leave), "5-native closing");
       // 6-push
@@ -157,6 +177,8 @@ try {
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await shot("error").catch(() => {}); }
     results.push({ name: caseName(c), ok: failed.length === 0, failed }); await p.ctx.close();
+    // The quick replies above are the server's: the next case starts from the defaults again (an empty list would still be a set key).
+    fx.fm.webPrefs.write("operator", new Map<string, unknown>([["chat.quickReplies", null]]));
   }
 } finally { for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.name}${r.failed.length ? " — " + r.failed.join("; ") : ""}`); await fx.close(); }
 process.exit(results.length === cases.length && results.every((r) => r.ok) ? 0 : 1);

@@ -35,6 +35,7 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
     if (path === "/api/settings/connections") return [{ id: "main", token_present: true }];
     if (path === "/api/settings/hub/membership") return { enabled: false };
     if (path === "/api/settings/hub/membership?v=2") return { enabled: false, connectionCardV1: true, pairing: { state: "unpaired" } };
+    if (path === "/api/settings/hub/room-history") return { ok: true, enabled: true };
     if (path === "/api/settings/web-authority") return { state: { enabled: true, loopbackOnly: false, epoch: 1 }, configured: {}, hours: { min: 1, max: 48, default: 48 }, lanHosts: [], authorized: [], ...(namedHost ? { namedHost } : {}) };
     if (path === "/api/settings/guests") return { enabled: false, chat: true, explicit: true, instances: [], connections: [], guests: [] };
     if (path === "/api/fleet") return { version: "2.4.0", instances: [] };
@@ -95,8 +96,8 @@ async function coverage(sections: string[], skipAbsent: (e: any) => boolean = ()
 }
 /** Drawn only with a fixed hostname (a named tunnel): checked by the named-tunnel case below. */
 const NAMED_ONLY = new Set(["access.public-auto-open", "access.authority-named-link"]);   // M-4051: the preview address is found without one too (its prerequisite note)
-// Settings → Hub: Connect to a Hub is drawn only once membership is on and the page is marked a member (alpha.6 #2).
-const MEMBER_ONLY = new Set(["hub.connect", "hub.page-sharing"]);
+// Settings → Hub: Connect to a Hub and Hub room history are drawn only once connected/membership is on.
+const MEMBER_ONLY = new Set(["hub.connect", "hub.page-sharing", "hub.room-history"]);
 
 describe("#2347 §6: the registry is what Settings draws", () => {
   it("every field with an id in a section has an entry, and every entry's element is drawn in its section", async () => {

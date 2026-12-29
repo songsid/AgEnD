@@ -2,6 +2,7 @@ import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { TopNotice } from "/assets/top-notice.js";
 import { stripText } from "/assets/strip-text.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
+import { liftOf } from "/assets/keyboard-move.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
@@ -1360,7 +1361,7 @@ function threadEntry(name, doc) {
     ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
-    startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); composerField(name)?.focus(); },
+    startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); focusForReply(composerField(name)); },
     findQuoted: (key, own) => store.findQuoted(name, key, own), quoteSettled: (own, shown) => store.quoteSettled(name, own, shown),
     // M-3272: scroll-back — older at the very top, the unloaded newest end again at the bottom (chat-store.js loadOlder).
     onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
@@ -1401,6 +1402,8 @@ function threadEntry(name, doc) {
   e.thread = thread;
   return e;
 }
+/** Reply puts the cursor in the box. Where the app lifts the box itself, the phone isn't to scroll the page to it (M-5877); else that scroll is what shows the box. */
+const focusForReply = (field) => (field && liftOf(field) ? field.focus({ preventScroll: true }) : field?.focus());
 /** While a thread is shown: what it follows. Returns what lets it all go. */
 function follow(name, thread) {
   // #1630: the server-emoji list is read once a message shows a tag; when it arrives, those messages are drawn again.
@@ -1543,7 +1546,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     // #2272: the message menu, swipe left / long-press on a phone, R on a focused message.
     const offActions = installMessageActions(ls, {
       t, messageOf: thread.messageOf, rove: thread.rove, canReply: () => !guestReadOnly(),
-      reply: (x) => { store.startReply(name, x); bindings.input.current?.focus(); },
+      reply: (x) => { store.startReply(name, x); focusForReply(bindings.input.current); },
       copyText, notice: (text, ok = true) => toast(text, ok),
       linkOf: (x) => `${location.origin}/ui/chat/${encodeURIComponent(name)}#m=${msgKey(x)}`,
       // M-3271: Pin / Unpin — an admin's (the host answers who may: pinOffered), on a stored agent or person message.

@@ -100,13 +100,32 @@ describe("connection card's passive Settings projection", () => {
 
 it("lets an unshared agent read only the current external links in its own conversation", async () => {
   const externalAddresses = [{ origin: "https://outside.example.org", emailVerification: true }];
-  const host: any = { hubAnswerTurns: new Map(), heldToOutsideRequest: () => false, hubExternalAddresses: externalAddresses,
+  const host: any = { hubAnswerTurns: new Map(), hubNotificationTurns: new Map(), heldToOutsideRequest: () => false, hubExternalAddresses: externalAddresses,
     hubMemberPairingView: async () => ({ state: "paired", link: "online", externalAddresses, hub: { memberOrigin: "private" } }) };
   const read = () => FleetManager.prototype.hubPolicyTool.call(host, "general", "read", { external_addresses: true }, () => true);
+  // Before the daemon reports its turn, an empty map does not establish an owner conversation.
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubAnswerTurns.set("general", null);
+  // Missing notification turn state also fails closed until confirmed null.
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubNotificationTurns.set("general", null);
   expect(await read()).toEqual({ external_addresses: externalAddresses });
   host.hubAnswerTurns.set("general", "turn");
   await expect(read()).rejects.toThrow("unavailable");
-  host.hubAnswerTurns.clear();
+  host.hubAnswerTurns.set("general", null);
+  const pending = read();
+  host.hubAnswerTurns.set("general", "new-turn");
+  await expect(pending).rejects.toThrow("unavailable");
+  host.hubAnswerTurns.set("general", null);
+  host.hubNotificationTurns.set("general", "hub-room-post-answer-1");
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubNotificationTurns.set("general", null);
+  const pendingNotif = read();
+  host.hubNotificationTurns.set("general", "hub-room-post-answer-2");
+  await expect(pendingNotif).rejects.toThrow("unavailable");
+  host.hubNotificationTurns.set("general", null);
+  host.heldToOutsideRequest = () => null;
+  await expect(read()).rejects.toThrow("unavailable");
   host.heldToOutsideRequest = () => true;
   await expect(read()).rejects.toThrow("unavailable");
   host.heldToOutsideRequest = () => false;

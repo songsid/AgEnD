@@ -69,6 +69,8 @@ li.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; j
    list's 同意/拒絕, its retry, the sidebar's invitations row, 退出這個房間, the member card, Room settings, admin rooms. */
 @media (max-width: 899px), (pointer: coarse) {
   :is(.hub-invitations, .hub-agent-rooms, .hub-room-members, .hub-room-settings, .hub-room-new, .hub-admin-rooms) .btn { min-height: var(--tap); min-width: var(--tap); }
+  /* M-5895 (style guide rule 7): room ⋯ menu rows meet the 44px phone/touch tap target, matching .agent-menu / .team-menu. */
+  .hub-room-menu .menu-item { min-height: var(--tap); min-width: var(--tap); }
 }
 
 /* M-3127: people's reactions in a group room — the Fleet's reaction chip (app.css .msg-reactions .reaction), pressable:
