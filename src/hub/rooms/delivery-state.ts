@@ -21,7 +21,7 @@ function finish(db: DB, row: Reply, answer?: Answer) {
   if (answer) {
     const seq = (db.prepare("SELECT COALESCE(MAX(sequence),0)+1 n FROM hub_room_posts WHERE room_id=(SELECT room_id FROM hub_room_posts WHERE id=?)")
       .get(row.reply_id) as { n: number }).n;
-    db.prepare("UPDATE hub_room_posts SET content_ref=?,stage='answered',sequence=?,created_at=? WHERE id=?")
+    db.prepare("UPDATE hub_room_posts SET content_ref=?,stage='answered',together_reply=NULL,sequence=?,created_at=? WHERE id=?")
       .run(answer.ref, seq, answer.at, row.reply_id);
   } else {
     db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(row.reply_id);
@@ -29,6 +29,34 @@ function finish(db: DB, row: Reply, answer?: Answer) {
 }
 
 const pending = "state IN ('queued','sent')";
+// #6097: the question's sequence is the cutoff, even if several questions share a
+// timestamp or another one arrived while the agent was composing the answer.
+// Keep placeholders out of context, search and post counts. Only the real reply
+// is a post. A separate answer already in flight can still fill its own row.
+function closeEarlierQuestions(db: DB, id: string, reply: string, at: number): void {
+  const earlier = db.prepare(`SELECT d.id,d.reply_id FROM hub_room_deliveries a
+    JOIN hub_room_posts q ON q.id=a.parent_id
+    JOIN hub_room_deliveries d ON d.room_id=a.room_id AND d.agent_member=a.agent_member
+      AND d.exposure_id=a.exposure_id AND d.exposure_revision=a.exposure_revision
+      AND d.asker_member=a.asker_member AND d.asker=a.asker
+    JOIN hub_room_posts p ON p.id=d.parent_id
+    JOIN hub_room_posts r ON r.id=d.reply_id
+    WHERE a.id=? AND q.author_kind='person' AND q.deleted_at IS NULL
+      AND p.author_kind='person' AND p.deleted_at IS NULL AND p.sequence<q.sequence
+      AND (a.source_exposure_id IS NULL OR a.on_behalf=1)
+      AND (d.source_exposure_id IS NULL OR d.on_behalf=1)
+      AND d.state IN ('queued','sent') AND d.answer_id IS NULL AND d.expires_at>?
+      AND (d.reason_code IS NULL OR d.reason_code='sharing-policy-released')
+      AND r.deleted_at IS NULL AND r.stage IN ('queued','working')`).all(id, at) as (Reply & { id: string })[];
+  if (!earlier.length) return;
+  const settle = db.prepare("UPDATE hub_room_deliveries SET state='answered',reason_code='answered-together',answered_at=? WHERE id=?");
+  const link = db.prepare("UPDATE hub_room_posts SET stage='answered-together',together_reply=? WHERE id=?");
+  for (const d of earlier) {
+    settle.run(at, d.id);
+    link.run(reply, d.reply_id);
+  }
+}
+
 export function settleDelivery(db: DB, id: string, event: Event): boolean {
   const change = (set: string, guard: string, ...args: (string | number | null)[]) =>
     db.prepare(`UPDATE hub_room_deliveries SET ${set} WHERE id=? AND ${guard} RETURNING reply_id`)
@@ -58,11 +86,12 @@ export function settleDelivery(db: DB, id: string, event: Event): boolean {
       return true;
     case "answer":
       row = change("state='answered',reason_code=NULL,answer_id=?,answer_digest=?,answered_at=COALESCE(answered_at,?)",
-        `answer_id IS NULL AND (${pending} OR (state='answered' AND reason_code='acknowledged-by-reaction'))`,
+        `answer_id IS NULL AND (${pending} OR (state='answered' AND reason_code IN ('acknowledged-by-reaction','answered-together')))`,
         event.answerId, event.digest, event.answer.at);
       if (!row) throw new HubProtocolError("stale");
       finish(db, row, event.answer);
       agentAnswered(db, id, event.answer.at);
+      closeEarlierQuestions(db, id, row.reply_id, event.answer.at);
       return true;
     case "discard":
       // Pin late-answer identity for replay without publishing its content or replacing an answer.

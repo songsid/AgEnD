@@ -1216,3 +1216,13 @@ it.each([["en", "Membership updates (2)"], ["zh-TW", "成員異動（2）"]])("g
   for (const row of rows.slice(1)) expect(thread.membershipCard(row)).toBe("");
   expect(thread.toThreadMessages(messages, { ids: new Map(), direct: true })).toHaveLength(6);
 });
+
+it.each([["en", "Answered together"], ["zh-TW", "已一起回答"]])("#6097 links an earlier question to its shared answer in %s", (lang, label) => {
+  i18n.setLang(lang, { store: false });
+  const rows = thread.toThreadMessages([
+    { id: "q", at: 1, author: { kind: "person", id: "p" }, text: "When?", ask: { total: 1, answered: 1 } },
+    { id: "placeholder", at: 2, answerTo: "q", author: { kind: "agent", name: "Notes" }, text: "", stage: "answered", answeredTogether: "target" },
+  ], { meId: "p", ids: new Map() });
+  expect(rows).toHaveLength(2);
+  expect(rows[1]).toMatchObject({ role: "status", progressOf: "q", action: { label, arg: "together:target" } });
+});

@@ -87,6 +87,7 @@ import { escAttr, msgKey } from "/assets/chat-thread.js";
 import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
 // M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
+register("hubTogether", { en: { label: "Answered together" }, "zh-TW": { label: "已一起回答" } });
 register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Waiting for {0} to answer." }, "zh-TW": { line: "擁有者已設定分享原則。正在等 {0} 回答。" } });
 // M-4399: a question its asker withdrew (the line where its answer would be, its progress part, the reason) and the toasts.
 register("hubWithdraw", {
@@ -420,6 +421,11 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
     const author = m.author || {}, kind = author.kind;
+    if (m.answerTo && m.answeredTogether && !m.removed) {
+      out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: "", bare: true, progressOf: m.answerTo,
+        action: { label: t("hubTogether.label"), arg: `together:${m.answeredTogether}` } });
+      continue;
+    }
     const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-released" && !m.text ? t("hubPolicyReleased.line", m.author?.name || "") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
     if (policyLine && m.answerTo && !m.text) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", ts: iso(m.at), text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
@@ -2090,7 +2096,13 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     mentionLabels: labels,
     statusCard: membershipCard,
     // A line's one action: 「展開其餘 N 則」, or 「請房間助理整理」 (spec §10: the same as sending 「@房間助理 整理上面的回答」).
-    statusAction: (arg) => { if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
+    statusAction: (arg) => {
+      if (String(arg).startsWith("together:")) {
+        void store.find(arg.slice("together:".length)).then(key => {
+          if (key) setTimeout(() => threadRef.current?.reveal(key), 60);
+          else toast(hroom("jumpMissing"), false);
+        });
+      } else if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
     startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
     // M-4396: a failed send's own buttons (the shared bubble's Retry, Put back and Delete).
     retryOutgoing: (clientId) => retryRef.current.retry(clientId), putBackOutgoing: (clientId) => retryRef.current.putBack(clientId),

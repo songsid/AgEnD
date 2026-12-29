@@ -447,7 +447,7 @@ export class HubGroupRooms {
     return { id: row.id, roomId: row.room_id, at: row.created_at, sequence: row.sequence, author: { kind: row.author_kind, id: row.author_id, name: row.author_name, ...agent, ...this.viaAuthor(row, batchDb) },
       ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? read(db => systemPostLine(db, row)) ?? "", mentions: JSON.parse(row.mentions) as string[],
       ...(row.reply_to ? { replyTo: row.reply_to } : {}), ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
-      ...(row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
+      ...(row.stage === "answered-together" ? { stage: "answered" as const, answeredTogether: row.together_reply ?? undefined } : row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
       ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id);
         const total = (a?.total ?? 0)+(b?.total ?? 0), failed = (a?.failed ?? 0)+(b?.failed ?? 0), blocked = (a?.blocked ?? 0)+(b?.blocked ?? 0);
         const withdrawn = (a?.withdrawn ?? 0)+(b?.withdrawn ?? 0);   // M-4399
