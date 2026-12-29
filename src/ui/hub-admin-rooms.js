@@ -132,7 +132,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
         ? t("hubAdminWaitingCleanup.confirmManyOneRoom", String(total), closableRooms[0]?.name || "")
         : t("hubAdminWaitingCleanup.confirmMany", String(total), String(closableRooms.length));
     if (!await confirmDialog({ title: t("hubAdminWaitingCleanup.confirmTitle"), message,
-      confirmLabel: t("hubAdminWaitingCleanup.confirmBtn"), cancelLabel: hroom("cancel") })) return;
+      confirmLabel: t("hubAdminWaitingCleanup.confirmBtn"), cancelLabel: hroom("cancel"), danger: true })) return;
     setBusy(true); setError(""); setNote("");
     const r = await client.runRoomWaitingCleanup();
     if (!live.current) return;
