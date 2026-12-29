@@ -126,7 +126,7 @@ describe("busy queue admission", () => {
     expect(backend.busyQueueSession()).toBeNull();
   });
 
-  it.each(["1.0.69", "1.0.70", "1.0.77"])("Grok only hands off on an exact verified launch (%s)", async version => {
+  it.each(["1.0.69", "1.0.70", "1.0.77", "1.0.116", "1.0.121", "1.0.122", "1.0.123"])("Grok only hands off on an exact verified launch (%s)", async version => {
     const dir = temp(), backend = new GrokBackend(dir);
     const path = join(dir, "grok");
     writeFileSync(path, "inert");
@@ -135,7 +135,7 @@ describe("busy queue admission", () => {
     await backend.prepareLaunch();
     const cmd = backend.buildCommand({ instanceName: "worker", instanceDir: dir, workingDirectory: dir, mcpServers: {} });
     expect(cmd).toContain("--session-id");
-    expect(backend.busyQueueSession()).toBe(version === "1.0.70" ? backend.getDeliverySessionId() : null);
+    expect(backend.busyQueueSession()).toBe(["1.0.70", "1.0.122"].includes(version) ? backend.getDeliverySessionId() : null);
     const rebuilt = backend.buildCommand({ instanceName: "worker", instanceDir: dir, workingDirectory: dir, mcpServers: {}, skipResume: true });
     expect(rebuilt).toContain("--session-id");
     expect(backend.busyQueueSession()).toBeNull();

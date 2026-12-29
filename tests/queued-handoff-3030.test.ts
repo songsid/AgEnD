@@ -537,9 +537,11 @@ describe("Grok recorded queue screens", () => {
     expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
   });
 
-  it("reads both numbered markers in order above the composer", () => {
+  it.each(["1.0.70", "1.0.122"])("reads both numbered markers in order above the Grok %s composer", version => {
+    const pane = version === "1.0.70" ? screen("queue-2")
+      : readFileSync(join(FIX, "native-queue-6059/grok-1.0.122/queue-2.pane.txt"), "utf8");
     const backend = new GrokBackend(scratch("grok-markers"));
-    expect(backend.readTakenMarkers(screen("queue-2")).slice(-2)).toEqual([
+    expect(backend.readTakenMarkers(pane).slice(-2)).toEqual([
       "[hid:hmsg-0f0f0f0f-1111-2222-3333-444444444441]",
       "[hid:hmsg-0f0f0f0f-1111-2222-3333-444444444442]",
     ]);
