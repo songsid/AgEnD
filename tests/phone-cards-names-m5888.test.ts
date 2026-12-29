@@ -83,7 +83,7 @@ describe("the chat names an agent as its header does", () => {
     const c = await chat();
     c.store.startReply("docs-site", { boot: "b", id: 1, sender: "docs-site", text: "The page is ready." }); await settle(6);
     expect(c.p.root.querySelector(".reply-bar .reply-label")!.textContent).toBe("Replying to Docs site");
-    await c.store.cancelReply("docs-site"); expect(c.toasts.at(-1)).toBe("Docs site: Stopped");
+    await c.store.cancelReply("docs-site"); expect(c.toasts.at(-1)).toBe("Docs site: Stopping…");
     c.stream.emit("prompt", { instance: "api-gateway", nonce: "n1", text: "May I?", actions: [{ id: "opt-1", label: "1. Yes" }] }); await settle(4);
     expect(c.toasts.at(-1)).toBe("API gateway: May I?");
   });
