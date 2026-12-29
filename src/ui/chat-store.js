@@ -192,7 +192,7 @@ export function createChatStore(deps) {
     const before = s.msgs[m.instance];
     s.msgs[m.instance] = R().mergeMessages(before, [m], capOf(m.instance));
     if (paging && (before || []).length >= capOf(m.instance)) paging.olderMore = true;          // the oldest went: older ones exist
-    const t = touched.get(m.instance) || { changed: false, replied: null };
+    const t = touched.get(m.instance) || { changed: false, countChanged: false, replied: null };
     touched.set(m.instance, t);
     // The live copy of a message this page sent carries its clientId: its pending bubble goes in this same redraw.
     if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) t.changed = true;
@@ -201,7 +201,11 @@ export function createChatStore(deps) {
     const same = (x) => x && x.boot === m.boot && x.id === m.id;
     const isNew = s.msgs[m.instance] !== before && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same);
     if (isNew && m.role === "user" && m.delivery !== "failed" && !m.character && !m.click && typeof s.recentUserMessages[m.instance] === "number") {
-      s.recentUserMessages[m.instance] = Math.min(10, s.recentUserMessages[m.instance] + 1);
+      const nextCount = Math.min(10, s.recentUserMessages[m.instance] + 1);
+      if (nextCount !== s.recentUserMessages[m.instance]) {
+        s.recentUserMessages[m.instance] = nextCount;
+        t.countChanged = true;
+      }
     }
     if (m.instance === s.current && isNew && m.role !== "status" && !isUser(m, m.instance)) t.replied = m.sender;
     if (s.msgs[m.instance] !== before) t.changed = true;
@@ -210,6 +214,7 @@ export function createChatStore(deps) {
     for (const [instance, t] of touched) {
       if (t.replied !== null) deps.announce(tf("chat.a11yReplied", t.replied));
       if (t.changed) changed(instance, "msgs");
+      if (t.countChanged) changed(instance);
     }
   }
   function applyDeliveries(list) {
@@ -334,20 +339,28 @@ export function createChatStore(deps) {
     dropKept(name);                                    // M-5444: the server's answer, never beside the copy it replaces
     recovered(name);                                   // M-5223: loaded, and an earlier failure is cleared on screen too
     if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
-    if (typeof r.recentUserMessages === "number" && Number.isFinite(r.recentUserMessages)) s.recentUserMessages[name] = r.recentUserMessages;
+    let countChanged = false;
+    if (typeof r.recentUserMessages === "number" && Number.isFinite(r.recentUserMessages) && s.recentUserMessages[name] !== r.recentUserMessages) {
+      s.recentUserMessages[name] = r.recentUserMessages;
+      countChanged = true;
+    }
     // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
     // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
     if (r.allHidden === true) s.allHidden.add(name); else s.allHidden.delete(name);
     for (const m of r.messages) liveReplies.message(m);
     // M-5223: a page from the archive is on screen (a jump): the newest 200 beside it would leave a silent hole. They are
     // read again as the reader comes back to the live end (loadNewer, backToLatest).
-    if (s.paging[name]?.detached) return;
+    if (s.paging[name]?.detached) {
+      if (countChanged) changed(name);
+      return;
+    }
     if (stale && s.gapped.has(name)) {
       s.gapped.delete(name);
       s.msgs[name] = R().mergeMessages((s.msgs[name] || []).filter((m) => !stale.has(msgKeyOf(m))), r.messages, 500);
     } else s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, 500);
     settleOutgoing(name);
     changed(name, "msgs");
+    if (countChanged) changed(name);
   }
 
   /**

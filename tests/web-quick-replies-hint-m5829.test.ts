@@ -432,22 +432,48 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     expect(q(".qr-hint")).toBeNull();
   });
 
-  it("chat-store tracks recentUserMessages from /ui/history and increments on live typed human messages only", async () => {
+  it("chat-store tracks recentUserMessages from /ui/history, emits state notifications on openHistory (including detached paging) and live 9->10 ingest only", async () => {
     vi.resetModules();
     const { createChatStore } = await import("/ui/js/chat-store.js" as string);
     const store = createChatStore({
-      fetch: vi.fn(async () => ({ ok: true, json: async () => ({ messages: [], recentUserMessages: 9 }) })),
+      fetch: vi.fn(async (url: string) => ({
+        ok: true,
+        json: async () => ({ messages: [], recentUserMessages: url.includes("instance=beta") ? 10 : 9 }),
+      })),
       toast: vi.fn(), announce: vi.fn(), t: (k: string) => k,
     });
+    const events: Array<[string | null, string]> = [];
+    store.subscribe((instance: string | null, kind: string) => events.push([instance, kind]));
+
     await store.openHistory("alpha");
     expect(store.recentUserMessages("alpha")).toBe(9);
-    // Agent reply and button click do not increment
+    expect(events.filter(([i, k]) => i === "alpha" && k === "state")).toHaveLength(1);
+    events.length = 0;
+
+    // Agent reply and button click do not increment or emit state
     store.ingest({ boot: "b1", id: 1, instance: "alpha", role: "agent", sender: "Alpha", text: "ok", ts: iso(NOW) });
     store.ingest({ boot: "b1", id: 2, instance: "alpha", role: "user", sender: "Admin", text: "yes", ts: iso(NOW), click: { label: "Yes", of: "m1" } });
     expect(store.recentUserMessages("alpha")).toBe(9);
-    // Typed user message increments 9 -> 10
+    expect(events.filter(([i, k]) => i === "alpha" && k === "state")).toHaveLength(0);
+    events.length = 0;
+
+    // Typed user message increments 9 -> 10 and emits state so Dock/Composer re-renders
     store.ingest({ boot: "b1", id: 3, instance: "alpha", role: "user", sender: "Admin", text: "check status", ts: iso(NOW) });
     expect(store.recentUserMessages("alpha")).toBe(10);
+    expect(events.filter(([i, k]) => i === "alpha" && k === "state")).toHaveLength(1);
+    events.length = 0;
+
+    // Already at cap (10): another typed message does not emit an extra state notification
+    store.ingest({ boot: "b1", id: 4, instance: "alpha", role: "user", sender: "Admin", text: "one more", ts: iso(NOW) });
+    expect(store.recentUserMessages("alpha")).toBe(10);
+    expect(events.filter(([i, k]) => i === "alpha" && k === "state")).toHaveLength(0);
+    events.length = 0;
+
+    // Detached paging early return still updates count and emits state
+    store.state.paging.beta = { detached: true };
+    await store.openHistory("beta");
+    expect(store.recentUserMessages("beta")).toBe(10);
+    expect(events.filter(([i, k]) => i === "beta" && k === "state")).toHaveLength(1);
   });
 
   it("team member resolves team quick replies from WebPrefsStore alongside .qr-hint", async () => {
