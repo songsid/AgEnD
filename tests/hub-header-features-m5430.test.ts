@@ -7,10 +7,26 @@ import { request } from "node:https";
 import { afterEach, expect, it, vi } from "vitest";
 import { hubRig } from "./helpers/hub-rig.js";
 import * as protocol from "../src/hub/protocol.js";
-import { hubLinkCapabilities } from "../src/hub/compose/server.js";
+import { hubExternalLinks, hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { memberLinkCapabilities } from "../src/hub/compose/member.js";
 import { HubServer } from "../src/hub/server.js";
 import { HubMemberClient } from "../src/hub/client.js";
+
+it("projects only external origins and email checks into the welcome", () => {
+  const addresses = {
+    internal: ["https://internal.example.org"],
+    external: [
+      { origin: "https://one.example.org", verify: "on", preview: "https://preview.example.org" },
+      { origin: "https://two.example.org", verify: "off" },
+      { origin: "https://three.example.org", verify: "unset" },
+    ],
+  } as const;
+  expect(hubExternalLinks(addresses)).toStrictEqual([
+    { origin: "https://one.example.org", emailVerification: true },
+    { origin: "https://two.example.org", emailVerification: false },
+    { origin: "https://three.example.org", emailVerification: false },
+  ]);
+});
 
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const r of rigs.splice(0)) await r.close(); });
