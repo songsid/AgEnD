@@ -133,7 +133,11 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // composing (a screenshot, the home indicator), and the IME goes on with no new start. `cut`: a blur ended this one, so the
   // next key of the same composition takes the box back; else the next redraw wrote the older draft over the IME's text.
   const cut = useRef(false);
-  const onInput = (e) => { if (cut.current && e.isComposing) { cut.current = false; composing.current = true; } if (composing.current || e.isComposing) return; onValue(e.target.value); };
+  const onInput = (e) => {
+    if (cut.current && e.isComposing) { cut.current = false; composing.current = true; }
+    if (composing.current || e.isComposing) return;
+    onValue(e.target.value);
+  };
   const onCompositionStart = () => { composing.current = true; cut.current = false; };
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
