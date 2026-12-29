@@ -72,6 +72,17 @@ describe("M-5795: actions/checkout timeout and fetch-depth policy", () => {
     expect(allIssues).toEqual([]);
   });
 
+  it("ci.yml sets GIT_HTTP_LOW_SPEED_LIMIT and GIT_HTTP_LOW_SPEED_TIME so actions/checkout's 3-attempt retry fits within 7 min (M-5840)", () => {
+    const raw = readFileSync(join(WORKFLOWS_DIR, "ci.yml"), "utf8");
+    const doc = yaml.load(raw) as { env?: Record<string, unknown> } | null;
+    const limit = Number(doc?.env?.GIT_HTTP_LOW_SPEED_LIMIT);
+    const time = Number(doc?.env?.GIT_HTTP_LOW_SPEED_TIME);
+    expect(Number.isInteger(limit) && limit >= 100 && limit <= 10000).toBe(true);
+    expect(Number.isInteger(time) && time >= 30 && time <= 120).toBe(true);
+    // 3 fetch attempts plus actions/checkout's worst-case 2 x 20s retry backoff must fit under timeout-minutes: 7 (420s).
+    expect(3 * time + 40).toBeLessThanOrEqual(7 * 60);
+  });
+
   it("control: catches missing timeout-minutes, implicit fetch-depth, and uncommented fetch-depth: 0", () => {
     const bad = [
       "jobs:",
