@@ -14,11 +14,11 @@ function shell(): string {
 }
 /** The shell's style sheets, in order: file name (without the version in the path) and mark. */
 const sheets = (html: string) => [...html.slice(0, html.indexOf("</head>")).matchAll(/<link rel="stylesheet" href="([^"]+)"([^>]*)>/g)].map(m => ({ href: m[1]!, name: m[1]!.split("/").at(-1)!, mark: m[2]!.trim() }));
-/** The Hub's page, signed out, in a document that has the shell's sheets. `held`: what is on the screen at each answer. */
+/** The Hub's page, signed out, in a document that has the shell's sheets (without the version in their address: the modules here have none in theirs). */
 async function open(session: object, dataset: Record<string, string>) {
   const p = page({ url: "https://hub.example.org/ui/hub", storage: { agend_lang: "en", agend_tour_done: "1" } }); pages.push(p);
   const doc = p.window.document as any, asked: string[] = []; Object.assign(doc.body.dataset, dataset);
-  for (const s of sheets(shell())) { const link = doc.createElement("link"); link.setAttribute("rel", "stylesheet"); link.setAttribute("href", s.href); const mark = /^([\w-]+)="1"$/.exec(s.mark); if (mark) link.setAttribute(mark[1]!, "1"); doc.head.appendChild(link); }
+  for (const s of sheets(shell())) { const link = doc.createElement("link"); link.setAttribute("rel", "stylesheet"); link.setAttribute("href", s.href.replace(/\/v-[^/]+\//, "/")); const mark = /^([\w-]+)="1"$/.exec(s.mark); if (mark) link.setAttribute(mark[1]!, "1"); doc.head.appendChild(link); }
   const fetchImpl = async (path: string) => { asked.push(path); return { ok: true, status: 200, headers: { get: () => null }, json: async () => (path.startsWith("/hub/v1/bootstrap") ? { session } : {}) }; };
   (globalThis as any).fetch = fetchImpl; clients.setHubClient(clients.createHubWebClient({ fetchImpl }));
   const firstCard: string[] = [], links = () => (doc.head.querySelectorAll("link") as any[]).map(l => l.getAttribute("href")), before = links();
