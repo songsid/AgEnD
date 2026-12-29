@@ -53,10 +53,12 @@ async function setupRooms(opts: { assistant?: (input: { messageId: string }) => 
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e1, e2] }, link) as never, link);
   const made = await r.call(admin, "POST", "/hub/v1/rooms", {
     name: "Weekly", people: [personKeyString(alex), personKeyString(bob)], assistant: !!opts.assistant,
-    ...(opts.historyForNew ? { historyForNew: opts.historyForNew } : {}),
   });
   expect(made.status).toBe(200);
   const roomId = made.json.room.id as string;
+  if (opts.historyForNew) {
+    expect((await r.call(admin, "PATCH", `/hub/v1/rooms/${roomId}`, { historyForNew: opts.historyForNew })).status).toBe(200);
+  }
   expect((await r.call(admin, "POST", `/hub/v1/rooms/${roomId}/members`, { kind: "agent", id: e1.id })).status).toBe(200);
   expect((await r.call(admin, "POST", `/hub/v1/rooms/${roomId}/members`, { kind: "agent", id: e2.id })).status).toBe(200);
   const ask = async (who: { cookie: string; csrf: string }, text: string, mentions: string[] = [e1.id], targetRoom = roomId) => {
@@ -253,7 +255,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
 
     // Fleets notified post-commit for the 2 sent deliveries.
     await vi.waitFor(() => {
-      const notes = r!.sent.filter(s => s.frame.type === "room.question-withdrawn");
+      const notes = r!.sent.filter(s => s.frame.type === "question.withdraw");
       expect(notes.length).toBeGreaterThanOrEqual(2);
     });
 
