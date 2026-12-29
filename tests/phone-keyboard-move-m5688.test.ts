@@ -160,7 +160,7 @@ describe("chat: the messages go with the box", () => {
     await f.leave(); expect([by(p, "#dock"), by(p, "#scroller"), p.q("#scroller").getAttribute("data-kb-follows")]).toEqual([null, null, null]);
     expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-337px", "-337px", "-337px", "-318px", "-318px", "-318px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
   });
-  // M-5877 (the user, iPhone, this choice: "用 reply 會卡在這樣", the keyboard over the box's lower edge until it was left): Reply
+  // M-5877 (the user, iPhone, this choice: the keyboard over the box's lower edge until it was left): Reply
   // focuses the box with no tap, the phone scrolls the page to it, and the box's place was read just then, once.
   it("Reply, the page scrolled by the phone as the keyboard comes: the box still ends on the keyboard", async () => {
     const p = await phone("chat"), f = p.field("#box"), win = p.pg.window as any;

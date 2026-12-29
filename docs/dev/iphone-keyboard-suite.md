@@ -57,6 +57,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `drawer-filter-above-keyboard` | M-4870 | Mobile drawer: focusing the agent filter floated the filter row over a safe-area gap where list rows bled below it, with the account footer still underneath. |
 | `drawer-half-height` | M-5645 | Home-screen app: opened from a chat with the keyboard up, the drawer stood at the keyboard's height for half a second, its last row missing and black below, then jumped to the whole screen. |
 | `box-moves-page-stays` | M-5688 (a trial, off by default) | The page moved after the keyboard, not with it. With "Only the input box moves" or "The chat moves with the keyboard" the box follows the keyboard's measured movement and the page is never resized. |
+| `reply-box-behind-keyboard` | M-5877 | With "The chat moves with the keyboard", the lower part of the message box stayed behind the keyboard after Reply. The box's own place was read once, while the phone was scrolling the page to it. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 
