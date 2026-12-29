@@ -19,9 +19,6 @@ import { HubRoomPostAdapter } from "../src/hub/member/room-post.js";
 import { HubRoomMentionFeedback, HUB_ROOM_MENTION_FEEDBACK_MIGRATION } from "../src/hub/member/room-mention-feedback.js";
 import { resolveHubRoomTurnOrigin } from "../src/hub/compose/member.js";
 import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "../src/hub/room-mention-feedback-model.js";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ROOM_HISTORY_NOTE } from "../src/hub/room-history-model.js";
 import { HUB_HISTORY_ROOM_ID, REQUEST_CONTEXT_POLICY_COPY, assertRequestContextOperation } from "../src/request-context-policy.js";
 import { captureRequestContextCall } from "../src/request-context-call.js";
@@ -421,9 +418,9 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: "bad cid" });
     expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
 
-    // Reconnect mid-notification-turn (`hub_question_turn_state` with `notification: true`) preserves binding
+    // Reconnect mid-notification-turn (`hub_question_turn_state` with `notification: <cid>`) preserves binding
     const reminderCid = `hub-room-answer-reminder-${w.admitRoomAsk(w.roomA).messageId}`;
-    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: reminderCid, notification: true, contactLimit: false });
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: null, notification: reminderCid });
     expect(await w.call(w.roomB)).toEqual({
       ok: false,
       code: "denied",
@@ -431,46 +428,114 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     });
     expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
     expect(w.historyRpc).toHaveBeenCalledTimes(1);
+
+    // Malformed notification field on reconnect fails closed
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: null, notification: "not-valid" });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
   });
 
-  it("Daemon classifies Hub notifications and persists notification turns across restart without opening a question turn", () => {
-    const notifMeta = { from_instance: "agend-hub", request_kind: "notification", correlation_id: `hub-room-post-answer-${randomUUID()}` };
+  it("Hub notification turns keep room binding across background subagents (#5011 F1), owner messages in the same turn, and conflicting notifications without changing delivery", async () => {
+    const w = createRoomWorld();
+    const postAnswerA = await w.deliverPostAnswer(w.roomA);
+    const postAnswerB = await w.deliverPostAnswer(w.roomB);
+    const notifMetaA = { from_instance: "agend-hub", request_kind: "notification", correlation_id: postAnswerA };
+    const notifMetaB = { from_instance: "agend-hub", request_kind: "notification", correlation_id: postAnswerB };
     const queryMeta = { from_instance: "agend-hub", request_kind: "query", correlation_id: `hub-room-${randomUUID()}` };
     const peerMeta = { from_instance: "worker-2", request_kind: "notification", correlation_id: "hub-room-post-answer-1" };
-    expect(isHubNotificationMeta(notifMeta)).toBe(true);
-    expect(isHubQuestionMeta(notifMeta)).toBe(false);
+    expect(isHubNotificationMeta(notifMetaA)).toBe(true);
+    expect(isHubQuestionMeta(notifMetaA)).toBe(false);
     expect(isHubNotificationMeta(queryMeta)).toBe(false);
     expect(isHubNotificationMeta(peerMeta)).toBe(false);
 
-    const dir = mkdtempSync(join(tmpdir(), "m5890-notif-turn-"));
-    closed.push(() => rmSync(dir, { recursive: true, force: true }));
+    vi.useFakeTimers();
+    closed.push(() => vi.useRealTimers());
+
     const sent: Record<string, unknown>[] = [];
     const daemon: any = Object.create(Daemon.prototype);
-    daemon.instanceDir = dir;
+    daemon.instanceState = "idle";
+    daemon.workOrigin = null;
+    daemon.launchOrigins = new Set();
+    daemon.hubAnswerTurnState = null;
+    daemon.hubAnswerTurnUnknown = false;
+    daemon.hubBackground = null;
+    daemon.hubNotificationTurn = null;
+    daemon.hubNotificationBackground = null;
+    daemon.turnEndTimer = null;
+    daemon.hubRoomTranscriptActivity = 0;
+    daemon.hubRoomTurnActivityStart = null;
+    daemon.turnWatch = { begin() {}, end: () => null };
+    daemon.backend = { binaryName: "claude" };
     daemon.logger = { warn() {}, info() {}, debug() {}, error() {} };
-    daemon.broadcastFleetMessage = (m: Record<string, unknown>) => sent.push(m);
-    daemon.hubAnswerTurnBegins(notifMeta.correlation_id, false, false, true);
-    expect(sent).toEqual([{ type: "hub_notification_input", correlationId: notifMeta.correlation_id }]);
+    daemon.requestContextTurnSnapshot = () => null;
+    daemon.publishWorkingState = () => {};
+    daemon.turnEvidence = () => false;
+    daemon.broadcastFleetMessage = (m: Record<string, unknown>) => {
+      sent.push(m);
+      w.fm.hubTurnSignal("agent-A", m);
+    };
+
+    // Initial connect: no question, no notification -> owner turn works
+    w.fm.hubTurnSignal("agent-A", daemon.hubAnswerTurnStateMessage());
+    expect(daemon.hubAnswerTurnStateMessage()).toEqual({ type: "hub_question_turn_state", correlationId: null });
+    expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
+    w.historyRpc.mockClear();
+
+    // 1. Notification from room A lands (via noteWorkOrigin; pane-write/delivery path unchanged)
+    daemon.noteWorkOrigin(notifMetaA, false);
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_input", correlationId: postAnswerA });
+    // An owner message landing in the same turn does NOT clear the room-A binding (safe restrictive side)
+    daemon.noteWorkOrigin({ chat_id: "c1", user: "owner" }, false);
+    expect(await w.call(w.roomB)).toEqual({
+      ok: false,
+      code: "denied",
+      reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+    });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+
+    // 2. Notification turn launches an async subagent, then goes idle -> binding MUST hold (#5011 F1)
+    daemon.noteTurnEdge("working");
+    daemon.hubRoomTranscriptActivity++;
+    daemon.noteHubBackground("started", "subagent-1");
+    daemon.noteTurnEdge("idle");
+    vi.advanceTimersByTime(5_100);
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_turn_ended", correlationId: postAnswerA, background: true });
+    // Reconnect snapshot during deferred background work still advertises the notification binding
     expect(daemon.hubAnswerTurnStateMessage()).toEqual({
       type: "hub_question_turn_state",
-      correlationId: notifMeta.correlation_id,
-      notification: true,
-      contactLimit: false,
+      correlationId: null,
+      notification: postAnswerA,
     });
+    // Room B is STILL refused while the background subagent runs; room A is still allowed
+    expect(await w.call(w.roomB)).toEqual({
+      ok: false,
+      code: "denied",
+      reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+    });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
 
-    // Fresh daemon reading the same hub-answer-turn.json restores the notification turn cleanly
-    const restored: any = Object.create(Daemon.prototype);
-    restored.instanceDir = dir;
-    restored.logger = { warn() {}, info() {}, debug() {}, error() {} };
-    restored.broadcastFleetMessage = (m: Record<string, unknown>) => sent.push(m);
-    expect(restored.hubAnswerTurnStateMessage()).toEqual({
-      type: "hub_question_turn_state",
-      correlationId: notifMeta.correlation_id,
-      notification: true,
-      contactLimit: false,
-    });
-    restored.endHubAnswerTurn();
-    expect(sent.at(-1)).toEqual({ type: "hub_notification_turn_ended", correlationId: notifMeta.correlation_id });
+    // 3. Subagent finishes and its follow-up turn settles idle -> binding lifts, owner turn reads room B again
+    daemon.noteHubBackground("ended", "subagent-1");
+    vi.advanceTimersByTime(50);
+    daemon.noteTurnEdge("working");
+    daemon.hubRoomTranscriptActivity++;
+    daemon.noteTurnEdge("idle");
+    vi.advanceTimersByTime(5_100);
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_background_ended", correlationId: postAnswerA });
+    expect(daemon.hubAnswerTurnStateMessage()).toEqual({ type: "hub_question_turn_state", correlationId: null });
+    expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
+
+    // 4. Two notifications from different rooms in the same turn before idle fail closed for BOTH rooms
+    daemon.noteWorkOrigin(notifMetaA, false);
+    daemon.noteWorkOrigin(notifMetaB, false);
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_input", correlationId: "hub-notification-conflict" });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+    expect(await w.call(w.roomB)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+    daemon.noteTurnEdge("working");
+    daemon.hubRoomTranscriptActivity++;
+    daemon.noteTurnEdge("idle");
+    vi.advanceTimersByTime(5_100);
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_turn_ended", correlationId: "hub-notification-conflict" });
+    expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
   });
 
   it("fails closed when a Hub contact window is restricted or unreadable even if turn === null", async () => {

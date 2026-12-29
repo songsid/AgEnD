@@ -5689,39 +5689,29 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
     const background = typeof msg.background === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.background) ? msg.background : null;
-    const notification = msg.notification === true;
+    const notifState = msg.notification === undefined || msg.notification === null ? null
+      : typeof msg.notification === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.notification) ? msg.notification : "invalid";
     if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_state") {
       const boot = this.getDaemonBootId(agent);
       const old = this.ownerNoteTurns.get(agent);
-      if (!cid || !boot || msg.unknown === true || notification) this.ownerNoteTurns.delete(agent);
+      if (!cid || !boot || msg.unknown === true) this.ownerNoteTurns.delete(agent);
       else if (old?.boot !== boot || old.correlation !== cid) this.ownerNoteTurns.set(agent, { boot, correlation: cid });
     }
     if (msg.type === "hub_question_turn_state") {
       if (msg.unknown === true) {
         this.hubAnswerTurns.delete(agent);
         this.hubNotificationTurns?.delete(agent);
-      } else if (notification) {
-        if (cid) {
-          this.hubNotificationTurns?.set(agent, cid);
-          this.hubQuestionTurnState(agent, null, true, background);
-        } else {
-          this.hubAnswerTurns.delete(agent);
-          this.hubNotificationTurns?.delete(agent);
-        }
-      } else if (cid || msg.correlationId === null) {
-        this.hubNotificationTurns?.set(agent, null);
-        this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background);
       } else {
-        this.hubAnswerTurns.delete(agent);
-        this.hubNotificationTurns?.delete(agent);
+        if (notifState === "invalid") this.hubNotificationTurns?.delete(agent);
+        else this.hubNotificationTurns?.set(agent, notifState);
+        if (cid || msg.correlationId === null) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background);
+        else this.hubAnswerTurns.delete(agent);
       }
     }
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (msg.type === "hub_question_input") {
-      if (cid) {
-        this.hubNotificationTurns?.set(agent, null);
-        this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
-      } else this.hubAnswerTurns.delete(agent);
+      if (cid) this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
+      else this.hubAnswerTurns.delete(agent);
     }
     else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid, msg.background === true);
     else if (cid && msg.type === "hub_question_background_ended") this.hubQuestionSettledEnd(agent, cid);   // M-4279
@@ -5730,6 +5720,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       else this.hubNotificationTurns?.delete(agent);
     }
     else if (cid && msg.type === "hub_notification_turn_ended") {
+      if (msg.background !== true && this.hubNotificationTurns?.get(agent) === cid) this.hubNotificationTurns?.set(agent, null);
+    }
+    else if (cid && msg.type === "hub_notification_background_ended") {
       if (this.hubNotificationTurns?.get(agent) === cid) this.hubNotificationTurns?.set(agent, null);
     }
   }
@@ -20816,7 +20809,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.cacheInstanceProgress(name, (msg.progress as string) || null);
         } else if(msg.type==="hub_room_turn_ended"){
           if(this.instanceIpcClients.get(name)===ipc&&typeof msg.generation==="string"&&typeof msg.turn==="string")void this.hubRoomOwed?.turnEnded(name,msg.generation,msg.turn).catch(err=>this.logger.warn({err},"Hub room completion notice held"));
-        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered" || msg.type === "hub_question_background_ended" || msg.type === "hub_notification_input" || msg.type === "hub_notification_turn_ended") {
+        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered" || msg.type === "hub_question_background_ended" || msg.type === "hub_notification_input" || msg.type === "hub_notification_turn_ended" || msg.type === "hub_notification_background_ended") {
           // M-3660: only the instance's current daemon speaks for its pane's turns.
           if (this.instanceIpcClients.get(name) === ipc) this.hubTurnSignal(name, msg);
         } else if (msg.type === "hub_room_input") {
