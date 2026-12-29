@@ -223,37 +223,49 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     const { qId: gwId } = insertGatewayQuestion(w.roomId, personKeyString(r!.admin), qGw, "sent");
     await vi.waitFor(() => expect(w.asks()).toHaveLength(2));
 
-    // Detail reports waitingQuestions=3 for manager, omits for ordinary member.
+    // Detail reports waitingQuestions=3 + waitingQuestionIds for manager, omits for ordinary member.
     const detailMgr = await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`);
     expect(detailMgr.status).toBe(200);
     expect(detailMgr.json.room.waitingQuestions).toBe(3);
+    expect(detailMgr.json.room.waitingQuestionIds).toEqual([qAdmin, qAlex, qGw]);
     const detailMember = await r!.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}`);
     expect(detailMember.status).toBe(200);
     expect(detailMember.json.room.waitingQuestions).toBeUndefined();
+    expect(detailMember.json.room.waitingQuestionIds).toBeUndefined();
+
+    // Missing or empty questionIds is refused with 400 invalid.
+    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(400);
+    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [] })).status).toBe(400);
 
     // Ordinary member and non-member are refused.
-    expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
-    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
-    expect((await r!.call({ cookie: w.admin.cookie, csrf: "" }, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
+    const confirmedIds = [qAdmin, qAlex, qGw];
+    expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds })).status).toBe(403);
+    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds })).status).toBe(403);
+    expect((await r!.call({ cookie: w.admin.cookie, csrf: "" }, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds })).status).toBe(403);
 
     // If the room-level audit fails, the whole transaction rolls back (no partial per-question rows or withdrawals).
     r!.setAuditFails(true, "room.questions-withdrawn-all");
-    const failed = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
+    const failed = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds });
     expect(failed.status).toBe(500);
     r!.setAuditFails(false);
     expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_audit WHERE action IN ('room.question-withdrawn','room.questions-withdrawn-all')").get()).toEqual({ n: 0 });
     expect((await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(3);
 
-    // Manager withdraws all waiting.
-    const res = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
+    // A new question arrives AFTER the manager opened the confirm dialog: it must NOT be withdrawn.
+    const qNewer = await w.ask(w.b, "Arrived after dialog opened", [w.e1.id]);
+
+    // Manager confirms with the earlier snapshot (confirmedIds): withdraws only those 3; qNewer stays waiting.
+    const res = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ ok: true, questions: 3, withdrawn: 4 });
 
-    // Manager's own question uses asker-withdrawn; others' questions use withdrawn-by-other.
+    // Manager's own question uses asker-withdrawn; others' questions use withdrawn-by-other; qNewer stays open!
     expect(r!.db.prepare("SELECT state, reason_code FROM hub_room_deliveries WHERE parent_id=?").get(qAdmin)).toEqual({ state: "retired", reason_code: "asker-withdrawn" });
     expect(r!.db.prepare("SELECT state, reason_code FROM hub_room_deliveries WHERE parent_id=?").get(qAlex)).toEqual({ state: "retired", reason_code: "withdrawn-by-other" });
     expect(r!.db.prepare("SELECT state, reason FROM hub_room_assistant_calls WHERE parent_id=?").get(qAlex)).toEqual({ state: "failed", reason: "withdrawn-by-other" });
     expect(r!.db.prepare("SELECT state FROM hub_gateway_questions WHERE id=?").get(gwId)).toEqual({ state: "withdrawn" });
+    const newerDel = r!.db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=?").get(qNewer) as { state: string };
+    expect(["queued", "sent"]).toContain(newerDel.state);
 
     // Question texts stay untouched; gateway question ask reflects withdrawn.
     const msgs = (await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}/messages`)).json.messages as any[];
@@ -274,10 +286,21 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     expect(perQuestionAudit).toEqual([qAdmin, qAlex, qGw].map(message_id => ({
       request_id: roomAudit[0]!.request_id, room_id: w.roomId, message_id, reason_code: "manager",
     })));
-    expect((await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(0);
-    const again = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
+    // Only qNewer remains waiting; re-submitting the already-withdrawn snapshot returns 409 not-open.
+    const detailAfter = (await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room;
+    expect(detailAfter.waitingQuestions).toBe(1);
+    expect(detailAfter.waitingQuestionIds).toEqual([qNewer]);
+    const again = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: confirmedIds });
     expect(again.status).toBe(409);
     expect(again.json.code).toBe("not-open");
+
+    // Partial closure: if one of two confirmed questions answers before confirm, only the remaining open one is withdrawn.
+    const qExtra = await w.ask(w.a, "Answers before confirm", [w.e1.id]);
+    await w.answer(qExtra, "Already answered");
+    const partial = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [qExtra, qNewer] });
+    expect(partial.status).toBe(200);
+    expect(partial.json).toEqual({ ok: true, questions: 1, withdrawn: 1 });
+    expect((await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(0);
     releaseAssistant({ text: "Late assistant reply" });
   });
 
@@ -295,17 +318,18 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     expect((await r!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${adminMemberId}`)).status).toBe(200);
 
     // Non-manager Hub admin (no longer in room) is refused (403 not-member).
-    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
+    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [qPre] })).status).toBe(403);
 
-    // Cara joined after qPre: Cara sees waitingQuestions=0 and withdraw-waiting returns 409 not-open, leaving qPre intact!
+    // Cara joined after qPre: Cara sees waitingQuestions=0 and passing qPre directly returns 409 not-open, leaving qPre intact!
     expect((await r!.call(w.c, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(0);
-    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(409);
+    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [qPre] })).status).toBe(409);
     expect(r!.db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=?").get(qPre)).toEqual({ state: "queued" });
 
-    // Post-join question IS visible and withdrawn by Cara, while qPre still remains queued.
+    // Post-join question IS visible and withdrawn by Cara, while qPre still remains queued (even if qPre is also passed!).
     const qPost = await w.ask(w.a, "Post-join question");
     expect((await r!.call(w.c, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(1);
-    const done = await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
+    expect((await r!.call(w.c, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestionIds).toEqual([qPost]);
+    const done = await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [qPre, qPost] });
     expect(done.status).toBe(200);
     expect(done.json).toEqual({ ok: true, questions: 1, withdrawn: 1 });
     expect(r!.db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=?").get(qPre)).toEqual({ state: "queued" });
@@ -313,13 +337,13 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
 
     // Archived room returns 409 archived.
     expect((await r!.call(w.c, "PATCH", `/hub/v1/rooms/${w.roomId}`, { archived: true })).status).toBe(200);
-    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(409);
+    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, { questionIds: [qPost] })).status).toBe(409);
 
     // Assistant 1:1 room returns 403 denied.
     const list = (await r!.call(w.c, "GET", "/hub/v1/rooms?v=2")).json.rooms as any[];
     const assistantRoom = list.find(x => x.assistant === true);
     expect(assistantRoom).toBeTruthy();
-    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${assistantRoom.id}/withdraw-waiting`, {})).status).toBe(403);
+    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${assistantRoom.id}/withdraw-waiting`, { questionIds: [qPost] })).status).toBe(403);
 
     // AI app refused directly on HubGroupRooms.
     const core = new HubCore(r!.httpDeps, r!.sql);
@@ -329,7 +353,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
       current: async () => ({ kind: "directory", person: w.cara, sessionId: "s1", admin: false }),
       application: { id: "app-1", clientId: "c1", name: "App", scopes: new Set(["hub.read", "hub.write"]) },
     };
-    await expect(svc.withdrawAllWaiting(appCtx, w.roomId)).rejects.toMatchObject({ code: "denied" });
+    await expect(svc.withdrawAllWaiting(appCtx, w.roomId, { questionIds: [qPost] })).rejects.toMatchObject({ code: "denied" });
     await svc.close();
   });
 });
@@ -479,22 +503,29 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
     expect(oldPg.root.querySelector("[data-rooms-none]")).toBeTruthy();
   });
 
-  it("HubRoomPage shows Withdraw all waiting in ⋯ for managers with danger confirm, and hides for members, archived, or old clients", async () => {
+  it("HubRoomPage shows Withdraw all waiting in ⋯ for managers with danger confirm, snapshots confirmed ids against mid-dialog arrivals, toasts actual withdrawn count, and hides for members, archived, or old clients", async () => {
     let seq = 0;
-    const mountRoom = async (opts: { role: "manager" | "member"; archived?: boolean; waitingQuestions?: number; oldClient?: boolean }) => {
+    const mountRoom = async (opts: { role: "manager" | "member"; archived?: boolean; waitingIds?: string[]; actualWithdrawn?: number; oldClient?: boolean }) => {
       const roomId = `r-m5858-${++seq}`;
-      const calls: string[] = [];
+      const calls: Array<{ id: string; questionIds: string[] }> = [];
+      let listeners: Record<string, (data: any) => void> = {};
+      const wids = opts.waitingIds ?? [];
       const mockClient: any = {
         room: async () => ({
           ok: true,
-          room: { id: roomId, kind: "group", name: "Ops", people: 2, agents: 1, archived: !!opts.archived, ...(opts.role === "manager" ? { waitingQuestions: opts.waitingQuestions ?? 0 } : {}) },
+          room: { id: roomId, kind: "group", name: "Ops", people: 2, agents: 1, archived: !!opts.archived, ...(opts.role === "manager" ? { waitingQuestions: wids.length, waitingQuestionIds: wids } : {}) },
           me: { id: "me-1", role: opts.role },
           members: [{ id: "me-1", kind: "person", name: "Me", role: opts.role }],
           settings: {},
         }),
         roomMessages: async () => ({ ok: true, more: false, messages: [] }),
+        subscribeRooms: (handlers: Record<string, (data: any) => void>) => { listeners = handlers; return () => { listeners = {}; }; },
         markRoomRead: async () => ({ ok: true }),
-        ...(opts.oldClient ? {} : { withdrawAllRoomQuestions: async (id: string) => { calls.push(id); return { ok: true, questions: opts.waitingQuestions ?? 0, withdrawn: opts.waitingQuestions ?? 0 }; } }),
+        ...(opts.oldClient ? {} : { withdrawAllRoomQuestions: async (id: string, questionIds: string[]) => {
+          calls.push({ id, questionIds });
+          const n = opts.actualWithdrawn ?? questionIds.length;
+          return { ok: true, questions: n, withdrawn: n };
+        } }),
       };
       const pg = page({ url: `http://127.0.0.1:19443/ui/hub?room=${roomId}` }); mounted.push(pg);
       (globalThis as any).confirm = undefined;
@@ -503,15 +534,17 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
       await pg.mount(h("div", null,
         h(threadMod.HubRoomPage, { client: mockClient, roomId, listed: { id: roomId, kind: "group", name: "Ops" }, me: { id: "me-1" }, rooms: [], Thread: DummyThread, openRoom() {}, goList() {}, onLeft() {}, onMe() {}, onRead() {} }),
         h(confirm.ConfirmHost, {}),
+        h(toastMod.Toasts, {}),
       ));
       await settle(30);
-      return { pg, calls, roomId, close: async () => { const idx = mounted.indexOf(pg); if (idx >= 0) mounted.splice(idx, 1); await pg.unmount(); pg.restore(); } };
+      return { pg, calls, roomId, emit: (name: string, data: any) => listeners[name]?.(data), close: async () => { const idx = mounted.indexOf(pg); if (idx >= 0) mounted.splice(idx, 1); await pg.unmount(); pg.restore(); } };
     };
 
     const priorConfirm = (globalThis as any).confirm;
     try {
-      // Manager with 4 waiting questions sees Withdraw all waiting last in ⋯, red, with a divider above it, and danger confirm naming 4 + other people's questions.
-      const mgr = await mountRoom({ role: "manager", waitingQuestions: 4 });
+      // Manager with 4 waiting questions opens confirm, a 5th question arrives before Confirm, and 2 had already closed:
+      // only the 4 confirmed ids are sent (not the 5th), and the toast reports the 2 actually withdrawn.
+      const mgr = await mountRoom({ role: "manager", waitingIds: ["q-1", "q-2", "q-3", "q-4"], actualWithdrawn: 2 });
       try {
         fire(mgr.pg.root.querySelector(".hub-room-menu button"), "click");
         await settle(10);
@@ -524,17 +557,24 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
         await settle(15);
         const confirmText = (mgr.pg.document as any).body.textContent;
         expect(confirmText).toContain("Withdraw 4 waiting questions in this room, including those other people asked?");
+        // New waiting question arrives via SSE AFTER the dialog opened and BEFORE the manager confirms.
+        mgr.emit("message.added", {
+          roomId: mgr.roomId,
+          message: { id: "q-5-arrived", roomId: mgr.roomId, sequence: 50, at: 5000, author: { kind: "person", id: "u2", name: "Alex" }, text: "Fresh ask", mentions: ["a1"], ask: { total: 1, answered: 0, working: 1, later: 0 } },
+        });
+        await settle(15);
         fire((mgr.pg.document as any).querySelector("[data-confirm=yes]"), "click");
         await settle(40);
-        expect(mgr.calls).toEqual([mgr.roomId]);
+        expect(mgr.calls).toEqual([{ id: mgr.roomId, questionIds: ["q-1", "q-2", "q-3", "q-4"] }]);
+        expect(mgr.pg.root.querySelector(".toasts").textContent).toContain("Withdrew 2 waiting questions.");
       } finally { await mgr.close(); }
 
       // Ordinary member, archived room, 0 waiting, and old client do NOT see the menu item.
       for (const cfg of [
-        { role: "member" as const, waitingQuestions: 4 },
-        { role: "manager" as const, archived: true, waitingQuestions: 4 },
-        { role: "manager" as const, waitingQuestions: 0 },
-        { role: "manager" as const, waitingQuestions: 4, oldClient: true },
+        { role: "member" as const, waitingIds: ["q-1", "q-2"] },
+        { role: "manager" as const, archived: true, waitingIds: ["q-1", "q-2"] },
+        { role: "manager" as const, waitingIds: [] },
+        { role: "manager" as const, waitingIds: ["q-1", "q-2"], oldClient: true },
       ]) {
         const res = await mountRoom(cfg);
         try {

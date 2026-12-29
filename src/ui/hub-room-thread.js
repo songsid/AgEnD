@@ -665,7 +665,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!d) return "";
     const r = d.room || {};
     const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
-    return `${r.kind || ""}|${r.archived === true}|${r.waitingQuestions ?? ""}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
+    const wids = Array.isArray(r.waitingQuestionIds) ? r.waitingQuestionIds.join(",") : "";
+    return `${r.kind || ""}|${r.archived === true}|${r.waitingQuestions ?? ""}|${wids}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
   };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
@@ -1449,24 +1450,32 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
                   ...(question.ask.total === 1 && nextWithdrawn === 1 ? { reason: "withdrawn" } : {}) } });
             } else if (byOther) live({ ...question, withdrawnByOther: true });
           }
-          if (st.detail?.room && Number.isSafeInteger(st.detail.room.waitingQuestions) && st.detail.room.waitingQuestions > 0) {
-            st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestions: st.detail.room.waitingQuestions - 1 } };
+          if (st.detail?.room) {
+            const prevIds = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => id !== messageId) : undefined;
+            const prevCount = Number.isSafeInteger(st.detail.room.waitingQuestions) ? st.detail.room.waitingQuestions : undefined;
+            if (prevIds !== undefined || (prevCount !== undefined && prevCount > 0)) {
+              st.detail = { ...st.detail, room: { ...st.detail.room,
+                ...(prevIds !== undefined ? { waitingQuestionIds: prevIds, waitingQuestions: prevIds.length } : { waitingQuestions: Math.max(0, prevCount - 1) }) } };
+            }
           }
         }
         changed();
       }
       return result;
     },
-    /** M-5858: room manager withdraws every waiting question visible in this group room. */
-    async withdrawAll() {
+    /** M-5858: room manager withdraws only the confirmed `questionIds` in this group room (newer questions stay waiting). */
+    async withdrawAll(questionIds) {
       if (typeof client.withdrawAllRoomQuestions !== "function") return { ok: false, code: "closed" };
-      const result = await client.withdrawAllRoomQuestions(roomId);
+      const ids = [...new Set((Array.isArray(questionIds) ? questionIds : []).filter((id) => typeof id === "string" && id && !id.startsWith("local:")))];
+      if (!ids.length) return { ok: false, code: "not-open", status: 409 };
+      const idSet = new Set(ids);
+      const result = await client.withdrawAllRoomQuestions(roomId, ids);
       if (st.live && result?.ok) {
         const me = st.detail?.me?.id || meId;
         for (const m of [...st.messages]) {
-          if (m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")) {
+          if (m.answerTo && idSet.has(m.answerTo) && !m.text && (m.stage === "working" || m.stage === "queued")) {
             live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
-          } else if (m.ask && (count(m.ask.working) > 0 || count(m.ask.later) > 0)) {
+          } else if (idSet.has(m.id) && m.ask && (count(m.ask.working) > 0 || count(m.ask.later) > 0)) {
             const byOther = !(m.author?.kind === "person" && m.author.id === me);
             const nextWithdrawn = count(m.ask.withdrawn) + count(m.ask.working) + count(m.ask.later);
             live({ ...m, ...(byOther ? { withdrawnByOther: true } : {}),
@@ -1475,11 +1484,17 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
                 ...(m.ask.total === 1 && nextWithdrawn === 1 ? { reason: "withdrawn" } : {}) } });
           }
         }
-        if (st.detail?.room) st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestions: 0 } };
+        if (st.detail?.room) {
+          const rest = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => !idSet.has(id)) : [];
+          st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestionIds: rest, waitingQuestions: rest.length } };
+        }
         changed();
         void readDetail().then(changed);
       } else if (st.live && (result?.code === "not-open" || result?.status === 409)) {
-        if (st.detail?.room) st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestions: 0 } };
+        if (st.detail?.room) {
+          const rest = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => !idSet.has(id)) : [];
+          st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestionIds: rest, waitingQuestions: rest.length } };
+        }
         changed();
         void readDetail().then(changed);
       }
@@ -2259,20 +2274,34 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       if(r.ok){await store.refresh();toast(t(`hubDirectPosts.${muted?"muted":"unmuted"}`,title));}else toast(t("hubDirectPosts.failed"),false);
     }finally{setMuteBusy(false);}
   }
-  const localWaitingCount = useMemo(() => new Set([...(store.openQuestions?.() || []), ...(store.othersWithdrawable?.() || [])]).size, [store.openQuestions?.(), store.othersWithdrawable?.()]);
-  const serverWaitingCount = Number.isSafeInteger(detail?.room?.waitingQuestions) && detail.room.waitingQuestions >= 0 ? detail.room.waitingQuestions : 0;
-  const waitingCount = Math.max(serverWaitingCount, localWaitingCount);
+  const waitingIds = useMemo(() => {
+    const localSet = new Set([...(store.openQuestions?.() || []), ...(store.othersWithdrawable?.() || [])].filter((id) => typeof id === "string" && id && !id.startsWith("local:")));
+    const ids = new Set();
+    if (Array.isArray(detail?.room?.waitingQuestionIds)) {
+      for (const id of detail.room.waitingQuestionIds) {
+        if (typeof id !== "string" || !id || id.startsWith("local:")) continue;
+        // If this question is already loaded locally and settled, drop it immediately instead of waiting for readDetail().
+        if (store.rawMessage?.(id) && !localSet.has(id)) continue;
+        ids.add(id);
+      }
+    }
+    for (const id of localSet) ids.add(id);
+    return [...ids];
+  }, [detail?.room?.waitingQuestionIds, store.openQuestions?.(), store.othersWithdrawable?.()]);
+  const waitingCount = waitingIds.length;
   const withdrawAllWaiting = async () => {
-    if (withdrawAllBusy || !waitingCount || typeof store.withdrawAll !== "function") return;
-    const message = waitingCount === 1 ? t("hubWithdrawAll.confirmOne") : t("hubWithdrawAll.confirmMany", String(waitingCount));
+    const snapshotIds = [...waitingIds];
+    if (withdrawAllBusy || !snapshotIds.length || typeof store.withdrawAll !== "function") return;
+    const message = snapshotIds.length === 1 ? t("hubWithdrawAll.confirmOne") : t("hubWithdrawAll.confirmMany", String(snapshotIds.length));
     if (!await confirmDialog({ title: t("hubWithdrawAll.confirmTitle"), message,
       confirmLabel: t("hubWithdrawAll.confirmBtn"), cancelLabel: hroom("cancel"), danger: true })) return;
     setWithdrawAllBusy(true);
-    const r = await store.withdrawAll().catch(() => null);
+    const r = await store.withdrawAll(snapshotIds).catch(() => null);
     if (alive.current) setWithdrawAllBusy(false);
     if (r?.ok) {
-      const n = Number(r.questions) || waitingCount;
-      toast(n === 1 ? t("hubWithdrawAll.doneOne") : t("hubWithdrawAll.doneMany", String(n)));
+      const n = Number(r.questions);
+      if (n > 0) toast(n === 1 ? t("hubWithdrawAll.doneOne") : t("hubWithdrawAll.doneMany", String(n)));
+      else toast(t("hubWithdrawAll.none"), false);
       return;
     }
     if (r?.code === "not-open" || r?.status === 409) { toast(t("hubWithdrawAll.none"), false); return; }

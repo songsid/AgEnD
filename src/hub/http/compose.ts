@@ -2022,13 +2022,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
       return send(res, 200, result);
     }
-    // M-5858: room managers withdraw every currently waiting question visible to them in a group room.
+    // M-5858: room managers withdraw only the confirmed waiting question ids visible to them in a group room.
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/withdraw-waiting$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
       signedIn(); csrf();
       const roomId = uuid(r[1]);
       if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
-      return send(res, 200, await guard(() => groupRooms.withdrawAllWaiting(ctx, roomId)));
+      const b = await body();
+      return send(res, 200, await guard(() => groupRooms.withdrawAllWaiting(ctx, roomId, b)));
     }
     // M-4399: the asker withdraws their own open question (it stays; its open answers end). Group rooms and 1:1 chats.
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/withdraw$/))) {

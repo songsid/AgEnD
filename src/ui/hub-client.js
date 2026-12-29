@@ -791,8 +791,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     /** M-4399: take back my own open question (it stays; its open answers end as withdrawn). */
     withdrawRoomQuestion(roomId, messageId) { return call("POST", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}/withdraw`, {}); },
-    /** M-5858: room manager withdraws every open waiting question visible in this group room. */
-    withdrawAllRoomQuestions(roomId) { return call("POST", `/hub/v1/rooms/${id(roomId)}/withdraw-waiting`, {}); },
+    /** M-5858: room manager withdraws only the confirmed waiting question ids visible in this group room. */
+    withdrawAllRoomQuestions(roomId, questionIds) { return call("POST", `/hub/v1/rooms/${id(roomId)}/withdraw-waiting`, { questionIds }); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
     markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },

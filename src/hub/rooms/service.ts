@@ -1100,9 +1100,9 @@ export class HubGroupRooms {
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
       });
       // M-3125: the room takes people's files when this Hub stores files (the 1:1 chat's own attachments-v1 mark).
-      // M-5858: visible waiting-questions count for group room managers (powers "Withdraw all waiting" even past 50 rows).
-      const waitingQuestions = own.role === "manager" && !room.assistant_for && !ctx.application ? this.waitingQuestionCount(db, id, own) : undefined;
-      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}), ...(waitingQuestions !== undefined ? { waitingQuestions } : {}) }, me: { id: own.id, role: own.role }, members:ctx.application?members:[...members,...this.externalRoster(db,id)],
+      // M-5858: visible waiting-question ids for group room managers (powers "Withdraw all waiting" snapshot even past 50 rows).
+      const waitingQuestionIds = own.role === "manager" && !room.assistant_for && !ctx.application ? this.waitingQuestionIds(db, id, own) : undefined;
+      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}), ...(waitingQuestionIds !== undefined ? { waitingQuestions: waitingQuestionIds.length, waitingQuestionIds } : {}) }, me: { id: own.id, role: own.role }, members:ctx.application?members:[...members,...this.externalRoster(db,id)],
         settings: {
           ...(own.role==="manager"&&!ctx.application?{external:gateway.candidates(db,id,this.core.now()).map(a=>({id:a.id,name:a.name,tool:a.tool,owner:a.ownerName,approved:!!a.approved}))}:{}),
           allMention: room.all_mention === 1, membersCanAddOwnAgents: room.members_add_own_agents === 1, historyForNew: room.history_for_new,
@@ -1543,9 +1543,9 @@ export class HubGroupRooms {
       ...(total === 1 && withdrawn === 1 ? { reason: "withdrawn" as const } : total === 1 && failed === 1 ? { reason: "unknown" as const } : total === 1 && blocked === 1 ? { reason: "retired" as const } : {}) };
   }
 
-  /** M-5858: count distinct non-deleted waiting questions visible to `member` in a group room. */
-  private waitingQuestionCount(db: DB, roomId: string, member: MemberRow): number {
-    return (db.prepare(`SELECT COUNT(*) AS n FROM hub_room_posts p
+  /** M-5858: ordered ids of distinct non-deleted waiting questions visible to `member` in a group room (capped at 500). */
+  private waitingQuestionIds(db: DB, roomId: string, member: MemberRow): string[] {
+    return (db.prepare(`SELECT p.id FROM hub_room_posts p
       WHERE p.room_id=? AND p.deleted_at IS NULL
         AND p.sequence>=?
         AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id), p.sequence)>=?
@@ -1554,24 +1554,31 @@ export class HubGroupRooms {
           EXISTS(SELECT 1 FROM hub_room_deliveries d WHERE d.parent_id=p.id AND d.state IN ('queued','sent') AND COALESCE(d.reason_code,'')<>'finished-without-answer')
           OR EXISTS(SELECT 1 FROM hub_room_assistant_calls c WHERE c.parent_id=p.id AND c.state IN ('queued','working'))
           OR EXISTS(SELECT 1 FROM hub_gateway_questions g WHERE g.parent=p.id AND g.state IN ('queued','sent','admitted','delivered','consumed','uncertain'))
-        )`).get(roomId, member.joined_sequence, member.joined_sequence, member.joined_sequence) as { n: number }).n;
+        )
+      ORDER BY p.sequence ASC LIMIT 500`).all(roomId, member.joined_sequence, member.joined_sequence, member.joined_sequence) as { id: string }[]).map(r => r.id);
   }
 
   /**
-   * M-5858: room managers withdraw every currently waiting question visible to them in a non-archived group room.
-   * Interactive person manager only (never AI apps, ordinary members, or non-manager Hub admins). Keeps question text;
-   * retires deliveries, assistant calls and gateway questions via `retireQuestion`; notifies Fleets post-commit.
+   * M-5858: room managers withdraw ONLY the confirmed `questionIds` that are still waiting and visible to them in a
+   * non-archived group room (never newer questions that arrived after the confirm dialog opened). Interactive person
+   * manager only (never AI apps, ordinary members, or non-manager Hub admins). Keeps question text; retires deliveries,
+   * assistant calls and gateway questions via `retireQuestion`; notifies Fleets post-commit; writes one per-question
+   * `room.question-withdrawn` audit row plus one `room.questions-withdrawn-all` row in the same transaction.
    */
-  async withdrawAllWaiting(ctx: HubRequestContext, roomId: string): Promise<{ ok: true; questions: number; withdrawn: number }> {
+  async withdrawAllWaiting(ctx: HubRequestContext, roomId: string, input: unknown): Promise<{ ok: true; questions: number; withdrawn: number }> {
     if (ctx.application) throw new HubProtocolError("denied");
+    const body = validated(z.strictObject({ questionIds: z.array(uuid).min(1).max(500) }), input);
+    const uniqueIds = [...new Set(body.questionIds)];
     const person = await this.who(ctx);
     const done = this.core.atomic((db, tx) => {
       const room = this.room(db, roomId);
       if (room.assistant_for) throw new HubRoomRefusal(403, "denied");
       const member = this.member(db, roomId, person, true);
       if (room.archived) throw new HubRoomRefusal(409, "archived");
+      const placeholders = uniqueIds.map(() => "?").join(",");
       const posts = db.prepare(`SELECT p.* FROM hub_room_posts p
         WHERE p.room_id=? AND p.deleted_at IS NULL
+          AND p.id IN (${placeholders})
           AND p.sequence>=?
           AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id), p.sequence)>=?
           AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=p.answer_to AND original.room_id=p.room_id AND original.sequence>=?))
@@ -1580,7 +1587,7 @@ export class HubGroupRooms {
             OR EXISTS(SELECT 1 FROM hub_room_assistant_calls c WHERE c.parent_id=p.id AND c.state IN ('queued','working'))
             OR EXISTS(SELECT 1 FROM hub_gateway_questions g WHERE g.parent=p.id AND g.state IN ('queued','sent','admitted','delivered','consumed','uncertain'))
           )
-        ORDER BY p.sequence ASC`).all(roomId, member.joined_sequence, member.joined_sequence, member.joined_sequence) as PostRow[];
+        ORDER BY p.sequence ASC`).all(roomId, ...uniqueIds, member.joined_sequence, member.joined_sequence, member.joined_sequence) as PostRow[];
       if (!posts.length) throw new HubRoomRefusal(409, "not-open");
       const sent: { id: string; fleetId: string; roomId: string }[] = [];
       const changedIds = new Set<string>();
