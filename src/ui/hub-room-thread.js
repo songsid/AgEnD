@@ -470,7 +470,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
       Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
     // M-5893: a 1:1 answer right under its question doesn't quote it: it is the line above. With anything between, it does.
-    const followsQuestion = direct && kind === "agent" && !!m.answerTo && quotedId === m.answerTo && previous?.id === quotedId;
+    // The Hub names the question in answerTo while the agent works and in replyTo once it answered: either one counts.
+    const followsQuestion = direct && kind === "agent" && !!quotedId && previous?.id === quotedId && previous.author?.kind === "person";
     const parentInfo = answersByParent.get(m.id);
     const state = askState(askOfIndexed(m, parentInfo)), sourceBadge = kind === "person" && !author.via && author.id && roomId
       ? { kind: "person", id: author.id, room: roomId } : roomSource(author);

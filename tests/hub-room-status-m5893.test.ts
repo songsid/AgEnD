@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import { directMessages } from "../src/hub/rooms/direct-view.js";
 
 const MIN = 60_000, now = Date.now();
 let status: any, thread: any, i18n: any, pg: AppPage | undefined;
@@ -111,6 +112,16 @@ describe("the messages", () => {
     expect(quoted([q("one", 1), a("one", 2), q("two", 3), a("two", 4)])).toEqual([false, false]);
     expect(quoted([q("one", 1), q("two", 2), a("one", 3), a("two", 4)])).toEqual([true, true]);
     expect(quoted([a("one", 3)])).toEqual([true]);                              // its question isn't on this page
+  });
+  it("the same for a 1:1 chat as the Hub itself sends it, while the agent works and once it answered", () => {
+    const room = { id: "r", kind: "direct", state: "active", exposureId: "Notes", exposureName: "Notes", ownerName: "Alex", asker: { issuer: "i", subject: "me" }, ownerAccount: { issuer: "i", subject: "alex" } } as any;
+    const entry = (id: string, at: number, more: Record<string, unknown>) => ({ messageId: id, askedAt: at, question: id, receipt: { at: at + 1, stage: "answered" }, ...more }) as any;
+    const done = directMessages(room, [entry("one", 1, { answer: "Yes." }), entry("two", 3, { answer: "No." })], "Me");
+    expect(done.filter(m => m.author.kind === "agent").map(m => m.replyTo)).toEqual(["one", "two"]);
+    expect(quoted(done)).toEqual([false, false]);
+    expect(quoted([done[0], done[2], done[1], done[3]])).toEqual([true, true]);
+    const open = directMessages(room, [entry("one", 1, { receipt: { at: 2, stage: "consumed" }, startedAt: 2 })], "Me");
+    expect(open.at(-1)).toMatchObject({ answerTo: "one", stage: "working" }); expect(quoted(open)).not.toContain(true);
   });
   it("in a group room every answer says what it answers", () => { expect(quoted([q("one", 1), { ...a("one", 2), id: "x" }], false)).toEqual([true]); });
   it("Copy by the name and the 16px above the box are the Hub's only, for now", () => {
