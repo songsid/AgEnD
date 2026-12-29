@@ -53,6 +53,8 @@ An admitted user can ask an agent to read files, change code or run commands, su
 
 OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode.
 
+In manual mode (`skipPermissions: false`), Grok can create empty files and folders, read files, search, and run read-only commands such as `ls`, `cat` and `git status` without asking. It asks before writing file contents, running other commands or starting a subagent.
+
 For Claude Code, **bypass is enabled by default**: AgEnD passes `--dangerously-skip-permissions` unless `skipPermissions` is explicitly `false`. The flag bypasses Claude's tool permission prompts, so an admitted chat request can lead to host actions without an individual approval.
 
 Set `skipPermissions: false` to omit that flag and use Claude Code's own permission configuration. AgEnD does **not** generate a shell allowlist. In either mode it adds a small guard of its own to Claude Code's shell commands. The guard denies `find` with `-delete` or `-exec rm`, `cd` on a variable that may be empty, and deleting after a `cd` in the same command. It is not a complete denylist, and a command it can't read is allowed. Configure restrictions in the CLI's supported user/project settings, and use OS isolation when you need a host boundary.

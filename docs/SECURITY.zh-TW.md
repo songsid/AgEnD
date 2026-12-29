@@ -51,6 +51,8 @@ AgEnD 防範的對象：
 
 OpenCode 2 預設會直接執行 Shell 指令和存取專案外的檔案。把 `skipPermissions` 設為 `false` 後，這兩種操作都會先要求確認。兩種模式下，AgEnD 都會拒絕偵測到的危險指令。
 
+在手動模式（`skipPermissions: false`）下，Grok 可以直接建立空白檔案和資料夾、讀取檔案、搜尋，以及執行 `ls`、`cat`、`git status` 等唯讀指令。寫入檔案內容、執行其他指令或啟動子 Agent 前，會先詢問你。
+
 對 Claude Code，**預設會繞過權限提示**：除非明確設定 `skipPermissions: false`，AgEnD 都會傳入 `--dangerously-skip-permissions`。這個旗標會繞過 Claude 的工具權限提示，因此獲准進入的聊天請求可能直接觸發主機動作，不再逐項詢問。
 
 設定 `skipPermissions: false` 可移除這個旗標，改用 Claude Code 自己的權限設定。AgEnD **不會**生成 shell 允許名單。兩種模式下，它都會替 Claude Code 的 shell 指令加上自己的小型防護，拒絕這幾種指令：帶 `-delete` 或 `-exec rm` 的 `find`、對可能是空值的變數執行 `cd`，以及在同一個指令裡先 `cd` 再刪除。這不是完整的拒絕名單，它讀不懂的指令會放行。請在 CLI 支援的使用者／專案設定中配置限制；若需要主機層級的邊界，請使用作業系統隔離。
