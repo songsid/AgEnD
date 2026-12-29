@@ -25,6 +25,8 @@ register("lbAnnotate", { en: { open: "Annotate", failed: "The annotation tools c
   "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新整理頁面再試。" } });
 /** The annotation editor, loaded on the first 「標註」 (its module and stylesheet stay out of every other page load). */
 const loadAnnotate = () => import("./image-annotate.js");
+/** M-5830: no editor by then (every connection to the server taken, say): it is said, as a failed load is. */
+const ANNOTATE_WAIT_MS = 10_000;
 /** What is shown: { items: [{ src, name }], index, opener } or null. One per page; the chat that shows it owns it. */
 export const lightboxStore = createStore({ open: null });
 let seq = 0;
@@ -55,7 +57,8 @@ export function openLightbox(links, clicked, annotate = null) {
     thumbs.push(a);
   }
   if (index < 0) return false;
-  // #3727: `annotate` — { targets: [{ key, label, quote(file) }], notice(text) } — only from a chat that can quote.
+  // #3727: `annotate` — { targets: [{ key, label, quote(file) }], notice(text) } — only from a chat that can quote. `notice` must show on top of this
+  // dialog (a toast does): anything in the page is behind it (M-5830).
   lightboxStore.set({ open: { items, thumbs, index, opener: clicked, seq: ++seq, annotate: annotate && annotate.targets?.length ? annotate : null } });
   return true;
 }
@@ -95,13 +98,18 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
   // #3727: the editor's component once 「標註」 has loaded it; while it shows, the viewer's own keys stand aside.
   const [Editor, setEditor] = useState(null);
   const editing = !!Editor;
+  const [loading, setLoading] = useState(false);                 // M-5830: 「標註」 was pressed and its editor is on the way
   const startAnnotate = () => {
+    if (loading) return;
+    let timer = null;
+    const tooLong = new Promise((_, no) => { timer = setTimeout(() => no(new Error("no answer")), ANNOTATE_WAIT_MS); });
+    setLoading(true);
     // M-3168: shown once its stylesheet has arrived too (annotateCssReady settles on load, error or a bounded wait), so the
     // first open paints in its final layout. A module without it (an older cached one) opens as before.
-    loadAnnotate().then((m) => {
+    Promise.race([tooLong, loadAnnotate().then((m) => {
       if (!(m && m.annotateV1 === true && typeof m.AnnotateEditor === "function")) throw new Error("old module");
       return Promise.resolve(typeof m.annotateCssReady === "function" ? m.annotateCssReady() : null).then(() => setEditor(() => m.AnnotateEditor));
-    }).catch(() => annotate?.notice?.(t("lbAnnotate.failed")));
+    })]).catch(() => annotate?.notice?.(t("lbAnnotate.failed"))).finally(() => { clearTimeout(timer); setLoading(false); });
   };
   // M-3210: from the first to the last, no wrap — a chat's pictures are a line, not a ring.
   const step = (d) => setAt((n) => Math.min(items.length - 1, Math.max(0, n + d)));
@@ -205,7 +213,7 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
         <button type="button" class=${`icon-btn lb-fit-width${level && level.mode === "width" ? " on" : ""}`} disabled=${!level} aria-pressed=${level && level.mode === "width" ? "true" : "false"}
           aria-label=${t("chat.lbFitWidth")} title=${t("chat.lbFitWidth")} onClick=${() => zoom.current && zoom.current.fitWidth()}><${Icon} name="fitwidth" /></button>
       </span>
-      ${annotate ? html`<button type="button" class="btn btn-sm lb-annotate" aria-label=${t("lbAnnotate.open")} title=${t("lbAnnotate.open")} onClick=${startAnnotate}><${Icon} name="edit" size=${14} /><span class="lbl">${t("lbAnnotate.open")}</span></button>` : null}
+      ${annotate ? html`<button type="button" class="btn btn-sm lb-annotate" disabled=${loading} aria-busy=${loading ? "true" : undefined} aria-label=${t("lbAnnotate.open")} title=${t("lbAnnotate.open")} onClick=${startAnnotate}><${Icon} name="edit" size=${14} /><span class="lbl">${t("lbAnnotate.open")}</span></button>` : null}
       <a class="btn btn-sm lb-orig" href=${item.src} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${14} /><span class="lbl">${t("chat.lbOpenOriginal")}</span></a>
       <button type="button" class="icon-btn lb-close" ref=${close} aria-label=${t("chat.lbClose")} title=${t("chat.lbClose")} onClick=${onClose}><${Icon} name="close" /></button>
     </div>

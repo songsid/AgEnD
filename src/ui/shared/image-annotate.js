@@ -28,6 +28,9 @@ register("annotate", {
     textField: "Text", textShort: "Type, then Enter", textHint: "Click the picture where the text goes, type it here, then press Enter.", textAdd: "Add",
     close: "Close without sending", loading: "Loading the picture…",
     failedLoad: "The picture could not be loaded for annotating.", failedSave: "The annotated picture could not be made.",
+    notTaken: "The picture couldn't be added to the message. Try again.",
+    moving: "This picture is animated. Without marks, the original is attached.", movingStill: "With marks, a still picture of the frame shown here is attached, not the animation.",
+    movingLost: "This picture is animated. A still picture of the frame shown here is attached.",
     canvas: "Picture to annotate. Choose a tool, then draw on it.",
     zoom: "Zoom", zoomIn: "Zoom in (+)", zoomOut: "Zoom out (−)", zoomFit: "Fit the picture (0)", zoomLevel: "Zoom level: {0}% — fit the picture",
     hand: "Move the picture (H, or hold Space). Two fingers zoom and move it too.",
@@ -39,6 +42,9 @@ register("annotate", {
     textField: "文字", textShort: "輸入後按 Enter", textHint: "先點圖片上要放文字的地方，在這裡輸入，再按 Enter。", textAdd: "加入",
     close: "關閉，不送出", loading: "正在載入圖片…",
     failedLoad: "無法載入這張圖片來標註。", failedSave: "無法產生標註後的圖片。",
+    notTaken: "無法把圖片加入訊息，請再試一次。",
+    moving: "這是動畫圖片。沒有標註時，會附上原本的動畫。", movingStill: "有標註時，會附上目前這一格的靜態圖片，不是動畫。",
+    movingLost: "這是動畫圖片，會附上目前這一格的靜態圖片。",
     canvas: "要標註的圖片。選一個工具，然後在上面畫。",
     zoom: "縮放", zoomIn: "放大（+）", zoomOut: "縮小（−）", zoomFit: "整張圖（0）", zoomLevel: "縮放比例：{0}%，按一下看整張圖",
     hand: "移動圖片（H，或按住空白鍵）。兩指也能縮放和移動。",
@@ -112,6 +118,30 @@ export function annotatedName(name) {
   return `${base}-annotated.png`;
 }
 
+// ── M-5830: animated pictures. A canvas holds one frame, so a quoted GIF was a still picture without a word about it. ──
+/** Formats that never move, by name: they aren't read a second time. */
+const STILL_NAME = /\.(?:png|jpe?g)$/i;
+const ascii = (b, at, n) => String.fromCharCode(...b.subarray(at, at + n));
+/** The type of a picture that moves, from its bytes: a GIF of two frames or more, a WebP whose header says so; else null. */
+export function movingKind(b) {
+  if (/^GIF8[79]a$/.test(ascii(b, 0, 6))) {
+    // Each animated frame has a graphic control block (21 F9 04 … 00) right before its picture or the next block.
+    let frames = 0;
+    for (let i = 13; i + 8 < b.length && frames < 2; i++) if (b[i] === 0x21 && b[i + 1] === 0xf9 && b[i + 2] === 4 && b[i + 7] === 0 && (b[i + 8] === 0x2c || b[i + 8] === 0x21)) frames++;
+    return frames > 1 ? "image/gif" : null;
+  }
+  return b.length > 20 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 8) === "WEBPVP8X" && (b[20] & 2) !== 0 ? "image/webp" : null;
+}
+/** The original file of a picture that moves, { file }; { file: null } for a GIF that couldn't be read again; null for any other. */
+async function readMoving(src, name) {
+  if (STILL_NAME.test(name || "")) return null;
+  try {
+    const r = await fetch(src); if (!r.ok) throw new Error("not read");
+    const b = await r.arrayBuffer(), type = movingKind(new Uint8Array(b));
+    return type ? { file: new File([b], name || `image.${type.slice(6)}`, { type }) } : null;
+  } catch { return /\.gif$/i.test(name || "") ? { file: null } : null; }
+}
+
 /**
  * Prism on #3735: the editor's colours are tokens (tokens.css). A tab whose cached tokens.css predates them would draw
  * transparent swatches and lose the selected tool, so the editor's root sets any of them that resolve to nothing —
@@ -174,6 +204,7 @@ export function AnnotateEditor({ src, name, targets = [], onClose, onError }) {
   const [pct, setPct] = useState(null);
   const [size, setSize] = useState(null);           // { w, h, lw } once the picture has loaded
   const [failed, setFailed] = useState(false);
+  const [moving, setMoving] = useState(null), looked = useRef(Promise.resolve(null));   // M-5830: readMoving's answer, and the promise of it
   const [tool, setTool] = useState("pen");
   const [colour, setColour] = useState(COLOURS[0][1]);
   const [textAt, setTextAt] = useState(null);       // where a text mark goes: [x, y] on the canvas
@@ -192,12 +223,20 @@ export function AnnotateEditor({ src, name, targets = [], onClose, onError }) {
     img.decoding = "async";
     img.onload = () => {
       const { w, h } = canvasSize(img.naturalWidth, img.naturalHeight);
-      base.current = img; setSize({ w, h, lw: strokeWidth(w, h) });
+      // M-5830: a picture that may move is kept as the one frame shown, so what is marked is what is quoted.
+      const frame = STILL_NAME.test(name || "") ? null : document.createElement("canvas");
+      if (frame) { frame.width = w; frame.height = h; frame.getContext("2d").drawImage(img, 0, 0, w, h); }
+      base.current = frame || img; setSize({ w, h, lw: strokeWidth(w, h) });
     };
     img.onerror = () => setFailed(true);
     img.src = src;                                   // the chat's own file: same origin, so the canvas can be read back
     return () => { img.onload = null; img.onerror = null; };
   }, [src]);
+  useEffect(() => {
+    let on = true;
+    setMoving(null); looked.current = readMoving(src, name).then((found) => { if (on) setMoving(found); return found; });
+    return () => { on = false; };
+  }, [src, name]);
   const paint = (extra, forExport = false) => {
     const c = canvas.current, s = size;
     if (!c || !s || !base.current) return;
@@ -334,15 +373,22 @@ export function AnnotateEditor({ src, name, targets = [], onClose, onError }) {
     if (!c || busy) return;
     const op = ++live.current.op, current = () => live.current.alive && live.current.op === op;
     setBusy(true);
+    const give = async (file) => {
+      // The editor's own liveness travels with the file: a target that waits (the other pane's Chat mounting) checks it
+      // at its commit, so closing the editor meanwhile cancels the quote and the attachment there (Prism on #3735 r2).
+      const taken = await target.quote(file, current);
+      if (current()) { if (taken) onClose?.(); else onError?.(t("annotate.notTaken")); }
+    };
     try {
+      // M-5830: nothing marked on a picture that moves: the file itself, not a picture of one frame.
+      const original = hist.current.visible().length ? null : (await looked.current)?.file;
+      if (!current()) return;
+      if (original) { await give(original); return; }
       paint(null, true);                             // without the text cross
       const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
       if (!current()) return;                        // closed or gone while encoding: nothing is added anywhere
       if (!blob) throw new Error("no image");
-      const file = new File([blob], annotatedName(name), { type: "image/png" });
-      // The editor's own liveness travels with the file: a target that waits (the other pane's Chat mounting) checks it
-      // at its commit, so closing the editor meanwhile cancels the quote and the attachment there (Prism on #3735 r2).
-      if (await target.quote(file, current) && current()) onClose?.();
+      await give(new File([blob], annotatedName(name), { type: "image/png" }));
     } catch { if (current()) onError?.(t("annotate.failedSave")); }
     finally { if (live.current.alive) setBusy(false); }
   };
@@ -409,6 +455,7 @@ export function AnnotateEditor({ src, name, targets = [], onClose, onError }) {
         : html`<p class="an-note" role="status">${t("annotate.loading")}</p>`}
     </div>
     <div class="an-actions">
+      ${moving && size ? html`<p class="an-still" role="status">${t(!moving.file ? "annotate.movingLost" : hist.current.visible().length ? "annotate.movingStill" : "annotate.moving")}</p>` : null}
       ${targets.map((target, i) => html`<button type="button" class=${`btn ${i === 0 ? "btn-primary" : ""} an-quote`} disabled=${!size || busy}
         data-target=${target.key} onClick=${() => quote(target)}>${target.label}</button>`)}
     </div>
