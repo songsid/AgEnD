@@ -26,8 +26,8 @@ afterEach(() => { for (const off of offs.splice(0)) off(); N.hubBuildStore.set({
 
 /** A tab on build `own`: its clock, whether it is hidden, and its reloads are the test's. */
 function tab(own: string | null = A) {
-  const at = { now: 0, hidden: false, live: true }, reload = vi.fn();
-  const w = N.createBuildWatch({ own, now: () => at.now, random: () => 0, isHidden: () => at.hidden, isLive: () => at.live, doc: document, reload });
+  const at = { now: 0, hidden: false, live: true, url: "/ui/hub?view=a" }, reload = vi.fn();
+  const w = N.createBuildWatch({ own, now: () => at.now, random: () => 0, isHidden: () => at.hidden, isLive: () => at.live, address: () => at.url, doc: document, reload });
   offs.push(w.stop);
   return { w, at, reload, run: (ms: number) => { for (const end = at.now + ms; at.now < end;) { at.now += 1000; w.check(); } } };
 }
@@ -122,11 +122,12 @@ describe("nothing is lost", () => {
 describe("choices not saved yet", () => {
   const hiddenTab = () => { const t = tab(); t.at.hidden = true; t.w.hear(B); return t; };
   const add = (tag: string, props: Record<string, any> = {}, into: any = document.body) => { const e = document.createElement(tag) as any; for (const [k, v] of Object.entries(props)) if (k === "class") e.className = v; else if (k.startsWith("data-") || k === "type") e.setAttribute(k, v); else e[k] = v; into.appendChild(e); return e; };
-  it("a switch, a radio, a list or a date somebody changed keeps the page until it is gone from it; one only shown doesn't", () => {
+  it("a switch, a radio, a list or a date somebody changed keeps the page until it is gone and the person elsewhere; one only shown doesn't", () => {
     for (const [tag, type] of [["input", "checkbox"], ["input", "radio"], ["input", "date"], ["select", ""]] as const) {
       const t = tab(), el = add(tag, type ? { type } : {});
       fire(el, "change"); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
       expect([type || tag, t.reload.mock.calls.length, t.w.waiting()]).toEqual([type || tag, 0, true]);
+      t.at.url = "/ui/hub?view=b"; t.run(MIN); expect(t.reload).not.toHaveBeenCalled();       // elsewhere, but still on the page
       el.remove(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
       t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
       const shown = add(tag, type ? { type } : {}), u = hiddenTab(); u.run(31_000); shown.remove();
@@ -142,7 +143,8 @@ describe("choices not saved yet", () => {
     ]) {
       const t = tab(), form = add("form"); act(form); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
       expect(t.reload).not.toHaveBeenCalled();
-      form.remove(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+      form.remove(); t.run(20 * MIN); expect(t.reload).not.toHaveBeenCalled();                 // a later step may hold its draft
+      t.at.url = "/ui/hub?view=b"; t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
       t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
     }
   });
@@ -158,6 +160,38 @@ describe("choices not saved yet", () => {
     expect(t.reload).not.toHaveBeenCalled();
     form.setAttribute("data-unsaved", "false"); t.run(1000); form.remove();
     expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("in a dialog it counts while that is open; closed, the tab is free", () => {
+    const t = tab(), dialog = add("dialog"); dialog.setAttribute("open", ""); fire(add("input", { type: "checkbox" }, add("form", {}, dialog)), "change");
+    t.at.hidden = true; t.w.hear(B); t.run(20 * MIN); expect(t.reload).not.toHaveBeenCalled();
+    dialog.remove(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("nothing keeps a form that left the page: weeks without an update don't add up", () => {
+    const kept: any[] = [], RealSet = globalThis.Set;
+    (globalThis as any).Set = class extends RealSet<any> { add(v: any) { if (v?.nodeType) kept.push(v); return super.add(v); } };
+    try { tab(); for (let i = 0; i < 5; i++) { const form = add("form"); fire(add("input", { type: "checkbox" }, form), "change"); form.remove(); } } finally { globalThis.Set = RealSet; }
+    expect(kept).toEqual([]);
+  });
+  it("a new role in three steps: its draft holds the tab after its first form is gone, until it is cancelled", async () => {
+    const { RoleWizard } = await import("/ui/js/hub-role-forms.js") as any;
+    const view = { policy: { state: "enabled", rolesActive: true, roles: [], assignments: [], denies: [] } }, role = { id: "r1", kind: "custom", name: "", description: "", permissions: [], defaultMaxFleets: 0 };
+    const wizard = (checked: any = null) => h(RoleWizard, { view, role, checked, busy: false, onCheck: () => {}, onApply: () => {}, onBack: () => {}, onCancel: () => {} });
+    const t = tab(); await p.mount(wizard()); await settle();
+    const name = p.root.querySelector("input") as any; name.value = "Room helper"; fire(name, "input"); await settle();
+    fire(p.root.querySelector("form") as any, "submit"); await settle();
+    expect(p.root.querySelector("form")).toBeNull(); expect(p.root.querySelector(".hub-role-editor")).not.toBeNull();
+    t.at.hidden = true; t.w.hear(B); t.run(20 * MIN); expect(t.reload, "permissions").not.toHaveBeenCalled();
+    t.at.url = "/ui/hub?view=roles&step=2"; t.run(MIN); expect(t.reload, "another address").not.toHaveBeenCalled();
+    await p.mount(wizard({ policy: { ...view.policy, roles: [{ ...role, name: "Room helper" }] }, impact: {} })); await settle();
+    expect(p.root.querySelector("[data-role-review]")).not.toBeNull(); t.run(20 * MIN); expect(t.reload, "review").not.toHaveBeenCalled();
+    await p.unmount(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("cancelled at the address where it was begun, a role's draft frees the tab at once", async () => {
+    const { RoleWizard } = await import("/ui/js/hub-role-forms.js") as any;
+    const view = { policy: { state: "enabled", rolesActive: true, roles: [], assignments: [], denies: [] } }, role = { id: "r1", kind: "custom", name: "", description: "", permissions: [], defaultMaxFleets: 0 };
+    const t = tab(); await p.mount(h(RoleWizard, { view, role, checked: null, busy: false, onCheck: () => {}, onApply: () => {}, onBack: () => {}, onCancel: () => {} })); await settle();
+    const name = p.root.querySelector("input") as any; name.value = "Room helper"; fire(name, "input"); await settle();
+    await p.unmount(); t.at.hidden = true; t.w.hear(B); t.run(31_000); expect(t.reload).toHaveBeenCalledTimes(1);
   });
   it("Settings → Email: a switch changed holds the tab; put back, or saved, it goes; a save that failed still holds it", async () => {
     const { HubEmailPreferences } = await import("/ui/js/hub-email.js") as any;
