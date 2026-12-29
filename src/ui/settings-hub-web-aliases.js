@@ -15,11 +15,12 @@ register("hubWebAliases", {
     external: "External addresses",
     externalHint: "Addresses that can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Links the Hub makes keep using the Hub address.",
     hostHeader: "In your tunnel or proxy, don't change the Host header (httpHostHeader in cloudflared). If it's changed to the Hub address, the Hub can't tell that a visitor comes from outside.",
+    ownOutside: "If people outside open the Hub address itself through Cloudflare, they can't get in while any of these switches is on. First make an office name the Hub address, then list the Cloudflare hostname here.",
     onlyProxy: "Email verification works only when visitors come through a tunnel or web proxy that uses this address. Forwarding a router port straight to the Hub bypasses it.",
-    verify: "Require email verification", verifyHint: "A new browser must first enter a code sent to the person's company email. Then the normal sign-in appears.",
+    verify: "Require email verification", verifyHint: "A new browser must first enter a code sent to the person's company email. Then the sign-in page appears.",
     noEmail: "Set up Hub email first: open the Hub, then Administration → This Hub → Email. Without it, the Hub can't send codes.",
     stopped: "Turn on Run this Hub first, so AgEnD can check the Hub's email.",
-    addOff: "Email verification will be off for this address until Hub email is set up.", addOffButton: "Add without email verification",
+    addOff: "Email verification will be off for {0} until Hub email is set up.", addOffButton: "Add without email verification",
     askOn: "Turn on email verification for {0}? Everyone who uses this address needs a code and has to sign in again.",
     askOff: "Turn off email verification for {0}? Anyone on the internet can then open its sign-in page.",
     turnOn: "Turn on", turnOff: "Turn off", cancel: "Cancel",
@@ -42,11 +43,12 @@ register("hubWebAliases", {
     external: "外部位址",
     externalHint: "從網際網路可以連到的位址，例如 Cloudflare 主機名稱。只能列出專門給這個 Hub 用、每個路徑都指向這個 Hub 的主機名稱。Hub 產生的連結仍使用 Hub 位址。",
     hostHeader: "請不要在通道或代理中更改 Host 標頭（cloudflared 的 httpHostHeader）。如果改成 Hub 位址，Hub 就無法分辨訪客來自外部。",
+    ownOutside: "如果外部的人是經由 Cloudflare 開啟 Hub 位址本身，只要這裡有任何開關開啟，他們就無法進入。請先把 Hub 位址改成公司內部的名稱，再把 Cloudflare 主機名稱加到這裡。",
     onlyProxy: "只有訪客經由使用這個位址的通道或網頁代理連進來時，電子郵件驗證才有效。如果把路由器的連接埠直接轉發到 Hub，就會繞過驗證。",
     verify: "需要電子郵件驗證", verifyHint: "新的瀏覽器必須先輸入寄到公司信箱的驗證碼，才會出現一般的登入畫面。",
     noEmail: "請先設定 Hub 的電子郵件：開啟 Hub，前往「管理 → 這個 Hub → 電子郵件」。沒有設定時，Hub 無法寄送驗證碼。",
     stopped: "請先開啟「執行這個 Hub」，AgEnD 才能檢查 Hub 的電子郵件設定。",
-    addOff: "在設定好 Hub 的電子郵件之前，這個位址不會要求電子郵件驗證。", addOffButton: "新增，暫不要求電子郵件驗證",
+    addOff: "在設定好 Hub 的電子郵件之前，{0} 不會要求電子郵件驗證。", addOffButton: "新增，暫不要求電子郵件驗證",
     askOn: "要為 {0} 開啟電子郵件驗證嗎？使用這個位址的每個人都需要驗證碼，並重新登入。",
     askOff: "要為 {0} 關閉電子郵件驗證嗎？關閉後，網際網路上的任何人都能開啟它的登入頁面。",
     turnOn: "開啟", turnOff: "關閉", cancel: "取消",
@@ -173,7 +175,7 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   ${card("external", html`${view.external.length ? html`<ul class="hub-alias-list">${view.external.map((x) => html`<li key=${x.origin} class="hub-external"><div class="hub-external-head"><code>${shownAddress(x.origin)}</code>
         ${remove("external", x.origin, { external: view.external.filter((y) => y.origin !== x.origin) })}</div>${switchOf(x)}</li>`)}</ul>` : html`<p class="note">${copy("none")}</p>`}
     ${view.external.length < max ? html`<${AddAddress} busy=${busy || !!ask?.add && view.email === "no-email"} onAdd=${addExternal} />` : null}
-    ${ask?.add ? view.email === "no-email" ? confirm(copy("addOff"), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
+    ${ask?.add ? view.email === "no-email" ? confirm(copy("addOff", shownAddress(ask.origin)), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
     <small class="note">${copy("limit", max)}</small>${answer("external")}
-    <p class="note">${copy("hostHeader")}</p><p class="note">${copy("onlyProxy")}</p>`)}`;
+    <p class="note">${copy("ownOutside")}</p><p class="note">${copy("hostHeader")}</p><p class="note">${copy("onlyProxy")}</p>`)}`;
 }

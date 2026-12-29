@@ -48,6 +48,16 @@ export function isPublicAddress(value: string | undefined): boolean {
   return !!at && !PRIVATE.check(at.ip, at.family) && !LOCAL.check(at.ip, at.family);
 }
 
+/** Who a request counts as for the code limits: an IPv4 address, or an IPv6 address's /64, which is what one connection gets. */
+export function networkOf(value: string | undefined): string {
+  const at = plainIp(value);
+  if (!at) return value ? "other" : "";
+  if (at.family === "ipv4") return at.ip;
+  const [head = "", tail] = at.ip.split("::"), groups = (text: string) => text ? text.split(":").flatMap(x => x.includes(".") ? ["0", "0"] : [x]) : [];
+  const first = groups(head), last = groups(tail ?? ""), all = tail === undefined ? first : [...first, ...Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0"), ...last];
+  return `${all.slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(":")}::/64`;
+}
+
 /** `host[:port]` as an https origin (no case, no default port), or null when it isn't a plain host name. */
 function originOf(name: string): string | null {
   if (!name || name.length > 300 || /[^A-Za-z0-9.:_[\]-]/.test(name)) return null;

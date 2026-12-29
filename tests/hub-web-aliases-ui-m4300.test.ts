@@ -62,7 +62,7 @@ describe("the Hub's internal and external addresses", () => {
   it("without Hub email adds an address only by the button that says so, and offers no switch to turn on", async () => {
     const f = await fixture({ email: "no-email", external: { [A]: "off" } });
     expect(f.row(A).querySelector("input").disabled).toBe(true); expect(f.row(A).textContent).toContain("Set up Hub email first");
-    await f.add("external", "b.example.org"); expect(f.sent()).toEqual([]); expect(f.card("external").textContent).toContain("Email verification will be off for this address until Hub email is set up.");
+    await f.add("external", "b.example.org"); expect(f.sent()).toEqual([]); expect(f.card("external").textContent).toContain("Email verification will be off for b.example.org until Hub email is set up.");
     await f.press("Add without email verification"); expect(f.sent()).toEqual([lists({ [A]: "off", [B]: "unset" })]);
   });
   it("while the Hub isn't running adds no external address, and says why", async () => {

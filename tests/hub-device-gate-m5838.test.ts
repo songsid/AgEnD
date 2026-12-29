@@ -102,7 +102,7 @@ it("answers every kind of account the same, before the directory is asked, and m
   for (const [i, b] of browsers.entries()) for (let n = 0; n < 6; n++) (seen[i] as unknown[]).push(strip(await b.post("/hub/device/code", { code: "nope", to: "/" })));
   for (const other of seen.slice(1)) expect(other).toEqual(seen[0]);
   expect(w.lookup).toHaveBeenCalledTimes(4); expect(w.smtp.received.map(m => m.to)).toEqual([expect.stringContaining("anna@")]);
-  expect(w.r.http.deviceGate.failures).toEqual({ unknownNames: 2, recent: [expect.objectContaining({ login: "plain", reason: "no-address", origin: OUT })] });
+  expect(w.r.http.deviceGate.failures).toEqual({ unknownNames: 2, limitsFullAt: null, recent: [expect.objectContaining({ login: "plain", reason: "no-address", origin: OUT })] });
 });
 it("ends a code after five wrong tries, and asks for a new one", async () => {
   const w = await world(), b = w.browser(); await b.post("/hub/device", { login: "anna", to: "/" });
@@ -161,6 +161,20 @@ it("leaves the Hub's own address alone, refuses unlisted ones without naming any
   for (const headers of [{ Host: "tunnel.example.net" }, { Host: own, "CF-Ray": "x" }]) { const a = await b.visit("/ui/hub", headers); expect(a.status).toBe(403); expect(a.text).not.toContain(own); expect(a.text).not.toContain(HOST); }
   expect((await b.api("GET", "/hub/v1/session", { Host: "tunnel.example.net" })).text).toBe('{"code":"address"}');
 });
+it("binds a sign-in to the address the request came to, whatever its Origin header says", async () => {
+  const w = await world(), office = "https://office.example.test", second = "https://second.example.org", own = w.r.httpDeps.config.webOrigin;
+  (w.r.httpDeps as { config: unknown }).config = Object.freeze({ ...w.r.httpDeps.config, webInternal: [office], webAliases: [OUT, second], deviceGates: [OUT] }); await w.r.restartHttp();
+  const b = await w.register(), asked = vi.spyOn(w.r.directory, "signIn"), rows = () => (w.r.db.prepare("SELECT count(*) AS n FROM hub_sessions").get() as { n: number }).n, before = rows();
+  const as = (origin: string, login: string, password: string) => b.api("POST", "/hub/v1/session", { "Content-Type": "application/json", Origin: origin }, JSON.stringify({ login, password }));
+  for (const origin of [own, office, second, "null", "https://evil.example.net"]) for (const password of ["pw-ben", "wrong"]) {
+    const a = await as(origin, "ben", password); expect([a.status, a.text], `${origin} ${password}`).toEqual([403, '{"code":"cross-site"}']); expect(a.headers["set-cookie"]).toBeUndefined();
+  }
+  expect((await as(own, "anna", "pw-anna")).status).toBe(403); expect(asked).not.toHaveBeenCalled(); expect(rows()).toBe(before);
+  expect((await b.api("GET", "/hub/v1/session", { Origin: own })).status).toBe(403);
+  const upgrade = (origin?: string) => w.r.http.deviceGate.admits({ url: "/", rawHeaders: ["Host", HOST], socket: { remoteAddress: "127.0.0.1" }, headers: { cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; "), ...(origin ? { origin } : {}) } } as never);
+  expect([upgrade(OUT), upgrade(), upgrade(own)]).toEqual([true, true, false]);
+  expect(JSON.parse((await as(OUT, "ben", "pw-ben")).text)).toEqual({ code: "device-account" }); expect((await as(OUT, "anna", "pw-anna")).status).toBe(200);
+});
 it("writes one log line a minute for each kind of refusal, not one per request", async () => {
   const w = await world(), lines: [string, unknown][] = []; w.r.httpDeps.log = (_level: unknown, text: string, more: unknown) => { if (/address/.test(text)) lines.push([text, more]); }; await w.r.restartHttp();
   const go = (n: number, headers: Record<string, string>) => Promise.all(Array.from({ length: n }, () => w.browser().visit("/", headers)));
@@ -195,7 +209,7 @@ it("lists a person's own registered browsers and lets them remove one; an admini
 
   const admin = await w.r.signIn("admin"), all = (q: string) => w.r.call(admin, "POST", "/hub/v1/admin/browsers", { q });
   expect(root).not.toBe(OUT); const everyone = JSON.parse((await all("")).text);
-  expect(everyone.browsers.map((x: { login: string }) => x.login).sort()).toEqual(["anna", "ben"]); expect(everyone).toMatchObject({ more: false, unknownNames: 1, failed: [{ login: "plain", address: OUT, reason: "no-address" }] });
+  expect(everyone.browsers.map((x: { login: string }) => x.login).sort()).toEqual(["anna", "ben"]); expect(everyone).toMatchObject({ more: false, unknownNames: 1, limitsFullAt: null, failed: [{ login: "plain", address: OUT, reason: "no-address" }] });
   expect(JSON.stringify(everyone)).not.toContain("nobody-here");
   expect(JSON.parse((await all("BEN")).text).browsers.map((x: { id: string }) => x.id)).toEqual([other]); expect(JSON.parse((await all("100%")).text).browsers).toEqual([]);
   expect((await all("x".repeat(65))).status).toBe(400);

@@ -76,6 +76,15 @@ it("keeps every table within its size, answers as for any limit, and recovers", 
   w.clock.now += 10 * MIN; expect(w.ask("anna").ok).toBe(true); expect(w.codes.size).toBe(1);
   const uses = new BoundedUses(2, 100, 3);
   for (const key of ["a", "b", "c"]) { expect(uses.allows(key, 0)).toBe(true); uses.add(key, 0); }
-  expect(uses.allows("d", 50)).toBe(false); expect(uses.allows("a", 50)).toBe(true); uses.add("a", 50); expect(uses.allows("a", 60)).toBe(false);
-  expect(uses.allows("d", 100)).toBe(true); uses.add("d", 100); expect(uses.size).toBe(2);
+  expect(uses.allows("a", 50)).toBe(true); uses.add("a", 50); expect(uses.allows("a", 60)).toBe(false);
+  expect(uses.allows("d", 60)).toBe(true); uses.add("d", 60); expect(uses.size).toBe(3); expect(uses.allows("a", 60)).toBe(false);   // "b", used longest ago, made room
+  uses.add("e", 100); expect(uses.size).toBe(3); uses.add("f", 160); expect(uses.size).toBe(2);
+});
+it("a flood of new names from new networks doesn't lock a new person out, and the administrator is told", () => {
+  const w = world(); w.got("early", "home"); expect(w.codes.fullAt).toBeNull();
+  for (let i = 0; i < DEVICE_CODE.keys; i++) { w.clock.now += 301; if (!w.ask(`flood${i}`).ok) throw Error(`refused at ${i}`); }
+  expect(w.codes.fullAt).toBe(w.clock.now); expect(w.ask("newcomer").ok).toBe(true); expect(w.ask("early", "home").ok).toBe(true);
+  // What one person gets by email is still limited by their own counter, whatever the typed-name counters forgot.
+  for (let i = 0; i < 20; i++) { w.clock.now += 61_000; expect(w.codes.belongsTo(w.got("anna").ticket, anna, "anna").ok).toBe(true); w.clock.now += 1; }
+  w.clock.now += 24 * HOUR; expect(w.codes.fullAt).toBeNull();
 });

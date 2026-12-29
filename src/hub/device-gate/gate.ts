@@ -10,7 +10,7 @@ import { readBoundedWebBody } from "../../web-body.js";
 import type { HubCore } from "../http/core.js";
 import type { HubEmail } from "../email/service.js";
 import { line } from "../email/notice.js";
-import { hubAddressOf, safeReturnPath, type HubAddressDecision, type HubAddressRules } from "./address.js";
+import { hubAddressOf, safeReturnPath, type HubAddressDecision, type HubAddressRules, networkOf } from "./address.js";
 import { DEVICE_CODE, DeviceCodes } from "./codes.js";
 import { browserName, hubClearDeviceCookie, hubClearTicketCookie, hubDeviceCookie, hubDeviceCookieName, hubDevices, hubDeviceTicketCookieName, hubTicketCookie, readNamedCookie, type HubDevice } from "./devices.js";
 import { askPage, codeMail, codePage, gateLang, refusedPage, type GateLang, type GateNote } from "./page.js";
@@ -49,18 +49,24 @@ export class HubDeviceGate {
   /** Whether a switch may be turned on: without email nobody could get a code. */
   emailReady(): boolean { return this.core.live() && this.email?.canSendCodes() === true; }
   /** What an administrator can see: codes that couldn't be sent, and how many names matched no account (never which). */
-  get failures(): { readonly recent: readonly DeviceGateFailure[]; readonly unknownNames: number } { return { recent: [...this.failed], unknownNames: this.unknown }; }
+  get failures(): { readonly recent: readonly DeviceGateFailure[]; readonly unknownNames: number; readonly limitsFullAt: number | null } { return { recent: [...this.failed], unknownNames: this.unknown, limitsFullAt: this.codes.fullAt }; }
   /** The pass this browser holds at the gated address it is on, for the sign-in page's line. */
   current(req: IncomingMessage): HubDevice | null {
     const at = this.where(req);
     return at.kind === "gate" ? this.device(req, at.origin) : null;
   }
 
+  /** The gated address this request came to, by the gate's own reading of its names; null anywhere else. A sign-in there is bound to
+   *  this, never to the Origin header alone: anything but a browser writes that header itself (Fable). */
+  gatedAddress(req: IncomingMessage): string | null { const at = this.where(req); return at.kind === "gate" ? at.origin : null; }
+  /** At a gated address, a request that says it was made by a page of another address. Browsers never do this for the Hub's own pages. */
+  private foreign(req: IncomingMessage, origin: string) { return req.headers.origin !== undefined && req.headers.origin !== origin; }
+
   /** A WebSocket upgrade: only an address without a gate, or a browser with a pass. */
   admits(req: IncomingMessage): boolean {
     const at = this.where(req);
     this.note(at);
-    return at.kind === "open" || at.kind === "gate" && this.device(req, at.origin) !== null;
+    return at.kind === "open" || at.kind === "gate" && !this.foreign(req, at.origin) && this.device(req, at.origin) !== null;
   }
 
   /** True: answered here. False: the request goes on to the Hub. */
@@ -74,6 +80,7 @@ export class HubDeviceGate {
       if (visit) this.page(res, 403, refusedPage(lang)); else this.json(res, 403, "address");
       return true;
     }
+    if (this.foreign(req, at.origin)) { this.json(res, 403, "cross-site"); return true; }
     const device = this.device(req, at.origin), post = req.method === "POST" && /^\/hub\/device(?:\/(?:code|again|forget))?$/.test(url.pathname);
     if (!post) {
       if (device) return false;
@@ -123,7 +130,8 @@ export class HubDeviceGate {
     const login = (form.get("login") ?? "").trim();
     if (!login || login.length > 256) return this.page(res, 401, askPage(lang, to));
     // Decided from what was typed and where it came from. The directory is asked only after the answer has gone out.
-    const network = `${req.socket?.remoteAddress ?? ""}\n${String(req.headers["cf-connecting-ip"] ?? "").slice(0, 64)}`;
+    const network = `${networkOf(req.socket?.remoteAddress)}\n${networkOf(String(req.headers["cf-connecting-ip"] ?? ""))}`;
+    if (this.waiting.length >= WAITING) this.codes.noteFull();
     const asked = this.waiting.length >= WAITING ? { ok: false as const } : this.codes.request({ origin, login, network, previous: this.ticket(req) });
     if (!asked.ok) return this.page(res, 429, askPage(lang, to, "later"));
     this.go(res, to, [hubTicketCookie(hubId, asked.ticket, DEVICE_CODE.lifeMs)]);

@@ -107,6 +107,10 @@ addresses in each list, and links the Hub makes keep using the Hub address.
 - Turning a switch on makes everyone who uses that address get a code and sign in again.
 - **In the tunnel or proxy, never change the Host header** (`httpHostHeader` in cloudflared). If it names the Hub address,
   the Hub can't tell that a visitor comes from outside.
+- **The Hub address itself must not be the Cloudflare hostname.** While any switch is on, people who open the Hub address
+  through Cloudflare are refused. If the Hub address is that hostname today, do this before turning a switch on: make an
+  office name the Hub address ([Changing the Hub's address](#changing-the-hubs-address)), then list the Cloudflare hostname
+  under External addresses.
 - **Use a tunnel or a web proxy, never a router port forwarded straight to the Hub.** Raw forwarding bypasses the email
   verification.
 - While any switch is on, an address in neither list is refused. The Hub's own private IP address still works from the
@@ -120,7 +124,8 @@ couldn't be sent and why. Removing a browser signs it out, and it needs a new co
 
 - "No code arrives" → check junk mail, then **Administration → This Hub → Registered browsers → Codes that weren't sent**:
   no company email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.
-- "This address can't be used" → the visitor's address is in neither list, or the tunnel changes the Host header.
+- "This address can't be used" → the visitor's address is in neither list, the tunnel changes the Host header, or
+  they opened the Hub address itself through Cloudflare (see above).
 
 ## Changing the Fleet connection address
 

@@ -31,7 +31,7 @@ On an external address with its switch on, a new browser gets one page: it asks 
 | Every name is one external address, switch on | the gate |
 | Every name is one external address, switch off | no gate |
 | Every name is the Hub address or one internal address, no Cloudflare header | no gate |
-| The Hub address or an internal address, with `CF-Connecting-IP` or `CF-Ray` | refused: the tunnel rewrites Host |
+| The Hub address or an internal address, with `CF-Connecting-IP` or `CF-Ray` | refused: the tunnel rewrites Host, or the Hub address itself is on Cloudflare |
 | One unlisted name that is itself a private IPv4 or loopback address, from a private or loopback connection, no forwarding or Cloudflare header | no gate |
 | Any other unlisted name, no name, or names that differ | refused |
 
@@ -39,6 +39,8 @@ On an external address with its switch on, a new browser gets one page: it asks 
 - Cloudflare doesn't promise its headers on every request, so they only refuse, warn and sort visitors for limits. They never let anyone in.
 - An address without a gate that is reached from a public network address, directly or by a forwarding header, is let through and reported once per start in Needs you.
 - Refusal pages name no address.
+- An owner whose Hub address is their Cloudflare hostname has to change that first: an office name as the Hub address, the hostname as an external address. Settings and the guide say so.
+- At a gated address, a request whose `Origin` header names another address is refused, upgrades included. A sign-in is bound to the address the gate read, never to `Origin` alone: anything but a browser writes that header itself.
 
 Without a pass, a page visit gets the gate page (401) and everything else gets `401 {"code":"device-required"}`: assets, `/mcp`, company join and email links included. An open Hub tab reloads when it sees that, at most once a minute.
 
@@ -57,16 +59,19 @@ Without a pass, a page visit gets the gate page (401) and everything else gets `
 | Per network address | 20 an hour |
 | Lookups | 2 at a time, 50 waiting |
 
-Codes and counters are in memory with fixed sizes (2,000 waiting codes, 20,000 counters). When one is full the answer is "try again later". Someone can use up another person's 20 codes for a day. That blocks registering a new browser, not the registered ones.
+A network address is an IPv4 address or an IPv6 /64, together with the one Cloudflare names.
+
+Codes and counters are in memory with fixed sizes. With 2,000 codes waiting the answer is "try again later", so a flood of more than about three requests a second keeps new browsers out while it lasts. A full table of 20,000 counters forgets the one used longest ago, so a flood has no effect afterwards. What a person gets by email is still limited by their own counter. The administrator sees when a limit was last full. Someone can use up another person's 20 codes for a day. That blocks registering a new browser, not the registered ones.
 
 The gate's pages have no script and load nothing. Their Referrer-Policy is `same-origin`, not `no-referrer`: with `no-referrer` a browser posts the forms with `Origin: null`, and the same-address check would refuse every person.
 
 ## 5. The pass
 
 - `hub_devices` keeps the SHA-256 of a 256-bit random value, the person's directory id, account name, address, a browser name from a fixed list, and times. No fingerprint and no network address. `hub_session_devices` ties a sign-in to its pass.
-- **It belongs to one account.** Another account is refused by directory identity before the password goes to the directory, and that counts toward no limit.
+- **It belongs to one account.** Another account is refused by directory identity before the password goes to the directory, and that counts against the pass (five in five minutes), never against that account.
 - It ends after 90 days without use, when it is removed, or when its address leaves the list. The sign-ins made with it end too, open event streams included: they close at the moment of removal. A page left open then finds its next connection refused, asks why, and loads the gate's page, so nothing stays on a screen nobody touches.
 - A sign-in at a gated address without a live pass is not valid. That is why turning a switch on makes people sign in again.
+- A session made at another of the Hub's addresses works at a gated address beside a live pass, also when it is another account's. Only something other than a browser can bring one there, because cookies belong to one host name. It was made with that account's password at an address the person could already reach.
 - The cookie is `__Host-`, HttpOnly and SameSite=Lax. With Strict, following a link from another site would show the gate to a registered browser. The pass signs nobody in, and the session cookie stays Strict.
 
 ## 6. Who sees what

@@ -1,6 +1,6 @@
 /** M-5838 (#6110): which address a request came in on. Every name in it must agree; anything unclear is refused. */
 import { describe, expect, it } from "vitest";
-import { hubAddressOf, isPrivateAddress, isPublicAddress, safeReturnPath, type HubAddressRules } from "../src/hub/device-gate/address.js";
+import { hubAddressOf, isPrivateAddress, isPublicAddress, safeReturnPath, type HubAddressRules, networkOf } from "../src/hub/device-gate/address.js";
 
 const HUB = "https://hub.corp.example.com:8443", OFFICE = "https://office.example.com", OUT = "https://hub.example.org", OPEN = "https://open.example.org";
 const rules: HubAddressRules = { webOrigin: HUB, internal: [OFFICE], external: [OUT, OPEN], gated: [OUT] };
@@ -63,4 +63,10 @@ describe("which address", () => {
 it("goes back only to a path on this address", () => {
   for (const path of ["/", "/ui/hub?room=1", "/ui/hub/exposures#x"]) expect(safeReturnPath(path)).toBe(path);
   for (const path of ["//evil.example", "/\\evil.example", "\\\\evil", "https://evil.example", "ui/hub", "/a\r\nSet-Cookie: x", "/" + "a".repeat(3000), "", null, 7]) expect(safeReturnPath(path), String(path).slice(0, 30)).toBe("/");
+});
+it("counts an IPv6 connection by its /64 and an IPv4 one by its address", () => {
+  for (const same of ["2001:db8:1:2::1", "2001:DB8:1:2:ffff:ffff:ffff:ffff", "2001:0db8:0001:0002:0:0:0:9"]) expect(networkOf(same)).toBe("2001:db8:1:2::/64");
+  expect(networkOf("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64"); expect(networkOf("2001:db8::1")).toBe("2001:db8:0:0::/64"); expect(networkOf("::1")).toBe("0:0:0:0::/64");
+  expect([networkOf("203.0.113.7"), networkOf("::ffff:203.0.113.7")]).toEqual(["203.0.113.7", "203.0.113.7"]);
+  expect([networkOf(undefined), networkOf(""), networkOf("made up"), networkOf("something else")]).toEqual(["", "", "other", "other"]);
 });

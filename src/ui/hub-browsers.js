@@ -15,7 +15,7 @@ register("hubBrowsers", {
     search: "Search registered browsers", placeholder: "Name or address", more: "Showing the {0} most recently used. Search to find others.",
     remove: "Remove", removeOf: "Remove {0}", ask: "Remove “{0}”?", note: "It's signed out right away. To come back, it needs a new code.", noteThis: "This is the browser you're using. You'll be signed out right away, and it needs a new code to come back.",
     removed: "“{0}” was removed.", removeFailed: "The browser couldn't be removed. Try again.", failed: "Couldn't load the registered browsers.",
-    codes: "Codes that weren't sent", codesNote: "Since the Hub last started.", noCodes: "None.", names: "Requests with a name that matches no account: {0}",
+    codes: "Codes that weren't sent", codesNote: "Since the Hub last started.", noCodes: "None.", names: "Requests with a name that matches no account: {0}", full: "Very many codes were requested, and a limit was full at {0}. Some people may have been asked to try again later.",
     "no-address": "This account has no company email.", limit: "This account reached the limit of 20 codes a day.", directory: "The company directory didn't answer.", email: "The email couldn't be sent. Check the Email card.",
     registeredFor: "This browser is registered for {0}.", other: "Use another account",
   },
@@ -27,7 +27,7 @@ register("hubBrowsers", {
     search: "搜尋已登記的瀏覽器", placeholder: "姓名或位址", more: "只顯示最近使用的 {0} 個。請用搜尋找其他瀏覽器。",
     remove: "移除", removeOf: "移除「{0}」", ask: "要移除「{0}」嗎？", note: "它會立即登出。再次進入時需要新的驗證碼。", noteThis: "這是你正在使用的瀏覽器。你會立即登出，再次進入時需要新的驗證碼。",
     removed: "已移除「{0}」。", removeFailed: "無法移除這個瀏覽器，請再試一次。", failed: "無法載入已登記的瀏覽器。",
-    codes: "沒有寄出的驗證碼", codesNote: "從 Hub 上次啟動後開始計算。", noCodes: "沒有。", names: "名稱不符合任何帳號的次數：{0}",
+    codes: "沒有寄出的驗證碼", codesNote: "從 Hub 上次啟動後開始計算。", noCodes: "沒有。", names: "名稱不符合任何帳號的次數：{0}", full: "有大量的驗證碼要求，在 {0} 達到上限。有些人可能會看到「請稍後再試」。",
     "no-address": "這個帳號沒有公司信箱。", limit: "這個帳號已達到每天 20 次驗證碼的上限。", directory: "公司目錄沒有回應。", email: "郵件無法寄出。請檢查「電子郵件」卡片。",
     registeredFor: "這個瀏覽器已登記給 {0}。", other: "使用其他帳號",
   },
@@ -71,7 +71,7 @@ export function RegisteredBrowsers({ client, scope, admin = false }) {
     ${read.more ? html`<p class="note">${hb("more", rows.length)}</p>` : null}<p role="status">${said}</p>
     ${admin ? html`<h4>${hb("codes")}</h4><p class="note">${hb("codesNote")}</p>${read.failed?.length ? html`<ul class="os-rows">${read.failed.map((f, i) => html`<li class="os-row" key=${i}><div class="os-what"><strong>${f.login || host(f.address)}</strong>
         <div class="note">${REASONS.has(f.reason) ? hb(f.reason) : hb("email")}</div><${Parts} text=${`${moment(f.at)}${f.login ? ` · ${host(f.address)}` : ""}`} /></div></li>`)}</ul>` : html`<p>${hb("noCodes")}</p>`}
-      ${read.unknownNames ? html`<p class="note">${hb("names", read.unknownNames)}</p>` : null}` : null}
+      ${read.unknownNames ? html`<p class="note">${hb("names", read.unknownNames)}</p>` : null}${read.limitsFullAt ? html`<p class="note">${hb("full", moment(read.limitsFullAt))}</p>` : null}` : null}
   </section>`;
 }
 

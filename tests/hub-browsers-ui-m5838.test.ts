@@ -22,8 +22,8 @@ it("shows a person's browsers, marks this one, and says when there are none", as
   expect((await mount(false, { ok: false, status: 503 })).text()).toContain("Couldn't load the registered browsers.");
 });
 it("shows an administrator whose each one is, codes that weren't sent, and searches", async () => {
-  const f = await mount(true, { ok: true, browsers: [row("a", { name: "Anna Lin", login: "anna" })], more: true, unknownNames: 3, failed: [{ at: NOW, login: "ben", address: "https://hub.example.org", reason: "limit" }, { at: NOW, login: "", address: "https://hub.example.org", reason: "directory" }] });
-  for (const words of ["Anna Lin (anna)", "Showing the 1 most recently used", "This account reached the limit of 20 codes a day.", "The company directory didn't answer.", "matches no account: 3"]) expect(f.text()).toContain(words);
+  const f = await mount(true, { ok: true, browsers: [row("a", { name: "Anna Lin", login: "anna" })], more: true, unknownNames: 3, limitsFullAt: NOW, failed: [{ at: NOW, login: "ben", address: "https://hub.example.org", reason: "limit" }, { at: NOW, login: "", address: "https://hub.example.org", reason: "directory" }] });
+  for (const words of ["Anna Lin (anna)", "Showing the 1 most recently used", "This account reached the limit of 20 codes a day.", "The company directory didn't answer.", "matches no account: 3", "a limit was full at"]) expect(f.text()).toContain(words);
   const input = f.p.root.querySelector("input[type=search]") as any; input.value = " ben "; fire(input, "input"); await settle(); fire(f.p.root.querySelector("form"), "submit"); await settle(10);
   expect(f.client.allBrowsers.mock.calls).toEqual([["s", ""], ["s", "ben"]]);
 });

@@ -122,7 +122,7 @@ export class HubSessions {
   isAdmin(person: PersonKey): boolean { return personKeyString(person) === personKeyString(this.core.deps.config.administrator); }
 
   /** Directory sign-in → a new session. Errors are generic to the browser ("denied"), bounded to the audit. */
-  /** `origin`: the page's address the sign-in came from (already checked same-origin); one of the Hub's other addresses is kept on the session (M-4300). */
+  /** `origin`: the address the sign-in came from (at a gated address the gate's own reading, elsewhere the same-origin Origin header); one of the Hub's other addresses is kept on the session (M-4300). */
   /** `pass`: the browser's device pass, needed at an address with the device gate (M-5838); only its own account signs in there. */
   async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
     this.core.atomic(() => undefined); // refuse an old mount before sending credentials to its directory
