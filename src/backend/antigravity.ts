@@ -563,11 +563,46 @@ const AGY_BOX_MAX_ROWS = 40;
  */
 const AGY_QUOTA_MENU_LEGEND = /^Keyboard:\s*↑\/↓\s*Navigate\s+enter\s+Select\s+esc\s+Close$/;
 const AGY_QUOTA_MENU_TITLE = /^ ?(?:Quota limit reached|Out of AI credits|Upgrade to keep going)(?:\s+\([^)\n]+\))?$/;
-const AGY_QUOTA_MENU_ACTION_OPTION = /^ {0,2}(?:[>❯›] )?(?:Upgrade your plan|Use AI credits|Add AI credits|Switch model|Learn more)$/;
-const AGY_QUOTA_MENU_NOT_NOW = /^ {0,2}(?:[>❯›] )?Not now$/;
 const AGY_QUOTA_MENU_CURSOR = /^ {0,2}[>❯›] \S/;
-const AGY_QUOTA_MENU_OPTION_ROW = /^ {0,2}(?:[>❯›] )?\S/;
-const AGY_QUOTA_MENU_SUBTITLE_ROW = /^  \S/;
+type AgyQuotaMenuOptionKind = "upgrade" | "learn-more" | "use-credits" | "add-credits" | "switch-model" | "not-now";
+// M-5845: exact option and subtitle literals from agy 1.6.1–1.6.5's limit_options modal. Every non-blank row between
+// title and keyboard legend must match a known option or its own known subtitle; any unrecognized option or row fails
+// closed (Rule 12 hold: no keys pressed, Escape included) because unselected options and subtitles share 2-space indent.
+const AGY_QUOTA_MENU_OPTIONS: ReadonlyArray<{
+  kind: AgyQuotaMenuOptionKind;
+  option: RegExp;
+  subtitle?: RegExp;
+}> = [
+  {
+    kind: "upgrade",
+    option: /^ {0,2}(?:[>❯›] )?Upgrade your plan$/,
+    subtitle: /^  (?:Higher rate limits and faster quota refreshes|Subscribe to a paid consumer plan to unlock access)$/,
+  },
+  {
+    kind: "learn-more",
+    option: /^ {0,2}(?:[>❯›] )?Learn more$/,
+  },
+  {
+    kind: "use-credits",
+    option: /^ {0,2}(?:[>❯›] )?Use AI credits$/,
+    subtitle: /^  (?:Use existing AI credits when plan quota runs out|You have \d+ AI credits? available)$/,
+  },
+  {
+    kind: "add-credits",
+    option: /^ {0,2}(?:[>❯›] )?Add AI credits$/,
+    subtitle: /^  Purchase top-up credits in your browser$/,
+  },
+  {
+    kind: "switch-model",
+    option: /^ {0,2}(?:[>❯›] )?Switch model$/,
+    subtitle: /^  Continue with another available model \(\/model\)$/,
+  },
+  {
+    kind: "not-now",
+    option: /^ {0,2}(?:[>❯›] )?Not now$/,
+    subtitle: /^  Wait until quota resets \S.*$/,
+  },
+];
 const AGY_QUOTA_MENU_MAX_ROWS = 18;
 const AGY_QUOTA_MENU_FOOTER = /^(?:Context \d+% used|\? for shortcuts.*| {20,}\S.*)$/;
 
@@ -591,32 +626,33 @@ export function agyQuotaLimitDialogActive(pane: string): boolean {
     if (AGY_QUOTA_MENU_TITLE.test(rows[i]!)) { title = i; break; }
   }
   if (title < 0) return false;
-  const body = rows.slice(title + 1, legend);
-  // Require exactly one active selection cursor and exactly one "Not now" row (always the final option in agy's
-  // limit_options modal), with at most its 2-space-indented subtitle rows (e.g. "Wait until quota resets ...") below it.
-  const cursorCount = body.reduce((n, r) => n + (AGY_QUOTA_MENU_CURSOR.test(r) ? 1 : 0), 0);
-  if (cursorCount !== 1) return false;
-  const notNowIndices: number[] = [];
-  for (let i = 0; i < body.length; i++) if (AGY_QUOTA_MENU_NOT_NOW.test(body[i]!)) notNowIndices.push(i);
-  if (notNowIndices.length !== 1) return false;
-  const notNowIdx = notNowIndices[0]!;
-  const afterNotNow = body.slice(notNowIdx + 1).filter(r => r !== "");
-  if (afterNotNow.length > 2 || afterNotNow.some(r => !AGY_QUOTA_MENU_SUBTITLE_ROW.test(r) || AGY_QUOTA_MENU_CURSOR.test(r))) return false;
-  const hasAction = body.slice(0, notNowIdx).some(r => AGY_QUOTA_MENU_ACTION_OPTION.test(r));
-  if (!hasAction) {
-    // M-5845: since agy 1.6.4, quota/credit recovery menus hide "Switch model" when no other model family is
-    // selectable, and accounts without an upgrade link or AI credits show either one informational link ("Learn more"
-    // or a server-supplied label) above "Not now", or "Not now" alone.
-    const beforeNotNow = body.slice(0, notNowIdx).filter(r => r !== "");
-    if (beforeNotNow.length === 0) {
-      if (!AGY_QUOTA_MENU_CURSOR.test(body[notNowIdx]!)) return false;
-    } else {
-      const singleServerLinkOption = beforeNotNow.length <= 4
-        && AGY_QUOTA_MENU_OPTION_ROW.test(beforeNotNow[0]!)
-        && beforeNotNow.slice(1).every(r => AGY_QUOTA_MENU_SUBTITLE_ROW.test(r) && !AGY_QUOTA_MENU_CURSOR.test(r));
-      if (!singleServerLinkOption) return false;
+  const body = rows.slice(title + 1, legend).filter(r => r !== "");
+  if (body.length === 0) return false;
+  let cursorCount = 0;
+  let lastOption: (typeof AGY_QUOTA_MENU_OPTIONS)[number] | null = null;
+  let sawSubtitleForLast = false;
+  let sawNotNow = false;
+  const seenKinds = new Set<AgyQuotaMenuOptionKind>();
+  for (const row of body) {
+    const matched = AGY_QUOTA_MENU_OPTIONS.find(spec => spec.option.test(row));
+    if (matched) {
+      // "Not now" is always the final option; no duplicate option kinds allowed.
+      if (sawNotNow || seenKinds.has(matched.kind)) return false;
+      seenKinds.add(matched.kind);
+      if (AGY_QUOTA_MENU_CURSOR.test(row)) cursorCount++;
+      if (matched.kind === "not-now") sawNotNow = true;
+      lastOption = matched;
+      sawSubtitleForLast = false;
+      continue;
     }
+    if (lastOption?.subtitle && !sawSubtitleForLast && !AGY_QUOTA_MENU_CURSOR.test(row) && lastOption.subtitle.test(row)) {
+      sawSubtitleForLast = true;
+      continue;
+    }
+    // Rule 12: any unrecognized option or row fails closed so no key is pressed (Escape included).
+    return false;
   }
+  if (!sawNotNow || cursorCount !== 1) return false;
   // Reject quoted menus inside markdown code fences.
   return !agyInOpenFence(rows, title);
 }

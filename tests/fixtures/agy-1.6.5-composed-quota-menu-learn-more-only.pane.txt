@@ -12,7 +12,6 @@ Antigravity CLI  quota limit reached
 Quota limit reached  (Google Workspace)
 
 > Learn more
-  Your workspace plan quota is managed by your administrator
   Not now
   Wait until quota resets Dec 28 at 1:07 AM
 

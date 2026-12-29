@@ -1,14 +1,19 @@
 /**
  * M-5845 (from M-5844 agy 1.6.5 audit): Antigravity quota/credit recovery menus when "Switch model" is hidden
  * (single selectable model family) and the account has no upgrade link or AI credits — leaving either "Learn more"
- * (or a server-supplied informational link label) + "Not now", or "Not now" alone.
+ * + "Not now", or "Not now" alone.
  *
- * Fixtures are built directly on the real captured agy-1.6.1-quota-limit-menu.pane.txt frame using the exact
- * option/title strings verified in the agy 1.6.5 binary (sha256 effda636…).
+ * Composed fixtures (accepted as an exception; replace when a real frame appears):
+ * - tests/fixtures/agy-1.6.5-composed-quota-menu-learn-more-only.pane.txt
+ * - tests/fixtures/agy-1.6.5-composed-quota-menu-not-now-only.pane.txt
+ * Both are composed from the real captured agy 1.6.1 frame (tests/fixtures/agy-1.6.1-quota-limit-menu.pane.txt)
+ * plus exact option/title/subtitle strings verified in the agy 1.6.5 binary (sha256 effda636…).
  *
- * Per decision e836a515 (Rules 4, 11, 12): Escape closes the menu without selecting any paid/link option, pauses only
- * this instance with reason "quota" (Needs you "AI account limit") without overwriting other pools on the profile, and
- * unrecognized or quoted panes remain rejected.
+ * Per decision e836a515 (Rules 4, 11, 12):
+ * - Only menus whose option rows and subtitles are ALL known are auto-dismissed with Escape (never Enter or any paid
+ *   option), pausing this instance with reason "quota" (Needs you "AI account limit") without overwriting Usage pools.
+ * - Any unknown option (above Not now, below Not now, or beside a known option) is held under Rule 12 with ZERO keys
+ *   pressed (Escape included) while idleComposerReady fails closed.
  */
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -21,14 +26,18 @@ import {
   agyQuotaLimitReset,
   readAgyInputBox,
 } from "../src/backend/antigravity.js";
+import type { RuntimeDialog } from "../src/backend/types.js";
 import { Daemon } from "../src/daemon.js";
 import { InstanceLifecycle, type IncidentEventSource, type LifecycleContext } from "../src/instance-lifecycle.js";
 import { clearProviderRateLimitsForTests, getProviderRateLimit } from "../src/usage/provider-alerts.js";
 
 const RULE = "─".repeat(120);
-const LEARN_MORE_PANE = readFileSync(join(process.cwd(), "tests/fixtures/agy-1.6.5-quota-menu-learn-more-only.pane.txt"), "utf8");
-const NOT_NOW_ONLY_PANE = readFileSync(join(process.cwd(), "tests/fixtures/agy-1.6.5-quota-menu-not-now-only.pane.txt"), "utf8");
+// Composed fixtures: real agy 1.6.1 frame plus agy 1.6.5 binary strings; replace when a real frame appears.
+const LEARN_MORE_PANE = readFileSync(join(process.cwd(), "tests/fixtures/agy-1.6.5-composed-quota-menu-learn-more-only.pane.txt"), "utf8");
+const NOT_NOW_ONLY_PANE = readFileSync(join(process.cwd(), "tests/fixtures/agy-1.6.5-composed-quota-menu-not-now-only.pane.txt"), "utf8");
 const CLOSED_MINIMAL_PANE = NOT_NOW_ONLY_PANE.slice(0, NOT_NOW_ONLY_PANE.indexOf("Antigravity CLI  quota limit reached")) + "Context 30% used\n";
+
+const matches = (d: RuntimeDialog, pane: string) => (d.isActive ? d.isActive(pane) : d.pattern.test(pane));
 
 const dirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -45,13 +54,13 @@ afterEach(() => {
 describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrade", () => {
   const backend = new AntigravityBackend("/tmp");
 
-  it("recognises Learn more + Not now and sole Not now fixtures (with and without reset time)", () => {
+  it("recognises composed Learn more + Not now and sole Not now fixtures (with and without reset time)", () => {
     expect(agyQuotaLimitDialogActive(LEARN_MORE_PANE)).toBe(true);
     expect(agyQuotaLimitDialogActive(NOT_NOW_ONLY_PANE)).toBe(true);
     expect(agyQuotaLimitReset(LEARN_MORE_PANE)).toEqual({ at: "Dec 28 at 1:07 AM" });
     expect(agyQuotaLimitReset(NOT_NOW_ONLY_PANE)).toEqual({ at: "Dec 28 at 1:07 AM" });
 
-    // Sole Not now without a reset timestamp.
+    // Sole Not now without a reset timestamp in the menu.
     const noReset = NOT_NOW_ONLY_PANE.replace("  Wait until quota resets Dec 28 at 1:07 AM\n", "");
     expect(agyQuotaLimitDialogActive(noReset)).toBe(true);
     expect(agyQuotaLimitReset(noReset)).toEqual({ at: "Dec 28 at 1:07 AM" }); // from ⚠ line above
@@ -66,10 +75,7 @@ describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrad
     expect(agyQuotaLimitReset(bare)).toBeUndefined();
   });
 
-  it("recognises server-supplied informational link label and Out of AI credits / Upgrade to keep going titles", () => {
-    const customLabel = LEARN_MORE_PANE.replace("> Learn more", "> View plan details");
-    expect(agyQuotaLimitDialogActive(customLabel)).toBe(true);
-
+  it("recognises known Out of AI credits, Upgrade to keep going, and credit-balance subtitle variants", () => {
     const outOfCredits = [
       RULE,
       ">",
@@ -77,14 +83,13 @@ describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrad
       "Out of AI credits  (Google Workspace)",
       "",
       "> Learn more",
-      "  Organization prepaid AI credits are empty",
       "  Not now",
       "",
       "Keyboard: ↑/↓ Navigate  enter Select  esc Close",
       "Context 30% used",
     ].join("\n");
     expect(agyQuotaLimitDialogActive(outOfCredits)).toBe(true);
-    expect(agyQuotaLimitDialogActive(outOfCredits.replace("> Learn more\n  Organization prepaid AI credits are empty\n  Not now", "> Not now"))).toBe(true);
+    expect(agyQuotaLimitDialogActive(outOfCredits.replace("> Learn more\n  Not now", "> Not now"))).toBe(true);
 
     const upgradeToKeepGoing = [
       RULE,
@@ -99,6 +104,21 @@ describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrad
       "Keyboard: ↑/↓ Navigate  enter Select  esc Close",
     ].join("\n");
     expect(agyQuotaLimitDialogActive(upgradeToKeepGoing)).toBe(true);
+
+    const withCreditBalance = [
+      RULE,
+      ">",
+      RULE,
+      "Quota limit reached  (Google AI Ultra)",
+      "",
+      "> Use AI credits",
+      "  You have 500 AI credits available",
+      "  Not now",
+      "  Wait until quota resets Dec 28 at 1:07 AM",
+      "",
+      "Keyboard: ↑/↓ Navigate  enter Select  esc Close",
+    ].join("\n");
+    expect(agyQuotaLimitDialogActive(withCreditBalance)).toBe(true);
 
     const dialog = backend.getRuntimeDialogs().find(d => d.autoResolutionKey === "antigravity-quota-limit")!;
     expect(dialog.pattern.test(outOfCredits)).toBe(true);
@@ -128,7 +148,42 @@ describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrad
     expect(backend.idleComposerReady(pane)).toBe(false);
   });
 
-  it("rejects quoted, cursorless, doubled-cursor, fenced, post-Not-now, and unrecognized multi-option menus", () => {
+  it("Rule 12 hold (Fable probes): unknown options above, below, or beside known options press ZERO keys (Escape included) and keep composer blocked", () => {
+    const prefix = `${RULE}\n>\n${RULE}\nAntigravity CLI  quota limit reached\nQuota limit reached  (Google Workspace)\n\n`;
+    const suffix = `\nKeyboard: ↑/↓ Navigate  enter Select  esc Close\n\nContext 30% used\n`;
+
+    const probes: Array<[string, string]> = [
+      // Fable probe 1: two unknown options above Not now.
+      ["two unknown options above Not now", `${prefix}> Enable auto-billing\n  Contact sales\n  Not now\n  Wait until quota resets Dec 28 at 1:07 AM\n${suffix}`],
+      // Fable probe 2: one unknown option below Not now (unselected, selected, or after reset subtitle).
+      ["one unknown option below Not now (unselected)", `${prefix}> Not now\n  Enable auto-billing\n${suffix}`],
+      ["one unknown option below Not now (cursor on unknown)", `${prefix}  Not now\n> Enable auto-billing\n${suffix}`],
+      ["one unknown option after Not now reset subtitle", `${prefix}> Not now\n  Wait until quota resets Dec 28 at 1:07 AM\n  Enable auto-billing\n${suffix}`],
+      // One unknown option alone above Not now (including an unrecognized server link label).
+      ["one unknown option above Not now", `${prefix}> View plan details\n  Not now\n  Wait until quota resets Dec 28 at 1:07 AM\n${suffix}`],
+      // Unknown option or unrecognized line beside a known option.
+      ["unknown option beside Learn more", `${prefix}> Learn more\n  Enable auto-billing\n  Not now\n${suffix}`],
+      ["unknown option beside Upgrade your plan", `${prefix}> Upgrade your plan\n  Higher rate limits and faster quota refreshes\n  Enable auto-billing\n  Not now\n${suffix}`],
+      // Known option misplaced after Not now, duplicate Not now, or mismatched subtitle.
+      ["known option after Not now", `${prefix}> Not now\n  Learn more\n${suffix}`],
+      ["duplicate Not now", `${prefix}> Not now\n  Not now\n${suffix}`],
+      ["mismatched subtitle under Upgrade your plan", `${prefix}> Upgrade your plan\n  Wait until quota resets Dec 28 at 1:07 AM\n  Not now\n${suffix}`],
+    ];
+
+    for (const [label, pane] of probes) {
+      expect(agyQuotaLimitDialogActive(pane), label).toBe(false);
+      // No runtime or startup dialog may send ANY key (including Escape).
+      const runtimeHits = backend.getRuntimeDialogs().filter(d => matches(d, pane));
+      const startupHits = backend.getStartupDialogs().filter(d => matches(d, pane));
+      expect(runtimeHits.filter(d => d.keys.length > 0), `${label}: runtime keys`).toEqual([]);
+      expect(startupHits.filter(d => d.keys.length > 0), `${label}: startup keys`).toEqual([]);
+      // Composer stays fail-closed so delivery is held rather than pasting into the unrecognized menu.
+      expect(readAgyInputBox(pane), `${label}: input box`).toBeNull();
+      expect(backend.idleComposerReady(pane), `${label}: idleComposerReady`).toBe(false);
+    }
+  });
+
+  it("rejects closed, cursorless, doubled-cursor, reply-indented, fenced, stale-above-composer, and unrelated-title panes", () => {
     expect(agyQuotaLimitDialogActive(CLOSED_MINIMAL_PANE)).toBe(false);
 
     // Cursorless prose.
@@ -153,28 +208,6 @@ describe("M-5845: agy quota/credit recovery menus without Switch model or Upgrad
 
     // Stale menu above a live composer.
     expect(agyQuotaLimitDialogActive(NOT_NOW_ONLY_PANE + `\n${RULE}\n>\n${RULE}\nContext 30% used\n`)).toBe(false);
-
-    // Non-indented row or extra option after Not now.
-    const extraAfterNotNow = NOT_NOW_ONLY_PANE.replace(
-      "  Wait until quota resets Dec 28 at 1:07 AM",
-      "  Wait until quota resets Dec 28 at 1:07 AM\nUnexpected trailing row",
-    );
-    expect(agyQuotaLimitDialogActive(extraAfterNotNow)).toBe(false);
-
-    // Unrecognized multi-option menu above Not now (>4 rows, no recognized action option — Rule 12 hold).
-    const unknownMultiOption = [
-      "Quota limit reached  (Google Workspace)",
-      "",
-      "> Unknown option one",
-      "  First description",
-      "  Unknown option two",
-      "  Second description",
-      "  Unknown option three",
-      "  Not now",
-      "",
-      "Keyboard: ↑/↓ Navigate  enter Select  esc Close",
-    ].join("\n");
-    expect(agyQuotaLimitDialogActive(unknownMultiOption)).toBe(false);
 
     // Unrelated modal title with > Not now and the same legend.
     const unrelatedTitle = NOT_NOW_ONLY_PANE.replace("Quota limit reached  (Google Workspace)", "Confirm destructive action");

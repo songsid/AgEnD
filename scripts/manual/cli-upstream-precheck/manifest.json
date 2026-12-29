@@ -7210,67 +7210,123 @@
      "symbol": "AGY_QUOTA_MENU_TITLE"
     },
     {
-     "text": "Add AI credits",
+     "text": "Upgrade your plan",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 566,
-     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+     "line": 578,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
+    },
+    {
+     "text": "Higher rate limits and faster quota refreshes",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 579,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
+    },
+    {
+     "text": "Subscribe to a paid consumer plan to unlock access",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 579,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
     },
     {
      "text": "Learn more",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 566,
-     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
-    },
-    {
-     "text": "Switch model",
-     "kind": "regex",
-     "surface": "error",
-     "file": "src/backend/antigravity.ts",
-     "line": 566,
-     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
-    },
-    {
-     "text": "Upgrade your plan",
-     "kind": "regex",
-     "surface": "error",
-     "file": "src/backend/antigravity.ts",
-     "line": 566,
-     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+     "line": 583,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
     },
     {
      "text": "Use AI credits",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 566,
-     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+     "line": 587,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
+    },
+    {
+     "text": "AI credit",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 588,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
+    },
+    {
+     "text": "Use existing AI credits when plan quota runs out",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 588,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
+    },
+    {
+     "text": "You have",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 588,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
+    },
+    {
+     "text": "Add AI credits",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 592,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
+    },
+    {
+     "text": "Purchase top-up credits in your browser",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 593,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
+    },
+    {
+     "text": "Switch model",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 597,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
+    },
+    {
+     "text": "Continue with another available model (/model",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 598,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
     },
     {
      "text": "Not now",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 567,
-     "symbol": "AGY_QUOTA_MENU_NOT_NOW"
+     "line": 602,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.option"
     },
     {
      "text": "Wait until quota resets",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 627,
-     "symbol": "agyQuotaLimitReset.menuMatches"
+     "line": 603,
+     "symbol": "AGY_QUOTA_MENU_OPTIONS.subtitle"
     },
     {
      "text": "You've reached your",
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 628,
+     "line": 664,
      "symbol": "agyQuotaLimitReset.warnMatches"
     },
     {
@@ -7278,7 +7334,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 628,
+     "line": 664,
      "symbol": "agyQuotaLimitReset.warnMatches"
     },
     {
@@ -7286,7 +7342,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 822,
+     "line": 858,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -7294,7 +7350,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 825,
+     "line": 861,
      "symbol": "agyTrustDialogState.yes"
     },
     {
@@ -7302,7 +7358,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 826,
+     "line": 862,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -7310,7 +7366,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 862,
+     "line": 898,
      "symbol": "agyTrustCard"
     },
     {
@@ -7318,7 +7374,7 @@
      "kind": "template",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 865,
+     "line": 901,
      "symbol": "agyTrustCard"
     },
     {
@@ -7326,7 +7382,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1571,
+     "line": 1607,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -7334,7 +7390,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1577,
+     "line": 1613,
      "symbol": "AntigravityBackend.getErrorPatterns.notice.resets"
     },
     {
@@ -7342,7 +7398,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1595,
+     "line": 1631,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -7350,7 +7406,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1596,
+     "line": 1632,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -7358,7 +7414,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1596,
+     "line": 1632,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -7366,7 +7422,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1602,
+     "line": 1638,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -7374,7 +7430,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1602,
+     "line": 1638,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -7382,7 +7438,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1602,
+     "line": 1638,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -7390,7 +7446,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 1713,
+     "line": 1749,
      "symbol": "AntigravityBackend.getRuntimeDialogs.pattern"
     },
     {
