@@ -9240,6 +9240,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !!this.policyRoom(name) && this.classicChannels?.isAdmin(actor.userId) === true;
   }
 
+  /**
+   * #4459: a fleet administrator, but listed for another chat app than the agent's own. Administrators belong to the
+   * connection that owns the agent (#754, docs/SECURITY.md), so this grants nothing: the refusal only says where to ask.
+   */
+  private adminOfOtherApp(name: string, actor: ContactPerson): boolean {
+    if (actor.platform !== "discord" && actor.platform !== "telegram") return false;
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    if (!channels.some(ch => ch.type === actor.platform && this.isFleetAdmin(actor.userId, ch.id ?? ch.type))) return false;
+    const own = this.contactAdapter(name)?.type;
+    return (own === "discord" || own === "telegram") && own !== actor.platform;
+  }
+
   private roomContactContext(source: string): RoomContactContext | undefined {
     if (!this.classicContactRestricted(source) || this.requestContextPolicy || !this.deliveryOutbox) return;
     const flow = this.deliveryOutbox.roomContacts;
@@ -9477,7 +9489,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           ? (this.fleetConfig?.channels??(this.fleetConfig?.channel?[this.fleetConfig.channel]:[])).find(row=>row.type===actor.platform):undefined;
         const person:ContactPerson|null=actor.kind==="person"&&actor.platform!=="hub"
           ? {platform:actor.platform,adapterId:actor.platform==="host"?"host":adapter?.id??channel?.id??channel?.type??"",userId:actor.userId,label:actor.displayName??actor.userId}:null;
-        if(!person?.adapterId||!this.contactAdminOf(permit.context.source.instance,person))throw new RequestContextPolicyError("settings");
+        if(!person?.adapterId||!this.contactAdminOf(permit.context.source.instance,person))
+          throw new RequestContextPolicyError(person?.adapterId&&this.adminOfOtherApp(permit.context.source.instance,person)?"adminapp":"settings");
       }
       return permit;
     }catch(error){

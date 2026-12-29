@@ -92,7 +92,7 @@ describe("#4459: an agent builds a team of teams", () => {
 });
 
 describe("#4459: the person who asked first is still the one who counts at the leader", () => {
-  const ADMIN = "1001", OTHER = "1002";
+  const ADMIN = "1001", TG_ADMIN = "2001", OTHER = "1002";
   /** The leader's turn, begun by the planner's message: the same request, one step down. */
   function leaderTurn(userId: string, platform: "discord" | "telegram" = "discord") {
     const root = randomUUID();
@@ -102,16 +102,37 @@ describe("#4459: the person who asked first is still the one who counts at the l
       owner: { instance: "leader", incarnation: "v1", workGeneration: "work", daemonBootId: "boot", spawnGeneration: 1, launchFenceEpoch: 0, deliveryEpoch: 0 } }, () => true);
     return { coverage: "covered" as const, lease };
   }
-  function policy(leaderAdapter = "discord") {
+  function policy(leaderAdapter: string | null = "discord", admission?: ReturnType<typeof leaderTurn>) {
     const adapters = new Map([["discord", { id: "discord", type: "discord" }], ["telegram", { id: "telegram", type: "telegram" }]]);
-    const m = Object.assign(Object.create(FleetManager.prototype), { adapters, worlds: new Map(), fleetConfig: { instances: { leader: {} } },
-      getInstanceAdapterId: () => leaderAdapter, isFleetAdmin: (id: string) => id === ADMIN, emitSseEvent: vi.fn() });
+    const m = Object.assign(Object.create(FleetManager.prototype), { adapters, worlds: new Map(), getInstanceAdapterId: () => leaderAdapter ?? undefined, emitSseEvent: vi.fn(),
+      fleetConfig: { instances: { leader: {} }, channels: [{ id: "discord", type: "discord", access: { allowed_users: [ADMIN] } }, { id: "telegram", type: "telegram", access: { allowed_users: [TG_ADMIN] } }] } });
     return (userId: string, tool: string, platform?: "discord" | "telegram") =>
-      m.makeRequestContextPolicy().assert({ instance: "leader", tool, args: {}, admission: leaderTurn(userId, platform) });
+      m.makeRequestContextPolicy().assert({ instance: "leader", tool, args: {}, admission: admission ?? leaderTurn(userId, platform) });
   }
   it.each(["create_instance", "create_team", "delete_instance"])("%s goes through when a fleet administrator asked the planner, and not when somebody else did", (tool) => {
     const assert = policy();
     expect(assert(ADMIN, tool).kind).toBe("ordinary");
     expect(() => assert(OTHER, tool)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
+  });
+
+  // Administrators belong to the chat app that owns the agent (docs/SECURITY.md, #754): refused as before, with the way out.
+  const { adminapp, settings } = REQUEST_CONTEXT_POLICY_COPY.en;
+  it("an administrator of the other chat app is still refused, and told where to ask", () => {
+    expect(() => policy("discord")(TG_ADMIN, "create_instance", "telegram")).toThrow(adminapp);
+    expect(() => policy("telegram")(ADMIN, "create_instance", "discord")).toThrow(adminapp);
+  });
+  it("nobody else sees that text: not an administrator anywhere, the other app's number on this one, or an agent with no chat app", () => {
+    expect(() => policy("discord")(OTHER, "create_instance", "telegram")).toThrow(settings);
+    expect(() => policy("discord")(TG_ADMIN, "create_instance", "discord")).toThrow(settings);
+    expect(() => policy("discord")(ADMIN, "create_instance", "telegram")).toThrow(settings);
+    expect(() => policy(null)(TG_ADMIN, "create_instance", "telegram")).toThrow(settings);
+  });
+  it.each(["guest", "hub"] as const)("a %s request isn't told either, whoever sent it", (ingress) => {
+    const { lease } = leaderTurn(TG_ADMIN, "telegram");
+    const actor = ingress === "hub" ? { kind: "person" as const, platform: "hub" as const, hubId: "demo-hub", id: "directory/demo" } : lease.snapshot.context.initiatingActor;
+    const outside = captureRequestContextCall({ ...lease.snapshot, context: { ...lease.snapshot.context, ingress, initiatingActor: actor } as RequestContextV1 }, () => true);
+    let message = "";
+    try { policy("discord", { coverage: "covered", lease: outside })(TG_ADMIN, "update_instance_config"); } catch (e) { message = (e as Error).message; }
+    expect(message).toBe(settings);
   });
 });
