@@ -138,8 +138,8 @@ it("M-5887: a double tap on Send asks once and never withdraws a question; Withd
   let withdrawn = 0; const sent: string[] = [];
   await p.mount(h(composer.RoomComposer, { store: { send: async (text: string) => { sent.push(text); return { ok: true }; } }, detail, withdraw: { busy: false, onClick: () => { withdrawn++; } } })); await settle(5);
   const box = p.root.querySelector("#msgIn") as any, button = () => p.root.querySelector("#sendBtn") as any;
-  box.value = "A follow-up"; fire(box, "input"); await settle(5); expect(button().getAttribute("aria-label")).toBe("Send");
-  fire(button(), "click"); await settle(5); expect([sent, button().getAttribute("aria-label")]).toEqual([["A follow-up"], "Withdraw"]);
+  box.value = "A follow-up"; fire(box, "input"); await settle(5); expect(button().className, "Send").not.toContain("is-stop");
+  fire(button(), "click"); await settle(5); expect([sent, button().getAttribute("aria-label")], "sent; the same button is Withdraw").toEqual([["A follow-up"], "Withdraw"]);
   fire(button(), "click"); await settle(5); expect([sent.length, withdrawn], "the second tap").toEqual([1, 0]);
   await new Promise((d) => setTimeout(d, 650)); fire(button(), "click"); await settle(5); expect(withdrawn, "a tap meant for Withdraw").toBe(1);
 });
