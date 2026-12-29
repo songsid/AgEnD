@@ -212,7 +212,8 @@ it("M-5863: a person the directory disabled is out also when that can't be recor
   expect(status()).toBe("disabled"); expect((await r!.call(w.b, "GET", "/hub/v1/rooms?v=2")).status).toBe(401);
   w.age(); await r!.http.refreshEligibility!();                         // the directory says bob is fine
   expect(status()).toBe("disabled");
-  r!.setAuditFails(false); w.age(); await r!.http.refreshEligibility!();
+  r!.setAuditFails(false);
+  expect((await r!.call(w.admin, "POST", "/hub/v1/admin/people/check", { person: personKeyString(w.bob) })).json).toMatchObject({ eligible: true });
   expect(status()).toBe("active");
 });
 

@@ -40,8 +40,9 @@ const REMOVALS: Readonly<Record<string, (record: Removal) => boolean>> = Object.
 });
 export const HUB_REMOVAL_ACTIONS: readonly string[] = Object.freeze(Object.keys(REMOVALS));
 
+/** A pairing's records say "allowed" for a change that is made, the others "completed". A refused or held attempt took nothing away. */
 export function isHubRemoval(record: Removal): boolean {
-  return record.result === "completed" && record.contentRef === undefined && Object.hasOwn(REMOVALS, record.action) && REMOVALS[record.action]!(record);
+  return (record.result === "completed" || record.result === "allowed") && record.contentRef === undefined && Object.hasOwn(REMOVALS, record.action) && REMOVALS[record.action]!(record);
 }
 
 /** One row per action: when a record first and last went missing, and how many did. Bounded by the list above. */

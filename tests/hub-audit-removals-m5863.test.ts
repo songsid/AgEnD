@@ -104,7 +104,8 @@ describe("which records may be missing", () => {
     expect([is("exposure.sharing-authorization-changed", "paused"), is("exposure.sharing-authorization-changed", "resumed"), is("exposure.sharing-authorization-changed")]).toEqual([true, false, false]);
   });
   it("a refused attempt is no removal, and neither is a record that carries content", () => {
-    expect(is("pairing.owner-cancelled", undefined, { result: "denied" })).toBe(false);
+    for (const result of ["denied", "held"] as const) expect(is("pairing.owner-cancelled", undefined, { result })).toBe(false);
+    for (const result of ["allowed", "completed"] as const) expect(is("member.revoked", undefined, { result })).toBe(true);
     expect(is("device.removed", undefined, { contentRef: "x" })).toBe(false);
   });
 });
