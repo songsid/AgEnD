@@ -28,10 +28,10 @@ const tmp = () => { const d = mkdtempSync(join(tmpdir(), "m5829-qr-hint-")); dir
 const CSS = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
 
 afterEach(async () => {
-  for (const p of pages.splice(0)) { await p.unmount(); p.restore(); }
+  vi.useRealTimers();
+  for (const p of pages.splice(0).reverse()) { await p.unmount(); p.restore(); }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 const NOW = Date.parse("2026-12-29T08:00:00Z");
@@ -50,7 +50,8 @@ describe("M-5829 backend: WebChatHistory.recentUserMessageCount", () => {
     history.record({ instance: "alpha", role: "status", sender: "system", text: "started", ts: iso(NOW - DAY) });
     history.record({ instance: "alpha", role: "user", sender: "Admin", text: "clicked", ts: iso(NOW - DAY), click: { label: "Yes", of: "b1" } });
     history.record({ instance: "alpha", role: "user", sender: "Admin", text: "char msg", ts: iso(NOW - DAY), character: "npc-1" });
-    history.record({ instance: "alpha", role: "user", sender: "Admin", text: "failed msg", ts: iso(NOW - DAY), delivery: "failed" });
+    history.record({ instance: "alpha", role: "user", sender: "Admin", text: "failed msg", ts: iso(NOW - DAY), messageId: "m-fail" });
+    history.setDelivery("alpha", "m-fail", "failed");
     // 9 valid typed human messages within 7 days
     for (let i = 0; i < 9; i++) {
       history.record({ instance: "alpha", role: "user", sender: "Admin", text: `msg-${i}`, ts: iso(NOW - 6 * DAY + i * 60_000) });
@@ -68,7 +69,7 @@ describe("M-5829 backend: WebChatHistory.recentUserMessageCount", () => {
     const home = tmp();
     const archive = new WebChatArchive({ home, ownerOf: () => "owner-1" });
     const history = new WebChatHistory();
-    history.attachArchive(archive);
+    history.setArchive(archive);
     // Write 6 recent typed messages directly into the archive + 1 button click + 2 old messages
     await archive.append("alpha", [
       { key: "b0-1", id: 1, boot: "b0", role: "user", sender: "Admin", text: "old-a", ts: iso(NOW - 9 * DAY) },
@@ -142,7 +143,7 @@ describe("M-5829 backend: WebPrefsStore & HTTP routes", () => {
     expect(adminHist.json().recentUserMessages).toBe(10);
 
     // 2. Guest GET /ui/history omits recentUserMessages
-    const guestHist = reqRes("/ui/history?instance=alpha&limit=50", "GET");
+    const guestHist = reqRes("/ui/history?instance=alpha&limit=50", "GET", { cookie: `agend_session=${guestSess.sessionId}` });
     bindGuestRequest(guestHist.req as never, {
       person: "person:dc:g1", scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
       name: "Guest", adapter: "discord", userId: "g1", tier: "guest",
@@ -234,6 +235,7 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
   }
 
   async function mountHint(opts: MountOpts = {}) {
+    for (const prev of pages.splice(0).reverse()) { await prev.unmount(); prev.restore(); }
     vi.resetModules();
     const { h, page: create } = await import("./helpers/app-harness.js");
     const p = create({ storage: { agend_lang: opts.lang ?? "en" } });
@@ -399,21 +401,25 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
   });
 
   it("if dismissal POST fails transiently after a good send, card stays hidden and retries quietly until saved", async () => {
-    vi.useFakeTimers();
     const { q, dismissPosts, view } = await mountHint({
       sendBehavior: "ok", dismissFailuresBeforeOk: 2, recentUserMessages: 10,
     });
-    fire(q(".qr-hint-suggest"), "click");
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    // Card hidden immediately after good send, first dismiss failed
-    expect(q(".qr-hint")).toBeNull();
-    expect(dismissPosts).toHaveLength(1);
-    // Retry 1 (1000ms): fails again; Retry 2 (3000ms): succeeds
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(dismissPosts).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(dismissPosts).toHaveLength(3);
-    expect(view.values[QUICK_REPLIES_HINT_DISMISSED]).toEqual(["alpha"]);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      fire(q(".qr-hint-suggest"), "click");
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+      // Card hidden immediately after good send, first dismiss failed
+      expect(q(".qr-hint")).toBeNull();
+      expect(dismissPosts).toHaveLength(1);
+      // Retry 1 (1000ms): fails again; Retry 2 (3000ms): succeeds
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(dismissPosts).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(dismissPosts).toHaveLength(3);
+      expect(view.values[QUICK_REPLIES_HINT_DISMISSED]).toEqual(["alpha"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("Close (×) dismisses for this agent without sending a message", async () => {
