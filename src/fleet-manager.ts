@@ -9281,7 +9281,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private observeRoomTurns(name: string, daemon: InstanceRunner): void {
     let edge: { fence: RoomFence; at: number } | undefined;
-    let writeAt = 0;
+    let activityAt = 0;
     const live = () => {
       const key = this.roomLaunch(name, daemon);
       const context = key && this.roomContactContext(name);
@@ -9291,7 +9291,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const room = live();
       if (!room) return;
       edge = undefined;
-      writeAt = Date.now();
+      activityAt = Date.now();
       room.flow.turns.submit(room.fence, receipt);
     });
     daemon.on("room_contact_dropped", (receipt: string) => {
@@ -9305,12 +9305,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     daemon.on("room_contact_work", (at: number) => {
       edge = undefined;
-      if (!writeAt || at <= writeAt) return;
+      if (at <= activityAt) return;
       const room = live();
-      if (room) room.flow.turns.worked(room.fence);
+      if (!room) return;
+      // Work without a room write has no proven author. Bind it as unowned once,
+      // so a later queued writer cannot supply its authority before confirmed idle.
+      const fence = activityAt ? room.fence : room.flow.turns.submit(room.fence);
+      activityAt ||= at;
+      room.flow.turns.worked(fence);
     });
     daemon.on("room_contact_idle_edge", (at: number) => {
-      const room = writeAt && at > writeAt ? live() : undefined;
+      const room = activityAt && at > activityAt ? live() : undefined;
       edge = room && { fence: room.fence, at };
     });
     daemon.on("room_contact_idle_confirm", (at: number, emptyAfterWork?: () => boolean) => {
@@ -9318,7 +9323,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const room = live();
       if (room && room.fence.launch === edge.fence.launch && room.flow.turns.confirmedIdle(edge.fence, room.authority, emptyAfterWork)) {
         edge = undefined;
-        writeAt = 0;
+        activityAt = 0;
       }
     });
   }
