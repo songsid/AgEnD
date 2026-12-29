@@ -184,7 +184,7 @@ describe("M-5829 backend: WebPrefsStore & HTTP routes", () => {
     // 6. Guest GET /ui/prefs does not see dismissed list, and POST /ui/prefs refuses it
     const guestRead = reqRes("/ui/prefs", "GET", { cookie: `agend_session=${guestSess.sessionId}` });
     bindGuestRequest(guestRead.req as never, {
-      person: "person:dc:g1", scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
+      person: "person:dc:g1", owner: { adapterId: "discord", userId: "g1" }, scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
       name: "Guest", adapter: "discord", userId: "g1", tier: "guest",
     } as any);
     handleWebRequest(guestRead.req as never, guestRead.res as never, new URL(guestRead.req.url, local), ctx);
@@ -196,7 +196,7 @@ describe("M-5829 backend: WebPrefsStore & HTTP routes", () => {
       "x-agend-csrf": csrfTokenFor(guestSess.sessionId), "content-type": "application/json",
     });
     bindGuestRequest(guestDismiss.req as never, {
-      person: "person:dc:g1", scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
+      person: "person:dc:g1", owner: { adapterId: "discord", userId: "g1" }, scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
       name: "Guest", adapter: "discord", userId: "g1", tier: "guest",
     } as any);
     handleWebRequest(guestDismiss.req as never, guestDismiss.res as never, new URL(guestDismiss.req.url, local), ctx);
