@@ -27,6 +27,14 @@ describe("member.leave", () => {
     expect(audit).toEqual([expect.objectContaining({ actor: { kind: "member", fleetId: old.profile.fleetId }, fleetId: old.profile.fleetId })]);
     expect(r.received.some(f => (f as any).type === "member.leave")).toBe(false); // never a generic member action
   });
+  it("M-5863: a Fleet leaves also when that can't be recorded", async () => {
+    const r = await world(), a = r.client(); await a.value.start(); const old = a.state.link!, done = closed(a.value);
+    r.db.exec("CREATE TRIGGER no_leave BEFORE INSERT ON audit WHEN NEW.value LIKE '%member.left%' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    const digest = new HubMemberProfileStore(r.memberHome, r.identity.hubId).profileDigest()!;
+    await expect(a.value.leave({ hubId: r.identity.hubId, binding: sha256(JSON.stringify(["agend-hub-binding-v1", r.identity.hubId, digest])) })).resolves.toBe(true);
+    await done;
+    expect(r.store.read().fleets[0]).toMatchObject({ id: old.profile.fleetId, status: "revoked", credentialHash: null });
+  });
   it("an unnegotiated leave frame cannot revoke a Fleet", async () => {
     const r = await world([]), a = r.client(); await a.value.start(); const old = a.state.link!, done = closed(a.value);
     await old.send({ v: 1, type: "member.leave", requestId: randomUUID(), linkEpoch: old.linkEpoch, payload: {} } as never); await done;

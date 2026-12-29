@@ -138,6 +138,12 @@ describe("what ends a link", () => {
     expect((await w.read(link.path)).status).toBe(404);
   });
 
+  it("M-5863: a shared page is stopped also when that can't be recorded", async () => {
+    const link = await w.made(w.group);
+    w.rig.setAuditFails(true, "preview-share.stopped");
+    expect((await w.rig.call(w.admin, "DELETE", `/hub/v1/admin/preview-shares/${link.id}`)).status).toBe(200);
+    w.rig.setAuditFails(false); expect(await w.view(link.path)).toBe(404);
+  });
   it("the sharer and an administrator can each stop it; nobody else can", async () => {
     const first = await w.made(w.group), second = await w.made(w.direct);
     expect((await w.rig.call(w.sample.other, "DELETE", `/hub/v1/preview-shares/${first.id}`)).status).toBe(404);

@@ -103,6 +103,13 @@ it("rotates refresh tokens, binds them to the client/resource and only narrows c
   await expect(refresh()).rejects.toThrow();
   await expect(w.auth.refresh({client_id:w.client.client_id,refresh_token:narrowed.refresh_token,resource,scope:"rooms:post"})).rejects.toMatchObject({error:"invalid_scope"});
 });
+it("disconnects an app also when that can't be recorded; connecting one still needs its record (M-5863)",async()=>{
+  const w=await world(), tokens=await w.connected(), identity=await w.auth.authenticate(tokens.access_token);
+  rig!.setAuditFails(true,"mcp.disconnected");
+  await w.auth.disconnect(await w.browser(),identity.appId);
+  await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();
+  rig!.setAuditFails(true,"mcp.connected");await expect(w.connected()).rejects.toThrow();
+});
 it("disconnect is owner-only and immediately fences an already-created context and both token kinds",async()=>{
   const w=await world(), tokens=await w.connected(), identity=await w.auth.authenticate(tokens.access_token);
   await expect(w.auth.disconnect(await w.browser("other"),identity.appId)).rejects.toThrow();
@@ -213,14 +220,15 @@ it("the policy disable hook ends even unused grants atomically before a later re
   await expect(w.auth.authenticate(b.access_token)).rejects.toThrow();
   expect(rig!.audits.filter(a=>a.action==="mcp.ended")).toMatchObject([{reasonCode:"feature-disabled"},{reasonCode:"feature-disabled"}]);
 });
-it("rolls back the entire policy sweep if its second audit append fails",async()=>{
+it("ends every app in a policy sweep, also when the record of the second one can't be written (M-5863)",async()=>{
   const w=await world(), a=await w.connected(), b=await w.connected(), append=rig!.httpDeps.audit.append.bind(rig!.httpDeps.audit);let ends=0;
   const spy=vi.spyOn(rig!.httpDeps.audit,"append").mockImplementation((tx,event)=>{
     if(event.action==="mcp.ended"&&++ends===2)throw new Error("Owned audit failure");return append(tx,event);
   });
-  expect(()=>w.auth.revokePolicyGrants({kind:"all"},"feature-disabled")).toThrow("Owned audit failure");spy.mockRestore();
-  expect((await w.auth.authenticate(a.access_token)).name).toBe("Example AI");
-  expect((await w.auth.authenticate(b.access_token)).name).toBe("Example AI");
+  w.auth.revokePolicyGrants({kind:"all"},"feature-disabled");spy.mockRestore();
+  await expect(w.auth.authenticate(a.access_token)).rejects.toThrow();
+  await expect(w.auth.authenticate(b.access_token)).rejects.toThrow();
+  expect([ends,rig!.audits.filter(event=>event.action==="mcp.ended").length]).toEqual([2,1]);
 });
 
 it("isolates Gateway consent, code, access and refresh from MCP and ends the family on replay",async()=>{

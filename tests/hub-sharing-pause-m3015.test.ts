@@ -190,12 +190,20 @@ describe("M-3015 resumable sharing", () => {
     expect((await w.change(false, 2)).status).toBe(403); await w.snapshot(2);
     expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
   });
-  it.each(["pause", "resume"])("rolls back %s when its audit cannot be appended", async action => {
-    const w = await world(); if (action === "resume") expect((await w.change(true, 0)).status).toBe(200);
-    w.r.setAuditFails(true, action === "pause" ? "exposure.paused" : "exposure.resumed");
-    expect((await w.change(action === "pause", action === "pause" ? 0 : 1)).status).toBe(500);
+  it("rolls back Resume when its audit cannot be appended", async () => {
+    const w = await world(); expect((await w.change(true, 0)).status).toBe(200);
+    w.r.setAuditFails(true, "exposure.resumed");
+    expect((await w.change(false, 1)).status).toBe(500);
     w.r.setAuditFails(false); const view = await w.r.call(w.o, "GET", "/hub/v1/exposures");
-    expect(view.json.mine[0].state).toBe(action === "pause" ? "published" : "paused");
+    expect(view.json.mine[0].state).toBe("paused");
+  });
+  it("pauses when none of its records can be written, the transport's own included (M-5863)", async () => {
+    const w = await world(), before = w.r.store.read().revocationVersion;
+    w.r.setAuditFails(true);
+    expect((await w.change(true, 0)).status).toBe(200);
+    w.r.setAuditFails(false); const view = await w.r.call(w.o, "GET", "/hub/v1/exposures");
+    expect(view.json.mine[0].state).toBe("paused"); expect(w.r.store.read().revocationVersion).toBe(before + 1);
+    expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
   });
   it("retires a pre-pause operation after pause/resume even on legacy-policy fleets", async () => {
     const w = await world(), core = new HubCore(w.r.httpDeps, w.r.sql);

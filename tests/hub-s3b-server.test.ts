@@ -286,6 +286,19 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     expect(rig.db.prepare("SELECT COUNT(*) AS n FROM hub_messages").get()).toEqual({ n: 0 });
   });
 
+  it("M-5863: signing out, revoking a grant and stopping sharing go through without their records; signing in doesn't", async () => {
+    rig = await s3bRig();
+    const { a, o, roomId, grant, e } = await world(rig);
+    const ask = () => rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "x" });
+    rig.setAuditFails(true, "grant.revoked"); await rig.fixtureRevokeGrant(o, grant.id, 1);
+    rig.setAuditFails(false); expect((await ask()).status).toBeGreaterThanOrEqual(400);
+    rig.setAuditFails(true, "exposure.frozen"); await rig.fixtureFreeze(o, e.id, 1);
+    expect((rig.db.prepare("SELECT frozen_through AS n FROM hub_exposures WHERE id=?").get(e.id) as { n: number }).n).toBe(1);
+    rig.setAuditFails(true, "session.signed-out"); expect((await rig.call(a, "DELETE", "/hub/v1/session")).status).toBe(200);
+    expect((await rig.call(a, "GET", "/hub/v1/rooms")).status).toBe(401);
+    rig.setAuditFails(true, "session.signed-in"); expect((await rig.signIn("alex")).status).toBe(500);
+  });
+
   it("only the room's asker reads it; reads are paced and re-check the grant", async () => {
     rig = await s3bRig();
     const { a, o, roomId, grant } = await world(rig);
