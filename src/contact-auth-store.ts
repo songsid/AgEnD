@@ -6,6 +6,7 @@ import type { ContactGrant, ContactHistoryRow, ContactOrigin, ContactOriginClear
 
 export const CONTACT_APPLICATION_TTL_MS = 30 * 60_000;
 export const ROOM_APPLICATION_TTL_MS = 24 * 60 * 60_000;
+export const ROOM_WRITER_LIMIT = 4;
 const deadline = `created_at + CASE WHEN json_type(ticket_json,'$.room')='object'
   THEN ${ROOM_APPLICATION_TTL_MS} ELSE ${CONTACT_APPLICATION_TTL_MS} END`;
 /** M-3716: an approved message still queued this long after the decision is announced as approved and queued. */
@@ -337,6 +338,31 @@ export class ContactAuthStore {
       .all(source, target, correlationId, this.now() - 24 * 60 * 60_000) as TicketRow[];
     return rows.filter(row => !this.retired(row.id)).map(row => this.read(row));   // M-3897: a retired request allows no reply
   }
+  /** Share the limit across destinations and subtopics of this room incarnation.
+   * Count each writer once per ticket, regardless of display name or observing bot.
+   * Unverified turns have a separate allowance and never consume a known person's slots. */
+  private checkRoomCapacity(input: ContactRequest, room: NonNullable<ContactTicket["room"]>, now: number): void {
+    const route = room.policyRoom ?? input;
+    const rows = this.db.prepare(`SELECT json_extract(ticket_json,'$.room.participants') AS participants
+      FROM contact_auth_tickets WHERE ${deadline}>? AND json_extract(ticket_json,'$.state')='pending'
+      AND json_type(ticket_json,'$.room')='object'
+      AND coalesce(json_extract(ticket_json,'$.room.policyRoom.source'),json_extract(ticket_json,'$.source'))=?
+      AND coalesce(json_extract(ticket_json,'$.room.policyRoom.sourceGeneration'),json_extract(ticket_json,'$.sourceGeneration'))=?`)
+      .all(now, route.source, route.sourceGeneration) as { participants: string | null }[];
+    const keys = (participants: typeof room.participants) => new Set(participants?.length
+      ? participants.map(({ person }) => contactPersonKey(person)) : ["unverified"]);
+    const writers = keys(room.participants);
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      for (const key of keys(row.participants ? JSON.parse(row.participants) : null)) {
+        if (!writers.has(key)) continue;
+        const count = (counts.get(key) ?? 0) + 1;
+        if (count >= ROOM_WRITER_LIMIT) throw Error("room-writer-capacity");
+        counts.set(key, count);
+      }
+    }
+  }
+
   hold(input: ContactRequest, room?: ContactTicket["room"]): ContactTicket {
     return this.recordTicket(input, room);
   }
@@ -372,6 +398,7 @@ export class ContactAuthStore {
       }
       const now = this.now();
       if (!coverage) {
+        if (room) this.checkRoomCapacity(input, room, now);
         // Bound accidental tool retry loops without deleting pending decisions or replaying anything.
         const active = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
           + "AND json_extract(ticket_json,'$.state')='pending' AND json_extract(ticket_json,'$.source')=?")

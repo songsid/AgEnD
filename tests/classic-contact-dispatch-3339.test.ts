@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { t } from "../src/locale.js";
 import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
@@ -336,4 +337,19 @@ it("does not mistake a missing reader, draft, queued paste or outstanding handof
   expect(d.roomComposerEmpty("idle")).toBe(true);
   d.handoffStore = () => ({ list: () => [{}] });
   expect(d.roomComposerEmpty("idle")).toBe(false);
+});
+
+it("explains the per-person waiting limit on direct sends and both broadcast responses", async () => {
+  const r = rig();
+  roomInputs(r).submit(member);
+  const direct = (id: string) => call(r.manager, "send_to_instance", { instance_name: "worker", message: "Check" }, "room", id);
+  for (let i = 0; i < 4; i++) expect((await direct("held-" + i)).mock.calls[0][0]).toMatchObject({ held: true });
+  expect((await direct("extra")).mock.calls[0]).toEqual([null, t("contact.roomWriterLimit")]);
+  for (const detail of [true, false]) {
+    const response = await call(r.manager, "broadcast", { targets: ["peer"], message: "Check", detail }, "room", "extra-" + detail);
+    expect(response.mock.calls[0][0]).toMatchObject({ failed: ["peer"],
+      approval_limit: { targets: ["peer"], message: t("contact.roomWriterLimit") } });
+  }
+  expect(r.outbox.contactAuthorizations.pending()).toHaveLength(4);
+  expect(r.outbox.listPending()).toEqual([]);
 });

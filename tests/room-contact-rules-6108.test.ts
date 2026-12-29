@@ -341,8 +341,9 @@ it("limits edits to the target administrator, a subset of people and a 30-day ex
 
 it("a full waiting list still admits verified admins and covered writers without promoting pending retries", () => {
   const f = wired();
+  for (let i = 0; i < 32; i++)
+    expect(() => f.send("wait-" + i, f.turn([person("writer-" + i)]))).toThrow(ContactHeldError);
   const uncovered = f.turn([bob]);
-  for (let i = 0; i < 32; i++) expect(() => f.send("wait-" + i, uncovered)).toThrow(ContactHeldError);
   const waiting = f.store.pending();
   expect(waiting).toHaveLength(32);
   expect(() => f.send("overflow", uncovered)).toThrow("application-capacity");
@@ -369,4 +370,36 @@ it("an uncertain input holds the whole turn but does not block the next verified
   expect(f.send("next", f.turn([owner], ["admin"]))).toBe("delivery");
   expect(f.store.pending()).toHaveLength(1);
   expect(f.deliver).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the oldest four requests per room writer, including across subtopics, without blocking other people", () => {
+  const f = wired();
+  const key = f.turn([bob]);
+  for (let i = 0; i < 4; i++) expect(() => f.send("bob-" + i, key)).toThrow(ContactHeldError);
+  const waiting = f.store.pending();
+  expect(waiting).toHaveLength(4);
+  expect(() => f.send("bob-0", key)).toThrow(ContactHeldError);
+  expect(() => f.send("fifth", key)).toThrow("room-writer-capacity");
+  expect(() => f.send("mixed", f.turn([alice, bob]))).toThrow("room-writer-capacity");
+  const input = { ...request, source: "child", sourceGeneration: "child-one", target: "other", operationId: "child",
+    origin: waiting[0].origin, correlationId: "child", message: "Example", payload: {}, resultRecipient: "child" };
+  const child = { ...waiting[0].room!, policyRoom: { source: "room", sourceGeneration: "room-one" } };
+  expect(() => f.store.hold(input, child)).toThrow("room-writer-capacity");
+  expect(f.store.pending()).toEqual(waiting);
+  expect(() => f.send("other", f.turn([alice]))).toThrow(ContactHeldError);
+  expect(f.send("admin", f.turn([owner], ["admin"]))).toBe("delivery");
+  f.rules.allow({ ...request, people: [bob] }, 0, "people", owner, authority);
+  expect(f.send("now-covered", f.turn([bob]))).toBe("delivery");
+  expect(f.store.pending()).toHaveLength(5);
+  f.advance(24 * 3_600_000);
+  expect(f.store.hold(input, child).state).toBe("pending");
+});
+
+it("bounds unverified requests separately from known writers", () => {
+  const f = wired();
+  const key = f.turn(null);
+  for (let i = 0; i < 4; i++) expect(() => f.send("unknown-" + i, key)).toThrow(ContactHeldError);
+  expect(() => f.send("unknown-full", key)).toThrow("room-writer-capacity");
+  expect(() => f.send("known", f.turn([bob]))).toThrow(ContactHeldError);
+  expect(f.store.pending()).toHaveLength(5);
 });
