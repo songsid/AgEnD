@@ -246,7 +246,9 @@ describe("M-5889 Finding 9: quick-reply form, model list, tables, attached files
     expect(app).toContain("background-attachment: local, local, scroll, scroll;");
     expect(bar).toContain(".p-chat .composer-box .pending-files { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; }");
     expect(app).toContain(".file-chip { max-width: 100%; }");
-    const narrowStart = app.indexOf("@media (max-width: 600px) {");
+    const narrowAnchor = app.indexOf("/* M-5889: wrap .lb-bar");
+    expect(narrowAnchor).toBeGreaterThan(-1);
+    const narrowStart = app.indexOf("@media (max-width: 600px) {", narrowAnchor);
     expect(narrowStart).toBeGreaterThan(-1);
     const narrowBlock = app.slice(narrowStart, app.indexOf("\n}", narrowStart));
     expect(narrowBlock).toContain(".lb-bar { flex-wrap: wrap; }");
