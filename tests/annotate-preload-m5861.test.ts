@@ -6,7 +6,8 @@ import { fire } from "./helpers/mini-dom.js";
 const editor = vi.hoisted(() => ({ loads: 0 }));
 vi.mock("../src/ui/shared/image-annotate.js", async (original) => {
   const { h } = await import("./helpers/app-harness.js");                                // the editor draws on a canvas, which this page has none of
-  editor.loads++; return { ...await original<object>(), AnnotateEditor: () => h("div", { class: "fake-editor" }) };
+  const real = await original<{ linkAnnotateCss: () => void }>(), mounted = (el: unknown) => { if (el) real.linkAnnotateCss(); };   // as the real one does
+  editor.loads++; return { ...real, AnnotateEditor: () => h("div", { class: "fake-editor", ref: mounted }) };
 });
 let p: AppPage, lb: any;
 const links = () => [...p.document.querySelectorAll('link[data-annotate-css="1"]')] as any[], button = () => p.root.querySelector(".lb-annotate") as any;
@@ -50,4 +51,11 @@ it("a stylesheet that fails late, long after any wait, is asked for again too, a
 it("pressed while the stylesheet is on its way, and it fails: the editor opens all the same, and no dead link stays", async () => {
   await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); const gone = links()[0]; fire(button(), "click"); await settle(4); fire(gone, "error");
   await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull()); expect(links()).not.toContain(gone);
+});
+it("the editor's own request fails as well: the next picture asks again, and its editor opens with the stylesheet (Lumen on #6137)", async () => {
+  await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); const early = links()[0]; fire(button(), "click"); await settle(4); fire(early, "error");
+  await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull()); expect(links()).toHaveLength(1); const own = links()[0]; expect(own).not.toBe(early);
+  fire(own, "error"); expect(links()).toHaveLength(0);
+  lb.closeLightbox(); await settle(4); await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); const fresh = links()[0]; expect([early, own]).not.toContain(fresh);
+  fresh.sheet = {}; fire(fresh, "load"); fire(button(), "click"); await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull());
 });
