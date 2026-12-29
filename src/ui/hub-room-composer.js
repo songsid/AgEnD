@@ -543,7 +543,9 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
       beforeinput: (e) => { again(e); if (!edit.current.composing) edit.current.input = at(); },
       input: again,
       blur: () => { cut = cut || edit.current.composing; edit.current.composing = false; },
-      keydown: () => { edit.current.key = at(); },
+      // An IME's own key (the checks onKeyDown makes): the selection is not read (M-3356: iOS redraws its candidate bar), and
+      // an earlier key's is not kept for it.
+      keydown: (e) => { edit.current.key = e.isComposing || e.keyCode === 229 || edit.current.composing ? null : at(); },
       compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = at(); },
       compositionend: () => { cut = false; edit.current.composing = false; },
     };
