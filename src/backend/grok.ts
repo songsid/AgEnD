@@ -315,6 +315,22 @@ export function grokStopSubagentsShowing(pane: string): boolean {
   return after.some(r => GROK_STOP_SUBAGENTS_ROW.test(r)) && !after.some(r => /│\s*❯/.test(r));
 }
 
+// Ctrl+P overlays the live composer. Enter would select a command, possibly /always-approve.
+function grokCommandsDialog(): RuntimeDialog {
+  const pattern = /┌─ Commands ─+ \[✗\] ─┐/;
+  return {
+    pattern,
+    isActive: pane => {
+      if (!pattern.test(pane)) return false;
+      const rows = pane.trimEnd().split(/\r?\n/);
+      return rows.slice(-4).some(row => /│ +↑\/↓ nav +\| +Enter select +\| +Esc close +│/.test(row))
+        && rows.slice(-3).some(row => /└─+┘/.test(row));
+    },
+    keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
+    description: "Grok command palette",
+  };
+}
+
 // The memory panel overlays the composer. Its background prompt remains visible
 // even though typed keys (including t) now act on the panel.
 function grokMemoryDialog(): RuntimeDialog {
@@ -652,6 +668,8 @@ export class GrokBackend implements CliBackend {
     // --always-approve auto-approves tool executions (documented flag). If a grok
     // build ignores it, getRuntimeDialogs() answers the card "Yes, proceed" (this request only).
     if (config.skipPermissions !== false) cmd += " --always-approve";
+    // The 1.0.122 TUI defaults to auto-review. Select Ask even if the version probe failed.
+    else cmd += " --permission-mode default";
     // Resume by explicit session id (verified: grok prints
     // "Resume this session with: grok --resume <uuid>" on exit — there is no
     // bare --continue that reliably resumes). The id is persisted by the daemon
@@ -866,6 +884,7 @@ export class GrokBackend implements CliBackend {
   getStartupDialogs(): StartupDialog[] {
     const dir = this.instanceDir;
     return [
+      grokCommandsDialog(),
       grokMemoryDialog(),
       // After the recorded reset: Try Again (question) or Tab (scrollback) first so the ready pattern cannot
       // mistake "Grok Build" in the credits row for a composer. Hold is the fallback (before the reset, and if
@@ -955,6 +974,7 @@ export class GrokBackend implements CliBackend {
     // M-4044: the Stop episode this dialog object found active; its answer spends that episode and no newer one.
     let answering: { at: number; answering: boolean } | null = null;
     return [
+      grokCommandsDialog(),
       grokMemoryDialog(),
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting
@@ -990,7 +1010,7 @@ export class GrokBackend implements CliBackend {
       ...(this.skipsPermissions ? ([["Down", -1], ["Up", 1], ["Enter", 0]] as const).map(([key, side]): RuntimeDialog => ({
         pattern: GROK_APPROVAL, requestIdentity: grokPermissionIdentity, keys: [key], blocksDelivery: true, inputBlocked: true, answeredByAgend: true,
         isActive: pane => { const card = grokPermission(pane); return !!card?.focused && Math.sign(card.cursor - card.once) === side; },
-        description: key === "Enter" ? "Grok tool approval — 'Yes, proceed', this request only" : "Grok tool approval — move to 'Yes, proceed'",
+        description: key === "Enter" ? "Grok tool approval — this request only" : "Grok tool approval — move to the one-time choice",
       })) : []),
       { pattern: GROK_APPROVAL, isActive: grokPermissionActive, requestIdentity: grokPermissionIdentity, interactionKind: "permission", keys: [],
         holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: grokPermissionCard,

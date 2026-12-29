@@ -115,7 +115,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.0.106: December 8 watch; audited (M-4264), no detector drift.
   // 1.0.112: audited with the memory panel delivery fix (#5233, M-4481).
   // 1.0.116: M-4824: audited after GrokCore's isolated live audit (M-4823, no change found).
-  grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92", "1.0.97", "1.0.98", "1.0.100", "1.0.104", "1.0.106", "1.0.112", "1.0.116"]),
+  // 1.0.122: explicit Ask in the interactive CLI, subagent permission and command palette (tests/grok-1.0.122-audit.test.ts).
+  grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92", "1.0.97", "1.0.98", "1.0.100", "1.0.104", "1.0.106", "1.0.112", "1.0.116", "1.0.122"]),
   // tests/muse-1.4.*-audit.test.ts. Keep builds for the audited 1.4.23-R8977.1 (M-3290), 1.4.24-R9131.1 (M-3396) and 1.4.25-R9361.1 (M-3550, maintainer's ledger);
   // another build of the same x.y.z is not that audited release. Older entries keep their numbers (1.4.14 was R7309.1,
   // 1.4.15 was R8339.1, 1.4.20 was R8619.1; fixtures retain the exact provenance).

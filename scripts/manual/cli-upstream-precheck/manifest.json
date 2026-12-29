@@ -6374,19 +6374,43 @@
      "symbol": "answers"
     },
     {
-     "text": "Yes, proceed",
-     "kind": "regex",
+     "text": "Yes, start this subagent",
+     "kind": "string",
      "surface": "approval",
      "file": "src/backend/grok-permission.ts",
      "line": 24,
-     "symbol": "ONCE"
+     "symbol": "START_SUBAGENT"
+    },
+    {
+     "text": "Ctrl+f:show prompt",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 25,
+     "symbol": "SUBAGENT_FOOTER"
+    },
+    {
+     "text": "Tab:next option",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 25,
+     "symbol": "SUBAGENT_FOOTER"
+    },
+    {
+     "text": "Yes, proceed",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 26,
+     "symbol": "isOnce"
     },
     {
      "text": "No, reject",
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/grok-permission.ts",
-     "line": 25,
+     "line": 27,
      "symbol": "REJECT"
     },
     {
@@ -6394,7 +6418,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/grok-permission.ts",
-     "line": 29,
+     "line": 31,
      "symbol": "CHOICE"
     },
     {
@@ -6402,15 +6426,87 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/grok-permission.ts",
-     "line": 29,
+     "line": 31,
      "symbol": "CHOICE"
+    },
+    {
+     "text": "allow once",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 31,
+     "symbol": "CHOICE"
+    },
+    {
+     "text": "run this subagent",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 31,
+     "symbol": "CHOICE"
+    },
+    {
+     "text": "save draft",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 31,
+     "symbol": "CHOICE"
+    },
+    {
+     "text": "send once",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 31,
+     "symbol": "CHOICE"
+    },
+    {
+     "text": "start this subagent",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 31,
+     "symbol": "CHOICE"
+    },
+    {
+     "text": "Start subagent",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 84,
+     "symbol": "grokPermission"
+    },
+    {
+     "text": "Permission mode: Ask",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 85,
+     "symbol": "grokPermission"
+    },
+    {
+     "text": "No, reject (type to add feedback)",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 86,
+     "symbol": "grokPermission"
+    },
+    {
+     "text": "Yes, and don't ask again for anything (always-approve mode)",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/grok-permission.ts",
+     "line": 87,
+     "symbol": "grokPermission"
     },
     {
      "text": "Do you trust the contents of this directory?",
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/grok-permission.ts",
-     "line": 126,
+     "line": 134,
      "symbol": "grokTrust.question"
     },
     {
@@ -6418,7 +6514,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/grok-permission.ts",
-     "line": 130,
+     "line": 138,
      "symbol": "grokTrust.yes"
     },
     {
@@ -6426,7 +6522,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/grok-permission.ts",
-     "line": 131,
+     "line": 139,
      "symbol": "grokTrust"
     },
     {
@@ -6518,11 +6614,19 @@
      "symbol": "GROK_STOP_SUBAGENTS_LEGEND"
     },
     {
+     "text": "nav | Enter select | Esc close",
+     "kind": "regex",
+     "surface": "dialog",
+     "file": "src/backend/grok.ts",
+     "line": 326,
+     "symbol": "grokCommandsDialog.isActive"
+    },
+    {
      "text": "Ctrl+F fullscreen | Esc close",
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/grok.ts",
-     "line": 328,
+     "line": 344,
      "symbol": "grokMemoryDialog.isActive"
     },
     {
@@ -6530,7 +6634,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/grok.ts",
-     "line": 328,
+     "line": 344,
      "symbol": "grokMemoryDialog.isActive"
     },
     {
@@ -6538,7 +6642,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/grok.ts",
-     "line": 340,
+     "line": 356,
      "symbol": "grokSignInScreenActive"
     },
     {
@@ -6546,7 +6650,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/grok.ts",
-     "line": 340,
+     "line": 356,
      "symbol": "grokSignInScreenActive"
     },
     {
@@ -6554,7 +6658,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/grok.ts",
-     "line": 341,
+     "line": 357,
      "symbol": "grokSignInScreenActive"
     },
     {
@@ -6562,7 +6666,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 345,
+     "line": 361,
      "symbol": "grokSignInDialog.pattern"
     },
     {
@@ -6570,7 +6674,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 345,
+     "line": 361,
      "symbol": "grokSignInDialog.pattern"
     },
     {
@@ -6578,7 +6682,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 349,
+     "line": 365,
      "symbol": "grokSignInDialog.isActive"
     },
     {
@@ -6586,7 +6690,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/grok.ts",
-     "line": 707,
+     "line": 725,
      "symbol": "GrokBackend.isDeliveryComposerPane"
     },
     {
@@ -6594,7 +6698,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 820,
+     "line": 838,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6602,7 +6706,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 820,
+     "line": 838,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6610,7 +6714,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 820,
+     "line": 838,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6618,7 +6722,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 820,
+     "line": 838,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6626,7 +6730,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 821,
+     "line": 839,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6634,7 +6738,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 830,
+     "line": 848,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6642,7 +6746,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 834,
+     "line": 852,
      "symbol": "GrokBackend.getErrorPatterns.notice"
     },
     {
@@ -6650,7 +6754,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 839,
+     "line": 857,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6658,7 +6762,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 843,
+     "line": 861,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6666,7 +6770,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 843,
+     "line": 861,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6674,7 +6778,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 852,
+     "line": 870,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6682,7 +6786,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 852,
+     "line": 870,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6690,7 +6794,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 852,
+     "line": 870,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6698,7 +6802,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 852,
+     "line": 870,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6706,7 +6810,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 853,
+     "line": 871,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6714,7 +6818,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 896,
+     "line": 915,
      "symbol": "GrokBackend.getStartupDialogs.pattern"
     },
     {
@@ -6722,7 +6826,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 905,
+     "line": 924,
      "symbol": "GrokBackend.getStartupDialogs.pattern"
     },
     {
@@ -6730,7 +6834,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/grok.ts",
-     "line": 978,
+     "line": 998,
      "symbol": "GrokBackend.getRuntimeDialogs.pattern"
     },
     {
