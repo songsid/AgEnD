@@ -272,12 +272,14 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    there are 16px between the last message and the box. The Hub only, for now: without `.hub-room-page` these rules are the
    Fleet chat's too. */
 .hub-room-page .thread { padding-block-end: var(--s-4); }
-.hub-room-page .msg.agent:not(.msg-person) > .msg-tools { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; padding: 0; }
-.hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .meta { padding-inline-end: var(--s-7); }
-.hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .msg-actions { right: var(--s-7); }
+.hub-room-page .msg.agent > .msg-tools { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; padding: 0; }
+.hub-room-page .msg.agent:has(> .msg-tools) > .meta { padding-inline-end: var(--s-7); }
+.hub-room-page .msg.agent:has(> .msg-tools) > .msg-actions { right: var(--s-7); }
 @media (max-width: 899px), (pointer: coarse) {
-  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools { inset-inline-end: calc(-1 * var(--s-3)); }
-  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; }
+  .hub-room-page .msg.agent > .msg-tools { inset-inline-end: calc(-1 * var(--s-3)); }
+  /* A person's name row is one line high, an agent's a full tap (its badge opens a card): both have Copy in the middle. */
+  .hub-room-page .msg.agent.msg-person > .msg-tools { inset-block-start: calc((var(--s-6) - var(--tap)) / 2); }
+  .hub-room-page .msg.agent > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; }
 }
 .composer-row.hub-hints { flex-wrap: wrap; gap: var(--s-2); }
 .composer-row.hub-hints .hub-room-hint { order: -1; margin-inline-end: auto; }
@@ -347,7 +349,12 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    box one line high: a part that finds no place goes to the second line and isn't seen, the last one first. Only the
    sentence itself is cut, and there the agent's name before what is said of it. Pressed (.open), all of it shows. */
 .hub-dock .hub-status { align-items: center; }
-.hub-dock .hub-status-toggle { flex: 1 1 auto; min-width: 0; min-block-size: inherit; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--r-sm); }
+.hub-dock .hub-status-toggle { display: flex; align-items: center; gap: var(--s-1); flex: 1 1 auto; min-width: 0; min-block-size: inherit; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--r-sm); }
+.hub-dock .hub-status-body { flex: 1 1 auto; min-width: 0; }
+.hub-dock .hub-status-chev { display: inline-flex; flex: none; align-items: center; block-size: var(--s-5); color: var(--text-2); }
+.hub-dock .hub-status.open .hub-status-chev { transform: rotate(180deg); }
+/* One place for Withdraw at every width: the row's right end (S-679's rule for a wide page is for a line without parts). */
+.hub-dock .work-bar.hub-status > .btn-stop { margin-inline-start: auto; }
 .hub-dock .hub-status-line { display: flex; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; column-gap: var(--s-2); line-height: var(--s-5); max-block-size: var(--s-5); overflow: hidden; }
 .hub-dock .hub-status .lbl { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: pre; }
 .hub-dock .hub-status-before { flex: none; }
@@ -365,15 +372,19 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-dock .hub-status.open > .pulse { align-self: flex-start; margin-block-start: calc((var(--s-5) - var(--s-2)) / 2); }
 /* Withdraw on the first line: its tap area reaches past the line without making it taller. */
 .hub-dock .hub-status.open > .btn-stop { margin-block: calc(-1 * var(--s-3)); }
-.hub-dock .hub-status.open .hub-status-toggle { min-block-size: 0; }
+.hub-dock .hub-status.open .hub-status-toggle { align-items: flex-start; min-block-size: 0; line-break: strict; text-wrap: pretty; }
+.hub-dock .hub-status.open .hub-status-toggle:is(:lang(zh), :lang(ja), :lang(ko)) { word-break: auto-phrase; }
 .hub-dock .hub-status.open .hub-status-line { max-block-size: none; }
 .hub-dock .hub-status.open .lbl { display: block; white-space: normal; }
 .hub-dock .hub-status.open .hub-status-said { display: inline; }
-.hub-dock .hub-status-more { display: flex; flex-direction: column; color: var(--text-2); line-height: var(--s-5); overflow-wrap: anywhere; }
-/* The narrowest phones: the dot's place and Withdraw's side space go to the words, one size smaller, so how long it has
-   been is never cut. */
+.hub-dock .hub-status-more { display: flex; flex-direction: column; gap: var(--s-1); margin-block-start: var(--s-1); color: var(--text-2); line-height: var(--s-5); overflow-wrap: anywhere; }
+/* The narrowest phones: the dot's place, the space around the chevron and Withdraw's side space go to the words, one size
+   smaller and in English a little closer, so how long it has been is never cut. */
 @media (max-width: 340px) {
-  .hub-dock .hub-status { font-size: var(--fs-xs); }
+  .hub-dock .hub-status { gap: var(--s-1); font-size: var(--fs-xs); }
+  .hub-dock .hub-status-toggle { gap: 0; }
+  .hub-dock .hub-status-toggle:lang(en) { letter-spacing: -.02em; }
+  .hub-dock .hub-status-chev { margin-inline: calc(var(--s-1) / -2); }
   .hub-dock .hub-status.awaiting > .pulse { display: none; }
   .hub-dock .work-bar.hub-status > .btn-stop { padding-inline: 0; }
 }

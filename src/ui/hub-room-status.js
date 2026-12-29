@@ -5,6 +5,7 @@
 import { html, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { Icon } from "/assets/ui-icons.js";
 import { silentLine } from "./hub-room-silent.js";
 
 register("hubRoomStatus", {
@@ -74,11 +75,12 @@ function marked(row) {
 
 /**
  * The row: always one line. What finds no place in it goes as a whole, from the end: the question first, then since when,
- * then how many (hub-chat.css: these wrap to a second line, which isn't shown). A press shows everything.
+ * then how many (hub-chat.css: these wrap to a second line, which isn't shown). A press shows everything; where that is more
+ * than the row can ever say, a chevron tells so.
  */
 export function RoomStatusRow({ row, names = [], elapsed = "", elapsedTitle = "", stop = null }) {
   const [open, setOpen] = useState(false);
-  const more = row.more || [], can = row.kind !== "working" || more.length > 0, shown = open && can, [before, name, rest] = splitName((shown && row.open) || row.text, names);
+  const more = row.more || [], can = row.kind !== "working" || more.length > 0, shown = open && can, tells = more.length > 0 || !!row.open, [before, name, rest] = splitName((shown && row.open) || row.text, names);
   const line = html`<span class="hub-status-line"><span class="lbl">${before ? html`<span class="hub-status-before">${before}</span>` : null}<span class="hub-status-said">${name ? html`<span class=${`hub-status-name ${isShort(name) ? "short" : "long"}`}>${name}</span>` : null}<span class="hub-status-rest">${rest}</span></span></span>
     ${elapsed ? html`<span class="elapsed" title=${elapsedTitle} aria-hidden="true">${elapsed}</span>` : null}
     ${!shown && row.mine ? html`<span class="hub-status-part hub-status-mine">${t("hubRoomStatus.mine")}</span>` : null}
@@ -86,7 +88,8 @@ export function RoomStatusRow({ row, names = [], elapsed = "", elapsedTitle = ""
     ${!shown && row.since ? html`<span class="hub-status-part hub-status-since">${row.since}</span>` : null}
     ${!shown && row.quote ? html`<span class="note" title=${row.full}>${marked(row)}</span>` : null}</span>`;
   return html`<div class=${`work-bar hub-status ${row.kind}${shown ? " open" : ""}`} role=${row.status ? "status" : undefined}><span class="pulse" aria-hidden="true"></span>
-    ${can ? html`<button type="button" class="hub-status-toggle" aria-expanded=${shown ? "true" : "false"} onMouseDown=${(e) => e.preventDefault()} onClick=${() => setOpen(!shown)}>${line}
-      ${shown && more.length ? html`<span class="hub-status-more">${more.map((words) => html`<span key=${words}>${words}</span>`)}</span>` : null}</button>` : line}
+    ${can ? html`<button type="button" class="hub-status-toggle" aria-expanded=${shown ? "true" : "false"} onMouseDown=${(e) => e.preventDefault()} onClick=${() => setOpen(!shown)}><span class="hub-status-body">${line}
+      ${shown && more.length ? html`<span class="hub-status-more">${more.map((words) => html`<span key=${words}>${words}</span>`)}</span>` : null}</span>
+      ${tells ? html`<span class="hub-status-chev" aria-hidden="true"><${Icon} name="chevron" size=${14} /></span>` : null}</button>` : line}
     ${stop ? html`<button id="hubWithdrawBtn" type="button" class="btn btn-sm btn-stop" title=${stop.title} aria-label=${stop.label} disabled=${stop.disabled} onClick=${stop.onClick}><span class="stop-label">${stop.label}</span></button>` : null}</div>`;
 }

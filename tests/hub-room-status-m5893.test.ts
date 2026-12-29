@@ -107,6 +107,25 @@ describe("the row and the box", () => {
   });
 });
 
+describe("the sign that a press shows more", () => {
+  const row = async (r: any) => { pg = page({ url: "http://127.0.0.1:19280/ui/hub" }); await pg.mount(h(status.RoomStatusRow, { row: r })); return pg.root; };
+  it("a chevron at the end of the text whenever more is there to see, and none when the row says it all", async () => {
+    const root = await row({ kind: "awaiting", text: "Notes hasn't answered for 35 min", more: ["Its owner can check it."] }), toggle = root.querySelector(".hub-status-toggle") as any;
+    expect(toggle.querySelector(".hub-status-chev").getAttribute("aria-hidden")).toBe("true"); expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fire(toggle, "click"); await settle(5); expect((root.querySelector(".hub-status-toggle") as any).getAttribute("aria-expanded")).toBe("true"); expect(root.querySelector(".hub-status-chev")).toBeTruthy();
+    await pg!.unmount(); pg!.restore(); expect((await row({ kind: "awaiting", text: "short", open: "the whole", more: [] })).querySelector(".hub-status-chev")).toBeTruthy();
+    await pg!.unmount(); pg!.restore(); expect((await row({ kind: "awaiting", text: "Sent to Notes.", more: [] })).querySelector(".hub-status-chev")).toBeNull();
+    await pg!.unmount(); pg!.restore(); expect((await row({ kind: "working", text: "Notes is working on it", more: [] })).querySelector(".hub-status-chev")).toBeNull();
+  });
+  it("the sheet: it turns up when open; Withdraw has one place; the opened text breaks its lines as the old one did", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
+    expect(css).toMatch(/\.hub-status\.open \.hub-status-chev \{ transform: rotate\(180deg\); \}/);
+    expect(css).toMatch(/\.work-bar\.hub-status > \.btn-stop \{ margin-inline-start: auto; \}/);
+    expect(css).toMatch(/\.hub-status\.open \.hub-status-toggle \{[^}]*line-break: strict; text-wrap: pretty; \}/);
+    expect(css).toMatch(/\.hub-status-toggle:is\(:lang\(zh\), :lang\(ja\), :lang\(ko\)\) \{ word-break: auto-phrase; \}/);
+  });
+});
+
 describe("where the row has too little room", () => {
   const names = async (row: any, members: string[]) => { pg = page({ url: "http://127.0.0.1:19280/ui/hub" }); await pg.mount(h(status.RoomStatusRow, { row: { kind: "awaiting", more: [], ...row }, names: members }));
     return (pg.root.querySelectorAll(".hub-status-name") as any[]).map((e: any) => [e.textContent, e.className]); };
@@ -118,7 +137,7 @@ describe("where the row has too little room", () => {
   it("the sheet: the two never shrink together, and on the narrowest phones the words get the dot's place", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
     expect(css).toMatch(/\.hub-status-name\.short, \.hub-dock \.hub-status-name\.long \+ \.hub-status-rest \{ flex: none; \}/);
-    expect(css).toMatch(/@media \(max-width: 340px\) \{\s+\.hub-dock \.hub-status \{ font-size: var\(--fs-xs\); \}\s+\.hub-dock \.hub-status\.awaiting > \.pulse \{ display: none; \}/);
+    expect(css).toMatch(/@media \(max-width: 340px\) \{\s+\.hub-dock \.hub-status \{ gap: var\(--s-1\); font-size: var\(--fs-xs\); \}[^@]*\.hub-dock \.hub-status\.awaiting > \.pulse \{ display: none; \}/);
   });
 });
 
@@ -144,7 +163,7 @@ describe("the messages", () => {
   it("Copy by the name and the 16px above the box are the Hub's only, for now", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
     expect(css).toMatch(/\.hub-room-page \.thread \{ padding-block-end: var\(--s-4\); \}/);
-    expect(css).toMatch(/\.hub-room-page \.msg\.agent:not\(\.msg-person\) > \.msg-tools \{ position: absolute; inset-block-start: 0;/);
+    expect(css).toMatch(/\.hub-room-page \.msg\.agent > \.msg-tools \{ position: absolute; inset-block-start: 0;/);
     expect(css).toMatch(/\.hub-status-line \{[^}]*flex-wrap: wrap;[^}]*max-block-size: var\(--s-5\); overflow: hidden;/);
     expect(css).not.toContain("text-wrap: balance; }\n.hub-dock .work-bar .elapsed");
   });
