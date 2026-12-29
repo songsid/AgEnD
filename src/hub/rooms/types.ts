@@ -25,6 +25,7 @@ export interface RoomMessage {
   answerTo?: string;
   /** A completed reaction has no text bubble and is never a pending worker. */
   acknowledgedByReaction?: true;
+  answeredTogether?: string;
   /** The immediate question's person-member id (same identity as room.me.id), never an agent owner's id. */
   askedBy?: string;
   reasonCode?: "sharing-policy-wait" | "sharing-policy-released" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare" | "cannot-answer" | "asker-withdrawn";

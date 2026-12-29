@@ -265,4 +265,9 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_MCP_CLIENT_USAGE_MIGRATION,
   HUB_PREVIEW_SHARES_MIGRATION,   // #5914: preview links kept in the database, and the longest one may last
   HUB_TEST_QUESTIONS_MIGRATION,   // #5946: three new tables. Every agent shared before it is marked as such: no automatic test
+  Object.freeze({ component: "s3-room-answered-together", version: 1, up(db: Database.Database) {
+    db.exec(`ALTER TABLE hub_room_posts ADD COLUMN together_reply TEXT;
+      CREATE INDEX hub_room_together_reply ON hub_room_posts(together_reply) WHERE together_reply IS NOT NULL;
+      CREATE INDEX hub_room_waiting_asker ON hub_room_deliveries(room_id,agent_member,asker_member) WHERE state='sent';`);
+  } }),
 ]);

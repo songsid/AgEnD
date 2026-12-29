@@ -42,7 +42,7 @@ type DB = Database.Database;
 export interface RoomPostRow {
   id: string; room_id: string; sequence: number; author_kind: RoomMessage["author"]["kind"]; author_id: string; author_subject: string;
   author_name: string; content_ref: string; digest: string; mentions: string; reply_to: string | null; idempotency_key: string | null; created_at: number;
-  deleted_at?: number | null; deleted_by?: "author" | "manager" | "owner" | "with-question" | null; answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | null;
+  deleted_at?: number | null; deleted_by?: "author" | "manager" | "owner" | "with-question" | null; answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | "answered-together" | null; together_reply?: string | null;
 }
 interface Delivery {
   id: string; room_id: string; parent_id: string; reply_id: string; exposure_id: string; exposure_revision: number; fleet_id: string|null; owner: string;
@@ -61,6 +61,7 @@ const MAX_REFUSED_CHECKS = 5;
  * sent, at least 30 s and at most 10 min (30 s, 30 s, 60 s, 2 min, 4 min … 10 min), not every 30 s until its expiry. */
 const RESEND_MIN_MS = 30_000, RESEND_MAX_MS = 10 * 60_000;
 const pending = (d: Delivery) => d.state === "queued" || d.state === "sent";
+const grouped = (d: Delivery) => d.state === "answered" && d.reason_code === "answered-together" && !d.answer_id;
 const reactionAnswered = (d: Delivery) => d.state === "answered" && d.reason_code === "acknowledged-by-reaction" && !d.answer_id;
 /**
  * A delivery's state as members see it (a message's progress, the room office's "answering"): one that finished without an
@@ -296,6 +297,7 @@ export class HubRoomAgents {
     for (const d of rows) this.update(d, true);
   }
   private valid(db: DB, d: Delivery): boolean {
+    if (grouped(d) && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND deleted_at IS NULL").get(d.parent_id)) return false;
     const room = db.prepare("SELECT archived FROM hub_group_rooms WHERE id=?").get(d.room_id) as { archived: number } | undefined;
     const e = readExposure(db, d.exposure_id);
     return !!room && !room.archived && !!e && e.owner === d.owner && e.fleet_id === d.fleet_id && e.revision === d.exposure_revision
@@ -440,6 +442,12 @@ export class HubRoomAgents {
       return d;
     });
     if (delivery) this.update(delivery);
+  }
+  private publishAnswer(d: Delivery): void {
+    this.update(d);
+    const earlier = this.core.atomic(db => db.prepare(`SELECT d.* FROM hub_room_posts p
+      JOIN hub_room_deliveries d ON d.id=p.delivery_id WHERE p.together_reply=?`).all(d.reply_id) as Delivery[]);
+    for (const row of earlier) this.update(row);
   }
   private update(d: Delivery, added = false): void {
     const data = this.core.atomic(db => {
@@ -631,7 +639,7 @@ export class HubRoomAgents {
       if (d.answer_id !== body.answerId || d.answer_digest !== hash) throw new HubProtocolError("conflict");
       return ack();
     }
-    const terminal = this.core.atomic(db => !(pending(d) || reactionAnswered(d)) || !this.valid(db, d) || this.core.now() >= d.expires_at);
+    const terminal = this.core.atomic(db => !(pending(d) || reactionAnswered(d) || grouped(d)) || !this.valid(db, d) || this.core.now() >= d.expires_at);
     if (terminal) {
       if (reactionAnswered(d)) throw new HubProtocolError("not-found");
       this.core.atomic(db => {
@@ -649,8 +657,8 @@ export class HubRoomAgents {
       const current = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(d.id) as Delivery;
       if (current.answer_id) { if (current.answer_id !== body.answerId || current.answer_digest !== hash) throw new HubProtocolError("conflict"); return; }
       const e = readExposure(db, d.exposure_id);
-      if ((pending(current) || reactionAnswered(current)) && this.valid(db, current) && e && (exposureOf(e).state !== "published" || !this.sourcePublished(db, current))) throw new HubProtocolError("unavailable");
-      const disclose = (pending(current) || reactionAnswered(current)) && this.valid(db, current) && this.core.now() < current.expires_at && !!e && exposureOf(e).state === "published";
+      if ((pending(current) || reactionAnswered(current) || grouped(current)) && this.valid(db, current) && e && (exposureOf(e).state !== "published" || !this.sourcePublished(db, current))) throw new HubProtocolError("unavailable");
+      const disclose = (pending(current) || reactionAnswered(current) || grouped(current)) && this.valid(db, current) && this.core.now() < current.expires_at && !!e && exposureOf(e).state === "published";
       if (reactionAnswered(current) && !disclose) throw new HubProtocolError("not-found");
       if (disclose) {
         const answerRef = this.core.deps.content.put(tx, { question: body.text });
@@ -664,7 +672,7 @@ export class HubRoomAgents {
         this.onAgentMessage(db, tx, db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.reply_id) as RoomPostRow);
       } else settleDelivery(db, d.id, { kind: "discard", answerId: body.answerId, digest: hash });
     }, permit);
-    this.update(d); this.committed(d.reply_id); this.wake(); return ack();
+    this.publishAnswer(d); this.committed(d.reply_id); this.wake(); return ack();
   }
   personalQuestions():PersonalQuestionAdapter {
     return {
@@ -692,7 +700,7 @@ export class HubRoomAgents {
       settle:(db,tx,job,outcome)=>{
         const d=db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(job.room_delivery_id!) as Delivery|undefined;
         if(!d||d.id!==job.id||d.fleet_id!==null)throw new HubProtocolError("not-found");
-        if(!pending(d)){if("text" in outcome)throw new HubProtocolError("revoked");return;}
+        if(!pending(d) && !(grouped(d) && "text" in outcome)){if("text" in outcome)throw new HubProtocolError("revoked");return;}
         const success="text" in outcome,now=this.core.now();
         if(success&&(!this.valid(db,d)||!this.sourcePublished(db,d)||now>=d.expires_at))throw new HubProtocolError("revoked");
         let ref: string | undefined;
@@ -704,7 +712,7 @@ export class HubRoomAgents {
           roomId:d.room_id,messageId:d.reply_id,exposureId:d.exposure_id,...(ref?{contentRef:ref}:{}),...(success?{}:{reasonCode:outcome.reason})});
         // Personal answers deliberately never enter onAgentMessage: they cannot start another agent ask.
       },
-      changed:job=>{const d=this.core.atomic(db=>db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(job.room_delivery_id!) as Delivery|undefined);if(d)this.update(d);},
+      changed:job=>{const d=this.core.atomic(db=>db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(job.room_delivery_id!) as Delivery|undefined);if(d)this.publishAnswer(d);},
     };
   }
   async close(): Promise<void> {

@@ -53,3 +53,96 @@ it("H6 unsupported or foreign markers never turn into empty answers",async()=>{
  const foreign=r!.link(randomUUID(),r!.admin,2,caps);await expect(r!.http.receive(r!.frame("room.answer",body,foreign) as never,foreign)).rejects.toMatchObject({code:"denied"});
  expect((await parentAsk(w,post.id)).answered).toBe(0);
 });
+
+async function answerQuestion(w: Awaited<ReturnType<typeof world>>, parent: string, text: string) {
+  const { id } = r!.db.prepare("SELECT id FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=?")
+    .get(parent, w.e.id) as { id: string };
+  await vi.waitFor(() => expect(asks().some(a => (a.frame.payload as HubRoomAsk).messageId === id)).toBe(true));
+  const body = { messageId: id, roomId: w.id, exposureId: w.e.id, answerId: randomUUID(), text };
+  return r!.http.receive(r!.frame("room.answer", body, w.link) as never, w.link);
+}
+
+it("#6097 closes two earlier asks on one real answer, counts one post, and accepts a separate late answer", async () => {
+  const w = await world();
+  const one = await send(w, "Who?"), two = await send(w, "Where?"), three = await send(w, "When?");
+  const history = async () => (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages;
+  const dashboard = async () => (await r!.call(w.admin, "GET", "/hub/v1/admin/dashboard")).json;
+  expect((await dashboard()).questions.waiting).toBe(3);
+  r!.setAuditFails(true, "room.answer");
+  await expect(answerQuestion(w, three.id, "Together")).rejects.toThrow();
+  r!.setAuditFails(false);
+  expect((await dashboard()).questions.waiting).toBe(3);
+  await answerQuestion(w, three.id, "Together");
+  const rows = await history(), reply = rows.find((m: any) => m.answerTo === three.id);
+  expect(reply).toMatchObject({ stage: "answered", text: "Together" });
+  for (const q of [one, two]) {
+    expect(rows.find((m: any) => m.answerTo === q.id)).toMatchObject({ stage: "answered", answeredTogether: reply.id, text: "" });
+    expect(await parentAsk(w, q.id)).toEqual({ total: 1, answered: 1, working: 0, later: 0 });
+  }
+  expect(await dashboard()).toMatchObject({ questions: { asked: 3, waiting: 0, answerTime: { samples: 3 }, notAnswered: { total: 0 } },
+    rooms: { messages: 4, byAuthor: { agents: 1 } } });
+  await answerQuestion(w, one.id, "Separate");
+  const updated = (await history()).find((m: any) => m.answerTo === one.id);
+  expect(updated.text).toBe("Separate");
+  expect(updated.answeredTogether).toBeUndefined();
+  w.advance(86_400_001);
+  await history();
+  expect(r!.db.prepare("SELECT count(*) n FROM hub_room_unanswered").get()).toEqual({ n: 0 });
+});
+
+it("#6097 uses parent sequence even at identical times and isolates room, agent and asker", async () => {
+  const w = await world({ second: true });
+  const other = (await r!.call(w.admin, "POST", "/hub/v1/rooms", { name: "Elsewhere", people: [personKeyString(w.alex)] })).json.room.id;
+  expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${other}/members`, { kind: "agent", id: w.e.id })).status).toBe(200);
+  const otherRoom = await send({ ...w, id: other }, "Elsewhere?");
+  const otherPerson = await send({ ...w, a: w.admin }, "Mine?");
+  const both = await send(w, "Both?", [w.e.id, w.extra!.id]);
+  const current = await send(w, "Now?"), later = await send(w, "Later?");
+  await answerQuestion(w, current.id, "Now");
+  const after = await send(w, "After?");
+  expect(await parentAsk(w, both.id)).toMatchObject({ total: 2, answered: 1 });
+  for (const q of [otherRoom, otherPerson, later, after, both]) {
+    expect(r!.db.prepare("SELECT count(*) n FROM hub_room_deliveries WHERE parent_id=? AND state IN ('queued','sent')").get(q.id)).toEqual({ n: 1 });
+  }
+});
+
+it("#6097 preserves withdrawal, timeout, refusal, missing answers and a pending sharing decision", async () => {
+  const w = await world();
+  const { settleDelivery } = await import("../src/hub/rooms/delivery-state.js");
+  const before = [];
+  for (const reason of ["asker-withdrawn", "expired", "cannot-answer", "finished-without-answer", "sharing-owner-decision"]) {
+    const q = await send(w, reason);
+    const { id } = r!.db.prepare("SELECT id FROM hub_room_deliveries WHERE parent_id=?").get(q.id) as { id: string };
+    if (reason === "sharing-owner-decision") r!.db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(reason, id);
+    else settleDelivery(r!.db, id, reason === "finished-without-answer" ? { kind: "missing" } :
+      { kind: reason === "expired" ? "expired" : "retired", reason });
+    before.push({ id, reason });
+  }
+  await answerQuestion(w, (await send(w, "Latest")).id, "Only this");
+  for (const { id, reason } of before) {
+    expect(r!.db.prepare("SELECT reason_code,answered_at FROM hub_room_deliveries WHERE id=?").get(id))
+      .toEqual({ reason_code: reason, answered_at: null });
+  }
+});
+
+it("#6097 a failed handoff stays queued across a newer answer and is delivered when transport recovers", async () => {
+  const w = await world(), transport = r!.httpDeps.transport()!, write = transport.send.bind(transport);
+  let blocked = true, attempts = 0;
+  vi.spyOn(transport, "send").mockImplementation(async (id, frame) => {
+    if (blocked && frame.type === "room.ask" && (frame.payload as HubRoomAsk).text === "Unseen") {
+      attempts++;
+      throw new Error("not delivered");
+    }
+    return write(id, frame);
+  });
+  const earlier = await send(w, "Unseen");
+  await vi.waitFor(() => expect(attempts).toBeGreaterThan(0));
+  const latest = await send(w, "Seen");
+  await answerQuestion(w, latest.id, "Only the second question");
+  await vi.waitFor(async () => expect(await parentAsk(w, earlier.id)).toMatchObject({ later: 1, answered: 0 }));
+  expect(asks().map(a => (a.frame.payload as HubRoomAsk).text)).toEqual(["Seen"]);
+  blocked = false;
+  await send(w, "Wake the queue");
+  await answerQuestion(w, earlier.id, "Now I have it");
+  expect(await parentAsk(w, earlier.id)).toMatchObject({ answered: 1, later: 0 });
+});
