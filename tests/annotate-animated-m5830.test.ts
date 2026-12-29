@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
@@ -39,6 +39,11 @@ const same = async (f: File, want: Uint8Array) => expect([...new Uint8Array(awai
 describe("which pictures move", () => {
   it("a GIF of two or more frames and a WebP that says so; never a still one, another format or half a header", () => {
     expect([GIF, webp(0x02), webp(0x12)].map(m.movingKind)).toEqual(["image/gif", "image/webp", "image/webp"]);
+    // Review of #6103: only a frame with a delay needs a control block, so the pictures themselves are counted, past palettes and data that looks like one.
+    const PIC = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0], OWN_COLOURS = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0x2c, 0x2c, 0x2c, 0x21, 0xf9, 4, 2, 2, 0x44, 1, 0];
+    const DATA = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 9, ...FRAME.slice(0, 9), 0], NOTE = [0x21, 0xfe, 10, ...PIC.slice(0, 10), 0], NO_PALETTE = [1, 0, 1, 0, 0, 0, 0];
+    expect([[HEAD, PIC, FRAME], [HEAD, OWN_COLOURS, PIC], [NO_PALETTE, NOTE, PIC, PIC]].map((x) => m.movingKind(bytes("GIF89a", ...x, [0x3b])))).toEqual(Array(3).fill("image/gif"));
+    expect([[HEAD, PIC], [HEAD, OWN_COLOURS], [HEAD, DATA], [HEAD, NOTE, NOTE, PIC], [NO_PALETTE, PIC], [HEAD, PIC, [0x3b], PIC]].map((x) => m.movingKind(bytes("GIF89a", ...x, [0x3b])))).toEqual(Array(6).fill(null));
     expect([ONE, webp(0), webp(0x10), PNG, bytes("GIF8"), bytes(""), bytes("RIFF")].map(m.movingKind)).toEqual(Array(7).fill(null));
   });
 });
@@ -66,7 +71,32 @@ describe("the editor", () => {
     expect(quoted.map((f) => f.name)).toEqual(["one-annotated.png", "plan-annotated.png", "photo-annotated.png"]); expect(asked).toEqual([]); await edit("x.png");
   });
   it("a GIF that can't be read again: it says that a still picture is attached, also without marks", async () => {
-    body = null; await edit("dance.gif"); expect(note()).toBe("This picture is animated. A still picture of this frame will be attached."); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
+    body = null; await edit("dance.gif"); expect(note()).toBe("This picture may be animated. A still picture of this frame will be attached."); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
+  });
+  it("a WebP, and a picture without a name, that can't be read again: the same words", async () => {
+    body = null; for (const name of ["party.webp", ""]) { await edit(name); expect(note(), name).toContain("may be animated"); await p.unmount(); }
+    await edit("chart.bmp"); expect(note()).toBeNull();                                      // a format that never moves
+  });
+  it("until it is known whether the picture moves, nothing can be quoted: a quick mark and quote waits for the note", async () => {
+    let answer!: () => void; const real = g.fetch; g.fetch = (url: string) => new Promise((done) => { answer = () => done(real(url)); });
+    await edit("dance.gif"); await mark(); const button = () => p.root.querySelector(".an-quote") as any;
+    expect([button().disabled, button().getAttribute("aria-busy")]).toEqual([true, "true"]); await quote(); expect(quoted).toEqual([]);
+    answer(); await settle(20); expect(note()).toContain("a still picture of this frame is attached"); expect(button().disabled).toBeFalsy();
+    await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
+  });
+  it("a read that never ends is given up after 10 seconds, and said", async () => {
+    let signal: AbortSignal | undefined; g.fetch = (_u: string, init: { signal?: AbortSignal }) => { signal = init?.signal; return new Promise(() => {}); };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const drawn = edit("dance.gif"); await vi.advanceTimersByTimeAsync(100); await drawn; const button = () => p.root.querySelector(".an-quote") as any;
+      await vi.advanceTimersByTimeAsync(9_000); expect([button().disabled, note()]).toEqual([true, null]);
+      await vi.advanceTimersByTimeAsync(1_100); expect(button().disabled).toBeFalsy(); expect(note()).toContain("may be animated"); expect(signal!.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+  it("closed while it reads: the read is stopped, and nothing is quoted or said", async () => {
+    let signal: AbortSignal | undefined; g.fetch = (_u: string, init: { signal?: AbortSignal }) => { signal = init?.signal; return new Promise(() => {}); };
+    await edit("dance.gif"); await quote(); await p.unmount(); await settle(20);
+    expect([signal!.aborted, quoted, errors, closed]).toEqual([true, [], [], 0]); await edit("x.png");
   });
   it("a quote the chat doesn't take is said, and the editor stays with the marks", async () => {
     take = false; await edit("dance.gif"); await quote(); await mark(); await quote();
