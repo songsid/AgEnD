@@ -42,12 +42,12 @@ describe("which pictures move", () => {
 });
 describe("the editor", () => {
   it("an animated GIF without marks: the original file, by its own name and type", async () => {
-    await edit("dance.gif"); expect(note()).toBe("This picture is animated. Without marks, the original is attached.");
+    await edit("dance.gif"); expect(note()).toBe("This picture is animated. If you don't draw on it, the original animation is attached.");
     await quote(); expect(quoted.map((f) => [f.name, f.type])).toEqual([["dance.gif", "image/gif"]]); await same(quoted[0]!, GIF); expect(closed).toBe(1);
   });
   it("with a mark: a still PNG, and it says so first; the mark undone, the original again", async () => {
-    await edit("dance.gif"); await mark(); expect(note()).toBe("With marks, a still picture of the frame shown here is attached, not the animation.");
-    fire(p.root.querySelector(".an-undo")!, "click"); await settle(5); expect(note()).toContain("the original is attached"); await mark();
+    await edit("dance.gif"); await mark(); expect(note()).toBe("If you draw on it, a still picture of this frame is attached instead of the animation.");
+    fire(p.root.querySelector(".an-undo")!, "click"); await settle(5); expect(note()).toContain("the original animation is attached"); await mark();
     await quote(); expect(quoted.map((f) => [f.name, f.type])).toEqual([["dance-annotated.png", "image/png"]]);
   });
   it("an animated WebP, and one whose name says nothing, the same", async () => {
@@ -60,7 +60,7 @@ describe("the editor", () => {
     expect(quoted.map((f) => f.name)).toEqual(["one-annotated.png", "plan-annotated.png", "photo-annotated.png"]); expect(asked).toEqual([]); await edit("x.png");
   });
   it("a GIF that can't be read again: it says that a still picture is attached, also without marks", async () => {
-    body = null; await edit("dance.gif"); expect(note()).toBe("This picture is animated. A still picture of the frame shown here is attached."); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
+    body = null; await edit("dance.gif"); expect(note()).toBe("This picture is animated. A still picture of this frame will be attached."); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
   });
   it("a quote the chat doesn't take is said, and the editor stays with the marks", async () => {
     take = false; await edit("dance.gif"); await quote(); await mark(); await quote();
