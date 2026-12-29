@@ -194,7 +194,7 @@ const needKey = (item) => String(item?.nonce || item?.id || JSON.stringify(item 
 export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onDelete,
   onDetails = () => navigate(detailsPath(name)), onSplit = () => appStore.get().chatWorkspace?.open(name) }) {
   if (guestPage()) return [];
-  const running = inst.status === "running";
+  const running = inst.status === "running", room = inst.classic === true;
   const action = async (verb) => {
     let r;
     try { const res = await fetch(`/ui/${verb}/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" } }); r = await res.json(); }
@@ -208,9 +208,10 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     supportsInstanceFeature(inst,"details") ? { key: "details", label: t("chat.details"), icon: "info", onSelect: () => onDetails() } : null,
     appStore.get().chatWorkspace ? { key: "splitChat", label: t("chatWorkspace.split"), icon: "sidebar", onSelect: () => onSplit() } : null,
     inst.runtime === "windows" ? {key:"settings",label:t("app.settings"),icon:"settings",onSelect:() => navigate(sectionPath("agents"))} : null,
-    running || !supportsInstanceFeature(inst,"lifecycle") ? null : { key: "start", label: t("chat.start"), icon: "play", onSelect: () => action("start") },
-    running && supportsInstanceFeature(inst,"lifecycle") ? { key: "restart", label: t("chat.restart"), icon: "restart", onSelect: () => action("restart") } : null,
-    running && supportsInstanceFeature(inst,"lifecycle") ? { key: "stop", label: t("chat.stopInstance"), icon: "stop", onSelect: () => action("stop") } : null,
+    // M-5847: a ClassicBot room is not in fleet.yaml, so the server has no Start, Stop or Delete for it; Restart also starts or wakes it.
+    running || room || !supportsInstanceFeature(inst,"lifecycle") ? null : { key: "start", label: t("chat.start"), icon: "play", onSelect: () => action("start") },
+    (running || room) && supportsInstanceFeature(inst,"lifecycle") ? { key: "restart", label: t("chat.restart"), icon: "restart", onSelect: () => action("restart") } : null,
+    running && !room && supportsInstanceFeature(inst,"lifecycle") ? { key: "stop", label: t("chat.stopInstance"), icon: "stop", onSelect: () => action("stop") } : null,
     // #1958: its identity colour and where it shows (the public link too, as profile edits).
     // #3153 P1: the folder it works in, read-only — an admin only (M-3278: over the public link too), and not an
     // agent on another machine (the server also refuses General and coordinators: their folder is the fleet's own).
@@ -229,7 +230,8 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
       ...(activityInfo(name)?.thinking ? [{ key: "thinking", checkbox: true, checked: activityPrefs.get().thinking, disabled: !activityPrefs.get().on, label: t("act.menuThinking"), onSelect: () => setActivityThinking(!activityPrefs.get().thinking) }] : []),
     ] : []),
     narrowScreen() ? null : { key: "fullWidth", checkbox: true, checked: wide, label: t("chat.fullWidth"), onSelect: () => setChatWide(!wide) },
-    { key: "delete", label: t("chat.delete"), icon: "trash", danger: true, onSelect: onDelete },
+    room ? { key: "removeRoom", label: t("chatDelete.roomMenu"), icon: "info", onSelect: onDelete }
+      : { key: "delete", label: t("chat.delete"), icon: "trash", danger: true, onSelect: onDelete },
   ];
 }
 
@@ -2421,6 +2423,8 @@ register("chatDelete", {
     topicUnavailable: "The topic was kept because its bot connection was unavailable.",
     topicPermission: "The topic was kept because its bot doesn't have permission to delete it.",
     topicKept: "The topic was kept.",
+    roomMenu: "Remove agent…", roomTitle: "Remove {0}",
+    roomHelp: "This agent belongs to a ClassicBot room, so it can't be deleted here. To remove it, a ClassicBot admin sends /stop in that room on Discord or Telegram. Its files are kept.",
   },
   "zh-TW": {
     topicDeleted: "{0} 的主題也已一併刪除。",
@@ -2429,6 +2433,8 @@ register("chatDelete", {
     topicUnavailable: "這個主題的機器人連線無法使用，因此已保留。",
     topicPermission: "這個主題的機器人沒有刪除權限，因此已保留。",
     topicKept: "主題已保留。",
+    roomMenu: "移除 Agent…", roomTitle: "移除 {0}",
+    roomHelp: "這個 Agent 屬於 ClassicBot 房間，無法在這裡刪除。要移除它，請由 ClassicBot 管理員在 Discord 或 Telegram 的那個房間輸入 /stop。它的檔案會保留。",
   },
 });
 
@@ -2452,7 +2458,19 @@ function leaveDeletedChat(name) {
   navigate("/ui", { replace: true });
 }
 
-export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDeletedChat(name) }) {
+/** A ClassicBot room's agent ends where it was started: /stop in the room (M-5847). */
+function RoomRemoveDialog({ name, inst, onClose }) {
+  return html`<${Dialog} title=${t("chatDelete.roomTitle", inst.display_name || name)} onClose=${onClose}
+    actions=${html`<button type="button" class="btn" onClick=${onClose}>${t("app.close")}</button>`}>
+    <p>${t("chatDelete.roomHelp")}</p>
+  </${Dialog}>`;
+}
+
+export function DeleteDialog(props) {
+  return props.inst?.classic === true ? html`<${RoomRemoveDialog} ...${props} />` : html`<${AgentDeleteDialog} ...${props} />`;
+}
+
+function AgentDeleteDialog({ name, inst, onClose, onDeleted = () => leaveDeletedChat(name) }) {
   // The dialog lease owns its form. The route stamp owns navigation after the card takes over.
   const lease = useLease(`delete:${name}`);
   const [typed, setTyped] = useState("");

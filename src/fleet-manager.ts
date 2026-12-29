@@ -42176,6 +42176,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return {
         name,
         general_topic: nativeConfig?.general_topic === true,
+        ...(classic ? { classic: true } : {}),   // M-5847: a ClassicBot room: no Delete, and no copy of its chat kept in the browser
         ...(isNativePaneInstance(nativeConfig) ? { runtime: "windows", native_adapter: "pane", native_agent_id: nativeConfig.native_agent_id,
           ...(() => {try {
             const profile=this.nativeInstanceRuntime().get(name),bound=this.daemons.get(name);

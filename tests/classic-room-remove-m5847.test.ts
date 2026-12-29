@@ -1,0 +1,86 @@
+/**
+ * M-5847: a ClassicBot room's agent is not in fleet.yaml, so the dashboard can't delete, start or stop it. Its menu says how it is removed (/stop in the room)
+ * instead of offering a Delete that fails; a write that fails after its confirmation says why on its card; and its chat is never kept in the browser (M-5444).
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { handleWebRequest } from "../src/web-api.js";
+import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
+import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
+
+const ROOM = "classic-demo", room = { name: ROOM, display_name: "Demo room", backend: "codex", status: "running", state: "idle", classic: true, tags: ["classic"] };
+const agent = { name: "dev", backend: "codex", status: "running", state: "idle", tags: ["classic"] };   // a fleet.yaml agent may carry that tag too
+let p: AppPage | undefined, confirm: any; const undo: Array<() => void> = [];
+afterEach(async () => { confirm?.resetConfirmations(); confirm = undefined; if (p) { await p.unmount(); p.restore(); p = undefined; } for (const f of undo.splice(0)) f(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+const open = () => { p = page({ url: `http://localhost/ui/chat/${ROOM}`, storage: { agend_tour_done: "1" } }); vi.resetModules(); return p; };
+
+describe("the chat's menu", () => {
+  it("offers a room Restart and how to remove it: no Delete, Start or Stop; a fleet agent keeps them, whatever its tags", async () => {
+    open(); const chat: any = await import("/ui/js/panel-chat.js" as string);
+    const keys = (inst: any) => chat.chatAgentMenuItems({ name: inst.name, inst, wide: false, onDelete: vi.fn(), onPins: vi.fn() }).filter(Boolean).map((x: any) => x.key).filter((k: string) => /^(start|stop|restart|delete|removeRoom)$/.test(k));
+    expect(keys(room)).toEqual(["restart", "removeRoom"]); expect(keys({ ...room, status: "stopped" })).toEqual(["restart", "removeRoom"]);
+    expect(keys(agent)).toEqual(["restart", "stop", "delete"]); expect(keys({ ...agent, status: "stopped" })).toEqual(["start", "delete"]);
+  });
+  for (const [lang, says] of [["en", /ClassicBot admin sends \/stop in that room/], ["zh-TW", /ClassicBot 管理員在 Discord 或 Telegram 的那個房間輸入 \/stop/]] as const)
+    it(`${lang}: the room's dialog names /stop and has nothing to confirm or send`, async () => {
+      open(); const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })); vi.stubGlobal("fetch", fetch);
+      const i18n: any = await import("/assets/app-i18n.js" as string), chat: any = await import("/ui/js/panel-chat.js" as string), onClose = vi.fn(); i18n.setLang(lang, { store: false });
+      await p!.mount(h(chat.DeleteDialog, { name: ROOM, inst: room, onClose })); await settle(5); const dialog = p!.root.querySelector("dialog") as any;
+      expect(dialog.textContent).toMatch(says); expect(dialog.textContent).toContain("Demo room"); expect(dialog.querySelector("input, .btn-danger")).toBeNull();
+      expect(fetch.mock.calls.filter(([u]: any) => String(u).includes("/ui/instances/"))).toEqual([]);
+      dialog.querySelector(".btn").click(); expect(onClose).toHaveBeenCalled();
+    });
+});
+
+describe("the server", () => {
+  it("the status says which agents are ClassicBot rooms", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m5847-")); undo.push(() => rmSync(dir, { recursive: true, force: true }), () => vi.restoreAllMocks()); const fm = new FleetManager(dir);
+    fm.fleetConfig = { defaults: { backend: "claude-code" }, instances: { dev: { working_directory: dir, tags: ["classic"] } } } as never;
+    fm.classicChannels = { getAll: () => [{ instanceName: ROOM, channelId: "c1", name: "Demo", displayName: "Demo room" }], getChannelIdByInstance: () => undefined, getBackendByInstance: () => "claude-code", getModel: () => undefined } as never;
+    vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running");
+    expect((fm.getUiStatus() as any).instances.map((i: any) => [i.name, i.classic])).toEqual([["dev", undefined], [ROOM, true]]);
+  });
+  it("a delete that arrives all the same is refused with the way to do it, and the confirmed request keeps those words", async () => {
+    const ctx: any = { fleetConfig: { instances: {} }, webToken: "t".repeat(48), logger: { info() {}, warn() {}, error() {} }, removeInstance: vi.fn(), classicRoomFor: (n: string) => (n === ROOM ? { name: ROOM } : null) };
+    const store = new SettingsConfirmationStore({ audit: vi.fn() }); undo.push(() => store.close());
+    const gate = new SettingsHttpConfirmation(store, { principal: () => ({ id: "b", label: "b", source: "web_session", current: () => true, localAdmin: () => true }), baseline: async () => ({ fingerprint: "f", config: { instances: {} }, classic: {} }), snapshot: () => ({}) } as any);
+    const target = `/ui/instances/${ROOM}/delete`, held = await new Promise<any>((yes) => {
+      const req: any = new EventEmitter(); Object.assign(req, { method: "POST", url: target, headers: { cookie: "x", "idempotency-key": "k" }, destroy() {} });
+      const res: any = { setHeader() {}, once() {}, writeHead(s: number) { this.status = s; this.headersSent = true; }, end(b: string) { yes({ status: this.status, body: JSON.parse(b) }); } };
+      gate.handle(req, res, new URL(target, "http://localhost"), (a, b, u) => handleWebRequest(a, b, u, ctx)); queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify({ confirm: `delete ${ROOM}` }))); req.emit("end"); });
+    });
+    expect(held.status).toBe(202);
+    const done: any = await store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true });
+    expect(done).toMatchObject({ state: "failed", outcome: { reason_code: "apply_failed", detail: `apply_rejected: ${ROOM} belongs to a ClassicBot room. To remove it, a ClassicBot admin sends /stop in that room.` } });
+    expect(ctx.removeInstance).not.toHaveBeenCalled();
+  });
+});
+
+describe("a confirmed change that could not be applied", () => {
+  const show = async (outcome: any) => {
+    open(); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))); confirm = await import("/ui/js/settings-confirm.js" as string); const { PendingChanges } = await import("/assets/app-shell.js" as string);
+    void confirm.track({ id: "a".repeat(32), state: "failed", remaining_ms: 0, summary: ["x: deleted"], outcome: { state: "failed", message: "Change could not be applied.", ...outcome } }, "Delete x");
+    await p!.mount(h(PendingChanges, { inline: true })); await settle(5); return p!.root.querySelector(".pending-card") as any;
+  };
+  it("says why on its card, in the server's words and without its prefix", async () => {
+    const card = await show({ reason_code: "apply_failed", detail: "apply_rejected: dev is busy" });
+    expect(card.querySelector(".pending-ended").textContent).toBe("Change could not be applied."); expect(card.querySelector(".pending-reason").textContent).toBe("Reason: dev is busy");
+  });
+  it.each([[{ reason_code: "apply_failed", detail: "apply_rejected" }], [{ reason_code: "apply_failed" }], [{ reason_code: "fleet_stopped", detail: "x" }]])("shows no empty or second reason: %j", async (o) => { expect((await show(o)).querySelector(".pending-reason")).toBeNull(); });
+});
+
+describe("the copy of a chat kept in the browser (M-5444)", () => {
+  it("never holds a room's messages, and one made before goes; an agent's own chat stays", async () => {
+    open(); const only = vi.fn(async (_names: Set<string>) => {}), write = vi.fn(async (_name: string) => {});
+    vi.doMock("/assets/chat-copy.js", () => ({ openChatCopy: async () => ({ only, write, read: async () => null, close() {}, prune() {} }), dropChatCopy: async () => {}, lockOf: () => ({}), takeChatCopyMark: () => ({ on: true, key: "k", mark: "0123456789abcdef" }) })); undo.push(() => vi.doUnmock("/assets/chat-copy.js"));
+    const keep: any = await import("/ui/js/chat-copy-keep.js" as string), app: any = await import("/assets/app-store.js" as string), subs: Array<(n: string, k: string) => void> = [];
+    keep.startChatCopy({ dataset: {} }); keep.keepChats({ subscribe: (f: any) => subs.push(f), settledMessages: () => [{ id: 1, text: "x" }] });
+    app.applyStatus({ uptime: 1, connections: 0, instances: [agent, room] }); await settle(5); expect([...only.mock.calls.at(-1)![0]]).toEqual(["dev"]);
+    vi.useFakeTimers(); for (const f of subs) { f("dev", "msgs"); f(ROOM, "msgs"); } await vi.advanceTimersByTimeAsync(10_000); expect(write.mock.calls.map(([n]) => n)).toEqual(["dev"]);
+  });
+});

@@ -308,7 +308,7 @@ Each message you send shows how far it got, the same steps Telegram shows as rea
 ### "*name* is working…" and Stop
 While the open chat's agent is working, a line above the composer says so, and **Stop reply** appears in the composer in place of **Send**. Type something and **Send** comes back beside it: a message sent while the agent works waits its turn.
 - Stop does what Telegram's cancel button and `/cancel` do: it interrupts the agent's current reply (Esc), and the messages still waiting are dropped. Their ticks turn to ⊘.
-- Stop reply does **not** stop the instance's process. **Stop agent** in the header's **⋯** menu does that.
+- Stop reply does **not** stop the instance's process. **Stop agent** in the header's **⋯** menu does that. An agent of a ClassicBot room has no **Stop agent** or **Delete agent** there: a ClassicBot admin sends `/stop` in the room, which removes it.
 - The line shows how long the agent has been working, counted from when this page saw it start. After Stop it reads "Stopping *name*…" until the agent is idle.
 - When the agent is waiting on its terminal (a permission question, a login, a dialog), the line says "*name* is waiting for your input", and the instance gets a **needs you** badge in the sidebar. This is read from the terminal screen, so take it as approximate. Answer it from the prompt buttons below, or on the host.
 

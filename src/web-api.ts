@@ -5527,6 +5527,10 @@ export function handleWebRequest(
     const admission = execution ? null : adminAdmissionOf(req, url, ctx);
     if ((!execution && !admission) || guestRequestOf(req)) { json(res, 403, { error: "admin_required" }); return true; }
     const name = decodeURIComponent(deleteMatch[1]);
+    if (!ctx.fleetConfig?.instances[name] && ctx.classicRoomFor?.(name)) {
+      json(res, 409, { error: t("web.delete_classic_room", name) });   // M-5847: ended by /stop in the room, never from here
+      return true;
+    }
     if (!ctx.fleetConfig?.instances[name]) {
       json(res, 404, { error: `Instance not found: ${name}` });
       return true;

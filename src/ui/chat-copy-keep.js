@@ -74,9 +74,9 @@ export function keepChats(store, below = () => null) {
   const flush = () => { for (const name of [...waiting.keys()]) void write(name); };
   globalThis.document?.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); else void copy.then((c) => c?.prune()); });
   globalThis.addEventListener?.("pagehide", flush);
-  // An agent that is gone takes its copy with it.
+  // An agent that is gone takes its copy with it; a ClassicBot room keeps none (M-5847: one made before the status said which are rooms goes too).
   let roster = null;
-  appStore.subscribe(({ ready, instances }) => { if (!ready || roster === instances) return; roster = instances; void copy.then((c) => c?.only(new Set(instances.map((i) => i.name)))); });
+  appStore.subscribe(({ ready, instances }) => { if (!ready || roster === instances) return; roster = instances; void copy.then((c) => c?.only(new Set(instances.filter((i) => !i.classic).map((i) => i.name)))); });
 }
 
 // ── Settings → Preferences ──
