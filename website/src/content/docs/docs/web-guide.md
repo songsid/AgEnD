@@ -76,13 +76,13 @@ Branch a conversation into a child chat: choose **Branch into a sub-topic** on a
 
 ## Fleet › Tasks
 
-**Fleet › Tasks** opens on Tasks Home: **Waiting for you** (cards to reply to or confirm), **Active agents**, **Open sub-topics** and **Done this week**, with the cards that wait for you below. Each project has three views, chosen under **Display**:
+**Fleet › Tasks** opens on Tasks Home: **Waiting for you** (cards to reply to or confirm), **Active agents**, **Open sub-topics** and **Done this week**, with the cards that wait for you below. Each project has three views, switched in its toolbar (**Board | List | Command**, or **V**):
 
 - **Board**: the four active columns, with **Done** folded into a side rail that you can open, and still drop cards on.
 - **List**: one row per card. Tick cards (or **Select all**) to change their **Status**, **Assignee**, **Priority** or **Project**, or **Cancel cards**, in one go. A short report says what changed for each card.
 - **Command**: what needs you first (**Needs your reply or decision**: **Reply and resume**, **Confirm done**, **Send back**), then **Live agent activity**, one lane per agent, for this project or all projects. **Steer** sends an agent a direct instruction and **Stop** interrupts it. Sub-topics sit under their agent, and **Show archived** brings back archived ones.
 
-Click a card in any view to open it in a side drawer with its live steps, files and discussion, without leaving the view; **Open full card** opens its page.
+In **Command**, and among the cards waiting for you on Tasks Home, clicking a card opens it in a side drawer with its live steps, files and discussion, without leaving the view; **Open full card** opens its page. In **Board** and **List**, a card opens as its full page.
 
 - **Views** switches between the preset views (**All**, **Waiting for me**, **In progress**, **High priority**) and your own. **Save current view…** keeps the view, order, filters and search under a name (up to 24), and your saved views follow you to your other devices.
 - **Keyboard:** press **?** for the list. **/** searches, **V** switches view, **C** creates a main task, **J** / **K** move between cards and **Enter** opens one.
