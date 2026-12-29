@@ -31,7 +31,7 @@ export interface HubDirectorySecrets {
 }
 
 export interface HubDirectoryDiagnostic {
-  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members" | "index-read";
+  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "device-code-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members" | "index-read";
   readonly outcome: string;
   /** The underlying error's message, for the technical log. Never contains a password. */
   readonly error?: string;
@@ -440,16 +440,17 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
     return { ok: true, person: toPerson(current, objectId) };
   };
 
-  const lookup = async (login: string, operation: "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup"): Promise<DirectoryLookupResult> => {
+  const lookup = async (login: string, operation: "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "device-code-lookup"): Promise<DirectoryLookupResult> => {
     if (closed) return { ok: false, reason: "unavailable" };
     if (!validLogin(login)) return { ok: false, reason: "bad-input" };
     let service: Session | undefined;
     try {
       service = await openService();
-      const selected = await selectLogin(service, login);
+      const byAlias = operation === "device-code-lookup";
+      const selected = await selectLogin(service, login, byAlias);
       if (!selected.ok) return { ok: false, reason: selected.reason };
       // Re-read by immutable id; a rename, deletion or replacement never retargets the selected identity.
-      return await recheck(service, selected.entry, selected.objectId, login);
+      return await recheck(service, selected.entry, selected.objectId, byAlias ? undefined : login);
     } catch (err) {
       // Server-supplied exception text can repeat a login or DN; diagnostics stay bounded.
       const certificate = err instanceof Error && /certificate|self.signed|verify/i.test(err.message);
@@ -719,6 +720,9 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
     },
     lookupForGrant(login: string): Promise<DirectoryLookupResult> {
       return lookup(login, "grant-recipient-lookup");
+    },
+    lookupForSignInName(login: string): Promise<DirectoryLookupResult> {
+      return lookup(login, "device-code-lookup");
     },
     // One bounded search per admitted picker request, even for a paste. Never use
     // display-name or prefix matches here. Check equality again after LDAP matching.

@@ -79,6 +79,12 @@ export class DeviceCodes {
     return { ok: true, last: this.person.add(key, now) >= DEVICE_CODE.perPersonDay };
   }
 
+  /** Whether this browser has a code to enter at this address. The same for an account that doesn't exist. */
+  waits(ticket: unknown, origin: string): boolean {
+    const entry = deviceTicketOk(ticket) ? this.pending.get(hash(ticket)) : undefined;
+    return !!entry && entry.origin === origin && entry.until > this.now();
+  }
+
   /** One try. A right code works once; the fifth wrong one ends it. An unknown account's code can't be right. */
   check(ticket: unknown, origin: string, code: unknown): DeviceCodeCheck {
     if (!deviceTicketOk(ticket)) return { state: "ended" };

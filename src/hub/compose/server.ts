@@ -184,6 +184,8 @@ export interface HubHttpDeps {
 }
 
 export interface HubHttp {
+  /** M-5838: asked first, for every web request and upgrade. A Hub with a device gate on doesn't start without it. */
+  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits">;
   upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
   fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
@@ -856,6 +858,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           webLog("info", "Hub HTTP malformed request", who, who.remote);
           res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(req.httpVersionMajor < 2 ? { Connection: "close" } : {}) }).end("Bad request"); return;
         }
+        // M-5838: before anything else is served, so no route behind it needs a check of its own.
+        if (http.deviceGate?.handle(req, res, url)) return;
         if ([RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, RUNTIME_CONNECT_PATH].includes(url.pathname)) {
           res.writeHead(410, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" })
             .end(JSON.stringify({ code: PERSONAL_AGENT_RETIRED, message: PERSONAL_AGENT_RETIRED_MESSAGE }));
@@ -899,6 +903,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
               catch { socket.destroy(); return; }
+              try { if (http.deviceGate?.admits(req) === false) { socket.destroy(); return; } } catch { socket.destroy(); return; }   // M-5838
               if (path === "/hub/v1/agents/connect" && http.upgradeAgents) {
                 void http.upgradeAgents(req,socket,head).catch(()=>socket.destroy());return;
               }

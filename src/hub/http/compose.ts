@@ -11,6 +11,8 @@ import { createPreviewShareAccess } from "../preview-share-access.js";
 import { clearExpiredPreviewShares, HubPreviewShares } from "../preview-shares.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
+import { HubDeviceGate } from "../device-gate/gate.js";
+import { hubDeviceCookieName, readNamedCookie } from "../device-gate/devices.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -70,7 +72,7 @@ import type { HubOwnerRequest, HubOwnerResult } from "../owner-manage-model.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
 import type { Eligibility } from "../directory/types.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
-import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
+import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName, HubDeviceRefusal } from "../sessions.js";
 import { HubCatalogService, HubGrantNotLonger, exposureOf, grantOf, readDirectAccess, readExposure } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubPolicyService } from "../policy.js";
@@ -161,6 +163,8 @@ const BOOTSTRAP_MAX_BYTES = 1_048_576;
 const BOOTSTRAP_LIMIT_MAX = 50;
 
 export interface HubHttp {
+  /** M-5838: the web listener asks this first, for every request and upgrade. */
+  readonly deviceGate: HubDeviceGate;
   upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
   fenceAgents?():void;
   handle(req: IncomingMessage, res: ServerResponse): boolean;
@@ -280,6 +284,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const sharing = new HubSharingService(core);
   const sessionLimits = new HubSessionLimitSettings(core);
   const email = deps.emailKey ? new HubEmail(core, deps.emailKey) : undefined;
+  const deviceGate = new HubDeviceGate(core, email);   // M-5838
   // M-4079: every refused /hub/v1 request gets one line (repeats folded per route, code and person), and who asked is
   // the person this request was signed in as (recorded when signedIn() succeeds; never a second session read here).
   const refusalLog = createLogLimiter((level, message, meta) => deps.log?.(level, message, meta));
@@ -742,11 +747,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const s = sessions.session(ctx.token);
         const roleView = s && deps.roleAdmin ? await guard(() => deps.roleAdmin!.presentation(ctx)) : {};
         return send(res, 200, s ? { signedIn: true, displayName: s.displayName, login: s.login, admin: s.admin, csrf: s.csrf, hub: { name: deps.config.name }, ...features, ...roleView }
-          : { signedIn: false, hub: { name: deps.config.name } });
+          : { signedIn: false, hub: { name: deps.config.name }, ...device(req) });
       }
       if (method === "POST") {
         const b = await body();
-        const out = await sessions.signIn(b.login, b.password, req.headers.origin);
+        const out = await sessions.signIn(b.login, b.password, req.headers.origin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)));
         const { csrf: token, ...view } = out.view;
         const roleCtx = deps.roleAdmin ? sessions.context({headers:{cookie:`${hubCookieName(deps.config.hubId)}=${out.token}`}} as IncomingMessage) : null;
         const roleView = roleCtx ? await guard(() => deps.roleAdmin!.presentation(roleCtx)) : {};
@@ -2266,6 +2271,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     throw new HttpError(404, "not-found");
   }
 
+  /** M-5838: at an address with the device gate, the sign-in page names the account this browser is registered for. */
+  function device(req: IncomingMessage) {
+    const mine = deviceGate.current(req);
+    return mine ? { device: { login: mine.login } } : {};
+  }
   function fail(res: ServerResponse, e: unknown, method: string, path: string, req?: IncomingMessage): void {
     answer(res, e, method, path);
     // M-4079: the refusal line, from the status just sent (one mapping: answer's). A HubProtocolError 503 already has its
@@ -2286,6 +2296,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (e instanceof CompanyJoinCodeRefusal) return send(res, 403, { code: "denied", reason: e.reason }, extra);
     if (e instanceof CompanyJoinOfferPending) return send(res, 409, { code: "offer-pending" }, extra);
     if (e instanceof CompanyJoinLimit) return send(res, 429, { code: "limit-reached" }, extra);
+    if (e instanceof HubDeviceRefusal) return send(res, e.status, { code: e.code }, extra);
     if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" }, extra);
     // M-4300: a refused page address is told which address this Hub accepts (the page knows it already: no new fact).
     if (e instanceof HttpError) return send(res, e.status, { code: e.code, ...(e.code === "cross-site" ? { webOrigin: deps.config.webOrigin } : {}) }, extra);
@@ -2531,6 +2542,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
+    deviceGate,
     upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
     retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
     refreshEligibility: () => {

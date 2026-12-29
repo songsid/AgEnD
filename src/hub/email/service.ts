@@ -187,6 +187,20 @@ export class HubEmail {
     return address && mailbox(address) ? address : null;
   }
 
+  /** M-5838: whether device codes can be sent: email is on, with a server and a sender. */
+  canSendCodes(): boolean {
+    if (this.stopped) return false;
+    const row = this.core.atomic(settings), cfg = configured(row);
+    return !!row.enabled && !!cfg.host && !!cfg.sender;
+  }
+  /** M-5838: one device code, outside the notification queue and preferences. Never throws; the caller tells the administrator. */
+  async sendCode(to: string, message: { subject: string; text: string; html: string }): Promise<boolean> {
+    if (!this.canSendCodes() || !mailbox(to)) return false;
+    const row = this.core.atomic(settings);
+    try { await this.send(row, configured(row), { to, ...message }); return true; }
+    catch { return false; }
+  }
+
   async test(person: string, fence: Fence): Promise<{ ok: true } | { ok: false; reason: HubEmailFailure | "no-address" }> {
     const now = this.core.now();
     if (now < this.testAfter) throw new HubProtocolError("backpressure");
