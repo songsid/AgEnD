@@ -120,9 +120,11 @@ it("a welcome over 16 names goes out when it names a header feature: only a memb
 
 it.each([
   ["both", {}, true], ["older Hub", { serverHeaderFeatures: [] }, false], ["older Fleet", { clientHeaderFeatures: [] }, false],
-] as const)("external addresses require both peers to opt in (%s)", async (_, options, present) => {
+] as const)("external addresses and direct reactions require both peers to opt in (%s)", async (_, options, present) => {
   const externalAddresses = [{ origin: "https://outside.example.org", emailVerification: true }];
   const w = await link({ ...options, externalAddresses });
+  expect(w.member.has("direct-react-v1")).toBe(present);
+  expect(w.hub().has("direct-react-v1")).toBe(present);
   expect(w.addresses).toEqual(present ? externalAddresses : undefined);
   expect(w.welcome[0]!.includes("external-addresses-v1")).toBe(present);
 }, 30_000);

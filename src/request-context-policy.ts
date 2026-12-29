@@ -68,12 +68,6 @@ export function hubTurnFloorCode(rawTool:string,rawArgs:Record<string,unknown>):
  if(read)return null;
  if(tool==="hub_room_post")return hasForward(args)?"forwards":null;
  if(tool==="react"&&typeof args.message_id==="string"&&isHubReactionTarget(args.message_id))return null; // its owner checks the question
- // A direct reaction claims the same leased answer as report_result. The representative rejects test
- // questions and unsupported links. A group reaction still has its separate room operation.
- if (call.name === "react" && isDirectHubQuestion(correlationId) && call.args.message_id === correlationId) {
-  if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
-  return;
- }
  // M-4356: a channel post from a Hub turn says why and what to do, not the catch-all.
  if(["reply","edit_message","react"].includes(tool))return "hubturn";
  return "settings";
@@ -134,6 +128,12 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
 export function assertSharingPolicyAnswer(correlationId: string, tool: string, args: Record<string, unknown>): void {
  const call = expandCompositeCall(tool, args);
  if ("error" in call) throw new RequestContextPolicyError("settings");
+ // A direct reaction claims the same leased answer as report_result. The representative rejects test
+ // questions and unsupported links. A group reaction still has its separate room operation.
+ if (call.name === "react" && isDirectHubQuestion(correlationId) && call.args.message_id === correlationId) {
+  if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
+  return;
+ }
  // M-4356: a channel post in this (known) Hub answer turn says why and what to do. A react on the Hub room question stays
  // refused with its earlier text: under a sharing policy a group turn answers only with report_result (M-4370 decision).
  if (["reply","edit_message","react"].includes(call.name) && !(call.name==="react" && typeof call.args.message_id==="string" && /^hub-room-[a-f0-9-]{36}$/.test(call.args.message_id)))

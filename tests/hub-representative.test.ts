@@ -366,6 +366,11 @@ describe("a direct reaction takes the question's single answer", () => {
     expect(await reaction).toMatchObject({ ok: true, confirmed: { correlationId, messageId: q.identity.messageId } });
     expect(await f.rep.react(input)).toMatchObject({ ok: false });
     expect(f.frames.filter(x => x.type === "answer")).toMatchObject([{ payload: { reaction: true, text: "👍" } }]);
+    const frame = f.frames.find(x => x.type === "answer");
+    expect(parseMemberFrame(encodeMemberFrame(frame))).toEqual(frame);
+    for (const change of [{ text: "ok" }, { text: "👍👍" }, { attachments: [] }, { reaction: false }]) {
+      expect(() => parseMemberFrame(JSON.stringify({ ...frame, payload: { ...frame.payload, ...change } }))).toThrow();
+    }
   });
   it("leaves a text answer available on an older Hub", async () => {
     const f = fixture(); f.publish();

@@ -217,7 +217,7 @@ export interface HubRepresentativeHost {
    * question-withdraw-v1, so the Hub never sends it (a late answer is discarded there).
    */
   stopHubTurn?(agent: string, correlationId: string, current?: () => boolean): Promise<"stopped" | "dropped" | "not-current" | "unavailable">;
-  /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
+  /** The `react` hook for a direct or group question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
 }
 
