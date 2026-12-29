@@ -59,7 +59,8 @@ import { createStatusChanges } from "./status-changes.js";
 // M-3339; SSE only: an open Permissions tab or Authorizations page reads its own scoped route again).
 // gap — M-4381: a reconnect's replay (Last-Event-ID) left older messages out, as a truncated poll does (M-2260).
 // status_changes — M-5149: what moved in the status since this stream's last one; told to the page as a whole `status`.
-const EVENTS = ["status", "status_changes", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "agent_proposals", "pins", "contact-auth", "request-context-control", "gap", "notice"];
+// page_shares / office_shares — M-5822: an open share started or ended (SSE only: open share dialogs/buttons refresh).
+const EVENTS = ["status", "status_changes", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "office_shares", "page_shares", "agent_proposals", "pins", "contact-auth", "request-context-control", "gap", "notice"];
 const MAX_HELD = 1000;                    // live events held during one catch-up read; more → read again afterwards
 const RETRY_DELAYS = [1000, 2000, 4000];  // after the first failed catch-up read; then it waits for Retry
 const POLL_LIMIT_MS = 10000;              // a poll that has not answered by then counts as failed

@@ -8,6 +8,7 @@ import { isServedAsset } from "./auth-api.js";
 import { shellRoute } from "./web-shell-routes.js";
 import { isWebIconPath } from "./web-icons.js";
 import { UPLOAD_REQUEST_TIMEOUT_MS } from "./web-upload.js";
+import { TUNNEL_STARTUP_DEADLINE_MS } from "./tunnel/types.js";
 import { LIBAVOID_PATHS } from "./web-libavoid.js";
 import { takeAssetVersion } from "./web-asset-version.js";
 import { requestArrived } from "./chat-open-log.js";
@@ -28,6 +29,10 @@ export const PUBLIC_GATEWAY_RECEIVE_MS = 10_000;
 export const PUBLIC_GATEWAY_MAX_SOCKETS = 32;
 export const PUBLIC_GATEWAY_QUEUE = 224;
 export const PUBLIC_GATEWAY_WAIT_MS = 4_000;
+/** Default idle socket timeout on the public gateway. */
+export const PUBLIC_GATEWAY_IDLE_TIMEOUT_MS = 15_000;
+/** M-5822: share creation may wait for quick-tunnel startup (TUNNEL_STARTUP_DEADLINE_MS) before writing headers. */
+export const PUBLIC_GATEWAY_SHARE_TIMEOUT_MS = TUNNEL_STARTUP_DEADLINE_MS + 30_000;
 
 /** Reviewed panel routes. No health, agent, issue-code, preview, legacy restart or SSE. */
 export function isPublicWebRoute(method: string, path: string): boolean {
@@ -111,6 +116,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   if (method === "DELETE" && /^\/ui\/office-share\/(?:[0-9a-f]{8}|all)$/.test(path)) return true;
   // #2911: page share links, the same rule (an admin session; the share runs on the Office share's own tunnel).
   if ((method === "GET" || method === "POST") && path === "/ui/page-share") return true;
+  if (method === "GET" && /^\/ui\/page-share\/job(?:\/[0-9a-f]{32})?$/.test(path)) return true;
   if (method === "DELETE" && /^\/ui\/page-share\/(?:[0-9a-f]{8}|all)$/.test(path)) return true;
   // #2478 (the user's request): global search, an admin's (the handler refuses a guest, and web.search.public_link: false).
   if (method === "GET" && (path === "/ui/search" || path === "/ui/search/context")) return true;
@@ -331,13 +337,15 @@ export function createPublicWebGateway(opts: {
   assistant?: () => Pick<import("./muse-door-stream.js").MuseDoorStream, "ticket" | "upgrade">;
   onError?(): void;
   create?: typeof createServer;
-  /** Tests: the connection limits (PUBLIC_GATEWAY_MAX_SOCKETS, _QUEUE, _WAIT_MS). */
-  limits?: { max?: number; queue?: number; waitMs?: number };
+  /** Tests: the connection limits (PUBLIC_GATEWAY_MAX_SOCKETS, _QUEUE, _WAIT_MS, _IDLE_TIMEOUT_MS, _SHARE_TIMEOUT_MS). */
+  limits?: { max?: number; queue?: number; waitMs?: number; idleTimeoutMs?: number; shareTimeoutMs?: number };
 }): PublicGateway {
   let host: string | null = null;
   const marker = `agend-public-${opts.exposureId}`;
   const sockets = new Set<Socket>();
   const MAX = opts.limits?.max ?? PUBLIC_GATEWAY_MAX_SOCKETS, QUEUE = opts.limits?.queue ?? PUBLIC_GATEWAY_QUEUE, WAIT_MS = opts.limits?.waitMs ?? PUBLIC_GATEWAY_WAIT_MS;
+  const IDLE_TIMEOUT_MS = opts.limits?.idleTimeoutMs ?? PUBLIC_GATEWAY_IDLE_TIMEOUT_MS;
+  const SHARE_TIMEOUT_MS = opts.limits?.shareTimeoutMs ?? PUBLIC_GATEWAY_SHARE_TIMEOUT_MS;
   /** Connections past MAX, oldest first, each with the timer that gives up on it. */
   const waiting: Array<{ socket: Socket; timer: ReturnType<typeof setTimeout> }> = [];
   const admit = (socket: Socket): void => {
@@ -408,6 +416,11 @@ export function createPublicWebGateway(opts: {
           isCurrent: () => host === expected && opts.isCurrent() && opts.isOpen() });
         return;
       }
+      if (req.method === "POST" && (url.pathname === "/ui/page-share" || url.pathname === "/ui/office-share")) {
+        const socket = req.socket;
+        res.setTimeout(SHARE_TIMEOUT_MS, () => socket?.destroy());
+        res.once("finish", () => { if (!socket?.destroyed) socket?.setTimeout(IDLE_TIMEOUT_MS); });
+      }
       opts.dispatch(req, res);
     } catch {
       if (!res.headersSent) reject(res, 400); else res.destroy();
@@ -421,7 +434,7 @@ export function createPublicWebGateway(opts: {
   // has not arrived whole in PUBLIC_GATEWAY_RECEIVE_MS (limitRequestReceive, where the request is dispatched).
   server.requestTimeout = UPLOAD_REQUEST_TIMEOUT_MS;
   server.keepAliveTimeout = 5_000;
-  server.setTimeout(15_000, socket => socket.destroy());
+  server.setTimeout(IDLE_TIMEOUT_MS, socket => socket.destroy());
   // Every connection arrives unread (net.Server's pauseOnConnect: the HTTP parser reads the socket's handle itself, so a
   // pause() after it attached would not hold it); an admitted one is resumed, a waiting one stays unread until its slot.
   (server as Server & { pauseOnConnect: boolean }).pauseOnConnect = true;

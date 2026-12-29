@@ -396,7 +396,7 @@ function authorize(
  * default and then touch nothing at all.
  */
 // #1665: /ui/prefs is read by the page when another device changed a preference — the page's doing, not the person's.
-const PASSIVE_GET_PATHS: ReadonlySet<string> = new Set(["/preview/status", "/ui/subagents", "/ui/browser-backend-signins", "/ui/poll", "/ui/events", "/api/profiles", "/api/ai-usage", "/ui/prefs", "/ui/needs/read", "/ui/preview-status", "/ui/steps", "/ui/traffic", "/ui/authorization", "/ui/offices", "/ui/office-acts", "/ui/office-levels", "/ui/notices/list", "/ui/update"]);   // #1918: the public link polls traffic; the Office view reads offices again when the stream says they changed (and its agents' acts, #2578)
+const PASSIVE_GET_PATHS: ReadonlySet<string> = new Set(["/preview/status", "/ui/subagents", "/ui/browser-backend-signins", "/ui/poll", "/ui/events", "/api/profiles", "/api/ai-usage", "/ui/prefs", "/ui/needs/read", "/ui/preview-status", "/ui/steps", "/ui/traffic", "/ui/authorization", "/ui/offices", "/ui/office-acts", "/ui/office-levels", "/ui/notices/list", "/ui/update", "/ui/page-share"]);   // #1918: the public link polls traffic; the Office view reads offices again when the stream says they changed (and its agents' acts, #2578)
 const PASSIVE_GET_PANE = /^\/api\/pane\/[^/]+$/;
 /** #1630: the pictures a page draws (avatars, server emoji) and the emoji list are loaded by the page, not done by a person. */
 const PASSIVE_GET_IMAGES = /^\/ui\/(?:img\/(?:bot|avatar|emoji)\/[^/]+|emojis|mentions)$/;   // #1682: mention names too
@@ -416,6 +416,8 @@ const PASSIVE_GET_CARD = /^\/api\/card\/[^/]+(?:\/(?:portrait|banner))?$/;
  */
 const PASSIVE_GET_OFFICE_SKINS = /^\/ui\/office-skins(?:\/[A-Za-z0-9_-]{1,40}(?:\/img\/[0-9a-f]{32}\.png)?)?$/;
 const PASSIVE_APPLY_STATUS = /^\/api\/settings\/(?:apply\/[A-Za-z0-9-]+|(?:provider-secrets|secrets)\/[^/]+\/apply\/[A-Za-z0-9_-]+|connections\/[^/]+\/(?:secret|binding)\/apply\/[A-Za-z0-9_-]+)$/;
+/** M-5822: the share dialog polls a pending page-share job while its quick tunnel starts — not the person's activity. */
+const PASSIVE_PAGE_SHARE_JOB = /^\/ui\/page-share\/job(?:\/[0-9a-f]{32})?$/;
 
 export function isPassiveWebRead(method: string | undefined, path: string): boolean {
   // #2910 D2 (#2925 review): the Notices page marks what it shows as read on its own (on open, as one arrives, when the
@@ -426,7 +428,8 @@ export function isPassiveWebRead(method: string | undefined, path: string): bool
     || /^\/api\/settings\/pending(?:\/[0-9a-f]{32})?$/.test(path)
     // #1490: a page polls an Apply job (and a secret or binding apply) for up to ten minutes while the person waits;
     // that polling is not their activity and must not slide the session's idle expiry (#1373).
-    || PASSIVE_APPLY_STATUS.test(path);
+    || PASSIVE_APPLY_STATUS.test(path)
+    || PASSIVE_PAGE_SHARE_JOB.test(path);
 }
 
 /**

@@ -4,8 +4,9 @@
 // Stop all. Design: #2911 issuecomment-6561078095 (approved).
 // GET / POST /ui/page-share, DELETE /ui/page-share/<id|all> (web-api.ts): an admin session (directly or over the public
 // link). The server reads the page itself from the chat history: the page only names the block.
-import { html, useEffect, useState } from "/assets/app-html.js";
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
+import { appStore } from "/assets/app-store.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
@@ -19,6 +20,41 @@ register("pshareFail", {
   "zh-TW": { stop: "無法停止這個分享連結，請再試一次。", stopAll: "無法停止這些分享連結，請再試一次。", load: "無法載入分享連結。" },
 });
 const JSON_HEADERS = { "Content-Type": "application/json" };
+/** M-5822: bounded client waits so a slow tunnel start (30–60 s) succeeds and a hung/dropped socket never traps the dialog. */
+export const PAGE_SHARE_TIMINGS = {
+  postTimeoutMs: 75_000,
+  postProbeMs: 5_000,
+  pollIntervalMs: 1_000,
+  pollReqTimeoutMs: 10_000,
+  totalWaitMs: 90_000,
+};
+function jobQuery(block) {
+  const p = new URLSearchParams({ instance: block.instance, boot: block.from.boot, id: String(block.from.id) });
+  if (block.from.att) p.set("att", block.from.att); else p.set("fence", String(block.from.fence));
+  return `/ui/page-share/job?${p.toString()}`;
+}
+function fetchWithTimeout(get, url, init, timeoutMs, externalCtl = null) {
+  if (typeof AbortController !== "function") return get(url, init);
+  const ctl = externalCtl || new AbortController();
+  const abortError = () => {
+    try { return new DOMException("Aborted", "AbortError"); } catch { const e = new Error("Aborted"); e.name = "AbortError"; return e; }
+  };
+  let timer = null;
+  let onAbort = null;
+  const aborted = new Promise((_, reject) => {
+    if (ctl.signal.aborted) { reject(abortError()); return; }
+    onAbort = () => reject(abortError());
+    ctl.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  timer = setTimeout(() => ctl.abort(), Math.max(1, timeoutMs));
+  const req = Promise.resolve().then(() => get(url, { ...init, signal: ctl.signal }));
+  // Prevent unhandled rejection if the underlying mock settles after abort won the race.
+  req.catch(() => {});
+  return Promise.race([req, aborted]).finally(() => {
+    clearTimeout(timer);
+    if (onAbort) ctl.signal.removeEventListener("abort", onAbort);
+  });
+}
 const when = (ms) => { try { return clockFormat({ hour: "2-digit", minute: "2-digit" }, undefined).format(new Date(ms)); } catch { return ""; } };
 /** The end of a share for the bar: the time today, with the day when it is not today (a share may last 24 h). */
 const until = (ms) => { const d = new Date(ms), now = new Date(); return d.toDateString() === now.toDateString() ? when(ms) : whenLong(ms); };
@@ -50,7 +86,7 @@ export function refreshPageShares(get = globalThis.fetch, ended = () => false) {
     const admin = !!(auth && typeof auth.canWrite === "function" && (await Promise.resolve(auth.canWrite()).catch(() => false)) === true);
     const over = !admin && typeof auth?.sessionEnded === "function" && auth.sessionEnded() === true;
     let d = null, notOffered = false;
-    if (admin) { try { const r = await get("/ui/page-share", { method: "GET", headers: JSON_HEADERS }); notOffered = r.status === 403 || r.status === 404; d = r.ok ? await r.json() : null; } catch { d = null; } }
+    if (admin) { try { const r = await fetchWithTimeout(get, "/ui/page-share", { method: "GET", headers: JSON_HEADERS }, PAGE_SHARE_TIMINGS.pollReqTimeoutMs); notOffered = r.status === 403 || r.status === 404; d = r.ok ? await r.json() : null; } catch { d = null; } }
     const read = !!d && Array.isArray(d.shares);
     if (read) set({ loaded: true, listed: true, failed: false, canShare: d.enabled !== false, enabled: d.enabled !== false, cdn: d.cdn === true, shares: d.shares });
     else if (over || (admin && (state.listed || !notOffered))) set({ ...state, loaded: true, failed: true, shares: state.shares.filter((s) => !ended(s)) });
@@ -70,10 +106,16 @@ async function readAgain(get, ended) {
   while (reading) await reading;
   return refreshPageShares(get, ended);
 }
-/** The open shares, read once per page (again after a failed read) and on every change. */
+/** The open shares, read once per page (again after a failed read) and on every change (including SSE `page_shares`). */
 export function usePageShares(get) {
   const [st, setSt] = useState(state);
-  useEffect(() => { subs.add(setSt); if (!state.loaded || state.failed) refreshPageShares(get); return () => { subs.delete(setSt); }; }, []);
+  useEffect(() => {
+    subs.add(setSt);
+    if (!state.loaded || state.failed) refreshPageShares(get);
+    const sub = appStore.get().streamOn;
+    const off = typeof sub === "function" ? sub("page_shares", () => { void readAgain(get); }) : null;
+    return () => { subs.delete(setSt); if (typeof off === "function") off(); };
+  }, []);
   return st;
 }
 /** The open share of a block `from` ({ boot, id, fence | att }) in `instance`, or null. */
@@ -104,38 +146,186 @@ async function stopShare(id, get = globalThis.fetch) {
  * Share makes the link and shows it once. With `share` (this page is already shared): when it ends, and Stop sharing.
  * `block`: { instance, from: {boot, id, fence | att}, title, sender, ts }.
  */
-export function PageShareDialog({ block, share = null, get = globalThis.fetch, onClose }) {
+export function PageShareDialog({ block, share = null, get = globalThis.fetch, timings: timingOverrides = null, onClose }) {
+  const timings = timingOverrides ? { ...PAGE_SHARE_TIMINGS, ...timingOverrides } : PAGE_SHARE_TIMINGS;
   const [minutes, setMinutes] = useState(60);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState("");       // "" | "creating" | "stopping"
   const [made, setMade] = useState(null);
+  const [pickedShare, setPickedShare] = useState(null);
   const [error, setError] = useState("");
   const [notStopped, setNotStopped] = useState(false);
+  const aliveRef = useRef(true);
+  const activeAbortRef = useRef(null);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; activeAbortRef.current?.abort(); activeAbortRef.current = null; };
+  }, []);
+  const busy = phase !== "";
   const create = async () => {
-    setBusy(true); setError("");
+    if (busy) return;
+    setPhase("creating"); setError(""); setPickedShare(null);
+    const deadline = Date.now() + timings.totalWaitMs;
+    const body = JSON.stringify({ instance: block.instance, boot: block.from.boot, id: block.from.id,
+      ...(block.from.att ? { att: block.from.att } : { fence: block.from.fence }), minutes });
+    let jobId = null;
+    let settled = false;
+
+    // Step 1: POST /ui/page-share with X-Agend-Async: 1. A slow tunnel start answers 202 { pending, jobId } right away;
+    // a warm tunnel or an older server answers 200 { share, url } directly. If the POST itself hangs in transit, a
+    // parallel probe on GET /ui/page-share/job?... adopts the server-side job and aborts the hung POST.
+    const postCtl = typeof AbortController === "function" ? new AbortController() : null;
+    activeAbortRef.current = postCtl;
+    let probeTimer = null;
+    let adopted = null;
+    let postDone = false;
+
+    const probeOnce = async () => {
+      if (postDone || !aliveRef.current || Date.now() >= deadline) return;
+      try {
+        const pr = await fetchWithTimeout(get, jobQuery(block), { method: "GET", headers: JSON_HEADERS }, Math.min(timings.pollReqTimeoutMs, Math.max(100, deadline - Date.now())));
+        if (postDone || !aliveRef.current) return;
+        const pd = await pr.json().catch(() => ({}));
+        if (pr.status === 202 && pd && pd.pending && typeof pd.jobId === "string") {
+          adopted = { kind: "job", jobId: pd.jobId };
+          postCtl?.abort();
+          return;
+        }
+        if (pr.ok && pd && (typeof pd.url === "string" || (pd.share && pd.alreadyShared))) {
+          adopted = { kind: "done", r: pr, d: pd };
+          postCtl?.abort();
+          return;
+        }
+        if (pr.status === 404 && pd && pd.error === "not found") {
+          // Older server without /ui/page-share/job: stop probing and let the sync POST finish.
+          if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+          return;
+        }
+        if (pr.status !== 404 && pd && typeof pd.error === "string") {
+          adopted = { kind: "done", r: pr, d: pd };
+          postCtl?.abort();
+        }
+      } catch { /* probe failed; keep waiting for POST or next probe tick */ }
+    };
+
+    if (timings.postProbeMs > 0) {
+      probeTimer = setInterval(() => { void probeOnce(); }, timings.postProbeMs);
+    }
+
     try {
-      const r = await get("/ui/page-share", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ instance: block.instance, boot: block.from.boot, id: block.from.id,
-        ...(block.from.att ? { att: block.from.att } : { fence: block.from.fence }), minutes }) });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d && typeof d.url === "string") setMade(d); else setError(refusalText(d));
-    } catch { setError(tp("failed")); }
-    setBusy(false);
-    readAgain(get);
+      const r = await fetchWithTimeout(get, "/ui/page-share", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, "X-Agend-Async": "1" },
+        body,
+      }, Math.min(timings.postTimeoutMs, Math.max(100, deadline - Date.now())), postCtl);
+      postDone = true;
+      if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+      if (!aliveRef.current) return;
+      if (adopted?.kind === "done") {
+        const { r: ar, d: ad } = adopted;
+        if (ar.ok && ad && typeof ad.url === "string") setMade(ad);
+        else if (ar.ok && ad && ad.share && ad.alreadyShared) setPickedShare(ad.share);
+        else setError(refusalText(ad));
+        settled = true;
+      } else {
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 202 && d && d.pending && typeof d.jobId === "string") {
+          jobId = d.jobId;
+        } else if (r.ok && d && typeof d.url === "string") {
+          setMade(d); settled = true;
+        } else if (r.ok && d && d.share && d.alreadyShared) {
+          setPickedShare(d.share); settled = true;
+        } else if (d && typeof d.error === "string") {
+          setError(refusalText(d)); settled = true;
+        }
+      }
+    } catch {
+      postDone = true;
+      if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+      if (!aliveRef.current) return;
+      if (adopted?.kind === "done") {
+        const { r, d } = adopted;
+        if (r.ok && d && typeof d.url === "string") setMade(d);
+        else if (r.ok && d && d.share && d.alreadyShared) setPickedShare(d.share);
+        else setError(refusalText(d));
+        settled = true;
+      } else if (adopted?.kind === "job") {
+        jobId = adopted.jobId;
+      }
+    }
+
+    // Step 2: Poll GET /ui/page-share/job/<jobId> (or by block if the POST response was lost), waking immediately on SSE `page_shares`.
+    if (!settled && aliveRef.current) {
+      let wakePoll = null;
+      const sub = appStore.get().streamOn;
+      const offSse = typeof sub === "function" ? sub("page_shares", () => { if (wakePoll) { const w = wakePoll; wakePoll = null; w(); } }) : null;
+      let first = true;
+      try {
+        while (aliveRef.current && Date.now() < deadline) {
+          if (!first) {
+            await new Promise((resolve) => {
+              const delay = Math.min(timings.pollIntervalMs, Math.max(0, deadline - Date.now()));
+              const h = setTimeout(() => { wakePoll = null; resolve(); }, delay);
+              wakePoll = () => { clearTimeout(h); resolve(); };
+            });
+            if (!aliveRef.current || Date.now() >= deadline) break;
+          }
+          first = false;
+          const target = jobId ? `/ui/page-share/job/${jobId}` : jobQuery(block);
+          const pollCtl = typeof AbortController === "function" ? new AbortController() : null;
+          activeAbortRef.current = pollCtl;
+          try {
+            const r = await fetchWithTimeout(get, target, { method: "GET", headers: JSON_HEADERS }, Math.min(timings.pollReqTimeoutMs, Math.max(100, deadline - Date.now())), pollCtl);
+            if (!aliveRef.current) return;
+            const d = await r.json().catch(() => ({}));
+            if (r.status === 202 && d && d.pending) {
+              if (typeof d.jobId === "string") jobId = d.jobId;
+              continue;
+            }
+            if (r.ok && d && typeof d.url === "string") { setMade(d); settled = true; break; }
+            if (r.ok && d && d.share && d.alreadyShared) { setPickedShare(d.share); settled = true; break; }
+            if (r.status === 404 && !jobId) break;
+            if (d && typeof d.error === "string") { setError(refusalText(d)); settled = true; break; }
+            if (!jobId) break;
+          } catch {
+            if (!jobId) break;
+          }
+        }
+      } finally {
+        if (typeof offSse === "function") offSse();
+      }
+    }
+
+    if (!aliveRef.current) return;
+    activeAbortRef.current = null;
+    if (settled) {
+      setPhase("");
+      readAgain(get);
+      return;
+    }
+    const refreshed = await Promise.race([readAgain(get), new Promise((resolve) => setTimeout(() => resolve(false), timings.pollReqTimeoutMs))]);
+    if (!aliveRef.current) return;
+    const found = refreshed ? shareOf(state.shares, block.instance, block.from) : null;
+    if (found) setPickedShare(found);
+    else setError(tp("failed"));
+    setPhase("");
   };
   const stop = async (id) => {
-    setBusy(true); setNotStopped(false);
+    if (busy) return;
+    setPhase("stopping"); setNotStopped(false);
     const ended = await stopShare(id, get);
-    setBusy(false);
+    if (!aliveRef.current) return;
+    setPhase("");
     if (!ended) { setNotStopped(true); return; }                 // still shared: the dialog stays, with Stop sharing to press again
     toast(tp("stopped")); onClose();
   };
   const copy = async () => { try { await navigator.clipboard.writeText(made.url); toast(tp("copied")); } catch { /* the link is on screen to copy by hand */ } };
-  const open = made ? made.share : share;
+  const open = made ? made.share : (phase === "creating" ? null : (pickedShare || share));
   const name = block.title || tp("untitled");
-  const actions = made || share
-    ? html`<button type="button" class="btn danger ps-stop" disabled=${busy} onClick=${() => stop(open.id)}>${busy ? tp("stopping") : tp("stop")}</button>
+  const actions = open
+    ? html`<button type="button" class="btn danger ps-stop" disabled=${busy} onClick=${() => stop(open.id)}>${phase === "stopping" ? tp("stopping") : tp("stop")}</button>
       <button type="button" class="btn" onClick=${onClose} disabled=${busy}>${tp("close")}</button>`
     : html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${tp("cancel")}</button>
-      <button type="button" class="btn btn-primary ps-create" onClick=${create} disabled=${busy}>${busy ? tp("creating") : tp("create")}</button>`;
+      <button type="button" class="btn btn-primary ps-create" onClick=${create} disabled=${busy}>${phase === "creating" ? tp("creating") : tp("create")}</button>`;
   return html`<${Dialog} title=${tp("title")} onClose=${onClose} busy=${busy} actions=${actions}>
     <div class="os ps">
       <p class="ps-what">${tp("what", name, block.sender || block.instance, whenLong(block.ts ? Date.parse(block.ts) : Date.now()))}</p>
@@ -145,7 +335,7 @@ export function PageShareDialog({ block, share = null, get = globalThis.fetch, o
           <button type="button" class="btn btn-sm ps-copy" onClick=${copy}>${tp("copy")}</button>
           <p class="note">${tp("made", whenLong(made.share.expiresAt))}</p>
         </div>`
-        : share ? html`<p class="note ps-now">${tp("nowShared", whenLong(share.expiresAt))}</p>${share.cdn ? html`<p class="note ps-cdn">${tp("cdn")}</p>` : null}`
+        : open ? html`<p class="note ps-now">${tp("nowShared", whenLong(open.expiresAt))}</p>${open.cdn ? html`<p class="note ps-cdn">${tp("cdn")}</p>` : null}`
         : html`<p class="muted">${tp("snapshot")}</p>
           ${state.cdn ? html`<p class="note ps-cdn">${tp("cdn")}</p>` : null}
           <label class="field"><span>${tp("how")}</span>
