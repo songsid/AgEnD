@@ -58,6 +58,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 
 /** Build a store. `deps` (fetch, toast, announce, t, now) are injected so tests can drive every path. */
 export function createChatStore(deps) {
+  const shownAs = (name) => deps.nameOf?.(name) || name;                    // M-5888: a toast names an agent as its chat does
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
     prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(), sendingNow: new Set(), recentUserMessages: {},
@@ -414,7 +415,7 @@ export function createChatStore(deps) {
     // #4936 review: its chat redraws whenever the prompt changed — also in the moment a chat is drawn but not yet counted as
     // shown (store.show runs in an effect, after the first render). A chat elsewhere also gets the toast.
     if (fresh || !had.resolved) changed(p.instance);
-    if (fresh && p.kind !== "status" && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", p.instance, p.text), false);
+    if (fresh && p.kind !== "status" && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", shownAs(p.instance), p.text), false);
   }
   /** The open prompts, on every stream (re)connect and with every poll: a prompt answered or expired while this page
    *  was not listening is caught up here, and no timer ever re-reads anything. */
@@ -1141,7 +1142,7 @@ export function createChatStore(deps) {
         s.stopping[target] = true;
         deps.setTimeout(() => { if (s.stopping[target]) { delete s.stopping[target]; changed(target); } }, 60000);
       }
-      deps.toast(`${target}: ${t("chat.stopSent")}`);
+      deps.toast(`${shownAs(target)}: ${t("chat.stopSent")}`);
     } else deps.toast(r && r.error ? r.error : t("chat.disconnected"), false);
     changed(target);
   }

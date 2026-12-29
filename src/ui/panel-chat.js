@@ -201,7 +201,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     if (r && r.error) toast(r.error, false);
     else if (r && r.held) toast(r.message);
-    else toast(t(verb === "start" ? "chat.started" : verb === "stop" ? "chat.stoppedInst" : "chat.restarted", name));
+    else toast(t(verb === "start" ? "chat.started" : verb === "stop" ? "chat.stoppedInst" : "chat.restarted", shownName(inst, name)));
   };
   return [
     // #1523 N2: Details is a page now (the Fleet side of this instance), not a dialog.
@@ -248,7 +248,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
       seen.current = snap(a);
       if (!before?.loaded || !seen.current.loaded || !narrowScreen()) return;
       const fresh = (a.needs || []).find((it) => !before.keys.has(needKey(it)) && it.instance && it.instance !== name);
-      if (fresh) toast(t("chatPhone.needsToast", fresh.instance));
+      if (fresh) toast(t("chatPhone.needsToast", shownOf(fresh.instance)));
     });
   }, [name]);
   if (!narrowScreen()) return html`<${Menu} items=${items} label=${t("app.more")} />`;
@@ -612,6 +612,7 @@ export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   store = createChatStore({
     chatCopy, fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
+    nameOf: shownOf,
     ...deps,
   });
   emojiIndex = createEmojiIndex((url) => (deps.fetch || fetch)(url, { credentials: "same-origin" }));
@@ -726,6 +727,8 @@ function useChatTick(name, kinds) {
 // older instance-nav.js, and a page loaded later may take only what that one has (chat-stale-shell-3052).
 const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof it.display_name === "string" && it.display_name.trim()) || name
   : namesOf(it).primary || name;
+/** M-5888: the same name for an agent known by its instance name: a message's sender, the reply bar, a toast. */
+const shownOf = (name) => shownName((appStore.get().instances || []).find((i) => i && i.name === name), name);
 const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${secondary}>${primary}</span>` : primary);
 /** #2478: who the composer writes to — the display name, else the instance's name (a long id made the box two lines). */
 const composerLabel = (inst, name) => subTitleOf(inst) || (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
@@ -1013,7 +1016,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<${TopNotice} cls="windows-agent-blocked" role="alert" summary=${stripText("blocked")} actions=${html`<button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button>`}><p>${t("chat.nativeBlocked")}</p></${TopNotice}>` : null}
-        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name} th=${thread} firstLine=${subTopicFirstLine(inst)} />
+        <${Thread} name=${name} bindings=${bindings} label=${shownName(inst, name)} th=${thread} firstLine=${subTopicFirstLine(inst)} />
         <${SubTopicNotice} name=${name} inst=${inst} />
         ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} early=${early} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
@@ -1325,7 +1328,7 @@ function threadEntry(name, doc) {
   list.className = "thread";
   list.setAttribute("role", "log");
   list.setAttribute("aria-live", "off");
-  list.setAttribute("aria-label", t("chat.conversationWith", name));
+  list.setAttribute("aria-label", t("chat.conversationWith", shownOf(name)));
   const e = { list, sink: null, lang: lang(), thread: null };
   // M-4432: the button that turns focus on shows while nothing on screen is for the person (and focus is off) — looked
   // at once per frame, after the thread's own scroll and draw reports.
@@ -1340,8 +1343,8 @@ function threadEntry(name, doc) {
   };
   const thread = createThread(list, doc.createElement("div"), {
     t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine, settleSent: true,   // #5501: sending → sent fades
-    // M-4521: a sub-topic's own replies show its title, never its id (an older chat-thread.js ignores this).
-    senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; }, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
+    // M-4521, M-5888: the agent's own replies show the name its header shows (a sub-topic's title), never its id.
+    senderLabel: (x) => (x && x.role === "agent" && x.sender === name ? shownOf(name) : ""), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -1411,6 +1414,10 @@ function follow(name, thread) {
   if (typeof streamOn === "function" && hasSubTopics("followProposals"))
     offs.push(subTopics.followProposals(streamOn, name, () => store.state.msgs[name]));
   offs.push(proposalsStore.subscribe(() => thread.render(rowsOf(name))));
+  // M-5888: its rows carry the name it shows by: drawn again when that changes (the roster came, a rename, the names choice).
+  let named = shownOf(name);
+  const renamed = () => { const now = shownOf(name); if (now !== named) { named = now; thread.render(rowsOf(name)); } };
+  offs.push(appStore.subscribe(renamed), namesStore.subscribe(renamed));
   if (emojiIndex) offs.push(emojiIndex.subscribe(() => thread.render(rowsOf(name))));
   if (mentionIndex) offs.push(mentionIndex.subscribe(() => thread.render(rowsOf(name))));
   // The cards the messages name — drawn again when their answer arrives, and read again when the board changed.
@@ -1690,7 +1697,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
     ${metaLine ? workLine(false) : null}
     <${CommandCard} name=${name} lease=${lease} />
-    ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
+    ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", shownName(inst, name))}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
@@ -2358,7 +2365,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
             : html`<span class="cmd-name"><span class="dot men-nodot" aria-hidden="true"></span><span class="men-label">${row.label}</span><span class="sr-only"> · ${t("mention.person")}</span></span>`}</li>`)}
     </ul>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status">
-      <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender)}</span>
+      <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender === name ? shownName(inst, name) : reply.sender)}</span>
       <span class="reply-text">${replySnippet(reply)}</span>
       <button type="button" class="icon-btn reply-cancel" title=${t("chat.replyCancel")} aria-label=${t("chat.replyCancel")} onClick=${() => { store.clearReply(name); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button>
     </div>` : null}
