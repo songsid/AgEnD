@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-vi.mock("../src/ui/shared/image-annotate.js", () => new Promise(() => {}));                 // asked for, and no answer
+// Asked for, and no answer: the module arrives, its stylesheet never does (the same wait in the viewer). A mock whose own factory never
+// answers is not that: Vitest then takes every later import() of it for the module importing itself, and loads the real editor.
+vi.mock("../src/ui/shared/image-annotate.js", () => ({ annotateV1: true, AnnotateEditor: () => null, prepareAnnotate() {}, annotateCssReady: () => new Promise(() => {}) }));
 let p: AppPage | null = null;
 afterEach(async () => { vi.useRealTimers(); await p?.unmount(); p?.restore(); p = null; });
 
