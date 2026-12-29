@@ -42108,6 +42108,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
           ...(subTopic.converted_to && this.fleetConfig!.instances[subTopic.converted_to.name]?.agent_nonce === subTopic.converted_to.nonce
             ? { converted_to: subTopic.converted_to.name } : {}),
+          ...(subTopic.room !== undefined ? { from_room: true } : {}),   // M-5847: opened from a ClassicBot room, also after the room is gone
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
           ...(subTopic.key ? { key: subTopic.key } : {}),
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
@@ -42176,6 +42177,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return {
         name,
         general_topic: nativeConfig?.general_topic === true,
+        ...(classic ? { classic: true } : {}),   // M-5847: a ClassicBot room: no Delete, and no copy of its chat kept in the browser
         ...(isNativePaneInstance(nativeConfig) ? { runtime: "windows", native_adapter: "pane", native_agent_id: nativeConfig.native_agent_id,
           ...(() => {try {
             const profile=this.nativeInstanceRuntime().get(name),bound=this.daemons.get(name);

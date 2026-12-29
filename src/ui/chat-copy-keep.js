@@ -56,8 +56,9 @@ export function headOf(inst, instances = []) {
   return { ...head, ...(parent ? { kept_parent: shownAs(parent.name, parent) } : {}), ...(subs ? { kept_subs: subs } : {}) };
 }
 
-/** Only an agent's own chat: a Classic room holds other people's messages from Discord or Telegram. */
-const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && !i.classic; };
+/** Only an agent's own chat: a ClassicBot room holds other people's messages from Discord or Telegram, and so does a sub-topic opened from one. */
+const ownRow = (i) => !i.classic && !subTopicOf(i)?.from_room;
+const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && ownRow(i); };
 /** Keeps what the store holds of the chats this person opened, for the life of the page. `below(name)`: the room under a shown chat's messages now, in px. */
 export function keepChats(store, below = () => null) {
   const write = async (name) => {
@@ -74,9 +75,9 @@ export function keepChats(store, below = () => null) {
   const flush = () => { for (const name of [...waiting.keys()]) void write(name); };
   globalThis.document?.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); else void copy.then((c) => c?.prune()); });
   globalThis.addEventListener?.("pagehide", flush);
-  // An agent that is gone takes its copy with it.
+  // An agent that is gone takes its copy with it; a ClassicBot room and its sub-topics keep none (M-5847).
   let roster = null;
-  appStore.subscribe(({ ready, instances }) => { if (!ready || roster === instances) return; roster = instances; void copy.then((c) => c?.only(new Set(instances.map((i) => i.name)))); });
+  appStore.subscribe(({ ready, instances }) => { if (!ready || roster === instances) return; roster = instances; void copy.then((c) => c?.only(new Set(instances.filter(ownRow).map((i) => i.name)))); });
 }
 
 // ── Settings → Preferences ──

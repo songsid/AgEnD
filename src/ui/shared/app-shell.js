@@ -942,7 +942,10 @@ function PendingEnded({ p }) {
   const why = ENDED_WHY.includes(o.reason_code) ? t(`pendingEnded.why_${o.reason_code}`) : o.message;
   // Not sure it was sent (no answer, or one that could not be read): the same press again asks about the same request.
   const again = async () => { setBusy(true); setFailed(""); const r = await p.retry(); if (!r || !r.ok) { setFailed(r && r.uncertain ? "resendUnsure" : "resendFailed"); setBusy(false); } };
+  // M-5847: what the server said when it could not apply it, without its own prefix.
+  const said = o.reason_code === "apply_failed" && typeof o.detail === "string" ? o.detail.replace(/^apply_rejected(: )?/, "") : "";
   return html`${why ? html`<p class="note pending-ended">${why}</p>` : null}
+    ${said ? html`<p class="note pending-reason">${t("pendingEnded.reason", said)}</p>` : null}
     ${failed ? html`<p class="note" role="alert">${t(`pendingEnded.${failed}`)}</p>` : null}
     ${p.retry ? html`<div class="pending-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${again}>${t("pendingEnded.resend")}</button></div>` : null}`;
 }
@@ -1040,6 +1043,7 @@ register("pendingEnded", {
     why_settings_changed: "Settings changed after you asked for this, so it was not applied. Review them and make the change again in Settings.",
     why_request_no_longer_current: "The sign-in that asked for it ended, or the fleet changed, so it was not applied. Make the change again in Settings.",
     why_fleet_stopped: "AgEnD stopped before it could be applied. Make the change again in Settings.",
+    reason: "Reason: {0}",
     resend: "Send again",
     resendFailed: "It could not be sent again. Make the change again in Settings.",
     resendUnsure: "We could not tell whether it was sent. Press Send again to find out; it will not be sent twice.",
@@ -1052,6 +1056,7 @@ register("pendingEnded", {
     why_settings_changed: "你送出之後設定又被修改了，所以沒有套用。請檢查設定後，到設定重新做一次這項變更。",
     why_request_no_longer_current: "送出這項變更的登入已結束，或 Fleet 有變動，所以沒有套用。請到設定重新做一次這項變更。",
     why_fleet_stopped: "AgEnD 在套用前停止了。請到設定重新做一次這項變更。",
+    reason: "原因：{0}",
     resend: "重新送出",
     resendFailed: "無法重新送出，請到設定重新做一次這項變更。",
     resendUnsure: "無法確定是否已經送出。再按一次「重新送出」就能查明，不會送出兩次。",

@@ -9,7 +9,11 @@
 //   sign-in can do nothing to it. A tab that deletes the database closes every other tab's connection first; those stop there.
 // - Text of an agent's own chat only: see `keepable`. Anything that fails means no copy, never an error for the chat.
 export const DB_NAME = "agend-chat-copy";
-export const COPY = Object.freeze({ version: 1, chats: 10, messages: 50, chatBytes: 256 * 1024, days: 7 });
+/**
+ * `version`: the database is emptied when it is opened with a newer one, before anything is read from it. 2 (M-5847): version 1 also kept ClassicBot rooms
+ * and their sub-topics, and a page shows a copy before it knows which chats are rooms.
+ */
+export const COPY = Object.freeze({ version: 2, chats: 10, messages: 50, chatBytes: 256 * 1024, days: 7 });
 const DAY_MS = 86_400_000;
 const utf8 = new TextEncoder(), text = new TextDecoder();
 
