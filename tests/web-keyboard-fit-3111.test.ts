@@ -684,6 +684,30 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
   });
 
+  // M-5877 (the user, iPhone, 注音: the candidates vanished and the chat then ended mid-screen, blank where the keyboard was):
+  // iOS can drop a composition with no compositionend, the field still focused. A keyboard's worth of room back is the
+  // keyboard gone, whatever the IME last said; a bar's height still waits (the test above).
+  it("a composition iOS dropped without a compositionend: the keyboard gone for good, the shell takes the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
+    t.vv.height = 844; t.vv.emit("resize"); await settle();
+    expect(t.vars()[0], "one reading alone moves nothing").toBe("446px");
+    await wait(1200); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
+  it("a full-height reading that comes and goes while composing still moves nothing", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart");
+    for (let i = 0; i < 4; i++) { t.vv.height = 844; t.vv.emit("resize"); await wait(120); t.vv.height = 490; t.vv.emit("resize"); await wait(120); }
+    await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
+  });
+
   it("the window's focus with a field focused and its keyboard really up: measured, never reset (the box stays above it)", async () => {
     const t = await phone({ standalone: true });
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
