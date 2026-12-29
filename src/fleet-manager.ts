@@ -6095,6 +6095,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubRoomHistory(caller:import("./hub/member/room-post.js").RoomCaller,room:string,options?:import("./hub/room-history-model.js").RoomHistoryOptions){
     const locale = getLocale();
     const historyEnabled = (): boolean => {
+      // M-5890: hub_member.room_history defaults to on, so an absent raw config counts as on; any present invalid value still fails closed below.
       if (this.rawFleetConfig === undefined) return true;
       try { return hubRoomHistorySettings(this.rawFleetConfig).enabled; } catch { return false; }
     };
