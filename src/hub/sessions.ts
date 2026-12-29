@@ -16,6 +16,7 @@
  */
 import { readHubSqlRow, runHubSql } from "./read-statement.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
+import { hubDevices, type HubDevice } from "./device-gate/devices.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { HubProtocolError } from "./validation.js";
@@ -105,6 +106,11 @@ function settleAttempt(attempt: Reservation, result?: SignInResult) {
   if (!budget.pending && !budget.count) budgets.delete(key);
 }
 
+/** M-5838: why a sign-in at an address with the device gate was refused before any password was checked. */
+export class HubDeviceRefusal extends Error {
+  constructor(readonly status: number, readonly code: "device-required" | "device-account") { super(code); }
+}
+
 export class HubSessions {
   private readonly failures: Budgets = new Map();
   private readonly accountFailures: Budgets = new Map();
@@ -117,23 +123,34 @@ export class HubSessions {
 
   /** Directory sign-in → a new session. Errors are generic to the browser ("denied"), bounded to the audit. */
   /** `origin`: the page's address the sign-in came from (already checked same-origin); one of the Hub's other addresses is kept on the session (M-4300). */
-  async signIn(login: unknown, password: unknown, origin?: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
+  /** `pass`: the browser's device pass, needed at an address with the device gate (M-5838); only its own account signs in there. */
+  async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
     this.core.atomic(() => undefined); // refuse an old mount before sending credentials to its directory
     if (typeof login !== "string" || typeof password !== "string" || !login.trim() || !password
       || login.length > LOGIN_MAX || password.length > PASSWORD_MAX) throw new HubProtocolError("invalid");
     const label = login.trim();
     const key = digest(label.toLowerCase()), now = this.core.now();
+    const device = this.requiredDevice(origin, pass);
     if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
     const loginAttempt = reserveAttempt(this.failures, key, this.attemptTime());
     // Unverified names cannot exhaust access for everyone. At capacity, skip tracking
     // new labels only. The in-flight limit and resolved-account checks still apply.
     if (loginAttempt === "limited") throw new HubProtocolError("backpressure");
+    // M-5838: another account's name counts against this pass, never against that account, so a pass can neither lock
+    // anyone out nor try names without end.
+    const deviceAttempt = device ? reserveAttempt(this.failures, digest(`device\u0000${device.id}`), this.attemptTime()) : null;
+    if (deviceAttempt === "limited") { if (loginAttempt !== "full") settleAttempt(loginAttempt); throw new HubProtocolError("backpressure"); }
     this.signingIn++;
     let result: SignInResult | undefined;
     let account: Reservation | undefined;
+    /** Undefined: the directory chose no account for the typed name. */
+    let own: boolean | undefined;
+    /** At a gated address, a name that isn't the pass's own account: the same answer whether or not that name exists. */
+    const otherAccount = () => !!device && own !== true && (result?.ok !== false || result.reason !== "unavailable") && !(own === undefined && result?.ok === false && result.reason === "backpressure");
     try {
       result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
         if (account) return false; // a driver cannot reserve twice for one attempt
+        if (device) { own = personKeyString(person) === personKeyString(device.person); if (!own) return false; }
         const attempt = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
         if (attempt === "full" || attempt === "limited") return false;
         account = attempt;
@@ -141,16 +158,20 @@ export class HubSessions {
       }));
     } finally {
       this.signingIn--;
-      if (loginAttempt !== "full") settleAttempt(loginAttempt, result);
+      const other = result !== undefined && otherAccount();
+      if (loginAttempt !== "full") settleAttempt(loginAttempt, other ? undefined : result);
+      if (deviceAttempt && deviceAttempt !== "full") settleAttempt(deviceAttempt, other ? { ok: false, reason: "invalid-credentials" } : undefined);
       if (account) settleAttempt(account, result);
     }
     this.core.atomic(() => undefined); // held old-directory results cannot mint a new-epoch session
+    if (otherAccount()) throw new HubDeviceRefusal(403, "device-account");
     if (!result.ok) {
       if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
       if (result.reason === "backpressure") throw new HubProtocolError("backpressure");
       throw new HubProtocolError("denied");
     }
     const person = result.person.key, id = personKeyString(person);
+    if (device && id !== personKeyString(device.person)) throw new HubDeviceRefusal(403, "device-account");
     const token = randomBytes(32).toString("hex"), sessionId = randomUUID();
     const displayName = (result.person.displayName || result.person.login || label).slice(0, 256);
     const maxAgeMs = this.core.atomic((db, tx) => {
@@ -168,12 +189,25 @@ export class HubSessions {
       if (typeof origin === "string" && origin !== this.core.deps.config.webOrigin && hubAcceptsOrigin(origin, this.core.deps.config)) {
         runHubSql(db, "INSERT INTO hub_session_origins(session_id, origin) VALUES(?,?)", sessionId, origin);
       }
+      if (device) {
+        // The pass may have been removed while the directory answered.
+        if (!hubDevices.find(db, pass, device.origin, device.person.realm, now)) throw new HubDeviceRefusal(401, "device-required");
+        hubDevices.bindSession(db, sessionId, device.id);
+      }
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "session.signed-in", result: "completed" });
       if (firstAdmin) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "administrator.claimed", result: "completed" });
       return absoluteMs;
     });
     return { token, maxAgeMs,
       view: { sessionId, person, displayName, login: result.person.login, admin: this.isAdmin(person), csrf: hubCsrfOf(token) } };
+  }
+
+  /** The pass a sign-in at this address needs, or null where there is no device gate. */
+  private requiredDevice(origin: unknown, pass: unknown): HubDevice | null {
+    if (typeof origin !== "string" || !this.core.deps.config.deviceGates?.includes(origin)) return null;
+    const device = this.core.atomic(db => hubDevices.find(db, pass, origin, this.core.deps.directory.realm, this.core.now()));
+    if (!device) throw new HubDeviceRefusal(401, "device-required");
+    return device;
   }
 
   /** Internal server adapters only; never mounted as token/ref lookup routes. */
@@ -198,6 +232,12 @@ export class HubSessions {
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
       // M-4300: signed in at one of the Hub's other addresses that is no longer listed: that session ends.
       if (row.origin !== null && !hubAcceptsOrigin(row.origin, this.core.deps.config)) {
+        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
+        return null;
+      }
+      // M-5838: at an address with the device gate, a sign-in lives only as long as the pass it was made with. One made
+      // there before the gate was turned on has no pass, so it ends.
+      if (row.origin !== null && this.core.deps.config.deviceGates?.includes(row.origin) && !hubDevices.sessionLive(db, row.id, row.origin, now)) {
         runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
         return null;
       }

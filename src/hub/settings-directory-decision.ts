@@ -227,6 +227,8 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
         .run(successor.tokenHash, successor.id, successor.person, successor.signedInAt ?? successor.at, successor.at, successor.expiresAt, nextEpoch);
       // M-4300: the successor keeps the address its predecessor signed in at (removing that address ends it too).
       if (successor) db.prepare("INSERT INTO hub_session_origins(session_id, origin) SELECT ?, origin FROM hub_session_origins WHERE session_id=?").run(successor.id, successor.previousId);
+      // M-5838: and its device pass, or the renewed sign-in would end at an address with the device gate.
+      if (successor) db.prepare("INSERT INTO hub_session_devices(session_id, device_id) SELECT ?, device_id FROM hub_session_devices WHERE session_id=?").run(successor.id, successor.previousId);
       const changed = db.prepare("UPDATE hub_settings_head SET operation_id=?,directory_epoch=? WHERE singleton=1 AND directory_epoch=? AND operation_id IS ?")
         .run(input.id, nextEpoch, input.expected.directoryEpoch, input.expected.operationId);
       if (changed.changes !== 1) throw new HubProtocolError("conflict");

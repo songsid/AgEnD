@@ -4,6 +4,7 @@ import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
 import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
 import { HUB_EMAIL_ACTIVITY_MIGRATION } from "../email/schema.js";
 import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
+import { HUB_DEVICES_MIGRATION } from "../device-gate/devices.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
 import { HUB_LAPSE_EVIDENCE_MIGRATION } from "../lapse-carry.js";
@@ -270,4 +271,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       CREATE INDEX hub_room_together_reply ON hub_room_posts(together_reply) WHERE together_reply IS NOT NULL;
       CREATE INDEX hub_room_waiting_asker ON hub_room_deliveries(room_id,agent_member,asker_member) WHERE state='sent';`);
   } }),
+  HUB_DEVICES_MIGRATION,   // #6110: two new tables, nothing else changes
 ]);
