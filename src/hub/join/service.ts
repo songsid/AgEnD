@@ -7,6 +7,7 @@ import { canonicalArguments, personKeyString, sha256 } from "../identity.js";
 import type { HubRequestContext, PersonKey, HubActor } from "../types.js";
 import { addHubFleet, freeHubFleetPlaces, type HubTransportStore } from "../store.js";
 import type { HubAuditStore } from "../audit/index.js";
+import { auditHubRemoval, isHubRemoval } from "../audit/removals.js";
 import type { HubPairingNotices } from "../pairing-notices.js";
 import type { HubGroupAuthorization, HubGroupPermit } from "../group-policy/authorization.js";
 import { HubCodeScopeRefusal, HubGroupAuthorizationError } from "../group-policy/authorization.js";
@@ -71,9 +72,11 @@ export class HubCompanyJoin {
   private check(): void { if (!this.options.current() || readHubSessionEpoch(this.options.db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); }
   private atomic<T>(work: () => T): T { this.check(); return this.options.db.transaction(() => { this.check(); const result = work(); this.check(); return result; }).immediate(); }
   private audit(action: string, requestId: string, owner?: PersonKey, fleetId?: string, codeId?: string): void {
-    const result: unknown = this.options.audit.appendInTransaction({ id: randomUUID(), sequence: 0, policyVersion: this.options.store.read().revocationVersion,
+    const write = (): unknown => this.options.audit.appendInTransaction({ id: randomUUID(), sequence: 0, policyVersion: this.options.store.read().revocationVersion,
       at: this.now(), requestId, actor: owner ? { kind: "person", person: owner } : { kind: "local-host" },
       action, result: "completed", ...(fleetId ? { fleetId } : {}), ...(codeId ? { codeId, reasonCode: "code" } : {}) }, this.options.db);
+    if (isHubRemoval({ action, result: "completed" })) return auditHubRemoval(this.options.db, { action, result: "completed", requestId, at: this.now() }, write);
+    const result = write();
     if (result && typeof (result as { then?: unknown }).then === "function") {
       void Promise.resolve(result).catch(() => {}); throw new HubProtocolError("uncertain");
     }

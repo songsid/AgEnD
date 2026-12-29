@@ -700,10 +700,10 @@ describe("a room on the page", () => {
     fire(trigger, "pointerdown"); fire(trigger, "click"); await settle(5);
     return [...pg.root.querySelectorAll(".hub-room-page .hub-room-menu [role=menuitem]")].map((b: any) => b.textContent.trim());
   };
-  it("a room manager's header menu: Room settings, Leave room; the members toggle is the team icon", async () => {
+  it("a room manager's header menu: Room settings, Leave room, and Withdraw all waiting last (when waiting); the members toggle is the team icon", async () => {
     const mgr = await roomPage("room-weekly");
     try {
-      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window"]);   // M-4398: its own window, last
+      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window", "Withdraw all waiting"]);   // M-5858 (rule 15): destructive bulk withdraw last, with divider above it
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-room-menu > button")!.getAttribute("aria-label")).toBe("Menu");
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-chat-head")!.textContent).not.toContain("\u{1F465}");
     } finally { mgr.restore(); }
@@ -874,7 +874,8 @@ describe("a room on the page", () => {
       fire(msg.querySelector(".body"), "contextmenu"); await settle(3);
       const menu = pg.document.querySelector(".msg-menu") as any;
       // M-3127: a room message also takes a reaction — the menu's React opens the quick picker under it (a phone's way).
-      expect([...menu.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Reply", "Add reaction", "Copy text", "Copy link"]);
+      // M-5858 / M-5380: room-weekly's last message is an open waiting question (ask.working=1), so the manager also sees Withdraw this question.
+      expect([...menu.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Reply", "Withdraw this question", "Add reaction", "Copy text", "Copy link"]);
       // M-3311 (3): Copy link copies the message's address (the room, and the message a search hit opens: `&m=`).
       const copied: string[] = [], nav = (globalThis as any).navigator, was = Object.getOwnPropertyDescriptor(nav, "clipboard");
       Object.defineProperty(nav, "clipboard", { value: { writeText: async (v: string) => { copied.push(v); } }, configurable: true });
@@ -1060,7 +1061,7 @@ describe("a room on the page", () => {
     const { pg, restore } = await roomPage("room-weekly", "en", undefined, { before: () => { const f = g.fetch; g.fetch = (u: string, i?: any) => { asked.push(String(u)); return f(u, i); }; } });
     try {
       const msg = msgs(pg).filter((m) => !m.classList.contains("status-line")).at(-1);
-      expect((await menuOf(pg, msg)).map((b) => b.textContent)).toEqual(["Reply", "Add reaction", "Copy text", "Copy link"]);
+      expect((await menuOf(pg, msg)).map((b) => b.textContent)).toEqual(["Reply", "Withdraw this question", "Add reaction", "Copy text", "Copy link"]);
       expect([pg.root.querySelector(".hub-room-pins-btn"), asked.some((u) => u.includes("/pins"))]).toEqual([null, false]);
     } finally { restore(); }
   });

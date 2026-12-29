@@ -37,6 +37,8 @@ import { createHash, createPublicKey, hkdfSync, randomBytes, randomUUID } from "
 import { closeSync, existsSync, openSync, writeSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore } from "../audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../audit/pending.js";
+import { onHubAuditGap } from "../audit/removals.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -458,7 +460,7 @@ function openMemberState(options: {
         for (const floor of [journalFloor!, executionFloor!, exposureFloor!]) floor.initialize();
         for (const key of set.keys) createKeyFile(home, key);
       }
-      applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_MEMBER_JOURNAL_MIGRATION,
+      applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION, HUB_MEMBER_JOURNAL_MIGRATION,
         { component: "s4-execution", version: 1, up: execution.migrateHubExecution }, exposureStore.HUB_EXPOSURE_MIGRATION,
         OWNER_QUESTION_MIGRATION, HUB_REPRESENTATIVE_MIGRATION, HUB_PAIRING_INBOX_MIGRATION, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, HUB_MEMBER_RECOMMENDATION_MIGRATION, IDLE_UPDATE_MIGRATION, HUB_MEMBER_UPDATES_MIGRATION,HUB_ROOM_MENTION_FEEDBACK_MIGRATION,HUB_MEMBER_SHARING_MIGRATION]);
       bindHubInstance(db, hubId, state, now());
@@ -601,6 +603,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         && new HubMemberProfileStore(options.home, hubId).profileDigest() === profileDigest;
       const { db, journal, exposures, audit, roomKey, postKey, feedbackKey, roomBinding } = openMemberState({ home: options.home, hubId, profile, execution,
         exposureStore: exposureMods.store, views, outbox: forwarding, now, hubNow, current: profileCurrent });
+      onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       teardown.add("the member database", () => { clearHubReadStatements(db); db.close(); });
       if ((cfg as { execution?: { provider?: unknown } }).execution?.provider !== undefined) {
         options.log("info", "hub_member.execution.provider is ignored: P1 Hub answers come from the published agent (representative mode)");

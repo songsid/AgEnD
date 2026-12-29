@@ -206,6 +206,15 @@ describe("exact owner narrowing and asynchronous proof races",()=>{
     await w.service.revokeOwned(w.ctx,a.fleetId,1);
     expect(()=>w.service.authenticate(a.credential)).toThrow();expect(w.service.authenticate(b.credential).fleetId).toBe(b.fleetId);
   });
+  it("M-5863: an owner disconnects a Fleet and stops an offer also when that can't be recorded",async()=>{
+    const w=fixture();w.enable(2);const o=await w.service.createQuick(w.ctx,{label:"one"}),p=w.service.pair({code:o.code});await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
+    const claim=await w.service.claim({pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret});if(claim.status!=="approved")throw Error();
+    const offer=await w.service.createQuick(w.ctx,{label:"two"}),lost:string[]=[];
+    w.append.mockImplementation((event,db)=>{if(["member.owner-revoked","pairing.quick-stopped"].includes(event.action)){lost.push(event.action);throw Error("audit unavailable");}return w.audit.appendInTransaction(event,db);});
+    await w.service.stopQuick(w.ctx,offer.pairingId);await w.service.revokeOwned(w.ctx,p.fleetId,1);
+    expect(lost).toEqual(["pairing.quick-stopped","member.owner-revoked"]);expect(w.store.read().pairings.some(x=>x.id===offer.pairingId)).toBe(false);
+    expect(()=>w.service.authenticate(claim.credential)).toThrow();expect(w.audit.verifyChain().ok).toBe(true);
+  });
   it("does not publish a held claim after Stop or replacement",async()=>{
     const w=fixture();w.enable();const o=await w.service.createQuick(w.ctx,{label:"first"}),p=w.service.pair({code:o.code});await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
     const held=gate<PolicyGroupFacts>(),entered=gate<boolean>();w.read.mockImplementationOnce(()=>{entered.resolve(true);return held.promise});

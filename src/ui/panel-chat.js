@@ -861,10 +861,12 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const ids = pane ? Object.fromEntries(["msgIn", "attachBtn", "stopBtn", "sendBtn", "cmdPalette"].map(key => [key, `pane-${pane.id}-${key}`])) : {};
   useLayoutEffect(() => {
     composers.set(name, bindings);
-    const field = bindings.input.current, start = () => { bindings.composing = true; }, end = () => { bindings.composing = false; };
-    field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end);
+    let cut = false;                                 // M-5877: a blur ended the mark mid-composition; from then on each input says whether the IME still composes (as ComposerInput)
+    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; };
+    const again = (e) => { if (cut) bindings.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
+    field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end); field?.addEventListener("input", again);
     return () => {
-      field?.removeEventListener("compositionstart", start); field?.removeEventListener("compositionend", end); field?.removeEventListener("blur", end);
+      field?.removeEventListener("compositionstart", start); field?.removeEventListener("compositionend", end); field?.removeEventListener("blur", end); field?.removeEventListener("input", again);
       if (composers.get(name) === bindings) composers.delete(name);
     };
   }, [name]);

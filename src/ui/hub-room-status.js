@@ -63,6 +63,13 @@ export function splitName(text, names) {
   return found ? [text.slice(0, found.at), found.name, text.slice(found.at + found.name.length)] : ["", "", text];
 }
 
+/** The question for the row: all of its words, which the row cuts between the two quotation marks (M-5892). */
+function marked(row) {
+  if (!row.full) return row.quote;
+  const [open, close = ""] = t("hubRoomStatus.quoted", "\n").split("\n");
+  return html`${open}<span class="cut">${row.full}</span>${close}`;
+}
+
 /**
  * The row: always one line. What finds no place in it goes as a whole, from the end: the question first, then since when,
  * then how many (hub-chat.css: these wrap to a second line, which isn't shown). A press shows everything.
@@ -75,7 +82,7 @@ export function RoomStatusRow({ row, names = [], elapsed = "", elapsedTitle = ""
     ${!shown && row.mine ? html`<span class="hub-status-part hub-status-mine">${t("hubRoomStatus.mine")}</span>` : null}
     ${!shown && row.count ? html`<span class="hub-status-part">${row.count}</span>` : null}
     ${!shown && row.since ? html`<span class="hub-status-part hub-status-since">${row.since}</span>` : null}
-    ${!shown && row.quote ? html`<span class="note" title=${row.full}>${row.quote}</span>` : null}</span>`;
+    ${!shown && row.quote ? html`<span class="note" title=${row.full}>${marked(row)}</span>` : null}</span>`;
   return html`<div class=${`work-bar hub-status ${row.kind}${shown ? " open" : ""}`} role=${row.status ? "status" : undefined}><span class="pulse" aria-hidden="true"></span>
     ${can ? html`<button type="button" class="hub-status-toggle" aria-expanded=${shown ? "true" : "false"} onMouseDown=${(e) => e.preventDefault()} onClick=${() => setOpen(!shown)}>${line}
       ${shown && more.length ? html`<span class="hub-status-more">${more.map((words) => html`<span key=${words}>${words}</span>`)}</span>` : null}</button>` : line}

@@ -61,6 +61,15 @@ describe("Hub pairing authorization and durable state", () => {
     expect(f.store.read().buckets.length).toBe(1);
     expect(f.service.pair({ code: valid.code }).pairingId).toBe(valid.pairingId);
   });
+  it("M-5863: revokes a Fleet also when that can't be recorded, and the store stays usable; offering a pairing still needs its record", async () => {
+    const f = fixture(), x = await f.approve();
+    const claim = await f.service.claim({ pairingId: x.pending.pairingId, fleetId: x.pending.fleetId, claimSecret: x.pending.claimSecret });
+    if (claim.status !== "approved") throw Error();
+    f.failAudit(); await f.service.revoke(f.ctx, claim.fleetId);
+    expect(f.store.read().fleets.find(fleet => fleet.id === claim.fleetId)).toMatchObject({ status: "revoked", credentialHash: null });
+    expect(() => f.service.authenticate(claim.credential)).toThrow("denied"); expect(f.refresh).toHaveBeenCalledOnce();
+    await expect(f.service.create(f.ctx, f.owner)).rejects.toThrow();
+  });
   it("fences replaced links and rejects a revoked credential at every future connect", async () => {
     const f = fixture(), x = await f.approve();
     const claim = await f.service.claim({ pairingId: x.pending.pairingId, fleetId: x.pending.fleetId, claimSecret: x.pending.claimSecret });
@@ -87,8 +96,8 @@ describe("Hub pairing authorization and durable state", () => {
     expect(f.refresh).not.toHaveBeenCalled();
     const x = await f.approve();
     await f.service.claim({ pairingId: x.pending.pairingId, fleetId: x.pending.fleetId, claimSecret: x.pending.claimSecret });
-    f.failAudit();
-    await expect(f.service.revoke(f.ctx, x.pending.fleetId)).rejects.toThrow("full");
+    f.db.exec("CREATE TRIGGER no_state BEFORE UPDATE ON hub_transport_state BEGIN SELECT RAISE(ABORT, 'the revoke itself failed'); END");
+    await expect(f.service.revoke(f.ctx, x.pending.fleetId)).rejects.toThrow("the revoke itself failed");
     expect(f.refresh).not.toHaveBeenCalled();
   });
   it("fails closed on audit failure and monotonic floor mismatch", async () => {
