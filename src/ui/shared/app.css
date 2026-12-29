@@ -1269,9 +1269,9 @@ html.lb-open .scroller { overflow: hidden; }
 /* #3727: 「標註」 beside Open original (tokens only; the editor's own sheet is image-annotate.css). */
 .lb .lb-annotate { color: var(--media-ink); background: var(--media-btn); border-color: var(--media-line); }
 .lb .lb-annotate:hover, .lb .lb-annotate:focus-visible, .lb .lb-annotate:active { color: var(--media-ink); background: var(--media-btn-on); border-color: var(--media-ink); }
-/* M-5830: why 「標註」 didn't open, over the picture, with Reload. */
+/* M-5830: why 「標註」 didn't open, over the picture, with Reload. The viewer's own dark: the button lightens it when hovered, and a white picture may lie behind. */
 .lb-trouble { position: absolute; top: 64px; left: var(--s-4); right: var(--s-4); z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-3);
-  max-width: 560px; margin-inline: auto; padding: var(--s-3) var(--s-4); box-sizing: border-box; border: 1px solid var(--media-line); border-radius: var(--r-md); background: var(--media-bar); color: var(--media-ink); }
+  max-width: 560px; margin-inline: auto; padding: var(--s-3) var(--s-4); box-sizing: border-box; border: 1px solid var(--media-line); border-radius: var(--r-md); background: var(--media-stage); color: var(--media-ink); }
 .lb-trouble p { flex: 1 1 16em; margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; text-wrap: balance; }
 .lb-trouble p:lang(zh) { word-break: keep-all; }
 /* The viewer's own button, outlined in full: this box is dark in every theme, and a theme's primary button can be near-black on it. */
