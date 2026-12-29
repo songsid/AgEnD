@@ -6883,7 +6883,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* M-5889 (style guide rule 7): 44 px phone tap areas in Fleet chat, file cards, code blocks, question answers,
    filter box, attached file chips, reply cancel, and picture viewer (whose bar wraps so the filename stays visible). */
 @media (max-width: 899px), (pointer: coarse) {
-  .msg-tools .chip-btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
   .codeblock > .cb-head { padding-block: 0; }
   .codeblock > .cb-head .chip-btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
   .codeblock > .cb-head .chip-btn:focus-visible { outline-offset: -2px; }

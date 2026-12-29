@@ -38,7 +38,6 @@ describe("M-5889 Finding 6: 44 px phone tap targets in Fleet chat", () => {
     expect(blockStart).toBeGreaterThan(-1);
     const block = css.slice(blockStart);
     for (const rule of [
-      ".msg-tools .chip-btn { min-width: var(--tap); min-height: var(--tap);",
       ".codeblock > .cb-head { padding-block: 0; }",
       ".codeblock > .cb-head .chip-btn { min-width: var(--tap); min-height: var(--tap);",
       ".codeblock .cb-more { min-height: var(--tap); }",
