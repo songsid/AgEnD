@@ -257,6 +257,7 @@ describe("cross-backend skill publishing", () => {
       "browser",    // M-4231: a web browser through Playwright MCP
       "concepts",   // concepts and definitions: the agents' built-in role reference
       "cross-instance-messaging",
+      "cua-driver",       // M-5851: Windows desktop control from WSL2 via Cua Driver MCP
       "hub",              // the AgEnD Hub from the user's side: using one (preview)
       "hub-admin",        // M-5479: setting up and running a Hub
       "hub-answering",    // M-4280: how an agent answers a Hub question well

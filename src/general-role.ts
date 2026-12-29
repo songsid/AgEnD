@@ -10,6 +10,7 @@ export const GENERAL_SKILL_NAMES = [
   "concepts",
   "credential-profiles",
   "cross-instance-messaging",
+  "cua-driver",
   "delegation-playbook",
   "development-workflow",
   "docker-install",
