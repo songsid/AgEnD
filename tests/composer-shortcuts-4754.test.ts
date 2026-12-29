@@ -10,7 +10,7 @@ it("keeps context actions and saved replies together above the input, wrapping w
   expect(css).toMatch(/\.composer-shortcuts:has\(> \.qr\) \{ display: flex; flex-wrap: wrap; align-items: center; column-gap: var\(--s-2\); \}/);
   expect(css).toContain(".composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0;");
   expect(css).toContain(".composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%;");
-  expect(css).toContain(".composer-shortcuts > .qr:has(.qr-edit, .qr-menu) { flex-basis: 100%;");
+  expect(css).toContain(".composer-shortcuts > .qr:has(.qr-edit, .qr-menu, .qr-hint) { flex-basis: 100%;");
 });
 
 it("reclaims only idle status space with replies and reserves the phone actions’ tap height", () => {
