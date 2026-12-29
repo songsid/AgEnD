@@ -24,8 +24,8 @@ beforeAll(async () => {
   // @ts-expect-error — a JS module of the app, with no types
   chat = await import("../src/ui/panel-chat.js");
   chat.boot({ stream: { on() {} }, boot: null, deps: { fetch: (path: string, init: any = {}) => { calls.push({ method: init.method || "GET", path, body: init.body ? JSON.parse(init.body) : null });
-    // A command is answered (so the next can start); anything else stays out.
-    return path === "/ui/command" ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }), text: async () => "{}" }) : new Promise(() => {}); } } });
+    // A command and a Stop are answered (so the next can start); anything else stays out.
+    return path === "/ui/command" || path.startsWith("/ui/cancel/") ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }), text: async () => "{}" }) : new Promise(() => {}); } } });
   dom.restore();
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } calls.length = 0; });
