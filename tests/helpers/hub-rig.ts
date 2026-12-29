@@ -41,6 +41,7 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
   /** M-4183 S-317: the Hub's owner-manage-v1 handler (absent: the Hub never offers it). */
   serverOwner?: HubServerOptions["owner"];
   /** M-2901: the Hub's signed web-address statement (server) and the member's receiver of it (client). */
+  externalAddresses?: HubServerOptions["externalAddresses"];
   serverWebOrigin?: HubServerOptions["webOrigin"]; clientWebOrigin?: HubClientOptions["webOrigin"];
   /** M-5430: the features each end takes over the connect header. */
   serverHeaderFeatures?: HubServerOptions["headerFeatures"]; clientHeaderFeatures?: HubClientOptions["headerFeatures"];
@@ -78,7 +79,7 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
     const pairing = new HubPairingService({ store, directory, identity: { ...identity, memberOrigin, webOrigin: `https://127.0.0.1:${port + 1}` }, enabled: () => enabled, fenceFleet: (id, reason) => server?.fenceFleet(id, reason), refreshAuthorization: () => server?.refreshAuthorization() });
     let serverGate: (() => Promise<void>) | undefined;
     let receiver: HubServerOptions["receive"] | undefined;
-    server = new HubServer({ secrets: options.serverSecrets, home: root, hubId: identity.hubId, memberOrigin, displayName: options.serverDisplayName, listen: { host: "127.0.0.1", port }, pairing, capabilities: options.serverCapabilities, headerFeatures: options.serverHeaderFeatures, webOrigin: options.serverWebOrigin,
+    server = new HubServer({ secrets: options.serverSecrets, home: root, hubId: identity.hubId, memberOrigin, displayName: options.serverDisplayName, listen: { host: "127.0.0.1", port }, pairing, capabilities: options.serverCapabilities, headerFeatures: options.serverHeaderFeatures, webOrigin: options.serverWebOrigin, externalAddresses: options.externalAddresses,
       ready: options.serverReady, connected: options.serverConnected, log: options.serverLog, ...(options.serverOwner ? { owner: options.serverOwner } : {}),
       current: () => enabled, hold: (fleet, code) => holds.push({ fleet, code }), receive: async (frame, link) => {
         received.push(frame); await serverGate?.(); if (!link.current()) return;

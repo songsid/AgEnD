@@ -828,7 +828,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
 
       const initial = sessions.session(ctx.token);
       if (!initial) {
-        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name } } }, BOOTSTRAP_HEADERS);
+        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name }, ...device(req) } }, BOOTSTRAP_HEADERS);
       }
       askedBy.set(req, initial.person);
       const initialSessionId = initial.sessionId;
@@ -2403,7 +2403,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
+      const authority = req.headers[":authority"];
+      const preview = deps.previewForHost?.(typeof authority === "string" ? authority : req.headers.host) ?? deps.preview;
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {

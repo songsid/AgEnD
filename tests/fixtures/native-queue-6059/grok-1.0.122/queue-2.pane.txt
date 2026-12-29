@@ -1,0 +1,8 @@
+    #1 [hid:hmsg-0f0f0f0f-1111-2222-3333-444444444441] (+1 line)
+    #2 [hid:hmsg-0f0f0f0f-1111-2222-3333-444444444442] (+1 line)
+    ⠦ Waiting for response… 5.4s                                                                    5.4s ⇣1.32k [stop]
+                                                                                           Queued · Enter to send now
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────── grok-mock · auto-review ─╯
+  Enter:send now  │  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+y:queue  │  Ctrl+x:shortcuts

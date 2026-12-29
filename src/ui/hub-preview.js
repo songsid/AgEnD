@@ -25,6 +25,7 @@ import { panelFeedback, setPanelFeedback, setShareButton } from "/assets/preview
 register("hubPreview", {
   en: {
     confirm: "Allow HTML previews in this browser?\n\nThis applies to this Hub in this browser only. A preview runs HTML from an agent or from a file someone uploaded, in an isolated frame at the Hub's own preview address. It cannot use your Hub sign-in, but it may be able to send data out, and it can slow or freeze this tab. You still click Preview each time.",
+    notOfferedHere: "Previews are not offered at this address. You can still download the page.",
     notOffered: "Previews are not offered on this Hub. You can still download the page.",
     whyOrigin: "Previews are off: this page is at {0}, but the Hub believes it is at {1}.",
     whyOptin: "Previews are off in this browser. Allow them from the card's menu.",
@@ -33,6 +34,7 @@ register("hubPreview", {
   },
   "zh-TW": {
     confirm: "要在這個瀏覽器允許 HTML 預覽嗎？\n\n只對這個瀏覽器裡的這個 Hub 有效。預覽會在 Hub 自己的預覽位址、一個隔離的框架裡執行 HTML，來源可能是 Agent，也可能是有人上傳的檔案。它用不到你的 Hub 登入，但可能把資料傳出去，也可能讓這個分頁變慢或卡住。每次仍要你按「預覽」才會執行。",
+    notOfferedHere: "這個位址不提供預覽。你仍然可以下載這一頁。",
     notOffered: "這個 Hub 不提供預覽。你仍然可以下載這一頁。",
     whyOrigin: "預覽已關閉：這個頁面在 {0}，但 Hub 認為自己在 {1}。",
     whyOptin: "這個瀏覽器沒有允許預覽。可以從卡片的選單允許。",
@@ -45,7 +47,7 @@ const hp = (key, ...v) => t(`hubPreview.${key}`, ...v);
 const P = () => globalThis.AgendPreview;
 /** preview.js's words that name the fleet (its settings, "every device where you are signed in") say the Hub's here. */
 // M-4257: the banner too — on the Hub a preview may be a file a person uploaded, not only an agent's.
-const OWN = { pvServer_notOffered: "notOffered", pvWhyOrigin: "whyOrigin", pvWhyOptin: "whyOptin", pvWrongBoot: "wrongBoot", pvBanner: "banner" };
+const OWN = { pvServer_notOfferedHere: "notOfferedHere", pvServer_notOffered: "notOffered", pvWhyOrigin: "whyOrigin", pvWhyOptin: "whyOptin", pvWrongBoot: "wrongBoot", pvBanner: "banner" };
 
 /** The Hub page's server address for its shell: any of the shell's paths carries the same preview data. */
 export const HUB_SHELL_PATH = "/ui/hub";

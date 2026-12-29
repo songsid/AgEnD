@@ -20,7 +20,10 @@ export interface HubHello {
   capabilities: readonly string[]; // P1: identity-v1, receipts-v1, reconcile-v1
   memberBootId: string;
 }
+/** Display only, never a pairing, navigation default or transport anchor. */
+export type HubExternalLinks = readonly { origin: string; emailVerification: boolean }[];
 export interface HubWelcome {
+  externalAddresses?: HubExternalLinks;
   selectedVersion: 1; hubId: HubId; fleetId: FleetId;
   linkEpoch: Epoch; revocationVersion: Epoch;
   capabilities?: readonly string[]; // only when the hello offered welcome-caps-v1

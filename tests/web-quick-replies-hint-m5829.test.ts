@@ -231,7 +231,9 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     guest?: boolean;
     temporary?: boolean;
     blocked?: boolean;
-    sendBehavior?: "ok" | "fail";
+    draft?: string;
+    sendBehavior?: "ok" | "fail" | "fail-no-reason";
+    echoBeforeHttp?: boolean;
     dismissFailuresBeforeOk?: number;
     useRealStore?: boolean;
   }
@@ -260,11 +262,20 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     const dismissPosts: string[][] = [];
     let dismissFailsLeft = opts.dismissFailuresBeforeOk ?? 0;
 
+    let realStore: any = null;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/ui/send") {
         const body = JSON.parse(String(init?.body ?? "{}"));
         events.push("send");
         sendPosts.push({ url, body });
+        if (opts.echoBeforeHttp && realStore) {
+          // Real server order (src/web-api.ts): SSE "message" with clientId is emitted before HTTP 200.
+          realStore.ingest({
+            boot: "b1", id: 99, instance: body.instance, role: "user", sender: "Admin",
+            text: body.message, ts: iso(NOW), messageId: "wmsg-1", clientId: body.clientId,
+          });
+          await Promise.resolve();
+        }
         if (opts.sendBehavior === "fail") {
           return { ok: false, status: 503, json: async () => ({ error: "Agent offline", sent: false }) };
         }
@@ -295,17 +306,17 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     const ui = await import("/ui/js/quick-replies.js" as string);
     const agent = opts.agent ?? "alpha";
     const teams = opts.teams ?? [];
-    let realStore: any = null;
     let sendSpy: ReturnType<typeof vi.fn> | null = null;
     if (opts.useRealStore) {
       const { createChatStore } = await import("/ui/js/chat-store.js" as string);
       realStore = createChatStore({ fetch: fetchMock, toast: vi.fn(), announce: vi.fn(), t: i18n.t });
-      realStore.setDraft(agent, "KEEP MY DRAFT");
+      realStore.setDraft(agent, opts.draft ?? "KEEP MY DRAFT");
       realStore.startReply(agent, { boot: "b1", id: 1, sender: "Alpha", text: "prior" });
     } else {
       sendSpy = vi.fn(async (_target: string, _text: string) => {
         events.push("send");
         if (opts.sendBehavior === "fail") return { ok: false, error: "Could not reach agent" };
+        if (opts.sendBehavior === "fail-no-reason") return { ok: false };
         return { ok: true };
       });
     }
@@ -316,7 +327,7 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
       const scope = ui.replyKey(data, agent, teams);
       return h(ui.QuickReplies, {
         scope, agent, recentUserMessages: opts.recentUserMessages ?? 10, lists: data, store, target: agent,
-        insert: vi.fn(), draft: "", blocked: !!opts.blocked,
+        insert: vi.fn(), draft: opts.draft ?? "", blocked: !!opts.blocked,
       });
     }
     await p.mount(h(View, {}));
@@ -430,6 +441,69 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     expect(sendSpy).not.toHaveBeenCalled();
     expect(dismissPosts).toEqual([["alpha"]]);
     expect(q(".qr-hint")).toBeNull();
+  });
+
+  it("M-5871: Suggest succeeds and dismisses even when SSE echo beats HTTP /ui/send, preserving unsent composer draft ('好')", async () => {
+    const { q, click, events, sendPosts, dismissPosts, realStore } = await mountHint({
+      lang: "zh-TW", agent: "weaver", draft: "好", recentUserMessages: 10, useRealStore: true, echoBeforeHttp: true,
+    });
+    await click(".qr-hint-suggest");
+    expect(events).toEqual(["send", "dismiss"]);
+    expect(sendPosts).toHaveLength(1);
+    expect(sendPosts[0]!.body.instance).toBe("weaver");
+    expect(dismissPosts).toEqual([["weaver"]]);
+    expect(q(".qr-hint")).toBeNull();
+    expect(q(".qr-hint-err")).toBeNull();
+    expect(realStore.state.drafts.weaver).toBe("好");
+  });
+
+  it("M-5871: detached paging SSE echo still settles sendQuickReply as ok even if the HTTP POST drops", async () => {
+    vi.resetModules();
+    const { createChatStore } = await import("/ui/js/chat-store.js" as string);
+    let store: any;
+    store = createChatStore({
+      fetch: vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        store.ingest({
+          boot: "b1", id: 101, instance: body.instance, role: "user", sender: "Admin",
+          text: body.message, ts: iso(NOW), messageId: "wmsg-detached", clientId: body.clientId,
+        });
+        throw new TypeError("Failed to fetch");
+      }),
+      toast: vi.fn(), announce: vi.fn(), t: (k: string) => k,
+    });
+    store.state.paging.weaver = { detached: true };
+    store.setDraft("weaver", "好");
+    const res = await store.sendQuickReply("weaver", "Suggest quick replies");
+    expect(res).toEqual({ ok: true });
+    expect(store.state.drafts.weaver).toBe("好");
+  });
+
+  it.each([
+    ["en", "Couldn’t send the request. Try again.", "Couldn’t save quick replies"],
+    ["zh-TW", "無法送出請求，請再試一次。", "無法儲存常用訊息"],
+  ] as const)("M-5871: send failure without reason shows send-failure fallback in %s (never save-failure text) and keeps draft", async (lang, expected, forbidden) => {
+    const { q, click, dismissPosts } = await mountHint({
+      lang, draft: "好", sendBehavior: "fail-no-reason", recentUserMessages: 10,
+    });
+    await click(".qr-hint-suggest");
+    expect(dismissPosts).toEqual([]);
+    expect(q(".qr-hint")).toBeTruthy();
+    expect(q(".qr-hint-err")?.textContent).toBe(expected);
+    expect(q(".qr-hint-err")?.textContent).not.toContain(forbidden);
+  });
+
+  it.each([
+    ["en", "Couldn’t close this suggestion. Try again.", "Couldn’t save quick replies"],
+    ["zh-TW", "無法關閉這個提示，請再試一次。", "無法儲存常用訊息"],
+  ] as const)("M-5871: Close (×) failure shows dismiss-failure message in %s (never save-failure text)", async (lang, expected, forbidden) => {
+    const { q, click } = await mountHint({
+      lang, draft: "好", dismissFailuresBeforeOk: 1, recentUserMessages: 10,
+    });
+    await click(".qr-hint-close");
+    expect(q(".qr-hint")).toBeTruthy();
+    expect(q(".qr-hint-err")?.textContent).toBe(expected);
+    expect(q(".qr-hint-err")?.textContent).not.toContain(forbidden);
   });
 
   it("chat-store tracks recentUserMessages from /ui/history, emits state notifications on openHistory (including detached paging) and live 9->10 ingest only", async () => {

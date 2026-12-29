@@ -90,6 +90,22 @@ describe("one Hub connection card", () => {
     expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("unconnected");
     expect(f.p.root.textContent).not.toContain("Fleet connected"); expect(f.calls.filter(c => c.init.method)).toEqual([]);
   });
+  it.each(["en", "zh-TW"])("shows only valid external links with per-address verification (%s)", async language => {
+    const externalAddresses = [
+      { origin: "https://outside.example.org", emailVerification: true },
+      { origin: "https://other.example.org:8443", emailVerification: false },
+      { origin: "https://wrong.example.org/path", emailVerification: true },
+      { origin: "http://bad.example.org", emailVerification: false },
+    ];
+    const f = await fixture({ language, enabled: true, pairing: { ...paired(), externalAddresses } });
+    await until(() => f.p.root.querySelector(".hub-exposure-main"));
+    const list = f.p.root.querySelector(".hub-external-links");
+    expect(list.querySelectorAll("a")).toHaveLength(2);
+    expect(list.querySelectorAll("small")).toHaveLength(1);
+    expect(list.textContent).toContain(language === "en" ? "code sent by email" : "驗證碼");
+    expect(list.querySelector('a[href="https://outside.example.org/ui/hub"]').getAttribute("rel")).toBe("noopener noreferrer");
+    expect(list.querySelector('a[href="https://other.example.org:8443/ui/hub"]')).toBeTruthy();
+  });
   it("connected: readonly summary, Open/Pause and immediate opt-in Agent selection, without auto-share", async () => {
     const f = await fixture({ enabled: true, pairing: paired() }); await until(() => f.p.root.querySelector(".hub-exposure-main"));
     expect(f.p.root.querySelectorAll("section.card")).toHaveLength(1); expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("connected");

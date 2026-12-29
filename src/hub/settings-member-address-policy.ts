@@ -1,5 +1,5 @@
 /** Host-only transport address input. Normal users keep the browser Hub address and choose Reconnect. */
-import { hubOtherOrigins } from "./web-addresses.js";
+import { hubOtherOrigins, previewHostTaken } from "./web-addresses.js";
 import { z } from "zod";
 import { listenProblems, originProblems } from "./init/initializer.js";
 import { hubPreviewSettings } from "./preview.js";
@@ -18,7 +18,7 @@ export function parseHubMemberAddressCandidate(raw: unknown, currentHub: unknown
   p.data.origin = new URL(p.data.origin).origin;
   if (p.data.origin === new URL(hub.webOrigin).origin || p.data.listen.port === web.data.port) throw new HubMemberAddressError("port_conflict");
   // M-4300 (Fable #5024): one of the Hub's other browser addresses can't become the member address (the next mount would refuse the list).
-  if (hubOtherOrigins(hub).includes(p.data.origin)) throw new HubMemberAddressError("invalid");
+  if (previewHostTaken(hub, p.data.origin) || hubOtherOrigins(hub).includes(p.data.origin)) throw new HubMemberAddressError("invalid");
   try { hubPreviewSettings({ web: hub.web, webOrigin: hub.webOrigin, memberOrigin: p.data.origin, webListen: web.data, memberListen: p.data.listen }); }
   catch { throw new HubMemberAddressError("port_conflict"); }
   return p.data;

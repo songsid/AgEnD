@@ -97,3 +97,22 @@ describe("connection card's passive Settings projection", () => {
     await expect(reading).rejects.toThrow();
   });
 });
+
+it("lets an unshared agent read only the current external links in its own conversation", async () => {
+  const externalAddresses = [{ origin: "https://outside.example.org", emailVerification: true }];
+  const host: any = { hubAnswerTurns: new Map(), heldToOutsideRequest: () => false, hubExternalAddresses: externalAddresses,
+    hubMemberPairingView: async () => ({ state: "paired", link: "online", externalAddresses, hub: { memberOrigin: "private" } }) };
+  const read = () => FleetManager.prototype.hubPolicyTool.call(host, "general", "read", { external_addresses: true }, () => true);
+  expect(await read()).toEqual({ external_addresses: externalAddresses });
+  host.hubAnswerTurns.set("general", "turn");
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubAnswerTurns.clear();
+  host.heldToOutsideRequest = () => true;
+  await expect(read()).rejects.toThrow("unavailable");
+  host.heldToOutsideRequest = () => false;
+  host.hubExternalAddresses = undefined;
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubExternalAddresses = [];
+  host.hubMemberPairingView = async () => ({ state: "paired", link: "online", externalAddresses: host.hubExternalAddresses });
+  expect(await read()).toEqual({ external_addresses: [] });
+});
