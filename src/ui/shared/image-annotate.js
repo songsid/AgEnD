@@ -43,7 +43,7 @@ register("annotate", {
     close: "關閉，不送出", loading: "正在載入圖片…",
     failedLoad: "無法載入這張圖片來標註。", failedSave: "無法產生標註後的圖片。",
     notTaken: "無法把圖片加入訊息，請再試一次。",
-    moving: "這是動畫圖片。沒有畫上標註時，會附上原本的動畫。", movingStill: "已畫上標註，會附上這一格的靜態圖片，不是動畫。",
+    moving: "這是動畫圖片。沒有畫上標註時，會附上原本的動畫。", movingStill: "已經畫上標註，會附上這一格的靜態圖片，不是動畫。",
     movingLost: "這張圖片可能是動畫，會附上這一格的靜態圖片。",
     canvas: "要標註的圖片。選一個工具，然後在上面畫。",
     zoom: "縮放", zoomIn: "放大（+）", zoomOut: "縮小（−）", zoomFit: "整張圖（0）", zoomLevel: "縮放比例：{0}%，按一下看整張圖",
