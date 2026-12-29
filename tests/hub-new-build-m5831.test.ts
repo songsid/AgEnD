@@ -149,8 +149,8 @@ describe("choices not saved yet", () => {
     }
   });
   it("what isn't a choice waiting for Save doesn't: a click outside a form, a search emptied again, the message box's own controls", () => {
-    const t = tab(), box = add("div", { class: "composer-field" }), els = [add("button", { type: "button" }), add("input", { type: "search", value: "" }), box];
-    fire(els[0], "click"); fire(els[1], "input"); fire(add("input", { type: "checkbox" }, box), "change");
+    const t = tab(), box = add("div", { class: "composer-field" }), els = [add("button", { type: "button" }), add("input", { type: "search", value: "" }), box, add("input", { type: "file" })];
+    fire(els[0], "click"); fire(els[1], "input"); fire(els[3], "change"); fire(add("input", { type: "checkbox" }, box), "change");
     t.at.hidden = true; t.w.hear(B); t.run(31_000); for (const e of els) e.remove();
     expect(t.reload).toHaveBeenCalledTimes(1);
   });
@@ -160,6 +160,17 @@ describe("choices not saved yet", () => {
     expect(t.reload).not.toHaveBeenCalled();
     form.setAttribute("data-unsaved", "false"); t.run(1000); form.remove();
     expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("text typed outside a form counts like a choice: its step can be gone while its words are not sent", () => {
+    const t = tab(), words = add("textarea", { value: "Mei, Alex" }); fire(words, "input"); words.remove();
+    t.at.hidden = true; t.w.hear(B); t.run(20 * MIN); expect(t.reload).not.toHaveBeenCalled();
+    t.at.url = "/ui/hub?view=b"; t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("signing in doesn't hold the tab afterwards, at the address where people stay: both sign-in forms say when they are empty", () => {
+    for (const file of ["panel-hub.js", "hub-company-join.js"]) {
+      const forms = readFileSync(join(import.meta.dirname, "..", "src/ui", file), "utf8").match(/<form class="hub-signin-form"[^>]*>/g) ?? [];
+      expect(forms.length, file).toBeGreaterThan(0); for (const f of forms) expect(f, file).toContain("data-unsaved=${String(!!(form.login || form.password))}");
+    }
   });
   it("in a dialog it counts while that is open; closed, the tab is free", () => {
     const t = tab(), dialog = add("dialog"); dialog.setAttribute("open", ""); fire(add("input", { type: "checkbox" }, add("form", {}, dialog)), "change");

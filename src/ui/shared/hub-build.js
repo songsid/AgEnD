@@ -25,28 +25,28 @@ const CHANGED = ["input", "change", "click"];
 const TEXT_FIELD = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="number"], input[type="password"]';
 
 /**
- * What a person changed and may not have saved: the page can't tell a switch that saves at once from one that waits for
- * Save, so either counts until it is gone from the page. In a form, anything done counts for the whole form: its state can
- * outlive the field (a step, a picker). A form that knows better says so: data-unsaved="true" or "false" on it.
+ * The form or field a person changed something in that may wait for Save: the page can't tell that from a switch that saves at
+ * once, and a draft can outlive its field (a wizard's next step). So it holds the tab while they are still at the address
+ * where they did it, or while the field is still on the page (MARK). Not in a dialog: open, it holds the tab itself. Where
+ * the page knows better it says so, for all that is inside: data-unsaved="true" or "false".
  */
-const SAYS = "[data-unsaved]", KEPT = ".composer-field";                 // a message box is page-reload.js's to keep
-function changedBy(event) {
+const SAYS = "[data-unsaved]", KEPT = ".composer-field", MARK = "data-changed";      // a message box is page-reload.js's to keep
+const NOT_KEPT = 'input[type="search"], input[type="file"]';                          // a filter; files: page-reload.js's holdFiles
+function changedIn(event) {
   const el = event.target;
-  if (typeof el?.closest !== "function" || el.closest(KEPT) || el.closest(SAYS)) return null;
+  if (typeof el?.closest !== "function" || el.closest(KEPT) || el.closest(SAYS) || el.closest("dialog")) return null;
   const form = el.closest("form");
-  if (event.type === "click") return form && el.closest('button[type="button"]') ? form : null;
-  return form ?? (el.matches(TEXT_FIELD) ? null : el);                   // text outside a form: judged by what is in it now
+  if (event.type === "click") return el.closest('button[type="button"]') ? form : null;
+  return form ?? (el.matches(NOT_KEPT) ? null : el);
 }
 
 /**
  * Whether a reload now loses nothing. A message box's text is kept across it (page-reload.js); files, a send still out, a
  * message that failed, an open dialog, text in any other field and choices not saved yet are not.
  */
-function losesNothing(doc, changed) {
+function losesNothing(doc) {
   const held = pageReload.unsentNow?.();
-  if (!held || held.files || held.sending || doc.querySelector('dialog[open], [data-unsaved="true"]')) return false;
-  for (const el of changed) if (!el.isConnected) changed.delete(el);
-  if (changed.size) return false;
+  if (!held || held.files || held.sending || doc.querySelector(`dialog[open], [data-unsaved="true"], [${MARK}]`)) return false;
   return ![...doc.querySelectorAll(TEXT_FIELD)].some((f) => !f.readOnly && !f.disabled && String(f.value || "").trim() && !f.closest(KEPT) && !f.closest(SAYS));
 }
 
@@ -55,18 +55,19 @@ function losesNothing(doc, changed) {
  * just started isn't asked by every tab at once, and a quick look at another tab costs no reading position.
  */
 export function createBuildWatch({ own = ownBuild, now = () => performance.now(), random = Math.random, doc = globalThis.document,
-  isHidden = () => doc.hidden === true, isLive = () => hubBuildStore.get().live, reload } = {}) {
-  let build = null, heardAt = 0, usedAt = now(), hiddenAt = isHidden() ? now() : null, timer = null, gone = null;   // gone: the build it is reloading for
+  isHidden = () => doc.hidden === true, isLive = () => hubBuildStore.get().live,
+  address = () => `${globalThis.location?.pathname}${globalThis.location?.search}`, reload } = {}) {
+  let build = null, heardAt = 0, usedAt = now(), hiddenAt = isHidden() ? now() : null, timer = null, changedAt = null, gone = null;   // gone: the build it is reloading for
   const wait = WAIT_MS + random() * SPREAD_MS;
   const waiting = () => isNewBuild(build, own);
   const used = () => { usedAt = now(); };
-  const changed = new Set(), change = (event) => { const el = changedBy(event); if (el) changed.add(el); };
+  const change = (event) => { const el = changedIn(event); if (el) { changedAt = address(); el.setAttribute(MARK, ""); } };
   function check() {
     const at = now();
     if (!isHidden()) hiddenAt = null; else hiddenAt ??= at;
     if (!waiting() || gone === build || !isLive() || at - heardAt < wait) return false;
     if (!(hiddenAt !== null && at - hiddenAt >= wait) && at - usedAt < UNUSED_MS) return false;
-    if (!losesNothing(doc, changed) || !pageReload.quietReload("version", { build, idle: () => true, ...(reload ? { reload } : {}) })) return false;
+    if (changedAt === address() || !losesNothing(doc) || !pageReload.quietReload("version", { build, idle: () => true, ...(reload ? { reload } : {}) })) return false;
     gone = build;
     return true;
   }

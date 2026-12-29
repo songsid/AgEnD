@@ -272,7 +272,7 @@ export function HubJoinSignIn({ onSignedIn, addressRefusalText, rememberLogin, l
     <${CompanyJoinLead} context=${company.view?.ok ? company.view : null} />
     <p class="note hub-signin-preview">${hw("signInPreview")}</p>
     ${company.requestId && company.view === undefined ? html`<${Skeleton} variant="form" lines=${2} label=${hj("loading")} />` : company.requestId && company.view && !company.view.ok ? html`<${ErrorState} message=${joinError(company.view.code)} onRetry=${company.retry} />` : null}
-    ${!company.requestId || company.view?.ok && company.view.state === "pending" ? html`<form class="hub-signin-form" onSubmit=${submit}>
+    ${!company.requestId || company.view?.ok && company.view.state === "pending" ? html`<form class="hub-signin-form" data-unsaved=${String(!!(form.login || form.password))} onSubmit=${submit}>
       <label for="hubLogin">${hw("login")}</label>
       <input id="hubLogin" name="username" autocomplete="username" spellcheck=${false} autocapitalize="none"
         value=${form.login} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, login: v })); }} />

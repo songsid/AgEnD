@@ -723,7 +723,7 @@ function HubPlainSignIn() {
     <h1 id="hubSignInTitle">${hw("signInTitle")}</h1>
     <p class="hub-signin-lead">${hw("signInLead")}</p>
     <p class="note hub-signin-preview">${hw("signInPreview")}</p>
-    <form class="hub-signin-form" onSubmit=${submit}>
+    <form class="hub-signin-form" data-unsaved=${String(!!(form.login || form.password))} onSubmit=${submit}>
       <label for="hubLogin">${hw("login")}</label>
       <input id="hubLogin" name="username" autocomplete="username" spellcheck=${false} autocapitalize="none"
         value=${form.login} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, login: v })); }} />
