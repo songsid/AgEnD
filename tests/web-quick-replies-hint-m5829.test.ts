@@ -125,7 +125,7 @@ describe("M-5829 backend: WebPrefsStore & HTTP routes", () => {
     const dir = tmp();
     const sessions = new WebSessionStore();
     const adminSess = sessions.create({ tier: "admin", surface: "local", label: "a", tokenEpoch: tokenEpoch(token) });
-    const guestSess = sessions.create({ tier: "guest", surface: "local", label: "g", tokenEpoch: tokenEpoch(token), owner: "dc:g1" });
+    const guestSess = sessions.create({ tier: "guest", surface: "local", label: "g", tokenEpoch: tokenEpoch(token), owner: { adapterId: "discord", userId: "g1" } });
     const tempSess = sessions.create({ tier: "admin", surface: "gateway", label: "t", tokenEpoch: tokenEpoch(token), exposureId });
     const prefs = new WebPrefsStore(dir, { exists: (n) => n === "alpha" || n === "beta" });
     const history = new WebChatHistory();
