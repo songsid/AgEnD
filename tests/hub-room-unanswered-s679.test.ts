@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { page, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { applyHubMigrations } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
@@ -301,7 +302,7 @@ async function show(w: Awaited<ReturnType<typeof world>>, who: string) {
   await pg.mount(h(thread.HubRoomPage, { roomId: detail.room.id, listed: detail.room, client, meId: detail.me.id, Thread: (p: any) => { store.s = p.store; return null; } }));
   const wait = async (ok: () => boolean) => { for (let i = 0; i < 160 && !ok(); i++) await new Promise(done => setTimeout(done, 5)); };
   await wait(() => store.s?.loaded() && !!pg!.root.querySelector("textarea")); await new Promise(done => setTimeout(done, 30));
-  const line = () => { const el = pg!.root.querySelector(".hub-room-silent") as any; return el ? String(el.textContent) : null; };
+  const line = () => { const el = pg!.root.querySelector('.hub-status[role="status"]') as any; return el ? [...el.querySelectorAll(".lbl, .hub-status-part")].map((x: any) => String(x.textContent)).join(" ") : null; };
   return { line, wait, store: () => store.s, reads: () => reads, marked: () => marked,
     /** The room's next reads answer only once released, each with what the Hub knew when it was asked. */
     hold() { let free!: () => void; held = new Promise<void>(done => { free = done; }); return () => { held = null; free(); }; },
@@ -311,14 +312,17 @@ async function show(w: Awaited<ReturnType<typeof world>>, who: string) {
 }
 
 describe("the line in the room", () => {
-  const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const day = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric" }), when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   it("names the owner to everyone else, and is about the reader for the owner; it updates in place and goes at the next answer", async () => {
     const w = await world(), since = Date.UTC(2026, 11, 22, 1, 10); await w.ask(); await w.later(DAY); await w.ask(); await w.later(DAY);
-    const owner = await show(w, "admin"); expect(owner.line()).toMatch(/^Notes hasn't answered the last 2 questions here, since .+\. You can check it\.$/); await pg!.unmount(); pg!.restore();
-    const sam = await show(w, "sam"), want = (n: number) => `Notes hasn't answered the last ${n} questions here, since ${when(since)}. Its owner, Hub Admin, can check it.`;
+    const owner = await show(w, "admin"); expect(owner.line()).toBe(`Notes hasn't answered the last 2 questions You can check it. since ${day(since)}`); await pg!.unmount(); pg!.restore();
+    const sam = await show(w, "sam"), want = (n: number) => `Notes hasn't answered the last ${n} questions since ${day(since)}`;
     expect(sam.line()).toBe(want(2));
+    // Pressed, the whole sentence, with whom to ask; pressed again, the short one.
+    const press = async () => { fire(pg!.root.querySelector(".hub-status-toggle") as never, "click"); await settle(); };
+    await press(); expect(sam.line()).toBe(`Notes hasn't answered the last 2 questions here, since ${when(since)}. Its owner, Hub Admin, can check it.`); await press(); expect(sam.line()).toBe(want(2));
     const third = await w.ask(); await sam.live(third); const before = sam.reads(); await w.later(DAY); await sam.live(third); await sam.wait(() => sam.line() === want(3)); expect(sam.line()).toBe(want(3)); expect(sam.reads()).toBe(before + 1);
-    expect(pg!.root.querySelectorAll(".hub-room-silent")).toHaveLength(1);
+    expect(pg!.root.querySelectorAll(".hub-dock .work-bar")).toHaveLength(1);
     const fourth = await w.ask(); await sam.live(fourth); await w.answer(fourth); const reads = sam.reads(); await sam.live(fourth); await sam.wait(() => sam.line() === null); expect(sam.line()).toBeNull(); expect(sam.reads()).toBe(reads);
   });
   it("a read of the room from before a live answer doesn't bring the line back (Prism)", async () => {

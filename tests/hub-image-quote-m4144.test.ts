@@ -20,6 +20,8 @@ afterEach(() => { i18n.setLang("en", { store: false }); });
 const person = { kind: "person", id: "me", name: "Reader" }, agent = { kind: "agent", id: "notes", name: "Notes" };
 const file = (mime: string, name: string) => ({ id: "0b6f3a52-1c7e-4d2a-9f41-3e5d8c7b2a10", name, size: 768, mime, url: "/hub/v1/rooms/r/files/0b6f3a52-1c7e-4d2a-9f41-3e5d8c7b2a10" });
 const question = (text: string, files: unknown[]) => ({ id: "q", roomId: "r", at: 1, author: person, text, mentions: [], stage: "answered", receiptStage: "answered", files });
+// Something of mine in between: an answer right under its question has no quote (M-5893).
+const between = { id: "p", roomId: "r", at: 1.5, author: person, text: "And one more thing", mentions: [], stage: "answered", receiptStage: "answered" };
 const answer = { id: "q:answer", roomId: "r", at: 2, author: agent, text: "Example answer", mentions: [], answerTo: "q", replyTo: "q" };
 
 /** The answer's quote, as projected and as the thread draws it. */
@@ -28,7 +30,7 @@ async function quoteOf(q: unknown, lang = "en") {
   try {
   i18n.setLang(lang, { store: false });
   const { toThreadMessages } = await import("/ui/js/hub-room-thread.js");
-  const msgs = toThreadMessages([q, answer], { meId: "me", ids: new Map(), direct: true });
+  const msgs = toThreadMessages([q, between, answer], { meId: "me", ids: new Map(), direct: true });
   const doc = pg.document as any, scroller = doc.createElement("div"), list = doc.createElement("div");
   scroller.append(list); doc.body.append(scroller);
   const th = chatThread.createThread(list, scroller, { t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: (x: any) => x.role === "user",
