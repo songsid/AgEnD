@@ -98,7 +98,7 @@ addresses in each list, and links the Hub makes keep using the Hub address.
 - **Internal addresses** (內部位址): other names people use inside the company, such as an office proxy. The Hub never asks
   for an email code there, so don't list an address that can be reached from the internet.
 - **External addresses** (外部位址): addresses reachable from the internet, such as a Cloudflare hostname that serves only
-  this Hub. Each has a switch, **Require email verification (device pass)** (需要電子郵件驗證（裝置通行證）). While it's on, a new
+  this Hub. Each has a switch, **Require email verification** (需要電子郵件驗證). While it's on, a new
   browser first enters the account name and a 6-digit code sent to that account's company email. The normal sign-in
   comes after that. The browser is then remembered until it goes 90 days unused.
 - **The switch needs Hub email:** Administration → This Hub → Email. Without it, an address can only be added with

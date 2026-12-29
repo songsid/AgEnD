@@ -1,6 +1,6 @@
 // M-4300, M-5838: fleet Settings → Hub → the Hub's other addresses, for this computer's host owner (the server's gate decides,
 // and a refusal hides the cards). Internal addresses never ask for an email code. Each external address has a switch, "Require
-// email verification (device pass)", on for a new one; it needs Hub email. Every change prepares and commits both lists at
+// email verification", on for a new one; it needs Hub email. Every change prepares and commits both lists at
 // once, and the server checks them again. Own lazy module with its own words. Shared components: card, field, btn, note, err, Skeleton.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton } from "/assets/ui-states.js";
@@ -16,7 +16,7 @@ register("hubWebAliases", {
     externalHint: "Addresses that can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Links the Hub makes keep using the Hub address.",
     hostHeader: "In your tunnel or proxy, don't change the Host header (httpHostHeader in cloudflared). If it's changed to the Hub address, the Hub can't tell that a visitor comes from outside.",
     onlyProxy: "Email verification works only when visitors come through a tunnel or web proxy that uses this address. Forwarding a router port straight to the Hub bypasses it.",
-    verify: "Require email verification (device pass)", verifyHint: "A new browser must first enter a code sent to the person's company email. Then the normal sign-in appears.",
+    verify: "Require email verification", verifyHint: "A new browser must first enter a code sent to the person's company email. Then the normal sign-in appears.",
     noEmail: "Set up Hub email first: open the Hub, then Administration → This Hub → Email. Without it, the Hub can't send codes.",
     stopped: "Turn on Run this Hub first, so AgEnD can check the Hub's email.",
     addOff: "Email verification will be off for this address until Hub email is set up.", addOffButton: "Add without email verification",
@@ -43,7 +43,7 @@ register("hubWebAliases", {
     externalHint: "從網際網路可以連到的位址，例如 Cloudflare 主機名稱。只能列出專門給這個 Hub 用、每個路徑都指向這個 Hub 的主機名稱。Hub 產生的連結仍使用 Hub 位址。",
     hostHeader: "請不要在通道或代理中更改 Host 標頭（cloudflared 的 httpHostHeader）。如果改成 Hub 位址，Hub 就無法分辨訪客來自外部。",
     onlyProxy: "只有訪客經由使用這個位址的通道或網頁代理連進來時，電子郵件驗證才有效。如果把路由器的連接埠直接轉發到 Hub，就會繞過驗證。",
-    verify: "需要電子郵件驗證（裝置通行證）", verifyHint: "新的瀏覽器必須先輸入寄到公司信箱的驗證碼，才會出現一般的登入畫面。",
+    verify: "需要電子郵件驗證", verifyHint: "新的瀏覽器必須先輸入寄到公司信箱的驗證碼，才會出現一般的登入畫面。",
     noEmail: "請先設定 Hub 的電子郵件：開啟 Hub，前往「管理 → 這個 Hub → 電子郵件」。沒有設定時，Hub 無法寄送驗證碼。",
     stopped: "請先開啟「執行這個 Hub」，AgEnD 才能檢查 Hub 的電子郵件設定。",
     addOff: "在設定好 Hub 的電子郵件之前，這個位址不會要求電子郵件驗證。", addOffButton: "新增，暫不要求電子郵件驗證",
