@@ -2365,9 +2365,10 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       activeWorkers(store.workers(), members, now), now);
     return late && { ...late, text: lateText(late, members), mayWithdraw: store.openQuestions().includes(late.question) || store.othersWithdrawable().includes(late.question), working: workingLine({ members: reportedWorking(late.ids, members) })?.text ?? null };
   };
-  // M-5893: the question the row offers to withdraw, when it is mine; and the agents my draft names.
+  // M-5893: the question the row offers to withdraw, and whether it is mine; and the agents my draft names. While the row is
+  // about someone else's (a manager's view), the box offers none and Esc does nothing: they would mean another question.
   const [rowQuestion, setRowQuestion] = useState(null), [named, setNamed] = useState([]);
-  const inRow = !!rowQuestion && (store.openQuestions?.() || []).includes(rowQuestion);
+  const inRow = !!rowQuestion && (store.openQuestions?.() || []).includes(rowQuestion), rowOfOther = !!rowQuestion && !inRow;
   // The note on @ is for someone who hasn't written here yet: not beside my own messages. An empty room says it in its middle.
   const firstTime = group && store.loaded() && ((rows) => rows.length > 0 && !rows.some((x) => x.mine))(store.messages());
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
@@ -2440,7 +2441,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
           onNamed=${setNamed} roomHint=${firstTime}
-          withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, inRow, onClick: () => { void withdrawQuestion(inRow ? rowQuestion : undefined); } } : null} />
+          withdraw=${!files.length && !rowOfOther && store.myOpenQuestion?.() ? { busy: withdrawing, inRow, onClick: () => { void withdrawQuestion(inRow ? rowQuestion : undefined); } } : null} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}

@@ -67,9 +67,9 @@ describe("what the row says", () => {
 });
 
 /** A room page as the Hub serves it: my question to Notes, asked `ago` minutes back, still open. */
-async function room(rows: any[], members: any[] = [agent("notes", { name: "Notes" })], kind = "group") {
+async function room(rows: any[], members: any[] = [agent("notes", { name: "Notes" })], kind = "group", role = "member") {
   const calls: string[] = []; let store: any;
-  const client = { room: async () => ({ ok: true, room: { id: "r", kind, name: "Weekly" }, me: { id: "me", role: "member" }, members, settings: {} }), roomMessages: async () => ({ ok: true, messages: rows, more: false }),
+  const client = { room: async () => ({ ok: true, room: { id: "r", kind, name: "Weekly" }, me: { id: "me", role }, members, settings: {} }), roomMessages: async () => ({ ok: true, messages: rows, more: false }),
     subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }), withdrawRoomQuestion: async (_r: string, id: string) => { calls.push(id); return { ok: false, code: "closed" }; } };
   pg = page({ url: "http://127.0.0.1:19280/ui/hub" });
   await pg.mount(h(thread.HubRoomPage, { roomId: "r", listed: { id: "r", kind, name: "Weekly" }, client, meId: "me", Thread: (p: any) => { store = p.store; return null; } }));
@@ -88,6 +88,20 @@ describe("the row and the box", () => {
     expect(r.find("#hubWithdrawBtn")).toBeTruthy(); expect(r.find("#sendBtn").classList.contains("is-stop")).toBe(false); expect(r.find("#sendBtn").getAttribute("aria-label")).not.toBe("Withdraw");
     fire(r.find("#msgIn"), "keydown", { key: "Escape" }); await settle(5);
     expect(r.calls).toEqual(["old"]);                                           // the row's question, not my newest
+  });
+  it("a manager's row is about someone else's question: no second Withdraw, Esc takes nothing back, and the row's own asks first", async () => {
+    const r = await room([...asked("his", bob, 50), ...asked("mine", me, 40)], undefined, "group", "manager"), g = globalThis as any, before = g.confirm, questions: string[] = [];
+    g.confirm = (text: string) => { questions.push(text); return false; };
+    expect(r.find("#hubWithdrawBtn").getAttribute("title")).toContain("his?"); expect(r.find("#sendBtn").classList.contains("is-stop")).toBe(false);
+    fire(r.find("#msgIn"), "keydown", { key: "Escape" }); await settle(5);
+    expect([r.calls, questions]).toEqual([[], []]);
+    try { fire(r.find("#hubWithdrawBtn"), "click"); await settle(8); } finally { g.confirm = before; }
+    expect(questions).toHaveLength(1); expect(r.calls).toEqual([]);              // someone else's: asked first, and "no" leaves it
+  });
+  it("the same two questions the other way round: the row is about mine, and Esc takes back that one", async () => {
+    const r = await room([...asked("mine", me, 50), ...asked("his", bob, 40)], undefined, "group", "manager");
+    expect(r.find("#hubWithdrawBtn").getAttribute("title")).toContain("mine?"); expect(r.find("#sendBtn").classList.contains("is-stop")).toBe(false);
+    fire(r.find("#msgIn"), "keydown", { key: "Escape" }); await settle(5); expect(r.calls).toEqual(["mine"]);
   });
   it("before half an hour the row offers nothing, and the box does as before", async () => {
     const r = await room(asked("new", me, 5));
