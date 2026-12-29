@@ -5931,7 +5931,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-aliases :is(.hub-address-add, .hub-verify-buttons) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .hub-web-aliases .hub-address-add { margin: var(--s-2) 0; }
 .hub-web-aliases .hub-address-add .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
-.hub-web-aliases :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
+.hub-web-aliases :is(.note, [role="status"], .err, .hub-verify-ask p) { text-wrap-style: pretty; }
+/* M-5838: registered browsers, a person's own and the administrators' list. Here, not in hub-signin.css: only the sign-in page loads that. */
+.hub-browsers-find { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-3) 0; }
+.hub-browsers-find .field { flex: 1 1 auto; min-width: 0; margin: 0; }
+.hub-browsers-find input { width: 100%; min-height: var(--tap); box-sizing: border-box; }
+.hub-browsers-find .btn { flex: none; min-height: var(--tap); }
+.hub-parts { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
+.hub-parts > span { min-width: 0; max-width: 100%; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
    reset the end date's nowrap). Chinese text keeps breaking between characters (keep-all left long clauses with a lone

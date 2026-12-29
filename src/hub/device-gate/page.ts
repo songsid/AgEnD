@@ -41,13 +41,14 @@ export function gateLang(header: unknown): GateLang {
   return "en";
 }
 
-const CSS = `:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--soft:#5f6368;--line:#8a8f98;--go:#0b57d0;--on:#fff;--bad:#b3261e}
-@media(prefers-color-scheme:dark){:root{--bg:#161618;--card:#222225;--ink:#f2f2f4;--soft:#b0b3b8;--line:#7d828a;--go:#a8c7fa;--on:#10233f;--bad:#f2b8b5}}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif}
-main{width:100%;max-width:400px;background:var(--card);border-radius:14px;padding:28px 24px}h1{font-size:22px;line-height:1.3;margin:0 0 8px}p{margin:0 0 16px;color:var(--soft)}
-label{display:block;font-weight:600;margin-bottom:6px}input{width:100%;min-height:46px;padding:10px 12px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px}
-button{width:100%;min-height:46px;margin-top:14px;font:inherit;font-weight:600;border:0;border-radius:9px;background:var(--go);color:var(--on);cursor:pointer}button.plain{background:transparent;color:var(--go)}
-:focus-visible{outline:3px solid var(--go);outline-offset:2px}.err{color:var(--bad);font-weight:600}.help{margin:18px 0 0;font-size:14px}`;
+// The sign-in page's own colours and shapes (tokens.css, hub-signin.css), written out: this page loads no files, and the two are one path.
+const CSS = `:root{color-scheme:light dark;--bg:#fff;--card:#f4f4f4;--edge:#e5e5e5;--ink:#0d0d0d;--soft:#4d4d4d;--line:#858585;--go:#0d0d0d;--on:#fff;--focus:#0a62c2;--bad:#c4222b}
+@media(prefers-color-scheme:dark){:root{--bg:#212121;--card:#2f2f2f;--edge:#3d3d3d;--ink:#ececec;--soft:#cfcfcf;--line:#7a7a7a;--go:#ececec;--on:#0d0d0d;--focus:#7ab7ff;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.6 Inter,"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:100%;max-width:380px;background:var(--card);border:1px solid var(--edge);border-radius:16px;padding:28px 24px}h1{font-size:22px;line-height:28px;font-weight:600;margin:0 0 6px;text-wrap:balance}p{margin:0 0 18px;color:var(--soft);text-wrap:pretty}main>p:last-child{margin-bottom:0}
+label{display:block;font-size:14px;font-weight:500;color:var(--soft);margin-bottom:6px}input{width:100%;min-height:46px;padding:11px 12px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+button{width:100%;min-height:46px;margin-top:14px;font:inherit;font-weight:600;border:0;border-radius:999px;background:var(--go);color:var(--on);cursor:pointer}button.plain{margin-top:8px;background:transparent;color:var(--ink);border:1px solid var(--line)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.err{color:var(--bad)}.help{margin-top:18px;font-size:14px}`;
 
 function page(lang: GateLang, title: string, body: string): string {
   return `<!doctype html><html lang="${lang === "en" ? "en" : "zh-Hant-TW"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style>${CSS}</style></head><body><main><h1>${esc(title)}</h1>${body}</main></body></html>`;

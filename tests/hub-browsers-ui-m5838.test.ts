@@ -1,4 +1,5 @@
 /** M-5838 (#6110): "Registered browsers" for a person and for administrators, and the sign-in page's line about this browser. */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -52,3 +53,21 @@ it("a page left open goes to the gate's page when its connection is refused beca
     expect(reload).toHaveBeenCalledTimes(1);
   } finally { (globalThis as any).EventSource = real; setHubClient(null); }
 }, 15_000);
+it("asks before Hub email is turned off while an external address needs codes, and only then", async () => {
+  const { HubEmailAdmin } = await import("/ui/js/hub-email.js" as string);
+  for (const [deviceGates, answer, saves] of [[true, "Cancel", 0], [true, "Turn off", 1], [false, "", 1]] as const) {
+    const p = page({ url: "https://hub.example.test/ui/hub/admin" }); pages.push(p); words.setLang("en", { store: false });
+    const saved = { ok: true, enabled: true, host: "mail.example.test", port: 25, security: "none", user: "", sender: "hub@example.test", senderName: "", language: "follow", deviceGates }, save = vi.fn(async (_scope: string, value: any) => ({ ...saved, ...value }));
+    const asked = vi.fn((_text: string) => answer === "Turn off"); (globalThis as any).confirm = asked; (p.window as any).confirm = asked;
+    await p.mount(h(HubEmailAdmin, { client: { emailAdmin: async () => saved, saveEmailAdmin: save }, scope: "s" })); await settle(20);
+    const box = p.root.querySelector("input[role=switch]") as any; box.checked = false; fire(box, "change"); await settle(20); fire(p.root.querySelector("form"), "submit"); await settle(20);
+expect(asked).toHaveBeenCalledTimes(answer ? 1 : 0); if (answer) expect(asked.mock.calls[0]![0]).toContain("new browsers can't get in there");
+    expect(save, `${deviceGates} ${answer}`).toHaveBeenCalledTimes(saves);
+  }
+});
+it("keeps each date with its label, and its styles in a sheet every Hub page loads", async () => {
+  const f = await mount(true, { ok: true, browsers: [row("a", { name: "Anna Lin", login: "anna" })], unknownNames: 0, failed: [] });
+  const parts = (Array.from(f.p.root.querySelectorAll(".hub-parts")) as any[]).map(x => Array.from(x.querySelectorAll("span")).map((s: any) => s.textContent));
+  expect(parts).toEqual([["Anna Lin (anna)", "hub.example.org"], [expect.stringMatching(/^Registered .*\d{4}$/), expect.stringMatching(/^Last used .*\d{4}$/)]]);
+  const css = (name: string) => readFileSync(new URL(`../src/ui/shared/${name}`, import.meta.url), "utf8"); expect(css("app.css")).toContain(".hub-browsers-find input"); expect(css("hub-signin.css")).not.toContain(".hub-browsers-find");
+});

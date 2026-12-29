@@ -23,7 +23,7 @@ register("hubWebAliases", {
     askOn: "Turn on email verification for {0}? Everyone who uses this address needs a code and has to sign in again.",
     askOff: "Turn off email verification for {0}? Anyone on the internet can then open its sign-in page.",
     turnOn: "Turn on", turnOff: "Turn off", cancel: "Cancel",
-    none: "None.", add: "Add", remove: "Remove", placeholder: "hub.example.org", label: "Address to add",
+    none: "None.", add: "Add", remove: "Remove", placeholder: "hub.example.org", placeholderInternal: "hub.office.example", label: "Address to add",
     limit: "Up to {0} addresses.",
     saved: "Saved. The Hub's pages restart in a few seconds, and connected Fleets reconnect on their own.",
     e_invalid: "That isn't an https address. Enter one like hub.example.org.",
@@ -50,7 +50,7 @@ register("hubWebAliases", {
     askOn: "要為 {0} 開啟電子郵件驗證嗎？使用這個位址的每個人都需要驗證碼，並重新登入。",
     askOff: "要為 {0} 關閉電子郵件驗證嗎？關閉後，網際網路上的任何人都能開啟它的登入頁面。",
     turnOn: "開啟", turnOff: "關閉", cancel: "取消",
-    none: "沒有。", add: "新增", remove: "移除", placeholder: "hub.example.org", label: "要新增的位址",
+    none: "沒有。", add: "新增", remove: "移除", placeholder: "hub.example.org", placeholderInternal: "hub.office.example", label: "要新增的位址",
     limit: "最多 {0} 個位址。",
     saved: "已儲存。Hub 的頁面會在幾秒內重新啟動，已連接的 Fleet 會自動重新連接。",
     e_invalid: "這不是 https 位址。請輸入像 hub.example.org 這樣的位址。",
@@ -112,11 +112,11 @@ export async function keepVerificationOff(origin, client = createWebAliasesClien
   return saveHubAddresses(client, { ...view, external: view.external.map((x) => x.origin === origin ? { origin, verify: "off" } : x) }, view.max);
 }
 
-function AddAddress({ busy, onAdd }) {
+function AddAddress({ busy, onAdd, example = "placeholder" }) {
   const [typed, setTyped] = useState("");
   const submit = async (e) => { e?.preventDefault?.(); if (await onAdd(typed)) setTyped(""); };
   return html`<form class="hub-address-add" onSubmit=${submit}>
-    <div class="field"><input type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy("placeholder")}
+    <div class="field"><input type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy(example)}
       value=${typed} disabled=${busy} onInput=${(e) => setTyped(e.currentTarget.value)} /></div>
     <button type="submit" class="btn" disabled=${busy || !typed.trim()}>${copy("add")}</button></form>`;
 }
@@ -168,11 +168,11 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   };
   return html`${card("internal", html`<ul class="hub-alias-list"><li><code>${shownAddress(view.webOrigin)}</code><span class="note">${copy("own")}</span></li>
       ${view.internal.map((a) => html`<li key=${a}><code>${shownAddress(a)}</code>${remove("internal", a, { internal: view.internal.filter((x) => x !== a) })}</li>`)}</ul>
-    ${view.internal.length < max ? html`<${AddAddress} busy=${busy} onAdd=${addInternal} />` : null}
+    ${view.internal.length < max ? html`<${AddAddress} busy=${busy} onAdd=${addInternal} example="placeholderInternal" />` : null}
     <small class="note">${copy("limit", max)}</small>${answer("internal")}`)}
   ${card("external", html`${view.external.length ? html`<ul class="hub-alias-list">${view.external.map((x) => html`<li key=${x.origin} class="hub-external"><div class="hub-external-head"><code>${shownAddress(x.origin)}</code>
         ${remove("external", x.origin, { external: view.external.filter((y) => y.origin !== x.origin) })}</div>${switchOf(x)}</li>`)}</ul>` : html`<p class="note">${copy("none")}</p>`}
-    ${view.external.length < max ? html`<${AddAddress} busy=${busy} onAdd=${addExternal} />` : null}
+    ${view.external.length < max ? html`<${AddAddress} busy=${busy || !!ask?.add && view.email === "no-email"} onAdd=${addExternal} />` : null}
     ${ask?.add ? view.email === "no-email" ? confirm(copy("addOff"), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
     <small class="note">${copy("limit", max)}</small>${answer("external")}
     <p class="note">${copy("hostHeader")}</p><p class="note">${copy("onlyProxy")}</p>`)}`;

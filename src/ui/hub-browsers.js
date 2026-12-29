@@ -37,6 +37,8 @@ const day = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric
 const moment = (ms) => clockFormat({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 const host = (origin) => String(origin).replace(/^https:\/\//, "");
 const browserText = (name) => { const [browser, system] = String(name || "").split(" on "); return system ? hb("on", browser, system) : browser || hb("unknown"); };
+/** "name · address" or two dates: the line may break between the parts, never inside one. */
+const Parts = ({ text }) => html`<div class="note hub-parts">${text.split(" · ").map((part, i) => html`${i ? " " : null}<span key=${i}>${part}</span>`)}</div>`;
 const REASONS = new Set(["no-address", "limit", "directory", "email"]);
 
 export function RegisteredBrowsers({ client, scope, admin = false }) {
@@ -59,7 +61,7 @@ export function RegisteredBrowsers({ client, scope, admin = false }) {
     await load(); setBusy("");
   };
   const rows = read.browsers.map((row) => { const name = browserText(row.browser); return html`<li class="os-row" key=${row.id}><div class="os-what"><strong>${name}</strong>${row.current ? html` <span class="s-scope">${hb("this")}</span>` : null}
-      <div class="note">${admin ? `${row.name}${row.login && row.login !== row.name ? ` (${row.login})` : ""} · ` : ""}${host(row.address)}</div><div class="note">${hb("times", day(row.registeredAt), day(row.usedAt))}</div></div>
+      <${Parts} text=${`${admin ? `${row.name}${row.login && row.login !== row.name ? ` (${row.login})` : ""} · ` : ""}${host(row.address)}`} /><${Parts} text=${hb("times", day(row.registeredAt), day(row.usedAt))} /></div>
     <button type="button" class="btn danger" disabled=${!!busy} aria-label=${hb("removeOf", name)} onClick=${() => remove(row)}>${hb("remove")}</button></li>`; });
   return html`<section class="card" id="hub-browsers" data-browsers=${admin ? "all" : "mine"}>${admin ? html`<h3>${hb("title")}</h3>` : null}<p class="note">${hb(admin ? "adminLead" : "lead")}</p>
     ${admin && (rows.length || asked.current) ? html`<form class="hub-browsers-find" role="search" onSubmit=${(e) => { e.preventDefault(); void load(typed.trim()); }}>
@@ -68,7 +70,7 @@ export function RegisteredBrowsers({ client, scope, admin = false }) {
     ${rows.length ? html`<ul class="os-rows">${rows}</ul>` : html`<${Empty} icon="view" title=${hb(!admin ? "none" : asked.current ? "noMatch" : "noneAdmin")} />`}
     ${read.more ? html`<p class="note">${hb("more", rows.length)}</p>` : null}<p role="status">${said}</p>
     ${admin ? html`<h4>${hb("codes")}</h4><p class="note">${hb("codesNote")}</p>${read.failed?.length ? html`<ul class="os-rows">${read.failed.map((f, i) => html`<li class="os-row" key=${i}><div class="os-what"><strong>${f.login || host(f.address)}</strong>
-        <div class="note">${REASONS.has(f.reason) ? hb(f.reason) : hb("email")}</div><div class="note">${moment(f.at)}${f.login ? ` · ${host(f.address)}` : ""}</div></div></li>`)}</ul>` : html`<p>${hb("noCodes")}</p>`}
+        <div class="note">${REASONS.has(f.reason) ? hb(f.reason) : hb("email")}</div><${Parts} text=${`${moment(f.at)}${f.login ? ` · ${host(f.address)}` : ""}`} /></div></li>`)}</ul>` : html`<p>${hb("noCodes")}</p>`}
       ${read.unknownNames ? html`<p class="note">${hb("names", read.unknownNames)}</p>` : null}` : null}
   </section>`;
 }
