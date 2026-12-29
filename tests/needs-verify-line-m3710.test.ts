@@ -241,7 +241,7 @@ describe("Needs you shows the line with Authorize this browser, in en and zh-TW"
     app.appStore.set({ needs: [request("R1"), request("R2")] }); await settle(6);
     expect(counts()).toEqual(["2", 2, "2"]);
   });
-  it.each([["en","Authorize this browser","Demo source → Settings → Permissions and press Clear retained origin"],["zh-TW","授權這個瀏覽器","Demo source 的「設定」→「權限」，按「清除保留的來源」"]])(
+  it.each([["en","Authorize this browser","Approving forwards only this request"],["zh-TW","授權這個瀏覽器","核准只會轉交這一筆"]])(
     "M-3713 %s: Authorize leads to the unknown-origin recovery hint on the real Needs you card", async(lang,button,hint)=>{
       await mount(lang);await settle(6);
       const ask=p.root.querySelectorAll(".contact-verify-need button").find((b:any)=>b.textContent.trim()===button);

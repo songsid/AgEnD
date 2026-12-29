@@ -70,6 +70,32 @@ it("a fleet agent's held send posts one card in General: who, what, the short id
   expect(cards(r)).toHaveLength(1);
 });
 
+it.each([
+  ["https://dashboard.example/login?secret=example#private", true],
+  ["https://other.example", false], ["http://dashboard.example", false],
+  ["https://dashboard.example:8443", false], ["https://user@dashboard.example", false],
+  ["invalid", false], ["", false],
+] as const)("Discord rule navigation uses only the live named origin (%s)", async (url, linked) => {
+  const r = rig();
+  r.fm.fleetConfig.web = { public_link: { hostname: "dashboard.example" } };
+  r.fm.publicWebLink = { openSignin: () => url ? { url } : null };
+  const ticket = r.store.hold({ operationId: "mixed", source: "room", target: "worker", sourceGeneration: "r1", targetGeneration: "w1",
+    verb: "send_to_instance", origin: { kind: "mixed", people: [admin, other], chain: ["room"], receiptIds: [] },
+    message: "Example", correlationId: "synthetic", resultRecipient: "room", payload: {} });
+  r.fm.syncHeldTicketCard(ticket); await settle();
+  const alert = r.adapter.notifyAlert.mock.calls[0]![1];
+  expect(alert.message).toContain(linked ? `[Set a 30-day rule](<https://dashboard.example/ui/fleet/authorizations?ticket=${ticket.id}>)`
+    : `Fleet › Authorizations › #${ticket.id.slice(0, 9)}`);
+  expect(alert.message).not.toMatch(/login|secret|private|other\.example|user@/);
+  if (!linked) expect(alert.message).not.toContain("://");
+  expect(alert.message).toContain("30 days");
+  expect(alert.message).toContain("approves this request once");
+  expect(alert.message).toContain("each person");
+  expect(alert.choices.map((c: any) => c.label)).toEqual(["Approve once", "Decline"]);
+  expect(r.store.get(ticket.id)?.state).toBe("pending");
+  expect(r.decide).not.toHaveBeenCalled();
+});
+
 it("an administrator who may decide it approves it once from the card, as themself, with the request's revision", async () => {
   const r = rig(), ticket = r.hold();
   r.fm.syncHeldTicketCard(ticket); await settle();
