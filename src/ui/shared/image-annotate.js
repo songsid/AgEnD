@@ -183,7 +183,7 @@ export function linkAnnotateCss(doc = typeof document !== "undefined" ? document
  * M-3168: the stylesheet, linked once, and a promise that settles when it has arrived — loaded, failed, or after `wait` ms
  * (a slow or missing stylesheet never keeps the editor shut). The viewer shows the editor only then, so its first open
  * paints in its final layout; before, the first 「標註」 drew the bare editor (the picture at the far left) until the
- * stylesheet arrived. Nothing is fetched before the first 「標註」: a page that never annotates loads none of it.
+ * stylesheet arrived.
  */
 export function annotateCssReady(doc = typeof document !== "undefined" ? document : null, wait = 4000) {
   if (!doc || !doc.head) return Promise.resolve();
@@ -200,6 +200,15 @@ export function annotateCssReady(doc = typeof document !== "undefined" ? documen
     timer = setTimeout(settle, wait);
     link.addEventListener("load", settle); link.addEventListener("error", settle);
   });
+}
+
+/** M-5861: the stylesheet ahead of the first 「標註」, when a viewer that can quote opens. One that fails, however late, is taken out again, so the press (or
+ *  the editor, if it is open by then) asks anew: a failed link fires nothing more, and one left there would keep any other from being asked for. */
+export function prepareAnnotate(doc = typeof document !== "undefined" ? document : null) {
+  if (!doc?.head || doc.querySelector('link[data-annotate-css="1"]')) return;
+  linkAnnotateCss(doc);
+  const link = doc.querySelector('link[data-annotate-css="1"]');
+  link.addEventListener("error", () => link.remove());
 }
 
 /**
