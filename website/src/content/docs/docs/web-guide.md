@@ -74,6 +74,20 @@ Branch a conversation into a child chat: choose **Branch into a sub-topic** on a
 - **Archive sub-topic** first asks the sub-topic to write a conclusion for its agent. If the conclusion isn't finished, the sub-topic is archived without one. Its folder and branch stay, and **Reopen** continues it. Idle sub-topics pause after 2 hours (send a message to wake one) and are archived without a conclusion after 7 days without activity. After 6 idle days, the sub-topic's chat gets one reminder with **Keep open** and **Archive now**. **Keep open**, also in its **⋯** menu, stops it being archived or removed for being idle; it still pauses, and still counts toward the limits below. An archived sub-topic is normally deleted after 30 days without activity and at least 7 days after archiving. Sub-topics whose agent no longer exists, and archives beyond an agent's 20 most recent, can be removed sooner. A folder with uncommitted changes is never removed this way. If it has uncommitted changes you are asked first, and only a person can discard them.
 - An agent can propose a sub-topic; it opens only when a person presses **Start** (Fleet admins can also choose **Start** or **Not now** in the agent's Discord channel). When the agent's Discord text channel has **Web echo** on, new sub-topics can be shared to a public thread with **Share to Discord** (anyone who can see the channel can read it), and messages and replies sync both ways. Fleet admins can also start one with `/subtopic` in an agent's Discord text channel or a ClassicBot room on the bot's own server. **Web echo** must be on there. ClassicBot rooms support sub-topics too and follow the room's contact rules. An agent can have up to 6 open and the Fleet up to 30. Guests cannot open sub-topics.
 
+## Fleet › Tasks
+
+**Fleet › Tasks** opens on Tasks Home: **Waiting for you** (cards to reply to or confirm), **Active agents**, **Open sub-topics** and **Done this week**, with the cards that wait for you below. Each project has three views, chosen under **Display**:
+
+- **Board**: the four active columns, with **Done** folded into a side rail that you can open, and still drop cards on.
+- **List**: one row per card. Tick cards (or **Select all**) to change their **Status**, **Assignee**, **Priority** or **Project**, or **Cancel cards**, in one go. A short report says what changed for each card.
+- **Command**: what needs you first (**Needs your reply or decision**: **Reply and resume**, **Confirm done**, **Send back**), then **Live agent activity**, one lane per agent, for this project or all projects. **Steer** sends an agent a direct instruction and **Stop** interrupts it. Sub-topics sit under their agent, and **Show archived** brings back archived ones.
+
+Click a card in any view to open it in a side drawer with its live steps, files and discussion, without leaving the view; **Open full card** opens its page.
+
+- **Views** switches between the preset views (**All**, **Waiting for me**, **In progress**, **High priority**) and your own. **Save current view…** keeps the view, order, filters and search under a name (up to 24), and your saved views follow you to your other devices.
+- **Keyboard:** press **?** for the list. **/** searches, **V** switches view, **C** creates a main task, **J** / **K** move between cards and **Enter** opens one.
+- **Sub-topics from a card:** **Start sub-topic** on a card opens one with the card's title and details as its brief, and assigns the card to it. The card then shows the sub-topic's state and branch, with **Open chat**. Completing or cancelling the card offers to archive the sub-topic, unless other open cards share it. Sending the card back or answering it can reopen an archived one.
+
 ## Needs you
 
 **Needs you** lists everything waiting on you. Open it near the top of the sidebar. On a phone, it is a tab at the bottom, or under **⋯** in an agent's chat.
