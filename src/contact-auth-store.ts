@@ -33,6 +33,7 @@ export interface ContactRequest {
 }
 export interface ContactDecisionAuthority {
   automaticRoomTerms?: string[];
+  automaticRoomParticipants?: NonNullable<ContactTicket["room"]>["participants"];
   allowRoom?(ticket: ContactTicket, choice: NonNullable<ContactTicketDecision["roomGrant"]>, actor: ContactPerson): string;
   requestContextVersion?: 1;
   rootApprovalTicketId?: string;
@@ -585,6 +586,7 @@ export class ContactAuthStore {
         // An administrator approval (including a standing grant) endorses this delivery.
         // Keep its original origin on the ticket/source; do not merge it into the receiving agent.
         if (automatic && ticket.room && authority.automaticRoomTerms) {
+          if (authority.automaticRoomParticipants) ticket.room.participants = authority.automaticRoomParticipants;
           ticket.grantIds = authority.automaticRoomTerms;
           ticket.grantId = ticket.grantIds[0];
         }
