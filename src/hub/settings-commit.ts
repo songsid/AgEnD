@@ -106,7 +106,7 @@ interface Journal {
 interface DirectoryJournal { v: 2; id: string; op: "directory"; phase: "prepared" | "installing" | "done" }
 /** M-4300: the other-addresses op's own journal version (its staged facts live beside it, as the other v2+ ops keep theirs). */
 /** v7 adds per-row previews. Older writers must stop before applying a partial row. Recover v5 and v6 on upgrade. */
-type WebAliasesJournal = { id: string; phase: "prepared" | "committed" | "done" } & ({ v: 5; op: "web-aliases" } | { v: 6 | 7; op: "web-addresses" });
+type WebAliasesJournal = { id: string; phase: "prepared" | "committed" | "done" } & ({ v: 5; op: "web-aliases" } | { v: 6; op: "web-addresses" } | { v: 7; op: "web-addresses" });
 interface WebAliasesStage { old: { digest: string; manifestSha: string }; new: { digest: string; manifestSha: string; aliases?: string[]; addresses?: HubWebAddresses } }
 /** M-4300: the host's owner, as the fleet's Settings session check returned it (the web-address op's actor). */
 export interface HubWebAliasesActor { kind: "host-owner"; sessionId: string; requestId: string }
