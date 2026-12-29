@@ -294,7 +294,7 @@ function useKeyboardFit(root) {
 
 register("hubBuild", {
   en: { updated: "The Hub has been updated. Reload to get the new version.", reload: "Reload" },
-  "zh-TW": { updated: "Hub 已更新，請重新整理以使用新版。", reload: "重新整理" },
+  "zh-TW": { updated: "Hub 已更新，請重新載入以使用新版。", reload: "重新載入" },
 });
 /** M-5831: this tab is on another build than the Hub: said until it reloads, by itself (hub-build.js) or here. */
 export function HubBuildBar({ own = ownBuild }) {

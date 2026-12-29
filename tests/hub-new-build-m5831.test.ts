@@ -214,8 +214,8 @@ describe("the bar", () => {
     expect(bar().textContent).toContain("The Hub has been updated. Reload to get the new version.");
     expect(bar().querySelectorAll("button").map((b: any) => b.textContent.trim())).toEqual(["Reload"]);
     i18n.setLang("zh-TW", { store: false }); await mount();
-    expect(bar().textContent).toContain("Hub 已更新，請重新整理以使用新版。");
-    expect(bar().querySelectorAll("button").map((b: any) => b.textContent.trim())).toEqual(["重新整理"]);
+    expect(bar().textContent).toContain("Hub 已更新，請重新載入以使用新版。");
+    expect(bar().querySelectorAll("button").map((b: any) => b.textContent.trim())).toEqual(["重新載入"]);
     N.hubBuildStore.set({ build: A }); await settle(); expect(bar()).toBeNull();
     await p.unmount();
   });
