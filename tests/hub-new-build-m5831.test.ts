@@ -177,6 +177,7 @@ describe("how the build gets here", () => {
         const say = (data: string) => { for (const fn of last.listeners.get("build")) fn({ data }); };
         say(JSON.stringify({ v: B })); expect(N.hubBuildStore.get().build).toBe(B);
         say("not json"); expect(N.hubBuildStore.get()).toEqual({ build: B, live: true });
+        last.readyState = 0;                                                    // the browser is reconnecting
         for (const fn of last.listeners.get("error")) fn({}); expect(N.hubBuildStore.get()).toEqual({ build: B, live: false });   // dropped: known, not live
         say(JSON.stringify({ v: B })); expect(N.hubBuildStore.get().live).toBe(true);
         off(); N.hubBuildStore.set({ build: null, live: false });
