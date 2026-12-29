@@ -21,12 +21,14 @@ import type { RemoteCardOption, RemoteQuestionCard } from "./types.js";
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const BAR = /^[ \t]*┃(.*)$/;
 const OPTION = /^[ \t]*(?:\d{1,2}[ \t]+)?\((●|○)\)[ \t]+(\S.*)$/;
-const ONCE = /^Yes, proceed$/;
+const START_SUBAGENT = "Yes, start this subagent";
+const SUBAGENT_FOOTER = /^\s*2\/3:select\s*│\s*Tab:next option\s*│\s*Ctrl\+f:show prompt\s*│\s*Ctrl\+c:cancel\s*│\s*Esc:scrollback\s*$/;
+const isOnce = (label: string) => label === "Yes, proceed" || label === START_SUBAGENT;
 const REJECT = /^No, reject\b/;
 const FOCUSED = /(?:^|│)[ \t]*(?:\d\/)?\d:select[ \t]*│/;
 const UNFOCUSED = /(?:^|│)[ \t]*Tab(?:\/Space)?:permission[ \t]*(?:│|$)/;
 /** The words of an approval's own choices: Grok's quota menu and its "Stop running" card use the same radio rows. */
-const CHOICE = /^(?:Yes, proceed|No, reject|Never allow\b|Yes, and don't ask again)/;
+const CHOICE = /^(?:Yes, (?:proceed|start this subagent|allow once|send once|run this subagent|save draft)|No, reject|Never allow\b|Yes, and don't ask again)/;
 /** Rows of a card at most: a longer capture is not one we can vouch for. */
 const MAX_ROWS = 200;
 
@@ -71,13 +73,19 @@ export function grokPermission(pane: string): GrokPermission | null {
     options.unshift(option[2]!.trimEnd());
     marks.unshift(option[1] === "●" ? 1 : 0);
   }
-  const once = options.findIndex(label => ONCE.test(label));
+  const once = options.findIndex(isOnce);
   if (once < 0 || !options.some(label => REJECT.test(label)) || marks.filter(Boolean).length !== 1) return null;
-  if (options.filter(label => ONCE.test(label)).length !== 1) return null;
+  if (options.filter(isOnce).length !== 1) return null;
   const request = block.map(row => row.replace(/^ {1,2}/, ""));
   while (request.length && !request[0]!.trim()) request.shift();
   while (request.length && !request.at(-1)!.trim()) request.pop();
   if (!request.length) return null;
+  // Only the observed Ask card has this meaning. Other one-shot labels in the binary are not evidence.
+  if (options[once] === START_SUBAGENT || request.some(row => row.includes("Start subagent"))) {
+    if (!SUBAGENT_FOOTER.test(footer) || request.length !== 2 || !/^› +Start subagent ".+"\?$/.test(request[0]!) || request[1] !== "Permission mode: Ask"
+      || options.length !== 3 || options[0] !== START_SUBAGENT || options[1] !== "No, reject (type to add feedback)"
+      || options[2] !== "Yes, and don't ask again for anything (always-approve mode)") return null;
+  }
   return { focused, cursor: marks.indexOf(1), options, once, request };
 }
 

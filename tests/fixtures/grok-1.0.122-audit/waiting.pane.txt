@@ -1,0 +1,10 @@
+  master /tmp/work                                                                     ◆ 1 │ 1.4k / 256k │ [Dashboard]
+     ▾ Subagents 1
+     ⸬ Subagent Audit subtask                                                                  grok-mock 7.0s [↗][✗]
+     ❯ use tool please subagent sample                                                                       1:15 PM
+     ◆ Subagent running: “Audit subtask” · Waiting for response… (grok-mock)
+    ⠹ Waiting for subagent… 7.0s                                                                    7.0s ⇣1.36k [stop]
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰───────────────────────────────────────────────────────────────────────────────────── grok-mock · always-approve ─╯
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

@@ -1,0 +1,12 @@
+  master /tmp/work                                                                           1.4k / 256k │ [Dashboard]
+     ❯ use tool please subagent sample                                                                       1:21 PM
+    ◆ Waiting for subagent… 5.9s                                                                    5.9s ⇣1.36k [stop]
+  ┃
+  ┃  ›  Start subagent "Audit subtask"?
+  ┃  Permission mode: Ask
+  ┃
+  ┃  2 (●) Yes, start this subagent
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+  2/3:select  │  Tab:next option  │  Ctrl+f:show prompt  │  Ctrl+c:cancel  │  Esc:scrollback

@@ -1,0 +1,7 @@
+  master /tmp/work                                                                           1.4k / 256k │ [Dashboard]
+     ❯ use tool please subagent sample                                                                       1:15 PM
+    ⠹ Waiting for subagent… 5.9s                                                                    5.9s ⇣1.36k [stop]
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────── grok-mock · auto-review ─╯
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts
