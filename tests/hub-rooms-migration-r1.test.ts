@@ -119,7 +119,7 @@ it("adds unknown historical answer times and backfills only retained depth/rate 
     const before = db.prepare("SELECT * FROM hub_room_deliveries").get(), posts = db.prepare("SELECT * FROM hub_room_posts").all();
     upgradeToCurrent(db);
     expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, answered_at: null, context_generation: null, payload_redacted: 0 });
-    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts.map(post => ({ ...post as object, deleted_at: null, deleted_by: null })));
+    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts.map(post => ({ ...post as object, deleted_at: null, deleted_by: null, together_reply: null })));
     expect(db.prepare("SELECT * FROM hub_chain_stop_counts ORDER BY reason").all()).toEqual([
       { bucket: 60000, reason: "depth", count: 1 }, { bucket: 60000, reason: "rate", count: 1 },
     ]);
