@@ -52,7 +52,7 @@ function roomInputs({ manager, outbox }: Pick<ReturnType<typeof rig>, "manager" 
   (manager.daemons as Map<string, unknown>).set("room", daemon);
   (manager as any).listenForHumanReceipt("room", daemon);
   return {
-    submit(p: ContactPerson, uncertain = false) {
+    submit(p: ContactPerson, uncertain = false, mode: "idle_submit" | "native_queue_handoff" = "idle_submit") {
       const input = outbox.createHumanReceipt({ targetInstance: "room", originalBody: "Check", managerBootId: outbox.managerBootId,
         platformTier: "guest", inputKind: "fleet_inbound", origin: { platform: "discord", adapter_id: p.adapterId,
           user_id: p.userId, username: p.label, platform_message_id: p.userId, ingress: "message" } });
@@ -64,8 +64,10 @@ function roomInputs({ manager, outbox }: Pick<ReturnType<typeof rig>, "manager" 
       }
       expect(outbox.settleHumanReceipt(row.receipt_id, "room", "writer", { receipt_id: row.receipt_id,
         verification_id: row.message_id, wire_sha256: row.wire_sha256, owner_key: "writer", tag: "unique-id-pane",
-        mode: "idle_submit" }, "writer")).toBe(true);
+        mode }, "writer")).toBe(true);
+      return row.receipt_id;
     },
+    consume(id: string) { daemon.emit("room_contact_consumed", id); },
     idle(empty?: () => boolean) {
       const at = Date.now() + 100;
       daemon.emit("room_contact_work", at);
@@ -304,6 +306,66 @@ it("binds a room send to its delivered writers, with a fresh set after confirmed
   expect(await send("other-alone")).toMatchObject({ held: true });
   expect(r.outbox.listPending()).toHaveLength(2);
 });
+
+async function gapRoom() {
+  const r = rig(), inputs = roomInputs(r);
+  const send = async (id: string) => (await call(r.manager, "send_to_instance",
+    { instance_name: "worker", message: "Check the timetable" }, "room", id)).mock.calls[0][0];
+  inputs.submit(member);
+  const grant = await send("grant");
+  r.manager.decideContactAuthorization(grant.authorization_id, { revision: 1, decision: "approve-once",
+    roomGrant: { audience: "people", ruleRevision: 0 } }, admin);
+  inputs.idle();
+  const queue = (person = member) => inputs.submit(person, false, "native_queue_handoff")!;
+  const held = async () => {
+    const response = await send("gap");
+    expect(response).toMatchObject({ held: true });
+    expect(r.outbox.listPending()).toHaveLength(1);
+    const read = () => r.outbox.contactAuthorizations.get(response.authorization_id)!;
+    expect(read().room?.participants).toBeNull();
+    return read;
+  };
+  return { ...r, inputs, queue, held };
+}
+
+it("rechecks the original listed request once, after the last handoff is consumed", async () => {
+  const { outbox, queue, inputs, held } = await gapRoom();
+  const first = queue(), second = queue(), read = await held();
+  inputs.consume(second);
+  inputs.consume(second);
+  expect(read().state).toBe("pending");
+  expect(outbox.listPending()).toHaveLength(1);
+  inputs.consume(first);
+  inputs.consume(first);
+  expect(read()).toMatchObject({ state: "approved", revision: 2, room: { participants: [{ person: member }] } });
+  expect(outbox.listPending()).toHaveLength(2);
+  expect(outbox.listPending().find(row => row.deliveryId === read().deliveryId)?.payload).toMatchObject({
+    content: expect.stringContaining(member.userId), contactTicket: { id: read().id },
+  });
+});
+
+it.each(["unlisted", "mixed", "uncertain", "new input", "declined", "route disabled"])(
+  "leaves a gap request alone after consumption for %s", async scenario => {
+    const { outbox, manager, queue, inputs, held, setHub } = await gapRoom();
+    const other = { ...member, userId: "other" };
+    if (scenario === "mixed") inputs.submit(member);
+    if (scenario === "uncertain") inputs.submit(other, true);
+    const id = queue(scenario === "unlisted" || scenario === "mixed" ? other : member);
+    const read = await held();
+    if (scenario === "new input") inputs.submit(member);
+    if (scenario === "declined") manager.decideContactAuthorization(read().id, { revision: 1, decision: "decline" }, admin);
+    if (scenario === "route disabled") setHub(true);
+    // Declining adds a system notice back to the room, never a second send to the worker.
+    const before = outbox.listPending();
+    expect(before.filter(row => row.targetInstance === "worker")).toHaveLength(1);
+    if (scenario === "declined") expect(before.find(row => row.targetInstance === "room")?.payload.content)
+      .toBe(t("contact.noticeDeclined", read().id, "worker"));
+    inputs.consume(id);
+    setHub(false);
+    inputs.consume(id);
+    expect(read().state).toBe(scenario === "declined" ? "declined" : "pending");
+    expect(outbox.listPending()).toEqual(before);
+  });
 
 it("requires a positive empty composer before an uncertain room input stops holding a covered writer", async () => {
   const r = rig(), inputs = roomInputs(r);

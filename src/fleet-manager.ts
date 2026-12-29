@@ -9301,7 +9301,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     daemon.on("room_contact_consumed", (receipt: string) => {
       const room = live();
       if (!room) return;
-      room.flow.recordConsumption(room.fence, receipt);
+      room.flow.recordConsumption(room.fence, receipt, room, this.contactService().host);
     });
     daemon.on("room_contact_work", (at: number) => {
       edge = undefined;

@@ -128,7 +128,7 @@ export class RoomContactTurns {
       .all(key.instance, key.generation, key.turn) as { receipt: string; owner: string }[];
   }
 
-  private readInputs(key: RoomFence, evidence: RoomEvidence, emptyAfterWork?: () => boolean): HumanReceiptRow[] | null {
+  private readInputs(key: RoomFence, evidence: RoomEvidence, emptyAfterWork?: () => boolean, waiting?: Set<string>): HumanReceiptRow[] | null {
     const result: HumanReceiptRow[] = [];
     let empty: boolean | undefined;
     for (const { receipt, owner } of this.inputs(key)) {
@@ -141,8 +141,11 @@ export class RoomContactTurns {
         continue;
       }
       if (row.state !== "delivered" ||
-          !row.proof_tag || !row.proof_mode || row.proof_mode === "raw_paste" ||
-          (row.proof_mode === "native_queue_handoff" && !evidence.consumed(row))) return null;
+          !row.proof_tag || !row.proof_mode || row.proof_mode === "raw_paste") return null;
+      if (row.proof_mode === "native_queue_handoff" && !evidence.consumed(row)) {
+        if (!waiting) return null;
+        waiting.add(receipt);
+      }
       result.push(row);
     }
     return result;
@@ -155,10 +158,21 @@ export class RoomContactTurns {
   /** Keep the exemption separate from the serializable contact identity. Every input by that
    * account must prove the same privilege. A later admin message cannot upgrade earlier input. */
   writers(key: RoomFence, evidence: RoomEvidence, currentAdmin?: (authority: HumanAuthority, person: ContactPerson) => boolean) {
+    return this.readWriters(key, evidence, currentAdmin);
+  }
+
+  /** Only expose receipt IDs, never speculative writers, while consumption is outstanding. */
+  awaitingConsumption(key: RoomFence, evidence: RoomEvidence): Set<string> | undefined {
+    const waiting = new Set<string>();
+    if (this.readWriters(key, evidence, undefined, waiting)?.length && waiting.size) return waiting;
+  }
+
+  private readWriters(key: RoomFence, evidence: RoomEvidence,
+    currentAdmin?: (authority: HumanAuthority, person: ContactPerson) => boolean, waiting?: Set<string>) {
     return this.db.transaction(() => {
       const state = this.matches(key);
       if (!state || state.uncertain) return null;
-      const rows = this.readInputs(key, evidence);
+      const rows = this.readInputs(key, evidence, undefined, waiting);
       if (!rows?.length) return null;
       const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>();
       for (const row of rows) {
