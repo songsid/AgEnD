@@ -1,7 +1,7 @@
 /** M-5855: the Hub's sign-in card used to be drawn first and styled after: its style sheets were linked by the page once it was on the screen. */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { HUB_SHELL_ENTRY_TO, serveHubWorkspaceShell } from "../src/web-api.js";
+import { HUB_SHELL_ENTRY_TO, serveHubWorkspaceShell, withHubSheets } from "../src/web-api.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 
 let hub: any, clients: any; const pages: AppPage[] = [];
@@ -36,6 +36,13 @@ it("the Hub's page has every sheet of its sign-in card in the head, before its e
   const font = /<link rel="preload" href="([^"]+)\/inter\.woff2" as="font" type="font\/woff2" crossorigin>/.exec(html);
   expect(font?.[1]).toBe(sheets(html)[0]!.href.replace("/tokens.css", ""));
   expect(html).toContain(HUB_SHELL_ENTRY_TO.replace('<script type="module" src="/assets/', "").replace('"></script>', ""));
+});
+it("the sheets go in whatever line ending the page's file has", () => {
+  const lf = readFileSync("src/ui/app.html", "utf-8").replace(/\r\n/g, "\n");
+  for (const file of [lf, lf.replace(/\n/g, "\r\n")]) {
+    expect(sheets(withHubSheets(file)).map(s => s.name)).toEqual(["tokens.css", "app.css", "loading.css", "hub-signin.css", "hub.css", "hub-owner.css", "hub-chat.css"]);
+    expect(withHubSheets(file)).toContain('/assets/inter.woff2" as="font"');
+  }
 });
 it("the page links none of them a second time", async () => {
   const f = await open({ signedIn: false, hub: { name: "Team Hub" } }, {});
