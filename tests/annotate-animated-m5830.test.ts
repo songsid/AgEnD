@@ -2,6 +2,8 @@
  * M-5830: an animated picture (GIF, WebP) in the annotation editor. Without a mark, quoting hands on the original file, animation and all; with marks the
  * result is a still PNG of the frame shown, and the editor says so before it is quoted. Any other picture is quoted as before.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -39,6 +41,10 @@ describe("which pictures move", () => {
     expect([GIF, webp(0x02), webp(0x12)].map(m.movingKind)).toEqual(["image/gif", "image/webp", "image/webp"]);
     expect([ONE, webp(0), webp(0x10), PNG, bytes("GIF8"), bytes(""), bytes("RIFF")].map(m.movingKind)).toEqual(Array(7).fill(null));
   });
+});
+it("on a phone the note has a line of its own, so the button keeps room for its words", () => {
+  const css = readFileSync(join(import.meta.dirname, "..", "src/ui/shared/image-annotate.css"), "utf8"), phone = css.slice(css.indexOf("@media (max-width: 480px) {"), css.indexOf("/* M-3267: a phone pinches"));
+  expect(phone).toMatch(/\.lb \.an-actions \.btn \{ flex: 1; \}/); expect(phone).toMatch(/\.lb \.an-still \{ flex-basis: 100%; \}/);
 });
 describe("the editor", () => {
   it("an animated GIF without marks: the original file, by its own name and type", async () => {
