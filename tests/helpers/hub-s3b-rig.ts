@@ -8,6 +8,7 @@
  */
 import Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION } from "../../src/hub/audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../../src/hub/audit/pending.js";
 import { createHubUnitOfWork, hubTxDatabase } from "../../src/hub/db.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { HubCore } from "../../src/hub/http/core.js";
@@ -50,6 +51,7 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   const db = new Database(":memory:");
   migrateHubTransportStore(db);
   for (const m of HUB_HTTP_MIGRATIONS) m.up(db);
+  HUB_AUDIT_PENDING_MIGRATION.up(db);
   if (opts.attachments) HUB_ATTACHMENTS_MIGRATION.up(db);
   const attachments = opts.attachments ? new HubAttachmentStore({ contentKey: randomBytes(32), ...(opts.now ? { now: opts.now } : {}) }) : undefined;
   db.exec("CREATE TABLE audit_rows (value TEXT NOT NULL)");

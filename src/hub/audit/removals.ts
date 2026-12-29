@@ -79,6 +79,14 @@ const store = (db: Database.Database, action: string, gap: Gap): boolean => alon
     first_at=min(first_at, excluded.first_at), last_at=max(last_at, excluded.last_at), missing=missing+excluded.missing`).run(action, gap.first, gap.last, gap.missing);
 });
 
+/** A record that is missing: stored as a gap in the caller's transaction, or kept in memory when that fails too. */
+export function noteHubAuditGap(db: Database.Database, action: string, at: number, missing = 1): void {
+  if (store(db, action, { first: at, last: at, missing })) return;
+  const all = unsaved.get(db) ?? new Map<string, Gap>(), before = all.get(action);
+  all.set(action, before ? { first: Math.min(before.first, at), last: Math.max(before.last, at), missing: before.missing + missing } : { first: at, last: at, missing });
+  unsaved.set(db, all);
+}
+
 /** Write a removal's record in the caller's transaction, without letting its failure undo the removal. */
 export function auditHubRemoval(db: Database.Database, record: Removal & { requestId: string; at?: number }, write: () => unknown): void {
   if (!db.inTransaction) throw new Error("Hub audit is written only inside a transaction");
@@ -87,11 +95,6 @@ export function auditHubRemoval(db: Database.Database, record: Removal & { reque
     if (waiting) for (const [action, gap] of waiting) if (store(db, action, gap)) waiting.delete(action);
     return;
   }
-  const at = record.at ?? Date.now();
-  if (!store(db, record.action, { first: at, last: at, missing: 1 })) {
-    const all = waiting ?? new Map<string, Gap>(), before = all.get(record.action);
-    all.set(record.action, before ? { first: Math.min(before.first, at), last: Math.max(before.last, at), missing: before.missing + 1 } : { first: at, last: at, missing: 1 });
-    unsaved.set(db, all);
-  }
+  noteHubAuditGap(db, record.action, record.at ?? Date.now());
   try { logs.get(db)?.(record.action, record.requestId); } catch { /* the log can't undo a removal either */ }
 }
