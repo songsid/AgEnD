@@ -44,3 +44,23 @@ it("the message's Reload is outlined in the viewer's own light colour, hovered a
   expect(css).toMatch(/\.lb \.lb-trouble \.btn:hover, [^{]*focus-visible[^{]*\{ color: var\(--media-ink\);[^}]*border-color: var\(--media-ink\); \}/);
   expect(readFileSync(join(import.meta.dirname, "..", "src/ui/shared/image-lightbox.js"), "utf8")).not.toMatch(/lb-trouble[\s\S]{0,300}btn-primary/);
 });
+it("the message and its Reload stay readable over a white picture, hovered, focused and pressed too: the colours as they are drawn, one over the other", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dirname, "..", "src/ui/shared", f), "utf8"), css = read("app.css"), tokens = read("tokens.css");
+  type Rgba = [number, number, number, number];
+  const colour = (v: string): Rgba => {
+    const name = /^var\((--[\w-]+)\)$/.exec(v.trim())?.[1], raw = name ? new RegExp(`${name}:\\s*([^;]+);`).exec(tokens)![1]!.trim() : v.trim();
+    if (/^#[0-9a-f]{6}$/i.test(raw)) return [1, 3, 5].map((i) => parseInt(raw.slice(i, i + 2), 16) / 255).concat(1) as Rgba;
+    const n = /^rgba\(([^)]+)\)$/.exec(raw)![1]!.split(",").map(Number); return [n[0]! / 255, n[1]! / 255, n[2]! / 255, n[3]!];
+  };
+  const over = (top: Rgba, under: Rgba): Rgba => [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as Rgba;
+  const light = (c: Rgba) => { const [r, g, b] = c.slice(0, 3).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+  const contrast = (a: Rgba, b: Rgba) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x); return (hi! + 0.05) / (lo! + 0.05); };
+  const rule = (start: string, prop: string) => { const at = css.indexOf(start); expect(at, start).toBeGreaterThan(-1); return new RegExp(`(?:^|[;{\\s])${prop}: ([^;}]+)`).exec(css.slice(css.indexOf("{", at) + 1, css.indexOf("}", at)))![1]!; };
+  const box = over(colour(rule(".lb-trouble {", "background")), [1, 1, 1, 1]);
+  expect(contrast(colour(rule(".lb-trouble {", "color")), box)).toBeGreaterThanOrEqual(4.5);
+  for (const state of [".lb .lb-trouble .btn {", ".lb .lb-trouble .btn:hover, .lb .lb-trouble .btn:focus-visible, .lb .lb-trouble .btn:active {"]) {
+    const button = over(colour(rule(state, "background")), box);
+    expect(contrast(colour(rule(state, "color")), button), state).toBeGreaterThanOrEqual(4.5);          // the words on the button
+    expect(contrast(colour(rule(state, "border-color")), box), state).toBeGreaterThanOrEqual(3);         // its outline on the box
+  }
+});
