@@ -1,14 +1,14 @@
-/** M-5838 (#6110): the gate's own pages and email. No script, nothing loaded, and no company, Hub or account name on a page. */
+/** M-5838 (#6110): the gate's own pages and email. No script, nothing loaded, and no organization, Hub or account name on a page. */
 export type GateLang = "en" | "zh-TW";
 export type GateNote = "wrong" | "ended" | "later" | "no-email";
 
 const words = {
   en: {
-    title: "Confirm this browser", lead: "This is the first visit from this browser. Enter your company account name, and a code will be sent to your company email.",
-    account: "Company account name", send: "Send code",
-    codeTitle: "Enter the code", codeLead: "If this account exists, a code has been sent to its company email. The code works for 10 minutes.",
+    title: "Confirm this browser", lead: "This is the first visit from this browser. Enter your organization account name, and a code will be sent to your organization email.",
+    account: "Organization account name", send: "Send code",
+    codeTitle: "Enter the code", codeLead: "If this account exists, a code has been sent to its organization email. The code works for 10 minutes.",
     code: "6-digit code", next: "Continue", again: "Start over",
-    help: "No code after a few minutes? Check your junk mail. If your account has no company email, ask your Hub administrator.",
+    help: "No code after a few minutes? Check your junk mail. If your account has no organization email, ask your Hub administrator.",
     wrong: "That code isn't right. Check it and try again.", ended: "That code no longer works. Ask for a new one.",
     later: "Too many codes have been requested. Try again later.", "no-email": "Codes can't be sent because email isn't set up here. Ask your Hub administrator.",
     refusedTitle: "This address can't be used", refused: "Open the address your Hub administrator gave you.",
@@ -17,11 +17,11 @@ const words = {
     mailIgnore: "If you didn't ask for this code, ignore this email. The code alone doesn't sign anyone in.", mailAuto: "This is an automatic email. Please don't reply.",
   },
   "zh-TW": {
-    title: "確認這個瀏覽器", lead: "這是第一次從這個瀏覽器進入。請輸入你的公司帳號名稱，驗證碼會寄到你的公司信箱。",
-    account: "公司帳號名稱", send: "寄送驗證碼",
-    codeTitle: "輸入驗證碼", codeLead: "如果這個帳號存在，驗證碼已寄到它的公司信箱。驗證碼在 10 分鐘內有效。",
+    title: "確認這個瀏覽器", lead: "這是第一次從這個瀏覽器進入。請輸入你的組織帳號名稱，驗證碼會寄到你的組織信箱。",
+    account: "組織帳號名稱", send: "寄送驗證碼",
+    codeTitle: "輸入驗證碼", codeLead: "如果這個帳號存在，驗證碼已寄到它的組織信箱。驗證碼在 10 分鐘內有效。",
     code: "6 位數驗證碼", next: "繼續", again: "重新開始",
-    help: "幾分鐘後還沒收到嗎？請檢查垃圾郵件。如果你的帳號沒有公司信箱，請洽 Hub 管理員。",
+    help: "幾分鐘後還沒收到嗎？請檢查垃圾郵件。如果你的帳號沒有組織信箱，請洽 Hub 管理員。",
     wrong: "驗證碼不正確。請檢查後再試一次。", ended: "這個驗證碼已失效。請重新取得驗證碼。",
     later: "索取驗證碼的次數太多。請稍後再試。", "no-email": "這裡尚未設定電子郵件，無法寄送驗證碼。請洽 Hub 管理員。",
     refusedTitle: "無法使用這個位址", refused: "請開啟 Hub 管理員提供給你的位址。",

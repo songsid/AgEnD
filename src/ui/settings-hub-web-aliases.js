@@ -11,13 +11,13 @@ import { typedOrigin, shownAddress } from "./settings-hub-web-address.js";
 register("hubWebAliases", {
   en: {
     internal: "Internal addresses", own: "Hub address",
-    internalHint: "Names people use inside your company, such as an office name or an office proxy. The Hub never asks for an email code here. Don't list an address that can be reached from the internet.",
+    internalHint: "Names people use inside your organization, such as an office name or an office proxy. The Hub never asks for an email code here. Don't list an address that can be reached from the internet.",
     external: "External addresses",
     externalHint: "Addresses that can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Links the Hub makes keep using the Hub address.",
     hostHeader: "In your tunnel or proxy, don't change the Host header (httpHostHeader in cloudflared). If it's changed to the Hub address, the Hub can't tell that a visitor comes from outside.",
     ownOutside: "If people outside open the Hub address itself through Cloudflare, they can't get in while any of these switches is on. First make an office name the Hub address, then list the Cloudflare hostname here.",
     onlyProxy: "Email verification works only when visitors come through a tunnel or web proxy that uses this address. Forwarding a router port straight to the Hub bypasses it.",
-    verify: "Require email verification", verifyHint: "A new browser must first enter a code sent to the person's company email. Then the sign-in page appears.",
+    verify: "Require email verification", verifyHint: "A new browser must first enter a code sent to the person's organization email. Then the sign-in page appears.",
     noEmail: "Set up Hub email first: open the Hub, then Administration → This Hub → Email. Without it, the Hub can't send codes.",
     stopped: "Turn on Run this Hub first, so AgEnD can check the Hub's email.",
     addOff: "Email verification will be off for {0} until Hub email is set up.", addOffButton: "Add without email verification",
@@ -39,13 +39,13 @@ register("hubWebAliases", {
   },
   "zh-TW": {
     internal: "內部位址", own: "Hub 位址",
-    internalHint: "公司內部使用的名稱，例如辦公室的主機名稱或反向代理。在這些位址，Hub 不會要求電子郵件驗證碼。請不要列出從網際網路可以連到的位址。",
+    internalHint: "組織內部使用的名稱，例如辦公室的主機名稱或反向代理。在這些位址，Hub 不會要求電子郵件驗證碼。請不要列出從網際網路可以連到的位址。",
     external: "外部位址",
     externalHint: "從網際網路可以連到的位址，例如 Cloudflare 主機名稱。只能列出專門給這個 Hub 用、每個路徑都指向這個 Hub 的主機名稱。Hub 產生的連結仍使用 Hub 位址。",
     hostHeader: "請不要在通道或反向代理中更改 Host 標頭（cloudflared 的 httpHostHeader）。如果改成 Hub 位址，Hub 就無法分辨訪客來自外部。",
-    ownOutside: "如果外部的人是經由 Cloudflare 開啟 Hub 位址本身，只要這裡有任何開關開啟，他們就無法進入。請先把 Hub 位址改成公司內部的名稱，再把 Cloudflare 主機名稱加到這裡。",
+    ownOutside: "如果外部的人是經由 Cloudflare 開啟 Hub 位址本身，只要這裡有任何開關開啟，他們就無法進入。請先把 Hub 位址改成組織內部的名稱，再把 Cloudflare 主機名稱加到這裡。",
     onlyProxy: "只有訪客經由使用這個位址的通道或反向代理連進來時，電子郵件驗證才有效。如果把路由器的連接埠直接轉發到 Hub，就會繞過驗證。",
-    verify: "需要電子郵件驗證", verifyHint: "新的瀏覽器必須先輸入寄到公司信箱的驗證碼，才會出現一般的登入畫面。",
+    verify: "需要電子郵件驗證", verifyHint: "新的瀏覽器必須先輸入寄到組織信箱的驗證碼，才會出現一般的登入畫面。",
     noEmail: "請先設定 Hub 的電子郵件：開啟 Hub，前往「管理 → 這個 Hub → 電子郵件」。沒有設定時，Hub 無法寄送驗證碼。",
     stopped: "請先開啟「執行這個 Hub」，AgEnD 才能檢查 Hub 的電子郵件設定。",
     addOff: "在設定好 Hub 的電子郵件之前，{0} 不會要求電子郵件驗證。", addOffButton: "新增，暫不要求電子郵件驗證",
@@ -159,14 +159,14 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   const remove = (list, origin, change) => html`<button type="button" class="btn" disabled=${busy} aria-label=${`${copy("remove")} ${shownAddress(origin)}`} onClick=${() => save(list, change)}>${copy("remove")}</button>`;
   const why = view.email === "ready" ? null : copy(view.email === "no-email" ? "noEmail" : "stopped");
   const turn = (origin, verify) => save("external", { external: view.external.map((x) => x.origin === origin ? { origin, verify } : x) });
-  const confirm = (text, yes, act) => html`<div class="hub-verify-ask" role="group" aria-label=${text}><p>${text}</p><div class="hub-verify-buttons">
+  const askBox = (text, yes, act) => html`<div class="hub-verify-ask" role="group" aria-label=${text}><p>${text}</p><div class="hub-verify-buttons">
     <button type="button" class="btn btn-primary" disabled=${busy} onClick=${act}>${yes}</button><button type="button" class="btn" disabled=${busy} onClick=${() => setAsk(null)}>${copy("cancel")}</button></div></div>`;
   const switchOf = ({ origin, verify }) => {
     const on = verify === "on", id = `hub-verify-${origin.replace(/[^a-z0-9]/gi, "-")}`;
     return html`<label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${on} disabled=${busy || !on && !!why} aria-describedby=${id}
         onChange=${(e) => { e.currentTarget.checked = on; setSaid(null); setAsk({ origin, to: on ? "off" : "on" }); }} /><span>${copy("verify")}</span></label>
       <small class="note" id=${id}>${!on && why ? why : copy("verifyHint")}</small>
-      ${ask?.origin === origin && ask.to ? confirm(copy(ask.to === "on" ? "askOn" : "askOff", shownAddress(origin)), copy(ask.to === "on" ? "turnOn" : "turnOff"), () => turn(origin, ask.to)) : null}`;
+      ${ask?.origin === origin && ask.to ? askBox(copy(ask.to === "on" ? "askOn" : "askOff", shownAddress(origin)), copy(ask.to === "on" ? "turnOn" : "turnOff"), () => turn(origin, ask.to)) : null}`;
   };
   return html`${card("internal", html`<ul class="hub-alias-list"><li><code>${shownAddress(view.webOrigin)}</code><span class="note">${copy("own")}</span></li>
       ${view.internal.map((a) => html`<li key=${a}><code>${shownAddress(a)}</code>${remove("internal", a, { internal: view.internal.filter((x) => x !== a) })}</li>`)}</ul>
@@ -175,7 +175,7 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   ${card("external", html`${view.external.length ? html`<ul class="hub-alias-list">${view.external.map((x) => html`<li key=${x.origin} class="hub-external"><div class="hub-external-head"><code>${shownAddress(x.origin)}</code>
         ${remove("external", x.origin, { external: view.external.filter((y) => y.origin !== x.origin) })}</div>${switchOf(x)}</li>`)}</ul>` : html`<p class="note">${copy("none")}</p>`}
     ${view.external.length < max ? html`<${AddAddress} busy=${busy || !!ask?.add && view.email === "no-email"} onAdd=${addExternal} />` : null}
-    ${ask?.add ? view.email === "no-email" ? confirm(copy("addOff", shownAddress(ask.origin)), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
+    ${ask?.add ? view.email === "no-email" ? askBox(copy("addOff", shownAddress(ask.origin)), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
     <small class="note">${copy("limit", max)}</small>${answer("external")}
     <p class="note">${copy("ownOutside")}</p><p class="note">${copy("hostHeader")}</p><p class="note">${copy("onlyProxy")}</p>`)}`;
 }

@@ -1,7 +1,7 @@
 /**
  * M-5838 (#6110): the device gate. The web listener asks it first, for every request and every WebSocket upgrade, so
  * nothing behind it needs a check of its own. At an external address with its switch on, a browser without a device pass
- * gets only these pages: account name, one-time code from the company email, then the ordinary sign-in.
+ * gets only these pages: account name, one-time code from the organization email, then the ordinary sign-in.
  * Design: docs/design/hub-device-gate.md.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";

@@ -2,7 +2,7 @@
 
 ## 1. What it does
 
-On an external address with its switch on, a new browser gets one page: it asks for the account name and mails a 6-digit code to that account's company email. The right code stores a device pass in the browser. Only then does the ordinary sign-in show. The Hub address and internal addresses are unchanged.
+On an external address with its switch on, a new browser gets one page: it asks for the account name and mails a 6-digit code to that account's organization email. The right code stores a device pass in the browser. Only then does the ordinary sign-in show. The Hub address and internal addresses are unchanged.
 
 **What it can't do.** The gate learns the address from the request's Host name, and whoever opens the connection chooses that name unless a web proxy sets it. So the gate protects only where the internet path is a tunnel or web proxy that passes on the listed name. Where raw connections reach the Hub (a router's port forward, `ssh -R`, a TCP tunnel), a visitor can name the Hub address and skip it. Settings and the administrator guide say so.
 
@@ -42,7 +42,7 @@ On an external address with its switch on, a new browser gets one page: it asks 
 - An owner whose Hub address is their Cloudflare hostname has to change that first: an office name as the Hub address, the hostname as an external address. Settings and the guide say so.
 - At a gated address, a request whose `Origin` header names another address is refused, upgrades included. A sign-in is bound to the address the gate read, never to `Origin` alone: anything but a browser writes that header itself.
 
-Without a pass, a page visit gets the gate page (401) and everything else gets `401 {"code":"device-required"}`: assets, `/mcp`, company join and email links included. An open Hub tab reloads when it sees that, at most once a minute.
+Without a pass, a page visit gets the gate page (401) and everything else gets `401 {"code":"device-required"}`: assets, `/mcp`, organization join and email links included. An open Hub tab reloads when it sees that, at most once a minute.
 
 ## 4. The code
 

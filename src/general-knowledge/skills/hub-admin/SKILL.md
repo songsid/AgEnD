@@ -95,11 +95,11 @@ this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
 On the Hub's computer, **Settings → Hub**, two cards near **Hub address**. Only that computer's owner changes them. Up to 4
 addresses in each list, and links the Hub makes keep using the Hub address.
 
-- **Internal addresses** (內部位址): other names people use inside the company, such as an office proxy. The Hub never asks
+- **Internal addresses** (內部位址): other names people use inside the organization, such as an office proxy. The Hub never asks
   for an email code there, so don't list an address that can be reached from the internet.
 - **External addresses** (外部位址): addresses reachable from the internet, such as a Cloudflare hostname that serves only
   this Hub. Each has a switch, **Require email verification** (需要電子郵件驗證). While it's on, a new
-  browser first enters the account name and a 6-digit code sent to that account's company email. The normal sign-in
+  browser first enters the account name and a 6-digit code sent to that account's organization email. The normal sign-in
   comes after that. The browser is then remembered until it goes 90 days unused.
 - **The switch needs Hub email:** Administration → This Hub → Email. Without it, an address can only be added with
   **Add without email verification** (新增，暫不要求電子郵件驗證), and Needs you keeps a reminder until someone chooses.
@@ -123,7 +123,7 @@ browsers**. An administrator sees everyone's under **Administration → This Hub
 couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back.
 
 - "No code arrives" → check junk mail, then **Administration → This Hub → Registered browsers → Codes that weren't sent**:
-  no company email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.
+  no organization email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.
 - "This address can't be used" → the visitor's address is in neither list, the tunnel changes the Host header, or
   they opened the Hub address itself through Cloudflare (see above).
 
