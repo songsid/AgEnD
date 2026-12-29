@@ -8058,6 +8058,12 @@ export function withFirstPaint(page: string): string {
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
 export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
 export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
+/** M-5855: the sheets the Hub's pages used to link only once they were drawn, so on a first visit the sign-in card stood unstyled in the corner until they
+ *  came. In the head nothing is drawn before them. Each has the mark its module looks for (linkHubSigninCss and the like), so none is linked twice, and they
+ *  are in the order those modules link them. The font is asked for here too: a late one is swapped in and moves the lines. */
+const HUB_SHELL_SHEETS_AFTER = '<link rel="stylesheet" href="/assets/loading.css">\n';
+const HUB_SHELL_SHEETS = ["hub-signin", "hub", "hub-owner", "hub-chat"].map(name => `<link rel="stylesheet" href="/assets/${name}.css" data-${name}-css="1">\n`).join("")
+  + '<link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin>\n';
 export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; deviceGate?: boolean; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
@@ -8065,7 +8071,8 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     // M-4849 W2-9: swap app.js for the dedicated Hub-only entry hub-app.js so Fleet-only modules stay off the Hub path.
     const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8")
       .replace(HUB_SHELL_DROPS, "")
-      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO);
+      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO)
+      .replace(HUB_SHELL_SHEETS_AFTER, sheet => sheet + HUB_SHELL_SHEETS);
     const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const name = hubNameOf(hub.name);
     // The Hub has not checked this browser's session yet. Its pre-module frame
