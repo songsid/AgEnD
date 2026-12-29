@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensurePrivateDirectory } from "../src/hub/private-files.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
 import { createHubWebAddressDecision, HUB_WEB_ADDRESS_MIGRATION, type HubWebAddressOperation } from "../src/hub/settings-web-address-decision.js";
 import { clearHubReadStatements } from "../src/hub/read-statement.js";
 const homes: string[] = [];
@@ -162,6 +163,13 @@ describe("#3428 authoritative web-address SQL", () => {
         expect(r.records.get(old.binding.requestId)).toEqual(old);
         expect(r.decision.head().revision).toBe(0);
         expect(r.db.prepare("SELECT state FROM hub_sessions").get()).toEqual({ state: "active" });
+    });
+    it("M-5863: a new address ends every sign-in, recorded once with how many", () => {
+        const r = rig(); HUB_AUDIT_PENDING_MIGRATION.up(r.db);
+        r.db.prepare("INSERT INTO hub_sessions VALUES('second','active')").run();
+        r.decision.commit(r.request(), () => true);
+        expect(r.db.prepare("SELECT action, reason, channel, actor_kind, affected FROM hub_audit_pending").all())
+            .toEqual([{ action: "session.revoked", reason: "web-address-changed", channel: "host", actor_kind: "local-host", affected: 2 }]);
     });
     it("atomically selects the resealed TLS files, ends sessions and fences the old address, preserving directory/member state", () => {
         const r = rig(), request = r.request(), old = r.decision.head();

@@ -396,6 +396,17 @@ function bootstrapRoomParam() {
     return id && BOOTSTRAP_UUID.test(id) ? id : null;
   } catch { return null; }
 }
+/** M-5855: at an address with email verification the sign-in card names this browser's account. The line's module is fetched before the card is drawn:
+ *  a line that comes later moves the whole card. Never more than a second: after that the card is drawn, and the line follows as before. */
+let browserAccount = null;
+async function readyBrowserAccount(login) {
+  browserAccount = null;
+  if (typeof login !== "string" || !login || !gated()) return;
+  let timer;
+  const Component = await Promise.race([import("./hub-browsers.js").then((m) => m.BrowserAccount, () => null), new Promise((done) => { timer = setTimeout(done, 1_000, null); })]);
+  clearTimeout(timer);
+  if (Component) browserAccount = { Component, login };
+}
 let reading = null;
 function readSession({ useBootstrap = true } = {}) {
   if (reading) return reading;
@@ -409,6 +420,10 @@ function readSession({ useBootstrap = true } = {}) {
       let r;
       try { r = await c.bootstrap(room ? { room, limit: 50 } : {}); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
       if (startGen !== sessionGen || c !== hubClient()) return session;
+      if (r?.ok && !r.session?.signedIn) {
+        await readyBrowserAccount(r.session?.device?.login);
+        if (startGen !== sessionGen || c !== hubClient()) return session;
+      }
       if (r?.ok) { setSession(r.session?.signedIn ? r.session : null, r.session?.signedIn ? r : null); return session; }
       const unsupported = r && (BOOTSTRAP_FALLBACK_STATUS.has(r.status) || r.code === "unsupported");
       if (!unsupported || typeof c.session !== "function") { setSession(null); return null; }
@@ -448,8 +463,9 @@ async function checkRegistration() {
 }
 /** The sign-in page's words for a refusal by this browser's registration; "" for any other refusal. */
 const browserRefusal = (r) => (r.code === "device-account" ? hs("otherAccount") : r.code === "device-required" ? hs("notRegistered") : "");
-const BrowserAccountLine = () => (typeof document !== "undefined" && document.body?.dataset?.hubGate === "1"
-  ? html`<${LazyRoomPart} load=${() => import("./hub-browsers.js")} name="BrowserAccount" optional=${true} />` : null);
+const gated = () => typeof document !== "undefined" && document.body?.dataset?.hubGate === "1";
+const BrowserAccountLine = () => (!gated() ? null : browserAccount ? html`<${browserAccount.Component} known=${browserAccount.login} />`
+  : html`<${LazyRoomPart} load=${() => import("./hub-browsers.js")} name="BrowserAccount" optional=${true} />`);
 export function useSession() {
   const [s, set] = useState(session);
   useEffect(() => {
@@ -1707,6 +1723,9 @@ function HubRoomView({ room: given }) {
   };
   const tag = closed ? html`<span class="tag danger">${hc("tagClosed")}</span>` : frozen ? html`<span class="tag warn">${paused ? t("hubSharing.paused") : hc("tagFrozen")}</span>`
     : denied ? html`<span class="tag warn">${ha("tag")}</span>` : html`<${QuotaChip} room=${room} fallback=${html`<span class="tag ok">${hc("tagCanAsk")}</span>`} />`;
+  // M-5892: on a phone the header is the name and one line (as a room page's, hub-room-thread.js); the title opens the
+  // agent's card, as the ⓘ does.
+  const about = !wide && !!room.intro, aboutLine = room.answerOnly ? hp("answerOnlyAsker") : [room.ownerName ? hc("answersFor", room.ownerName) : "", room.intro].filter(Boolean).join(" · ");
   const back = !wide ? html`<a class="icon-btn hub-back" href="/ui/hub" aria-label=${hc("back")} title=${hc("back")}><${Icon} name="back" /></a>` : null;
   const info = html`<${HubRoomInfo} room=${room} closed=${closed} denied=${denied} />`;
   // The panel takes the info rail's place while it shows a page (the rail's button brings the rail back).
@@ -1715,7 +1734,8 @@ function HubRoomView({ room: given }) {
     <section class="hub-chat-main" aria-label=${name} ref=${mainRef}>
       ${attach ? html`<${DropOverlay} />` : null}
       <header class=${`hub-chat-head${room.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">${back}<${Avatar} name=${name} size="sm" />
-        <span class="hub-chat-title"><strong>${name}</strong><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`}>${room.answerOnly?hp("answerOnlyAsker"):room.ownerName ? hc("answersFor", room.ownerName) : ""}</span>${room.intro?html`<span class="s hub-agent-intro-line">${room.intro}</span>`:null}</span>
+        ${about ? html`<button type="button" class="hub-chat-title hub-chat-about" aria-haspopup="dialog" onClick=${toggleInfo}><strong>${name}</strong><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`} title=${aboutLine}>${aboutLine}</span></button>`
+        : html`<span class="hub-chat-title"><strong>${name}</strong><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`}>${room.answerOnly?hp("answerOnlyAsker"):room.ownerName ? hc("answersFor", room.ownerName) : ""}</span>${room.intro?html`<span class="s hub-agent-intro-line">${room.intro}</span>`:null}</span>`}
         ${tag}
         <button type="button" class="icon-btn" aria-pressed=${wide ? String(showRail) : undefined} aria-label=${hc("showInfo")} title=${hc("showInfo")} onClick=${toggleInfo}><${Icon} name="info" /></button>
         <span class="hub-head-tools"><${TextSizeButton} /></span>

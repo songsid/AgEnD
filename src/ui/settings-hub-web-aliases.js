@@ -13,6 +13,10 @@ register("hubWebAliases", {
     internal: "Internal addresses", own: "Hub address",
     internalHint: "Names people use inside your organization, such as an office name or an office proxy. The Hub never asks for an email code here. Don't list an address that can be reached from the internet.",
     external: "External addresses",
+    preview: "Preview address (optional)", savePreview: "Save",
+    previewPlaceholder: "https://preview.example.org",
+    previewHint: "Where HTML previews load from for people who open this address. It needs HTML previews on this Hub turned on. Use only a hostname you control. It receives the preview files. Route a separate HTTPS hostname to the Hub's preview port and keep the Host header. Leave it blank and previews are off at this address.",
+    previewTaken: "That hostname is already used by a Hub address or another preview address. A preview address needs a hostname of its own.",
     externalHint: "Addresses that can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Links the Hub makes keep using the Hub address.",
     hostHeader: "In your tunnel or proxy, don't change the Host header (httpHostHeader in cloudflared). If it's changed to the Hub address, the Hub can't tell that a visitor comes from outside.",
     ownOutside: "If people outside open the Hub address itself through Cloudflare, they can't get in while any of these switches is on. First make an office name the Hub address, then list the Cloudflare hostname here.",
@@ -41,6 +45,10 @@ register("hubWebAliases", {
     internal: "內部位址", own: "Hub 位址",
     internalHint: "組織內部使用的名稱，例如辦公室的主機名稱或反向代理。在這些位址，Hub 不會要求電子郵件驗證碼。請不要列出從網際網路可以連到的位址。",
     external: "外部位址",
+    preview: "預覽位址（選填）", savePreview: "儲存",
+    previewPlaceholder: "https://preview.example.org",
+    previewHint: "從這個位址進來的人，HTML 預覽會從這裡載入。需要先開啟「這個 Hub 的 HTML 預覽」。請只使用自己管理的主機名稱。預覽檔案會傳到那裡。請把另一個 HTTPS 主機名稱指到 Hub 的預覽連接埠，並保留 Host 標頭。留空時，這個位址不提供預覽。",
+    previewTaken: "這個主機名稱已經用在 Hub 的位址或另一個預覽位址。預覽位址需要自己專用的主機名稱。",
     externalHint: "從網際網路可以連到的位址，例如 Cloudflare 主機名稱。只能列出專門給這個 Hub 用、每個路徑都指向這個 Hub 的主機名稱。Hub 產生的連結仍使用 Hub 位址。",
     hostHeader: "請不要在通道或反向代理中更改 Host 標頭（cloudflared 的 httpHostHeader）。如果改成 Hub 位址，Hub 就無法分辨訪客來自外部。",
     ownOutside: "如果外部的人是經由 Cloudflare 開啟 Hub 位址本身，只要這裡有任何開關開啟，他們就無法進入。請先把 Hub 位址改成組織內部的名稱，再把 Cloudflare 主機名稱加到這裡。",
@@ -88,6 +96,7 @@ export function aliasError(r, max) {
     if (r.problem === "duplicate") return copy("e_duplicate");
     if (r.problem === "hub-address") return copy("e_hub_address");
     if (r.problem === "member-address") return copy("e_member_address");
+    if (r.problem === "preview-host") return copy("previewTaken");
     if (r.problem === "preview-address") return copy("e_preview_address");
     if (r.problem === "other-list") return copy("e_other_list");
     if (r.problem === "no-email") return copy("noEmail");
@@ -101,17 +110,23 @@ export function aliasError(r, max) {
 }
 
 /** Save both lists. The answer is `{ ok }`, or a refusal in words. */
-export async function saveHubAddresses(client, next, max = 4) {
-  const p = await client.prepare({ external: next.external.map(({ origin, verify }) => ({ origin, verify })), internal: [...next.internal] });
+export async function saveHubAddresses(client, next, max = 4, edit) {
+  // Only the edited row owns its preview. A stale switch or Needs you action must never put back a cleared host.
+  const p = await client.prepare({ external: next.external.map(({ origin, verify, preview }) => ({ origin, verify, ...(origin === edit?.origin ? { preview } : {}) })), internal: [...next.internal] });
+  if (p.ok && edit) {
+    const before = p.summary?.from?.external?.find(row => row.origin === edit.origin);
+    if (!before || before.verify !== edit.verify || (before.preview || "") !== (edit.preview || "")) return { ok: false, code: "stale", text: copy("e_changed") };
+  }
   const c = p.ok ? await client.commit(p.ref) : p;
-  return c.ok ? { ok: true } : { ok: false, code: c.code, problem: c.problem, text: aliasError(c, max) };
+  return c.ok ? { ok: true, addresses: c.summary?.to } : { ok: false, code: c.code, problem: c.problem, text: aliasError(c, max) };
 }
 /** Needs you → "Keep it off": the choice is recorded for that address and nothing else changes. */
 export async function keepVerificationOff(origin, client = createWebAliasesClient()) {
   const view = await client.read();
   if (!view.ok || !Array.isArray(view.external)) return { ok: false, text: copy("e_unavailable") };
   if (!view.external.some((x) => x.origin === origin && x.verify === "unset")) return { ok: true };
-  return saveHubAddresses(client, { ...view, external: view.external.map((x) => x.origin === origin ? { origin, verify: "off" } : x) }, view.max);
+  const result = await saveHubAddresses(client, { ...view, external: view.external.map((x) => x.origin === origin ? { ...x, verify: "off" } : x) }, view.max);
+  return result.ok ? { ok: true } : result;
 }
 
 function AddAddress({ busy, onAdd, example = "placeholder" }) {
@@ -121,6 +136,30 @@ function AddAddress({ busy, onAdd, example = "placeholder" }) {
     <div class="field"><input type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy(example)}
       value=${typed} disabled=${busy} onInput=${(e) => setTyped(e.currentTarget.value)} /></div>
     <button type="submit" class="btn" disabled=${busy || !typed.trim()}>${copy("add")}</button></form>`;
+}
+
+function PreviewAddress({ row, busy, onSave, onEdit }) {
+  const saved = row.preview || "";
+  const [value, setValue] = useState(saved);
+  const [invalid, setInvalid] = useState(false);
+  const submit = (event) => {
+    event.preventDefault();
+    const text = value.trim();
+    if (text && !/^(?:https:\/\/)?[^\s/?#@\\]+\/?$/i.test(text)) return setInvalid(true);
+    const preview = text ? typedOrigin(text) : "";
+    if (preview === null) return setInvalid(true);
+    if (preview === saved) return setValue(saved);
+    return onSave(preview);
+  };
+  return html`<form class="hub-address-add hub-preview-address" onSubmit=${submit}>
+    <label class="field"><span>${copy("preview")}</span>
+      <input type="text" inputmode="url" autocomplete="off" spellcheck=${false}
+        aria-label=${copy("preview") + " " + shownAddress(row.origin)} placeholder=${copy("previewPlaceholder")}
+        value=${value} disabled=${busy} onInput=${e => { setValue(e.currentTarget.value); setInvalid(false); onEdit(); }} /></label>
+    <button class="btn" type="submit" disabled=${busy || value.trim() === saved}>${copy("savePreview")}</button>
+    ${invalid ? html`<small class="err" role="alert">${copy("e_invalid")}</small>` : null}
+    <small class="note">${copy("previewHint")}</small>
+  </form>`;
 }
 
 export function HubWebAliasesSettings({ client: given = null } = {}) {
@@ -135,13 +174,14 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   if (view === undefined) return card("external", html`<${Skeleton} variant="rows" lines=${2} />`);
   if (view.failed) return card("external", html`<p class="err" role="alert">${copy("e_unavailable")}</p>`);
   const max = Number.isSafeInteger(view.max) ? view.max : 4;
-  const save = async (list, change) => {
+  const save = async (list, change, edit) => {
+    const origin = edit?.origin;
     const next = { external: view.external, internal: view.internal, ...change };
     setBusy(true); setSaid(null); setAsk(null);
-    const r = await saveHubAddresses(client, next, max);
+    const r = await saveHubAddresses(client, next, max, edit);
     setBusy(false);
-    if (r.ok) { setView({ ...view, ...next }); setSaid({ list, saved: true }); return true; }
-    setSaid({ list, error: r.text });
+    if (r.ok) { setView({ ...view, ...(r.addresses || next) }); setSaid({ list, origin, saved: true }); return true; }
+    setSaid({ list, origin, error: r.text });
     if (r.code !== "invalid" || ["no-email", "stopped", "choice"].includes(r.problem)) client.read().then((v) => { if (v.ok && Array.isArray(v.external)) setView(v); });
     return false;
   };
@@ -155,10 +195,10 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
     return false;
   };
   const addInternal = async (typed) => { const origin = typedOr("internal", typed); return origin ? save("internal", { internal: [...view.internal, origin] }) : false; };
-  const answer = (list) => said?.list !== list ? null : said.error ? html`<p class="err" role="alert">${said.error}</p>` : html`<p class="note" role="status">${copy("saved")}</p>`;
+  const answer = (list, origin) => said?.list !== list || said.origin !== origin ? null : said.error ? html`<p class="err" role="alert">${said.error}</p>` : html`<p class="note" role="status">${copy("saved")}</p>`;
   const remove = (list, origin, change) => html`<button type="button" class="btn" disabled=${busy} aria-label=${`${copy("remove")} ${shownAddress(origin)}`} onClick=${() => save(list, change)}>${copy("remove")}</button>`;
   const why = view.email === "ready" ? null : copy(view.email === "no-email" ? "noEmail" : "stopped");
-  const turn = (origin, verify) => save("external", { external: view.external.map((x) => x.origin === origin ? { origin, verify } : x) });
+  const turn = (origin, verify) => save("external", { external: view.external.map((x) => x.origin === origin ? { ...x, verify } : x) });
   const askBox = (text, yes, act) => html`<div class="hub-verify-ask" role="group" aria-label=${text}><p>${text}</p><div class="hub-verify-buttons">
     <button type="button" class="btn btn-primary" disabled=${busy} onClick=${act}>${yes}</button><button type="button" class="btn" disabled=${busy} onClick=${() => setAsk(null)}>${copy("cancel")}</button></div></div>`;
   const switchOf = ({ origin, verify }) => {
@@ -173,7 +213,10 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
     ${view.internal.length < max ? html`<${AddAddress} busy=${busy} onAdd=${addInternal} example="placeholderInternal" />` : null}
     <small class="note">${copy("limit", max)}</small>${answer("internal")}`)}
   ${card("external", html`${view.external.length ? html`<ul class="hub-alias-list">${view.external.map((x) => html`<li key=${x.origin} class="hub-external"><div class="hub-external-head"><code>${shownAddress(x.origin)}</code>
-        ${remove("external", x.origin, { external: view.external.filter((y) => y.origin !== x.origin) })}</div>${switchOf(x)}</li>`)}</ul>` : html`<p class="note">${copy("none")}</p>`}
+        ${remove("external", x.origin, { external: view.external.filter((y) => y.origin !== x.origin) })}</div>${switchOf(x)}
+        <${PreviewAddress} key=${x.preview || ""} row=${x} busy=${busy}
+          onEdit=${() => setSaid(null)} onSave=${preview => save("external", { external: view.external.map(y => y === x ? { ...y, preview } : y) }, x)} />
+        ${answer("external", x.origin)}</li>`)}</ul>` : html`<p class="note">${copy("none")}</p>`}
     ${view.external.length < max ? html`<${AddAddress} busy=${busy || !!ask?.add && view.email === "no-email"} onAdd=${addExternal} />` : null}
     ${ask?.add ? view.email === "no-email" ? askBox(copy("addOff", shownAddress(ask.origin)), copy("addOffButton"), () => save("external", { external: [...view.external, { origin: ask.origin, verify: "unset" }] })) : html`<p class="note" role="status">${why}</p>` : null}
     <small class="note">${copy("limit", max)}</small>${answer("external")}

@@ -11,6 +11,7 @@ import { readHubSqlRow } from "./read-statement.js";
 import { z } from "zod";
 import type Database from "better-sqlite3";
 import { validated } from "./validation.js";
+import { recordHubEnding } from "./audit/pending.js";
 import type { HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
 
@@ -112,7 +113,9 @@ export class HubSessionLimitSettings {
       // ends now.
       const now = this.core.now(), absMs = input.absoluteMinutes * 60_000, idleMs = input.idleMinutes * 60_000;
       db.prepare("UPDATE hub_sessions SET expires_at=created_at+? WHERE state='active' AND expires_at>created_at+?").run(absMs, absMs);
-      db.prepare("UPDATE hub_sessions SET state='ended' WHERE state='active' AND (expires_at<=? OR ?-seen_at>?)").run(now, now, idleMs);
+      const ended = db.prepare("UPDATE hub_sessions SET state='ended' WHERE state='active' AND (expires_at<=? OR ?-seen_at>?)").run(now, now, idleMs).changes;
+      if (ended) recordHubEnding(db, { action: "session.revoked", reason: "limits-lowered", channel: "web", at: now, count: ended,
+        actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" } });
       this.core.audit(tx, { requestId: ctx.requestId,
         actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
         action: "session.limits-updated", result: "completed",

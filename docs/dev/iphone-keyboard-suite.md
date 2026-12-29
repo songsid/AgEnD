@@ -38,6 +38,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `candidate-bar-flips-tabs` | #2517 | An IME's candidate bar crossing the keyboard threshold took the tabs out and back on every key, and after a pause. |
 | `composition-without-end` | #2517 | A composition with no `compositionend` (the field left or removed) froze the keyboard state. |
 | `composer-ime-ownership` | #2517 | Mid-composition the page wrote the box (its value, its height), so iOS redrew the candidate bar on every key. |
+| `composition-after-blur` | M-5877 | Home-screen app, 注音, the agent working: the candidate bar vanished and the text stayed as bopomofo. The box had lost the focus for a moment mid-composition, and the next redraw wrote the older draft over the text. |
 | `band-under-composer` | M-3111 #3900 | A black band between the composer and the keyboard; the box snapped on the way down. |
 | `realign-per-key` | #4011 (beta.4) | One reading per key said "no keyboard", so the page re-aligned on every key. |
 | `shell-steady-per-key` | M-3206 #4026 | The shell followed every per-key reading (suggestion bar, a few px of pan): the box moved on every key. |
@@ -53,10 +54,12 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `quote-reads-composing` | M-3356 #4208 | The same, from the Quote pill's selection check. |
 | `standalone-turn-unreported` | M-4054 | Home-screen app only: after turning to landscape and back, iOS reported no keyboard (no resize, no pan), so the composer sat under the keyboard while it was up. |
 | `gap-outlives-keyboard` | M-5152 | Home-screen app: a keyboard's height of blank under the composer with no keyboard open (seen in the app switcher). On the way back iOS shows no keyboard and the view may report nothing new, so a stand-in or keyboard state from before stayed. Now every return re-measures from scratch. |
+| `gap-after-dropped-composition` | M-5877 | Home-screen app, 注音: the chat ended mid-screen, blank where the keyboard was. A composition with no `compositionend`, its box still focused, kept the shell at the keyboard's height after the keyboard had gone. |
 | `composer-drag-pans-page` | M-4055 | A long draft could not be scrolled: a swipe in the box moved the whole page instead, so earlier lines were out of reach. |
 | `drawer-filter-above-keyboard` | M-4870 | Mobile drawer: focusing the agent filter floated the filter row over a safe-area gap where list rows bled below it, with the account footer still underneath. |
 | `drawer-half-height` | M-5645 | Home-screen app: opened from a chat with the keyboard up, the drawer stood at the keyboard's height for half a second, its last row missing and black below, then jumped to the whole screen. |
 | `box-moves-page-stays` | M-5688 (a trial, off by default) | The page moved after the keyboard, not with it. With "Only the input box moves" or "The chat moves with the keyboard" the box follows the keyboard's measured movement and the page is never resized. |
+| `reply-box-behind-keyboard` | M-5877 | With "The chat moves with the keyboard", the lower part of the message box stayed behind the keyboard after Reply. The box's own place was read once, while the phone was scrolling the page to it. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

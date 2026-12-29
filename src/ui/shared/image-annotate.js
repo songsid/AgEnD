@@ -171,11 +171,13 @@ export function fillMissingTokens(el) {
   for (const [name, value] of MEDIA_TOKENS) if (!computed.getPropertyValue(name).trim()) el.style.setProperty(name, value);
 }
 
-/** The stylesheet, once per document. */
+/** The stylesheet, once per document. One that fails, however late and whoever asked for it, is taken out again, so the next to need it asks anew: a failed
+ *  link fires nothing more, and one left there would keep any other from being asked for. */
 export function linkAnnotateCss(doc = typeof document !== "undefined" ? document : null) {
   if (!doc || !doc.head || doc.querySelector('link[data-annotate-css="1"]')) return;
   const link = doc.createElement("link");
   link.setAttribute("rel", "stylesheet"); link.setAttribute("href", assetUrl("/assets/image-annotate.css")); link.setAttribute("data-annotate-css", "1");
+  link.addEventListener("error", () => link.remove());
   doc.head.appendChild(link);
 }
 
@@ -183,24 +185,26 @@ export function linkAnnotateCss(doc = typeof document !== "undefined" ? document
  * M-3168: the stylesheet, linked once, and a promise that settles when it has arrived — loaded, failed, or after `wait` ms
  * (a slow or missing stylesheet never keeps the editor shut). The viewer shows the editor only then, so its first open
  * paints in its final layout; before, the first 「標註」 drew the bare editor (the picture at the far left) until the
- * stylesheet arrived. Nothing is fetched before the first 「標註」: a page that never annotates loads none of it.
+ * stylesheet arrived.
  */
 export function annotateCssReady(doc = typeof document !== "undefined" ? document : null, wait = 4000) {
   if (!doc || !doc.head) return Promise.resolve();
   linkAnnotateCss(doc);
   const link = doc.querySelector('link[data-annotate-css="1"]');
-  // Already loaded (a second open, or another chat's), or already failed once (Fable #3977: a failed link never fires
+  // Already loaded (a second open, or another chat's). A failed one is not there any more (Fable #3977: it never fires
   // again, so later opens would each wait the full `wait`).
-  if (!link || link.sheet || link.getAttribute("data-annotate-css-failed") === "1") return Promise.resolve();
+  if (!link || link.sheet) return Promise.resolve();
   return new Promise((done) => {
     let timer = null;
-    const settle = (e) => { if (timer === null) return; clearTimeout(timer); timer = null;
-      if (e?.type === "error") link.setAttribute("data-annotate-css-failed", "1");
+    const settle = () => { if (timer === null) return; clearTimeout(timer); timer = null;
       link.removeEventListener("load", settle); link.removeEventListener("error", settle); done(); };
     timer = setTimeout(settle, wait);
     link.addEventListener("load", settle); link.addEventListener("error", settle);
   });
 }
+
+/** M-5861: the stylesheet ahead of the first 「標註」, when a viewer that can quote opens. */
+export function prepareAnnotate(doc = typeof document !== "undefined" ? document : null) { linkAnnotateCss(doc); }
 
 /**
  * The editor, inside the viewer's dialog. `src`, `name`: the picture. `targets`: [{ key, label, quote(file) }] — the first

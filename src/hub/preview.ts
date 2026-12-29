@@ -3,12 +3,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { previewFrameResponse } from "../web-preview.js";
 import { HubStateError } from "./db.js";
 import { PAGE_ENDED, PAGE_LATER, PAGE_SHARE_CSP, PAGE_SHARE_PERMISSIONS, PAGE_WRAPPER_CSP, pageWrapperForFrame } from "../page-share.js";
+import { originOf } from "./device-gate/address.js";
+import type { HubWebAddresses } from "./web-addresses.js";
 import type { HubPreviewShares } from "./preview-shares.js";
 
 export interface HubPreviewSettings { host: string; port: number; origin: string }
 export interface HubPreviewView {
   dashboardOrigin: string; previewOrigin: string | null; bootId: string | null;
-  reasonCode?: "notOffered"; reason?: string;
+  reasonCode?: "notOffered" | "notOfferedHere"; reason?: string;
 }
 const record = (v: unknown): Record<string, unknown> | null => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
 
@@ -48,18 +50,36 @@ export function hubPreviewView(webOrigin: string, settings: HubPreviewSettings |
   return Object.freeze(view);
 }
 
+/** Only use Host to select already validated config. The browser also verifies location.origin. */
+export function hubPreviewSelector(primary: Readonly<HubPreviewView>, addresses: HubWebAddresses) {
+  const views = new Map<string, Readonly<HubPreviewView>>([[primary.dashboardOrigin, primary]]);
+  for (const dashboardOrigin of addresses.internal) views.set(dashboardOrigin, { ...primary, dashboardOrigin });
+  for (const { origin: dashboardOrigin, preview } of addresses.external) {
+    views.set(dashboardOrigin, preview && primary.bootId
+      ? { dashboardOrigin, previewOrigin: preview, bootId: primary.bootId }
+      : { dashboardOrigin, previewOrigin: null, bootId: null, reasonCode: "notOfferedHere", reason: "Previews are not offered at this address." });
+  }
+  return (host: string | undefined) => views.get(originOf(host ?? "") ?? "") ?? hubPreviewView(primary.dashboardOrigin, null, "");
+}
+
 /** The configured preview Host serves only the shim and the two share paths. It never handles a session or cookie. */
 export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin: string, bootId: string,
-  current: () => boolean, webAliases: readonly string[] = [], shares?: HubPreviewShares) {
+  current: () => boolean, webAliases: readonly string[] = [], shares?: HubPreviewShares, external: HubWebAddresses["external"] = []) {
   // M-4300: a preview opened from a page on one of the Hub's other addresses is framed there too.
   const response = previewFrameResponse(bootId, [new URL(webOrigin).origin, ...webAliases], { cdn: false });
-  const host = new URL(settings.origin).host;
+  // Each tunnel serves just its own shim. Keep shared pages on the original listener name.
+  const frames = new Map([[settings.origin, response]]);
+  for (const pair of external) {
+    if (pair.preview) frames.set(pair.preview, previewFrameResponse(bootId, [pair.origin], { cdn: false }));
+  }
   const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!current()) { res.writeHead(503, { "Cache-Control": "no-store" }).end(); return; }
-    if (req.method !== "GET" || typeof req.headers.host !== "string" || req.headers.host.toLowerCase() !== host) {
+    const origin = originOf(req.headers.host ?? "");
+    const shim = frames.get(origin ?? "");
+    if (req.method !== "GET" || !shim || (origin !== settings.origin && req.url !== "/frame")) {
       res.writeHead(404, { "Cache-Control": "no-store" }).end(); return;
     }
-    if (req.url === "/frame") { res.writeHead(200, response.headers).end(response.body); return; }
+    if (req.url === "/frame") { res.writeHead(200, shim.headers).end(shim.body); return; }
     const raw = req.url ?? "";
     const wrapper = /^\/p\/([A-Za-z0-9_-]{43})$/.exec(raw);
     const frame = /^\/p\/f\/([A-Za-z0-9_-]{43})$/.exec(raw);

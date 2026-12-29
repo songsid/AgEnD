@@ -448,13 +448,13 @@ export class HubGroupRooms {
       ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? read(db => systemPostLine(db, row)) ?? "", mentions: JSON.parse(row.mentions) as string[],
       ...(row.reply_to ? { replyTo: row.reply_to } : {}), ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
       ...(row.stage === "answered-together" ? { stage: "answered" as const, answeredTogether: row.together_reply ?? undefined } : row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
-      ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id);
-        const total = (a?.total ?? 0)+(b?.total ?? 0), failed = (a?.failed ?? 0)+(b?.failed ?? 0), blocked = (a?.blocked ?? 0)+(b?.blocked ?? 0);
-        const withdrawn = (a?.withdrawn ?? 0)+(b?.withdrawn ?? 0);   // M-4399
-        const ask = a || b ? { total, answered: (a?.answered ?? 0)+(b?.answered ?? 0), working: (a?.working ?? 0)+(b?.working ?? 0), later: (a?.later ?? 0)+(b?.later ?? 0),
+      ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id), gw = this.gatewayProgress(db, row.id);
+        const total = (a?.total ?? 0)+(b?.total ?? 0)+(gw?.total ?? 0), failed = (a?.failed ?? 0)+(b?.failed ?? 0)+(gw?.failed ?? 0), blocked = (a?.blocked ?? 0)+(b?.blocked ?? 0)+(gw?.blocked ?? 0);
+        const withdrawn = (a?.withdrawn ?? 0)+(b?.withdrawn ?? 0)+(gw?.withdrawn ?? 0);   // M-4399
+        const ask = a || b || gw ? { total, answered: (a?.answered ?? 0)+(b?.answered ?? 0)+(gw?.answered ?? 0), working: (a?.working ?? 0)+(b?.working ?? 0)+(gw?.working ?? 0), later: (a?.later ?? 0)+(b?.later ?? 0)+(gw?.later ?? 0),
           ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
           ...(a?.withdrawnBy === "other" || b?.withdrawnBy === "other" ? { withdrawnBy: "other" as const } : {}),   // M-5127
-          ...(total === 1 && (failed === 1 || blocked === 1 || withdrawn === 1) && (a?.reason || b?.reason) ? { reason: (a?.reason || b?.reason)! } : {}) } : undefined;
+          ...(total === 1 && (failed === 1 || blocked === 1 || withdrawn === 1) && (a?.reason || b?.reason || gw?.reason) ? { reason: (a?.reason || b?.reason || gw?.reason)! } : {}) } : undefined;
         // The retained parent records who asked when the answer was queued. Do not infer from this viewer or the
         // delivery's owner: an agent can ask too, and an absent owner's via post uses its agent member as a fallback id.
         const asker = row.answer_to ? db.prepare(`SELECT p.author_id AS id FROM hub_room_posts p
@@ -1100,7 +1100,9 @@ export class HubGroupRooms {
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
       });
       // M-3125: the room takes people's files when this Hub stores files (the 1:1 chat's own attachments-v1 mark).
-      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}) }, me: { id: own.id, role: own.role }, members:ctx.application?members:[...members,...this.externalRoster(db,id)],
+      // M-5858: visible waiting-question ids for group room managers (powers "Withdraw all waiting" snapshot even past 50 rows).
+      const waitingQuestionIds = own.role === "manager" && !room.assistant_for && !ctx.application ? this.waitingQuestionIds(db, id, own) : undefined;
+      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}), ...(waitingQuestionIds !== undefined ? { waitingQuestions: waitingQuestionIds.length, waitingQuestionIds } : {}) }, me: { id: own.id, role: own.role }, members:ctx.application?members:[...members,...this.externalRoster(db,id)],
         settings: {
           ...(own.role==="manager"&&!ctx.application?{external:gateway.candidates(db,id,this.core.now()).map(a=>({id:a.id,name:a.name,tool:a.tool,owner:a.ownerName,approved:!!a.approved}))}:{}),
           allMention: room.all_mention === 1, membersCanAddOwnAgents: room.members_add_own_agents === 1, historyForNew: room.history_for_new,
@@ -1515,6 +1517,104 @@ export class HubGroupRooms {
     for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
     this.emit({ type: "room.changed", roomId, data: { roomId } });
     return { ok: true, withdrawn: done.count };
+  }
+
+  /** M-5858: emit standard `message.updated` events for posts modified by a committed room-admin clean-up transaction. */
+  emitUpdatedPosts(roomId: string, postIds: readonly string[]): void {
+    const rows = this.core.atomic(db => postIds.map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(id, roomId) as PostRow | undefined).filter((r): r is PostRow => !!r));
+    for (const row of rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
+  }
+
+  /** M-5858: external-agent (gateway) progress for a question post so open gateway questions appear in `ask` and Withdraw. */
+  private gatewayProgress(db: DB, parentId: string): RoomMessage["ask"] {
+    const rows = db.prepare("SELECT state, COUNT(*) AS n FROM hub_gateway_questions WHERE parent=? GROUP BY state").all(parentId) as { state: string; n: number }[];
+    if (!rows.length) return undefined;
+    let total = 0, answered = 0, working = 0, later = 0, failed = 0, blocked = 0, withdrawn = 0;
+    for (const r of rows) {
+      total += r.n;
+      if (r.state === "answered") answered += r.n;
+      else if (r.state === "queued") later += r.n;
+      else if (r.state === "sent" || r.state === "admitted" || r.state === "delivered" || r.state === "consumed" || r.state === "uncertain") working += r.n;
+      else if (r.state === "withdrawn") withdrawn += r.n;
+      else if (r.state === "failed") failed += r.n;
+      else blocked += r.n;
+    }
+    return { total, answered, working, later, ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
+      ...(total === 1 && withdrawn === 1 ? { reason: "withdrawn" as const } : total === 1 && failed === 1 ? { reason: "unknown" as const } : total === 1 && blocked === 1 ? { reason: "retired" as const } : {}) };
+  }
+
+  /** M-5858: ordered ids of distinct non-deleted waiting questions visible to `member` in a group room (capped at 500). */
+  private waitingQuestionIds(db: DB, roomId: string, member: MemberRow): string[] {
+    return (db.prepare(`SELECT p.id FROM hub_room_posts p
+      WHERE p.room_id=? AND p.deleted_at IS NULL
+        AND p.sequence>=?
+        AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id), p.sequence)>=?
+        AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=p.answer_to AND original.room_id=p.room_id AND original.sequence>=?))
+        AND (
+          EXISTS(SELECT 1 FROM hub_room_deliveries d WHERE d.parent_id=p.id AND d.state IN ('queued','sent') AND COALESCE(d.reason_code,'')<>'finished-without-answer')
+          OR EXISTS(SELECT 1 FROM hub_room_assistant_calls c WHERE c.parent_id=p.id AND c.state IN ('queued','working'))
+          OR EXISTS(SELECT 1 FROM hub_gateway_questions g WHERE g.parent=p.id AND g.state IN ('queued','sent','admitted','delivered','consumed','uncertain'))
+        )
+      ORDER BY p.sequence ASC LIMIT 500`).all(roomId, member.joined_sequence, member.joined_sequence, member.joined_sequence) as { id: string }[]).map(r => r.id);
+  }
+
+  /**
+   * M-5858: room managers withdraw ONLY the confirmed `questionIds` that are still waiting and visible to them in a
+   * non-archived group room (never newer questions that arrived after the confirm dialog opened). Interactive person
+   * manager only (never AI apps, ordinary members, or non-manager Hub admins). Keeps question text; retires deliveries,
+   * assistant calls and gateway questions via `retireQuestion`; notifies Fleets post-commit; writes one per-question
+   * `room.question-withdrawn` audit row plus one `room.questions-withdrawn-all` row in the same transaction.
+   */
+  async withdrawAllWaiting(ctx: HubRequestContext, roomId: string, input: unknown): Promise<{ ok: true; questions: number; withdrawn: number }> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const body = validated(z.strictObject({ questionIds: z.array(uuid).min(1).max(500) }), input);
+    const uniqueIds = [...new Set(body.questionIds)];
+    const person = await this.who(ctx);
+    const done = this.core.atomic((db, tx) => {
+      const room = this.room(db, roomId);
+      if (room.assistant_for) throw new HubRoomRefusal(403, "denied");
+      const member = this.member(db, roomId, person, true);
+      if (room.archived) throw new HubRoomRefusal(409, "archived");
+      const placeholders = uniqueIds.map(() => "?").join(",");
+      const posts = db.prepare(`SELECT p.* FROM hub_room_posts p
+        WHERE p.room_id=? AND p.deleted_at IS NULL
+          AND p.id IN (${placeholders})
+          AND p.sequence>=?
+          AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id), p.sequence)>=?
+          AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=p.answer_to AND original.room_id=p.room_id AND original.sequence>=?))
+          AND (
+            EXISTS(SELECT 1 FROM hub_room_deliveries d WHERE d.parent_id=p.id AND d.state IN ('queued','sent') AND COALESCE(d.reason_code,'')<>'finished-without-answer')
+            OR EXISTS(SELECT 1 FROM hub_room_assistant_calls c WHERE c.parent_id=p.id AND c.state IN ('queued','working'))
+            OR EXISTS(SELECT 1 FROM hub_gateway_questions g WHERE g.parent=p.id AND g.state IN ('queued','sent','admitted','delivered','consumed','uncertain'))
+          )
+        ORDER BY p.sequence ASC`).all(roomId, ...uniqueIds, member.joined_sequence, member.joined_sequence, member.joined_sequence) as PostRow[];
+      if (!posts.length) throw new HubRoomRefusal(409, "not-open");
+      const sent: { id: string; fleetId: string; roomId: string }[] = [];
+      const changedIds = new Set<string>();
+      let withdrawnCount = 0;
+      const actor = { kind: "person" as const, person: personFromString(person) };
+      for (const post of posts) {
+        const sentRows = db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`)
+          .all(post.id) as { id: string; fleet_id: string }[];
+        for (const d of sentRows) sent.push({ id: d.id, fleetId: d.fleet_id, roomId });
+        const gwWithdrawn = db.prepare("UPDATE hub_gateway_questions SET state='withdrawn' WHERE parent=? AND state IN ('queued','sent','admitted','delivered','consumed','uncertain')").run(post.id).changes;
+        const byOther = !(post.author_kind === "person" && post.author_subject === person);
+        const retiredReplies = retireQuestion(db, post.id, "withdrawn", byOther);
+        withdrawnCount += retiredReplies.length + gwWithdrawn;
+        changedIds.add(post.id);
+        for (const rid of retiredReplies) changedIds.add(rid);
+        this.core.audit(tx, { requestId: ctx.requestId, actor, action: "room.question-withdrawn",
+          result: "completed", reasonCode: "manager", roomId, messageId: post.id });
+      }
+      this.core.audit(tx, { requestId: ctx.requestId, actor,
+        action: "room.questions-withdrawn-all", result: "completed", reasonCode: "manager", roomId });
+      const rows = [...changedIds].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow).filter(Boolean);
+      return { questions: posts.length, count: withdrawnCount, rows, sent };
+    }, this.fence(ctx));
+    if (done.sent.length) void this.agents.withdrawn(done.sent);
+    for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
+    this.emit({ type: "room.changed", roomId, data: { roomId } });
+    return { ok: true, questions: done.questions, withdrawn: done.count };
   }
 
   /**

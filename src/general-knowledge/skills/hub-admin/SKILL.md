@@ -101,6 +101,13 @@ addresses in each list, and links the Hub makes keep using the Hub address.
   this Hub. Each has a switch, **Require email verification** (需要電子郵件驗證). While it's on, a new
   browser first enters the account name and a 6-digit code sent to that account's organization email. The normal sign-in
   comes after that. The browser is then remembered until it goes 90 days unused.
+- **Preview address (optional)** (預覽位址（選填）): for HTML previews through a tunnel, enable the Hub preview port
+  and route a dedicated HTTPS hostname to that port, keeping Host unchanged. Save that address on the corresponding
+  external row. Use only a hostname you control. It receives the preview files.
+  The operator of the preview hostname or tunnel can read previews opened there.
+  Each needs a different hostname from all web, Fleet and other preview addresses. Blank turns previews
+  off there. Reload open tabs after changing it. Shared page links still use the original preview address.
+  Clear these addresses before returning to an older version that does not understand them.
 - **The switch needs Hub email:** Administration → This Hub → Email. Without it, an address can only be added with
   **Add without email verification** (新增，暫不要求電子郵件驗證), and Needs you keeps a reminder until someone chooses.
 - Extra addresses from before this feature are external with the switch off. Nothing changes until you turn it on.
@@ -440,6 +447,7 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
 |---|---|
 | `hub.enabled` | This installation runs a Hub. Set by `agend hub init` or **Set up a Hub**. The Hub's own settings are written by setup and changed on the pages, not by hand: its address in **Settings → Hub → Hub address** on the Hub's computer, its directory and name on the Hub's Administration page. |
 | `hub_member.enabled` | This Fleet may connect to a Hub. Connecting with the Hub address box turns it on by itself; the switch is **Allow this fleet to connect to a Hub**. |
+| `hub_member.room_history` | Agents on this Fleet may read earlier messages in Hub group rooms they belong to (default `true`; switch **Let agents read Hub room history** in **Settings → Hub**). |
 
 ## Limits
 

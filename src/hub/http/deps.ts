@@ -123,6 +123,7 @@ export interface HubHttpDeps {
   hubSettings?: Readonly<Omit<import("../settings-api.js").HubSettingsHttpDeps, "name">>;
   /** M-3887: the host process's own update card ("AgEnD on this Hub"). Absent: 404, and the feature isn't offered. */
   selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
+  previewForHost?: ReturnType<typeof import("../preview.js").hubPreviewSelector>;
   preview?: Readonly<import("../preview.js").HubPreviewView>;
   issuer: HubIssuer;
   /** Re-read on every use: null before HubServer exists and after fence/close — then work is unavailable, never queued. */

@@ -12,6 +12,7 @@ import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
 import { currentHubTxBuffer, hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
+import { HUB_AUDIT_GAP_ACTION, prepareHubAuditGaps, reportHubAuditGaps } from "./removals.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
 export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
@@ -231,6 +232,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     exposure_id, owner_at_event, grant_id, grant_revision, policy_version, content_ref, reason_code, code_id, component_sequence, prev_hash, hash)
     VALUES (@sequence, @id, @at, @request_id, @actor, @action, @result, @message_id, @room_id, @fleet_id, @exposure_id, @owner_at_event,
     @grant_id, @grant_revision, @policy_version, @content_ref, @reason_code, @code_id, @component_sequence, @prev_hash, @hash)`);
+  prepareHubAuditGaps(db);
   const selectHead = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1");
   const upsertHead = db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash");
   const selectContent = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?");
@@ -336,6 +338,9 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     const hash = chainHash(prev.hash, row);
     insert.run({ ...row, hash });
     upsertHead.run(row.sequence, hash);
+    if (record.action !== HUB_AUDIT_GAP_ACTION) reportHubAuditGaps(db, record.at, reasonCode => {
+      write({ id: randomUUID(), sequence: 0, at: record.at, requestId: "-", actor: { kind: "local-host" }, action: HUB_AUDIT_GAP_ACTION, result: "held", policyVersion: record.policyVersion, reasonCode });
+    });
     return row.sequence;
   };
 

@@ -8,9 +8,11 @@ roles: [general, worker, classic]
 
 Look the question up in the index, then relay the short answer in the user's words. The labels below are the English
 UI labels, with the 中文 label where people usually quote it. The Hub is **a preview and off by default**: nothing
-here applies until someone has set up a Hub. Never invent a control that is not listed here, and never state a
+here applies until someone has set up a Hub. Never invent a control that is not listed here, and except for the external links below, never state an
 organization's own Hub address, directory server, group or account: ask the user or their Hub administrator for those.
 What is not built yet is listed under [Not available yet](#not-available-yet); say so instead of guessing.
+
+For “Can I use the Hub from outside?”, call `hub_policy` with `external_addresses: true` in the owner’s own conversation. Give only the returned external links. Where email verification is on, a new browser needs the code sent to the person’s organization email before sign-in. An empty list means no external address is listed. If unavailable, ask the Hub administrator. Never guess an address or promise it is reachable.
 
 For signing in to a person's *own* dashboard (`/web`, codes, the authenticator app), load `web-dashboard`.
 

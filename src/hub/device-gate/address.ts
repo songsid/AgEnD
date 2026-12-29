@@ -82,7 +82,7 @@ export function requestNetwork(remoteAddress: string | undefined, cfConnectingIp
 }
 
 /** `host[:port]` as an https origin (no case, no default port), or null when it isn't a plain host name. */
-function originOf(name: string): string | null {
+export function originOf(name: string): string | null {
   if (!name || name.length > 300 || /[^A-Za-z0-9.:_[\]-]/.test(name)) return null;
   try {
     const url = new URL(`https://${name}`);

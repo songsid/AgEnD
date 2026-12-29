@@ -45,6 +45,7 @@ export function normalizedHubSettings(hub: unknown): Record<string, unknown> {
     ...(h.webAliases === undefined ? {} : { webAliases: h.webAliases }),
     // M-5838: the switches and the office names; an AgEnD that doesn't know them finds another digest and won't start this Hub.
     ...(h.webAliasGates === undefined ? {} : { webAliasGates: h.webAliasGates }),
+    ...(h.webAliasPreviews === undefined ? {} : { webAliasPreviews: h.webAliasPreviews }),
     ...(h.webInternal === undefined ? {} : { webInternal: h.webInternal }),
     directory: Object.fromEntries(DIRECTORY_KEYS.map((k) => [k, d[k]])),
     administrator: { realm: admin.realm, objectId: typeof admin.objectId === "string" ? admin.objectId.toLowerCase() : admin.objectId },

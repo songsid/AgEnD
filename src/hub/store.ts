@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { epoch, hash, person, uuid, identifier, plain, validated, parseStrictJson, HubProtocolError } from "./validation.js";
 import type { HubAuditRecord } from "./types.js";
+import { auditHubRemoval, isHubRemoval } from "./audit/removals.js";
 const pairing = z.strictObject({ id: uuid, owner: person, codeHash: hash.nullable(), expiresAt: epoch,
   fleetId: uuid.nullable(), claimHash: hash.nullable(), fingerprint: hash.nullable(), ownerConfirmed: z.boolean(), adminApproved: z.boolean(),
   approvedBy: person.optional(), state: z.enum(["offered", "pending", "claimed", "revoked"]),
@@ -156,7 +157,10 @@ export class HubTransportStore {
         // The audit callback may reenter before SQLite fires a trigger.
         if (this.owner) this.owner.image = undefined;
         this.options.floor.raise(state.revision);
-        const audited: unknown = this.options.appendAudit({ ...event, id: randomUUID(), sequence: state.revision, policyVersion: state.revocationVersion }, this.db);
+        const record = { ...event, id: randomUUID(), sequence: state.revision, policyVersion: state.revocationVersion };
+        const removal = isHubRemoval(record);
+        if (removal) auditHubRemoval(this.db, record, () => this.options.appendAudit(record, this.db));
+        const audited: unknown = removal ? undefined : this.options.appendAudit(record, this.db);
         if (audited && typeof (audited as { then?: unknown }).then === "function") {
           void Promise.resolve(audited).catch(() => {}); throw new HubProtocolError("uncertain");
         }
