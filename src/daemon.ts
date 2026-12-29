@@ -4055,6 +4055,7 @@ export class Daemon extends EventEmitter {
         }
       }
       this.logger.info({ handoff: entry.id, proof, redeliveries: entry.redeliveries }, "Queued hand-off taken by the CLI");
+      if (meta.human_receipt_id) this.emit("room_contact_consumed", meta.human_receipt_id);
       if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
       if (status) this.emit("message_confirmed", status);
       return;
@@ -8749,6 +8750,7 @@ export class Daemon extends EventEmitter {
     this.observeSafeguardPane(snapshot.state, pane);
     if (this.safeguardHold && snapshot.state === "idle") this.reconcileSafeguard();
     this.noteWorkSeen(snapshot, pane);
+    if (snapshot.state === "working") this.emit("room_contact_work", snapshot.observedAt);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
     if (this.queueStop === "blocked" && typeof pane === "string") this.observeQueueStop(pane, snapshot.state === "idle");
@@ -8808,11 +8810,18 @@ export class Daemon extends EventEmitter {
       // needs the notice. It clears on its authenticate call's result, a new turn, or a restart/stop.
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
-      if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);
+      if (acceptedIdle) {
+        this.emit("room_contact_idle_edge", snapshot.observedAt);
+        this.maybeProxyReplyOnTurnEnd(pane);
+      }
     } else if (snapshot.state === "idle") {
       // #1241: steady idle between edges. A pending confirmation whose window
       // has elapsed is promoted to a real evaluation here — proven idle,
       // not the first output gap.
+      if (!this.pendingWork.hasPendingWork() && !this.safeguardHold && !this.claudeSessionIssue()
+          && !this.workingBackgroundObservation && !this.pasteQueueDepth && !this.currentActivity
+          && (this.backend?.turnEndFromTranscript !== true || this.transcriptTurnState() === "closed"))
+        this.emit("room_contact_idle_confirm", snapshot.observedAt);
       this.maybeConfirmReplyGuardIdle(pane);
     }
 
@@ -14617,6 +14626,7 @@ export class Daemon extends EventEmitter {
         || this.backend?.busyQueueSession?.() !== verdict.queueCheckpoint?.queueSource.sessionId)) {
         return this.failDelivery(verdict, status, "paste", "queue-no-longer-ready");
       }
+      if (!verdict.pasteAttempted) this.emit("room_contact_write", humanAttempt?.current() ? humanAttempt.receiptId : undefined);
       verdict.pasteAttempted = true;
       this.settleUnwrittenRedelivery(verdict);
       const pasteGeneration = this.spawnGeneration;
@@ -14850,6 +14860,8 @@ export class Daemon extends EventEmitter {
         const proof = await this.confirmSubmitted(signature, pasteBaseline);
         if (proof === "submitted") {
           // Enter alone, or the unverified fallback below, is not a queue acknowledgement.
+          if (humanAttempt && verdict.transcriptProof && markerConsumed(verdict.transcriptProof))
+            this.emit("room_contact_consumed", humanAttempt.receiptId);
           if (status && !steer) this.emit("message_cli_stage", { ...status, stage: verdict.transcriptProof && markerConsumed(verdict.transcriptProof) ? "consumed" : "handed" });
           // ✅ native queue accepted — unless it is on record (#3030): then ✅ waits for the turn that takes it.
           if (status && !verdict.handoff) this.emit("message_confirmed", status);

@@ -71,11 +71,15 @@ export class RoomContactRules {
   }
 
   list(instance: string): RoomEntry[] {
-    const rows = this.db.prepare("SELECT route FROM room_contact_entries_v1 WHERE source=? OR target=? ORDER BY route")
-      .all(instance, instance) as { route: string }[];
-    return rows.map(({ route }) => {
+    return RoomContactRules.listStored(this.db, instance);
+  }
+
+  static listStored(db: Database.Database, instance: string): RoomEntry[] {
+    const rows = db.prepare("SELECT route, revision, terms FROM room_contact_entries_v1 WHERE source=? OR target=? ORDER BY route")
+      .all(instance, instance) as { route: string; revision: number; terms: string }[];
+    return rows.map(({ route, revision, terms }) => {
       const [source, sourceGeneration, target, targetGeneration] = JSON.parse(route) as string[];
-      return this.read({ source, sourceGeneration, target, targetGeneration });
+      return { source, sourceGeneration, target, targetGeneration, revision, terms: JSON.parse(terms) as RoomTerm[] };
     }).filter(entry => entry.terms.length > 0);
   }
 
@@ -91,6 +95,8 @@ export class RoomContactRules {
       WHERE revision=excluded.revision-1`).run(key, entry.source, entry.target, entry.revision + 1, JSON.stringify(terms));
     if (!result.changes) throw Error("conflict");
     this.history(entry.source, action, { key, revision: entry.revision + 1, actor, terms });
+    if (action === "use") this.db.prepare("DELETE FROM room_contact_history_v1 WHERE action='use' AND at<?")
+      .run(this.now() - 90 * 86_400_000);
     return this.read(entry);
   }
 
@@ -152,6 +158,29 @@ export class RoomContactRules {
 
   private manage(route: RoomRoute, actor: ContactPerson, auth: RoomAuthority): void {
     if (!auth.current(route) || !auth.managesTarget(route.target, actor)) throw Error("forbidden");
+  }
+
+  /** Editing may change expiry and remove listed writers. Adding anyone requires a new proven request. */
+  adjust(route: RoomRoute, revision: number, actor: ContactPerson, auth: RoomAuthority, id: string,
+    expiresAt: string, keys?: string[]): RoomEntry {
+    return this.db.transaction(() => {
+      this.manage(route, actor, auth);
+      const entry = this.read(route);
+      const term = entry.terms.find(t => t.id === id);
+      if (revision !== entry.revision || !term || !live(term, this.now())) throw Error("conflict");
+      const expiry = Date.parse(expiresAt);
+      if (!(expiry > this.now() && expiry <= this.now() + ROOM_RULE_MS)) throw Error("invalid-grant");
+      if (keys) {
+        if (term.audience.kind !== "people") throw Error("invalid-grant");
+        const people = term.audience.people.filter(p => keys.includes(contactPersonKey(p)));
+        if (!people.length || people.length !== keys.length) throw Error("invalid-grant");
+        term.audience = { kind: "people", people };
+      }
+      term.expiresAt = expiresAt;
+      term.createdBy = actor;
+      term.createdAt = new Date(this.now()).toISOString();
+      return this.save(entry, entry.terms, "adjust", actor);
+    })();
   }
 
   /** Deleting the final term keeps a revision tombstone so a stale card cannot recreate the route. */

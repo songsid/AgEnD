@@ -141,7 +141,7 @@ export class RoomContactTurns {
       if (!state || state.uncertain) return null;
       const rows = this.proven(key, evidence);
       if (!rows?.length) return null;
-      const people = new Map<string, { person: ContactPerson; admin: boolean }>();
+      const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>();
       for (const row of rows) {
         const origin = storedOrigin(row);
         if (!origin) return null;
@@ -156,7 +156,10 @@ export class RoomContactTurns {
             : proof.kind === "platform" && origin.platform === person.platform)
           && proof.actor !== null && proof.actor.user_id === person.userId && proof.actor.adapter_id === person.adapterId
           && currentAdmin?.(proof, person) === true;
-        people.set(id, { person, admin });
+        const first = people.get(id)?.receivedAt;
+        const receivedAt = Number.isFinite(Date.parse(row.created_at)) && (!first || Date.parse(row.created_at) < Date.parse(first))
+          ? row.created_at : first;
+        people.set(id, { person, admin, receivedAt });
       }
       return [...people.values()];
     })();

@@ -5,6 +5,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ContactGrant, ContactHistoryRow, ContactOrigin, ContactOriginClear, ContactPerson, ContactPermissionsWrite, ContactRoomTools, ContactTicket, ContactTicketDecision, ContactVerb } from "./contact-auth-types.js";
 
 export const CONTACT_APPLICATION_TTL_MS = 30 * 60_000;
+export const ROOM_APPLICATION_TTL_MS = 24 * 60 * 60_000;
+const deadline = `created_at + CASE WHEN json_type(ticket_json,'$.room')='object'
+  THEN ${ROOM_APPLICATION_TTL_MS} ELSE ${CONTACT_APPLICATION_TTL_MS} END`;
 /** M-3716: an approved message still queued this long after the decision is announced as approved and queued. */
 export const CONTACT_APPROVAL_NOTICE_WAIT_MS = 2 * 60_000;
 /** M-3716: outbox states of a delivery still on its way to the target. */
@@ -28,13 +31,15 @@ export interface ContactRequest {
   forwards?: readonly string[];
 }
 export interface ContactDecisionAuthority {
+  automaticRoomTerms?: string[];
+  allowRoom?(ticket: ContactTicket, choice: NonNullable<ContactTicketDecision["roomGrant"]>, actor: ContactPerson): string;
   requestContextVersion?: 1;
   rootApprovalTicketId?: string;
   canDecide(target: string, actor: ContactPerson): boolean;
   /** Checks generations, current policy and prior Hub contact restriction. */
   current(request: ContactRequest): boolean;
   /** Synchronous admission using this SAME SQLite connection, within the decision transaction. */
-  admit(request: ContactRequest, ticketId: string): string;
+  admit(request: ContactRequest, ticketId: string, room?: ContactTicket["room"]): string;
 }
 type TicketRow = { id: string; request_json: string; request_hash: string; ticket_json: string };
 export interface ContactStoredPolicy {
@@ -332,7 +337,7 @@ export class ContactAuthStore {
       .all(source, target, correlationId, this.now() - 24 * 60 * 60_000) as TicketRow[];
     return rows.filter(row => !this.retired(row.id)).map(row => this.read(row));   // M-3897: a retired request allows no reply
   }
-  hold(input: ContactRequest): ContactTicket {
+  hold(input: ContactRequest, room?: ContactTicket["room"]): ContactTicket {
     if (!input.operationId || !input.source || !input.target || !input.sourceGeneration || !input.targetGeneration
       || !input.correlationId || Buffer.byteLength(JSON.stringify(input), "utf8") > 96 * 1024) throw Error("invalid-request");
     // Generated correlation/message ids and timestamps do not change retry identity.
@@ -356,12 +361,12 @@ export class ContactAuthStore {
       }
       const now = this.now();
       // Bound accidental tool retry loops without deleting pending decisions or replaying anything.
-      const active = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE created_at>? "
+      const active = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
         + "AND json_extract(ticket_json,'$.state')='pending' AND json_extract(ticket_json,'$.source')=?")
-        .get(now - CONTACT_APPLICATION_TTL_MS, input.source) as { n: number };
+        .get(now, input.source) as { n: number };
       if (active.n >= 32) throw Error("application-capacity");
-      const total = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE created_at>? "
-        + "AND json_extract(ticket_json,'$.state')='pending'").get(now - CONTACT_APPLICATION_TTL_MS) as { n: number };
+      const total = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE " + deadline + ">? "
+        + "AND json_extract(ticket_json,'$.state')='pending'").get(now) as { n: number };
       if (total.n >= 512) throw Error("application-capacity");
       const scoped = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_context_contacts_v1'").get();
       this.db.prepare("DELETE FROM contact_auth_tickets WHERE created_at<?" + (scoped ? " AND id NOT IN (SELECT ticket_id FROM request_context_contacts_v1)" : ""))
@@ -369,11 +374,11 @@ export class ContactAuthStore {
       this.db.exec("DELETE FROM contact_auth_outcome_notices WHERE ticket_id NOT IN (SELECT id FROM contact_auth_tickets)");
       this.db.exec("DELETE FROM contact_auth_approval_notices WHERE ticket_id NOT IN (SELECT id FROM contact_auth_tickets)");
       this.db.prepare("DELETE FROM contact_auth_history WHERE at<?").run(now - 90 * 24 * 60 * 60_000);
-      const ticket: ContactTicket = { ...(input.requestContext ? { requestContext: input.requestContext } : {}), id: `R${randomUUID()}`, revision: 1, scope: "peer.dispatch", state: "pending",
+      const ticket: ContactTicket = { ...(room ? { room } : {}), ...(input.requestContext ? { requestContext: input.requestContext } : {}), id: `R${randomUUID()}`, revision: 1, scope: "peer.dispatch", state: "pending",
         source: input.source, target: input.target, sourceGeneration: input.sourceGeneration, targetGeneration: input.targetGeneration,
         verb: input.verb, origin: structuredClone(input.origin), message: input.message, requestHash: hash,
         correlationId: input.correlationId, resultRecipient: input.resultRecipient,
-        createdAt: new Date(now).toISOString(), expiresAt: new Date(now + CONTACT_APPLICATION_TTL_MS).toISOString(), canDecide: false };
+        createdAt: new Date(now).toISOString(), expiresAt: new Date(now + (room ? ROOM_APPLICATION_TTL_MS : CONTACT_APPLICATION_TTL_MS)).toISOString(), canDecide: false };
       this.db.prepare("INSERT INTO contact_auth_tickets VALUES (?,?,?,?,?,?)")
         .run(ticket.id, key, hash, JSON.stringify(input), JSON.stringify(ticket), now);
       return ticket;
@@ -429,21 +434,21 @@ export class ContactAuthStore {
    * `limit` rows at most; `truncated` says more were pending.
    */
   pendingSnapshot(limit = 1000): { items: ContactTicket[]; truncated: boolean } {
-    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='pending' AND created_at>? ORDER BY created_at DESC,id LIMIT ?")
-      .all(this.now() - CONTACT_APPLICATION_TTL_MS, limit + 1) as TicketRow[];
+    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='pending' AND " + deadline + ">? ORDER BY created_at DESC,id LIMIT ?")
+      .all(this.now(), limit + 1) as TicketRow[];
     const items = rows.slice(0, limit).map(row => JSON.parse(row.ticket_json) as ContactTicket).filter(t => Date.parse(t.expiresAt) > this.now());
     return { items, truncated: rows.length > limit };
   }
   /** M-3693: up to two live pending tickets whose id starts with `prefix` (no write); [] for a prefix that is not an id's. */
   pendingByPrefix(prefix: string): ContactTicket[] {
     if (!/^[A-Za-z0-9-]+$/.test(prefix)) return [];
-    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE substr(id,1,?)=? AND json_extract(ticket_json,'$.state')='pending' AND created_at>?")
-      .all(prefix.length, prefix, this.now() - CONTACT_APPLICATION_TTL_MS) as TicketRow[];
+    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE substr(id,1,?)=? AND json_extract(ticket_json,'$.state')='pending' AND " + deadline + ">?")
+      .all(prefix.length, prefix, this.now()) as TicketRow[];
     return rows.map(row => JSON.parse(row.ticket_json) as ContactTicket).filter(t => Date.parse(t.expiresAt) > this.now()).slice(0, 2);
   }
   pending(): ContactTicket[] {
     this.db.prepare("UPDATE contact_auth_tickets SET ticket_json=json_set(ticket_json,'$.state','expired','$.revision',json_extract(ticket_json,'$.revision')+1) "
-      + "WHERE created_at<=? AND json_extract(ticket_json,'$.state')='pending'").run(this.now() - CONTACT_APPLICATION_TTL_MS);
+      + "WHERE " + deadline + "<=? AND json_extract(ticket_json,'$.state')='pending'").run(this.now());
     return (this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='pending' ORDER BY created_at,id LIMIT 512")
       .all() as TicketRow[]).map(row => this.read(row));
   }
@@ -494,7 +499,7 @@ export class ContactAuthStore {
       .all(source, limit) as Array<TicketRow & { created_at: number }>;
     return rows.map(row => {
       const ticket = JSON.parse(row.ticket_json) as ContactTicket;
-      return ticket.state === "pending" && (Date.parse(ticket.expiresAt) <= this.now() || row.created_at <= this.now() - CONTACT_APPLICATION_TTL_MS)
+      return ticket.state === "pending" && (Date.parse(ticket.expiresAt) <= this.now() || row.created_at <= this.now() - (ticket.room ? ROOM_APPLICATION_TTL_MS : CONTACT_APPLICATION_TTL_MS))
         ? { ...ticket, state: "expired" as const } : ticket;
     });
   }
@@ -529,12 +534,19 @@ export class ContactAuthStore {
       if (ticket.state !== "pending") throw Error("already-decided");
       if (decision.revision !== ticket.revision) throw Error("conflict");
       if (decision.decision !== "approve-once" && decision.decision !== "decline") throw Error("invalid-decision");
+      if (ticket.room && decision.grant || decision.roomGrant && (!ticket.room || !authority.allowRoom || decision.decision !== "approve-once"))
+        throw Error("invalid-grant-origin");
       ticket.decidedAt = new Date(this.now()).toISOString(); ticket.decidedBy = actor; ticket.revision++;
       if (decision.decision === "decline") ticket.state = "declined";
       else {
         if (!authority.current(request)) throw Error("stale-generation");
         // An administrator approval (including a standing grant) endorses this delivery.
         // Keep its original origin on the ticket/source; do not merge it into the receiving agent.
+        if (automatic && ticket.room && authority.automaticRoomTerms) {
+          ticket.grantIds = authority.automaticRoomTerms;
+          ticket.grantId = ticket.grantIds[0];
+        }
+        if (decision.roomGrant) ticket.grantIds = [authority.allowRoom!(ticket, decision.roomGrant, actor)];
         if (decision.grant) {
           const choice = decision.grant;
           if (!["human", "mixed"].includes(request.origin.kind) || !request.origin.people.length || request.origin.people.length > 16
@@ -556,7 +568,7 @@ export class ContactAuthStore {
           // writePolicy assigns fresh ids to appended rows; reference the persisted images.
           ticket.grantIds = saved.grants.slice(previous.grants.length).map(grant => grant.id);
         }
-        ticket.deliveryId = authority.admit(request, ticket.id);
+        ticket.deliveryId = ticket.room ? authority.admit(request, ticket.id, ticket.room) : authority.admit(request, ticket.id);
         ticket.state = "approved";
         if (authority.rootApprovalTicketId) ticket.rootApprovalTicketId = authority.rootApprovalTicketId;
       }
@@ -574,6 +586,7 @@ export class ContactAuthStore {
       if (ticket.state !== "pending") return ticket;
       const request = JSON.parse(row.request_json) as ContactRequest;
       request.origin = normalizeContactOrigin(request.origin);
+      if (ticket.room) return undefined;
       const grants = this.matchingGrants(request), grant = grants[0];
       if (!grant || !grants.every(row => authority.canDecide(request.target, row.createdBy))) return undefined;
       const next = this.decide(id, { revision: ticket.revision, decision: "approve-once" }, grant.createdBy,

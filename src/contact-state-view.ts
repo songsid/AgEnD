@@ -9,6 +9,7 @@ import { shortContactTicketId } from "./contact-change-proposals.js";
 import { CONTACT_DELIVERY_IN_FLIGHT } from "./contact-auth-store.js";
 
 export interface ContactStateHost {
+  roomEntries?(name: string): import("./room-contact-rules.js").RoomEntry[];
   store: {
     /** No write (Prism #4436 P2-2): the ordinary list marks expired tickets and bumps their revision. */
     pendingSnapshot(limit?: number): { items: ContactTicket[]; truncated: boolean };
@@ -45,7 +46,7 @@ export function contactStateView(host: ContactStateHost, filter: { agent?: strin
       const approvers = host.store.policy(t.target).approvers ?? [];
       held.push({
         ticket_id: t.id, short_id: shortContactTicketId(t.id), from: label(t.source), to: label(t.target), verb: t.verb,
-        origin: { kind: t.origin.kind, people: t.origin.people.map(person) },
+        origin: t.room ? { kind: "turn", people: t.room.participants?.map(p => person(p.person)) ?? [] } : { kind: t.origin.kind, people: t.origin.people.map(person) },
         decides: approvers.length ? approvers.map(person) : [host.roomMode(t.target) ? "an admin of the room" : "a fleet admin"],
         expires_at: t.expiresAt, revision: t.revision,
         current: t.targetGeneration === host.generation(t.target) && t.sourceGeneration === host.generation(t.source),
@@ -70,6 +71,7 @@ export function contactStateView(host: ContactStateHost, filter: { agent?: strin
 
   // Only origins that restrict, by the gate's own rule (#4555 F1): one non-admin person holds the agent too.
   const retained_origins = names.flatMap(name => {
+    if (host.roomMode(name) === "restricted" && host.roomEntries) return [];
     const origin = host.store.origin(name);
     return origin && host.restricts(name) ? [{ agent: label(name), target: name, kind: origin.kind, people: origin.people.map(person), chain: origin.chain.map(label) }] : [];
   });
@@ -77,6 +79,11 @@ export function contactStateView(host: ContactStateHost, filter: { agent?: strin
   return {
     held, ...(snapshot.truncated ? { held_truncated: "More messages are held than listed; the admin sees all on Fleet › Authorizations." } : {}),
     grants, rooms, retained_origins,
+    ...(host.roomEntries ? { room_rules: names.flatMap(name => (host.roomEntries?.(name) ?? [])
+      .filter(entry => filter.agent || entry.target === name).flatMap(entry => entry.terms.map(term => ({
+        target: entry.target, from: entry.source, grant_id: term.id, verbs: term.verbs, expires_at: term.expiresAt,
+        remaining_uses: term.remainingUses, audience: term.audience.kind === "everyone" ? "everyone" : term.audience.people.map(person),
+      })))) } : {}),
     how_to: [
       "Approve or decline a held message: propose_contact_change { kind: 'ticket-decision', ticket_id (the short_id works), decision }. An admin confirms the card.",
       "Change or revoke a rule: propose_contact_change { kind: 'grant-adjust' | 'grant-revoke', target, grant_id }.",

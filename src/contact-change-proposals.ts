@@ -32,6 +32,7 @@ export const ProposeContactChangeArgs = z.strictObject({ change: z.strictObject(
 /** M-3693: contact_state's arguments — read-only; `agent` narrows to what involves that agent or room. */
 export const ContactStateArgs = z.strictObject({ agent: z.string().min(1).max(160).optional() });
 export interface ContactChangeHost {
+  roomEntries?(name: string): import("./room-contact-rules.js").RoomEntry[];
   service: ContactAuthService;
   label?(target: string): string;
   timeZone?(): string;
@@ -119,6 +120,7 @@ export function prepareContactChange(raw: unknown, host: ContactChangeHost): Pre
   } else {
     if (input.revision !== undefined && input.revision !== policy.revision) throw Error("conflict");
     if (input.kind === "origin-clear") {
+      if (mode === "restricted" && host.roomEntries) throw Error("contact-proposal-no-origin");
       // Only an origin that holds the agent, by the contact gate's own rule (#4555 F1: one non-admin person holds it too).
       const origin = store.origin(target);
       if (!origin || !host.service.needsApplication(target)) throw Error("contact-proposal-no-origin");
@@ -132,6 +134,17 @@ export function prepareContactChange(raw: unknown, host: ContactChangeHost): Pre
       payload = { revision: policy.revision, mode: input.mode };
       summary.push(t("contactProposal.mode", t(`contactProposal.${mode}`), t(`contactProposal.${input.mode}`)), t("contactProposal.modeWarning"), ...(input.mode === "restricted" && mode !== "restricted" ? [t("contactProposal.historyNote")] : []), t("contactProposal.guardNote"));
     } else {
+      const entry = host.roomEntries?.(target).find(e => e.target === target && e.terms.some(t => t.id === input.grant_id));
+      if (entry) {
+        if (input.kind !== "grant-revoke") throw Error("invalid-grant");
+        const term = entry.terms.find(t => t.id === input.grant_id)!;
+        pins.set(entry.source, entry.sourceGeneration);
+        payload = { revision: policy.revision, roomEdit: { action: "withdraw", source: entry.source,
+          id: term.id, ruleRevision: entry.revision } };
+        summary.push(t("contactProposal.sourceType", typed(entry.source, term.verbs)),
+          term.audience.kind === "everyone" ? t("contactHeld.allMembers") : term.audience.people.map(personName).join(", "),
+          t("contactProposal.until", when(term.expiresAt)), t("contactProposal.revoke"));
+      } else {
       const row = policy.grants.find(g => g.id === input.grant_id);
       if (!row) throw Error("not-found");
       pins.set(row.source, host.generation(row.source));
@@ -146,6 +159,7 @@ export function prepareContactChange(raw: unknown, host: ContactChangeHost): Pre
       summary.push(t("contactProposal.rule", beforeCjk(personName(row.person))), t("contactProposal.sourceType", typed(row.source, row.verbs)),
         ...(input.kind === "grant-revoke" ? [t("contactProposal.revoke")] : [t("contactProposal.until", when(input.expires_at)), ...(input.remaining_uses === null ? [] : [t("contactProposal.uses", input.remaining_uses)])]), t("contactProposal.boundary"));
     }
+  }
   }
   if (input.kind === "grant-adjust" && Date.parse(input.expires_at) <= Date.now()
     || input.kind === "ticket-decision" && input.grant && Date.parse(input.grant.expiresAt) <= Date.now()) throw Error("invalid-grant");

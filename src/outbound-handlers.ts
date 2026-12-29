@@ -184,7 +184,9 @@ export interface OutboundContext {
   /** Existing one-to-one/room answer hook; null keeps ordinary routing. */
   hubReport?(input: { correlationId: string; caller: string; text: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope; extras?: HubReportExtras }): Promise<HubReportOutcome> | null;
   /** Persist a cross-instance action before its MCP call is acknowledged. */
+  captureRoomTurn?(source: string): import("./room-contact-turns.js").RoomFence | undefined;
   admitDurableDelivery?(input: {
+    roomTurn?: import("./room-contact-turns.js").RoomFence;
     operationId: string;
     sourceDaemonBootId?: string;
     sourceInstance: string;
@@ -507,6 +509,7 @@ export function externalSessionHost(ctx: Pick<OutboundContext, "fleetConfig" | "
 }
 
 const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
+  const roomTurn = ctx.captureRoomTurn?.(meta.instanceName);
   const v = validateArgs(SendToInstanceArgs, rawArgs, "send_to_instance");
   if (!v.ok) { respond(null, v.error); return; }
   const { instance_name: targetName, message, forwards, steer, request_kind: reqKind, requires_reply, task_summary, working_directory, branch, correlation_id: parsedCorrelationId } = v.data;
@@ -687,6 +690,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
         // an equivalent server-side key so non-MCP agents remain supported.
         operationId: operationId!,
         sourceDaemonBootId: meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName),
+        ...(roomTurn ? { roomTurn } : {}),
         sourceInstance: meta.instanceName,
         targetInstance: targetInstanceName,
         targetSession,
@@ -2392,6 +2396,7 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond, meta) => {
 };
 
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
+  const roomTurn = ctx.captureRoomTurn?.(meta.instanceName);
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
   const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
@@ -2471,6 +2476,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
         const receipt = ctx.admitDurableDelivery({
           operationId: operationId!,
           sourceDaemonBootId: meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName),
+        ...(roomTurn ? { roomTurn } : {}),
           sourceInstance: meta.instanceName,
           targetInstance: hostInstance,
           targetSession: targetName,

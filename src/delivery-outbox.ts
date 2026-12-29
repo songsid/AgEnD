@@ -37,6 +37,8 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { t } from "./locale.js";
 import type { QueueResumePolicy } from "./delivery-queue-evidence.js";
+import { RoomContactRules } from "./room-contact-rules.js";
+import { RoomContactFlow } from "./room-contact-flow.js";
 import { ContactAuthStore } from "./contact-auth-store.js";
 import { FleetDoorOperationStore } from "./fleet-door-operations.js";
 import { RequestContextStore, requestContextDigest, requestContextJson } from "./request-context-store.js";
@@ -718,6 +720,12 @@ export class DeliveryOutbox extends EventEmitter {
   private readonly db: Database.Database;
   private workingStateJournal?: WorkingStateJournal;
   private recoveryStore?: WorkingRecoveryStore;
+  roomEntries(name: string) {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_contact_entries_v1'").get()) return [];
+    return RoomContactRules.listStored(this.db, name);
+  }
+  private roomFlow?: RoomContactFlow;
+  get roomContacts(): RoomContactFlow { return this.roomFlow ??= new RoomContactFlow(this.db, this.contactAuthorizations); }
   private contactAuthStore?: ContactAuthStore;
   /** Shares the outbox transaction: approval cannot commit without its exact delivery. */
   get contactAuthorizations(): ContactAuthStore { return this.contactAuthStore ??= new ContactAuthStore(this.db); }

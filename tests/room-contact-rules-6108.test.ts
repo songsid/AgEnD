@@ -1,3 +1,5 @@
+import { roomCard } from "../src/room-contact-card.js";
+import { RoomContactFlow } from "../src/room-contact-flow.js";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContactAuthStore } from "../src/contact-auth-store.js";
@@ -203,4 +205,92 @@ it("rolls the entire conversion back on failure and never imports an obsolete ge
   rules.migrate("room", "room-one", () => "replacement");
   migrate();
   expect(rules.list("room")).toEqual([]);
+});
+
+function wired() {
+  const f = fixture();
+  const flow = new RoomContactFlow(f.db, f.store, f.clock);
+  const deliver = vi.fn(() => "delivery");
+  const service = new ContactAuthService({ store: f.store, restricted: () => true, hubRestricted: () => false,
+    generation, adminOf: (_, p) => p.userId === owner.userId, defaultApprovers: () => [owner],
+    delivered: () => false, changed: vi.fn(), admit: deliver, roomContext: () => ({ flow, generation, authority }) });
+  function send(operationId: string, turn: ReturnType<typeof f.turn>) {
+    return service.requireApplication({ operationId, source: "room", target: "worker", verb: "send_to_instance",
+      message: "Review the timetable", correlationId: operationId, payload: {}, resultRecipient: "room" }, turn);
+  }
+  return { ...f, flow, service, send, deliver };
+}
+
+it("holds damaged evidence as a pending ticket even with a rule for everyone", () => {
+  const f = wired();
+  f.rules.allow(request, 0, "everyone", owner, authority);
+  const key = f.turn([alice, owner], ["guest", "admin"]);
+  f.db.exec("UPDATE human_delivery_receipts SET origin_json='{'");
+  expect(() => f.send("broken", key)).toThrow(ContactHeldError);
+  const [ticket] = f.store.pending();
+  expect(ticket.room?.participants).toBeNull();
+  expect(() => f.service.decide(ticket.id, { decision: "approve-once", revision: 1,
+    roomGrant: { audience: "everyone", ruleRevision: 1 } }, owner)).toThrow("invalid-grant-origin");
+  expect(f.deliver).not.toHaveBeenCalled();
+});
+
+it("uses the original people after idle, settles once and holds an unlisted writer in a later turn", () => {
+  const f = wired();
+  expect(() => f.send("first", f.turn([alice]))).toThrow(ContactHeldError);
+  const [ticket] = f.store.pending();
+  const second = f.turn([bob]);
+  const decision = { decision: "approve-once", revision: 1, roomGrant: { audience: "people", ruleRevision: 0 } } as const;
+  expect(() => f.service.decide(ticket.id, decision, alice)).toThrow("forbidden");
+  expect(f.service.decide(ticket.id, decision, owner).state).toBe("approved");
+  expect(f.rules.read(request).terms[0].audience).toEqual({ kind: "people", people: [alice] });
+  expect(f.send("first", second)).toBe("delivery");
+  expect(f.deliver).toHaveBeenCalledTimes(1);
+  expect(() => f.send("second", second)).toThrow(ContactHeldError);
+  expect(f.send("third", f.turn([alice]))).toBe("delivery");
+  expect(() => f.send("fourth", f.turn([alice, bob]))).toThrow(ContactHeldError);
+  expect(f.send("fifth", f.turn([owner], ["admin"]))).toBe("delivery");
+});
+
+it("rolls back a room-wide approval on failed outbox admission, then enforces the saved revision", () => {
+  const f = wired();
+  expect(() => f.send("hold", f.turn([alice, bob]))).toThrow(ContactHeldError);
+  const [ticket] = f.store.pending();
+  const decision = { decision: "approve-once", revision: 1, roomGrant: { audience: "everyone", ruleRevision: 0 } } as const;
+  f.deliver.mockImplementationOnce(() => { throw Error("offline"); });
+  expect(() => f.service.decide(ticket.id, decision, owner)).toThrow("offline");
+  expect(f.rules.list("worker")).toEqual([]);
+  expect(f.store.pending()).toHaveLength(1);
+  f.service.decide(ticket.id, decision, owner);
+  expect(f.send("other", f.turn([person("another")]))).toBe("delivery");
+  expect(() => f.rules.withdraw(request, 0, owner, authority)).toThrow("conflict");
+  f.rules.withdraw(request, 1, owner, authority);
+  expect(() => f.send("revoked", f.turn([alice]))).toThrow(ContactHeldError);
+});
+
+it("holds a stale tool call for 24 hours and keeps the old half-hour deadline for legacy requests", () => {
+  const f = wired();
+  const stale = f.turn([owner], ["admin"]);
+  f.turn([alice]);
+  expect(() => f.send("stale", stale)).toThrow(ContactHeldError);
+  const [ticket] = f.store.pending();
+  expect(ticket.room?.participants).toBeNull();
+  const legacy = f.store.hold({ ...request, operationId: "legacy", origin: ticket.origin, message: "Earlier",
+    correlationId: "legacy", payload: {}, resultRecipient: "room" });
+  f.advance(30 * 60_000);
+  expect(f.store.pending().map(t => t.id)).toEqual([ticket.id]);
+  expect(f.store.get(legacy.id)?.state).toBe("expired");
+  f.advance(23.5 * 3_600_000);
+  expect(f.store.pending()).toEqual([]);
+});
+
+it("shows identity and intake time, never grants from a truncated list", () => {
+  const show = (people: ContactPerson[]) => roomCard({ ruleRevision: 0,
+    participants: people.map(person => ({ person, receivedAt: "2026-01-02T03:04:05.000Z" })) }, "Worker", () => "dashboard");
+  const small = show([alice, bob]);
+  expect(small.choices.map(c => c.action)).toEqual(["approve", "people", "everyone", "decline"]);
+  expect(small.detail).toContain("2026-01-02 03:04 UTC");
+  expect(small.detail).toContain("discord · a");
+  const large = show(Array.from({ length: 80 }, (_, i) => person(String(i))));
+  expect(large.choices.map(c => c.action)).toEqual(["approve", "decline"]);
+  expect(large.detail).toContain("dashboard");
 });
