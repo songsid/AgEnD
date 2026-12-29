@@ -1355,7 +1355,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   //     change of NUDGE_PX or less is no move while typing (M-3265: 注音 nudges the view on every key while candidates show).
   //     The keyboard coming up (a keyboard shorter) and a turn (a new width) are followed at once (#4026).
   //  3. Mid-composition the box is never under the keyboard or its candidate bar: a view that got shorter is followed (#4057
-  //     M-3244); the shell grows back only after compositionend.
+  //     M-3244); the shell grows back only after compositionend, or once a keyboard's height has come back and holds
+  //     (M-5877: iOS can drop a composition without its end).
   //  4. With an IME, a character is not a move: growing back by a bar's height after a composition waits IME_GROW_HOLD_MS
   //     (2 s), so the next character's bar comes first; when typing stops it goes back once (M-3265).
   //  5. With the keyboard up the shell is the view itself (no band between the box and the keyboard: M-3111), and the
