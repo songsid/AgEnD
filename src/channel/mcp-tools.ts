@@ -73,7 +73,7 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Use a room ID from hub_room_list. Group owner posts need a verified receipt_id under 24h. Uncertain may be committed: never resend as a fresh call. Group mention/depth/rate limits apply."],
   ["hub_offer_policy", schemas.HubOfferPolicyArgs,
     "Offer two policies in your Fleet chat. AgEnD adds Always ask me first; an admin chooses."],
-  ["hub_policy", schemas.HubPolicyArgs, "Read your saved Hub sharing policy."],
+  ["hub_policy", schemas.HubPolicyArgs, "Read your saved Hub sharing policy. With external_addresses: true, read only the connected Hub’s external addresses and email verification flags."],
   ["hub_set_intro", schemas.HubSetIntroArgs,
     "Set your Hub introduction: ≤50 visible characters, five changes/UTC day; empty clears. Owner edits also apply (last write wins). Compatible Hub required. If uncertain, check the Hub; never resend as new."],
   ["hub_room_history",schemas.HubRoomHistoryArgs,

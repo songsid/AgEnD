@@ -125,6 +125,7 @@ export interface HubServerOptions {
   companyJoin?: HubCompanyJoin;
   /** web-origin-v1 (M-2901): this Hub's current web address, signed for the one Fleet this link authenticated. */
   webOrigin?(fleetId: string): HubWebOriginStatement;
+  readonly externalAddresses?: import("./types.js").HubExternalLinks;
   /**
    * M-4183 owner-manage-v1: one owner call. `after` runs once the result was sent (or 1 s at most): an authorization
    * refresh that reconnects every Fleet must not swallow the reply that reports it.
@@ -287,6 +288,7 @@ export class HubServer {
         payload: { selectedVersion: 1, hubId: this.options.hubId, fleetId: context.fleetId, linkEpoch: context.linkEpoch, revocationVersion,
           // Only to a member that asked: an older member's strict welcome schema refuses the field.
           ...(features.has("welcome-caps-v1") ? { capabilities: [...offered] } : {}),
+          ...(features.has("external-addresses-v1") && this.options.externalAddresses ? { externalAddresses: this.options.externalAddresses } : {}),
           ...(features.has("welcome-caps-v1") && features.has(HUB_WEB_ORIGIN_CAPABILITY) && this.options.webOrigin ? { webOrigin: this.options.webOrigin(context.fleetId) } : {}) } }); return;
     }
     if (frame.type === "hello" || frame.linkEpoch !== context.linkEpoch) throw new HubProtocolError("stale");

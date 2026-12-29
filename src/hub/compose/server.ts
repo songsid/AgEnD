@@ -816,6 +816,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           if (fleetId) http.memberClosed?.(fleetId);
         },
         // M-2901: a connected Fleet learns where this Hub's pages are now (web-origin.ts), signed for its own link.
+        // Explicit projection: no internal addresses, preview destinations or other settings.
+        externalAddresses: settings.webAddresses.external.map(({ origin, verify }) => ({ origin, emailVerification: verify === "on" })),
         webOrigin: (fleetId) => signHubWebOrigin({ hubId: settings.hubId, issuerKeyId: identity.issuerKeyId, fleetId, memberOrigin: settings.memberOrigin },
           settings.webOrigin, settings.webAddressRevision, issuerKey),
       });
