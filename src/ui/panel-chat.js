@@ -2,7 +2,7 @@ import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { TopNotice } from "/assets/top-notice.js";
 import { stripText } from "/assets/strip-text.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
-import { keepsPage } from "/assets/keyboard-move.js";
+import { liftOf } from "/assets/keyboard-move.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
@@ -1402,8 +1402,8 @@ function threadEntry(name, doc) {
   e.thread = thread;
   return e;
 }
-/** Reply puts the cursor in the box. Where the page stays put as the keyboard comes, the phone isn't to scroll it there (M-5877). */
-const focusForReply = (field) => (field && keepsPage(field) ? field.focus({ preventScroll: true }) : field?.focus());
+/** Reply puts the cursor in the box. Where the app lifts the box itself, the phone isn't to scroll the page to it (M-5877); else that scroll is what shows the box. */
+const focusForReply = (field) => (field && liftOf(field) ? field.focus({ preventScroll: true }) : field?.focus());
 /** While a thread is shown: what it follows. Returns what lets it all go. */
 function follow(name, thread) {
   // #1630: the server-emoji list is read once a message shows a tag; when it arrives, those messages are drawn again.
