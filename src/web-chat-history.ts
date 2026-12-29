@@ -1066,8 +1066,8 @@ export class WebChatHistory {
   recentUserMessageCount(instance: string, windowMs = 7 * 86_400_000, cap = 10, now = Date.now()): number {
     if (!instance || cap <= 0 || windowMs <= 0) return 0;
     const cutoff = now - windowMs;
-    const isTypedHuman = (m: { role?: unknown; delivery?: unknown; character?: unknown; click?: unknown }) =>
-      m.role === "user" && m.delivery !== "failed" && !m.character && !m.click;
+    const isTypedHuman = (role: unknown, delivery: unknown, character: unknown, click: unknown) =>
+      role === "user" && delivery !== "failed" && !character && !click;
     let count = 0;
     const window = this.byInstance.get(instance)?.messages ?? [];
     let crossedCutoff = false;
@@ -1075,7 +1075,7 @@ export class WebChatHistory {
       const m = window[i]!;
       const ms = Date.parse(m.ts);
       if (Number.isFinite(ms) && ms < cutoff) { crossedCutoff = true; break; }
-      if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(m)) {
+      if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(m.role, m.delivery, m.character, m.click)) {
         count++;
         if (count >= cap) return count;
       }
@@ -1089,7 +1089,7 @@ export class WebChatHistory {
         const l = arch.lines[i]!;
         const ms = typeof l.ts === "string" ? Date.parse(l.ts) : NaN;
         if (Number.isFinite(ms) && ms < cutoff) return count;
-        if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(l)) {
+        if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(l.role, l.delivery, l.character, l.click)) {
           count++;
           if (count >= cap) return count;
         }
