@@ -115,17 +115,17 @@ describe("M-3015 resumable sharing", () => {
     expect((await w.change(true, 0)).status).toBe(503);
     expect(w.r.store.read().revocationVersion).toBe(0);
   });
-  it("commits the authorization version before refreshing links, without refreshing a rolled-back pause", async () => {
+  it("commits the authorization version before refreshing links, without refreshing a rolled-back resume", async () => {
     const w = await world(), before = w.r.store.read().revocationVersion;
     const refresh = vi.fn(() => {
       expect(w.r.db.inTransaction).toBe(false);
       expect(w.r.store.read().revocationVersion).toBe(before + refresh.mock.calls.length);
     });
     w.r.httpDeps.refreshAuthorization = refresh;
-    w.r.setAuditFails(true, "exposure.paused"); expect((await w.change(true, 0)).status).toBe(500);
-    expect(refresh).not.toHaveBeenCalled(); expect(w.r.store.read().revocationVersion).toBe(before);
-    w.r.setAuditFails(false);
     expect((await w.change(true, 0)).status).toBe(200); expect(refresh).toHaveBeenCalledTimes(1);
+    w.r.setAuditFails(true, "exposure.resumed"); expect((await w.change(false, 1)).status).toBe(500);
+    expect(refresh).toHaveBeenCalledTimes(1); expect(w.r.store.read().revocationVersion).toBe(before + 1);
+    w.r.setAuditFails(false);
     expect((await w.change(false, 1)).status).toBe(200); expect(refresh).toHaveBeenCalledTimes(2);
   });
   it("rechecks the operational Resume proof after the transport audit and before publishing its own version", async () => {

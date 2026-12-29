@@ -17,7 +17,7 @@ function hub() {
   const db = new Database(":memory:"); open.push(db);
   applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
   db.exec("CREATE TABLE access(id TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO access VALUES('a','active'),('b','active')");
-  const uow = createHubUnitOfWork(db), audit = createHubAudit(db, { contentKey: randomBytes(32) } as never);
+  const uow = createHubUnitOfWork(db), audit = createHubAudit({ db, contentKey: randomBytes(32) });
   const record = (action: string, at = 10): HubAuditRecord => ({ id: randomUUID(), sequence: 0, at, requestId: "r-1", actor: { kind: "local-host" }, action, result: "completed", policyVersion: 0 });
   /** Take access away as the Hub does: the change, then its record, in one transaction. */
   const remove = (id: string, action = "device.removed", at = 10) => uow.atomic(tx => {

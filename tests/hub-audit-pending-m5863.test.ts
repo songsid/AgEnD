@@ -17,15 +17,15 @@ function hub() {
 }
 const person = { realm: "corp", objectId: "00000001-0000-4000-8000-000000000000" };
 const ended = (over: Partial<HubPendingEvent<"session.expired">> = {}): HubPendingEvent =>
-  ({ action: "session.expired", reason: "idle-limit", channel: "schedule", actor: { kind: "system" }, at: 1_000, targetId: randomUUID(), ...over });
+  ({ action: "session.expired", reason: "idle-limit", channel: "schedule", actor: { kind: "system" }, at: 1_000, targetPerson: person, ...over });
 
 describe("an event that waits for the recorder", () => {
   it("is stored with the listed fields only, under an id of its own", () => {
     const h = hub(), targetId = randomUUID();
-    expect(h.add(ended({ targetId, actor: { kind: "person", person } }))).toBe(true);
+    expect(h.add({ action: "device.ended", reason: "address-removed", channel: "host", actor: { kind: "local-host" }, at: 1_000, targetId, targetPerson: person })).toBe(true);
     const [row] = h.rows();
-    expect(row).toEqual({ sequence: 1, id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: 1_000, action: "session.expired", reason: "idle-limit", channel: "schedule",
-      actor_kind: "person", actor_id: "corp/00000001-0000-4000-8000-000000000000", target_kind: "session", target_id: targetId, target_person: null, affected: 1, once_key: null });
+    expect(row).toEqual({ sequence: 1, id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: 1_000, action: "device.ended", reason: "address-removed", channel: "host",
+      actor_kind: "local-host", actor_id: null, target_kind: "device", target_id: targetId, target_person: "corp/00000001-0000-4000-8000-000000000000", affected: 1, once_key: null });
     expect(row!.id).not.toBe(targetId);
   });
   it("goes with its change: a rollback leaves none, and outside a transaction it is refused", () => {
@@ -63,14 +63,17 @@ describe("what never gets in", () => {
   });
   it("a name that nobody verified: 'unknown' carries none, whatever comes with it", () => {
     const h = hub();
-    h.add(ended({ actor: { kind: "unknown", person, name: SECRET } as never }));
+    h.add(ended({ targetPerson: undefined, actor: { kind: "unknown", person, name: SECRET } as never }));
     expect(h.rows()[0]).toMatchObject({ actor_kind: "unknown", actor_id: null });
     expect(JSON.stringify(h.rows())).not.toContain(SECRET);
     expect(JSON.stringify(h.rows())).not.toContain(person.objectId);
   });
   it("a settings event has no target", () => {
     const h = hub();
-    expect(() => h.add({ action: "settings.email-changed", reason: "server", channel: "web", actor: { kind: "person", person }, at: 1, targetId: randomUUID() })).toThrow("invalid target");
+    const change = { action: "settings.email-changed", reason: "server", channel: "web", actor: { kind: "person", person }, at: 1 } as const;
+    expect(() => h.add({ ...change, targetId: randomUUID() })).toThrow("invalid target");
+    expect(() => h.add({ ...change, targetPerson: person })).toThrow("invalid target");
+    expect(() => h.add(ended({ targetId: randomUUID() })), "a session's id").toThrow("invalid target");
   });
 });
 

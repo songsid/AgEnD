@@ -36,8 +36,10 @@ export interface HubPendingEvent<A extends HubPendingAction = HubPendingAction> 
   channel: HubPendingChannel;
   actor: HubPendingActor;
   at: number;
-  /** The row this is about (a session's or a device's own id, never its token or pass). Settings have none. */
+  /** A device's own id, never its pass. A session has none here: its id opens nothing, but it isn't for a log either (Fable). */
   targetId?: string;
+  /** The person this happened to, when the server knows it: whose session or device it was. Never a typed name. */
+  targetPerson?: PersonKey;
   /** How many were affected, when one change ends many. */
   count?: number;
   /** The same change seen twice is stored once: a key of the change itself, e.g. the operation id of a settings decision. */
@@ -88,11 +90,13 @@ export function appendHubPendingEvent<A extends HubPendingAction>(db: Database.D
   if (!Number.isSafeInteger(event.at) || event.at < 0) refuse("time");
   const affected = event.count ?? 1;
   if (!Number.isSafeInteger(affected) || affected < 1) refuse("count");
-  if (event.targetId !== undefined && (spec.target === "settings" || !UUID.test(event.targetId))) refuse("target");
+  if (event.targetId !== undefined && (spec.target !== "device" || !UUID.test(event.targetId))) refuse("target");
+  if (event.targetPerson !== undefined && spec.target === "settings") refuse("target");
   if (event.once !== undefined && !UUID.test(event.once)) refuse("change key");
-  const written = db.prepare(`INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, actor_id, target_kind, target_id, affected, once_key)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(once_key) DO NOTHING`).run(randomUUID(), event.at, event.action, event.reason, event.channel,
-    event.actor.kind, event.actor.kind === "person" ? personKeyString(event.actor.person) : null, spec.target, event.targetId ?? null, affected,
+  const written = db.prepare(`INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, actor_id, target_kind, target_id, target_person, affected, once_key)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(once_key) DO NOTHING`).run(randomUUID(), event.at, event.action, event.reason, event.channel,
+    event.actor.kind, event.actor.kind === "person" ? personKeyString(event.actor.person) : null, spec.target, event.targetId ?? null,
+    event.targetPerson ? personKeyString(event.targetPerson) : null, affected,
     event.once === undefined ? null : `${event.action}/${event.reason}/${event.once}`);
   return written.changes === 1;
 }
