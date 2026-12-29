@@ -3905,7 +3905,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "card.clipped_reply": "這則回覆未送出。請到儀表板查看完整提示。",
     "card.permission_incomplete": "這項權限請求有部分內容無法顯示，因此不能核准。",
     "card.permission_hint": "請點下方的答案。只有 Fleet 管理員的回答會被採用。Agent 正在等這個答案，也可以在儀表板的「等你處理」回答。",
-    "card.permission_hint_web": "只有 Fleet 管理員可以回答。Agent 正在等你。",
+    "card.permission_hint_web": "只有 Fleet 管理員可以回答。Agent 正在等待回答。",
     "card.permission_expired": "這些按鈕已過期。{0} 仍在等權限回答：請到儀表板的「等你處理」回答，或用 /cancel 停止這一回合。",
     "card.selection_hint": "請在下方選一個，我們會在 Agent 的終端機代你按下。",
     "card.question_hint_text": "請點下方的答案，或回覆這則訊息用自己的話回答。",
