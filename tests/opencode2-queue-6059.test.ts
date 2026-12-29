@@ -24,7 +24,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-it.each(["2.5.1", "2.6.7"])("gates the queue on the verified %s launch and binary identity", async version => {
+it.each(["2.5.1", "2.6.7", "2.7.0"])("gates the queue on the verified %s launch and binary identity", async version => {
   const dir = temp(), path = join(dir, "opencode");
   writeFileSync(path, "fixture");
   vi.mocked(discoverOpenCode2).mockResolvedValue({ path, version });
