@@ -137,7 +137,7 @@ describe("M-5852: real Antigravity account cap renders as a live binding 100% wi
       });
     });
     vi.stubGlobal("fetch", api);
-    setUsageProvidersForTests([{ id: "antigravity", name: "Antigravity (sample)", profile: "sample", backend: "antigravity", fetch: fetchAntigravityUsage }]);
+    setUsageProvidersForTests([{ id: "antigravity", name: "Antigravity (sample)", profile: "sample", fetch: fetchAntigravityUsage }]);
     return api;
   }
 
