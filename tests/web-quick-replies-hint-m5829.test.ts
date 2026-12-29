@@ -67,11 +67,11 @@ describe("M-5829 backend: WebChatHistory.recentUserMessageCount", () => {
 
   it("falls back to WebChatArchive when the live window stays within 7 days", async () => {
     const home = tmp();
-    const archive = new WebChatArchive({ home, ownerOf: () => "owner-1" });
+    const archive = new WebChatArchive({ home, ownerOf: () => "owner-1", logger: { warn() {} }, now: () => NOW });
     const history = new WebChatHistory();
     history.setArchive(archive);
     // Write 6 recent typed messages directly into the archive + 1 button click + 2 old messages
-    await archive.append("alpha", [
+    archive.append("alpha", [
       { key: "b0-1", id: 1, boot: "b0", role: "user", sender: "Admin", text: "old-a", ts: iso(NOW - 9 * DAY) },
       { key: "b0-2", id: 2, boot: "b0", role: "user", sender: "Admin", text: "old-b", ts: iso(NOW - 8 * DAY) },
       { key: "b0-3", id: 3, boot: "b0", role: "user", sender: "Admin", text: "click", ts: iso(NOW - 3 * DAY), click: { label: "OK", of: "x" } },
@@ -79,6 +79,7 @@ describe("M-5829 backend: WebChatHistory.recentUserMessageCount", () => {
         key: `b0-${i + 4}`, id: i + 4, boot: "b0", role: "user", sender: "Admin", text: `arch-${i}`, ts: iso(NOW - 2 * DAY + i * 1000),
       })),
     ]);
+    await archive.flush();
     // 4 typed messages in live window -> total 10 across window + archive
     for (let i = 0; i < 4; i++) {
       history.record({ instance: "alpha", role: "user", sender: "Admin", text: `live-${i}`, ts: iso(NOW - 3600_000 + i * 1000) });
@@ -145,7 +146,7 @@ describe("M-5829 backend: WebPrefsStore & HTTP routes", () => {
     // 2. Guest GET /ui/history omits recentUserMessages
     const guestHist = reqRes("/ui/history?instance=alpha&limit=50", "GET", { cookie: `agend_session=${guestSess.sessionId}` });
     bindGuestRequest(guestHist.req as never, {
-      person: "person:dc:g1", scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
+      person: "person:dc:g1", owner: { adapterId: "discord", userId: "g1" }, scope: () => new Set(["alpha"]), current: () => true, chat: () => true,
       name: "Guest", adapter: "discord", userId: "g1", tier: "guest",
     } as any);
     handleWebRequest(guestHist.req as never, guestHist.res as never, new URL(guestHist.req.url, local), ctx);
