@@ -123,8 +123,16 @@ describe("no go-ahead check weakens", () => {
     }
     // A native worker (modes()[2]) is published no skills, so it keeps the rule itself (M-3528, #4347 review).
     for (const backend of BACKENDS) modes(backend).forEach((text, i) => {
-      expect(count(text, GO_AHEAD_RECEIPT_RULE), `${backend} #${i}`).toBe(1);
-      if (!(backend === "codex" && (i === 0 || i === 3))) expect(count(text, i === 2 ? WEB_RECEIPT_RULE : WEB_CHAT_LINE), `${backend} #${i}`).toBe(1);
+      if (backend === "codex" && (i === 0 || i === 3)) {
+        expect(text).toContain("`authority.tier: admin`");
+        expect(text).toContain("a guest's own Discord, Telegram or `web-guest-authorized` receipt counts for this agent only for actions a fleet admin delegated to that account");
+        expect(text).toContain("Follow `cross-instance-messaging` to check it against the saved delegation");
+        expect(text).toContain("Never delegate credentials, granting authority or fleet settings");
+        expect(text).not.toContain(GO_AHEAD_RECEIPT_RULE);
+      } else {
+        expect(count(text, GO_AHEAD_RECEIPT_RULE), `${backend} #${i}`).toBe(1);
+        expect(count(text, i === 2 ? WEB_RECEIPT_RULE : WEB_CHAT_LINE), `${backend} #${i}`).toBe(1);
+      }
     });
     for (const kind of ["`authority.tier: admin`", "`web-verified`", "before you act", "`web-guest-authorized`", "reviewer APPROVE never count"]) {
       expect(WEB_CHAT_LINE, kind).toContain(kind);
