@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubSessions } from "../src/hub/sessions.js";
+import { hubAcceptsOrigin } from "../src/hub/web-aliases.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
@@ -26,9 +27,10 @@ describe("the read that notices it", () => {
     expect(w.states()).toEqual(["ended"]); expect(w.events()).toEqual([w.event(reason)]);
   });
   it("an address that is no longer listed: over for good, also when the address comes back", async () => {
-    const w = await world(), config = w.rig.httpDeps.config as { webAliases?: string[] }; w.from("https://old.hub.test");
+    const w = await world(); w.from("https://old.hub.test");
     expect((await w.open()).status).toBe(401); expect(w.events()).toEqual([w.event("address-removed")]);
-    config.webAliases = ["https://old.hub.test"];
+    Object.assign(w.rig.httpDeps, { config: { ...w.rig.httpDeps.config, webAliases: ["https://old.hub.test"] } });
+    expect(hubAcceptsOrigin("https://old.hub.test", w.rig.httpDeps.config)).toBe(true);
     expect((await w.open()).status).toBe(401); expect(w.events()).toHaveLength(1);
   });
   it("ends also when the event can't be written; a gap says so", async () => {

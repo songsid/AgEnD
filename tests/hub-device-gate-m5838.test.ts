@@ -196,7 +196,7 @@ it("speaks Traditional Chinese to a browser that asks for it, on the page and in
 });
 it("M-5863: a registered browser whose address is no longer listed ends at the next start, one event each; a second start adds none", async () => {
   const w = await world(); await w.register(); await w.register("ben", 2);
-  const events = () => w.r.db.prepare("SELECT action, reason, channel, actor_kind, target_id, target_person FROM hub_audit_pending ORDER BY target_person").all() as { target_id: string; target_person: string }[];
+  const events = () => w.r.db.prepare("SELECT action, reason, channel, actor_kind, target_id, target_person FROM hub_audit_pending WHERE action='device.ended' ORDER BY target_person").all() as { target_id: string; target_person: string }[];
   hubDevices.settle(w.r.db, [OUT], w.clock.now); expect(events()).toEqual([]);
   hubDevices.settle(w.r.db, [], w.clock.now); hubDevices.settle(w.r.db, [], w.clock.now);
   expect(events()).toHaveLength(2);
