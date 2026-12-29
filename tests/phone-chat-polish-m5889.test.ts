@@ -142,7 +142,7 @@ describe("M-5889 Finding 8: stopping toast/status consistency & zh-TW 停止 uni
 
       for (const [key, expected] of [
         ["chat.stopping", "正在停止 {0}…"],
-        ["chat.metaStopping", "停止中…"],
+        ["chat.metaStopping", "正在停止…"],
         ["chat.stopReply", "停止回覆"],
         ["chat.stopRequested", "正在停止…"],
         ["chat.stopSent", "已停止"],

@@ -346,7 +346,7 @@ register("chat", {
     disconnected: "已斷線", tick_queued: "排在前一則訊息之後", tick_processing: "已交給 Agent", tick_delivered: "Agent 已收到", tick_failed: "沒有送到", resend: "重新傳送", resending: "正在重新傳送…", resendFailed: "無法重新傳送這則訊息，請再試一次。", resendAttachmentGone: "附件已無法使用。請寫一則新訊息，重新附上檔案。", resendReplyGone: "引用的訊息已無法使用。請寫一則不含引用的新訊息。", tick_cancelled: "按下停止後已取消", reactedBy: "{0} 的回應",
     promptAnswering: "回覆中…", promptGone: "這個提示已經結束", promptTextPlaceholder: "你的回答", promptTextSend: "送出回答", promptFor: "{0}：{1}",
     working: "{0} 處理中…", stuck: "{0} 似乎卡住了",
-    metaWorking: "處理中", metaStuck: "似乎卡住了", metaStopping: "停止中…", metaAwaiting: "等你回應", stopReply: "停止回覆", stopReplyTitle: "停止目前的回覆（同 Esc），並取消還在排隊的訊息。Agent 會繼續運行。", stopRequested: "正在停止…", stopSent: "已停止",
+    metaWorking: "處理中", metaStuck: "似乎卡住了", metaStopping: "正在停止…", metaAwaiting: "等你回應", stopReply: "停止回覆", stopReplyTitle: "停止目前的回覆（同 Esc），並取消還在排隊的訊息。Agent 會繼續運行。", stopRequested: "正在停止…", stopSent: "已停止",
     file_empty: "空檔案", file_too_large: "超過 {0} MB", file_too_large_public: "超過 {0} MB，這是公開連結單次上傳的上限", file_too_many: "每則訊息最多 {0} 個檔案", file_too_much: "檔案合計會超過 {0} MB", removeFile: "移除", putBack: "放回輸入框", 
     noMessages: "直接在下方輸入任務。",
     guestAllHidden: "這裡還沒有你能看到的訊息", guestAllHiddenHint: "這個 Agent 最近只和其他 Agent 往來，訪客看不到這些。有人在它的頻道說話後，對話會出現在這裡。",
