@@ -81,14 +81,14 @@ describe("M-5856: bounded 24h storage, retention, persistence, spikes, and Hub-w
     const spikes: ExternalSpike[] = [];
     const usage = new HubExternalUsage(file, [OUT, OUT2], [OUT], () => 60, () => now, s => spikes.push(s));
 
-    // Record >64 distinct /24 prefixes in one hour → capped at 64 + "other" overflow.
-    for (let i = 0; i < EXTERNAL_USAGE_MAX_NETWORKS_PER_HOUR + 10; i++) {
-      usage.record(OUT, "signIns", `10.0.${i}.0/24`);
-    }
+    // Record 4 events on 203.0.113.0/24 first, then 63 more distinct /24s (reaching cap=64) + 10 overflow → "other": 10.
     usage.record(OUT, "codesSent", "203.0.113.0/24");
     usage.record(OUT, "codesSent", "203.0.113.0/24");
     usage.record(OUT, "codesVerified", "203.0.113.0/24");
     usage.record(OUT, "newBrowsers", "203.0.113.0/24");
+    for (let i = 0; i < EXTERNAL_USAGE_MAX_NETWORKS_PER_HOUR + 9; i++) {
+      usage.record(OUT, "signIns", `10.0.${i}.0/24`);
+    }
     usage.flush();
 
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -100,8 +100,9 @@ describe("M-5856: bounded 24h storage, retention, persistence, spikes, and Hub-w
     const snap = reloaded.snapshot();
     expect(snap.codesSent1h).toBe(2);
     const addr = snap.addresses.find(a => a.origin === OUT)!;
-    expect(addr.last1h).toMatchObject({ codesSent: 2, codesVerified: 1, newBrowsers: 1, signIns: EXTERNAL_USAGE_MAX_NETWORKS_PER_HOUR + 10 });
+    expect(addr.last1h).toMatchObject({ codesSent: 2, codesVerified: 1, newBrowsers: 1, signIns: EXTERNAL_USAGE_MAX_NETWORKS_PER_HOUR + 9 });
     expect(addr.topNetworks1h[0]).toEqual({ network: "other", count: 10 });
+    expect(addr.topNetworks1h[1]).toEqual({ network: "203.0.113.0/24", count: 4 });
     expect(addr.topNetworks1h).toHaveLength(5);
 
     // Advance 2 hours: 1h clears, 24h retains.
@@ -193,6 +194,11 @@ describe("M-5856: end-to-end Hub HTTP routes, cap enforcement, old-tab SMTP save
       const p = r.people.get(login.toLowerCase().split("@")[0]!);
       if (!p) return { ok: false, reason: "not-found" };
       return { ok: true, person: { key: p.key, login: p.login, dn: "x", groups: [], email: `${p.login}@example.test` } };
+    };
+    const origLookupByKey = r.directory.lookupByKey.bind(r.directory);
+    r.directory.lookupByKey = async (key) => {
+      const res = await origLookupByKey(key);
+      return res.eligible ? { eligible: true, person: { ...res.person, email: `${res.person.login}@example.test` } } : res;
     };
     await r.restartHttp();
     const admin = await r.signIn("admin");
@@ -310,7 +316,7 @@ describe("M-5856: Needs you spike items, dismissal, and get_fleet_status agent r
     expect(spikes[0]!.detail).toContain("20");
     expect(externalSpikeText({ origin: "", kind: "cap_hit", count1h: 60, threshold: 60, capPerHour: 60 }, t)).toContain("60/hour");
 
-    const needs = deriveNeedsYou({ prompts: [], instances: [], hubExternalSpikes: spikes, ownerOf: () => undefined });
+    const needs = deriveNeedsYou({ prompts: [], instances: [], deliveries: [], hubExternalSpikes: spikes, ownerOf: () => undefined });
     expect(needs).toHaveLength(1);
     expect(needs[0]).toMatchObject({ id: `hub-external-spike:unknown_names:${OUT}`, reason: "hub_external_spike", detail: spikes[0]!.detail });
 
