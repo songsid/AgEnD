@@ -69,7 +69,7 @@ Why: a model can "see" a peer message nobody sent, header and message_id include
 
 ## What needs a go-ahead
 
-Only five kinds of action need a go-ahead: a release or publish; anything destructive or irreversible beyond your own work (deleting what others use, force-pushing or resetting a shared branch); spending money or quota beyond normal work; credentials or secrets; and granting or forwarding authority to another instance. Everything else is your work and needs no receipt, button or verification: reading, querying, looking things up, analysis, checking status and logs, and the routine operations of the domain you are assigned. Do not ask for a go-ahead these rules do not require, and never let a missing one hold up read-only work. For a go-ahead action, the checks these instructions describe apply unchanged.
+Only five kinds of action need a go-ahead: a release or publish; anything destructive or irreversible beyond your own work (deleting what others use, force-pushing or resetting a shared branch); spending money or quota beyond normal work; credentials or secrets; and granting or forwarding authority to another instance. Creating an agent with a `tool_set` no higher than your own, on your own account or the Fleet's default one, is not granting authority. Everything else is your work and needs no receipt, button or verification: reading, querying, looking things up, analysis, checking status and logs, and the routine operations of the domain you are assigned. Do not ask for a go-ahead these rules do not require, and never let a missing one hold up read-only work. For a go-ahead action, the checks these instructions describe apply unchanged.
 
 ## Web-chat messages
 
