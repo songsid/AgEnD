@@ -28,6 +28,20 @@ export interface RoomEvidence {
   consumed(row: HumanReceiptRow): boolean;
 }
 
+/** Validate before calling an author resolver, which may itself parse the stored origin. */
+function storedOrigin(row: HumanReceiptRow): HumanOrigin | undefined {
+  let origin: HumanOrigin;
+  try { origin = JSON.parse(row.origin_json); } catch { return; }
+  if (!origin || typeof origin !== "object") return;
+  if (origin.platform === "web") {
+    return origin.adapter_id === null && origin.user_id === null && origin.ingress === "web" ? origin : undefined;
+  }
+  if ((origin.platform === "discord" || origin.platform === "telegram") &&
+      (origin.ingress === "message" || origin.ingress === "action") &&
+      typeof origin.user_id === "string" && origin.user_id && typeof origin.adapter_id === "string" && origin.adapter_id)
+    return origin;
+}
+
 /** Only the trusted delivery writer and the backend's confirmed work/idle observer may advance this ledger.
  * Intake alone never adds a speaker. A tool call carries its original fence all the way to admission. */
 export class RoomContactTurns {
@@ -129,10 +143,13 @@ export class RoomContactTurns {
       if (!rows?.length) return null;
       const people = new Map<string, { person: ContactPerson; admin: boolean }>();
       for (const row of rows) {
+        const origin = storedOrigin(row);
+        if (!origin) return null;
         const person = evidence.author(row);
         if (!person?.userId) return null;
         const id = contactPersonKey(person);
-        const origin = JSON.parse(row.origin_json) as HumanOrigin;
+        if (origin.platform !== "web" && (origin.platform !== person.platform ||
+            origin.user_id !== person.userId || origin.adapter_id !== person.adapterId)) return null;
         const proof = receiptAuthority(origin, row.authority_json);
         const admin = people.get(id)?.admin !== false && proof.tier === "admin"
           && (origin.platform === "web" ? proof.kind === "web-verified"

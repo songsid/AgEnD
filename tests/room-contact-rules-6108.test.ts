@@ -105,6 +105,21 @@ it("requires complete evidence and keeps the admin-only exception independent of
   }
 });
 
+it("holds the entire turn on a damaged receipt even with an everyone rule and another admin", () => {
+  const { db, rules, turn } = fixture();
+  const entry = rules.allow(request, 0, "everyone", owner, authority);
+  const attempt = { ...request, turn: turn([owner, alice], ["admin", "guest"]) };
+  const deliver = vi.fn(() => "delivery");
+  const receipt = db.prepare("SELECT receipt_id FROM human_delivery_receipts ORDER BY rowid DESC LIMIT 1")
+    .get() as { receipt_id: string };
+  for (const broken of ["{", "null", "{}", '{"platform":"discord","ingress":"message","user_id":"a"}']) {
+    db.prepare("UPDATE human_delivery_receipts SET origin_json=? WHERE receipt_id=?").run(broken, receipt.receipt_id);
+    expect(rules.admit(attempt, authority, deliver)).toBeUndefined();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(rules.read(request)).toEqual(entry);
+  }
+});
+
 it("keeps the whole list beyond sixteen and binds both generations, route and verb", () => {
   const { rules, admit, turn } = fixture();
   const people = Array.from({ length: 32 }, (_, i) => person(String(i)));
