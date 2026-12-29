@@ -109,12 +109,14 @@ describe("an answered question says what was chosen", () => {
       event: (d: unknown) => { showPromptResult(d, (x: string) => c.toasts.push(x)); }, reply: async (r: unknown) => { c.answers.open.shift()!(r); await settle(6); },
       all: () => c.toasts.slice(before) };
   }
-  it("this page's press won: the choice, without its number or mark, whether its answer or the live event comes first", async () => {
-    const a = await asked("w1"); await a.press(0);
-    a.event(done("w1")); expect(a.all(), "whose it is, only its answer says").toEqual([]);
-    await a.reply({ answered: true, completion: done("w1") }); expect(a.all()).toEqual(["You chose “Allow once”."]);
-    const b = await asked("w2"); await b.press(1);
-    await b.reply({ answered: true, completion: done("w2") }); b.event(done("w2")); expect(b.all()).toEqual(["You chose “Deny”."]);
+  it("this page's press won, the live event first: the choice, without its number or mark, once its own answer is in", async () => {
+    const c = await asked("w1"); await c.press(0);
+    c.event(done("w1")); expect(c.all(), "whose it is, only its answer says").toEqual([]);
+    await c.reply({ answered: true, completion: done("w1") }); expect(c.all()).toEqual(["You chose “Allow once”."]);
+  });
+  it("this page's press won, its answer first: the choice, said once", async () => {
+    const c = await asked("w2"); await c.press(1);
+    await c.reply({ answered: true, completion: done("w2") }); c.event(done("w2")); expect(c.all()).toEqual(["You chose “Deny”."]);
   });
   it.each([["the live event first", true], ["its refusal first", false]])("another admin won (%s): who answered and when, never this page's press", async (_how, eventFirst) => {
     const c = await asked("l1"); await c.press(1);
