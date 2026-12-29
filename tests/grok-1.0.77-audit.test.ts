@@ -32,7 +32,6 @@ function verdict(screen: string) {
 }
 
 const idle = { ready: true, busy: false, errors: [], startup: [], runtime: [] };
-const LOGO = "Grok intro logo[Enter]";
 const TRUST = "Grok workspace trust[y]";
 const WEEKLY = "Grok Build weekly limit (Grok 週限)[]";
 const WEEKLY_RT = "Grok Build weekly limit (Grok 週限)[X]";
@@ -40,7 +39,7 @@ const WEEKLY_SB = "Grok Build weekly limit scrollback (Grok 週限)[\t]";
 const EMPTY = { text: "", collapsedPastes: 0 };
 
 const STEPS_120: Record<string, ReturnType<typeof verdict>> = {
-  "01-trust": { ...idle, startup: [LOGO, TRUST], runtime: [LOGO] },
+  "01-trust": { ...idle, startup: [TRUST], runtime: ["Grok workspace trust[]"] },
   "02-ready": idle,
   "03-busy-a": { ...idle, busy: true },
   "04-done": idle,

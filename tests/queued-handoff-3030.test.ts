@@ -491,18 +491,48 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
   });
 });
 
-describe("Grok 1.0.70 recorded queue screens", () => {
+describe("Grok recorded queue screens", () => {
   const screen = (stage: string) => readFileSync(join(FIX, "native-queue-6059/grok-1.0.70/stop", stage + ".pane.txt"), "utf8");
 
-  it("refuses an owned handoff on trust even when the general dialog probe is clear", async () => {
-    const trust = screen("trust-still");
-    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => trust, null);
+  // The two newer offline runs produced byte-identical empty composers.
+  const live = (stage: string) => readFileSync(join(FIX, "grok-trust-6121", stage + ".pane.txt"), "utf8");
+  it.each(["1.0.70", "1.0.116", "1.0.122"])("holds delivery on Grok %s trust until the composer returns", async version => {
+    const trust = version === "1.0.70" ? screen("trust-still") : live(version);
+    let current = trust;
+    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => current, null);
+    daemon.probeBlockingDialog.mockRestore(); // Exercise the real probe, not the queue helper's clear stub.
     const backend = new GrokBackend(instanceDir);
     daemon.backend = backend;
     daemon.config.backend = "grok";
     expect(backend.readInputRow(trust)).toBeNull();
-    expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
+    const startup = () => backend.getStartupDialogs().find(dialog => (Daemon as any).dialogMatches(dialog, current));
+    expect(startup()?.keys).toEqual(["y"]);
+    expect(await daemon.probeBlockingDialog()).toMatchObject({ state: "dialog",
+      dialog: { keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true } });
     expect(await daemon.hasPositiveDeliveryInput(true, true)).toBe(false);
+    current = trust.replace("No, quit", "No, cancel");
+    expect(startup()).toMatchObject({ keys: [], holdOnly: true });
+    expect((await daemon.probeBlockingDialog()).state).toBe("dialog");
+    const ready = version === "1.0.70"
+      ? readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-120/02-ready.pane.txt"), "utf8") : live("ready");
+    for (current of [ready, trust + "\n" + ready]) {
+      expect(backend.readInputRow(current)?.text).toBe("");
+      expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
+      expect(startup()).toBeUndefined();
+    }
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+  });
+
+  it("keeps a tool approval visible below a quoted Grok trust question", async () => {
+    const card = readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-approval/20-approval.pane.txt"), "utf8");
+    const pane = "Do you trust the contents of this directory?\n" + card;
+    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-approval"), () => pane, null);
+    daemon.probeBlockingDialog.mockRestore();
+    daemon.backend = new GrokBackend(instanceDir);
+    daemon.config.backend = "grok";
+    expect(await daemon.probeBlockingDialog()).toMatchObject({ state: "dialog",
+      dialog: { interactionKind: "permission", holdOnly: true, keys: [] } });
     expect(tmux.pasteBuffer).not.toHaveBeenCalled();
     expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
   });
