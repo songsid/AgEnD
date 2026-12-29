@@ -7,6 +7,7 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { toast } from "/assets/ui-toast.js";
 import { chatTime } from "/assets/chat-time.js";
 import { navigate } from "/assets/app-nav.js";
 import * as hubPermissionsSummary from "./hub-permissions-summary.js";
@@ -27,16 +28,16 @@ register("hubRoomCreation", {
 register("hubAdminWaitingCleanup", {
   en: {
     title: "Clean up old waiting questions",
-    lead: "These questions were left waiting before the same agent answered the same person later in that room. Closing them marks them as “Answered together” and keeps the question text. This runs once.",
+    lead: "These questions still show as waiting, although the agent answered the same person later in the same room. Closing them marks them “Answered together” and keeps the question text. This can be done once and can't be undone.",
     roomClosable: "{0} will close",
     roomBoth: "{0} will close · {1} still waiting",
-    roomOtherOnly: "0 will close · {0} still waiting",
-    otherHint: "Questions still waiting from other askers, or asked after the last answer, are not closed here. A room manager can clear them from that room’s ⋯ menu with “Withdraw all waiting”.",
+    otherHintOne: "1 other question is still waiting (from another asker, or asked after the last answer) and will not be closed here. A room manager can clear it from that room’s ⋯ menu with “Withdraw all waiting”.",
+    otherHintMany: "{0} other questions are still waiting (from other askers, or asked after the last answer) and will not be closed here. A room manager can clear them from that room’s ⋯ menu with “Withdraw all waiting”.",
     action: "Mark {0} as answered together",
     confirmTitle: "Clean up old waiting questions?",
-    confirmOne: "Mark 1 old waiting question in “{0}” as “Answered together”? Question text stays untouched. This clean-up runs once.",
-    confirmManyOneRoom: "Mark {0} old waiting questions in “{1}” as “Answered together”? Question text stays untouched. This clean-up runs once.",
-    confirmMany: "Mark {0} old waiting questions across {1} rooms as “Answered together”? Question text stays untouched. This clean-up runs once.",
+    confirmOne: "Mark 1 old waiting question in “{0}” as “Answered together”? Question text stays untouched. This clean-up runs once and can't be undone.",
+    confirmManyOneRoom: "Mark {0} old waiting questions in “{1}” as “Answered together”? Question text stays untouched. This clean-up runs once and can't be undone.",
+    confirmMany: "Mark {0} old waiting questions across {1} rooms as “Answered together”? Question text stays untouched. This clean-up runs once and can't be undone.",
     confirmBtn: "Mark as answered together",
     doneOne: "Closed 1 old waiting question as answered together.",
     doneMany: "Closed {0} old waiting questions as answered together.",
@@ -45,16 +46,16 @@ register("hubAdminWaitingCleanup", {
   },
   "zh-TW": {
     title: "清理舊的等待中問題",
-    lead: "這些問題在同一個 Agent 後來於同一個房間回答同一位提問者之前，一直停在等待中。清理後會標記為「已一起回答」，問題文字會保留。這個動作只能執行一次。",
+    lead: "這些問題還顯示為等待中，但同一個 Agent 後來已經在同一個房間回答了同一位提問者。清理後會標記為「已一起回答」，問題文字會保留。只能執行一次，而且無法復原。",
     roomClosable: "將關閉 {0} 則",
     roomBoth: "將關閉 {0} 則 · 仍有 {1} 則等待中",
-    roomOtherOnly: "將關閉 0 則 · 仍有 {0} 則等待中",
-    otherHint: "其他提問者或晚於最後一次回答的等待中問題不會在這裡關閉。房間管理員可在該房間的 ⋯ 選單使用「撤回全部等待中問題」。",
+    otherHintOne: "另有 1 則問題仍在等待中（來自其他提問者或晚於最後一次回答），不會在這裡關閉。房間管理員可在該房間的 ⋯ 選單使用「撤回全部等待中問題」。",
+    otherHintMany: "另有 {0} 則問題仍在等待中（來自其他提問者或晚於最後一次回答），不會在這裡關閉。房間管理員可在該房間的 ⋯ 選單使用「撤回全部等待中問題」。",
     action: "將 {0} 則標記為已一起回答",
     confirmTitle: "要清理舊的等待中問題嗎？",
-    confirmOne: "要將「{0}」中的 1 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次。",
-    confirmManyOneRoom: "要將「{1}」中的 {0} 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次。",
-    confirmMany: "要將 {1} 個房間中共 {0} 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次。",
+    confirmOne: "要將「{0}」中的 1 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次，而且無法復原。",
+    confirmManyOneRoom: "要將「{1}」中的 {0} 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次，而且無法復原。",
+    confirmMany: "要將 {1} 個房間中共 {0} 則舊等待中問題標記為「已一起回答」嗎？問題文字會保留，這項清理只能執行一次，而且無法復原。",
     confirmBtn: "標記為已一起回答",
     doneOne: "已將 1 則舊等待中問題標記為已一起回答。",
     doneMany: "已將 {0} 則舊等待中問題標記為已一起回答。",
@@ -120,10 +121,11 @@ export function AdminRooms({ client = hubClient() } = {}) {
     await act(() => client.archiveRoomAsAdmin(room.id, true));
   };
   const showCleanup = !!cleanup && cleanup.done !== true && Number(cleanup.totalClosable) > 0;
+  const closableRooms = showCleanup ? (Array.isArray(cleanup.rooms) ? cleanup.rooms : []).filter((x) => Number(x?.closable) > 0) : [];
+  const otherTotal = showCleanup ? Number(cleanup.totalOtherWaiting) || 0 : 0;
   const runCleanup = async () => {
     if (!canCleanup || !showCleanup || busy) return;
     const total = Number(cleanup.totalClosable) || 0;
-    const closableRooms = (Array.isArray(cleanup.rooms) ? cleanup.rooms : []).filter((x) => Number(x?.closable) > 0);
     const message = total === 1
       ? t("hubAdminWaitingCleanup.confirmOne", closableRooms[0]?.name || "")
       : closableRooms.length === 1
@@ -137,18 +139,18 @@ export function AdminRooms({ client = hubClient() } = {}) {
     setBusy(false);
     if (r?.ok) {
       const closed = Number(r.closedCount) || 0;
-      setNote(closed === 0 ? t("hubAdminWaitingCleanup.doneNone") : closed === 1 ? t("hubAdminWaitingCleanup.doneOne") : t("hubAdminWaitingCleanup.doneMany", String(closed)));
+      toast(closed === 0 ? t("hubAdminWaitingCleanup.doneNone") : closed === 1 ? t("hubAdminWaitingCleanup.doneOne") : t("hubAdminWaitingCleanup.doneMany", String(closed)));
       setCleanup({ done: true, totalClosable: 0, totalOtherWaiting: 0, rooms: [] });
       void load();
       return;
     }
     if (r?.code === "already-done" || r?.status === 409) {
-      setNote(t("hubAdminWaitingCleanup.alreadyDone"));
+      toast(t("hubAdminWaitingCleanup.alreadyDone"), false);
       setCleanup({ done: true, totalClosable: 0, totalOtherWaiting: 0, rooms: [] });
       void load();
       return;
     }
-    setError(ha("saveFailed"));
+    toast(ha("saveFailed"), false);
   };
   return html`<section class="hub-admin-rooms">
     ${error ? html`<p class="note" role="alert">${error}</p>` : null}
@@ -171,14 +173,13 @@ export function AdminRooms({ client = hubClient() } = {}) {
       ${showCleanup ? html`<div class="hub-admin-cleanup" data-waiting-cleanup="1">
         <h4>${t("hubAdminWaitingCleanup.title")}</h4>
         <p class="note">${t("hubAdminWaitingCleanup.lead")}</p>
-        <ul class="hub-admin-cleanup-list">${(Array.isArray(cleanup.rooms) ? cleanup.rooms : []).map((r) => {
+        <ul class="hub-admin-cleanup-list">${closableRooms.map((r) => {
           const closable = Number(r.closable) || 0, other = Number(r.otherWaiting) || 0;
-          const counts = closable > 0 && other > 0 ? t("hubAdminWaitingCleanup.roomBoth", String(closable), String(other))
-            : closable > 0 ? t("hubAdminWaitingCleanup.roomClosable", String(closable))
-            : t("hubAdminWaitingCleanup.roomOtherOnly", String(other));
+          const counts = other > 0 ? t("hubAdminWaitingCleanup.roomBoth", String(closable), String(other))
+            : t("hubAdminWaitingCleanup.roomClosable", String(closable));
           return html`<li key=${r.id} data-cleanup-room=${r.id}><strong>${r.name}</strong><span class="note">${counts}</span></li>`;
         })}</ul>
-        ${Number(cleanup.totalOtherWaiting) > 0 ? html`<p class="note" data-cleanup-other-hint="1">${t("hubAdminWaitingCleanup.otherHint")}</p>` : null}
+        ${otherTotal > 0 ? html`<p class="note" data-cleanup-other-hint="1">${otherTotal === 1 ? t("hubAdminWaitingCleanup.otherHintOne") : t("hubAdminWaitingCleanup.otherHintMany", String(otherTotal))}</p>` : null}
         <div class="hub-admin-cleanup-actions"><button type="button" class="btn" disabled=${busy} onClick=${() => { void runCleanup(); }}>${t("hubAdminWaitingCleanup.action", String(cleanup.totalClosable))}</button></div>
       </div>` : null}
       ${rooms.length ? html`<table class="hub-admin-rooms-table"><thead><tr><th>${hroom("name")}</th><th>${ha("colPeople")}</th><th>${ha("colAgents")}</th><th>${hroom("roomManager")}</th><th>${ha("colLast")}</th><th>${ha("colState")}</th><th></th></tr></thead>

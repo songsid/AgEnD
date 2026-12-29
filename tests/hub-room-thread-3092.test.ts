@@ -698,10 +698,10 @@ describe("a room on the page", () => {
     fire(trigger, "pointerdown"); fire(trigger, "click"); await settle(5);
     return [...pg.root.querySelectorAll(".hub-room-page .hub-room-menu [role=menuitem]")].map((b: any) => b.textContent.trim());
   };
-  it("a room manager's header menu: Withdraw all waiting (when waiting), Room settings, Leave room; the members toggle is the team icon", async () => {
+  it("a room manager's header menu: Room settings, Leave room, and Withdraw all waiting last (when waiting); the members toggle is the team icon", async () => {
     const mgr = await roomPage("room-weekly");
     try {
-      expect(await headerMenu(mgr.pg)).toEqual(["Withdraw all waiting", "Room settings", "Leave room", "Open in a new window"]);   // M-4398: its own window, last; M-5858: bulk withdraw when questions are waiting
+      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window", "Withdraw all waiting"]);   // M-5858 (rule 15): destructive bulk withdraw last, with divider above it
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-room-menu > button")!.getAttribute("aria-label")).toBe("Menu");
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-chat-head")!.textContent).not.toContain("\u{1F465}");
     } finally { mgr.restore(); }

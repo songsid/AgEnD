@@ -322,7 +322,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
 });
 
 describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRoomPage menu", () => {
-  let clientMod: any, adminMod: any, threadMod: any, i18n: any, confirm: any;
+  let clientMod: any, adminMod: any, threadMod: any, i18n: any, confirm: any, toastMod: any;
   beforeAll(async () => {
     const pg = page();
     clientMod = await import("/ui/js/hub-client.js");
@@ -330,6 +330,7 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
     threadMod = await import("/ui/js/hub-room-thread.js");
     i18n = await import("/assets/app-i18n.js");
     confirm = await import("/assets/ui-confirm.js");
+    toastMod = await import("/assets/ui-toast.js");
     pg.restore();
   });
 
@@ -420,25 +421,31 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
     await client.session();
     const priorConfirm = (globalThis as any).confirm; (globalThis as any).confirm = undefined;
     try {
-      await pg.mount(h("div", null, h(adminMod.AdminRooms, { client }), h(confirm.ConfirmHost, {})));
+      await pg.mount(h("div", null, h(adminMod.AdminRooms, { client }), h(confirm.ConfirmHost, {}), h(toastMod.Toasts, {})));
       await settle(30);
       const card = pg.root.querySelector("[data-waiting-cleanup]");
       expect(card).toBeTruthy();
+      expect(card.textContent).toContain("can't be undone");
       expect(card.textContent).toContain("Weekly");
       expect(card.textContent).toContain("2 will close · 1 still waiting");
       expect(card.textContent).toContain("Design");
       expect(card.textContent).toContain("1 will close");
-      expect(card.textContent).toContain("Ops");
-      expect(card.textContent).toContain("0 will close · 1 still waiting");
-      expect(pg.root.querySelector("[data-cleanup-other-hint]").textContent).toContain("Withdraw all waiting");
+      // Rooms with 0 closable are omitted from the list; the summary line carries the total otherWaiting count.
+      expect(card.textContent).not.toContain("Ops");
+      expect(card.textContent).not.toContain("0 will close");
+      const hint = pg.root.querySelector("[data-cleanup-other-hint]").textContent;
+      expect(hint).toContain("2 other questions are still waiting");
+      expect(hint).toContain("Withdraw all waiting");
 
       fire(card.querySelector("button"), "click");
       await settle(15);
-      expect((pg.document as any).body.textContent).toContain("Mark 3 old waiting questions across 2 rooms");
+      const dlgText = (pg.document as any).body.textContent;
+      expect(dlgText).toContain("Mark 3 old waiting questions across 2 rooms");
+      expect(dlgText).toContain("can't be undone");
       fire((pg.document as any).querySelector("[data-confirm=yes]"), "click");
       await settle(40);
       expect(posts).toEqual(["/hub/v1/admin/rooms/waiting-cleanup"]);
-      expect(pg.root.querySelector("[role=status]").textContent).toContain("Closed 3 old waiting questions");
+      expect(pg.root.querySelector(".toasts").textContent).toContain("Closed 3 old waiting questions");
       expect(pg.root.querySelector("[data-waiting-cleanup]")).toBeNull();
     } finally {
       (globalThis as any).confirm = priorConfirm;
@@ -490,16 +497,20 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
 
     const priorConfirm = (globalThis as any).confirm;
     try {
-      // Manager with 4 waiting questions sees the menu item and danger confirm naming 4.
+      // Manager with 4 waiting questions sees Withdraw all waiting last in ⋯, red, with a divider above it, and danger confirm naming 4 + other people's questions.
       const mgr = await mountRoom({ role: "manager", waitingQuestions: 4 });
       try {
         fire(mgr.pg.root.querySelector(".hub-room-menu button"), "click");
         await settle(10);
-        const item = [...(mgr.pg.document as any).querySelectorAll("[role=menuitem]")].find((x: any) => x.textContent.trim() === "Withdraw all waiting");
-        expect(item).toBeTruthy();
+        const menuItems = [...(mgr.pg.document as any).querySelectorAll("[role=menuitem]")];
+        const item = menuItems.at(-1);
+        expect(item?.textContent.trim()).toBe("Withdraw all waiting");
+        expect(item?.className).toContain("danger");
+        expect(mgr.pg.root.querySelector(".hub-room-menu [role=separator]")).toBeTruthy();
         fire(item, "click");
         await settle(15);
-        expect((mgr.pg.document as any).body.textContent).toContain("Withdraw 4 waiting questions in this room?");
+        const confirmText = (mgr.pg.document as any).body.textContent;
+        expect(confirmText).toContain("Withdraw 4 waiting questions in this room, including those other people asked?");
         fire((mgr.pg.document as any).querySelector("[data-confirm=yes]"), "click");
         await settle(40);
         expect(mgr.calls).toEqual([mgr.roomId]);

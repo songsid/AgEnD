@@ -105,8 +105,8 @@ register("hubWithdrawAll", {
   en: {
     menu: "Withdraw all waiting",
     confirmTitle: "Withdraw all waiting questions?",
-    confirmOne: "Withdraw 1 waiting question in this room? Its question text stays visible, and everyone in the room will see that it was withdrawn.",
-    confirmMany: "Withdraw {0} waiting questions in this room? Their question text stays visible, and everyone in the room will see that they were withdrawn.",
+    confirmOne: "Withdraw 1 waiting question in this room, including if someone else asked it? Its question text stays visible, and everyone in the room will see that it was withdrawn.",
+    confirmMany: "Withdraw {0} waiting questions in this room, including those other people asked? Their question text stays visible, and everyone in the room will see that they were withdrawn.",
     confirmBtn: "Withdraw all",
     doneOne: "Withdrew 1 waiting question.",
     doneMany: "Withdrew {0} waiting questions.",
@@ -116,8 +116,8 @@ register("hubWithdrawAll", {
   "zh-TW": {
     menu: "撤回全部等待中問題",
     confirmTitle: "要撤回全部等待中問題嗎？",
-    confirmOne: "要撤回這個房間裡 1 則等待中的問題嗎？問題文字會保留，房間裡的人都會看到它已撤回。",
-    confirmMany: "要撤回這個房間裡 {0} 則等待中的問題嗎？問題文字會保留，房間裡的人都會看到它們已撤回。",
+    confirmOne: "要撤回這個房間裡 1 則等待中的問題嗎？其他人問的也會一起撤回。問題文字會保留，房間裡的人都會看到它已撤回。",
+    confirmMany: "要撤回這個房間裡 {0} 則等待中的問題嗎？其他人問的也會一起撤回。問題文字會保留，房間裡的人都會看到它們已撤回。",
     confirmBtn: "全部撤回",
     doneOne: "已撤回 1 則等待中問題。",
     doneMany: "已撤回 {0} 則等待中問題。",
@@ -2285,8 +2285,6 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     // In the office a phone's options (hide paused, bedtime, dialogue, key, fit, fill) are one sheet, not rows over the scene.
     narrow && inOffice ? { key: "officeMore", label: hroom("officeOptions"), icon: "settings", onSelect: () => setOfficeMore(true) } : null,
     group && detail?.me?.role === "member" && detail?.settings?.membersCanAddOwnAgents === true && room.archived !== true && typeof client.roomOwnAgentCandidates === "function" ? { key: "ownAgents", label: roomSettingsText("addOwnAgents"), icon: "plus", onSelect: openOwnAgents } : null,
-    group && detail?.me?.role === "manager" && room.archived !== true && typeof client.withdrawAllRoomQuestions === "function" && waitingCount > 0
-      ? { key: "withdrawAll", label: t("hubWithdrawAll.menu"), icon: "stop", danger: true, disabled: withdrawAllBusy, onSelect: () => { void withdrawAllWaiting(); } } : null,
     group && detail?.me?.role === "manager" ? { key: "settings", label: hroom("roomSettings"), icon: "settings", onSelect: openSettings } : null,
     group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", disabled: !read?.me?.id, onSelect: () => { void leave(); } } : null,
     // M-4523 (M-4431 item 13): always where pins are offered — the header's 📌 shows only with a pin, so with none the list
@@ -2306,6 +2304,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       // S-255: Install as an app sits by the bell, so on a phone it moves into ⋯ with it.
       ...(installOffered(install.state) ? [{ key: "install", label: installLabel(), icon: "install", onSelect: () => runInstall(install.state) }] : []),
     ] : []),
+    // M-5858 (style guide rule 15): destructive bulk action sits last in ⋯, red, separated by a divider above it.
+    group && detail?.me?.role === "manager" && room.archived !== true && typeof client.withdrawAllRoomQuestions === "function" && waitingCount > 0
+      ? { key: "withdrawAll", label: t("hubWithdrawAll.menu"), icon: "stop", danger: true, divider: true, disabled: withdrawAllBusy, onSelect: () => { void withdrawAllWaiting(); } } : null,
   ].filter(Boolean);
   // Keep policies and introductions readable. On phones the room counts are available in Members.
   const singleLine = !room.agent?.answerOnly && !room.agent?.intro && !room.assistant;
