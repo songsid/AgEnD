@@ -195,9 +195,9 @@ describe("M-5856: end-to-end Hub HTTP routes, cap enforcement, old-tab SMTP save
       if (!p) return { ok: false, reason: "not-found" };
       return { ok: true, person: { key: p.key, login: p.login, dn: "x", groups: [], email: `${p.login}@example.test` } };
     };
-    const origLookupByKey = r.directory.lookupByKey.bind(r.directory);
-    r.directory.lookupByKey = async (key) => {
-      const res = await origLookupByKey(key);
+    const origCheckEligibility = r.directory.checkEligibility.bind(r.directory);
+    r.directory.checkEligibility = async (key) => {
+      const res = await origCheckEligibility(key);
       return res.eligible ? { eligible: true, person: { ...res.person, email: `${res.person.login}@example.test` } } : res;
     };
     await r.restartHttp();
@@ -273,7 +273,8 @@ describe("M-5856: end-to-end Hub HTTP routes, cap enforcement, old-tab SMTP save
     expect(JSON.parse(testMail.text)).toEqual({ ok: true });
 
     // Completing registration for u1 while cap is paused still succeeds AND sends the new-browser security notice!
-    const code1 = /\b(\d{6})\b/.exec(w.codeMails()[0]!.text)![1]!;
+    const u1CodeMail = w.codeMails().find(m => m.to.includes("u1@example.test"))!;
+    const code1 = /\b(\d{6})\b/.exec(u1CodeMail.text)![1]!;
     const done = await b1.post("/hub/device/code", { code: code1, to: "/" }, { "User-Agent": "Mozilla/5.0 Chrome/130.0 Windows" });
     expect(done.status).toBe(303);
     await vi.waitFor(() => expect(w.smtp.received.some(m => m.subject.includes("A new browser was registered"))).toBe(true), { timeout: 4000 });
@@ -322,8 +323,11 @@ describe("M-5856: Needs you spike items, dismissal, and get_fleet_status agent r
 
     attention.gotIt(OUT, "unknown_names");
     expect(attention.items(usage.snapshot(), t)).toEqual([]);
+    // After 1h dismissal expires (while 5-min bucket is still inside the 1h window), spike re-surfaces.
     now += 60 * 60_000 + 1;
-    // Still active if within 1h of the events? At +60m+1ms the spike events age out cleanly too.
+    expect(attention.items(usage.snapshot(), t)).toHaveLength(1);
+    // Once the 5-min bucket ages past 1h, spike clears cleanly.
+    now += 5 * 60_000;
     expect(attention.items(usage.snapshot(), t)).toEqual([]);
   });
 
