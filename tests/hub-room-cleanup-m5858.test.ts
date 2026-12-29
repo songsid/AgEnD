@@ -10,6 +10,8 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
@@ -479,7 +481,10 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
       const dlgText = (pg.document as any).body.textContent;
       expect(dlgText).toContain("Mark 3 old waiting questions across 2 rooms");
       expect(dlgText).toContain("can't be undone");
-      fire((pg.document as any).querySelector("[data-confirm=yes]"), "click");
+      // M-5895 (rule 15): irreversible admin clean-up confirm button uses danger styling.
+      const yesBtn = (pg.document as any).querySelector("[data-confirm=yes]");
+      expect(yesBtn.className).toContain("btn-danger");
+      fire(yesBtn, "click");
       await settle(40);
       expect(posts).toEqual(["/hub/v1/admin/rooms/waiting-cleanup"]);
       expect(pg.root.querySelector(".toasts").textContent).toContain("Closed 3 old waiting questions");
@@ -588,5 +593,27 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
         } finally { await res.close(); }
       }
     } finally { (globalThis as any).confirm = priorConfirm; }
+  });
+
+  it("M-5895: Split chat menu item carries the shared sidebar icon, and phone room-menu items use --tap (44px)", async () => {
+    const splitMod: any = await import("/ui/js/hub-chat-split.js");
+    const pg = page({ url: "http://127.0.0.1:19443/ui/hub?room=room-a" }); mounted.push(pg);
+    i18n.setLang("en", { store: false });
+    Object.defineProperty(pg.window, "innerWidth", { value: 1366, configurable: true });
+    Object.defineProperty(pg.window, "innerHeight", { value: 900, configurable: true });
+    let capturedMenu: any[] = [];
+    const rooms = [
+      { id: "room-a", kind: "group", name: "Room A", people: 2, agents: 1, archived: false },
+      { id: "room-b", kind: "group", name: "Room B", people: 2, agents: 1, archived: false },
+    ];
+    await pg.mount(h(splitMod.HubChatSplit, {
+      primary: rooms[0], rooms, enabled: true, go() {},
+      renderRoom(_room: any, pane: any) { capturedMenu = pane.menu; return h("div", { class: "room" }); },
+    }));
+    await settle(20);
+    expect(capturedMenu).toEqual([expect.objectContaining({ key: "split", label: "Split chat", icon: "sidebar" })]);
+
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-rooms-u2.css"), "utf8");
+    expect(css).toMatch(/@media \(max-width: 899px\), \(pointer: coarse\) \{[\s\S]*\.hub-room-menu \.menu-item \{ min-height: var\(--tap\); min-width: var\(--tap\); \}/);
   });
 });
