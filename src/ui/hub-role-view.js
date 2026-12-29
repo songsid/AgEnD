@@ -1,6 +1,6 @@
 /** Display projections only. Policy keys, permissions and checked writes remain server-owned. */
 import {hr} from "./hub-roles-strings.js";
-import {lang,register,t} from "/assets/app-i18n.js";
+import {lang} from "/assets/app-i18n.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const personKey=p=>`${p?.realm}/${p?.objectId}`;
 export const management=["fleets.manage","join.manage","roles.assign","audit.view","hub.admin"];
@@ -57,9 +57,7 @@ export function reviewImpact(checked,view){
 }
 const auditKeys={"role.created":"eventCreated","role.changed":"eventChanged","role.deleted":"eventDeleted","role.assigned":"auditAssignedAction","role.unassigned":"auditUnassignedAction","role.policy-changed":"auditPolicy","role.root-self-use-activated":"auditRootSelf","role.write-refused":"auditTried","role.audit-read":"auditRead","role.migrated":"auditMigrated","role.assignment-expired":"auditExpired","role.authorization-changed":"auditAuthorized","role.mode-on":"auditOn","role.mode-off":"auditOff","session.signed-in":"auditSignedIn","administrator.claimed":"auditFirstAdmin"};
 export const roleAuditActions=Object.freeze(Object.keys(auditKeys));
-// Its own words here, not in hub-roles-strings.js: a tab kept open over an update has the older dictionary (M-5863).
-register("hubRoleAuditGap",{en:{line:"An audit record is missing"},"zh-TW":{line:"缺少稽核紀錄"}});
-export const auditAction=action=>action==="audit.gap"?t("hubRoleAuditGap.line"):hr(auditKeys[action]||"auditOther",hr("unknownRole"));
+export const auditAction=action=>hr(auditKeys[action]||"auditOther",hr("unknownRole"));
 export const auditResult=result=>["completed","allowed"].includes(result)?hr("done"):result==="denied"?hr("refused"):hr("failedResult");
 export const auditActor=row=>row.actor?.id==="local-host"?hr("localHost"):row.actor?.name||hr("unknownActor");
 export function auditSentence(row){
