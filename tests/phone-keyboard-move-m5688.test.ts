@@ -160,6 +160,23 @@ describe("chat: the messages go with the box", () => {
     await f.leave(); expect([by(p, "#dock"), by(p, "#scroller"), p.q("#scroller").getAttribute("data-kb-follows")]).toEqual([null, null, null]);
     expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-337px", "-337px", "-337px", "-318px", "-318px", "-318px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
   });
+  // M-5877 (the user, iPhone, this choice: "用 reply 會卡在這樣", the keyboard over the box's lower edge until it was left): Reply
+  // focuses the box with no tap, the phone scrolls the page to it, and the box's place was read just then, once.
+  it("Reply, the page scrolled by the phone as the keyboard comes: the box still ends on the keyboard", async () => {
+    const p = await phone("chat"), f = p.field("#box"), win = p.pg.window as any;
+    await f.byPage(); await p.wait(60);
+    win.scrollY = 44; p.place(p.q("#cbox"), 810 - 44, 60);
+    win.scrollTo = () => { win.scrollY = 0; p.place(p.q("#cbox"), 810, 60); };
+    await p.view(500, 44); await p.view(500); await p.wait(200);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+  });
+  it("its place read wrong, for whatever reason: read again once the box has stopped, and put right", async () => {
+    const p = await phone("chat"), f = p.field("#box"); await f.byPage(); await p.wait(900);
+    p.place(p.q("#cbox"), 780, 60); await p.view(500); expect(by(p, "#dock")).toBe("288px");
+    p.place(p.q("#cbox"), 810, 60); await p.wait(60);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+    const n = p.slides.length; await p.wait(200); expect(p.slides.length, "and then nothing moves any more").toBe(n);
+  });
   it("a short chat: the room under its last message is used up first, so its messages stay below the header", async () => {
     for (const [bottom, lift] of [[640, "237px"], [300, "0px"]] as const) {
       const p = await phone("chat"); p.q("#thread").getBoundingClientRect = () => ({ bottom: bottom - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) }); await p.field("#box").focus();
