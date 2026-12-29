@@ -88,6 +88,16 @@ describe("the chain says that a record is missing", () => {
     expect(reports(h)).toEqual([{ ...line, reason_code: "device.removed:2:20:30" }, { ...line, reason_code: "grant.revoked:1:40:40" }]);
     expect([h.gaps(), h.audit.verifyChain()]).toEqual([[], { ok: true, checked: 4 }]);
   });
+  it("the look for gaps prepares nothing per record, and starts by itself when the table comes after the audit", () => {
+    const h = hub(), prepare = vi.spyOn(h.db, "prepare");
+    h.uow.atomic(tx => { for (let at = 1; at <= 5; at++) h.audit.append(tx, h.record("session.signed-in", at)); });
+    expect(prepare).not.toHaveBeenCalled(); prepare.mockRestore();
+    const db = new Database(":memory:"); open.push(db); applyHubMigrations(db, [HUB_AUDIT_MIGRATION]);
+    const uow = createHubUnitOfWork(db), audit = createHubAudit({ db, contentKey: randomBytes(32) }), signIn = (at: number) => uow.atomic(tx => audit.append(tx, h.record("session.signed-in", at)));
+    signIn(1); applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
+    uow.atomic(() => noteHubAuditGap(db, "device.removed", 2)); signIn(3);
+    expect(db.prepare("SELECT reason_code FROM hub_audit WHERE action='audit.gap'").pluck().all()).toEqual(["device.removed:1:2:2"]);
+  });
   it("any record brings it, not only a removal's, and a rollback leaves the gap for the next one", () => {
     const h = hub(); h.refuse("hub_audit"); h.remove("a", "device.removed", 20); h.allow("hub_audit");
     const signIn = () => h.uow.atomic(tx => h.audit.append(tx, h.record("session.signed-in", 30)));

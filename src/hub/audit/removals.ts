@@ -74,9 +74,22 @@ function alone(db: Database.Database, work: () => unknown): boolean {
     return false;
   }
 }
+type GapStatements = { readonly all: Database.Statement; readonly remove: Database.Statement };
+/** Prepared once per database: the look for gaps runs with every record (M-4849). `null`: the table wasn't there. */
+const statements = new WeakMap<Database.Database, GapStatements | null>();
+export function prepareHubAuditGaps(db: Database.Database): GapStatements | null {
+  let found = statements.get(db);
+  if (found === undefined) {
+    try { found = { all: db.prepare("SELECT * FROM hub_audit_gaps ORDER BY action"), remove: db.prepare("DELETE FROM hub_audit_gaps WHERE action=?") }; }
+    catch { found = null; }   // a database from before the table
+    statements.set(db, found);
+  }
+  return found;
+}
 const insertGap = (db: Database.Database, action: string, gap: Gap): void => {
   db.prepare(`INSERT INTO hub_audit_gaps(action, first_at, last_at, missing) VALUES(?,?,?,?) ON CONFLICT(action) DO UPDATE SET
     first_at=min(first_at, excluded.first_at), last_at=max(last_at, excluded.last_at), missing=missing+excluded.missing`).run(action, gap.first, gap.last, gap.missing);
+  if (statements.get(db) === null) statements.delete(db);   // the table came later: look for gaps from now on
 };
 
 /**
@@ -114,14 +127,16 @@ const HOUR_MS = 3_600_000;
  */
 export function reportHubAuditGaps(db: Database.Database, at: number, write: (reason: string) => void): void {
   settleSoon(db);
+  const prepared = prepareHubAuditGaps(db);
+  if (!prepared) return;
   let gaps: { action: string; first_at: number; last_at: number; missing: number }[];
-  try { gaps = db.prepare("SELECT * FROM hub_audit_gaps ORDER BY action").all() as typeof gaps; }
-  catch { return; }   // a database from before the table
+  try { gaps = prepared.all.all() as typeof gaps; }
+  catch { return; }   // the look for gaps never fails the record that was just written
   const due = gaps.filter(gap => Object.hasOwn(REMOVALS, gap.action) || at - gap.first_at >= HOUR_MS);
   if (due.length) alone(db, () => {
     for (const gap of due) {
       write(`${gap.action}:${gap.missing}:${gap.first_at}:${gap.last_at}`);
-      db.prepare("DELETE FROM hub_audit_gaps WHERE action=?").run(gap.action);
+      prepared.remove.run(gap.action);
     }
   });
 }
