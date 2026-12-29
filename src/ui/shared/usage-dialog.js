@@ -803,6 +803,9 @@ export function UsageBody({ owner, focus = "" }) {
   };
   const result = p => html`<${ReadDetails} row=${p} wait=${remaining(p, now)} asked=${feedback.has(p.id)} reveal=${feedback.has(p.id) && !feedback.get(p.id).all} notice=${feedback.get(p.id)?.message} />
     ${outcome(p)}`;
+  // M-5807: in compact mode, a profile with no agents stays a quiet greyed row with no passive or batch note;
+  // only an explicit press of that row's own refresh button shows its brief feedback.
+  const compactResult = p => (!p.noAgents || busy.has(p.id) || (feedback.has(p.id) && !feedback.get(p.id).all)) ? result(p) : null;
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     const renewal = !compact && status?.renewal;
@@ -859,7 +862,7 @@ export function UsageBody({ owner, focus = "" }) {
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${focus && !providers.some(focused) ? html`<p class="note u-not-listed" role="status">${t("usagePanel.notListed")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${p.noAgents ? null : result(p)}`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${compactResult(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot" ref=${foot}><span class="note" title=${dateTimeText(data.fetchedAt)}><span class="sr-only u-refresh-said" role="status">${summary ? summary.text : ""}</span>${summaryText ? html`<span class="u-refresh-all" aria-hidden="true">${summaryText}</span>` : failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}

@@ -208,6 +208,22 @@ describe("M-5807: compact mode hides notes on profiles with no agents", () => {
     expect(p.root.querySelectorAll(".u-crow-note")).toHaveLength(0);
   });
 
+  it("compact view: Refresh all still keeps an unused quiet-failure row note-free", async () => {
+    const unusedQuiet = {
+      ...UNUSED_SAVED,
+      quietFailure: true,
+      read: savedRead({ reason: "rate", retryAt: undefined }),
+    };
+    const p = await mount("en", true, [ACTIVE_SAVED, unusedQuiet]);
+    expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(1);
+    expect(p.root.querySelectorAll(".u-account-result")).toHaveLength(0);
+    const refreshBtn = [...p.root.querySelectorAll(".u-foot button")].at(-1) as any;
+    fire(refreshBtn, "click");
+    await settle(20);
+    expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(1);
+    expect(p.root.querySelectorAll(".u-account-result")).toHaveLength(0);
+  });
+
   it("compact view: expanding an unused row into its full card reveals its explanation note", async () => {
     const p = await mount("zh-TW", true, [ACTIVE_SAVED, UNUSED_SAVED]);
     expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(1);
