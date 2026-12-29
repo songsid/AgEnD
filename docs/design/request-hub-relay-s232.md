@@ -142,6 +142,7 @@ Draft copy for the user look:
 | Schedules | Nothing changed: Hub requests can't create or change scheduled work. | 沒有變更：Hub 的請求不能新增或修改排程的工作。 |
 | Fleet details | Not available for Hub requests: this shows the owner's own Fleet details. | Hub 的請求不能用：這會顯示擁有者自己的機群資料。 |
 | Settings | Nothing changed: ask the owner to start a new request. | 沒有變更：請由擁有者另外提出這件事。 |
+| Settings, asked by an administrator of another chat app | Nothing changed: this agent's administrators are the ones listed for its own chat app. Ask from there, or from the dashboard on the AgEnD computer. | 沒有變更：這個 Agent 只接受它所在聊天平台的管理員。請改從那個平台，或 AgEnD 電腦上的儀表板提出。 |
 | Broadcast | Not sent: choose one agent for this message. | 未送出：請選一個 Agent 接收這則訊息。 |
 | Missing proof | Nothing changed: we can't tell who asked for this. | 沒有變更：無法確認這是誰的要求。 |
 | Outside durable work | Nothing changed: this request can't change tasks, schedules, agents, teams or rules. | 沒有變更：這個請求不能改動任務、排程、Agent、團隊或共用規則。 |

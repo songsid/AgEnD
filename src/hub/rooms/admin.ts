@@ -9,6 +9,7 @@ import type { HubRequestContext } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import type { HubRoomCreationPermit } from "../roles/authority.js";
 import type { RoomEvent } from "./types.js";
+import { previewWaitingCleanup, runWaitingCleanup } from "./delivery-state.js";
 
 type DB = Database.Database;
 const personId = z.string().max(128).regex(/^[a-z][a-z0-9_-]{0,63}\/[a-f0-9-]{36}$/);
@@ -78,7 +79,8 @@ export async function prepareRoomCreation(core: HubCore, ctx: HubRequestContext,
   } };
 }
 export class HubRoomAdmin {
-  constructor(private readonly core: HubCore, private readonly publish: (event: RoomEvent) => void, private readonly archived: (id: string) => void) {}
+  constructor(private readonly core: HubCore, private readonly publish: (event: RoomEvent) => void, private readonly archived: (id: string) => void,
+    private readonly emitUpdatedPosts: (roomId: string, postIds: string[]) => void = () => {}) {}
   private readPolicy(db: DB) {
     const rows = db.prepare("SELECT kind,subject FROM hub_room_creators ORDER BY kind,subject").all() as { kind: "person" | "team"; subject: string }[];
     return { people: rows.filter(r => r.kind === "person").map(r => r.subject), teams: rows.filter(r => r.kind === "team").map(r => r.subject) };
@@ -149,5 +151,32 @@ export class HubRoomAdmin {
     }, { assertCurrent: () => permit.assertCurrent() });
     if (body.archived) this.archived(id);
     this.publish({ type: "room.changed", roomId: id, data: { roomId: id } }); return { ok: true };
+  }
+  /** M-5858: metadata-only preview of pre-#6099 waiting questions eligible for the one-time "answered together" clean-up. */
+  async waitingCleanup(ctx: HubRequestContext) {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const permit = await this.core.management(ctx, "hub.admin");
+    await ctx.requirePerson();
+    return this.core.atomic(db => previewWaitingCleanup(db), {
+      assertCurrent: () => { permit.assertCurrent(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); },
+    });
+  }
+  /** M-5858: execute the one-time clean-up (done once; atomic singleton record; metadata-only admin action). */
+  async runWaitingCleanup(ctx: HubRequestContext) {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const permit = await this.core.management(ctx, "hub.admin"), person = await ctx.requirePerson(), me = personKeyString(person);
+    const outcome = this.core.atomic((db, tx) => {
+      const done = runWaitingCleanup(db, this.core.now(), me);
+      if (done.alreadyDone) return done;
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "room.waiting-cleanup",
+        result: "completed", reasonCode: "answered-together" });
+      return done;
+    }, { assertCurrent: () => { permit.assertCurrent(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
+    if (outcome.alreadyDone) return { ok: false as const, alreadyDone: true as const };
+    for (const { roomId, postIds } of outcome.changedPosts) {
+      this.emitUpdatedPosts(roomId, postIds);
+      this.publish({ type: "room.changed", roomId, data: { roomId } });
+    }
+    return { ok: true as const, closedCount: outcome.closedCount, roomCount: outcome.roomCount, completedAt: outcome.completedAt };
   }
 }

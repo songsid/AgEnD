@@ -791,6 +791,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     /** M-4399: take back my own open question (it stays; its open answers end as withdrawn). */
     withdrawRoomQuestion(roomId, messageId) { return call("POST", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}/withdraw`, {}); },
+    /** M-5858: room manager withdraws only the confirmed waiting question ids visible in this group room. */
+    withdrawAllRoomQuestions(roomId, questionIds) { return call("POST", `/hub/v1/rooms/${id(roomId)}/withdraw-waiting`, { questionIds }); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
     markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },
@@ -889,6 +891,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     joinRoomAsAdmin(roomId) { return call("POST", `/hub/v1/admin/rooms/${id(roomId)}/join`, {}); },
     /** 管理 → 房間: 封存. */
     archiveRoomAsAdmin(roomId, archived = true) { return call("PATCH", `/hub/v1/admin/rooms/${id(roomId)}`, { archived }); },
+    /** M-5858: one-time preview and clean-up of old waiting questions whose agent already answered the same asker later. */
+    roomWaitingCleanup() { return call("GET", "/hub/v1/admin/rooms/waiting-cleanup"); },
+    runRoomWaitingCleanup() { return call("POST", "/hub/v1/admin/rooms/waiting-cleanup", {}); },
     pairings() { return call("GET", "/hub/v1/pairings"); },
     quickPairingV1: true,
     createQuickPairing(label) { return call("POST", "/hub/v1/quick-pairing", { label }); },
