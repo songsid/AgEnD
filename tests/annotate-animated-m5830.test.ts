@@ -60,7 +60,7 @@ describe("the editor", () => {
     expect(quoted.map((f) => f.name)).toEqual(["one-annotated.png", "plan-annotated.png", "photo-annotated.png"]); expect(asked).toEqual([]); await edit("x.png");
   });
   it("a GIF that can't be read again: it says that a still picture is attached, also without marks", async () => {
-    body = null; await edit("dance.gif"); expect(note()).toContain("a still picture"); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
+    body = null; await edit("dance.gif"); expect(note()).toBe("This picture is animated. A still picture of the frame shown here is attached."); await quote(); expect(quoted.map((f) => f.type)).toEqual(["image/png"]);
   });
   it("a quote the chat doesn't take is said, and the editor stays with the marks", async () => {
     take = false; await edit("dance.gif"); await quote(); await mark(); await quote();
