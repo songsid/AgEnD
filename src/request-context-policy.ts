@@ -1,4 +1,4 @@
-import { isHubReactionTarget } from "./hub-report-target.js";
+import { isDirectHubQuestion, isHubReactionTarget } from "./hub-report-target.js";
 import {labelUnprovedRequest} from "./request-context-unproved-label.js";
 /** Dormant H operation policy. Installation belongs to L; arguments never supply a call admission. */
 import {HubOwnerNoteArgs} from "./outbound-schemas.js";
@@ -68,6 +68,12 @@ export function hubTurnFloorCode(rawTool:string,rawArgs:Record<string,unknown>):
  if(read)return null;
  if(tool==="hub_room_post")return hasForward(args)?"forwards":null;
  if(tool==="react"&&typeof args.message_id==="string"&&isHubReactionTarget(args.message_id))return null; // its owner checks the question
+ // A direct reaction claims the same leased answer as report_result. The representative rejects test
+ // questions and unsupported links. A group reaction still has its separate room operation.
+ if (call.name === "react" && isDirectHubQuestion(correlationId) && call.args.message_id === correlationId) {
+  if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
+  return;
+ }
  // M-4356: a channel post from a Hub turn says why and what to do, not the catch-all.
  if(["reply","edit_message","react"].includes(tool))return "hubturn";
  return "settings";
@@ -129,7 +135,7 @@ export function assertSharingPolicyAnswer(correlationId: string, tool: string, a
  const call = expandCompositeCall(tool, args);
  if ("error" in call) throw new RequestContextPolicyError("settings");
  // M-4356: a channel post in this (known) Hub answer turn says why and what to do. A react on the Hub room question stays
- // refused with its earlier text: under a sharing policy this turn answers only with report_result (M-4370 decision).
+ // refused with its earlier text: under a sharing policy a group turn answers only with report_result (M-4370 decision).
  if (["reply","edit_message","react"].includes(call.name) && !(call.name==="react" && typeof call.args.message_id==="string" && /^hub-room-[a-f0-9-]{36}$/.test(call.args.message_id)))
   throw new RequestContextPolicyError("hubturn");
  // A note only fills the current turn's owner slot. Fleet rechecks the route after the turn ends.

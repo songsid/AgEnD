@@ -1401,10 +1401,11 @@ describe("#5946: the Hub's own test question", () => {
   const nothingForTheOwner = (f: ReturnType<typeof fixture>) => { expect(f.rep.attentionItems()).toEqual([]); expect(f.frames.some(x => x.type === "answer")).toBe(false); };
 
   it("reaches the agent the way a real one does, labelled as a test, with no person and no chat to write to", async () => {
-    const f = fixture({ features: TESTS }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q);
+    const f = fixture({ features: [...TESTS, "direct-react-v1"] }); f.publish(); const q = f.testQuestion(); await f.admission.admit(q);
     await until(() => f.handed.length === 1, "handed over");
     const d = f.deliveries[0]!;
     expect(d.test).toBe(true);
+    expect(await f.rep.react({ caller: "rep", correlationId: d.correlationId, emoji: "👍", callerCurrent: () => true })).toMatchObject({ ok: false });
     expect(d.text).toBe(`Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer.
 Answer it with report_result to agend-hub with correlation_id ${d.correlationId}, your whole answer in summary. It takes exactly one answer. Your reply tool does not reach the Hub.
 

@@ -103,6 +103,20 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(resumed.d.hubAnswerTurn).toBeNull();
   });
 
+  it("admits a saved-policy direct reaction only on the exact active question", async () => {
+    const { d, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    setQuiet(true);
+    d.pushChannelMessage("Hub question", { ...hub(cid), hub_sharing_policy: "answer-only" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    const dispatch = vi.fn(() => true);
+    const peer = { current: () => true, send: vi.fn(() => true), dispatch };
+    for (const [i, id] of ["web-1", `hub-room-${randomUUID()}`, `hub-${randomUUID()}`, cid].entries()) {
+      d.handleTrackedToolCall({ tool: "react", args: { message_id: id, emoji: "👍" }, requestId: i + 1 }, undefined, peer);
+      expect(dispatch).toHaveBeenCalledTimes(id === cid ? 1 : 0);
+    }
+  });
+
   it("admits a deferred note during a saved-policy direct question without opening owner chat", async () => {
     const { d, hub, setQuiet } = rig();
     const cid = `hub-${randomUUID()}`;

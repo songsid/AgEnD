@@ -6003,9 +6003,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return outcome;
     },error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub outcome unconfirmed"});throw error;});
   }
-  /** M-3127 OutboundContext: an agent's `react` on a Hub room question (its correlation id as message_id); null: not one. */
+  /** OutboundContext: an agent's `react` on a direct or group Hub question (its correlation id as message_id); null: not one. */
   hubReact(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
     if (isDirectHubQuestion(input.correlationId)) {
+      if (this.hubAnswerTurns.get(input.caller) !== input.correlationId)
+        return Promise.resolve({ ok: false, message: "That message_id is not your active Hub question." });
+      const { callerCurrent, caller, correlationId } = input;
+      input = { ...input, callerCurrent: () => callerCurrent() && this.hubAnswerTurns.get(caller) === correlationId };
       const problem = webReactionProblem(input.emoji, this.statusEmojiAvoidList(input.caller));
       if (problem) return Promise.resolve({ ok: false, message: problem });
     }
