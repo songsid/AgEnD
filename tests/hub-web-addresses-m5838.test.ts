@@ -134,3 +134,33 @@ it("leaves one notice for a switch turned off and for an internal address, here 
     else { expect(s.local).toEqual(removed); expect(s.link).toEqual([]); }
   }
 });
+
+it("seals a preview per external address, preserves it for older tabs and removes it on explicit clear or removal", () => {
+  const preview = "https://preview.example.org";
+  const pair = { external: [{ origin: A, verify: "on", preview }], internal: [] };
+  save(pair);
+  expect(hubWebAddressesOf(hub)).toEqual(pair);
+  expect(verifies()).toBe(true);
+  expect(verifies({ ...hub, webAliasPreviews: undefined })).toBe(false);
+  save(rows({ [A]: "off" }));
+  expect(hub.webAliasPreviews).toEqual({ [A]: preview });
+  save({ external: [{ origin: A, verify: "off", preview: "" }], internal: [] });
+  expect(hub).not.toHaveProperty("webAliasPreviews");
+  save(pair);
+  save(rows({}));
+  expect(hub).not.toHaveProperty("webAliasPreviews");
+  expect(verifies()).toBe(true);
+});
+
+it("reserves distinct HTTPS hostnames across both lists, the Hub, Fleet and other preview pairs", () => {
+  const good = "https://view.example.org";
+  const candidate = (preview: unknown) => ({ external: [{ origin: A, verify: "on", preview },
+    { origin: B, verify: "on", preview: good }], internal: [OFFICE] });
+  for (const bad of [null, false, "http://view.test", "https://view.test/path", "https://user@view.test",
+    "https://view.test.", WEB, MEMBER, A, B, OFFICE, good, ...[WEB, A, OFFICE, good].map(x => x + ":9999")]) {
+    expect(() => save(candidate(bad)), String(bad)).toThrow();
+  }
+  save(candidate("https://other.example.org:8443"));
+  expect(() => hubWebAddressesOf({ ...hub, webAliasPreviews: { [OFFICE]: good } })).toThrow();
+  expect(() => save(rows({ [A]: "on", [B]: "on" }, [good + ":9443"]))).toThrow();
+});

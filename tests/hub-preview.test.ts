@@ -150,3 +150,42 @@ describe.skipIf(process.platform === "win32")("real Hub HTTPS preview lifecycle"
     expect(frame.text).not.toContain("Only the asker sees this"); expect(frame.text).not.toContain(w.file.id);
   });
 });
+
+it.skipIf(process.platform === "win32")("pairs each external shell with only its own frame on the real TLS listeners", async () => {
+  const r = await hubPreviewRig({ start: false }); cleanup.push(r.close);
+  const { createHubSettingsWriter } = await import("../src/hub/settings-commit.js");
+  const writer = createHubSettingsWriter({ home: r.home, readHub: () => structuredClone(r.config),
+    saveHub: patches => { for (const p of patches) if (p.remove) delete r.config[p.path[1]!]; else r.config[p.path[1]!] = p.value; } }).webAliases!;
+  const actor = { kind: "host-owner" as const, sessionId: "test", requestId: "1" }, current = () => true;
+  const external = ["one", "two", "off"].map(name => ({ origin: `https://${name}.example.org`, verify: "unset",
+    ...(name === "off" ? {} : { preview: `https://${name}-view.example.org` }) }));
+  writer.commit(writer.prepare({ external, internal: [] }, actor, current).ref, actor, current);
+  const runtime = new HubRuntime({ home: r.home, log: () => {}, createServer: r.factory }); cleanup.push(() => runtime.close());
+  await runtime.apply({ hub: r.config });
+  expect(runtime.serverHealth(r.config)).toBe("ready");
+  for (const { origin, preview } of external) {
+    const shell = await r.call(null, "GET", "/ui/hub", undefined, { Host: new URL(origin).host, Origin: origin });
+    expect(shell.status).toBe(200);
+    expect(shell.text).toContain(`data-dashboard-origin="${origin}"`);
+    expect(shell.text).not.toContain(r.previewOrigin);
+    if (!preview) {
+      expect(shell.text).toContain('data-preview-reason-code="notOfferedHere"');
+      expect(shell.text).not.toContain("data-preview-origin=");
+      continue;
+    }
+    expect(shell.text).toContain(`data-preview-origin="${preview}"`);
+    expect(shell.headers["content-security-policy"]).toContain(`frame-src ${preview}/frame`);
+    const frame = (path: string, method = "GET") => r.call(null, method, path, undefined, { Host: new URL(preview).host }, "preview");
+    const shim = await frame("/frame");
+    expect(shim.status).toBe(200);
+    expect(shim.headers["set-cookie"]).toBeUndefined();
+    expect(shim.headers["content-security-policy"]).toContain(`frame-ancestors ${origin};`);
+    expect(shim.headers["content-security-policy"]).toContain("sandbox allow-scripts");
+    expect(shim.text).toContain(`ORIGINS = ["${origin}"]`);
+    expect(shim.text).toContain(/data-preview-boot="([a-f0-9]{32})"/.exec(shell.text)![1]!);
+    expect((await frame("/frame", "POST")).status).toBe(404);
+    for (const path of ["/", "/hub/v1/session", "/frame?x", "/p/" + "a".repeat(43)]) expect((await frame(path)).status).toBe(404);
+  }
+  const local = await r.call(null, "GET", "/frame", undefined, {}, "preview");
+  expect(local.headers["content-security-policy"]).toContain(`frame-ancestors ${r.webOrigin};`);
+});

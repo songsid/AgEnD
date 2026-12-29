@@ -33,7 +33,7 @@ export interface HubWebAliasesHttpDeps extends HubLinkNoticeDeps {
 }
 
 const prefix = "/api/settings/hub/web-aliases";
-const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "other-list", "no-email", "stopped", "choice"]);
+const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "preview-host", "other-list", "no-email", "stopped", "choice"]);
 /** M-4309: the Notice's lines, one per external address added; M-5838: and one per protection removed, which is told wherever it was done. */
 function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; opened: HubLinkNoticeLine[] } {
   const had = new Set(summary.from.external.map(x => x.origin.toLowerCase())), removed = hubProtectionRemoved(summary.from, summary.to);

@@ -30,7 +30,7 @@ async function fixture(opts: { language?: string; external?: Record<string, stri
   const card = (list: "external" | "internal") => pg.root.querySelector(`[data-section=${list === "external" ? "hub-aliases" : "hub-internal-addresses"}]`) as any;
   const button = (text: string, within: any = pg.root) => (Array.from(within.querySelectorAll("button")) as any[]).find(b => b.textContent.trim() === text);
   const press = async (text: string, within?: any) => { fire(button(text, within), "click"); await settle(8); };
-  const add = async (list: "external" | "internal", v: string) => { const el = card(list).querySelector(".field input"); el.value = v; fire(el, "input"); await settle(); fire(card(list).querySelector("form"), "submit"); await settle(8); };
+  const add = async (list: "external" | "internal", v: string) => { const el = card(list).querySelector("form:not(.hub-preview-address) input"); el.value = v; fire(el, "input"); await settle(); fire(card(list).querySelector("form:not(.hub-preview-address)"), "submit"); await settle(8); };
   const row = (origin: string) => (Array.from(card("external").querySelectorAll("li")) as any[]).find(li => li.textContent.includes(origin.slice(8)));
   const toggle = async (origin: string) => { const el = row(origin).querySelector("input[type=checkbox]"); el.checked = !el.checked; fire(el, "change"); await settle(8); };
   const sent = () => calls.filter(c => c.path.endsWith("/prepare")).map(c => c.body.addresses);
@@ -39,6 +39,20 @@ async function fixture(opts: { language?: string; external?: Record<string, stri
 const lists = (external: Record<string, string>, internal: string[] = []) => ({ external: Object.entries(external).map(([origin, verify]) => ({ origin, verify })), internal });
 
 describe("the Hub's internal and external addresses", () => {
+  it("saves a preview only on its own row, keeps it on a switch change and allows clearing it", async () => {
+    const f = await fixture({ external: { [A]: "on", [B]: "on" } });
+    const change = async (value: string) => {
+      const form = f.row(B).querySelector(".hub-preview-address"), el = form.querySelector("input");
+      el.value = value; fire(el, "input"); await settle(); fire(form, "submit"); await settle(8);
+    };
+    await change("https://example.org/path"); expect(f.sent()).toEqual([]);
+    await change("preview.example.org");
+    const pair = { origin: B, verify: "on", preview: "https://preview.example.org" };
+    expect(f.sent()[0].external).toEqual([{ origin: A, verify: "on" }, pair]);
+    await f.toggle(B); await f.press("Turn off");
+    expect(f.sent()[1].external[1]).toEqual({ ...pair, verify: "off" });
+    await change(""); expect(f.sent()[2].external[1].preview).toBe("");
+  });
   it("adds an external address with its switch on, as both whole lists (prepare, then commit with its ref)", async () => {
     const f = await fixture({ external: { [A]: "unset" }, internal: [OFFICE] });
     await f.add("external", "b.example.org");
@@ -85,7 +99,7 @@ describe("the Hub's internal and external addresses", () => {
   });
   it("at four addresses a list has no Add field", async () => {
     const f = await fixture({ external: Object.fromEntries([1, 2, 3, 4].map(i => [`https://h${i}.example.org`, "on"])) });
-    expect(f.card("external").querySelector("form")).toBeNull(); expect(f.card("internal").querySelector("form")).toBeTruthy();
+    expect(f.card("external").querySelector("form:not(.hub-preview-address)")).toBeNull(); expect(f.card("internal").querySelector("form:not(.hub-preview-address)")).toBeTruthy();
   });
   it.each([[404, { error: "public web request refused" }], [403, { ok: false, code: "host_session_required" }]])("hides where the route isn't passed or the reader isn't the owner (%i)", async (status, body) => {
     const f = await fixture({ read: { status: status as number, body } }); expect(f.pg.root.querySelector(".hub-web-aliases")).toBeNull();
