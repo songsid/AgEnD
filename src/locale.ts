@@ -3373,7 +3373,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.reason.hub_execution_hold": "Hub 工作已暫停：請在本機檢視",
     "needs.reason.hub_address": "Hub 位址",
     "needs.hub_address_verify": "外部位址 {0} 目前從外部開啟時不需要電子郵件驗證。開啟後，新的瀏覽器必須先輸入驗證碼。",
-    "needs.hub_address_public": "有人從公開網路位址開啟了 Hub 的 {0}，這個位址不會要求電子郵件驗證。如果不是你預期的，請檢查路由器的連接埠轉發和代理設定。",
+    "needs.hub_address_public": "有人從公開網路位址開啟了 Hub 的 {0}，這個位址不會要求電子郵件驗證。如果不是你預期的，請檢查路由器的連接埠轉發和反向代理設定。",
     "needs.reason.hub_share_blocked": "已分享到 Hub，但收不到問題",
     "needs.hub_share_blocked_acp": "它以 ACP 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請把執行模式改成「終端機（tmux）」，或停止分享。",
     "needs.hub_share_blocked_windows": "它在 Windows Runtime 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請停止分享。",

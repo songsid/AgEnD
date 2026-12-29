@@ -192,6 +192,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("connectors", "post-commit", "AgEnD connectors: the gateway secret file and recorded tool lists (connector-secrets, connector-tools); in the snapshot scope, not EXCLUDED"),
   home("delivery-audit", "post-commit", "delivery audit"),
   home("forged-envelope-reports.json", "post-commit", "envelope reports"),
+  home("hub-address-notices.json", "post-commit", "Hub addresses opened from outside: \"Got it\" in Needs you (M-5838)"),
   home("hub-assistant", "post-commit", "Hub room assistant"),
   home("hub-classic-private.json", "post-commit", "Hub ClassicBot sharing"),
   home("hub-contact-windows.json", "post-commit", "Hub contact windows"),

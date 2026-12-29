@@ -97,7 +97,7 @@ describe("the Hub's internal and external addresses", () => {
   });
   it("zh-TW", async () => {
     const f = await fixture({ language: "zh-TW", external: { [A]: "on" } });
-    for (const words of ["內部位址", "外部位址", "需要電子郵件驗證", "請不要在通道或代理中更改 Host 標頭"]) expect(f.text()).toContain(words);
+    for (const words of ["內部位址", "外部位址", "需要電子郵件驗證", "請不要在通道或反向代理中更改 Host 標頭"]) expect(f.text()).toContain(words);
     await f.toggle(A); expect(f.button("關閉")).toBeTruthy(); expect(f.button("移除")).toBeTruthy(); expect(f.text()).not.toMatch(/；/);
   });
 });
