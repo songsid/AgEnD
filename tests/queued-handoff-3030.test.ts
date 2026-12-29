@@ -491,13 +491,16 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
   });
 });
 
-describe("Grok 1.0.70 recorded queue screens", () => {
+describe("Grok recorded queue screens", () => {
   const screen = (stage: string) => readFileSync(join(FIX, "native-queue-6059/grok-1.0.70/stop", stage + ".pane.txt"), "utf8");
 
-  it("holds delivery on trust and clears only when the composer returns", async () => {
-    const trust = screen("trust-still");
+  // The two newer offline runs produced byte-identical empty composers.
+  const live = (stage: string) => readFileSync(join(FIX, "grok-trust-6121", stage + ".pane.txt"), "utf8");
+  it.each(["1.0.70", "1.0.116", "1.0.122"])("holds delivery on Grok %s trust until the composer returns", async version => {
+    const trust = version === "1.0.70" ? screen("trust-still") : live(version);
     let current = trust;
     const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => current, null);
+    daemon.probeBlockingDialog.mockRestore(); // Exercise the real probe, not the queue helper's clear stub.
     const backend = new GrokBackend(instanceDir);
     daemon.backend = backend;
     daemon.config.backend = "grok";
@@ -510,7 +513,8 @@ describe("Grok 1.0.70 recorded queue screens", () => {
     current = trust.replace("No, quit", "No, cancel");
     expect(startup()).toMatchObject({ keys: [], holdOnly: true });
     expect((await daemon.probeBlockingDialog()).state).toBe("dialog");
-    const ready = readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-120/02-ready.pane.txt"), "utf8");
+    const ready = version === "1.0.70"
+      ? readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-120/02-ready.pane.txt"), "utf8") : live("ready");
     for (current of [ready, trust + "\n" + ready]) {
       expect(backend.readInputRow(current)?.text).toBe("");
       expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
