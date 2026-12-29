@@ -175,6 +175,10 @@ export const CASES = [
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["lifted at the focus, before any reading of the view; the late reading corrects the box; the page never changes its size"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: SHELL, from: "const shellH = still ? tallest : fitH;", to: "const shellH = fitH;" } },
+  { id: "reply-box-behind-keyboard", refs: ["M-5877"], what: "\"The chat moves with the keyboard\": after Reply, the box's lower part stayed behind the keyboard. Its own place was read once, while the phone was scrolling the page to it; now it is read again whenever the box stands still.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["its place read wrong, for whatever reason: read again once the box has stopped, and put right"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "    else if (!runs.length && !frame) own = place();\n", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */
