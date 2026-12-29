@@ -279,10 +279,12 @@ describe("the divider", () => {
 describe("the source message", () => {
   it("'From …' names the agent as the chat's header does (M-5888)", async () => {
     const { doc } = await chat([agent(1, FENCE(PAGE(1)))]);
-    const { appStore } = await import("/assets/app-store.js" as string);
-    appStore.set({ instances: [{ name: "w", status: "running", display_name: "Web docs" }, { name: "x", status: "running" }] }); await settle();
-    await click(agentCards(doc)[0].querySelector(".pv-open"));
-    expect(doc.querySelector(".pv-source").textContent).toMatch(/^From Web docs, /);
+    const { appStore } = await import("/assets/app-store.js" as string), before = appStore.get().instances;
+    try {
+      appStore.set({ instances: [{ name: "w", status: "running", display_name: "Web docs" }, { name: "x", status: "running" }] }); await settle();
+      await click(agentCards(doc)[0].querySelector(".pv-open"));
+      expect(doc.querySelector(".pv-source").textContent).toMatch(/^From Web docs, /);
+    } finally { appStore.set({ instances: before }); await settle(); }
   });
   it("'From …' shows the message the block came from", async () => {
     const { doc } = await chat([agent(1, FENCE(PAGE(1))), agent(2, "later")]);
