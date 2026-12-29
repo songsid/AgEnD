@@ -43,6 +43,8 @@ export class HubDeviceGate {
   private device(req: IncomingMessage, origin: string): HubDevice | null {
     return this.core.atomic(db => hubDevices.find(db, readNamedCookie(req.headers.cookie, hubDeviceCookieName(this.core.deps.config.hubId)), origin, this.core.deps.directory.realm, this.core.now()));
   }
+  /** Whether a switch may be turned on: without email nobody could get a code. */
+  emailReady(): boolean { return this.core.live() && this.email?.canSendCodes() === true; }
   /** What an administrator can see: codes that couldn't be sent, and how many names matched no account (never which). */
   get failures(): { readonly recent: readonly DeviceGateFailure[]; readonly unknownNames: number } { return { recent: [...this.failed], unknownNames: this.unknown }; }
   /** The pass this browser holds at the gated address it is on, for the sign-in page's line. */

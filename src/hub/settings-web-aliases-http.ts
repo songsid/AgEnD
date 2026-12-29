@@ -13,27 +13,32 @@ import { readBoundedWebBody } from "../web-body.js";
 import { parseStrictJson } from "./validation.js";
 import { HubSettingsError, type HubWebAliasesSettingsWriter } from "./settings-commit.js";
 import { HUB_WEB_ALIASES_MAX, type HubWebAliasProblem } from "./web-aliases.js";
+import { hubProtectionRemoved, hubWebAddressesOf, type HubEmailState, type HubWebAddresses } from "./web-addresses.js";
 import type { HubLinkNoticeDeps, HubLinkNoticeLine } from "../hub-link-notice.js";
 
 export interface HubWebAliasesControl {
   /** The hub.* block in force (raw). */
   readHub(): unknown;
   writer: HubWebAliasesSettingsWriter;
+  /** M-5838: whether the running Hub can send codes. */
+  email(): HubEmailState;
   /** After a commit: the Hub mounts again with the sealed list. */
   settle(): void;
 }
 export interface HubWebAliasesHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubWebAliases?(): Promise<HubWebAliasesControl>;
+  /** M-5838: the same notice for a change made on the AgEnD computer itself, for what removes protection. */
+  hubLocalNotice?(lines: readonly HubLinkNoticeLine[]): void;
 }
 
 const prefix = "/api/settings/hub/web-aliases";
-const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address"]);
-/** M-4309: the Notice's lines — one per address the change adds (a removal opens nothing, so it has none). */
-function addedLines(summary: unknown): HubLinkNoticeLine[] {
-  const s = obj(summary), list = (v: unknown) => (Array.isArray(v) ? v.filter((a): a is string => typeof a === "string" && a.trim() !== "") : []);
-  const had = new Set(list(s.from).map(a => a.toLowerCase()));
-  return list(s.to).filter(a => !had.has(a.toLowerCase())).map(a => ({ key: "hub_link_notice.web_alias", args: [a] }));
+const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "other-list", "no-email", "stopped", "choice"]);
+/** M-4309: the Notice's lines, one per external address added; M-5838: and one per protection removed, which is told wherever it was done. */
+function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; opened: HubLinkNoticeLine[] } {
+  const had = new Set(summary.from.external.map(x => x.origin.toLowerCase())), removed = hubProtectionRemoved(summary.from, summary.to);
+  return { added: summary.to.external.filter(x => !had.has(x.origin.toLowerCase())).map(x => ({ key: "hub_link_notice.web_alias", args: [x.origin] })),
+    opened: [...removed.gateOff.map(origin => ({ key: "hub_link_notice.web_gate_off", args: [origin] })), ...removed.internal.map(origin => ({ key: "hub_link_notice.web_internal", args: [origin] }))] };
 }
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -70,20 +75,24 @@ export function handleHubWebAliasesHttp(req: IncomingMessage, res: ServerRespons
     if (!action) {
       const hub = obj(control.readHub());
       if (typeof hub.webOrigin !== "string") throw new HubSettingsError("unavailable");
-      const aliases = Array.isArray(hub.webAliases) ? hub.webAliases.filter((a): a is string => typeof a === "string") : [];
-      send(res, 200, { ok: true, webOrigin: hub.webOrigin, aliases, max: HUB_WEB_ALIASES_MAX });
+      const { external, internal } = hubWebAddressesOf(hub);
+      // `aliases` is for a Settings page still open from before the update; it can read the list but no longer save it.
+      send(res, 200, { ok: true, webOrigin: hub.webOrigin, external, internal, email: control.email(), max: HUB_WEB_ALIASES_MAX, aliases: external.map(x => x.origin) });
       return;
     }
     if (action === "/prepare") {
-      const out = control.writer.prepare(input.aliases, actor, current);
+      // A page from before the switches sends only names: refused, so an address is never added without a choice.
+      if (input.addresses === undefined) throw new HubSettingsError("stale");
+      const out = control.writer.prepare(input.addresses, actor, current);
       send(res, 200, { ok: true, ...out });
       return;
     }
     const out = control.writer.commit(String(input.ref ?? ""), actor, current);
     // Told as soon as it is sealed (as the Hub address does): a closed connection or a lapse after it still posts. The
     // sealed change's own summary names what it added, so nothing is remembered from the prepare (no book entry to bound).
-    const added = addedLines(out.summary);
-    deps.hubLinkNotices?.committed(source, input.ref, added.length ? { kind: "link", lines: added } : undefined);
+    const { added, opened } = noticeLines(out.summary), lines = [...added, ...opened];
+    deps.hubLinkNotices?.committed(source, input.ref, lines.length ? { kind: "link", lines } : undefined);
+    if (!source.overLink && opened.length) try { deps.hubLocalNotice?.(opened); } catch { /* a notice never fails the change */ }
     try { control.settle(); } catch { /* the sealed change stands; the next apply mounts it */ }
     send(res, 200, { ok: true, ...out });
   })().catch((error: unknown) => {

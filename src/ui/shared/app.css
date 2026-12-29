@@ -5920,6 +5920,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-aliases .hub-alias-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
 .hub-web-aliases .hub-alias-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
 .hub-web-aliases .hub-alias-list code { overflow-wrap: anywhere; min-width: 0; }
+.hub-web-aliases .hub-alias-list li.hub-external { display: grid; justify-content: stretch; gap: var(--s-2); }
+.hub-web-aliases .hub-external-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
+.hub-web-aliases .hub-verify-ask { display: grid; gap: var(--s-2); margin: var(--s-2) 0; }
+.hub-web-aliases .hub-verify-ask p { margin: 0; }
 .hub-web-aliases form.s-row input { flex: 1 1 auto; min-width: 0; }
 .hub-web-aliases :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a

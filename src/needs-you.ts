@@ -91,6 +91,8 @@ export interface NeedsYouItem {
   hubAccessUrl?: string;
   /** M-5468: this shared agent can take no Hub question, and why (it runs over ACP, or in the Windows Runtime). */
   hubShareBlocked?: "acp" | "windows";
+  /** M-5838: one of the Hub's addresses: never chosen whether it asks for a code, or opened from outside without one. */
+  hubAddress?: { origin: string; kind: "verify" | "public" };
   /** S-699: how many Hub room questions in a row this agent left unanswered; the item's `since` is the first one's time. */
   hubUnanswered?: { count: number };
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
@@ -153,7 +155,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_address" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -312,6 +314,7 @@ export interface NeedsYouInputs {
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
   hubShareBlocks?: HubShareBlockInput[];
+  hubAddresses?: import("./hub-address-attention.js").HubAddressInput[];
   hubAccess?: { id: string; since: number; url: string };
   hubUnanswered?: HubUnansweredInput[];
   hubPolicyHolds?: HubPolicyHoldInput[];
@@ -551,6 +554,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // M-5468: a shared agent runs in a way that takes no Hub question; under that agent, until it can or is no longer shared.
   for (const block of inputs.hubShareBlocks ?? []) items.push({
     id: `hub-share-blocked:${block.agent}:${block.why}`, type: "hub", instance: block.agent, reason: "hub_share_blocked", detail: "", since: block.since, hubShareBlocked: block.why,
+  });
+
+  // M-5838: about the Hub this computer runs, for its administrators.
+  for (const a of inputs.hubAddresses ?? []) items.push({
+    id: `hub-address:${a.kind}:${a.origin}`, type: "hub", instance: "", reason: "hub_address", detail: "", since: a.since, hubAddress: { origin: a.origin, kind: a.kind },
   });
 
   // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved

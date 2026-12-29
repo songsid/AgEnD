@@ -263,6 +263,7 @@ export interface SettingsApiContext extends AppShellContext {
   hubWebAddress?():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>;
   /** M-4300: the Hub's other browser addresses (host owner only). */
   hubWebAliases?():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>;
+  hubLocalNotice?(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
   hubLinkHostSession?(req: IncomingMessage): import("./hub/init/types.js").HubInitHostOwner | null;

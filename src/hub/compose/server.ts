@@ -4,7 +4,9 @@ import { HUB_ROOM_REPLIED_FILES_CAPABILITY } from "../room-replied-files-model.j
 import { HUB_ROOM_POST_FILES_CAPABILITY } from "../room-post-files-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
 import { WebSocketServer } from "ws";
-import { parseHubWebAliases, HubWebAliasError } from "../web-aliases.js";
+import { HubWebAliasError } from "../web-aliases.js";
+import { hubWebAddressesOf, type HubWebAddresses } from "../web-addresses.js";
+import { hubDevices } from "../device-gate/devices.js";
 import { RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../../runtime-protocol.js";
 import { freezeRetiredPersonalExposures } from "../personal/retirement.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "../sharing-wait-model.js";
@@ -174,7 +176,7 @@ export interface HubHttpDeps {
   /** Private physical response ownership only; the directory route must independently prove the actor and operation. */
   directoryResponse?: { capture(req: IncomingMessage, res: ServerResponse, current: () => boolean): HubDirectoryResponse };
   preview?: Readonly<HubPreviewView>;
-  config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; webAliases?: readonly string[]; administrator: PersonKey; loginWithEmail?: boolean }>;
+  config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; webAliases?: readonly string[]; webInternal?: readonly string[]; deviceGates?: readonly string[]; administrator: PersonKey; loginWithEmail?: boolean }>;
   /** M-2682: Hub Administration → This Hub — what it is (read-only) and, with the host's writer, its rename. */
   hubSettings?: Readonly<{ info: Readonly<{ hubId: string; memberSpkiSha256: string; issuerKeyId: string; version: string | null; coexistence?: string | null }>; writer?: HubSettingsWriter }>;
   selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
@@ -185,7 +187,7 @@ export interface HubHttpDeps {
 
 export interface HubHttp {
   /** M-5838: asked first, for every web request and upgrade. A Hub with a device gate on doesn't start without it. */
-  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits">;
+  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits" | "emailReady">;
   upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
   fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
@@ -254,6 +256,10 @@ export interface HubServerFactoryOptions {
   /** Physical participant remains owned until this exact database generation is closed. */
   webAddressReady?(decision: HubWebAddressDecision): () => void;
   memberAddressReady?(decision: HubMemberAddressDecision): () => void;
+  /** M-5838: the running Hub's device gate, for the host's Settings; the disposer withdraws it. */
+  deviceGateReady?(gate: { emailReady(): boolean }): () => void;
+  /** M-5838: an address without a gate was reached from a public network address. */
+  internalAddressFromOutside?(origin: string): void;
   /** Runtime-owned across server generations; absent on older/custom factories. */
   directoryResponses?: HubDirectoryResponseOwner;
   /** This AgEnD's version, shown on Hub Administration → This Hub. */
@@ -264,8 +270,8 @@ interface ServerSettings {
   hubId: string;
   name: string;
   webOrigin: string;
-  /** M-4300: hub.webAliases, parsed (empty when absent). */
-  webAliases: string[];
+  /** M-4300, M-5838: the Hub's other browser addresses. */
+  webAddresses: HubWebAddresses;
   memberOrigin: string;
   memberListen: { host: string; port: number };
   webListen: { host: string; port: number };
@@ -304,14 +310,14 @@ export function settingsOf(cfg: Record<string, unknown>): ServerSettings {
   if (typeof directory.bindPasswordRef !== "string") throw new HubStateError("hub-unsealed", "hub.directory.bindPasswordRef is missing");
   const webListen = listen(cfg.webListen, "webListen"), memberListen = listen(cfg.memberListen, "memberListen");
   const preview = hubPreviewSettings({ web: cfg.web, webOrigin: cfg.webOrigin as string, memberOrigin: cfg.memberOrigin as string, webListen, memberListen });
-  let webAliases: string[];
-  try { webAliases = parseHubWebAliases(cfg.webAliases, cfg.webOrigin as string, cfg.memberOrigin as string, preview?.origin ?? null); }
+  let webAddresses: HubWebAddresses;
+  try { webAddresses = hubWebAddressesOf(cfg); }
   catch (err) { throw new HubStateError("hub-unsealed", err instanceof HubWebAliasError ? err.message : "hub.webAliases is invalid"); }
   return {
     hubId: cfg.hubId as string,
     name: typeof cfg.name === "string" ? cfg.name : "",   // "" = no name: the plain brand
     webOrigin: cfg.webOrigin as string,
-    webAliases,
+    webAddresses,
     memberOrigin: cfg.memberOrigin as string,
     memberListen,
     webListen,
@@ -698,7 +704,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         } catch { options.log("warn", "Hub room stream authority could not be mounted"); }
         return streamAuthority ?? undefined;
       };
+      const deviceGates = Object.freeze(settings.webAddresses.external.filter(x => x.verify === "on").map(x => x.origin));
       const http = httpEntry.createHubHttp({
+        ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
@@ -738,7 +746,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           return responseListener.capture(req, res, () => proof() === true && live());
         } }) } : {}),
         preview: hubPreviewView(settings.webOrigin, settings.preview, previewBoot),
-        config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, webAliases: Object.freeze([...settings.webAliases]), administrator: Object.freeze({ ...settings.administrator }),
+        config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, webAliases: Object.freeze(settings.webAddresses.external.map(x => x.origin)), webInternal: Object.freeze([...settings.webAddresses.internal]), deviceGates, administrator: Object.freeze({ ...settings.administrator }),
           // AD sign-in accepts exact UPN/mail aliases as well as its configured account name.
           ...(resolvedDirectory.profile === "ad" ? { loginWithEmail: true } : {}) }),
         hubSettings: Object.freeze({ info: Object.freeze({ hubId: identity.hubId, memberSpkiSha256: identity.spkiSha256, issuerKeyId: identity.issuerKeyId, version: options.version ?? null,
@@ -748,6 +756,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey) },
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });
+      // M-5838: a switch that is on is never quietly without its gate.
+      if (deviceGates.length && !http.deviceGate) throw new Error("the Hub's device gate is missing");
+      if (http.deviceGate) {
+        hubDevices.settle(db, settings.webAddresses.external.map(x => x.origin), (now ?? Date.now)());
+        const withdraw = options.deviceGateReady?.(http.deviceGate); if (withdraw) teardown.add("the host's view of the device gate", withdraw);
+      }
       recordOnHttp = (person) => http.recordIneligible?.(person);
       keptOnHttp = http.keptEligibility ? (person) => http.keptEligibility!(person) : undefined;
       keptGroupsOnHttp = http.keptGroups ? (person, nestedIds) => http.keptGroups!(person, nestedIds) : undefined;
@@ -878,7 +892,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             directoryBarrier.assertCurrent();
             if (settings.preview) {
               const server = createHttpsServer({ ...browserCertificate.material(), minVersion: "TLSv1.2" },
-                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAliases, http.previewShares));
+                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, [...settings.webAddresses.external.map(x => x.origin), ...settings.webAddresses.internal], http.previewShares));
               preview = server;
               teardown.add("the Hub preview listener", () => {
                 server.closeAllConnections?.();
