@@ -172,8 +172,8 @@ describe("chat: the messages go with the box", () => {
   });
   it("its place read wrong, for whatever reason: read again once the box has stopped, and put right", async () => {
     const p = await phone("chat"), f = p.field("#box"); await f.byPage(); await p.wait(900);
-    p.place(p.q("#cbox"), 780, 60); await p.view(500); expect(by(p, "#dock")).toBe("288px");
-    p.place(p.q("#cbox"), 810, 60); await p.wait(60);
+    p.place(p.q("#cbox"), 780, 60); const read = p.view(500); expect(by(p, "#dock")).toBe("288px");
+    p.place(p.q("#cbox"), 810, 60); await read; await p.wait(60);                       // in its own place before the slide has ended
     expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
     const n = p.slides.length; await p.wait(200); expect(p.slides.length, "and then nothing moves any more").toBe(n);
   });
