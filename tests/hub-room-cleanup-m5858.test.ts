@@ -317,7 +317,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
       application: { id: "app-1", clientId: "c1", name: "App", scopes: new Set(["hub.read", "hub.write"]) },
     };
     await expect(svc.withdrawAllWaiting(appCtx, w.roomId)).rejects.toMatchObject({ code: "denied" });
-    svc.stop();
+    await svc.close();
   });
 });
 
