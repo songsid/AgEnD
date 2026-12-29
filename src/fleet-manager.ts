@@ -9303,10 +9303,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const room = writeAt && at > writeAt ? live() : undefined;
       edge = room && { fence: room.fence, at };
     });
-    daemon.on("room_contact_idle_confirm", (at: number) => {
+    daemon.on("room_contact_idle_confirm", (at: number, emptyAfterWork?: () => boolean) => {
       if (!edge || at - edge.at < 1000) return;
       const room = live();
-      if (room && room.fence.launch === edge.fence.launch && room.flow.turns.confirmedIdle(edge.fence, room.authority)) {
+      if (room && room.fence.launch === edge.fence.launch && room.flow.turns.confirmedIdle(edge.fence, room.authority, emptyAfterWork)) {
         edge = undefined;
         writeAt = 0;
       }

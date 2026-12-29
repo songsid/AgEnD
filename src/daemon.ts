@@ -7997,6 +7997,16 @@ export class Daemon extends EventEmitter {
       && (backend.emptyRecoveryInput?.(pane, this.ownedWorkingSession) ?? true);
   }
 
+  /** An idle pane alone cannot discharge a missing receipt. Require a positive reader
+   * and no outstanding handoff, using the same observation as the idle confirmation. */
+  private roomComposerEmpty(pane?: string): boolean {
+    if (!pane || this.queueStop || this.pasteQueueDepth || this.deliveryWritesStopping) return false;
+    if (!this.backend?.readInputRow && !this.backend?.emptyRecoveryInput) return false;
+    try {
+      return this.continuationBoxFree(pane) && this.handoffStore().list().length === 0;
+    } catch { return false; }
+  }
+
   /**
    * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
    * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
@@ -8822,7 +8832,7 @@ export class Daemon extends EventEmitter {
       if (!this.pendingWork.hasPendingWork() && !this.safeguardHold && !this.claudeSessionIssue()
           && !this.workingBackgroundObservation && !this.pasteQueueDepth && !this.currentActivity
           && (this.backend?.turnEndFromTranscript !== true || this.transcriptTurnState() === "closed"))
-        this.emit("room_contact_idle_confirm", snapshot.observedAt);
+        this.emit("room_contact_idle_confirm", snapshot.observedAt, () => this.roomComposerEmpty(pane));
       this.maybeConfirmReplyGuardIdle(pane);
     }
 
@@ -15774,6 +15784,8 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     const pasteGeneration = this.spawnGeneration;
     const pastePane = this.tmux;
+    // Both can replay human text without a fresh receipt. Never credit the preceding room writer.
+    if (label === "safeguard-retry" || label === "session-snapshot-restore") this.emit("room_contact_write");
     pasteOutcome?.("possibly-sent");
     const pasted = current
       ? await pastePane.pasteBuffer(text, { guard: () => current() && (guard?.beforePaste?.() ?? true) })

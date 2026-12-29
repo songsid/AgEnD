@@ -39,7 +39,7 @@ function fixture() {
   let fence = turns.open(key);
   function turn(people: ContactPerson[] | null, tiers: ("admin" | "guest" | undefined)[] = [], uncertainIndex?: number) {
     turns.worked(fence);
-    expect(turns.confirmedIdle(fence, authority)).toBe(true);
+    expect(turns.confirmedIdle(fence, authority, () => true)).toBe(true);
     fence = turns.fence(key);
     if (!people) fence = turns.submit(key);
     for (const [i, p] of (people ?? []).entries()) {

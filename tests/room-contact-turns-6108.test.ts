@@ -76,7 +76,7 @@ it("keeps a native handoff unresolved until consumption, across a new reader and
   expect(resumed.worked(before)).toBe(false);
   expect(resumed.confirmedIdle(next, proof)).toBe(false);
   resumed.worked(next);
-  expect(resumed.confirmedIdle(next, evidence)).toBe(false);
+  expect(resumed.confirmedIdle(next, evidence, () => true)).toBe(false);
   expect(resumed.confirmedIdle(next, proof)).toBe(true);
 });
 
@@ -111,11 +111,28 @@ it("retires an uncertain receipt after restart only at a fresh worked and confir
   later.settle();
   expect(resumed.people(mixed, evidence)).toBeNull();
   expect(resumed.worked(mixed)).toBe(true);
-  expect(resumed.confirmedIdle(mixed, evidence)).toBe(true);
+  expect(resumed.confirmedIdle(mixed, evidence)).toBe(false);
+  expect(resumed.confirmedIdle(mixed, evidence, () => false)).toBe(false);
+  expect(resumed.confirmedIdle(mixed, evidence, () => true)).toBe(true);
   expect(resumed.people(mixed, evidence)).toBeNull();
   const fresh = input("c");
   const current = resumed.submit(next, fresh.id);
   fresh.settle();
   lost.settle(); // late proof for the retired turn cannot make it part of this one
   expect(resumed.people(current, evidence)?.map(p => p.userId)).toEqual(["c"]);
+});
+
+it("a queued receipt cannot age out or carry an earlier empty reading across a write", () => {
+  const { ledger, evidence, input } = fixture();
+  const first = ledger.submit(key, input("a").id);
+  expect(ledger.confirmedIdle(first, evidence, () => true)).toBe(false);
+  ledger.worked(first);
+  expect(ledger.confirmedIdle(first, evidence, () => false)).toBe(false);
+  const second = ledger.submit(key, input("b").id);
+  expect(ledger.confirmedIdle(first, evidence, () => true)).toBe(false);
+  expect(ledger.confirmedIdle(second, evidence, () => true)).toBe(false);
+  ledger.worked(second);
+  expect(ledger.people(second, evidence)).toBeNull();
+  expect(ledger.confirmedIdle(second, evidence, () => true)).toBe(true);
+  expect(ledger.fence(key).turn).toBe(second.turn + 1);
 });

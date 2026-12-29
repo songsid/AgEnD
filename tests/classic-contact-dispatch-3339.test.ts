@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
 import { dispatchAgentOperation } from "../src/agent-endpoint.js";
@@ -50,21 +51,25 @@ function roomInputs({ manager, outbox }: Pick<ReturnType<typeof rig>, "manager" 
   (manager.daemons as Map<string, unknown>).set("room", daemon);
   (manager as any).listenForHumanReceipt("room", daemon);
   return {
-    submit(p: ContactPerson) {
+    submit(p: ContactPerson, uncertain = false) {
       const input = outbox.createHumanReceipt({ targetInstance: "room", originalBody: "Check", managerBootId: outbox.managerBootId,
         platformTier: "guest", inputKind: "fleet_inbound", origin: { platform: "discord", adapter_id: p.adapterId,
           user_id: p.userId, username: p.label, platform_message_id: p.userId, ingress: "message" } });
       const row = outbox.bindHumanReceipt(input.receipt_id, "room", "writer", "wire", outbox.managerBootId);
       daemon.emit("room_contact_write", row.receipt_id);
+      if (uncertain) {
+        outbox.markHumanReceiptUncertain(row.receipt_id, "room");
+        return;
+      }
       expect(outbox.settleHumanReceipt(row.receipt_id, "room", "writer", { receipt_id: row.receipt_id,
         verification_id: row.message_id, wire_sha256: row.wire_sha256, owner_key: "writer", tag: "unique-id-pane",
         mode: "idle_submit" }, "writer")).toBe(true);
     },
-    idle() {
+    idle(empty?: () => boolean) {
       const at = Date.now() + 100;
       daemon.emit("room_contact_work", at);
       daemon.emit("room_contact_idle_edge", at + 1);
-      daemon.emit("room_contact_idle_confirm", at + 1100);
+      daemon.emit("room_contact_idle_confirm", at + 1100, empty);
     },
   };
 }
@@ -297,4 +302,38 @@ it("binds a room send to its delivered writers, with a fresh set after confirmed
   inputs.submit({ ...member, userId: "other" });
   expect(await send("other-alone")).toMatchObject({ held: true });
   expect(r.outbox.listPending()).toHaveLength(2);
+});
+
+it("requires a positive empty composer before an uncertain room input stops holding a covered writer", async () => {
+  const r = rig(), inputs = roomInputs(r);
+  const send = async (id: string) => (await call(r.manager, "send_to_instance",
+    { instance_name: "worker", message: "Check the timetable" }, "room", id)).mock.calls[0][0];
+  inputs.submit(member);
+  const held = await send("grant");
+  r.manager.decideContactAuthorization(held.authorization_id, { revision: 1, decision: "approve-once",
+    roomGrant: { audience: "people", ruleRevision: 0 } }, admin);
+  inputs.idle();
+  inputs.submit({ ...member, userId: "other" }, true);
+  inputs.idle(() => false);
+  inputs.submit(member);
+  expect(await send("still-held")).toMatchObject({ held: true });
+  inputs.idle(() => true);
+  inputs.submit(member);
+  expect(await send("fresh")).toMatchObject({ sent: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+});
+
+it("does not mistake a missing reader, draft, queued paste or outstanding handoff for an empty composer", () => {
+  const d = Object.assign(Object.create(Daemon.prototype), { backend: {}, handoffStore: () => ({ list: () => [] }) });
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  const box = { text: "pending", queued: false, collapsedPastes: 0 };
+  d.backend.readInputRow = () => box;
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  box.text = "";
+  box.queued = true;
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  box.queued = false;
+  expect(d.roomComposerEmpty("idle")).toBe(true);
+  d.handoffStore = () => ({ list: () => [{}] });
+  expect(d.roomComposerEmpty("idle")).toBe(false);
 });
