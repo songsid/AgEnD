@@ -57,7 +57,7 @@ describe("the editor", () => {
     await quote(); expect(quoted.map((f) => [f.name, f.type])).toEqual([["dance.gif", "image/gif"]]); await same(quoted[0]!, GIF); expect(closed).toBe(1);
   });
   it("with a mark: a still PNG, and it says so first; the mark undone, the original again", async () => {
-    await edit("dance.gif"); await mark(); expect(note()).toBe("If you draw on it, a still picture of this frame is attached instead of the animation.");
+    await edit("dance.gif"); await mark(); expect(note()).toBe("You drew on it, so a still picture of this frame is attached instead of the animation.");
     fire(p.root.querySelector(".an-undo")!, "click"); await settle(5); expect(note()).toContain("the original animation is attached"); await mark();
     await quote(); expect(quoted.map((f) => [f.name, f.type])).toEqual([["dance-annotated.png", "image/png"]]);
   });

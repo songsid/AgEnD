@@ -103,8 +103,10 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
   // M-5830: 「標註」 was pressed and its editor is on the way; and why it didn't come: "stale" (this tab is from before an update) or "failed". Said in the
   // dialog itself: the page is behind it, and a toast's button can't be pressed while it is open.
   const [loading, setLoading] = useState(false), [trouble, setTrouble] = useState(null);
+  const wanted = useRef(0);                   // the press the editor is loading for: another picture shown, or the viewer closed, and it is nobody's
   const startAnnotate = () => {
     if (loading) return;
+    const mine = ++wanted.current, current = () => wanted.current === mine;
     let timer = null;
     const tooLong = new Promise((_, no) => { timer = setTimeout(() => no(new Error("no answer")), ANNOTATE_WAIT_MS); });
     setLoading(true); setTrouble(null);
@@ -112,9 +114,11 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
     // first open paints in its final layout. A module without it (an older cached one) opens as before.
     Promise.race([tooLong, loadAnnotate().then((m) => {
       if (!(m && m.annotateV1 === true && typeof m.AnnotateEditor === "function")) throw new SyntaxError("old module");
-      return Promise.resolve(typeof m.annotateCssReady === "function" ? m.annotateCssReady() : null).then(() => setEditor(() => m.AnnotateEditor));
-    })]).catch((err) => setTrouble(isStaleModuleError(err) ? "stale" : "failed")).finally(() => { clearTimeout(timer); setLoading(false); });
+      return Promise.resolve(typeof m.annotateCssReady === "function" ? m.annotateCssReady() : null).then(() => m.AnnotateEditor);
+    })]).then((Loaded) => { if (current()) setEditor(() => Loaded); }, (err) => { if (current()) setTrouble(isStaleModuleError(err) ? "stale" : "failed"); })
+      .finally(() => { clearTimeout(timer); if (current()) setLoading(false); });
   };
+  useEffect(() => () => { wanted.current++; setLoading(false); setTrouble(null); }, [at]);
   // M-3210: from the first to the last, no wrap — a chat's pictures are a line, not a ring.
   const step = (d) => setAt((n) => Math.min(items.length - 1, Math.max(0, n + d)));
   const atRef = useRef(at); atRef.current = at;
@@ -222,7 +226,7 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
       <button type="button" class="icon-btn lb-close" ref=${close} aria-label=${t("chat.lbClose")} title=${t("chat.lbClose")} onClick=${onClose}><${Icon} name="close" /></button>
     </div>
     ${trouble ? html`<div class="lb-trouble" role="alert"><p>${trouble === "stale" ? html`<strong>${t("staleTab.title")}</strong> ${t("staleTab.hint")}` : t("lbAnnotate.failed")}</p>
-      <button type="button" class="btn btn-primary" onClick=${() => void reloadPage()}>${t(trouble === "stale" ? "staleTab.reload" : "app.reloadPage")}</button></div>` : null}
+      <button type="button" class="btn" onClick=${() => void reloadPage()}>${t(trouble === "stale" ? "staleTab.reload" : "app.reloadPage")}</button></div>` : null}
     <div class="lb-stage" ref=${stage}><img class="lb-img" ref=${img} src=${item.src} alt=${item.name} draggable=${false} /></div>
     ${many ? html`<button type="button" class="icon-btn lb-nav lb-prev" disabled=${at === 0} aria-label=${t("chat.lbPrev")} title=${t("chat.lbPrev")} onClick=${() => step(-1)}><${Icon} name="back" /></button>
       <button type="button" class="icon-btn lb-nav lb-next" disabled=${at === items.length - 1} aria-label=${t("chat.lbNext")} title=${t("chat.lbNext")} onClick=${() => step(1)}><${Icon} name="forward" /></button>` : null}

@@ -1,4 +1,6 @@
 /** M-5830 (review of #6103): an editor that arrives late opens nothing: not after the wait is over, nor on a picture the person has since moved to. */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -35,4 +37,10 @@ it("the person has moved to another picture: nothing opens there, no message com
   css.ready[0]!(); await wait(20); expect(at(".fake-editor")).toBeNull(); await wait(10_000); expect(at(".lb-trouble")).toBeNull();
   fire(at(".lb-annotate"), "click"); await vi.waitFor(() => expect(css.ready).toHaveLength(2)); css.ready[1]!(); await wait(20);
   expect(at(".fake-editor")).not.toBeNull();                                                 // pressed there, it opens there
+});
+it("the message's Reload is outlined in the viewer's own light colour, hovered and focused too: its box is dark in every theme", () => {
+  const css = readFileSync(join(import.meta.dirname, "..", "src/ui/shared/app.css"), "utf8");
+  expect(css).toMatch(/\.lb \.lb-trouble \.btn \{ color: var\(--media-ink\); background: var\(--media-btn\); border-color: var\(--media-ink\); \}/);
+  expect(css).toMatch(/\.lb \.lb-trouble \.btn:hover, [^{]*focus-visible[^{]*\{ color: var\(--media-ink\);[^}]*border-color: var\(--media-ink\); \}/);
+  expect(readFileSync(join(import.meta.dirname, "..", "src/ui/shared/image-lightbox.js"), "utf8")).not.toMatch(/lb-trouble[\s\S]{0,300}btn-primary/);
 });
