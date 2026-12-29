@@ -428,13 +428,27 @@ function readSession({ useBootstrap = true } = {}) {
   return run;
 }
 let watchingEnd = false;
+// M-5838: this browser's registration is gone (removed, or email verification was just turned on here). The gate's page is the
+// next step, and only a load shows it. Once a minute at most, so an unexpected answer can't keep the page reloading.
+function reloadForGate() {
+  try {
+    const last = Number(sessionStorage.getItem("agend_hub_gate")) || 0;
+    if (Math.abs(Date.now() - last) < 60_000) return false;
+    sessionStorage.setItem("agend_hub_gate", String(Date.now()));
+  } catch { return false; }
+  location.reload(); return true;
+}
+/** The sign-in page's words for a refusal by this browser's registration; "" for any other refusal. */
+const browserRefusal = (r) => (r.code === "device-account" ? hs("otherAccount") : r.code === "device-required" ? hs("notRegistered") : "");
+const BrowserAccountLine = () => (typeof document !== "undefined" && document.body?.dataset?.hubGate === "1"
+  ? html`<${LazyRoomPart} load=${() => import("./hub-browsers.js")} name="BrowserAccount" optional=${true} />` : null);
 export function useSession() {
   const [s, set] = useState(session);
   useEffect(() => {
     sessionSubs.add(set);
     set(session);
     const c = hubClient();
-    if (!watchingEnd && c.onSignedOut) { watchingEnd = true; c.onSignedOut(() => setSession(null)); }
+    if (!watchingEnd && c.onSignedOut) { watchingEnd = true; c.onSignedOut((code) => { if (code !== "device-required" || !reloadForGate()) setSession(null); }); }
     if (session === undefined) readSession();
     return () => sessionSubs.delete(set);
   }, []);
@@ -575,10 +589,14 @@ export function HubPanel({ route }) {
 register("hubSettings", {
   en: { you: "You", look: "Look", notifications: "Notifications", textSize: "Text size", back: "Back to Settings", scopeDevice: "This device", scopeYou: "Your account",
     leadLook: "Theme, language and text size on this device.", leadNotifications: "Notifications on this device, and notices from this Hub.",
-    leadInvitations: "Requests to add your shared agents to rooms.", leadEmail: "Choose which emails this Hub sends you." },
+    leadInvitations: "Requests to add your shared agents to rooms.", leadEmail: "Choose which emails this Hub sends you.",
+    browsers: "Registered browsers", leadBrowsers: "Browsers that can open this Hub's sign-in page from outside.",
+    otherAccount: "This browser is registered for another account. Sign in with that account, or choose Use another account.", notRegistered: "This browser isn't registered any more. Reload the page to get a new code." },
   "zh-TW": { you: "你自己", look: "外觀", notifications: "通知", textSize: "字級", back: "回到設定", scopeDevice: "這個裝置", scopeYou: "你的帳號",
     leadLook: "這個裝置的主題、語言和字級。", leadNotifications: "這個裝置的通知，以及這個 Hub 的通知事項。",
-    leadInvitations: "把你分享的 Agent 加入房間的請求。", leadEmail: "選擇這個 Hub 要寄給你哪些電子郵件。" },
+    leadInvitations: "把你分享的 Agent 加入房間的請求。", leadEmail: "選擇這個 Hub 要寄給你哪些電子郵件。",
+    browsers: "已登記的瀏覽器", leadBrowsers: "可以從外部開啟這個 Hub 登入頁面的瀏覽器。",
+    otherAccount: "這個瀏覽器已登記給另一個帳號。請用那個帳號登入，或選擇「使用其他帳號」。", notRegistered: "這個瀏覽器已不在登記清單中。請重新載入頁面，取得新的驗證碼。" },
 });
 const hs = (key) => t(`hubSettings.${key}`);
 export const HUB_SETTINGS_PATH = "/ui/hub?view=settings";
@@ -590,9 +608,10 @@ function movedSettingsPath(view) {
   q.set("view", "settings"); q.set("section", OLD_SETTINGS_VIEWS[view]);
   return `/ui/hub?${q.toString()}`;
 }
-const SETTINGS_ICONS = Object.freeze({ look: "palette", notifications: "bell", invitations: "inbox", email: "send" });
-const settingsSections = (s) => ["look", "notifications", ...(roomsLive() ? ["invitations"] : []), ...(emailOffered(s) ? ["email"] : [])];
-const settingsTitle = (k) => (k === "look" ? hs("look") : k === "notifications" ? hs("notifications") : k === "invitations" ? hroom("invitationsTitle") : he("title"));
+const SETTINGS_ICONS = Object.freeze({ look: "palette", notifications: "bell", invitations: "inbox", email: "send", browsers: "key" });
+const browsersOffered = (s) => s?.features?.includes("registered-browsers-v1") === true && typeof hubClient()?.myBrowsers === "function";   // M-5838
+const settingsSections = (s) => ["look", "notifications", ...(roomsLive() ? ["invitations"] : []), ...(emailOffered(s) ? ["email"] : []), ...(browsersOffered(s) ? ["browsers"] : [])];
+const settingsTitle = (k) => (k === "look" ? hs("look") : k === "notifications" ? hs("notifications") : k === "invitations" ? hroom("invitationsTitle") : k === "browsers" ? hs("browsers") : he("title"));
 /** The invitations waiting: the sidebar's Settings row and the section list both show the count. */
 function InvitationsCount({ n }) { return n > 0 ? html`<span class="nav-count" title=${hroom("invitationsN", String(n))}>${n}</span>` : null; }
 
@@ -605,8 +624,9 @@ function HubSettingsPage({ session: s }) {
   const go = (e, href) => { if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const body = section === "look" ? html`<${HubLookSection} />` : section === "notifications" ? html`<${HubNotificationsSection} s=${s} />`
     : section === "invitations" ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), scope: s.csrf, heading: false, emptyState: true }} />`
+    : section === "browsers" ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-browsers.js")} name="RegisteredBrowsers" props=${{ client: hubClient(), scope: s.csrf }} />`
     : html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailPreferences" props=${{ client: hubClient(), scope: s.csrf }} />`;
-  const lead = { look: "leadLook", notifications: "leadNotifications", invitations: "leadInvitations", email: "leadEmail" }[section];
+  const lead = { look: "leadLook", notifications: "leadNotifications", invitations: "leadInvitations", email: "leadEmail", browsers: "leadBrowsers" }[section];
   return html`<div data-effect-panel="hub" class="panel p-hub p-settings p-hub-settings" data-view=${atList ? "index" : "section"}>
     <${PanelHeader} title=${hc("settings")} back=${atList ? null : { href: HUB_SETTINGS_PATH, label: hs("back") }} />
     <nav data-trust="panel-navigation" class="seg s-nav" aria-label=${hc("settings")}><div class="s-nav-groups"><div class="s-nav-group" role="group" aria-labelledby="hub-s-grp-you">
@@ -676,7 +696,7 @@ function HubSignIn() {
   // while keeping hook order unconditional across history/popstate transitions between ?join= and plain sign-in.
   if (joinRequest()) {
     return html`<${LazyRoomPart} load=${() => import("./hub-company-join.js")} name="HubJoinSignIn"
-      props=${{ onSignedIn: setSession, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }} />`;
+      props=${{ onSignedIn: setSession, browserRefusal, browserLine: BrowserAccountLine, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }} />`;
   }
   return html`<${HubPlainSignIn} />`;
 }
@@ -716,7 +736,7 @@ function HubPlainSignIn() {
     setBusy(false);
     setForm((f) => ({ ...f, password: "" }));
     setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory")
-      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : hw("errSignIn"));
+      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : browserRefusal(r) || hw("errSignIn"));
   };
   return html`<main class="hub-signin-page"><section class="hub-signin hub-signin-card" aria-labelledby="hubSignInTitle">
     <div class="hub-signin-brand"><strong>${t("hubShell.brand")}</strong>${name ? html`<span>${name}</span>` : null}</div>
@@ -734,6 +754,7 @@ function HubPlainSignIn() {
       <button type="submit" class="hub-signin-go" disabled=${busy}>${hw("signIn")}</button>
     </form>
     <p class="hub-signin-msg" role=${msg ? "alert" : undefined}>${msg || ""}</p>
+    <${BrowserAccountLine} />
   </section></main>`;
 }
 
@@ -2168,6 +2189,7 @@ function HubAdmin({ admin }) {
     ${/* M-3592: how long a sign-in lasts; nothing from a Hub without the setting (the card's read fails). */ ""}
     <${LazyRoomPart} load=${() => import("./hub-session-limits.js")} name="HubSessionLimitsCard" props=${{ client: hubClient() }} />
     ${emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
+    ${browsersOffered(s) ? html`<${LazyRoomPart} key=${`browsers:${s.csrf}`} load=${() => import("./hub-browsers.js")} name="RegisteredBrowsers" props=${{ client: hubClient(), scope: s.csrf, admin: true }} />` : null}
     ${view === "email" ? html`<${ScrollToCard} selector="#hub-admin-email" />` : null}</div></div>`}`;
   if (current === "features") return html`${bar}<${HubAdminFeatures} session=${s} />`;
   if (current === "links") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${hat("links")}</h2><${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-shared-links.js")} name="SharedLinks" props=${{ client: hubClient(), admin: true }} /></div>`;

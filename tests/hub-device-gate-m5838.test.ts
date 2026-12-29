@@ -52,12 +52,12 @@ async function world({ email = true, gates = [OUT] }: { email?: boolean; gates?:
       visit: async (path = "/ui/hub", headers = {}) => keep(await ask("GET", path, { Accept: "text/html,*/*", ...cookie(), ...headers })),
       post: async (path: string, form: Record<string, string>, headers = {}) => keep(await ask("POST", path, { "Content-Type": "application/x-www-form-urlencoded", Origin: OUT, "Sec-Fetch-Site": "same-origin", ...cookie(), ...headers }, new URLSearchParams(form).toString())),
       signIn: async (login: string) => keep(await ask("POST", "/hub/v1/session", { "Content-Type": "application/json", Origin: OUT, ...cookie() }, JSON.stringify({ login, password: `pw-${login}` }))),
-      api: async (method: string, path: string, headers = {}) => keep(await ask(method, path, { ...cookie(), ...headers })) };
+      api: async (method: string, path: string, headers = {}, body?: string) => keep(await ask(method, path, { ...cookie(), ...headers }, body)) };
   };
   const settled = () => vi.waitFor(() => expect(r.http.deviceGate["running"] + r.http.deviceGate["waiting"].length).toBe(0));
   const code = async (n = 1) => { await vi.waitFor(() => expect(smtp.received.length).toBe(n), { timeout: 4000 }); return /\b(\d{6})\b/.exec(smtp.received[n - 1]!.text)![1]!; };
   const register = async (login = "anna", n = 1) => { const b = browser(); await b.post("/hub/device", { login, to: "/ui/hub" }); expect((await b.post("/hub/device/code", { code: await code(n), to: "/ui/hub" })).status).toBe(303); return b; };
-  return { r, clock, smtp, outside, anna, ben, lookup, ask, browser, settled, code, register };
+  return { port, r, clock, smtp, outside, anna, ben, lookup, ask, browser, settled, code, register };
 }
 const pass = (b: { jar: Map<string, string> }) => [...b.jar].find(([k]) => k.startsWith("__Host-agend_hub_device_"));
 
@@ -172,4 +172,45 @@ it("speaks Traditional Chinese to a browser that asks for it, on the page and in
   expect((await b.visit("/", zh)).text).toContain("確認這個瀏覽器");
   await b.post("/hub/device", { login: "anna", to: "/" }, zh); expect(await w.code()).toMatch(/^\d{6}$/);
   expect(w.smtp.received[0]!.subject).toContain("新瀏覽器的驗證碼");
+});
+it("lists a person's own registered browsers and lets them remove one; an administrator sees and removes everyone's", async () => {
+  const w = await world(), anna = await w.register(), ben = await w.register("ben", 2), root = w.r.httpDeps.config.webOrigin;
+  const as = async (b: ReturnType<typeof w.browser>, login: string) => {
+    const s = JSON.parse((await b.signIn(login)).text); expect(s.features).toContain("registered-browsers-v1");
+    return async (method: string, path: string, body?: unknown, headers = {}) => { const a = await b.api(method, path, { Origin: OUT, "X-AgEnD-Hub-CSRF": s.csrf, "Content-Type": "application/json", ...headers }, body === undefined ? undefined : JSON.stringify(body)); return { status: a.status, body: JSON.parse(a.text) }; };
+  };
+  const mine = await as(anna, "anna"), his = await as(ben, "ben"), list = (await mine("GET", "/hub/v1/me/browsers")).body.browsers;
+  expect(list).toEqual([{ id: expect.any(String), address: OUT, browser: "", registeredAt: w.clock.now, usedAt: w.clock.now, current: true }]);
+  const other = (await his("GET", "/hub/v1/me/browsers")).body.browsers[0].id;
+  expect((await mine("DELETE", `/hub/v1/me/browsers/${other}`)).status).toBe(404);
+  for (const [method, path, body] of [["POST", "/hub/v1/admin/browsers", { q: "" }], ["DELETE", `/hub/v1/admin/browsers/${other}`]] as const) expect((await mine(method, path, body)).status).toBe(403);
+  expect((await mine("DELETE", `/hub/v1/me/browsers/${list[0].id}`, undefined, { "X-AgEnD-Hub-CSRF": "wrong" })).status).toBe(403);
+  await w.browser().post("/hub/device", { login: "plain", to: "/" }); await w.browser().post("/hub/device", { login: "nobody-here", to: "/" }); await w.settled();
+
+  const admin = await w.r.signIn("admin"), all = (q: string) => w.r.call(admin, "POST", "/hub/v1/admin/browsers", { q });
+  expect(root).not.toBe(OUT); const everyone = JSON.parse((await all("")).text);
+  expect(everyone.browsers.map((x: { login: string }) => x.login).sort()).toEqual(["anna", "ben"]); expect(everyone).toMatchObject({ more: false, unknownNames: 1, failed: [{ login: "plain", address: OUT, reason: "no-address" }] });
+  expect(JSON.stringify(everyone)).not.toContain("nobody-here");
+  expect(JSON.parse((await all("BEN")).text).browsers.map((x: { id: string }) => x.id)).toEqual([other]); expect(JSON.parse((await all("100%")).text).browsers).toEqual([]);
+  expect((await all("x".repeat(65))).status).toBe(400);
+  expect((await w.r.call(admin, "DELETE", `/hub/v1/admin/browsers/${other}`)).status).toBe(200); expect((await ben.visit()).status).toBe(401); expect((await mine("GET", "/hub/v1/me/browsers")).status).toBe(200);
+  expect((await mine("DELETE", `/hub/v1/me/browsers/${list[0].id}`)).status).toBe(200); expect((await anna.api("GET", "/hub/v1/session")).text).toBe('{"code":"device-required"}');
+  expect(w.r.audits.filter(a => a.action === "device.removed")).toHaveLength(2);
+  expect(JSON.parse((await w.r.call(admin, "GET", "/hub/v1/admin/email")).text).deviceGates).toBe(true);
+});
+it("ends an open event stream when its browser is removed", async () => {
+  const w = await world(), b = await w.register(); await b.signIn("anna"); let ended = false, status = 0;
+  const cookie = [...b.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  await new Promise<void>((done, fail) => { const q = request({ host: "127.0.0.1", port: w.port, path: "/hub/v1/rooms/events", headers: { Host: HOST, Cookie: cookie }, agent: false }, res => { status = res.statusCode!; res.on("end", () => { ended = true; }).resume(); done(); }); q.on("error", fail); q.end(); });
+  expect(status).toBe(200); const [device] = hubDevices.ofPerson(w.r.db, w.anna, w.clock.now);
+  hubDevices.end(w.r.db, device!.id, "administrator", w.clock.now);
+  await vi.waitFor(() => expect(ended).toBe(true), { timeout: 35_000, interval: 100 });
+}, 45_000);
+it("turning the switch on closes open streams there and asks for a code and a new sign-in", async () => {
+  const w = await world({ gates: [] }), b = w.browser(); expect((await b.signIn("anna")).status).toBe(200); let ended = false;
+  await new Promise<void>((done, fail) => { const q = request({ host: "127.0.0.1", port: w.port, path: "/hub/v1/rooms/events", headers: { Host: HOST, Cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; ") }, agent: false }, res => { expect(res.statusCode).toBe(200); res.on("end", () => { ended = true; }).resume(); done(); }); q.on("error", fail); q.end(); });
+  (w.r.httpDeps as { config: unknown }).config = Object.freeze({ ...w.r.httpDeps.config, deviceGates: [OUT] }); await w.r.restartHttp();
+  await vi.waitFor(() => expect(ended).toBe(true)); expect((await b.visit()).text).toContain('name="login"');
+  await b.post("/hub/device", { login: "anna", to: "/" }); await b.post("/hub/device/code", { code: await w.code(), to: "/" });
+  expect(JSON.parse((await b.api("GET", "/hub/v1/session")).text)).toMatchObject({ signedIn: false, device: { login: "anna" } }); expect((await b.signIn("anna")).status).toBe(200);
 });

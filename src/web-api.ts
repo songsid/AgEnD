@@ -8054,7 +8054,7 @@ export function withFirstPaint(page: string): string {
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
 export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
 export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
-export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean; modules?: readonly string[] }): void {
+export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; deviceGate?: boolean; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
@@ -8072,7 +8072,7 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     const previewAttrs = preview ? ` data-dashboard-origin="${attr(preview.dashboardOrigin)}"`
       + (preview.previewOrigin && preview.bootId ? ` data-preview-origin="${attr(preview.previewOrigin)}" data-preview-boot="${attr(preview.bootId)}"`
         : ` data-preview-reason-code="${attr(preview.reasonCode ?? "notOffered")}" data-preview-reason="${attr(preview.reason ?? "")}"`) : "";
-    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${previewAttrs}>`;
+    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${hub.deviceGate ? ` data-hub-gate="1"` : ""}${previewAttrs}>`;
     const rawShell = withAppIconLinks(page, "hub").replace("<body>", body);
     const graph = appModuleGraph();
     const allowedUi = hub.modules ? new Set(hub.modules.map(f => `/ui/js/${f}`)) : null;

@@ -12,7 +12,7 @@ import { clearExpiredPreviewShares, HubPreviewShares } from "../preview-shares.j
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubDeviceGate } from "../device-gate/gate.js";
-import { hubDeviceCookieName, readNamedCookie } from "../device-gate/devices.js";
+import { hubDeviceCookieName, hubDevices, readNamedCookie, type HubDevice } from "../device-gate/devices.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -151,6 +151,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3975: Administration → People search, and the people-search rule the pickers share.
   "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js", "hub-people-choices.js",
   "hub-directory-check.js",   // M-4143: Administration → Check a person with the directory
+  "hub-browsers.js",   // M-5838: registered browsers
   "hub-person-permissions.js"]);   // S-300: … and what that person can do, from where (read only)
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
@@ -284,7 +285,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const sharing = new HubSharingService(core);
   const sessionLimits = new HubSessionLimitSettings(core);
   const email = deps.emailKey ? new HubEmail(core, deps.emailKey) : undefined;
-  const deviceGate = new HubDeviceGate(core, email);   // M-5838
+  const deviceGate = new HubDeviceGate(core, email), gated = !!deps.config.deviceGates?.length;   // M-5838
   // M-4079: every refused /hub/v1 request gets one line (repeats folded per route, code and person), and who asked is
   // the person this request was signed in as (recorded when signedIn() succeeds; never a second session read here).
   const refusalLog = createLogLimiter((level, message, meta) => deps.log?.(level, message, meta));
@@ -670,7 +671,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const person = signedIn().person;
         return send(res, 200, await email.test(personKeyString(person), permit));
       }
-      return send(res, 200, email.admin(permit, input));
+      return send(res, 200, { ...email.admin(permit, input), ...(gated ? { deviceGates: true } : {}) });
     }
     if (email && path === "/hub/v1/me/email") {
       if (method !== "GET" && method !== "PUT" && method !== "PATCH") throw new HttpError(405, "method");
@@ -684,6 +685,32 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         return send(res, 200, { ok: true });
       }
       return send(res, 200, email.preferences(personKeyString(person), fence, input));
+    }
+    // M-5838: browsers registered at a gated external address: a person's own, and everyone's for an administrator.
+    const browser = /^\/hub\/v1\/(me|admin)\/browsers(?:\/([^/]+))?$/.exec(path);
+    if (browser) {
+      const all = browser[1] === "admin", id = browser[2] === undefined ? null : uuid(browser[2]);
+      if (method !== (id ? "DELETE" : all ? "POST" : "GET")) throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      if (mutation) csrf(); else signedIn();
+      const q = all && !id ? (await body()).q : "";
+      if (typeof q !== "string" || q.length > 64) throw new HubProtocolError("invalid");
+      const permit = all ? await guard(() => core.management(ctx, "hub.admin")) : null, person = await guard(() => ctx.requirePerson()), mine = deviceGate.current(req)?.id;
+      const row = (d: HubDevice) => ({ id: d.id, address: d.origin, browser: d.browser, registeredAt: d.createdAt, usedAt: d.usedAt, current: d.id === mine });
+      const answer = core.atomic((db, tx) => {
+        permit?.assertCurrent();
+        if (ctx.isCurrent?.() !== true) throw new SignedOut();
+        if (id) {
+          const gone = hubDevices.end(db, id, all ? "administrator" : "person", core.now(), all ? undefined : person);
+          if (!gone) throw new HttpError(404, "not-found");
+          core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "device.removed", result: "completed", reasonCode: gone.id });
+          return { ok: true };
+        }
+        if (!all) return { browsers: hubDevices.ofPerson(db, person, core.now()).map(row) };
+        const found = hubDevices.all(db, q, 100, core.now()), { recent, unknownNames } = deviceGate.failures;
+        return { browsers: found.rows.map(d => ({ ...row(d), name: d.name, login: d.login })), more: found.more, unknownNames, failed: recent.map(f => ({ at: f.at, login: f.login, address: f.origin, reason: f.reason })) };
+      });
+      return send(res, 200, answer);
     }
     if (/^\/hub\/v1\/me\/personal-agent(?:\/|$)/.test(path)) {
       return send(res, 410, { code: PERSONAL_AGENT_RETIRED, message: PERSONAL_AGENT_RETIRED_MESSAGE });
@@ -705,6 +732,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1", "bootstrap-v1", "agent-tests-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
+    if (gated) offered.push("registered-browsers-v1");
     if (deps.content.removeContent) offered.push("message-moderation-v1", "owner-message-preview-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
@@ -2364,7 +2392,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {

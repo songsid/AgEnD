@@ -88,6 +88,14 @@ export const hubDevices = {
   ofPerson(db: Database.Database, person: PersonKey, now: number): HubDevice[] {
     return (readHubSqlRows(db, `SELECT ${COLUMNS} FROM hub_devices WHERE person=? AND ended_at IS NULL AND used_at>? ORDER BY used_at DESC, id LIMIT 200`, personKeyString(person), now - DEVICE_IDLE_MS) as Row[]).map(view);
   },
+  /** Everyone's live passes, the most recently used first; `q` narrows by name, account, address or browser. */
+  all(db: Database.Database, q: string, limit: number, now: number): { rows: (HubDevice & { name: string })[]; more: boolean } {
+    const needle = q.trim().toLowerCase();
+    const rows = readHubSqlRows(db, `SELECT ${COLUMNS.split(", ").map(c => `d.${c}`).join(", ")}, COALESCE(NULLIF(p.display_name,''), d.login) AS name FROM hub_devices d LEFT JOIN hub_people p ON p.person=d.person
+      WHERE d.ended_at IS NULL AND d.used_at>? AND (?='' OR instr(lower(COALESCE(p.display_name,'')),?)>0 OR instr(lower(d.login),?)>0 OR instr(lower(d.origin),?)>0 OR instr(lower(d.browser),?)>0)
+      ORDER BY d.used_at DESC, d.id LIMIT ?`, now - DEVICE_IDLE_MS, needle, needle, needle, needle, needle, limit + 1) as (Row & { name: string })[];
+    return { rows: rows.slice(0, limit).map(r => ({ ...view(r), name: r.name })), more: rows.length > limit };
+  },
   /** End a pass and every sign-in made with it. With `owner`, only that person's own. */
   end(db: Database.Database, id: string, by: "person" | "administrator" | "replaced", now: number, owner?: PersonKey): HubDevice | null {
     const row = readHubSqlRow(db, `SELECT ${COLUMNS}, person FROM hub_devices WHERE id=? AND ended_at IS NULL`, id) as (Row & { person: string }) | undefined;

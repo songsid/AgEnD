@@ -8,10 +8,12 @@ register("hubEmailLanguage", {
   en: {
     senderName: "Sender display name", label: "Notification email language", follow: "Follow each person's Hub language (default)",
     "zh-TW": "Always Traditional Chinese", en: "Always English",
+    gated: "Email verification at external addresses needs this. If you turn it off, new browsers can't get in there.",
   },
   "zh-TW": {
     senderName: "寄件者顯示名稱", label: "電子郵件通知語言", follow: "跟隨每個人的 Hub 語言（預設）",
     "zh-TW": "一律使用繁體中文", en: "一律使用英文",
+    gated: "外部位址的電子郵件驗證需要這項設定。關閉後，新的瀏覽器無法從那裡進入。",
   },
 });
 
@@ -88,6 +90,7 @@ export function HubEmailAdmin({ client, scope }) {
     <h3>${he("title")}</h3>
     <form onSubmit=${save}>
       <label class="s-hang-row"><input type="checkbox" role="switch" checked=${form.enabled} disabled=${busy} onChange=${e => set("enabled", e.currentTarget.checked)} /><span>${he("enabled")}</span></label>
+      ${saved.deviceGates ? html`<p class="note">${t("hubEmailLanguage.gated")}</p>` : null}
       <label class="field"><span>${t("hubEmailLanguage.label")}</span>
         <select id="hub-email-language" value=${form.language ?? "follow"} disabled=${busy} onChange=${e => set("language", e.currentTarget.value)}>
           ${["follow", "zh-TW", "en"].map(value => html`<option key=${value} value=${value}>${t(`hubEmailLanguage.${value}`)}</option>`)}

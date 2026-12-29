@@ -368,7 +368,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(json?.code); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
@@ -587,6 +587,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     },
     async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) applySessionState(r, true); return r; },
     async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); clearSessionState(); return r; },
+    /** M-5838: registered browsers. A search goes in the body, never in an address. */
+    myBrowsers(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/me/browsers"); },
+    allBrowsers(scope, q = "") { return ownerRequestCall(scope, "POST", "/hub/v1/admin/browsers", { q }); },
+    removeBrowser(scope, browser, admin = false) { return ownerRequestCall(scope, "DELETE", `/hub/v1/${admin ? "admin" : "me"}/browsers/${id(browser)}`); },
     previewSharesOffered() { return previewSharesLive; },
     previewShareScope() { return csrf; },
     previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },
@@ -706,7 +710,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
-      if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+      if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(json?.code); } catch { /* a listener's own failure */ } } }
       if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed" };
       return { ok: true, ...(json && typeof json === "object" ? json : {}) };
     },

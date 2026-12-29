@@ -27,6 +27,7 @@ The Hub is covered by three skills. This one is `hub-admin`; load another when t
 |---|---|
 | `agend hub init`, Set up a Hub, first administrator | [Setting up a Hub](#setting-up-a-hub) |
 | move the Hub to another address or port, Hub address (Hub 位址) on the Hub's computer | [Changing the Hub's address](#changing-the-hubs-address) |
+| internal or external addresses, opening the Hub from outside, Cloudflare, email verification, device pass (裝置通行證), Registered browsers, no code arrives | [Other addresses, and opening the Hub from outside](#other-addresses-and-opening-the-hub-from-outside) |
 | Fleet connection address (Fleet 連接位址), the address Fleets connect to, Fleets that move | [Changing the Fleet connection address](#changing-the-fleet-connection-address) |
 | Let members connect Fleets, 讓成員連接 Fleet, which groups, the sentence to send | [Letting members join](#letting-members-join) |
 | join codes, 加入碼, create, end, used up, limits | [Join codes](#join-codes) |
@@ -88,6 +89,38 @@ this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
   the change for up to ten minutes after it began, even if its Fleet already looks connected. Wait until the displayed
   time, then **Check** again; the form keeps the address you typed. With no time shown, try again in a few minutes.
 - The address Fleets connect to (the member address) is separate and isn't changed here.
+
+## Other addresses, and opening the Hub from outside
+
+On the Hub's computer, **Settings → Hub**, two cards near **Hub address**. Only that computer's owner changes them. Up to 4
+addresses in each list, and links the Hub makes keep using the Hub address.
+
+- **Internal addresses** (內部位址): other names people use inside the company, such as an office proxy. The Hub never asks
+  for an email code there, so don't list an address that can be reached from the internet.
+- **External addresses** (外部位址): addresses reachable from the internet, such as a Cloudflare hostname that serves only
+  this Hub. Each has a switch, **Require email verification (device pass)** (需要電子郵件驗證（裝置通行證）). While it's on, a new
+  browser first enters the account name and a 6-digit code sent to that account's company email. The normal sign-in
+  comes after that. The browser is then remembered until it goes 90 days unused.
+- **The switch needs Hub email:** Administration → This Hub → Email. Without it, an address can only be added with
+  **Add without email verification** (新增，暫不要求電子郵件驗證), and Needs you keeps a reminder until someone chooses.
+- Extra addresses from before this feature are external with the switch off. Nothing changes until you turn it on.
+- Turning a switch on makes everyone who uses that address get a code and sign in again.
+- **In the tunnel or proxy, never change the Host header** (`httpHostHeader` in cloudflared). If it names the Hub address,
+  the Hub can't tell that a visitor comes from outside.
+- **Use a tunnel or a web proxy, never a router port forwarded straight to the Hub.** Raw forwarding bypasses the email
+  verification.
+- While any switch is on, an address in neither list is refused. The Hub's own private IP address still works from the
+  same network.
+- Connect Fleets and AI apps with the Hub address. They have no browser to enter a code in, so an external address with
+  the switch on refuses them.
+
+**Registered browsers** (已登記的瀏覽器): each person sees and removes their own under the Hub's **Settings → Registered
+browsers**. An administrator sees everyone's under **Administration → This Hub**, with search, and also the codes that
+couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back.
+
+- "No code arrives" → check junk mail, then **Administration → This Hub → Registered browsers → Codes that weren't sent**:
+  no company email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.
+- "This address can't be used" → the visitor's address is in neither list, or the tunnel changes the Host header.
 
 ## Changing the Fleet connection address
 
