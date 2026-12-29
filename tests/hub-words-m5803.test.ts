@@ -27,20 +27,25 @@ function hubModules(): Map<string, WordModule> {
 const NOT_ON_THE_HUB = new Map([
   ["update.unchanged", "UpdateNeedsItem"], ["update.afterInstall", "UpdateNeedsItem"], ["update.dismiss", "UpdateNeedsItem"], ["update.failed_other", "UpdateNeedsItem"], ["update.failed_", "UpdateNeedsItem"],     // the Fleet's Needs you
 ]);
+/** A room's settings load the office's skins alone (hub-room-settings.js), for the styles' ids and seats: the notice board's tag is drawn only by the office. */
+const NOT_DRAWN_FROM = new Map([["/ui/js/fleet-office-skin.js", "orgo.cozyNotice"]]);
+/** For each way a module gets here (with the page, or by a later import()): what comes with it, and the page's own, must have the words it asks for. */
 function missingWords(all: Map<string, WordModule>): string[] {
-  const entry = closure(all, ENTRY), out: string[] = [];
-  for (const [url, m] of all) {
-    const have = new Set<string>(), open = new Set<string>();
-    for (const u of new Set([...entry, ...closure(all, [url])])) { for (const k of all.get(u)!.registers) have.add(k); for (const ns of all.get(u)!.open) open.add(ns); }
-    const { keys, prefixes } = usesOf(m, all), known = (k: string) => open.has(k.split(".")[0]!);
-    for (const k of keys) if (!have.has(k) && !known(k) && !NOT_ON_THE_HUB.has(k)) out.push(`${k} in ${url}`);
-    for (const p of prefixes) if (!known(p) && !NOT_ON_THE_HUB.has(p) && ![...have].some((k) => k.startsWith(p))) out.push(`${p}… in ${url}`);
+  const entry = closure(all, ENTRY), out = new Set<string>(), uses = new Map([...all].map(([url, m]) => [url, usesOf(m, all)]));
+  for (const root of [ENTRY[0]!, ...new Set([...all.values()].flatMap((m) => m.lazy))]) {
+    const arrives = root === ENTRY[0] ? entry : closure(all, [root]), have = new Set<string>(), open = new Set<string>();
+    for (const u of new Set([...entry, ...arrives])) { for (const k of all.get(u)!.registers) have.add(k); for (const ns of all.get(u)!.open) open.add(ns); }
+    const fine = (k: string) => NOT_ON_THE_HUB.has(k) || NOT_DRAWN_FROM.get(root) === k || open.has(k.split(".")[0]!);
+    for (const url of arrives) {
+      for (const k of uses.get(url)!.keys) if (!have.has(k) && !fine(k)) out.add(`${k} in ${url}`);
+      for (const q of uses.get(url)!.prefixes) if (!fine(q) && ![...have].some((k) => k.startsWith(q))) out.add(`${q}… in ${url}`);
+    }
   }
-  return out.sort();
+  return [...out].sort();
 }
 
 describe("the Hub's words", () => {
-  it("every word a Hub module asks for is registered by the Hub's entry or by what that module imports", () => {
+  it("every word a Hub module asks for is there when the module is: from the Hub's entry, or from what is loaded with it", () => {
     const all = hubModules();
     expect(all.size).toBeGreaterThan(120); expect([...all.values()].reduce((n, m) => n + usesOf(m, all).keys.size, 0)).toBeGreaterThan(1_500);   // it did read them
     expect(missingWords(all)).toEqual([]);
@@ -67,7 +72,7 @@ describe("the Hub's list, with only the Hub's modules loaded", () => {
     await import("/assets/hub-shell.js" as string); await import("/ui/js/panel-hub.js" as string);
     const { HubRoomRows } = await import("/ui/js/hub-room-list.js" as string), i18n = await import("/assets/app-i18n.js" as string); i18n.setLang(language, { store: false });
     const seen: string[] = [];
-    const collect = () => { for (const el of [p!.root, ...p!.root.querySelectorAll("*")] as any[]) for (const v of [el.getAttribute?.("aria-label"), el.getAttribute?.("title"), el.children?.length ? null : el.textContent]) if (v) seen.push(String(v).trim()); };
+    const collect = () => { for (const el of [p!.root, ...p!.root.querySelectorAll("*")] as any[]) for (const v of [el.getAttribute?.("aria-label"), el.getAttribute?.("title"), el.children?.length && el.localName !== "button" ? null : el.textContent]) if (v) seen.push(String(v).trim()); };
     for (const [editing, q] of [[false, ""], [true, ""], [true, "Room"]] as const) {
       const star = { ids: ["a", "b"], editing, toggle() {}, move() {}, setEditing() {} };          // two: Edit is there to move them
       await p.mount(h(HubRoomRows, { rooms, q, href: (id: string) => `/ui/hub?room=${id}`, onGo() {}, onFold() {}, star }));
