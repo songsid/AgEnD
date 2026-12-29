@@ -402,7 +402,7 @@ Discord or Telegram, with **Approve once** / **Decline**. Only someone who may d
 told so, and the card stays). Deciding it anywhere else, on the web or with another card, closes the card. A proposal
 (below) is a separate path: General posts a card that the admin must **Confirm**.
 
-General can call `contact_state` (read-only) to see held messages, rules, room modes and restricting origins, and `propose_contact_change` with a structured `change`: room `mode` (`restricted` or `legacy`, which is unrestricted), `ticket-decision` (the ticket ID or the 9-character short ID people see, approve-once/decline, optionally exact originating-person keys and expiry/uses), `grant-adjust` (expiry/uses only), or `grant-revoke`. A refusal says why and what to do next. The daemon freezes the current revision and identities and posts its own confirmation in the target connection’s Discord/Telegram General. An authorized person must press Confirm; the tool call, a quoted approval, or General's own buttons never apply it. The card expires after five minutes; a changed revision, route or incarnation requires a new proposal. Unknown origins remain approve-once only. Host-only targets and unavailable platform routes use web Permissions/Authorizations. Contact approval never restricts what the receiving agent does afterward.
+General can call `contact_state` (read-only) to see held messages, rules, room modes and restricting origins, and `propose_contact_change` with a structured `change`: room `mode` (`restricted` or `legacy`, which is unrestricted), `ticket-decision` (the ticket ID or the 9-character short ID people see, approve-once/decline, for standing rules use Fleet › Authorizations on the dashboard), `grant-adjust` (expiry/uses only), or `grant-revoke`. A refusal says why and what to do next. The daemon freezes the current revision and identities and posts its own confirmation in the target connection’s Discord/Telegram General. An authorized person must press Confirm; the tool call, a quoted approval, or General's own buttons never apply it. The card expires after five minutes; a changed revision, route or incarnation requires a new proposal. Unknown origins remain approve-once only. Host-only targets and unavailable platform routes use web Permissions/Authorizations. Contact approval never restricts what the receiving agent does afterward.
 
 ## Notices
 
@@ -667,11 +667,10 @@ supported host sign-in path, rather than treating dashboard access as account re
 messages still identify the account for contact permissions. For a lost device, use that device’s
 **Sign out** or **Sign out everywhere** to end account recognition as well.
 Its messages and reply-button choices still carry no go-ahead authority until verification; a known
-account is not a verified approval. Unidentified sources remain unknown. Older retained unknown origins
-cannot be inferred from today's session: on today's flow, a verified managing administrator can use the sending
-Agent's **Permissions → Clear retained origin**, accepting the current conversation as their own work. This is
-an explicit audited reset, not an automatic repair; existing contact applications are not replayed.
-Needs you's contact card and the refused contact response name this recovery path. Once the same-card flow is on, each
+account is not a verified approval. Unidentified sources remain unknown. A request with an unknown origin needs an individual decision.
+For standing rules, open the request in Fleet › Authorizations. Saving also approves the request.
+A later request skips approval only when every person it carries has a matching rule.
+Once the same-card flow is on, each
 request is decided on its own card instead: Clear retained origin is gone, and that section reads **Retained origin
 (history)**, with its earlier clears kept in History.
 

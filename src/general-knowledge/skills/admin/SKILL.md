@@ -46,7 +46,7 @@ roles: [general]
 1. `contact_state` (optionally `agent`): `held` lists each waiting message with `short_id`, from, to, the people it
    came from and who decides.
 2. `propose_contact_change` with `{ kind: "ticket-decision", ticket_id: "<short_id>", decision: "approve-once" }`
-   (or `"decline"`). Add `grant` only when the admin asked for a standing rule.
+   (or `"decline"`). For a standing rule, direct the admin to Fleet › Authorizations, the request, then the allowed contacts editor. Select the people and Duration (including 30 days). Saving also approves this request. Later mixed requests still need a matching rule for every person. Never suggest clearing retained origin to set a rule.
 3. Tell the admin a card is waiting in General for them to Confirm, and that it expires in five minutes.
 4. A refusal is a sentence that says what to do next: follow it (read `contact_state` again, or send the admin to
    the web page it names).

@@ -182,7 +182,7 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Read Fleet config. Use scope='defaults', 'instance' + name, or 'settings' (General only, secrets redacted)."],
   ["propose_contact_change", schemas.ProposeContactChangeArgs,
     "General only. Proposes a contact change; an admin must press Confirm on the card in the target's Discord/Telegram General (5 min). Ids and targets: contact_state. Kinds:\n"
-    + "- ticket-decision {ticket_id (short id ok), decision: approve-once|decline, grant?} — a held message; no target\n"
+    + "- ticket-decision {ticket_id (short id ok), decision: approve-once|decline} — a held message; no target. For standing rules use Fleet › Authorizations on the dashboard. Never suggest clearing retained origin to set a rule.\n"
     + "- mode {target, mode: restricted|legacy} — ClassicBot room; legacy = unrestricted\n"
     + "- grant-adjust {target, grant_id, expires_at, remaining_uses}\n"
     + "- grant-revoke {target, grant_id}\n"
