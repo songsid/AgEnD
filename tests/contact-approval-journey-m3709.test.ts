@@ -166,10 +166,17 @@ describe("1. scenarios: a send is held (or not), and who may decide it", () => {
     expect(result).toMatchObject({ held: true });
     expect([w.mayDecide(result.authorization_id, MEMBER_ONE), w.mayDecide(result.authorization_id, BOSS_B)]).toEqual([false, true]);
   });
-  it("#4435: the same admin seen through both bots is ONE person — a human origin of an admin, not held: admitted for delivery at once", async () => {
+  it("a retained admin on two bots cannot stand in for a verified room turn", async () => {
     const w = world();
     w.setOrigin(ROOM, { kind: "mixed", people: [BOSS_A, BOSS_B], receiptIds: ["r1", "r2"], chain: [ROOM] });
     const result = await w.call(ROOM, "send_to_instance", { instance_name: "m365", message: "Go ahead." });
+    expect(result.held).toBe(true);
+    expect(w.deliveriesTo("m365")).toHaveLength(0);
+  });
+  it("#4435: a fleet agent still recognizes one administrator across bots", async () => {
+    const w = world();
+    w.setOrigin("lead", { kind: "mixed", people: [ADMIN_A, person("b", "admin-a")], receiptIds: ["r1", "r2"], chain: ["lead"] });
+    const result = await w.call("lead", "send_to_instance", { instance_name: "m365", message: "Go ahead." });
     expect(result?.held).toBeUndefined();
     expect(w.deliveriesTo("m365")).toHaveLength(1);
   });
@@ -220,7 +227,9 @@ describe("2. where the request shows, and each way to decide it", () => {
       const card = w.cards()[0]!;
       expect((await w.click(card, "approve", BOSS_A)).handled).toBe(true);
       expect(w.fm.contactAuthorization(id, BOSS_B).state).toBe("approved");
-      expect(w.deliveriesTo("m365").map((d: any) => d.payload.content)).toEqual(["What is on the release checklist?"]);
+      expect(w.deliveriesTo("m365").map((d: any) => d.payload.content)).toEqual([
+        (kind === "room" ? `Room ${ROOM} · Requested by Unverified participants\n` : "") + "What is on the release checklist?",
+      ]);
       expect(w.retired.map((r) => r.text)).toEqual([expect.stringContaining(`${card.message.split("\n")[0]}\nApproved once by boss. The message was sent. boss answered at `)]);
       const again = await w.browser(BOSS_B).request("POST", `/ui/api/contact-authorizations/${id}/decision`, { revision: 1, decision: "approve-once" });
       expect(again.status).toBeGreaterThanOrEqual(400);

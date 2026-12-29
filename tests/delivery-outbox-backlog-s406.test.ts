@@ -27,11 +27,11 @@ const origin = (person: ContactPerson): ContactOrigin => ({ kind: "human", peopl
 function fleet() {
   const directory = tmp(), outbox = new DeliveryOutbox(join(directory, "outbox.db"));
   cleanups.push(() => outbox.close());
-  const room = { instanceName: "room", channelId: "fake-room", adapterId: "fake-dc", restrictedMode: true };
+  // Exercise inherited origin on an ordinary fleet sender. Restricted rooms need a live turn.
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
     dataDir: directory, deliveryOutbox: outbox, managerBootId: "fake-manager",
-    fleetConfig: { defaults: {}, instances: { worker: { working_directory: directory }, peer: { working_directory: directory } } },
-    classicChannels: { getAll: () => [room], isAdmin: (id: string) => id === admin.userId, setRestrictedMode: () => {} },
+    fleetConfig: { defaults: {}, instances: { room: { working_directory: directory }, worker: { working_directory: directory }, peer: { working_directory: directory } } },
+    classicChannels: { getAll: () => [], isAdmin: (id: string) => id === admin.userId, setRestrictedMode: () => {} },
     adapters: new Map([["fake-dc", { id: "fake-dc", type: "discord" }]]), worlds: new Map(), getPrimaryAdapterId: () => "fake-dc",
     adminListOf: () => [admin.userId], getDaemonBootId: (name: string) => `${name}-boot`, hubAgentToken: (name: string) => `${name}-gen`,
     hubContactRestricted: () => false, generalLocationDeliveryHold: () => null,

@@ -28,8 +28,8 @@ const INSTANCES = ["room", "worker", "peer"];
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const f of cleanups.splice(0).reverse()) f(); });
 
-/** The contact rig of contact-origin-feedback-4213 (a restricted Classic room, two workers) with a task board on it. */
-function rig() {
+/** Retained-origin propagation applies to fleet writers. A registered room needs turn proof. */
+function rig(registered = false) {
   const directory = mkdtempSync(join(tmpdir(), "task-board-contact-"));
   const outbox = new DeliveryOutbox(join(directory, "outbox.db"));
   const db = new SchedulerDb(join(directory, "scheduler.db"));
@@ -38,8 +38,8 @@ function rig() {
   const hub = new Set<string>();       // the instances an active Hub contact window restricts (M-3160)
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
     dataDir: directory, deliveryOutbox: outbox, managerBootId: "fake-manager",
-    fleetConfig: { defaults: {}, instances: { worker: { working_directory: directory }, peer: { working_directory: directory } } },
-    classicChannels: { getAll: () => [room], isAdmin: (id: string) => id === admin.userId },
+    fleetConfig: { defaults: {}, instances: { room: { working_directory: directory }, worker: { working_directory: directory }, peer: { working_directory: directory } } },
+    classicChannels: { getAll: () => registered ? [room] : [], isAdmin: (id: string) => id === admin.userId },
     adapters: new Map([["fake-dc", { id: "fake-dc", type: "discord" }]]), worlds: new Map(), getPrimaryAdapterId: () => "fake-dc",
     adminListOf: (id: string) => id === "fake-dc" ? [admin.userId] : [],
     getDaemonBootId: (name: string) => `${name}-boot`, hubAgentToken: (name: string) => `${name}-gen`,
@@ -97,6 +97,15 @@ describe("an agent's comment and @mention, held to the contact rules", () => {
     const c = r.card(ANN, { assignee: "peer" });
     r.take();
     expect(keys(r.board.updateCard(WORKER, c.code, { comment: "@room please" }))).toEqual(["contact_held"]);
+    expect(r.take()).toEqual([]);
+  });
+
+  it("a registered room cannot wake an agent with a retained administrator alone", () => {
+    const r = rig(true);
+    r.store.inheritOrigin("room", human(admin, ["room"]));
+    const c = r.card(ANN);
+    r.take();
+    expect(keys(r.board.updateCard(ROOM, c.code, { comment: "@worker please look" }))).toEqual(["contact_held"]);
     expect(r.take()).toEqual([]);
   });
 
