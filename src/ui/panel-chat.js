@@ -2424,7 +2424,7 @@ register("chatDelete", {
     topicPermission: "The topic was kept because its bot doesn't have permission to delete it.",
     topicKept: "The topic was kept.",
     roomMenu: "Remove agent…", roomTitle: "Remove {0}",
-    roomHelp: "This agent belongs to a ClassicBot room, so it can't be deleted here. To remove it, a ClassicBot admin sends /stop in that room on Discord or Telegram. Its files are kept.",
+    roomHelp: "This agent belongs to a ClassicBot room, so it can't be deleted here. To remove it, a ClassicBot admin sends /stop in that room on Discord or Telegram. Its working directory is kept.",
   },
   "zh-TW": {
     topicDeleted: "{0} 的主題也已一併刪除。",
@@ -2434,7 +2434,7 @@ register("chatDelete", {
     topicPermission: "這個主題的機器人沒有刪除權限，因此已保留。",
     topicKept: "主題已保留。",
     roomMenu: "移除 Agent…", roomTitle: "移除 {0}",
-    roomHelp: "這個 Agent 屬於 ClassicBot 房間，無法在這裡刪除。要移除它，請由 ClassicBot 管理員在 Discord 或 Telegram 的那個房間輸入 /stop。它的檔案會保留。",
+    roomHelp: "這個 Agent 屬於 ClassicBot 房間，無法在這裡刪除。要移除它，請由 ClassicBot 管理員在 Discord 或 Telegram 的那個房間輸入 /stop。工作目錄會保留。",
   },
 });
 
