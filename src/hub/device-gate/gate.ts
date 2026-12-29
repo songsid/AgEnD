@@ -16,6 +16,8 @@ import { browserName, hubClearDeviceCookie, hubClearTicketCookie, hubDeviceCooki
 import { askPage, codeMail, codePage, gateLang, refusedPage, type GateLang, type GateNote } from "./page.js";
 
 const LOOKUPS = 2, WAITING = 50, FAILURES = 50, BODY_MAX = 8 * 1024;
+const REFUSED = { names: "it names no address, or more than one", unlisted: "its address is in neither list under Settings, Hub, Hub address",
+  cloudflare: "it came through Cloudflare but names an internal address; the tunnel must not change the Host header" };
 export type DeviceCodeFailure = "no-address" | "limit" | "directory" | "email";
 export interface DeviceGateFailure { readonly at: number; readonly login: string; readonly origin: string; readonly reason: DeviceCodeFailure }
 
@@ -31,6 +33,7 @@ export class HubDeviceGate {
   private readonly failed: DeviceGateFailure[] = [];
   private unknown = 0;
   private readonly publicSeen = new Set<string>();
+  private readonly refusals = new Map<string, { at: number; more: number }>();
   constructor(private readonly core: HubCore, private readonly email: HubEmail | undefined) {
     const c = core.deps.config;
     this.rules = { webOrigin: c.webOrigin, internal: c.webInternal ?? [], external: c.webAliases ?? [], gated: c.deviceGates ?? [] };
@@ -67,7 +70,7 @@ export class HubDeviceGate {
     if (at.kind === "open") return false;
     const lang = gateLang(req.headers["accept-language"]), visit = this.isVisit(req, url);
     if (at.kind === "refused") {
-      this.core.deps.log?.("warn", "Hub web request refused: its address isn't one this Hub is set up for", { reason: at.reason });
+      this.logRefused(at.reason);
       if (visit) this.page(res, 403, refusedPage(lang)); else this.json(res, 403, "address");
       return true;
     }
@@ -84,6 +87,13 @@ export class HubDeviceGate {
     return true;
   }
 
+  /** One line a minute for each reason, with how many: anyone on the internet can cause these. */
+  private logRefused(reason: keyof typeof REFUSED) {
+    const now = this.core.now(), last = this.refusals.get(reason) ?? { at: -Infinity, more: 0 };
+    if (now - last.at < 60_000) { last.more++; return; }
+    this.refusals.set(reason, { at: now, more: 0 });
+    this.core.deps.log?.("warn", `Hub web request refused: ${REFUSED[reason]}`, { reason, ...(last.more ? { alsoRefusedBefore: last.more } : {}) });
+  }
   private note(at: HubAddressDecision) {
     if (at.kind !== "open" || !at.publicAt || this.publicSeen.has(at.publicAt)) return;
     this.publicSeen.add(at.publicAt);   // at most the listed addresses and the Hub's own, so it can't grow

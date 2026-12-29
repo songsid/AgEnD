@@ -161,6 +161,12 @@ it("leaves the Hub's own address alone, refuses unlisted ones without naming any
   for (const headers of [{ Host: "tunnel.example.net" }, { Host: own, "CF-Ray": "x" }]) { const a = await b.visit("/ui/hub", headers); expect(a.status).toBe(403); expect(a.text).not.toContain(own); expect(a.text).not.toContain(HOST); }
   expect((await b.api("GET", "/hub/v1/session", { Host: "tunnel.example.net" })).text).toBe('{"code":"address"}');
 });
+it("writes one log line a minute for each kind of refusal, not one per request", async () => {
+  const w = await world(), lines: [string, unknown][] = []; w.r.httpDeps.log = (_level: unknown, text: string, more: unknown) => { if (/address/.test(text)) lines.push([text, more]); }; await w.r.restartHttp();
+  const go = (n: number, headers: Record<string, string>) => Promise.all(Array.from({ length: n }, () => w.browser().visit("/", headers)));
+  await go(5, { Host: "tunnel.example.net" }); await go(1, { Host: new URL(w.r.httpDeps.config.webOrigin).host, "CF-Ray": "x" }); expect(lines.map(l => l[1])).toEqual([{ reason: "unlisted" }, { reason: "cloudflare" }]); expect(lines[1]![0]).toContain("Host header");
+  w.clock.now += 60_000; await go(2, { Host: "tunnel.example.net" }); expect(lines.slice(2).map(l => l[1])).toEqual([{ reason: "unlisted", alsoRefusedBefore: 4 }]);
+});
 it("changes nothing while no switch is on", async () => {
   const w = await world({ gates: [] }), b = w.browser();
   for (const Host of [HOST, "tunnel.example.net"]) expect((await b.visit("/ui/hub", { Host })).text).toContain("/ui/js/");
