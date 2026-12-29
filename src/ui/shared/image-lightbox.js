@@ -15,6 +15,8 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-
 import { register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
+import { reloadPage } from "/assets/page-reload.js";
+import { isStaleModuleError } from "/assets/stale-tab.js";
 import { createZoom, STEP } from "./image-zoom.js";
 
 // M-3125 PR3: or a Hub room's own picture, at its inline route (the Hub's page only; the Fleet chat never renders one).
@@ -22,9 +24,11 @@ const UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const FILE_URL = new RegExp(`^(?:/ui/file/[0-9a-f]{32}|/hub/v1/rooms/${UUID_RE}/files/${UUID_RE}/inline)$`);
 // #3727: the viewer's own word for the annotate button (here, so an older cached chat dictionary is never shown a raw key).
 register("lbAnnotate", { en: { open: "Annotate", failed: "The annotation tools could not be loaded. Reload this page to try again." },
-  "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新整理頁面再試。" } });
+  "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新載入頁面再試。" } });
 /** The annotation editor, loaded on the first 「標註」 (its module and stylesheet stay out of every other page load). */
 const loadAnnotate = () => import("./image-annotate.js");
+/** M-5830: no editor by then (every connection to the server taken, say): that is said, as a failed load is. */
+const ANNOTATE_WAIT_MS = 10_000;
 /** What is shown: { items: [{ src, name }], index, opener } or null. One per page; the chat that shows it owns it. */
 export const lightboxStore = createStore({ open: null });
 let seq = 0;
@@ -55,7 +59,8 @@ export function openLightbox(links, clicked, annotate = null) {
     thumbs.push(a);
   }
   if (index < 0) return false;
-  // #3727: `annotate` — { targets: [{ key, label, quote(file) }], notice(text) } — only from a chat that can quote.
+  // #3727: `annotate` — { targets: [{ key, label, quote(file) }], notice(text) } — only from a chat that can quote. `notice` is the editor's: it must show
+  // on top of this dialog (a toast does), for anything in the page is behind it (M-5830).
   lightboxStore.set({ open: { items, thumbs, index, opener: clicked, seq: ++seq, annotate: annotate && annotate.targets?.length ? annotate : null } });
   return true;
 }
@@ -95,14 +100,25 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
   // #3727: the editor's component once 「標註」 has loaded it; while it shows, the viewer's own keys stand aside.
   const [Editor, setEditor] = useState(null);
   const editing = !!Editor;
+  // M-5830: 「標註」 was pressed and its editor is on the way; and why it didn't come: "stale" (this tab is from before an update) or "failed". Said in the
+  // dialog itself: the page is behind it, and a toast's button can't be pressed while it is open.
+  const [loading, setLoading] = useState(false), [trouble, setTrouble] = useState(null);
+  const wanted = useRef(0);                   // the press the editor is loading for: another picture shown, or the viewer closed, and it is nobody's
   const startAnnotate = () => {
+    if (loading) return;
+    const mine = ++wanted.current, current = () => wanted.current === mine;
+    let timer = null;
+    const tooLong = new Promise((_, no) => { timer = setTimeout(() => no(new Error("no answer")), ANNOTATE_WAIT_MS); });
+    setLoading(true); setTrouble(null);
     // M-3168: shown once its stylesheet has arrived too (annotateCssReady settles on load, error or a bounded wait), so the
     // first open paints in its final layout. A module without it (an older cached one) opens as before.
-    loadAnnotate().then((m) => {
-      if (!(m && m.annotateV1 === true && typeof m.AnnotateEditor === "function")) throw new Error("old module");
-      return Promise.resolve(typeof m.annotateCssReady === "function" ? m.annotateCssReady() : null).then(() => setEditor(() => m.AnnotateEditor));
-    }).catch(() => annotate?.notice?.(t("lbAnnotate.failed")));
+    Promise.race([tooLong, loadAnnotate().then((m) => {
+      if (!(m && m.annotateV1 === true && typeof m.AnnotateEditor === "function")) throw new SyntaxError("old module");
+      return Promise.resolve(typeof m.annotateCssReady === "function" ? m.annotateCssReady() : null).then(() => m.AnnotateEditor);
+    })]).then((Loaded) => { if (current()) setEditor(() => Loaded); }, (err) => { if (current()) setTrouble(isStaleModuleError(err) ? "stale" : "failed"); })
+      .finally(() => { clearTimeout(timer); if (current()) setLoading(false); });
   };
+  useLayoutEffect(() => () => { wanted.current++; setLoading(false); setTrouble(null); }, [at]);
   // M-3210: from the first to the last, no wrap — a chat's pictures are a line, not a ring.
   const step = (d) => setAt((n) => Math.min(items.length - 1, Math.max(0, n + d)));
   const atRef = useRef(at); atRef.current = at;
@@ -205,10 +221,12 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
         <button type="button" class=${`icon-btn lb-fit-width${level && level.mode === "width" ? " on" : ""}`} disabled=${!level} aria-pressed=${level && level.mode === "width" ? "true" : "false"}
           aria-label=${t("chat.lbFitWidth")} title=${t("chat.lbFitWidth")} onClick=${() => zoom.current && zoom.current.fitWidth()}><${Icon} name="fitwidth" /></button>
       </span>
-      ${annotate ? html`<button type="button" class="btn btn-sm lb-annotate" aria-label=${t("lbAnnotate.open")} title=${t("lbAnnotate.open")} onClick=${startAnnotate}><${Icon} name="edit" size=${14} /><span class="lbl">${t("lbAnnotate.open")}</span></button>` : null}
+      ${annotate ? html`<button type="button" class="btn btn-sm lb-annotate" disabled=${loading} aria-busy=${loading ? "true" : undefined} aria-label=${t("lbAnnotate.open")} title=${t("lbAnnotate.open")} onClick=${startAnnotate}><${Icon} name="edit" size=${14} /><span class="lbl">${t("lbAnnotate.open")}</span></button>` : null}
       <a class="btn btn-sm lb-orig" href=${item.src} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${14} /><span class="lbl">${t("chat.lbOpenOriginal")}</span></a>
       <button type="button" class="icon-btn lb-close" ref=${close} aria-label=${t("chat.lbClose")} title=${t("chat.lbClose")} onClick=${onClose}><${Icon} name="close" /></button>
     </div>
+    ${trouble ? html`<div class="lb-trouble" role="alert"><p>${trouble === "stale" ? html`<strong>${t("staleTab.title")}</strong> ${t("staleTab.hint")}` : t("lbAnnotate.failed")}</p>
+      <button type="button" class="btn" onClick=${() => void reloadPage()}>${t(trouble === "stale" ? "staleTab.reload" : "app.reloadPage")}</button></div>` : null}
     <div class="lb-stage" ref=${stage}><img class="lb-img" ref=${img} src=${item.src} alt=${item.name} draggable=${false} /></div>
     ${many ? html`<button type="button" class="icon-btn lb-nav lb-prev" disabled=${at === 0} aria-label=${t("chat.lbPrev")} title=${t("chat.lbPrev")} onClick=${() => step(-1)}><${Icon} name="back" /></button>
       <button type="button" class="icon-btn lb-nav lb-next" disabled=${at === items.length - 1} aria-label=${t("chat.lbNext")} title=${t("chat.lbNext")} onClick=${() => step(1)}><${Icon} name="forward" /></button>` : null}

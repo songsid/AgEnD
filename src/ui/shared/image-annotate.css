@@ -39,6 +39,9 @@
 .lb .an-cursor-pen, .lb .an-cursor-box, .lb .an-cursor-arrow { cursor: crosshair; }
 .lb .an-cursor-text { cursor: text; }
 .lb .an-note { opacity: 0.85; }
+/* M-5830: what quoting an animated picture attaches, beside the buttons; a line of its own above them on a phone. */
+.lb .an-still { flex: 1 1 16em; align-self: center; margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; text-wrap: pretty; }
+.lb .an-still:lang(zh) { word-break: keep-all; }
 .lb .an-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); padding: var(--s-2) var(--s-3) calc(var(--s-2) + env(safe-area-inset-bottom, 0px)); background: var(--media-bar); }
 @media (max-width: 480px) {
   /* The title and ✕ on the first row; the tools wrap below. */
@@ -47,6 +50,7 @@
   .lb .an-bar > :not(.an-name):not(.an-close) { order: 0; }
   .lb .an-tools { flex-basis: 100%; }
   .lb .an-actions .btn { flex: 1; }
+  .lb .an-still { flex-basis: 100%; }
 }
 /* M-3267: a phone pinches to zoom, so − and + give their room to the tools: the level (Fit) and ✋ sit beside the tools,
    the colours and the history on the next row — three rows, not four. */

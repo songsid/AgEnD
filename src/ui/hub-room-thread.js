@@ -1978,7 +1978,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     if (!takesFiles || typeof File !== "function") return null;
     const key = img?.closest?.(".msg[data-key]")?.getAttribute("data-key") || "";
     const message = store.messages().find((x) => `${x.boot}-${x.id}` === key) || null;
-    return { notice: (text) => setFileMsg(text), targets: [{ key: "self", label: t("hubRoomAnnotate.quote"), quote: (file, live = () => true) => {
+    // M-5830: a toast, above the viewer. The composer's own line is behind it: a 「標註」 that couldn't load looked dead.
+    return { notice: (text) => { if (alive.current) toast(text, false); }, targets: [{ key: "self", label: t("hubRoomAnnotate.quote"), quote: (file, live = () => true) => {
       if (!live() || !alive.current || store.closed()) return false;
       void uploadChosen(client, room.id || roomId, [file], { current: () => filesRef.current, set: setFiles, ...follow })
         .then((refused) => { if (alive.current && refused.length) setFileMsg(refused.join(" ")); });
