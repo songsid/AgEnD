@@ -275,6 +275,7 @@ describe("M-5822 UI: PageShareDialog handles slow async starts, hung POSTs, SSE 
 
   it("slow async start (202 -> poll -> SSE page_shares wake) shows the link with no Stopping flicker", async () => {
     const base = installDom({});
+    // @ts-expect-error — a JS module of the app, with no types
     const PS: any = await import("../src/ui/page-share-dialog.js");
     const { appStore } = await import("/assets/app-store.js");
     base.restore();
@@ -321,6 +322,7 @@ describe("M-5822 UI: PageShareDialog handles slow async starts, hung POSTs, SSE 
 
   it("hung POST (never resolves, ignores AbortSignal) is recovered by the parallel /ui/page-share/job probe without a second POST", async () => {
     const base = installDom({});
+    // @ts-expect-error — a JS module of the app, with no types
     const PS: any = await import("../src/ui/page-share-dialog.js");
     base.restore();
 
@@ -349,6 +351,7 @@ describe("M-5822 UI: PageShareDialog handles slow async starts, hung POSTs, SSE 
 
   it("lost POST when share already exists on server switches cleanly to Shared until + Stop sharing (no stuck state, no 2nd POST)", async () => {
     const base = installDom({});
+    // @ts-expect-error — a JS module of the app, with no types
     const PS: any = await import("../src/ui/page-share-dialog.js");
     base.restore();
 
@@ -374,6 +377,7 @@ describe("M-5822 UI: PageShareDialog handles slow async starts, hung POSTs, SSE 
 
   it("bounded wait: a server that never answers exits Creating… with a clear error instead of hanging forever", async () => {
     const base = installDom({});
+    // @ts-expect-error — a JS module of the app, with no types
     const PS: any = await import("../src/ui/page-share-dialog.js");
     base.restore();
 
