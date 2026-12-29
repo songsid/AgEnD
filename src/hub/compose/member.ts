@@ -80,6 +80,34 @@ import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../mem
 import { HubProtocolError } from "../validation.js";
 import { HubClock } from "../clock.js";
 
+const ROOM_TURN_CID = /^hub-room-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const FEEDBACK_OPERATION = /^(answer|post):([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+/**
+ * M-5890: resolve the authenticated originating Hub room for a room question turn or Hub room notification turn
+ * (post reply, mention feedback, answer reminder). Never trusts message text or tool arguments; fails closed on any unknown id.
+ */
+export function resolveHubRoomTurnOrigin(
+  sources: {
+    room: Pick<HubRoomAskAdapter, "roomOfTurn" | "roomOfAskMessage">;
+    posts: Pick<HubRoomPostAdapter, "roomOfPostAnswer" | "roomOfPost">;
+    feedback: Pick<HubRoomMentionFeedback, "operationOf">;
+  },
+  cid: string,
+  agent: string,
+): { roomId: string; hubId?: string } | null {
+  if (ROOM_TURN_CID.test(cid)) return sources.room.roomOfTurn(cid, agent);
+  if (cid.startsWith("hub-room-answer-reminder-")) return sources.room.roomOfAskMessage(cid.slice("hub-room-answer-reminder-".length), agent, true);
+  if (cid.startsWith("hub-room-post-answer-")) return sources.posts.roomOfPostAnswer(cid.slice("hub-room-post-answer-".length), agent);
+  if (cid.startsWith("hub-room-mention-feedback-")) {
+    const op = sources.feedback.operationOf(cid.slice("hub-room-mention-feedback-".length), agent);
+    const match = op ? FEEDBACK_OPERATION.exec(op) : null;
+    if (!match) return null;
+    return match[1] === "answer" ? sources.room.roomOfAskMessage(match[2]!, agent, false) : sources.posts.roomOfPost(match[2]!, agent);
+  }
+  return null;
+}
+
 /** The legacy location remains assigned to its first proven binding; later pairings get separate complete sets. */
 export function memberSet(hubId: string, profile?: Pick<HubMemberProfile, "fleetId" | "owner" | "issuerKeyId">): HubStateSet {
   const scope = profile ? createHash("sha256").update(JSON.stringify(["agend-member-binding-v1", hubId, profile.issuerKeyId,
@@ -140,6 +168,7 @@ export interface HubMemberFactoryOptions {
   roomConversationGeneration?(agent: string): string | null;
   attachRoomOwed?(port:{replyWarning(agent:string):string|undefined;turnEnded(agent:string,generation:string,turn:string):Promise<void>}|null):void;
   attachRoomAskers?(port: Pick<HubRoomAskAdapter,"verifiedAsker"> | null): void;
+  attachRoomTurnOrigin?(read: ((correlationId: string, agent: string) => { roomId: string; hubId?: string } | null) | null): void;
   attachRoomInputs?(handler: ((correlationId: string, agent: string, generation: string) => void) | null): void;
   roomReceipt?(caller: import("../member/room-post.js").RoomCaller, receiptId: string): import("../member/room-post-receipt.js").RoomReceiptProof | null;
   roomNotify?(input: import("../member/room-post-answers.js").RoomPostNotification): Promise<boolean>;
@@ -1168,6 +1197,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.attachExposures(api);
           options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
+          options.attachRoomTurnOrigin?.((cid, agent) => resolveHubRoomTurnOrigin({ room, posts, feedback }, cid, agent));
           options.attachAgentRooms?.(posts);
           // One that can take no question isn't asked to be shared again: that would be refused.
           options.attachShareLapse?.({ lapsed: agent => shareLapsed(agent) && !cannotAnswer(agent), agents: () => lapsedAgents().filter(agent => !cannotAnswer(agent)),
@@ -1191,7 +1221,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachQuestionSettled?.(null);
             options.representative.attachQuestionEnded?.(null);
             options.representative.attachQuestionDelivered?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
             options.attachExposures(null);
             intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
             options.attachAgentRooms?.(null);
@@ -1218,7 +1248,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionDelivered?.(null);
           options.representative.attachPrivateQuestions?.(null);
           options.representative.attachQuestionSettled?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
           options.attachExposures(null);
           intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
           options.attachAgentRooms?.(null);
