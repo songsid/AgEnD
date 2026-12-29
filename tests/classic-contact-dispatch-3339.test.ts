@@ -355,11 +355,16 @@ it.each(["unlisted", "mixed", "uncertain", "new input", "declined", "route disab
     if (scenario === "new input") inputs.submit(member);
     if (scenario === "declined") manager.decideContactAuthorization(read().id, { revision: 1, decision: "decline" }, admin);
     if (scenario === "route disabled") setHub(true);
+    // Declining adds a system notice back to the room, never a second send to the worker.
+    const before = outbox.listPending();
+    expect(before.filter(row => row.targetInstance === "worker")).toHaveLength(1);
+    if (scenario === "declined") expect(before.find(row => row.targetInstance === "room")?.payload.content)
+      .toBe(t("contact.noticeDeclined", read().id, "worker"));
     inputs.consume(id);
     setHub(false);
     inputs.consume(id);
     expect(read().state).toBe(scenario === "declined" ? "declined" : "pending");
-    expect(outbox.listPending()).toHaveLength(1);
+    expect(outbox.listPending()).toEqual(before);
   });
 
 it("requires a positive empty composer before an uncertain room input stops holding a covered writer", async () => {
