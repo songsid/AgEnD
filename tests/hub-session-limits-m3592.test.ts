@@ -44,6 +44,20 @@ describe("M-3592 the sign-in lifetime setting", () => {
     expect((await w.r.call(null, "GET", PATH)).status).toBe(401);
   });
 
+  it("M-5863: a lower limit that ends sign-ins is recorded once, with how many; the change goes through also when that can't be recorded", async () => {
+    const w = await world(), events = () => w.r.db.prepare("SELECT action, reason, channel, actor_kind, target_person, affected FROM hub_audit_pending").all();
+    const old = async () => { const b = await w.r.signIn("member"); w.r.db.prepare("UPDATE hub_sessions SET created_at=created_at-?, expires_at=expires_at-?").run(3 * HOUR, 3 * HOUR); return b; };
+    const first = await old(), admin = await w.r.signIn("admin");
+    expect((await w.r.call(admin, "PUT", PATH, { absoluteMinutes: 120, idleMinutes: 60, ifRevision: 0 })).status).toBe(200);
+    expect(await signedIn(w, first)).toBe(false);
+    const [event] = events() as { affected: number }[];
+    expect(events()).toEqual([{ action: "session.revoked", reason: "limits-lowered", channel: "web", actor_kind: "person", target_person: null, affected: event!.affected }]);
+    expect(event!.affected).toBeGreaterThanOrEqual(1);
+    w.r.db.exec("DROP TABLE hub_audit_pending");
+    const second = await old(), again = await w.r.signIn("admin");
+    expect((await w.r.call(again, "PUT", PATH, { absoluteMinutes: 60, idleMinutes: 60, ifRevision: 1 })).status).toBe(200);
+    expect(await signedIn(w, second)).toBe(false);
+  });
   it("bounded: below or above either range, a fraction, idle longer than the sign-in, or an extra field is refused", async () => {
     const w = await world();
     for (const bad of [

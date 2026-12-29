@@ -55,7 +55,7 @@ import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
-import { HUB_AUDIT_PENDING_MIGRATION } from "../audit/pending.js";
+import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
 import { onHubAuditGap } from "../audit/removals.js";
 import {
   applyHubMigrations,
@@ -961,6 +961,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 try {
                   const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
                   if (res.stopped || !live()) return;
+                  purgeHubPendingEvents(db, retention.read().eventDays, now());
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
                   // M-5135: what the purge freed goes back to the disk, a few pages at a time (a database created before

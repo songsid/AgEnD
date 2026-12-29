@@ -677,7 +677,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const person = signedIn().person;
         return send(res, 200, await email.test(personKeyString(person), permit));
       }
-      return send(res, 200, { ...email.admin(permit, input), ...(gated ? { deviceGates: true } : {}) });
+      return send(res, 200, { ...email.admin(permit, method === "PUT" ? { input, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" } } : undefined), ...(gated ? { deviceGates: true } : {}) });
     }
     if (email && path === "/hub/v1/me/email") {
       if (method !== "GET" && method !== "PUT" && method !== "PATCH") throw new HttpError(405, "method");
@@ -2598,6 +2598,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }
 
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
+  let sweepSessionsAt = 0;
   // M-3887 §6: the update this host came back from, once, into the Hub audit.
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
@@ -2608,6 +2609,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => {
       if (closed) return Promise.resolve(0);
       if (!previewLinks) try { clearExpiredPreviewShares(core); } catch { /* next tick */ }
+      // M-5863: sessions nobody came back to end, and are recorded, within the hour.
+      if (core.now() >= sweepSessionsAt) { sweepSessionsAt = core.now() + 3_600_000; try { sessions.sweep(); } catch { /* next hour */ } }
       return withHubOperation("hub.eligibility", () => eligibilityRefresh.tick());
     },
     ...(previewLinks ? { previewShares: previewLinks } : {}),

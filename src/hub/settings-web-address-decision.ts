@@ -13,6 +13,7 @@ import { HubWebAddressError, hubWebAddressBoundary } from "./settings-web-addres
 import { retireCompanyJoinForWebAddress, CompanyJoinWindowError } from "./join/store.js";
 import { HubProtocolError } from "./validation.js";
 import { hostAuditActor } from "./audit/host-actor.js";
+import { recordHubEnding } from "./audit/pending.js";
 const hash = z.string().regex(/^[0-9a-f]{64}$/), id = z.string().uuid(), revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const actor = z.strictObject({ kind: z.literal("host-owner"), sessionId: z.string().min(1).max(256), requestId: z.string().min(1).max(256) });
 export type HubWebAddressActor = z.infer<typeof actor>;
@@ -200,7 +201,9 @@ export function createHubWebAddressDecision(options: {
                 if (changed.changes !== 1)
                     throw new HubWebAddressError("stale");
                 // Keep the directory epoch/head invariant. The separate address head fences old mounted sign-in flights.
-                db.prepare("UPDATE hub_sessions SET state='ended' WHERE state='active'").run();
+                const ended = db.prepare("UPDATE hub_sessions SET state='ended' WHERE state='active'").run().changes;
+                if (ended)
+                    recordHubEnding(db, { action: "session.revoked", reason: "web-address-changed", channel: "host", actor: { kind: "local-host" }, at: input.at, count: ended });
                 db.prepare("INSERT INTO hub_web_address_operations VALUES(?,?)").run(input.id, JSON.stringify(input));
                 const moved = db.prepare("UPDATE hub_web_address_head SET revision=?,operation_id=? WHERE singleton=1 AND revision=?")
                     .run(input.revision, input.id, input.expected.revision);

@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyHubMigrations, createHubUnitOfWork, hubTxDatabase } from "../src/hub/db.js";
-import { appendHubPendingEvent, HUB_AUDIT_PENDING_MIGRATION, HUB_PENDING_CHANNELS, HUB_PENDING_EVENTS, type HubPendingEvent } from "../src/hub/audit/pending.js";
+import { appendHubPendingEvent, HUB_AUDIT_PENDING_MIGRATION, HUB_PENDING_CHANNELS, HUB_PENDING_EVENTS, HUB_PENDING_LIMITS, purgeHubPendingEvents, recordHubEnding, type HubPendingEvent } from "../src/hub/audit/pending.js";
 
 const open: Database.Database[] = [];
 afterEach(() => { for (const db of open.splice(0)) db.close(); });
@@ -74,6 +74,39 @@ describe("what never gets in", () => {
     expect(() => h.add({ ...change, targetId: randomUUID() })).toThrow("invalid target");
     expect(() => h.add({ ...change, targetPerson: person })).toThrow("invalid target");
     expect(() => h.add(ended({ targetId: randomUUID() })), "a session's id").toThrow("invalid target");
+  });
+});
+
+describe("the room for waiting events", () => {
+  const setting: HubPendingEvent = { action: "settings.email-changed", reason: "server", channel: "web", actor: { kind: "person", person }, at: 7 };
+  const fill = (h: ReturnType<typeof hub>, action: string, n: number, at = 1) => h.db.prepare(`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?)
+    INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, target_kind) SELECT 'f'||?||i, ?, ?, 'x', 'web', 'system', 'x' FROM c`).run(n, action, at, action);
+  const gaps = (h: ReturnType<typeof hub>) => h.db.prepare("SELECT action, first_at, last_at, missing FROM hub_audit_gaps").all();
+  it("full of ended accesses: the newest isn't stored but counted, nothing older goes, and a setting still has its own room", () => {
+    const h = hub(); fill(h, "session.expired", HUB_PENDING_LIMITS.ended - 1);
+    expect(h.add(ended())).toBe(true);
+    expect(h.add(ended({ at: 2_000 }))).toBe(false); expect(h.add(ended({ at: 3_000, count: 4 }))).toBe(false);
+    expect(h.db.prepare("SELECT COUNT(*) FROM hub_audit_pending").pluck().get()).toBe(HUB_PENDING_LIMITS.ended);
+    expect(gaps(h)).toEqual([{ action: "session.expired", first_at: 2_000, last_at: 3_000, missing: 5 }]);
+    expect(h.add(setting)).toBe(true);
+  });
+  it("full of settings: the change is refused, no gap, and an ended access still has its own room", () => {
+    const h = hub(); fill(h, "settings.email-changed", HUB_PENDING_LIMITS.setting);
+    expect(() => h.add(setting)).toThrow("unavailable"); expect(gaps(h)).toEqual([]);
+    expect(h.add(ended())).toBe(true);
+  });
+  it("an ending never fails because of its record, not even without the table", () => {
+    const db = new Database(":memory:"); open.push(db);
+    expect(() => createHubUnitOfWork(db).atomic(tx => recordHubEnding(hubTxDatabase(tx), ended() as HubPendingEvent<"session.expired">))).not.toThrow();
+  });
+  it("old events go with the Hub's event retention, at most one day's worth in a run", () => {
+    const h = hub(), day = 86_400_000;
+    for (const d of [0, 0.5, 1, 1.5, 9]) fill(h, `d${d}`, 3, d * day);
+    const left = () => h.db.prepare("SELECT DISTINCT at/86400000.0 FROM hub_audit_pending ORDER BY 1").pluck().all();
+    expect(purgeHubPendingEvents(h.db, 30, 1_000 * day, 2)).toBe(6); expect(left()).toEqual([1, 1.5, 9]);   // the clock jumped years ahead
+    expect(purgeHubPendingEvents(h.db, 30, 1_000 * day, 2)).toBe(6); expect(left()).toEqual([9]);
+    expect(purgeHubPendingEvents(h.db, 30, 39 * day)).toBe(0); expect(purgeHubPendingEvents(h.db, 30, 39 * day + 1)).toBe(3);
+    expect(purgeHubPendingEvents(h.db, 30, 39 * day)).toBe(0);
   });
 });
 

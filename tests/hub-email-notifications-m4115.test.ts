@@ -67,6 +67,26 @@ async function fixture() {
   return { r, core, mail, settings, tick, configure, admin, aster, rose, room, path, post, asterKey, roseKey };
 }
 
+it("M-5863: a change of the e-mail settings is recorded: who, and which parts, never a value; without its record nothing changes", async () => {
+  const f = await fixture(), rows = () => f.r.db.prepare("SELECT action, reason, channel, actor_kind, actor_id, target_id, target_person FROM hub_audit_pending ORDER BY sequence").all() as { reason: string }[];
+  const put = (cfg: object) => f.r.call(f.admin, "PUT", "/hub/v1/admin/email", cfg), stored = () => f.r.db.prepare("SELECT enabled, config, credential FROM hub_email_settings").get();
+  await f.configure();
+  expect(rows().map(row => row.reason)).toEqual(["turned-on", "server", "sender"]);
+  expect(rows()[0]).toEqual({ action: "settings.email-changed", reason: "turned-on", channel: "web", actor_kind: "person", actor_id: personKeyString(f.r.admin), target_id: null, target_person: null });
+  await f.configure(); await f.r.call(f.admin, "GET", "/hub/v1/admin/email");
+  expect(rows()).toHaveLength(3);                                      // saved again unchanged, or only read: no event
+  await f.configure({ ...f.settings, security: "tls", user: "SECRET-user", password: "SECRET-password" });
+  expect(rows().slice(3).map(row => row.reason)).toEqual(["server", "password"]);
+  expect((await put({ ...f.settings, enabled: false, language: "zh-TW" })).status).toBe(200);
+  expect(rows().slice(5).map(row => row.reason)).toEqual(["turned-off", "server", "password", "language"]);
+  expect(JSON.stringify(rows())).not.toMatch(/SECRET|127\.0\.0\.1|hub@example/);
+  const before = stored(), count = rows().length;
+  expect((await f.r.call(f.aster, "PUT", "/hub/v1/admin/email", f.settings)).status).toBe(403);
+  f.r.db.exec("CREATE TRIGGER no_event BEFORE INSERT ON hub_audit_pending BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  expect((await put(f.settings)).status).toBeGreaterThanOrEqual(500);
+  expect(stored()).toEqual(before); expect(rows()).toHaveLength(count);
+});
+
 it("merges unread mentions, uses the signed-in language, and cancels mail after another device reads", async () => {
   const f = await fixture();
   expect((await f.r.call(f.admin, "GET", "/hub/v1/admin/email")).json.enabled).toBe(false);
