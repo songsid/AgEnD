@@ -1585,6 +1585,7 @@ export class HubGroupRooms {
       const sent: { id: string; fleetId: string; roomId: string }[] = [];
       const changedIds = new Set<string>();
       let withdrawnCount = 0;
+      const actor = { kind: "person" as const, person: personFromString(person) };
       for (const post of posts) {
         const sentRows = db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`)
           .all(post.id) as { id: string; fleet_id: string }[];
@@ -1595,8 +1596,10 @@ export class HubGroupRooms {
         withdrawnCount += retiredReplies.length + gwWithdrawn;
         changedIds.add(post.id);
         for (const rid of retiredReplies) changedIds.add(rid);
+        this.core.audit(tx, { requestId: ctx.requestId, actor, action: "room.question-withdrawn",
+          result: "completed", reasonCode: "manager", roomId, messageId: post.id });
       }
-      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
+      this.core.audit(tx, { requestId: ctx.requestId, actor,
         action: "room.questions-withdrawn-all", result: "completed", reasonCode: "manager", roomId });
       const rows = [...changedIds].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow).filter(Boolean);
       return { questions: posts.length, count: withdrawnCount, rows, sent };

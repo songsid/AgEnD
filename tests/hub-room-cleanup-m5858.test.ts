@@ -236,6 +236,14 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
     expect((await r!.call({ cookie: w.admin.cookie, csrf: "" }, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
 
+    // If the room-level audit fails, the whole transaction rolls back (no partial per-question rows or withdrawals).
+    r!.setAuditFails(true, "room.questions-withdrawn-all");
+    const failed = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
+    expect(failed.status).toBe(500);
+    r!.setAuditFails(false);
+    expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_audit WHERE action IN ('room.question-withdrawn','room.questions-withdrawn-all')").get()).toEqual({ n: 0 });
+    expect((await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(3);
+
     // Manager withdraws all waiting.
     const res = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
     expect(res.status).toBe(200);
@@ -259,8 +267,13 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
       expect(notes.length).toBeGreaterThanOrEqual(2);
     });
 
-    // Audited once, waitingQuestions now 0, second call returns 409 not-open.
-    expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.questions-withdrawn-all'").all()).toEqual([{ reason_code: "manager" }]);
+    // Audited in the same transaction: N per-question rows (each with messageId and reason_code='manager') plus 1 room row.
+    const roomAudit = r!.db.prepare("SELECT request_id, room_id, reason_code FROM hub_audit WHERE action='room.questions-withdrawn-all'").all() as Array<{ request_id: string; room_id: string; reason_code: string }>;
+    expect(roomAudit).toEqual([{ request_id: expect.any(String), room_id: w.roomId, reason_code: "manager" }]);
+    const perQuestionAudit = r!.db.prepare("SELECT request_id, room_id, message_id, reason_code FROM hub_audit WHERE action='room.question-withdrawn' ORDER BY rowid ASC").all();
+    expect(perQuestionAudit).toEqual([qAdmin, qAlex, qGw].map(message_id => ({
+      request_id: roomAudit[0]!.request_id, room_id: w.roomId, message_id, reason_code: "manager",
+    })));
     expect((await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(0);
     const again = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {});
     expect(again.status).toBe(409);
