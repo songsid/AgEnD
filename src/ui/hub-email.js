@@ -88,7 +88,7 @@ export function HubEmailAdmin({ client, scope }) {
       required=${opts.required} onInput=${e => set(key, e.currentTarget.value)} /></label>`;
   return html`<section class="card" id="hub-admin-email">
     <h3>${he("title")}</h3>
-    <form onSubmit=${save}>
+    <form data-unsaved=${String(changed || busy)} onSubmit=${save}>
       <label class="s-hang-row"><input type="checkbox" role="switch" checked=${form.enabled} disabled=${busy} onChange=${e => set("enabled", e.currentTarget.checked)} /><span>${he("enabled")}</span></label>
       ${saved.deviceGates ? html`<p class="note">${t("hubEmailLanguage.gated")}</p>` : null}
       <label class="field"><span>${t("hubEmailLanguage.label")}</span>
@@ -135,7 +135,7 @@ export function HubEmailPreferences({ client, scope }) {
     setFeedback({ ok: result.ok, text: he(result.ok ? "saved" : "failed") });
     setBusy(false);
   };
-  return html`<section class="card" id="hub-email-preferences"><form onSubmit=${save}>
+  return html`<section class="card" id="hub-email-preferences"><form data-unsaved=${String(changed || busy)} onSubmit=${save}>
     <p>${he("hint")}</p><p class="note">${he("privacy")}</p>
     ${fields.map(key => html`<label key=${key} class="s-hang-row">
       <input type="checkbox" role="switch" checked=${form[key]} disabled=${busy || key !== "enabled" && !form.enabled}

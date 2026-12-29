@@ -176,7 +176,7 @@ describe("rooms (seam 1) against the fixture", () => {
     (globalThis as any).EventSource = class extends Real { constructor(url: string) { super(url); urls.push(url); } };
     const got: any[] = [];
     const off = client.subscribePairingNotices((n: any) => got.push(n), () => {}, 3);
-    expect(urls).toEqual(["/hub/v1/rooms/events?notices=2&postUnread=1"]);                                           // this session has no enrolment-code-v1: v2
+    expect(urls).toEqual(["/hub/v1/rooms/events?notices=2&postUnread=1&build=1"]);                                           // this session has no enrolment-code-v1: v2
     fx.emit("notices", { notices: [{ id: "n1" }] });
     expect(got).toEqual([[{ id: "n1" }]]);
     off();

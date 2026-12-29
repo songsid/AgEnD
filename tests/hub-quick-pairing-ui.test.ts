@@ -170,7 +170,7 @@ describe("security notices and exact owner narrowing", () => {
     }
     vi.stubGlobal("EventSource",Stream);
     const seen=vi.fn(),hub=client.createHubWebClient(),off=hub.subscribePairingNotices(seen);
-    expect(streams.map(s=>s.path)).toEqual(["/hub/v1/notices/events?v=2"]); expect(hub.pairingNoticeSnapshotV1).toBe(true);
+    expect(streams.map(s=>s.path)).toEqual(["/hub/v1/notices/events?v=2&build=1"]); expect(hub.pairingNoticeSnapshotV1).toBe(true);
     streams[0].handlers.notices({data:JSON.stringify({notices:[notice]})});expect(seen).toHaveBeenCalledWith([notice]);
     off();expect(streams[0].close).toHaveBeenCalledOnce();
     const api=vi.fn(async()=>({ok:true,body:{pairing:{state:"unpaired"},notices:[notice]}}));

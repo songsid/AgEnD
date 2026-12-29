@@ -203,13 +203,14 @@ describe("Administration → Group permissions", () => {
     const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, {}));
     await until(() => pg.root.querySelector(".hub-groups-state .btn"));
     const card = () => pg.root.querySelector(".hub-groups-state");
-    expect(text(card().querySelector("h3"))).toBe("Off"); expect(card().querySelector("[data-pending]")).toBe(null);
+    const unsaved = () => !!pg.root.querySelector('[data-unsaved="true"]');   // M-5831: an open tab doesn't reload by itself then
+    expect(text(card().querySelector("h3"))).toBe("Off"); expect(card().querySelector("[data-pending]")).toBe(null); expect(unsaved()).toBe(false);
     fire(card().querySelector(".btn"), "click"); await settle(20);
     expect(text(card().querySelector("h3"))).toBe("Off");
     expect(card().querySelector("[data-pending]").getAttribute("data-pending")).toBe("on");
     expect(text(card())).toContain("Not saved"); expect(text(card())).toContain("Turns on when you save.");
-    expect(text(card().querySelector(".btn"))).toBe("Undo");
-    fire(card().querySelector(".btn"), "click"); await settle(20);
+    expect(text(card().querySelector(".btn"))).toBe("Undo"); expect(unsaved()).toBe(true);
+    fire(card().querySelector(".btn"), "click"); await settle(20); expect(unsaved()).toBe(false);
     expect(card().querySelector("[data-pending]")).toBe(null); expect(text(card().querySelector(".btn"))).toBe("Turn on");
   });
   it("turning a saved policy off is pending too, and says what it pauses", async () => {

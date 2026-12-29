@@ -408,8 +408,9 @@ registerDraftSource({
     }
     draftMarksChanged(true);   // M-4523 (Neon on #5287): a row already marked shows the words put back
   },
+  // M-5831: files kept with a room's draft count wherever the person is: a reload would leave them behind.
   // Parked drafts count only while signed out — what `save` keeps then (signed in, they're back in hubDrafts or dropped).
-  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || (!hubSession && !!parked?.drafts.length), files: false }),
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || (!hubSession && !!parked?.drafts.length), files: draftFiles.size > 0 }),
 });
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended

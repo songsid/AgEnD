@@ -99,7 +99,7 @@ import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { handleWebIconRequest } from "../../web-icons.js";
 import { serveHubWorkspaceShell } from "../../web-api.js";
 import { servePublicAsset } from "../../auth-api.js";
-import { answerStaleAsset, assetHashMatches, assetVersionMark, IMMUTABLE_PRIVATE, selectAssetRepresentation, takeAssetVersion, warmAssetVersion, type CompressedAsset } from "../../web-asset-version.js";
+import { answerStaleAsset, assetHashMatches, assetsUnchanged, assetVersion, assetVersionMark, IMMUTABLE_PRIVATE, selectAssetRepresentation, takeAssetVersion, warmAssetVersion, type CompressedAsset } from "../../web-asset-version.js";
 import { handleCompanyJoin, companyFlowCookie } from "../join/http.js";
 import { CompanyJoinCodeRefusal, CompanyJoinLimit, CompanyJoinOfferPending } from "../join/service.js";
 import { HubMemberAddressError } from "../settings-member-address-policy.js";
@@ -550,6 +550,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     const size = sizes.get(dispatch) ?? retainedBytes(event);
     sizes.set(dispatch, size);
     return size;
+  };
+  /** M-5831: this Hub's build, for a page that asks (`build=1`) as its stream opens. Nothing while its files don't match it. */
+  const buildEvent = (query: URLSearchParams): string => {
+    if (query.get("build") !== "1") return "";
+    try { return assetsUnchanged() ? `event: build\ndata: ${JSON.stringify({ v: assetVersion() })}\n\n` : ""; } catch { return ""; }
   };
   const beat = (signal: AbortSignal, work: () => void, close: () => void) => {
     let pending = false;
@@ -1204,7 +1209,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         try { off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push)); }
         catch { close(); return; }
         streams.set(close, noticeSession.sessionId); res.on("close", close);
-        if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`)) close();
+        if (!client.write(res, `${buildEvent(query)}event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`)) close();
         return;
       }
     }
@@ -1875,7 +1880,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       catch { close(); return; }
       streams.set(close, streamSession.sessionId); res.on("close", close);
       if (initialNotices && (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
-      const connected = ": connected\n\n";
+      const connected = `${buildEvent(query)}: connected\n\n`;
       if (flushed) {
         if (!client.write(res, connected, flushed)) close();
       } else if (!client.write(res, connected + (window?.checkpoint(window.through) ?? ""))) close();

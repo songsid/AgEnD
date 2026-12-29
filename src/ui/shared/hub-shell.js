@@ -1,12 +1,13 @@
 // Dedicated lightweight Hub workspace shell (M-4849 W2-9): zero Fleet-only imports.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./app-html.js";
-import { lang, onLang, setLang, t } from "./app-i18n.js";
+import { lang, onLang, register, setLang, t } from "./app-i18n.js";
 import { navStore } from "./app-nav.js";
 import { useStore } from "./app-store.js";
 import { Icon } from "./ui-icons.js";
 import { Toasts } from "./ui-toast.js";
 import { ConfirmHost } from "./ui-confirm.js";
-import { showCarriedNotice } from "./page-reload.js";
+import { reloadPage, showCarriedNotice } from "./page-reload.js";
+import { createBuildWatch, hubBuildStore, isNewBuild, ownBuild } from "./hub-build.js";
 import { initSettingsContentWidth } from "./settings-width.js";
 import * as paneContext from "./app-ctx.js";
 import {
@@ -26,7 +27,7 @@ export function DevicePrefs({ labels = false, fields = ["theme", "language"] } =
   useEffect(() => globalThis.AgendTheme?.onChange?.((value) => setTheme(value)), []);
   useEffect(() => onLang(setL), []);
   const shows = (field) => fields.includes(field);
-  return html`<div class=${`prefs${labels ? " labelled" : ""}`}>
+  return html`<div class=${`prefs${labels ? " labelled" : ""}`} data-unsaved="false">
     ${shows("theme") ? html`<label class="pref"><${Icon} name="sun" size=${16} /><span class=${labels ? "pref-label" : "sr-only"}>${t("app.theme")}</span>
       <select id=${labels ? "pref-theme" : undefined} value=${theme} aria-label=${t("app.theme")} onChange=${(e) => { const value = e.target.value; setTheme(value); if (typeof AgendTheme !== "undefined") AgendTheme.set(value); }}>
         <option value="system">${t("app.themeSystem")}</option><option value="light">${t("app.themeLight")}</option><option value="dark">${t("app.themeDark")}</option></select></label>` : null}
@@ -291,12 +292,29 @@ function useKeyboardFit(root) {
   }, []);
 }
 
+register("hubBuild", {
+  en: { updated: "The Hub has been updated. Reload to get the new version.", reload: "Reload" },
+  "zh-TW": { updated: "Hub 已更新，請重新載入以使用新版。", reload: "重新載入" },
+});
+/** M-5831: this tab is on another build than the Hub: said until it reloads, by itself (hub-build.js) or here. */
+export function HubBuildBar({ own = ownBuild }) {
+  const { build } = useStore(hubBuildStore);
+  const watch = useRef(null);
+  useEffect(() => { const w = watch.current = createBuildWatch({ own }); return () => { w.stop(); watch.current = null; }; }, [own]);
+  useEffect(() => { watch.current?.hear(build); }, [build, own]);
+  if (!isNewBuild(build, own)) return null;
+  return html`<div class="conn update-line hub-build-bar" data-trust="status" role="status">
+    <div class="update-text"><span class="update-icon"><${Icon} name="refresh" size=${18} /></span><div class="update-words"><div class="update-title">${t("hubBuild.updated")}</div></div></div>
+    <div class="update-actions"><button type="button" class="btn btn-sm btn-primary" onClick=${() => void reloadPage()}>${t("hubBuild.reload")}</button></div>
+  </div>`;
+}
+
 export function HubShell({ panels, hubModule = null }) {
   const nav = useStore(navStore);
   const shell = useStore(shellStore);
   const root = useRef(null);
   useLayoutEffect(() => { initSettingsContentWidth(); }, []);
-  useEffect(() => { showCarriedNotice(); }, []);
+  useEffect(() => { showCarriedNotice(undefined, ownBuild); }, []);
   const [, relang] = useState(0);
   useEffect(() => onLang(() => relang(n => n + 1)), []);
   useEffect(() => { closeDrawer(); }, [nav.seq]);
@@ -308,6 +326,7 @@ export function HubShell({ panels, hubModule = null }) {
     ${popout ? null : html`<${HubSidebar} route=${nav.route} hubModule=${hubModule} />`}
     <div class="scrim" onClick=${closeDrawer} aria-hidden="true"></div>
     <main id="main" class="main" tabindex="-1" inert=${shell.drawer && narrow() ? true : undefined}>
+      <${HubBuildBar} />
       <${Outlet} route=${nav.route} seq=${nav.seq} panels=${panels} />
     </main>
     ${shell.dialog ? html`<${shell.dialog.Component} ...${shell.dialog.props} onClose=${closeDialog} />` : null}
