@@ -1609,9 +1609,20 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const step = () => { raf = 0; const active = now() < followUntil; check(); if (active || now() < followUntil) raf = frame(step); };
       raf = frame(step);
     };
+    // M-5877 (iPhone, 注音): iOS can drop a composition with no compositionend, the field still focused; the shell then waited
+    // for ever, blank where the keyboard was. A keyboard's worth of room back, held DOWN_HOLD_MS, is the keyboard gone.
+    let roomSince = 0, roomTimer = 0;
+    const imeOpen = () => {
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      if (!fitH || Math.round(vv.width) !== fitW || !(vv.height - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      if (!roomSince) roomSince = now();
+      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; return false; }
+      if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
+      return true;
+    };
     const check = () => {
       if (tapHeld()) return;
-      if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
+      if (imeOpen()) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
       const w = Math.round(vv.width), h = vv.height;
@@ -1781,6 +1792,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
+      if (roomTimer && typeof clearTimeout === "function") clearTimeout(roomTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       unfit(root.current); lift.drop(true);
