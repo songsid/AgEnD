@@ -202,10 +202,13 @@ export function annotateCssReady(doc = typeof document !== "undefined" ? documen
   });
 }
 
-/** M-5861: the stylesheet ahead of the first 「標註」, when a viewer that can quote opens. One that failed is taken out again, so the press asks anew. */
-export async function prepareAnnotate(doc = typeof document !== "undefined" ? document : null) {
-  await annotateCssReady(doc);
-  doc?.querySelector?.('link[data-annotate-css="1"][data-annotate-css-failed="1"]')?.remove();
+/** M-5861: the stylesheet ahead of the first 「標註」, when a viewer that can quote opens. One that fails, however late, is taken out again, so the press (or
+ *  the editor, if it is open by then) asks anew: a failed link fires nothing more, and one left there would keep any other from being asked for. */
+export function prepareAnnotate(doc = typeof document !== "undefined" ? document : null) {
+  if (!doc?.head || doc.querySelector('link[data-annotate-css="1"]')) return;
+  linkAnnotateCss(doc);
+  const link = doc.querySelector('link[data-annotate-css="1"]');
+  link.addEventListener("error", () => link.remove());
 }
 
 /**

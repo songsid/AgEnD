@@ -37,3 +37,17 @@ it("a stylesheet that couldn't be fetched ahead is asked for again by the press"
   fire(gone, "error"); await vi.waitFor(() => expect(links()).toHaveLength(0));
   fire(button(), "click"); await vi.waitFor(() => expect(links()).toHaveLength(1)); expect(links()[0]).not.toBe(gone);
 });
+it("a stylesheet that fails late, long after any wait, is asked for again too, and the press opens the editor with it (Prism on #6137)", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms), a = p.document.createElement("a"); a.setAttribute("href", "/ui/file/0123456789abcdef0123456789abcdef");
+    lb.openLightbox([a], a, can); await wait(20); expect(links()).toHaveLength(1); const gone = links()[0];
+    await wait(30_000); expect(links()[0]).toBe(gone); fire(gone, "error"); expect(links()).toHaveLength(0);
+    fire(button(), "click"); await wait(20); expect(links()).toHaveLength(1); const fresh = links()[0]; expect(fresh).not.toBe(gone); expect(p.root.querySelector(".fake-editor")).toBeNull();
+    fresh.sheet = {}; fire(fresh, "load"); await wait(20); expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+it("pressed while the stylesheet is on its way, and it fails: the editor opens all the same, and no dead link stays", async () => {
+  await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); const gone = links()[0]; fire(button(), "click"); await settle(4); fire(gone, "error");
+  await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull()); expect(links()).not.toContain(gone);
+});
