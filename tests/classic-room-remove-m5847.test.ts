@@ -12,6 +12,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
 import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
+import type { SubTopicRecord } from "../src/sub-topic.js";
 
 const ROOM = "classic-demo", room = { name: ROOM, display_name: "Demo room", backend: "codex", status: "running", state: "idle", classic: true, tags: ["classic"] };
 const agent = { name: "dev", backend: "codex", status: "running", state: "idle", tags: ["classic"] };   // a fleet.yaml agent may carry that tag too
@@ -46,6 +47,13 @@ describe("the server", () => {
     vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running");
     expect((fm.getUiStatus() as any).instances.map((i: any) => [i.name, i.classic])).toEqual([["dev", undefined], [ROOM, true]]);
   });
+  it("and which sub-topics were opened from a room, also when the room is gone; never the room's own id", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m5847-")); undo.push(() => rmSync(dir, { recursive: true, force: true }), () => vi.restoreAllMocks()); const fm = new FleetManager(dir);
+    const record: SubTopicRecord = { title: "Fix", started_by: "Ann", started_at: "2026-12-11T00:00:00.000Z", state: "open", folder: "folder" };
+    fm.fleetConfig = { defaults: { backend: "claude-code" }, instances: { dev: { working_directory: dir }, "dev-sub1": { working_directory: dir, parent: "dev", sub_topic: record }, "room-sub1": { working_directory: dir, parent: ROOM, sub_topic: { ...record, room: "room-pin-1" } } } } as never;
+    vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running"); const rows = (fm.getUiStatus() as any).instances;
+    expect(rows.map((i: any) => [i.name, i.sub_topic?.from_room])).toEqual([["dev", undefined], ["dev-sub1", undefined], ["room-sub1", true]]); expect(JSON.stringify(rows)).not.toContain("room-pin-1");
+  });
   it("a delete that arrives all the same is refused with the way to do it, and the confirmed request keeps those words", async () => {
     const ctx: any = { fleetConfig: { instances: {} }, webToken: "t".repeat(48), logger: { info() {}, warn() {}, error() {} }, removeInstance: vi.fn(), classicRoomFor: (n: string) => (n === ROOM ? { name: ROOM } : null) };
     const store = new SettingsConfirmationStore({ audit: vi.fn() }); undo.push(() => store.close());
@@ -76,13 +84,14 @@ describe("a confirmed change that could not be applied", () => {
 });
 
 describe("the copy of a chat kept in the browser (M-5444)", () => {
-  it("never holds a room's messages, and one made before goes; an agent's own chat stays", async () => {
+  const child = (name: string, parent: string, more = {}) => ({ name, backend: "codex", status: "running", state: "idle", parent, sub_topic: { title: "Fix", state: "open", ...more } });
+  it("never holds a room's messages or its sub-topics', and one made before goes; an agent's own chat and sub-topics stay", async () => {
     await open(); const only = vi.fn(async (_names: Set<string>) => {}), write = vi.fn(async (_name: string) => {});
     vi.doMock("/assets/chat-copy.js", () => ({ openChatCopy: async () => ({ only, write, read: async () => null, close() {}, prune() {} }), dropChatCopy: async () => {}, lockOf: async () => ({}), takeChatCopyMark: () => ({ on: true, key: "k", mark: "0123456789abcdef" }) })); undo.push(() => vi.doUnmock("/assets/chat-copy.js"));
     const keep: any = await import("/ui/js/chat-copy-keep.js" as string), app: any = await import("/assets/app-store.js" as string), subs: Array<(n: string, k: string) => void> = [];
     keep.startChatCopy({ dataset: {} }); keep.keepChats({ subscribe: (f: any) => subs.push(f), settledMessages: () => [{ id: 1, text: "x" }] });
-    app.applyStatus({ uptime: 1, connections: 0, instances: [agent, room] }); await settle(5); expect([...only.mock.calls.at(-1)![0]]).toEqual(["dev"]);
-    vi.useFakeTimers(); for (const f of subs) { f("dev", "msgs"); f(ROOM, "msgs"); } await vi.advanceTimersByTimeAsync(10_000); expect(write.mock.calls.map(([n]) => n)).toEqual(["dev"]);
+    app.applyStatus({ uptime: 1, connections: 0, instances: [agent, room, child("dev-sub1", "dev"), child("room-sub1", ROOM, { from_room: true })] }); await settle(5); expect([...only.mock.calls.at(-1)![0]]).toEqual(["dev", "dev-sub1"]);
+    vi.useFakeTimers(); for (const f of subs) for (const n of ["dev", ROOM, "dev-sub1", "room-sub1"]) f(n, "msgs"); await vi.advanceTimersByTimeAsync(10_000); expect(write.mock.calls.map(([n]) => n)).toEqual(["dev", "dev-sub1"]);
   });
 
   /** The parts of IndexedDB the copy uses, for one database: opened with a newer version, it runs onupgradeneeded first. */
