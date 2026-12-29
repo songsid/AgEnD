@@ -212,6 +212,13 @@ it("ends an open event stream when its browser is removed", async () => {
   hubDevices.end(w.r.db, device!.id, "administrator", w.clock.now);
   await vi.waitFor(() => expect(ended).toBe(true), { timeout: 35_000, interval: 100 });
 }, 45_000);
+it("closes a removed browser's connections at the moment of removal, and nobody else's", async () => {
+  const w = await world(), open = async (b: Awaited<ReturnType<typeof w.register>>) => { const seen = { ended: false, stop: () => {} }; await new Promise<void>((done, fail) => { const q = request({ host: "127.0.0.1", port: w.port, path: "/hub/v1/rooms/events", headers: { Host: HOST, Cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; ") }, agent: false }, res => { expect(res.statusCode).toBe(200); res.on("end", () => { seen.ended = true; }).on("error", () => {}).resume(); done(); }); seen.stop = () => q.destroy(); q.on("error", fail); q.end(); }); return seen; };
+  const one = await w.register(), two = await w.register("anna", 2); await one.signIn("anna"); await two.signIn("anna"); const first = await open(one), second = await open(two);
+  const csrf = JSON.parse((await one.api("GET", "/hub/v1/session")).text).csrf, list = JSON.parse((await one.api("GET", "/hub/v1/me/browsers")).text).browsers;
+  const other = list.find((x: { current: boolean }) => !x.current).id; expect((await one.api("DELETE", `/hub/v1/me/browsers/${other}`, { Origin: OUT, "X-AgEnD-Hub-CSRF": csrf })).status).toBe(200);
+  await vi.waitFor(() => expect(second.ended).toBe(true), { timeout: 2_000, interval: 20 }); expect(first.ended).toBe(false); first.stop();
+});
 it("turning the switch on closes open streams there and asks for a code and a new sign-in", async () => {
   const w = await world({ gates: [] }), b = w.browser(); expect((await b.signIn("anna")).status).toBe(200); let ended = false;
   await new Promise<void>((done, fail) => { const q = request({ host: "127.0.0.1", port: w.port, path: "/hub/v1/rooms/events", headers: { Host: HOST, Cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; ") }, agent: false }, res => { expect(res.statusCode).toBe(200); res.on("end", () => { ended = true; }).resume(); done(); }); q.on("error", fail); q.end(); });

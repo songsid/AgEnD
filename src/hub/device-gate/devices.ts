@@ -97,6 +97,10 @@ export const hubDevices = {
     return { rows: rows.slice(0, limit).map(r => ({ ...view(r), name: r.name })), more: rows.length > limit };
   },
   /** End a pass and every sign-in made with it. With `owner`, only that person's own. */
+  /** The sign-in sessions this browser made, ended ones too. */
+  sessionsOf(db: Database.Database, id: string): string[] {
+    return (readHubSqlRows(db, "SELECT session_id FROM hub_session_devices WHERE device_id=?", id) as { session_id: string }[]).map(row => row.session_id);
+  },
   end(db: Database.Database, id: string, by: "person" | "administrator" | "replaced", now: number, owner?: PersonKey): HubDevice | null {
     const row = readHubSqlRow(db, `SELECT ${COLUMNS}, person FROM hub_devices WHERE id=? AND ended_at IS NULL`, id) as (Row & { person: string }) | undefined;
     if (!row || owner && row.person !== personKeyString(owner)) return null;

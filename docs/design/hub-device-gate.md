@@ -65,7 +65,7 @@ The gate's pages have no script and load nothing. Their Referrer-Policy is `same
 
 - `hub_devices` keeps the SHA-256 of a 256-bit random value, the person's directory id, account name, address, a browser name from a fixed list, and times. No fingerprint and no network address. `hub_session_devices` ties a sign-in to its pass.
 - **It belongs to one account.** Another account is refused by directory identity before the password goes to the directory, and that counts toward no limit.
-- It ends after 90 days without use, when it is removed, or when its address leaves the list. The sign-ins made with it end too, open event streams included.
+- It ends after 90 days without use, when it is removed, or when its address leaves the list. The sign-ins made with it end too, open event streams included: they close at the moment of removal. A page left open then finds its next connection refused, asks why, and loads the gate's page, so nothing stays on a screen nobody touches.
 - A sign-in at a gated address without a live pass is not valid. That is why turning a switch on makes people sign in again.
 - The cookie is `__Host-`, HttpOnly and SameSite=Lax. With Strict, following a link from another site would show the gate to a registered browser. The pass signs nobody in, and the session cookie stays Strict.
 

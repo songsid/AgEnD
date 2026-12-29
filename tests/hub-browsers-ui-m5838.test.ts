@@ -38,3 +38,17 @@ it("names the account this browser is registered for on the sign-in page, with a
     expect(form.textContent).toContain("This browser is registered for anna."); expect([form.getAttribute("method"), form.getAttribute("action")]).toEqual(["post", "/hub/device/forget"]);
   }
 });
+it("a page left open goes to the gate's page when its connection is refused because its browser was removed, and only then", async () => {
+  const hub = await import("/ui/js/panel-hub.js" as string), { createHubRoomsFixture } = await import("./support/hub-rooms-fixture.js"), { createHubWebClient, setHubClient } = await import("/ui/js/hub-client.js" as string);
+  const p = page({ url: "https://hub.example.org/ui/hub" }); pages.push(p); const fx = createHubRoomsFixture(), sources: any[] = []; let removed = false, asked = 0, busy = false;
+  const answer = async (path: string, init: any = {}) => { if (path === "/hub/v1/session") asked++; return removed ? { ok: false, status: 401, headers: { get: () => null }, json: async () => ({ code: "device-required" }) } : busy ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "backpressure" }) } : fx.fetch(path, init); };
+  (globalThis as any).fetch = answer; const real = (globalThis as any).EventSource, reload = vi.fn(); (p.window as any).location.reload = reload;
+  (globalThis as any).EventSource = class { readyState = 0; on = new Map<string, (() => void)[]>(); constructor() { sources.push(this); } addEventListener(n: string, f: () => void) { this.on.set(n, [...this.on.get(n) ?? [], f]); } close() { this.readyState = 2; } refuse() { this.readyState = 2; for (const f of this.on.get("error") ?? []) f(); } };
+  const client = createHubWebClient({ fetchImpl: answer }); setHubClient(client);
+  try {
+    await p.mount(h(() => { hub.useSession(); return null; }, {})); await settle(20); expect(sources).toHaveLength(1);
+    busy = true; asked = 0; sources[0].refuse(); await settle(20); expect(asked).toBe(1); expect(reload).not.toHaveBeenCalled(); busy = false;
+    await vi.waitFor(() => expect(sources).toHaveLength(2), { timeout: 6000 }); removed = true; sources[1].refuse(); await settle(20);
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally { (globalThis as any).EventSource = real; setHubClient(null); }
+}, 15_000);

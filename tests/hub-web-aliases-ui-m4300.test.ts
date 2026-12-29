@@ -30,7 +30,7 @@ async function fixture(opts: { language?: string; external?: Record<string, stri
   const card = (list: "external" | "internal") => pg.root.querySelector(`[data-section=${list === "external" ? "hub-aliases" : "hub-internal-addresses"}]`) as any;
   const button = (text: string, within: any = pg.root) => (Array.from(within.querySelectorAll("button")) as any[]).find(b => b.textContent.trim() === text);
   const press = async (text: string, within?: any) => { fire(button(text, within), "click"); await settle(8); };
-  const add = async (list: "external" | "internal", v: string) => { const el = card(list).querySelector("input.field"); el.value = v; fire(el, "input"); await settle(); fire(card(list).querySelector("form"), "submit"); await settle(8); };
+  const add = async (list: "external" | "internal", v: string) => { const el = card(list).querySelector(".field input"); el.value = v; fire(el, "input"); await settle(); fire(card(list).querySelector("form"), "submit"); await settle(8); };
   const row = (origin: string) => (Array.from(card("external").querySelectorAll("li")) as any[]).find(li => li.textContent.includes(origin.slice(8)));
   const toggle = async (origin: string) => { const el = row(origin).querySelector("input[type=checkbox]"); el.checked = !el.checked; fire(el, "change"); await settle(8); };
   const sent = () => calls.filter(c => c.path.endsWith("/prepare")).map(c => c.body.addresses);

@@ -381,7 +381,7 @@ function setSession(next, seed = null) {
       reconnected: (info) => {
         if (info?.complete === true) return;
         invalidateSelectedRoomSeed(); void refreshRoomsAfterWrite();
-      } });
+      } }, () => { void checkRegistration(); });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
@@ -437,6 +437,14 @@ function reloadForGate() {
     sessionStorage.setItem("agend_hub_gate", String(Date.now()));
   } catch { return false; }
   location.reload(); return true;
+}
+/** The live connection was refused. When this browser's registration is why, the page asks as itself, which ends the sign-in here
+ *  and loads the gate's page: nothing stays on a screen nobody touches. */
+async function checkRegistration() {
+  try {
+    const r = await fetch("/hub/v1/session", { credentials: "same-origin", cache: "no-store" });
+    if (r.status === 401 && (await r.json())?.code === "device-required") await hubClient().session?.();
+  } catch { /* not reachable now: the next refused connection asks again */ }
 }
 /** The sign-in page's words for a refusal by this browser's registration; "" for any other refusal. */
 const browserRefusal = (r) => (r.code === "device-account" ? hs("otherAccount") : r.code === "device-required" ? hs("notRegistered") : "");

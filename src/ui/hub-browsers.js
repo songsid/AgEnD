@@ -82,5 +82,5 @@ export function BrowserAccount() {
     void fetch("/hub/v1/session", { credentials: "same-origin", cache: "no-store" }).then((r) => r.json()).then((s) => { if (live && typeof s?.device?.login === "string") setLogin(s.device.login); }, () => {});
     return () => { live = false; };
   }, []);
-  return login ? html`<form class="hub-signin-browser" method="post" action="/hub/device/forget"><span>${hb("registeredFor", login)}</span> <button type="submit" class="btn btn-sm btn-ghost">${hb("other")}</button></form>` : null;
+  return login ? html`<form class="hub-signin-browser" method="post" action="/hub/device/forget"><span>${hb("registeredFor", login)}</span> <button type="submit" class="btn btn-sm">${hb("other")}</button></form>` : null;
 }

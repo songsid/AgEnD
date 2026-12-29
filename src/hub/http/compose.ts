@@ -523,7 +523,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     && typeof deps.directory.resolvePolicyGroup === "function" && typeof deps.directory.readPolicyGroups === "function";
   /** Upload bodies being read now, per session and in all (each up to the file limit in memory). */
   const uploading = new Map<string, number>(); let uploadingTotal = 0;
-  const streams = new Set<() => void>();
+  /** Each open event stream's end, with the sign-in session it belongs to. */
+  const streams = new Map<() => void, string>();
   // M-3955 (Fable): at most STREAMS_PER_SESSION open event streams (rooms and notices alike) per sign-in session. A page
   // opens one per tab. A stream's message projection is not charged to the session's polling allowance, so this bounds
   // how far one session's events fan out, and keeps one person from taking the Hub-wide allowance. Past it a new stream is
@@ -710,6 +711,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const found = hubDevices.all(db, q, 100, core.now()), { recent, unknownNames } = deviceGate.failures;
         return { browsers: found.rows.map(d => ({ ...row(d), name: d.name, login: d.login })), more: found.more, unknownNames, failed: recent.map(f => ({ at: f.at, login: f.login, address: f.origin, reason: f.reason })) };
       });
+      if (id) {
+        // Its open pages hear it now rather than at their next heartbeat: the connection ends, and the next one is refused.
+        const signedOut = new Set(core.atomic(db => hubDevices.sessionsOf(db, id)));
+        for (const [close, session] of [...streams]) if (signedOut.has(session)) close();
+      }
       return send(res, 200, answer);
     }
     if (/^\/hub\/v1\/me\/personal-agent(?:\/|$)/.test(path)) {
@@ -1197,7 +1203,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         }, close);
         try { off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push)); }
         catch { close(); return; }
-        streams.add(close); res.on("close", close);
+        streams.set(close, noticeSession.sessionId); res.on("close", close);
         if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`)) close();
         return;
       }
@@ -1867,7 +1873,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }, close);
       try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void withHubOperation("hub.sse.notices", pushNotices)); }
       catch { close(); return; }
-      streams.add(close); res.on("close", close);
+      streams.set(close, streamSession.sessionId); res.on("close", close);
       if (initialNotices && (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
       const connected = ": connected\n\n";
       if (flushed) {
@@ -2598,6 +2604,6 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); unansweredNotices.disconnected(fleetId); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
     agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_CANNOT_ANSWER_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of [...streams.keys()]) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

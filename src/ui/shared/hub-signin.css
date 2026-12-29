@@ -32,4 +32,4 @@ body.hub-signed-out #sidebar, body.hub-signed-out nav.tabs { visibility: hidden;
 .hub-browsers-find .field { flex: 1 1 16rem; min-width: 0; margin: 0; }
 .hub-browsers-find input { width: 100%; min-height: var(--tap); box-sizing: border-box; }
 .hub-browsers-find .btn { min-height: var(--tap); }
-.hub-signin-browser { margin: var(--s-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); overflow-wrap: anywhere; }
+.hub-signin-browser { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); overflow-wrap: anywhere; }

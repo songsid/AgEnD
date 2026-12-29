@@ -115,9 +115,9 @@ export async function keepVerificationOff(origin, client = createWebAliasesClien
 function AddAddress({ busy, onAdd }) {
   const [typed, setTyped] = useState("");
   const submit = async (e) => { e?.preventDefault?.(); if (await onAdd(typed)) setTyped(""); };
-  return html`<form class="s-row" onSubmit=${submit}>
-    <input class="field" type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy("placeholder")}
-      value=${typed} disabled=${busy} onInput=${(e) => setTyped(e.currentTarget.value)} />
+  return html`<form class="hub-address-add" onSubmit=${submit}>
+    <div class="field"><input type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy("placeholder")}
+      value=${typed} disabled=${busy} onInput=${(e) => setTyped(e.currentTarget.value)} /></div>
     <button type="submit" class="btn" disabled=${busy || !typed.trim()}>${copy("add")}</button></form>`;
 }
 
@@ -157,7 +157,7 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   const remove = (list, origin, change) => html`<button type="button" class="btn" disabled=${busy} aria-label=${`${copy("remove")} ${shownAddress(origin)}`} onClick=${() => save(list, change)}>${copy("remove")}</button>`;
   const why = view.email === "ready" ? null : copy(view.email === "no-email" ? "noEmail" : "stopped");
   const turn = (origin, verify) => save("external", { external: view.external.map((x) => x.origin === origin ? { origin, verify } : x) });
-  const confirm = (text, yes, act) => html`<div class="hub-verify-ask" role="group" aria-label=${text}><p>${text}</p><div class="s-row">
+  const confirm = (text, yes, act) => html`<div class="hub-verify-ask" role="group" aria-label=${text}><p>${text}</p><div class="hub-verify-buttons">
     <button type="button" class="btn btn-primary" disabled=${busy} onClick=${act}>${yes}</button><button type="button" class="btn" disabled=${busy} onClick=${() => setAsk(null)}>${copy("cancel")}</button></div></div>`;
   const switchOf = ({ origin, verify }) => {
     const on = verify === "on", id = `hub-verify-${origin.replace(/[^a-z0-9]/gi, "-")}`;

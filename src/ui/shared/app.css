@@ -5897,7 +5897,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .s-hub-section .hub-web-address .grid2 { grid-template-columns: minmax(0, 1fr); }
   .s-hub-section .hub-web-address label.check { display: flex; align-items: center; gap: var(--s-2); }
   /* M-4300: the other addresses' field and buttons are phone tap targets too. */
-  .s-hub-section .hub-web-aliases :is(input, .btn) { min-height: var(--tap); }
+  .s-hub-section .hub-web-aliases :is(.field input, .btn, label.check) { min-height: var(--tap); }
   .s-hub-section .hub-web-aliases input { font-size: var(--fs-md); }
 }
 /* M-4302: the send-a-secret dialog (the value field with its show/hide beside it) and the agent page's list of secrets. */
@@ -5924,7 +5924,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-aliases .hub-external-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
 .hub-web-aliases .hub-verify-ask { display: grid; gap: var(--s-2); margin: var(--s-2) 0; }
 .hub-web-aliases .hub-verify-ask p { margin: 0; }
-.hub-web-aliases form.s-row input { flex: 1 1 auto; min-width: 0; }
+.hub-web-aliases :is(.hub-address-add, .hub-verify-buttons) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.hub-web-aliases .hub-address-add { margin: var(--s-2) 0; }
+.hub-web-aliases .hub-address-add .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .hub-web-aliases :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
