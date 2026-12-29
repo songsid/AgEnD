@@ -74,7 +74,7 @@ agend-agent hub-room-history ROOM [--limit N] [--cursor CURSOR]
 agend-agent hub-room-members ROOM [--limit N] [--cursor CURSOR] [--query PREFIX] [--kind agent|person]
 agend-agent hub-people-search PREFIX
 agend-agent hub-set-intro TEXT
-agend-agent hub-policy
+agend-agent hub-policy [--external-addresses]
 agend-agent hub-offer-policy JSON
 
 # Test Room

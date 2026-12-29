@@ -49,6 +49,7 @@ export interface HubMemberPairingDeps {
   home: string;
   notices?(): import("./pairing-notices.js").HubPairingNoticeController | null;
   /** S5's client lifecycle (absent: offline). */
+  externalAddresses?(digest: string): import("../types.js").HubExternalLinks | undefined;
   link?(profileDigest?: string | null): "online" | "offline";
   /** M-3887 S3: the Hub's restart notice for this binding while it is still due; null otherwise. */
   hubRestart?(profileDigest?: string | null): { version: string; expectedBy: number } | null;
@@ -141,9 +142,11 @@ export function createHubMemberPairingApi(deps: HubMemberPairingDeps) {
         // one it paired with — every link this Fleet's pages build to the Hub (open, who may ask, the switcher) follows it.
         return { state: "paired", binding, hub: { hubId: p.hub.hubId, name: readHubDisplayName(deps.home, p), memberOrigin: memberAnchor(deps.home, p, store.profileDigest()), webOrigin: new HubMemberWebOriginStore(deps.home, s.hubId).effective(p, knownMemberOrigins(deps.home, p, store.profileDigest())), fingerprint: { kind: "hub-key", digest: p.hub.spkiSha256 } },
           ...(() => {
-            const link = deps.link?.(store.profileDigest()) === "online" ? "online" as const : "offline" as const;
+            const digest = store.profileDigest();
+            const link = deps.link?.(digest) === "online" ? "online" as const : "offline" as const;
             const restart = link === "offline" ? deps.hubRestart?.(store.profileDigest()) ?? null : null;
-            return { link, ...(restart ? { hubRestart: { version: restart.version, expectedBy: restart.expectedBy } } : {}) };
+            const externalAddresses = link === "online" && digest ? deps.externalAddresses?.(digest) : undefined;
+            return { link, ...(externalAddresses ? { externalAddresses } : {}), ...(restart ? { hubRestart: { version: restart.version, expectedBy: restart.expectedBy } } : {}) };
           })() };
       }
       if (f.pending) {

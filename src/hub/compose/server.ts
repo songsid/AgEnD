@@ -818,6 +818,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           if (fleetId) http.memberClosed?.(fleetId);
         },
         // M-2901: a connected Fleet learns where this Hub's pages are now (web-origin.ts), signed for its own link.
+        // Explicit projection: no internal addresses, preview destinations or other settings.
+        externalAddresses: hubExternalLinks(settings.webAddresses),
         webOrigin: (fleetId) => signHubWebOrigin({ hubId: settings.hubId, issuerKeyId: identity.issuerKeyId, fleetId, memberOrigin: settings.memberOrigin },
           settings.webOrigin, settings.webAddressRevision, issuerKey),
       });
@@ -1040,6 +1042,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 }
 
 export type HubServerFactory = ReturnType<typeof createHubServerFactory>;
+
+export function hubExternalLinks(addresses: HubWebAddresses) {
+  return addresses.external.map(({ origin, verify }) => ({ origin, emailVerification: verify === "on" }));
+}
 
 export type { HubPerson };
 
