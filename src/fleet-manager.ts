@@ -183,6 +183,7 @@ import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
 import { trackWebServer, type WebServerDrain } from "./web-server-drain.js";
 import { renderPublicLinkProgress, ThrottledMessageEditor, type PublicLinkProgress } from "./public-link-progress.js";
+import { publicTunnelHostname } from "./public-tunnel-config.js";
 import { PublicWebLink, publicLinkAutoOpen, publicLinkNamedHostname, publicLinkPreviewHostname, publicLinkSettings } from "./public-web-link.js";
 import { PublicLinkAutoOpen } from "./public-link-auto-open.js";
 import { clearPublicLinkOwner, readPublicLinkOwner, writePublicLinkOwner } from "./public-link-owner.js";
@@ -10521,7 +10522,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const left = Date.parse(card.ticket.expiresAt) - Date.now();
     return this.postNonceButtonPromptOrThrow({ prefix: CONTACT_TICKET_PREFIX, alertType: "clear_confirm", instanceName: route.name,
       adapter: route.adapter, adapterId: route.adapterId, chatId: route.chatId, threadId: route.topic,
-      message: view.message, choices: view.choices,
+      message: !opts.proposal && adapter.type === "discord" && card.actions.canGrant
+        ? [view.message, this.contactRuleHint(id, "sameCard", card.approvalScope === "root-request")].join("\n") : view.message, choices: view.choices,
       expiredText: t(opts.proposal ? "contactProposal.expired" : "contactHeld.expired"),
       timeoutMs: opts.proposal ? 5 * 60_000 : Math.max(60_000, Math.min(left, 24 * 3_600_000)),
       extra: { contactTicketId: id, contactSnapshot: card.snapshot, contactActions: view.choices.map(c => c.action), ...(opts.generalName ? { generalName: opts.generalName } : {}),
@@ -10587,6 +10589,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     await this.retireNonceButtons(entry, messageId, text);
   }
+  /** Discord navigation only. Never open a tunnel or forward a sign-in path, query or fragment. */
+  private contactRuleHint(id: string, editor: "one" | "many" | "sameCard", root = false): string {
+    const label = t("contactHeld.rule");
+    let destination = t("contactHeld.navigation", id.slice(0, 9));
+    const hostname = publicTunnelHostname(this.fleetConfig?.web?.public_link?.hostname);
+    if (hostname && /^R[a-f0-9-]{36}$/.test(id)) {
+      const open = this.publicWebLink?.openSignin();
+      if (open && URL.canParse(open.url)) {
+        const url = new URL(open.url);
+        if (url.origin === `https://${hostname}` && !url.username && !url.password) {
+          destination = `[${label}](<${url.origin}/ui/fleet/authorizations?ticket=${id}>)`;
+        }
+      }
+    }
+    return [destination, t("contactHeld.duration", t(`contactHeld.${editor}`)), t(root ? "contactHeld.saveRoot" : "contactHeld.saveOnce")].join(" ");
+  }
+
   private async postHeldTicketCard(ticket: ContactTicket): Promise<void> {
     const found = this.contactCardRoute(ticket.target);
     if (typeof found === "string") return;
@@ -10600,7 +10619,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       adapter: route.adapter, adapterId: route.adapterId, chatId: route.chatId, threadId: route.topic,
       message: [t("contactHeld.title", label(ticket.source), label(ticket.target)), `> ${text.replace(/\n+/g, " ")}`,
         t("contactHeld.meta", shortId, ticket.verb, left < 2 * 3_600_000 ? t("contactHeld.minutes", Math.max(1, Math.round(left / 60_000))) : t("contactHeld.hours", Math.round(left / 3_600_000))),
-        t("contactHeld.hint")].join("\n"),
+        route.adapter.type === "discord" && ticket.origin.kind !== "unknown" && ticket.origin.people.length > 0 && ticket.origin.people.length <= 16
+          ? this.contactRuleHint(ticket.id, ticket.origin.people.length > 1 ? "many" : "one") : t("contactHeld.hint")].join("\n"),
       choices: [{ action: "approve", label: t("contactHeld.approve") }, { action: "decline", label: t("contactHeld.decline") }],
       expiredText: t("contactHeld.expired"), timeoutMs: Math.max(60_000, Math.min(left, 24 * 3_600_000)),
       extra: { contactTicketId: ticket.id } });

@@ -554,7 +554,7 @@ describe("J: Permissions with the host installed", () => {
     await settle(6);
     const all = text(pg.root);
     expect(!!pg.root.querySelector(".contact-origin-clear"), "the button").toBe(host === "off");
-    expect(all.includes("Press Clear retained origin") || all.includes("Permissions → Clear retained origin"), "a note pointing to it").toBe(host === "off");
+    expect(all.includes("Press Clear retained origin") || all.includes("Permissions → Clear retained origin"), "no grant guidance points to Clear").toBe(false);
     expect(all.includes("Retained origin (history)")).toBe(installed);
     expect(all).toContain("Retained origin cleared");                                       // the old audit stays as history
   });
