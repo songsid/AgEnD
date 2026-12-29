@@ -1758,7 +1758,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     bump();
     return () => { off(); offP(); };
   }, [store]);
-  const [reply, setReplyState] = useState(() => keptRoomReply(storeKey)), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false);
+  const [reply, setReplyState] = useState(() => keptRoomReply(storeKey)), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false), [aboutOpen, setAboutOpen] = useState(false);
   const setReply = (next) => { setKeptRoomReply(storeKey, next); setReplyState(next); };
   useEffect(() => { setReplyState(keptRoomReply(storeKey)); }, [storeKey]);
   const setRail = (open) => { setRailState(open); setRoomRailPref(open); };
@@ -2200,6 +2200,10 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const singleLine = !room.agent?.answerOnly && !room.agent?.intro && !room.assistant;
   const line2 = narrow && inOffice ? hroom("tabOffice") : group ? `${countsLine(room.people, room.agents)}${hasAssistant ? ` · ${hroom("roomAssistant")}` : ""}`
     : room.assistant ? hroom("providedByHub") : room.agent?.answerOnly ? hp("answerOnlyAsker") : String(room.agent?.owner?.name || "");
+  // M-5892 (Lumen's audit): a phone's one-to-one header is the name and one line. What the agent is for joins that line,
+  // cut where it runs out of room, and the whole title opens the agent's card with the full text.
+  const aboutText = !group && !inOffice ? String((room.assistant ? hi("assistant") : room.agent?.intro) || "") : "", about = narrow && !!aboutText;
+  const aboutLine = room.agent?.answerOnly ? line2 : [line2, aboutText].filter(Boolean).join(" · ");
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
   // M-4169: its place is kept while the panel or the room's read is on the way (no frame without it, then with it).
   const showRail = wide && rail && Panel !== false && group && !gone && !(panelOpen && !inOffice);
@@ -2253,7 +2257,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${/* Lumen (spec §2): on a phone the header starts with the Fleet chat's back to the list. */ ""}
         <a class="icon-btn hub-back only-narrow" href=${inOffice ? officeHref("chat") : "/ui/hub"} aria-label=${t("hub.back")} title=${t("hub.back")}
           onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); if (inOffice) onView("chat"); else goList(); }}><${Icon} name="back" /></a>
-        <span class=${`hub-chat-title${singleLine ? " one-line" : ""}`}><strong>${title}</strong><span class=${`s${room.agent?.answerOnly?" hub-answer-only-note":""}`}>${group && narrow && !inOffice ? "" : line2}</span>${room.assistant||room.agent?.intro?html`<span class="s hub-agent-intro-line">${room.assistant?hi("assistant"):room.agent.intro}</span>`:null}</span>
+        ${about ? html`<button type="button" class="hub-chat-title hub-chat-about" aria-haspopup="dialog" onClick=${() => setAboutOpen(true)}><strong>${title}</strong><span class=${`s${room.agent?.answerOnly?" hub-answer-only-note":""}`} title=${aboutLine}>${aboutLine}</span></button>`
+        : html`<span class=${`hub-chat-title${singleLine ? " one-line" : ""}`}><strong>${title}</strong><span class=${`s${room.agent?.answerOnly?" hub-answer-only-note":""}`}>${group && narrow && !inOffice ? "" : line2}</span>${room.assistant||room.agent?.intro?html`<span class="s hub-agent-intro-line">${room.assistant?hi("assistant"):room.agent.intro}</span>`:null}</span>`}
         ${officeOn && !narrow ? html`<nav class="inst-switch seg hub-room-tabs" aria-label=${hroom("roomViews", title)}>${["chat", "office"].map((v) => {
           const label = hroom(v === "chat" ? "tabChat" : "tabOffice"), on = (v === "office") === inOffice;
           return html`<a key=${v} class=${`seg-item${on ? " active" : ""}`} href=${officeHref(v)} aria-current=${on ? "page" : undefined} data-label=${label}
@@ -2291,10 +2296,20 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
     ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || (readFailed ? null : html`<${Skeleton} variant="rows" lines=${4} />`)}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
+    ${about && aboutOpen ? html`<${Dialog} title=${title} label=${title} onClose=${() => setAboutOpen(false)}><div class="hub-about">
+      <p>${aboutText}</p><p class="note">${room.assistant ? hroom("providedByHub") : room.agent?.owner?.name ? hc("answersFor", room.agent.owner.name) : ""}</p></div></${Dialog}>` : null}
     ${ownAgents && detail ? html`<${ownAgents} key=${roomId} client=${client} roomId=${roomId} detail=${detail} onClose=${() => setOwnAgents(null)} onChanged=${() => { void store.refresh(); }} />` : null}
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}
       onClose=${() => setSettings(null)} onChanged=${() => { void store.refresh(); }} />` : null}
   </div>`;
+}
+
+/** M-5892: the waiting question for its row: all of its words, which the row itself cuts between the two quotation marks
+ *  (hub-chat.css). `quote`, its first words, is what Withdraw's tooltip says. */
+function questionNote(late) {
+  if (!late.quote || !late.full) return late.quote || "";
+  const [open, close = ""] = t("hubRoomCurrent.quoted", "\n").split("\n");
+  return html`${open}<span class="cut">${late.full}</span>${close}`;
 }
 
 /**
@@ -2311,8 +2326,8 @@ export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unanswer
   const late = unansweredOf(Date.now()), w = late && late.mayWithdraw !== false ? withdraw(late.question) : null;
   const stop = w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null;
   if (late?.working) return html`<${WorkBarView} kind="working" label=${late.working} elapsed=${globalThis.AgendChatRender?.formatElapsed(Math.max(0, Date.now() - late.at)) ?? ""}
-    elapsedTitle=${t("hubRoomCurrent.sinceAsked")} note=${late.quote || ""} noteTitle=${late.full || ""} noteToo=${true} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
-  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+    elapsedTitle=${t("hubRoomCurrent.sinceAsked")} note=${questionNote(late)} noteTitle=${late.full || ""} noteToo=${true} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${questionNote(late)} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
   const line = lineOf(Date.now());
   if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
   const resting = restingOf(Date.now());   // nobody at it: say why (M-5466)
