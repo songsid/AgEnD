@@ -84,4 +84,32 @@ describe("the copy of a chat kept in the browser (M-5444)", () => {
     app.applyStatus({ uptime: 1, connections: 0, instances: [agent, room] }); await settle(5); expect([...only.mock.calls.at(-1)![0]]).toEqual(["dev"]);
     vi.useFakeTimers(); for (const f of subs) { f("dev", "msgs"); f(ROOM, "msgs"); } await vi.advanceTimersByTimeAsync(10_000); expect(write.mock.calls.map(([n]) => n)).toEqual(["dev"]);
   });
+
+  /** The parts of IndexedDB the copy uses, for one database: opened with a newer version, it runs onupgradeneeded first. */
+  const memoryDb = () => {
+    const stores = new Map<string, Map<string, unknown>>(), state = { version: 0, stores }, later = (f: () => void) => setTimeout(f, 0);
+    const ask = (get: () => unknown) => { const r: any = {}; queueMicrotask(() => { r.result = get(); r.onsuccess?.(); }); return r; };
+    const objectStore = (n: string) => { const m = stores.get(n)!; return { get: (k: string) => ask(() => m.get(k)), put: (v: unknown, k: string) => void m.set(k, v), delete: (k: string) => void m.delete(k), clear: () => m.clear() }; };
+    const db = { get objectStoreNames() { return [...stores.keys()]; }, deleteObjectStore: (n: string) => void stores.delete(n), createObjectStore: (n: string) => void stores.set(n, new Map()), close() {},
+      transaction: () => { const tx: any = { objectStore }; later(() => tx.oncomplete?.()); return tx; } };
+    return { state, open: (_name: string, version: number) => { const r: any = { result: db }; later(() => { if (version < state.version) { r.error = new Error("VersionError"); r.onerror?.(); return; } if (version > state.version) { r.onupgradeneeded?.(); state.version = version; } r.onsuccess?.(); }); return r; } };
+  };
+  /** The page as it opens on the room, with a copy of it written by a page of `version`; the server has not said yet which chats there are. */
+  const visit = async (version: "this" | "before") => {
+    await open(); const copy: any = await import("/assets/chat-copy.js" as string), idb = memoryDb(), sign = { on: true, key: Buffer.alloc(32, 7).toString("base64"), mark: "0123456789abcdef" }, at = new Date().toISOString();
+    const opened = async () => copy.openChatCopy(sign, { store: await copy.openIndexedDb(idb) });
+    const first = await opened(); await first.write(ROOM, [{ boot: "b0", id: 1, role: "user", sender: "Someone", text: "words of another person", ts: at }]); expect(await first.read(ROOM)).not.toBeNull(); first.close();
+    if (version === "before") idb.state.version = 1;
+    const app: any = await import("/assets/app-store.js" as string), chat: any = await import("/ui/js/panel-chat.js" as string), asked: string[] = [];
+    const offline = async (u: string) => { asked.push(String(u)); throw new TypeError("offline"); }; vi.stubGlobal("fetch", offline);
+    const now = await opened(); chat.boot({ stream: { on: () => () => {} }, boot: null, deps: { fetch: offline, chatCopy: { read: (n: string) => now.read(n) } } }); app.appStore.set({ ready: false, instances: [] });
+    await p!.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: ROOM }, navKey: `chat:${ROOM}|1` })); for (let i = 0; i < 10; i++) await settle(5);
+    const before = (p!.root.textContent ?? "").includes("words of another person");
+    app.applyStatus({ uptime: 1, connections: 0, instances: [room] }); for (let i = 0; i < 10; i++) await settle(5);
+    return { before, after: (p!.root.textContent ?? "").includes("words of another person"), history: asked.some((u) => u.includes("/ui/history")), kept: await now.read(ROOM) };
+  };
+  it("a room's copy from before this version is gone before the first paint: not shown while the server hasn't answered, nor when its history can't be read", async () => {
+    expect(await visit("before")).toEqual({ before: false, after: false, history: true, kept: null });
+  });
+  it("a copy of this version is still there at once, before the server has said which chats there are", async () => { expect((await visit("this")).before).toBe(true); });
 });
