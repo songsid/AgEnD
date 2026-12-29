@@ -52,6 +52,7 @@ import { createServer as createHttpsServer, type Server } from "node:https";
 import { createSecureServer as createHttp2SecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
@@ -131,6 +132,9 @@ export { SERVER_SET } from "./storage.js";
 
 /** What S3b's createHubHttp receives (agreed in cid-hub-s3b-deps). */
 export interface HubHttpDeps {
+  internalAddressFromOutside?: import("../http/deps.js").HubHttpDeps["internalAddressFromOutside"];
+  externalUsageFile?: string;
+  externalAddressSpike?: import("../http/deps.js").HubHttpDeps["externalAddressSpike"];
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   previewShares?: import("../http/deps.js").HubHttpDeps["previewShares"];
   emailKey?: Buffer;

@@ -183,7 +183,7 @@ export class HubExternalUsage {
           const b = Number(k);
           if (!Number.isFinite(b) || b < minBucket || b > now + EXTERNAL_USAGE_BUCKET_MS || !raw || typeof raw !== "object") continue;
           const c = emptyCounts();
-          const obj = raw as Record<string, unknown>;
+          const obj = raw as unknown as Record<string, unknown>;
           for (const e of EVENTS) {
             const n = obj[e];
             if (typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 1_000_000) c[e] = n;
