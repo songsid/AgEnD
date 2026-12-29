@@ -9,6 +9,7 @@ import { applyHubMigrations, createHubUnitOfWork, hubTxDatabase, openHubDatabase
 import { createHubHttp, HUB_HTTP_MIGRATIONS, type HubHttp } from "../src/hub/http/compose.js";
 import { HubPairingService } from "../src/hub/pairing.js";
 import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../src/hub/store.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
 import { issuerKeyId, signAsker, personKeyString } from "../src/hub/identity.js";
 import { createBrowserCertificate } from "../src/hub/init/browser-certificate.js";
 import type { HubDirectory } from "../src/hub/directory/types.js";
@@ -169,11 +170,12 @@ describe("trusted-directory authentication attestation", () => {
 
 describe("one SQL decision and narrow browser successor", () => {
   it("atomically ends every old session and creates only the actor's fresh token/CSRF with the old absolute expiry", async () => {
-    const { r, browser, input, rotation } = await setup(), other = await r.signIn();
+    const { r, browser, input, rotation } = await setup(), other = await r.signIn(); HUB_AUDIT_PENDING_MIGRATION.up(r.db);
     const expiry = (r.db.prepare("SELECT expires_at FROM hub_sessions LIMIT 1").get() as {expires_at:number}).expires_at;
     r.setNow(r.now + 60_000);                                                            // decided a minute after signing in
     const saved = r.decision.decide(input, () => {}, rotation);
     expect(saved.browserSession).toMatchObject({v:1,previousSessionId:input.actor.sessionId});
+    expect(r.db.prepare("SELECT reason, at, affected FROM hub_audit_pending").all()).toEqual([{ reason: "directory-changed", at: r.now, affected: 2 }]);   // the Hub's clock (M-5863)
     expect(r.db.prepare("SELECT state,directory_epoch,expires_at FROM hub_sessions ORDER BY rowid").all()).toEqual([
       { state: "ended", directory_epoch: 0, expires_at: expiry }, { state: "ended", directory_epoch: 0, expires_at: expiry },
       { state: "active", directory_epoch: 1, expires_at: expiry },

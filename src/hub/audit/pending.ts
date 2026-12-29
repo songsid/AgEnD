@@ -17,7 +17,8 @@ import { auditHubRemoval, HUB_AUDIT_GAPS_SQL, noteHubAuditGap } from "./removals
 
 /**
  * What happens at the class's limit (Fable, M-5863): a changed setting is refused, for a change without its record is what
- * the audit exists to prevent. An access that ended goes through, and the missing record is a gap. The newest is the one
+ * the audit exists to prevent. An access that ended goes through, and the missing record is a gap; so does turning e-mail
+ * off (`recordHubEnding`), or a full table would keep the Hub sending. The newest is the one
  * that isn't stored, so a flood can't push older evidence out. One class never uses another's room.
  */
 export const HUB_PENDING_LIMITS = Object.freeze({ setting: 5_000, ended: 20_000 });
@@ -117,8 +118,8 @@ export function appendHubPendingEvent<A extends HubPendingAction>(db: Database.D
   return written.changes === 1;
 }
 
-/** An access that ended by itself or with many others: recorded beside the ending, which never waits for its record. */
-export function recordHubEnding(db: Database.Database, event: HubPendingEvent<"session.expired" | "session.revoked" | "device.ended">): void {
+/** An access that ended by itself or with many others, or e-mail turned off: recorded beside the change, which never waits for its record. */
+export function recordHubEnding(db: Database.Database, event: HubPendingEvent): void {
   auditHubRemoval(db, { action: event.action, result: "completed", requestId: "-", at: event.at }, () => { appendHubPendingEvent(db, event); });
 }
 
