@@ -95,7 +95,9 @@ describe("M-3115 PR 3: the context hint as one line with ✕ (phone)", () => {
   it("the CSS: the line's tap areas touch neither the meta line's Stop above nor the quick replies below (M-5885)", () => {
     const read = (f: string) => readFileSync(join(process.cwd(), "src/ui/shared", f), "utf8"), bar = read("chat-work-bar.css"), app = read("app.css"), tokens = read("tokens.css");
     const n = (css: string, re: RegExp) => { const m = re.exec(css); expect(m, String(re)).toBeTruthy(); return Number(m![1]); };
-    const tap = n(tokens, /--tap: (\d+)px/), gap = n(tokens, /--s-2: (\d+)px/), meta = n(bar, /\n {2}\.chat-meta \{[^}]*height: (\d+)px/), stop = n(bar, /\.chat-meta-stop \{ min-height: (\d+)px/);
+    const tap = n(tokens, /--tap: (\d+)px/), gap = n(tokens, /--s-2: (\d+)px/);
+    const pxOrTap = (css: string, re: RegExp) => { const m = re.exec(css); expect(m, String(re)).toBeTruthy(); return m![1] === "var(--tap)" ? tap : Number(m![1]); };
+    const meta = pxOrTap(bar, /\n {2}\.chat-meta \{[^}]*height: (var\(--tap\)|\d+)(?:px)?/), stop = pxOrTap(bar, /\.chat-meta-stop \{ min-height: (var\(--tap\)|\d+)(?:px)?/);
     expect(bar).toMatch(/\.p-chat \.quick-actions\.qa-line \{ height: \d+px; margin: var\(--s-1\) 0;/); const height = n(bar, /\.p-chat \.quick-actions\.qa-line \{ height: (\d+)px/), room = n(tokens, /--s-1: (\d+)px/);
     expect(app).toMatch(/\.dock-col \{[^}]*gap: var\(--s-2\)/); expect(app).toMatch(/\.composer-hit \{[^}]*gap: var\(--s-2\)/);
     expect(meta / 2 + gap + room + height / 2, "Stop's half and the line's half").toBeGreaterThanOrEqual(stop / 2 + tap / 2);

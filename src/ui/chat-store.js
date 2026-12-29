@@ -1137,11 +1137,12 @@ export function createChatStore(deps) {
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     delete s.cancelling[target];
     if (r && !r.error) {
-      if (R().isBusy(s.exec[target])) {
+      const wasBusy = R().isBusy(s.exec[target]);
+      if (wasBusy) {
         s.stopping[target] = true;
         deps.setTimeout(() => { if (s.stopping[target]) { delete s.stopping[target]; changed(target); } }, 60000);
       }
-      deps.toast(`${target}: ${t("chat.stopSent")}`);
+      deps.toast(`${target}: ${t(wasBusy ? "chat.stopRequested" : "chat.stopSent")}`);
     } else deps.toast(r && r.error ? r.error : t("chat.disconnected"), false);
     changed(target);
   }

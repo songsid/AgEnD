@@ -1755,9 +1755,11 @@ function CommandReport({ report, command }) {
 // M-3166 PR 3: the model menu's words (kept beside their caller: a retained chat dictionary has no such words).
 register("modelMenu", {
   en: { title: "Model", effort: "Reasoning effort", loading: "Loading models…", opus: "Most capable, for complex and long work",
-    sonnet: "Fast and capable, for everyday work", haiku: "Fastest, for simple and high-volume work", close: "Close" },
+    sonnet: "Fast and capable, for everyday work", haiku: "Fastest, for simple and high-volume work",
+    defaultName: "Default", defaultDesc: "Account default", opusplanDesc: "Opus plans, Sonnet executes", ctx1m: "1M context (plan-dependent)", close: "Close" },
   "zh-TW": { title: "模型", effort: "推理強度", loading: "正在讀取模型…", opus: "最強，適合複雜、長時間的工作",
-    sonnet: "速度與品質兼顧，適合日常工作", haiku: "最快，適合簡單、大量的工作", close: "關閉" },
+    sonnet: "速度與品質兼顧，適合日常工作", haiku: "最快，適合簡單、大量的工作",
+    defaultName: "預設", defaultDesc: "帳號預設", opusplanDesc: "Opus 規劃，Sonnet 執行", ctx1m: "1M 上下文（視方案而定）", close: "關閉" },
 });
 const mm = (key, ...args) => t(`modelMenu.${key}`, ...args);
 /** Where the model control that opened the menu is (a desk anchors the menu under it); null: under the box's left end. */
@@ -1767,13 +1769,26 @@ export function noteModelMenuAnchor(el) {
   try { modelMenuAnchor = el ? el.getBoundingClientRect() : null; } catch { modelMenuAnchor = null; }
   modelMenuOpener = el || null;
 }
-/** A model's one line: its family's (Opus / Sonnet / Haiku), else its own id when the name doesn't say it. */
-function modelDescription(o, name) {
-  const s = `${o.id} ${o.label}`;
-  const family = /\bopus\b|claude-opus/i.test(s) ? "opus" : /\bsonnet\b|claude-sonnet/i.test(s) ? "sonnet" : /\bhaiku\b|claude-haiku/i.test(s) ? "haiku" : "";
-  if (o.disabled) return String(o.disabled);
-  if (family) return mm(family);
-  return o.id && o.id !== name ? o.id : "";
+/** M-5889: localize known Claude alias rows (default, opusplan, [1m]) and avoid repeating family descriptions or ids. */
+export function modelRowCopy(o) {
+  const raw = String(o.label || o.id).replace(/^✓\s*/, "");
+  const sep = raw.indexOf(" — ");
+  const head = sep > 0 ? raw.slice(0, sep).trim() : raw;
+  const tail = sep > 0 ? raw.slice(sep + 3).trim() : "";
+  const id = String(o.id || "");
+  const lowerId = id.toLowerCase();
+  let title;
+  if (lowerId === "default") title = mm("defaultName");
+  else if (lowerId === "opusplan") title = "Opus Plan";
+  else title = shortModelName(modelLabel(head));
+  if (o.disabled) return { title, desc: String(o.disabled), raw };
+  if (lowerId === "default") return { title, desc: mm("defaultDesc"), raw };
+  if (lowerId === "opusplan") return { title, desc: mm("opusplanDesc"), raw };
+  if (/\[\s*1m\s*\]/i.test(id) || /1M context/i.test(tail)) return { title, desc: mm("ctx1m"), raw };
+  if (lowerId === "opus" || lowerId === "sonnet" || lowerId === "haiku") return { title, desc: mm(lowerId), raw };
+  if (tail && tail.toLowerCase() !== title.toLowerCase()) return { title, desc: tail, raw };
+  if (id && id.toLowerCase() !== title.toLowerCase() && !title.toLowerCase().includes(id.toLowerCase())) return { title, desc: id, raw };
+  return { title, desc: "", raw };
 }
 /**
  * M-3166 PR 3 (the user's OK of round 2): /model as a menu. One row per model — its name and one line, ✓ on the current
@@ -1825,8 +1840,7 @@ function ModelMenu({ name, c, lease }) {
     return () => document.removeEventListener("keydown", esc, true);
   }, [narrow]);
   const rows = options.filter((o) => !o.signIn).map((o) => {
-    const label = String(o.label || o.id).replace(/^✓\s*/, ""), short = shortModelName(modelLabel(label)), on = o.id === current;
-    const desc = modelDescription(o, short);
+    const { title: short, desc, raw: label } = modelRowCopy(o), on = o.id === current;
     return html`<button key=${o.id} type="button" role="menuitemradio" aria-checked=${on ? "true" : "false"} class=${`model-menu-row${on ? " on" : ""}`}
       disabled=${c.busy || !!o.disabled} title=${label} onClick=${() => (on ? close() : run(o.id))}>
       <span class="model-menu-text"><b>${short}</b>${desc ? html`<small>${desc}</small>` : null}</span>${on ? html`<${Icon} name="check" size=${18} />` : null}</button>`;

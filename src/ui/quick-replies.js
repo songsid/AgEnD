@@ -6,7 +6,7 @@ import * as prefs from "/assets/app-prefs.js";
 
 register("quick", {
   en: {
-    title: "Quick replies", add: "Save a quick reply", team: "Team: {name}",
+    title: "Quick replies", add: "Save a quick reply", editLabel: "Edit quick reply", placeholder: "Type a message you send often…", team: "Team: {name}",
     edit: "Edit", insert: "Put in the message box", remove: "Remove", up: "Move up", down: "Move down",
     save: "Save", cancel: "Cancel",
     limits: "Save up to {0} messages, each up to 2,000 characters. Slash commands aren’t supported.",
@@ -22,7 +22,7 @@ register("quick", {
     hintPromptOne: "Look at what I've asked you most often in this chat and suggest 1 quick reply I can send with one tap. Show it to me first, and save it only after I agree.",
   },
   "zh-TW": {
-    title: "常用訊息", add: "儲存常用訊息", team: "團隊：{name}",
+    title: "常用訊息", add: "儲存常用訊息", editLabel: "編輯常用訊息", placeholder: "輸入常傳的訊息…", team: "團隊：{name}",
     edit: "編輯", insert: "放入訊息輸入框", remove: "移除", up: "上移", down: "下移",
     save: "儲存", cancel: "取消",
     limits: "最多可儲存 {0} 則訊息，每則最多 2,000 個字元。不支援斜線指令。",
@@ -189,14 +189,19 @@ export function QuickReplies({ scope, agent, recentUserMessages = 0, lists, addR
   return html`<section ref=${root} class=${settings ? "qr qr-settings card s-device" : "qr"} aria-label=${word("title")}
     onKeyDown=${e => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
     ${settings ? html`<h3>${word("title")}</h3>` : null}
-    ${editor ? html`<div class="qr-edit">
-      <textarea autofocus rows="2" onKeyDown=${e => { if (e.key === "Enter") e.stopPropagation(); }} aria-label=${word("add")} value=${editor.text}
-        onInput=${e => edit({ ...editor, text: e.currentTarget.value })}></textarea>
-      <small>${word("limits", limit)}</small>
-      <button type="button" disabled=${saving} onClick=${close}>${word("cancel")}</button>
-      <button type="button" class="qr-primary" disabled=${saving || !valid(editor.text)}
-        onClick=${() => { const next = items.slice(); next[editor.index] = editor.text; save(next); }}>${word("save")}</button>
-    </div>` : (settings || items.length) ? html`<div class="qr-line">
+    ${editor ? (() => {
+      const editHeading = word(editor.index < items.length ? "editLabel" : "add");
+      const editId = `qr-edit-${String(scope || "list").replace(/[^a-z0-9_-]/gi, "-")}`;
+      return html`<div class="qr-edit">
+        <label class="qr-edit-label" for=${editId}>${editHeading}</label>
+        <textarea id=${editId} autofocus rows="2" onKeyDown=${e => { if (e.key === "Enter") e.stopPropagation(); }} placeholder=${word("placeholder")} aria-label=${editHeading} value=${editor.text}
+          onInput=${e => edit({ ...editor, text: e.currentTarget.value })}></textarea>
+        <small>${word("limits", limit)}</small>
+        <button type="button" disabled=${saving} onClick=${close}>${word("cancel")}</button>
+        <button type="button" class="qr-primary" disabled=${saving || !valid(editor.text)}
+          onClick=${() => { const next = items.slice(); next[editor.index] = editor.text; save(next); }}>${word("save")}</button>
+      </div>`;
+    })() : (settings || items.length) ? html`<div class="qr-line">
       ${!settings && items.length ? html`<button type="button" class="qr-fold" aria-label=${word("title")} aria-expanded=${!collapsed}
         onClick=${() => { close(); fold(!collapsed); }}><svg class="qr-fold-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></button>` : null}
       ${collapsed && items.length ? null : html`<div class="qr-list">
