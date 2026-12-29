@@ -42,7 +42,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -52,6 +52,7 @@ const SHELL = "src/ui/shared/app-shell.js", COMPOSER = "src/ui/shared/chat-compo
 const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit-3111.test.ts";
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
+const T5877 = "tests/web-ime-resume-m5877.test.ts";
 const T4055 = "tests/composer-scroll-m4055.test.ts";
 const T4870 = "tests/phone-filter-keyboard-m4870.test.ts";
 
@@ -80,7 +81,12 @@ export const CASES = [
   { id: "composer-ime-ownership", refs: ["#2517"], what: "Mid-composition the page wrote the box (its value, its height): iOS redrew the candidate bar on every key.",
     tests: { [TCOMP]: ["IME: while composing nothing is written to the box or the composer; compositionend takes the text once"] },
     smokes: [{ file: "smoke-ime-composition.mts" }],
-    revert: { file: COMPOSER, from: "const onInput = (e) => { if (composing.current || e.isComposing) return; onValue(e.target.value); };", to: "const onInput = (e) => { onValue(e.target.value); };" } },
+    revert: { file: COMPOSER, from: "    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "" } },
+  { id: "composition-after-blur", refs: ["M-5877"], what: "Home-screen app, 注音, the agent working: the candidate bar vanished and the text stayed as bopomofo. After a blur mid-composition the IME went on with no new compositionstart, and the next redraw wrote the older draft over its text.",
+    tests: { [T5877]: ["the focus lost for a moment with the composition still open: the IME goes on, and the page still writes nothing in it",
+      "after a lost focus, a commit with no compositionend is sent as it is, with nothing typed after it"] },
+    smokes: [],
+    revert: { file: COMPOSER, from: "    if (cut.current) composing.current = !!e.isComposing && e.inputType === \"insertCompositionText\";\n    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "    if (composing.current || e.isComposing) return;\n" } },
   { id: "band-under-composer", refs: ["M-3111", "#3900"], what: "A black band between the composer and the keyboard; the box snapped on the way down. With the keyboard up the shell is the view.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts" }, { file: "smoke-phone-kb-steady.mts", cases: ["1-typing"] }],

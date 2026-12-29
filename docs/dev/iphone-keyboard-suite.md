@@ -38,6 +38,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `candidate-bar-flips-tabs` | #2517 | An IME's candidate bar crossing the keyboard threshold took the tabs out and back on every key, and after a pause. |
 | `composition-without-end` | #2517 | A composition with no `compositionend` (the field left or removed) froze the keyboard state. |
 | `composer-ime-ownership` | #2517 | Mid-composition the page wrote the box (its value, its height), so iOS redrew the candidate bar on every key. |
+| `composition-after-blur` | M-5877 | Home-screen app, 注音, the agent working: the candidate bar vanished and the text stayed as bopomofo. The box had lost the focus for a moment mid-composition, and the next redraw wrote the older draft over the text. |
 | `band-under-composer` | M-3111 #3900 | A black band between the composer and the keyboard; the box snapped on the way down. |
 | `realign-per-key` | #4011 (beta.4) | One reading per key said "no keyboard", so the page re-aligned on every key. |
 | `shell-steady-per-key` | M-3206 #4026 | The shell followed every per-key reading (suggestion bar, a few px of pan): the box moved on every key. |
