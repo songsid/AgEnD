@@ -1230,7 +1230,7 @@ const enMessages = {
     "card.confirm_hint": "Nothing has been chosen yet. Confirm below, or go back to the answers.",
     "card.page": "Answers {0}–{1} of {2}",
     "card.step_failed": "Couldn't update this card, so nothing was chosen. Try again, or answer under Needs you in the dashboard.",
-    "card.recommended": "(recommended)",
+    "card.recommended": " (recommended)",
     "card.skip": "⏭ Skip",
     "card.answer_in_words": "✍️ Answer in words",
     "card.sub_intro": "❓ {0}: choose what to include",

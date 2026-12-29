@@ -77,14 +77,14 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
   const policy = card.policyRecourse ? policyRecourseChoices(card.options.map(o => o.title)) : null;
   const range = policy && policy.count > 1 ? `1–${policy.count}` : "1";
   const listed = card.options.map(o => {
-    const title = `${o.n}. ${o.title}${o.recommended ? ` ${t("card.recommended")}` : ""}`;
+    const title = `${o.n}. ${o.title}${o.recommended ? t("card.recommended") : ""}`;
     return o.description ? `${title} — ${o.description}` : title;
   });
   // M-5888: the dashboard's buttons hold a whole title, and what the option means under it; the text needs no list then.
   const own = !card.policyRecourse && !card.usageCreditsPrompt && card.options.length > 0;
   const buttons = card.options.map(o => {
     const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.role === "upgrade" ? upgradeConfirmation(agent) : o.confirmation;
-    const label = `${o.n}. ${o.title}${o.recommended ? " ★" : ""}`, whole = own && o.recommended ? `${o.n}. ${o.title} ${t("card.recommended")}` : `${o.n}. ${o.title}`;
+    const label = `${o.n}. ${o.title}${o.recommended ? " ★" : ""}`, whole = own && o.recommended ? `${o.n}. ${o.title}${t("card.recommended")}` : `${o.n}. ${o.title}`;
     const hint = [own ? o.description : null, o.hint].filter(Boolean).join(" ");
     return { action: `opt-${o.n}`, label: clip(label),
       ...(card.policyRecourse || (own && whole !== clip(label)) ? { webLabel: whole } : {}), ...(hint ? { hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
 import { remoteCardChatView, remoteCardPrompt } from "../src/remote-card-prompt.js";
+import { setLocale } from "../src/locale.js";
 
 const LONG = "Allow this command and every other command of the same kind for the rest of the session";
 const card = (over: Record<string, unknown> = {}) => ({ kind: "question", identity: "q", title: "Permission", question: "Execute `npm run deploy`", page: "options",
@@ -18,6 +19,13 @@ describe("the question card on the dashboard", () => {
     expect(p.webMessage).toBe("🔐 API gateway asks for permission to run a tool:\nExecute `npm run deploy`\nOnly a Fleet admin can answer. The agent is waiting.");
     // Nothing the list said is lost: the whole title is on the button (the chat's is cut), and what it means under it.
     expect(p.choices.map((c) => [c.webLabel ?? c.label, c.hint])).toEqual([["1. Allow once (recommended)", "Runs this command only."], [`2. ${LONG}`, undefined], ["3. Deny", undefined]]);
+  });
+  it("zh-TW: the recommended mark follows the title with no space", () => {
+    setLocale("zh-TW");
+    try {
+      const p = remoteCardPrompt("api-gateway", card(), "API gateway");
+      expect(p.choices[0]!.webLabel).toBe("1. Allow once（建議）"); expect(p.message).toContain("1. Allow once（建議） — Runs this command only.");
+    } finally { setLocale("en"); }
   });
   it("Discord and Telegram keep the list and the cut buttons", () => {
     const p = remoteCardPrompt("api-gateway", card(), "API gateway"), v = remoteCardChatView(p, { page: 1 });
