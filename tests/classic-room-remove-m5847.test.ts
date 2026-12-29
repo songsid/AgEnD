@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import type { AppPage } from "./helpers/app-harness.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
@@ -15,20 +15,21 @@ import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
 
 const ROOM = "classic-demo", room = { name: ROOM, display_name: "Demo room", backend: "codex", status: "running", state: "idle", classic: true, tags: ["classic"] };
 const agent = { name: "dev", backend: "codex", status: "running", state: "idle", tags: ["classic"] };   // a fleet.yaml agent may carry that tag too
-let p: AppPage | undefined, confirm: any; const undo: Array<() => void> = [];
-afterEach(async () => { confirm?.resetConfirmations(); confirm = undefined; if (p) { await p.unmount(); p.restore(); p = undefined; } for (const f of undo.splice(0)) f(); vi.unstubAllGlobals(); vi.useRealTimers(); });
-const open = () => { p = page({ url: `http://localhost/ui/chat/${ROOM}`, storage: { agend_tour_done: "1" } }); vi.resetModules(); return p; };
+let p: AppPage | undefined, confirm: any, h: any, settle: (n?: number) => Promise<void>; const undo: Array<() => void> = [];
+afterEach(async () => { vi.useRealTimers(); confirm?.resetConfirmations(); confirm = undefined; if (p) { await p.unmount(); p.restore(); p = undefined; } for (const f of undo.splice(0)) f(); vi.unstubAllGlobals(); });
+/** A page of its own for each test: the harness and the page's modules are loaded anew together, so they draw with the same Preact. */
+const open = async () => { vi.resetModules(); const harness = await import("./helpers/app-harness.js"); ({ h, settle } = harness); p = harness.page({ url: `http://localhost/ui/chat/${ROOM}`, storage: { agend_tour_done: "1" } }); };
 
 describe("the chat's menu", () => {
   it("offers a room Restart and how to remove it: no Delete, Start or Stop; a fleet agent keeps them, whatever its tags", async () => {
-    open(); const chat: any = await import("/ui/js/panel-chat.js" as string);
+    await open(); const chat: any = await import("/ui/js/panel-chat.js" as string);
     const keys = (inst: any) => chat.chatAgentMenuItems({ name: inst.name, inst, wide: false, onDelete: vi.fn(), onPins: vi.fn() }).filter(Boolean).map((x: any) => x.key).filter((k: string) => /^(start|stop|restart|delete|removeRoom)$/.test(k));
     expect(keys(room)).toEqual(["restart", "removeRoom"]); expect(keys({ ...room, status: "stopped" })).toEqual(["restart", "removeRoom"]);
     expect(keys(agent)).toEqual(["restart", "stop", "delete"]); expect(keys({ ...agent, status: "stopped" })).toEqual(["start", "delete"]);
   });
   for (const [lang, says] of [["en", /ClassicBot admin sends \/stop in that room/], ["zh-TW", /ClassicBot 管理員在 Discord 或 Telegram 的那個房間輸入 \/stop/]] as const)
     it(`${lang}: the room's dialog names /stop and has nothing to confirm or send`, async () => {
-      open(); const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })); vi.stubGlobal("fetch", fetch);
+      await open(); const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })); vi.stubGlobal("fetch", fetch);
       const i18n: any = await import("/assets/app-i18n.js" as string), chat: any = await import("/ui/js/panel-chat.js" as string), onClose = vi.fn(); i18n.setLang(lang, { store: false });
       await p!.mount(h(chat.DeleteDialog, { name: ROOM, inst: room, onClose })); await settle(5); const dialog = p!.root.querySelector("dialog") as any;
       expect(dialog.textContent).toMatch(says); expect(dialog.textContent).toContain("Demo room"); expect(dialog.querySelector("input, .btn-danger")).toBeNull();
@@ -63,7 +64,7 @@ describe("the server", () => {
 
 describe("a confirmed change that could not be applied", () => {
   const show = async (outcome: any) => {
-    open(); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))); confirm = await import("/ui/js/settings-confirm.js" as string); const { PendingChanges } = await import("/assets/app-shell.js" as string);
+    await open(); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))); confirm = await import("/ui/js/settings-confirm.js" as string); const { PendingChanges } = await import("/assets/app-shell.js" as string);
     void confirm.track({ id: "a".repeat(32), state: "failed", remaining_ms: 0, summary: ["x: deleted"], outcome: { state: "failed", message: "Change could not be applied.", ...outcome } }, "Delete x");
     await p!.mount(h(PendingChanges, { inline: true })); await settle(5); return p!.root.querySelector(".pending-card") as any;
   };
@@ -76,8 +77,8 @@ describe("a confirmed change that could not be applied", () => {
 
 describe("the copy of a chat kept in the browser (M-5444)", () => {
   it("never holds a room's messages, and one made before goes; an agent's own chat stays", async () => {
-    open(); const only = vi.fn(async (_names: Set<string>) => {}), write = vi.fn(async (_name: string) => {});
-    vi.doMock("/assets/chat-copy.js", () => ({ openChatCopy: async () => ({ only, write, read: async () => null, close() {}, prune() {} }), dropChatCopy: async () => {}, lockOf: () => ({}), takeChatCopyMark: () => ({ on: true, key: "k", mark: "0123456789abcdef" }) })); undo.push(() => vi.doUnmock("/assets/chat-copy.js"));
+    await open(); const only = vi.fn(async (_names: Set<string>) => {}), write = vi.fn(async (_name: string) => {});
+    vi.doMock("/assets/chat-copy.js", () => ({ openChatCopy: async () => ({ only, write, read: async () => null, close() {}, prune() {} }), dropChatCopy: async () => {}, lockOf: async () => ({}), takeChatCopyMark: () => ({ on: true, key: "k", mark: "0123456789abcdef" }) })); undo.push(() => vi.doUnmock("/assets/chat-copy.js"));
     const keep: any = await import("/ui/js/chat-copy-keep.js" as string), app: any = await import("/assets/app-store.js" as string), subs: Array<(n: string, k: string) => void> = [];
     keep.startChatCopy({ dataset: {} }); keep.keepChats({ subscribe: (f: any) => subs.push(f), settledMessages: () => [{ id: 1, text: "x" }] });
     app.applyStatus({ uptime: 1, connections: 0, instances: [agent, room] }); await settle(5); expect([...only.mock.calls.at(-1)![0]]).toEqual(["dev"]);
