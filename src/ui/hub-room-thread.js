@@ -100,6 +100,31 @@ register("hubWithdraw", {
     refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。",
     menu: "撤回這個問題" },
 });
+// M-5858: room manager bulk withdraw (own namespace so older cached hub-room-strings.js still links).
+register("hubWithdrawAll", {
+  en: {
+    menu: "Withdraw all waiting",
+    confirmTitle: "Withdraw all waiting questions?",
+    confirmOne: "Withdraw 1 waiting question in this room, including if someone else asked it? Its question text stays visible, and everyone in the room will see that it was withdrawn.",
+    confirmMany: "Withdraw {0} waiting questions in this room, including those other people asked? Their question text stays visible, and everyone in the room will see that they were withdrawn.",
+    confirmBtn: "Withdraw all",
+    doneOne: "Withdrew 1 waiting question.",
+    doneMany: "Withdrew {0} waiting questions.",
+    none: "There are no waiting questions to withdraw.",
+    failed: "Couldn’t withdraw waiting questions. Try again.",
+  },
+  "zh-TW": {
+    menu: "撤回全部等待中問題",
+    confirmTitle: "要撤回全部等待中問題嗎？",
+    confirmOne: "要撤回這個房間裡 1 則等待中的問題嗎？其他人問的也會一起撤回。問題文字會保留，房間裡的人都會看到它已撤回。",
+    confirmMany: "要撤回這個房間裡 {0} 則等待中的問題嗎？其他人問的也會一起撤回。問題文字會保留，房間裡的人都會看到它們已撤回。",
+    confirmBtn: "全部撤回",
+    doneOne: "已撤回 1 則等待中問題。",
+    doneMany: "已撤回 {0} 則等待中問題。",
+    none: "目前沒有等待中的問題可以撤回。",
+    failed: "無法撤回等待中的問題，請再試一次。",
+  },
+});
 // M-4523 (M-4431 item 7): a failed bubble's Delete, said with its Undo for UNDO_MS.
 register("hubBubbleDelete", { en: { deleted: "Deleted", undo: "Undo" }, "zh-TW": { deleted: "已刪除", undo: "復原" } });
 const UNDO_MS = 8000;
@@ -640,7 +665,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!d) return "";
     const r = d.room || {};
     const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
-    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
+    const wids = Array.isArray(r.waitingQuestionIds) ? r.waitingQuestionIds.join(",") : "";
+    return `${r.kind || ""}|${r.archived === true}|${r.waitingQuestions ?? ""}|${wids}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
   };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
@@ -686,6 +712,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   };
   const recomputeLive = () => {
     const workers = [], workerKeys = new Set(), pending = [], pendingParents = new Set(), liveAnswerIds = new Set(), anyAnswerIds = new Set();
+    const withdrawnByParent = new Map();
     for (let i = 0; i < st.messages.length; i++) {
       const m = st.messages[i];
       if (!m) continue;
@@ -693,6 +720,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         anyAnswerIds.add(m.id);
         if (!m.removed) liveAnswerIds.add(m.id);
       }
+      if (withdrawnAnswer(m)) withdrawnByParent.set(m.answerTo, (withdrawnByParent.get(m.answerTo) || 0) + 1);
       if (m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")) {
         pending.push(m);
         pendingParents.add(m.answerTo);
@@ -705,6 +733,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         }
       }
     }
+    // M-5858 / M-5380: also treat a question as open when its server-projected `ask` still has working/later counts
+    // after reconciling locally withdrawn placeholders (covers placeholders outside the loaded slice and gateway questions).
+    const hasOpenAsk = (q) => {
+      if (!q?.ask) return false;
+      const ask = askOfIndexed(q, { withdrawnCount: withdrawnByParent.get(q.id) || 0, notAnsweredCount: 0 });
+      return count(ask?.working) > 0 || count(ask?.later) > 0;
+    };
     cachedWorkers = workers;
     cachedPendingAnswers = pending;
     if (closedNow()) { cachedOpenQuestions = []; cachedOthersWithdrawable = []; return; }
@@ -712,18 +747,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     for (let i = st.messages.length - 1; i >= 0; i--) {
       const q = st.messages[i];
       if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || q.author?.kind !== "person" || q.author.via || q.author.id !== me) continue;
-      if (pendingParents.has(q.id)
+      if (pendingParents.has(q.id) || hasOpenAsk(q)
         || (direct && q.receiptStage === "uncertain" && q.stage === "not-answered" && !liveAnswerIds.has(`${q.id}:answer`))
         || (direct && q.stage === "working" && !anyAnswerIds.has(`${q.id}:answer`))) out.push(q.id);
     }
     cachedOpenQuestions = out;
     // M-5127: open questions I may withdraw though I did not type them, by the Hub's own rule (rooms/service.ts
     // withdrawQuestion): one relayed for me, one my agent asked (canDeleteAsOwner), or any in a group room I manage.
-    // M-5370: an agent's answer that @s another agent is a question too, so an answer is not left out here.
+    // M-5370 / M-5858: an agent's answer that @s another agent is a question too, and `hasOpenAsk` covers placeholders
+    // outside the loaded slice as well as open external-agent gateway questions.
     const manager = st.detail?.room?.kind === "group" && st.detail?.me?.role === "manager", others = [];
     for (let i = st.messages.length - 1; i >= 0; i--) {
       const q = st.messages[i];
-      if (!q || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
+      if (!q || q.removed || q.id.startsWith("local:") || !(pendingParents.has(q.id) || hasOpenAsk(q)) || out.includes(q.id)) continue;
       const kind = q.author?.kind;
       if ((kind === "person" && q.author.via && q.author.id === me) || (kind === "agent" && q.canDeleteAsOwner === true)
         || (manager && (kind === "person" || kind === "agent"))) others.push(q.id);
@@ -1079,6 +1115,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     const incoming = fresh && !isMine(m.author, st.detail?.me?.id || meId);
     const sender = incoming && authorLine(m.author, false, st.detail?.room?.kind === "direct");
     noteSilent(m, prev);
+    // M-5858: keep a group-room manager's server-reported waitingQuestions count fresh when a question opens or settles.
+    const waitChanged = st.detail?.room?.kind === "group" && st.detail?.me?.role === "manager" && (
+      (m?.answerTo && ((prev?.stage === "working" || prev?.stage === "queued") !== (m.stage === "working" || m.stage === "queued")))
+      || (added && m?.ask && (count(m.ask.working) > 0 || count(m.ask.later) > 0))
+      || (!added && d.parent?.ask && ((count(prev?.ask?.working) > 0 || count(prev?.ask?.later) > 0) !== (count(d.parent.ask.working) > 0 || count(d.parent.ask.later) > 0)))
+    );
+    if (waitChanged) {
+      if (st.parked) dirtyWhileParked = true;
+      else if (!silentTimer) {
+        silentTimer = setTimeout(() => { silentTimer = null; if (!st.live) return; if (st.parked) dirtyWhileParked = true; else void readDetail().then(changed); }, 300);
+        silentTimer?.unref?.();
+      }
+    }
     live(m);
     if (!added && d.parent) liveParent(d.parent);
     // Only a live first delivery starts motion. Own sends enter through the outbox.
@@ -1390,9 +1439,64 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
           // M-5127 (Prism): withdrawn by someone other than its asker (my agent's question, or as a manager), the line is
           // neutral before the Hub's own update brings ask.withdrawnBy. A question I asked, relayed for me included, keeps mine.
           const me = st.detail?.me?.id || meId;
-          if (question && !(question.author?.kind === "person" && question.author.id === me)) live({ ...question, withdrawnByOther: true });
+          if (question) {
+            const byOther = !(question.author?.kind === "person" && question.author.id === me);
+            const openAsk = question.ask && (count(question.ask.working) > 0 || count(question.ask.later) > 0);
+            if (openAsk) {
+              const nextWithdrawn = count(question.ask.withdrawn) + count(question.ask.working) + count(question.ask.later);
+              live({ ...question, ...(byOther ? { withdrawnByOther: true } : {}),
+                ask: { ...question.ask, working: 0, later: 0, withdrawn: nextWithdrawn,
+                  ...(byOther ? { withdrawnBy: "other" } : {}),
+                  ...(question.ask.total === 1 && nextWithdrawn === 1 ? { reason: "withdrawn" } : {}) } });
+            } else if (byOther) live({ ...question, withdrawnByOther: true });
+          }
+          if (st.detail?.room) {
+            const prevIds = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => id !== messageId) : undefined;
+            const prevCount = Number.isSafeInteger(st.detail.room.waitingQuestions) ? st.detail.room.waitingQuestions : undefined;
+            if (prevIds !== undefined || (prevCount !== undefined && prevCount > 0)) {
+              st.detail = { ...st.detail, room: { ...st.detail.room,
+                ...(prevIds !== undefined ? { waitingQuestionIds: prevIds, waitingQuestions: prevIds.length } : { waitingQuestions: Math.max(0, prevCount - 1) }) } };
+            }
+          }
         }
         changed();
+      }
+      return result;
+    },
+    /** M-5858: room manager withdraws only the confirmed `questionIds` in this group room (newer questions stay waiting). */
+    async withdrawAll(questionIds) {
+      if (typeof client.withdrawAllRoomQuestions !== "function") return { ok: false, code: "closed" };
+      const ids = [...new Set((Array.isArray(questionIds) ? questionIds : []).filter((id) => typeof id === "string" && id && !id.startsWith("local:")))];
+      if (!ids.length) return { ok: false, code: "not-open", status: 409 };
+      const idSet = new Set(ids);
+      const result = await client.withdrawAllRoomQuestions(roomId, ids);
+      if (st.live && result?.ok) {
+        const me = st.detail?.me?.id || meId;
+        for (const m of [...st.messages]) {
+          if (m.answerTo && idSet.has(m.answerTo) && !m.text && (m.stage === "working" || m.stage === "queued")) {
+            live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
+          } else if (idSet.has(m.id) && m.ask && (count(m.ask.working) > 0 || count(m.ask.later) > 0)) {
+            const byOther = !(m.author?.kind === "person" && m.author.id === me);
+            const nextWithdrawn = count(m.ask.withdrawn) + count(m.ask.working) + count(m.ask.later);
+            live({ ...m, ...(byOther ? { withdrawnByOther: true } : {}),
+              ask: { ...m.ask, working: 0, later: 0, withdrawn: nextWithdrawn,
+                ...(byOther ? { withdrawnBy: "other" } : {}),
+                ...(m.ask.total === 1 && nextWithdrawn === 1 ? { reason: "withdrawn" } : {}) } });
+          }
+        }
+        if (st.detail?.room) {
+          const rest = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => !idSet.has(id)) : [];
+          st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestionIds: rest, waitingQuestions: rest.length } };
+        }
+        changed();
+        void readDetail().then(changed);
+      } else if (st.live && (result?.code === "not-open" || result?.status === 409)) {
+        if (st.detail?.room) {
+          const rest = Array.isArray(st.detail.room.waitingQuestionIds) ? st.detail.room.waitingQuestionIds.filter((id) => !idSet.has(id)) : [];
+          st.detail = { ...st.detail, room: { ...st.detail.room, waitingQuestionIds: rest, waitingQuestions: rest.length } };
+        }
+        changed();
+        void readDetail().then(changed);
       }
       return result;
     },
@@ -2163,12 +2267,46 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const [fullWidth, setFullWidth] = useState(hubChatWide);
   const textSize = useStore(textSizeStore), notify = useStore(notifyStore), install = useStore(installStore), narrow = useNarrowScreen();
   const [muteBusy,setMuteBusy]=useState(false);
+  const [withdrawAllBusy, setWithdrawAllBusy] = useState(false);
   async function toggleDirectMute(){
     if(muteBusy)return;setMuteBusy(true);
     try{const muted=!room.directMessagesMuted,r=await client.updateRoom(roomId,{directMessagesMuted:muted});
       if(r.ok){await store.refresh();toast(t(`hubDirectPosts.${muted?"muted":"unmuted"}`,title));}else toast(t("hubDirectPosts.failed"),false);
     }finally{setMuteBusy(false);}
   }
+  const waitingIds = useMemo(() => {
+    const localSet = new Set([...(store.openQuestions?.() || []), ...(store.othersWithdrawable?.() || [])].filter((id) => typeof id === "string" && id && !id.startsWith("local:")));
+    const ids = new Set();
+    if (Array.isArray(detail?.room?.waitingQuestionIds)) {
+      for (const id of detail.room.waitingQuestionIds) {
+        if (typeof id !== "string" || !id || id.startsWith("local:")) continue;
+        // If this question is already loaded locally and settled, drop it immediately instead of waiting for readDetail().
+        if (store.rawMessage?.(id) && !localSet.has(id)) continue;
+        ids.add(id);
+      }
+    }
+    for (const id of localSet) ids.add(id);
+    return [...ids];
+  }, [detail?.room?.waitingQuestionIds, store.openQuestions?.(), store.othersWithdrawable?.()]);
+  const waitingCount = waitingIds.length;
+  const withdrawAllWaiting = async () => {
+    const snapshotIds = [...waitingIds];
+    if (withdrawAllBusy || !snapshotIds.length || typeof store.withdrawAll !== "function") return;
+    const message = snapshotIds.length === 1 ? t("hubWithdrawAll.confirmOne") : t("hubWithdrawAll.confirmMany", String(snapshotIds.length));
+    if (!await confirmDialog({ title: t("hubWithdrawAll.confirmTitle"), message,
+      confirmLabel: t("hubWithdrawAll.confirmBtn"), cancelLabel: hroom("cancel"), danger: true })) return;
+    setWithdrawAllBusy(true);
+    const r = await store.withdrawAll(snapshotIds).catch(() => null);
+    if (alive.current) setWithdrawAllBusy(false);
+    if (r?.ok) {
+      const n = Number(r.questions);
+      if (n > 0) toast(n === 1 ? t("hubWithdrawAll.doneOne") : t("hubWithdrawAll.doneMany", String(n)));
+      else toast(t("hubWithdrawAll.none"), false);
+      return;
+    }
+    if (r?.code === "not-open" || r?.status === 409) { toast(t("hubWithdrawAll.none"), false); return; }
+    toast(t("hubWithdrawAll.failed"), false);
+  };
   const menuItems = [
     !group&&room.kind==="direct"&&room.state==="active"&&typeof room.directMessagesMuted==="boolean"?{key:"directMute",checkbox:true,checked:room.directMessagesMuted,disabled:muteBusy,label:t("hubDirectPosts.mute"),onSelect:()=>{void toggleDirectMute();}}:null,
     // M-3533 R1: a phone has no tab row — Office is the first item of ⋯ (in the office, its back returns to the chat).
@@ -2195,6 +2333,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       // S-255: Install as an app sits by the bell, so on a phone it moves into ⋯ with it.
       ...(installOffered(install.state) ? [{ key: "install", label: installLabel(), icon: "install", onSelect: () => runInstall(install.state) }] : []),
     ] : []),
+    // M-5858 (style guide rule 15): destructive bulk action sits last in ⋯, red, separated by a divider above it.
+    group && detail?.me?.role === "manager" && room.archived !== true && typeof client.withdrawAllRoomQuestions === "function" && waitingCount > 0
+      ? { key: "withdrawAll", label: t("hubWithdrawAll.menu"), icon: "stop", danger: true, divider: true, disabled: withdrawAllBusy, onSelect: () => { void withdrawAllWaiting(); } } : null,
   ].filter(Boolean);
   // Keep policies and introductions readable. On phones the room counts are available in Members.
   const singleLine = !room.agent?.answerOnly && !room.agent?.intro && !room.assistant;

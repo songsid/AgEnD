@@ -272,4 +272,13 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       CREATE INDEX hub_room_waiting_asker ON hub_room_deliveries(room_id,agent_member,asker_member) WHERE state='sent';`);
   } }),
   HUB_DEVICES_MIGRATION,   // #6110: two new tables, nothing else changes
+  Object.freeze({ component: "s3-room-waiting-cleanup", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_room_waiting_cleanup (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+      completed_at INTEGER NOT NULL,
+      actor TEXT NOT NULL,
+      closed_count INTEGER NOT NULL,
+      room_count INTEGER NOT NULL
+    );`);
+  } }),
 ]);
