@@ -331,11 +331,19 @@ function grokCommandsDialog(): RuntimeDialog {
   };
 }
 
-// The trust screen also paints the intro logo. Only a bare splash can take Enter.
+// The trust screen also paints the intro logo. Skip the logo shortcut on trust and composer screens.
 const GROK_INTRO = /⣠⣾⠿(?![\s\S]*(?:❯|Do you trust the contents))/i;
 const GROK_TRUST = /^[ \t]*Do you trust the contents of this directory\?[ \t]*$/im;
 function grokTrustVisible(pane: string): boolean {
   return GROK_TRUST.test(pane) && !/│\s*❯/.test(pane);
+}
+
+// A question quoted above a permission card is not a trust prompt. Keep holding
+// a changed choice layout when the directory warning still follows the question.
+function grokTrustHolding(pane: string): boolean {
+  if (!grokTrustVisible(pane)) return false;
+  return grokTrust(pane) !== null ||
+    /^[ \t]*Grok Build may run or modify contents in this directory,[ \t]*$/m.test(pane.slice(pane.search(GROK_TRUST)));
 }
 
 // The memory panel overlays the composer. Its background prompt remains visible
@@ -984,7 +992,7 @@ export class GrokBackend implements CliBackend {
       grokCommandsDialog(),
       grokMemoryDialog(),
       // Startup owns the trust decision. Runtime only holds input until the prompt disappears.
-      { pattern: GROK_TRUST, isActive: grokTrustVisible, keys: [], holdOnly: true,
+      { pattern: GROK_TRUST, isActive: grokTrustHolding, keys: [], holdOnly: true,
         blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust" },
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting

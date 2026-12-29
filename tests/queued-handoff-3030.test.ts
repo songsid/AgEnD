@@ -524,6 +524,19 @@ describe("Grok recorded queue screens", () => {
     expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
   });
 
+  it("keeps a tool approval visible below a quoted Grok trust question", async () => {
+    const card = readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-approval/20-approval.pane.txt"), "utf8");
+    const pane = "Do you trust the contents of this directory?\n" + card;
+    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-approval"), () => pane, null);
+    daemon.probeBlockingDialog.mockRestore();
+    daemon.backend = new GrokBackend(instanceDir);
+    daemon.config.backend = "grok";
+    expect(await daemon.probeBlockingDialog()).toMatchObject({ state: "dialog",
+      dialog: { interactionKind: "permission", holdOnly: true, keys: [] } });
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+  });
+
   it("reads both numbered markers in order above the composer", () => {
     const backend = new GrokBackend(scratch("grok-markers"));
     expect(backend.readTakenMarkers(screen("queue-2")).slice(-2)).toEqual([
