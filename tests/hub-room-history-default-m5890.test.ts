@@ -5,7 +5,7 @@
  * restricted Classic room exclusions, and Settings → Hub API & copy.
  */
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +36,8 @@ import { isSettingsMutation, prepareSettingsEffect } from "../src/settings-effec
 import { hubRoomHistorySettings, parseHubRoomHistory } from "../src/hub-room-history-settings.js";
 import { RAW_SETTINGS_FIELDS } from "../src/outbound-handlers.js";
 import { uiDictionaries } from "./helpers/ui-dictionaries.js";
+import { page, h, settle } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 
 const closed: Array<() => void> = [];
 afterEach(() => {
@@ -666,11 +668,85 @@ describe("M-5890: hub_member.room_history Settings API, confirmation direction, 
     expect(str("en", "roomHistoryLabel")).toBe("Let agents read Hub room history");
     expect(str("zh-TW", "roomHistoryLabel")).toBe("允許 Agent 讀取 Hub 房間歷史");
     expect(str("en", "roomHistoryHint")).toBe("Agents can read earlier text messages in the group rooms they belong to. When answering a question in a room, only that room.");
-    expect(str("zh-TW", "roomHistoryHint")).toBe("Agent 可以讀取自己所在群組房間較早的文字訊息；回答房間裡的提問時，只能讀那個房間。");
+    expect(str("zh-TW", "roomHistoryHint")).toBe("Agent 可以讀取自己所在群組房間較早的文字訊息。回答房間裡的提問時，只能讀那個房間。");
+    expect(str("en", "roomHistoryFailed")).toBe("Couldn't save. Try again.");
+    expect(str("zh-TW", "roomHistoryFailed")).toBe("無法儲存，請再試一次。");
     expect(str("en", "roomHistoryHint")).not.toContain("hub_room_history");
     expect(str("zh-TW", "roomHistoryHint")).not.toContain("hub_room_history");
     expect(HUB_ROOM_HISTORY_OFF.en).toBe("Not available: room history is off on this Fleet. Its owner can turn it on in Settings → Hub.");
     expect(HUB_ROOM_HISTORY_OFF["zh-TW"]).toBe("無法使用：這個 Fleet 關閉了房間歷史。擁有者可以在「設定 → Hub」開啟。");
     expect(readFileSync("src/ui/settings-registry.js", "utf8")).toContain("hub_member.room_history");
+  });
+
+  it("Settings → Hub shows the room-history switch only when connected to a Hub, and shows its own save-failure line", async () => {
+    const p = page({ url: "http://127.0.0.1:19291/settings/hub", storage: { agend_lang: "en" } });
+    vi.stubGlobal("crypto", webcrypto);
+    closed.push(() => { void p.unmount(); p.restore(); vi.unstubAllGlobals(); });
+    const widget: any = await import("/ui/js/settings-hub-connection.js");
+    const words: any = await import("/assets/app-i18n.js");
+    const confirmations: any = await import("/ui/js/settings-confirm.js");
+    const clientModule: any = await import("/ui/js/hub-client.js");
+    closed.push(() => { confirmations.resetConfirmations(); clientModule.setHubClient(null); });
+    words.setLang("en");
+
+    const pairedState = {
+      state: "paired",
+      binding: "b".repeat(64),
+      hub: {
+        hubId: "11111111-2222-4333-8444-555555555555",
+        name: "Example Hub",
+        memberOrigin: "https://member.example.test",
+        webOrigin: "https://hub.example.test",
+        fingerprint: { kind: "hub-key", digest: "f".repeat(64) },
+      },
+      link: "online",
+    };
+    let pairing: any = { state: "unpaired" };
+    let putFails = false;
+    const fetched: string[] = [];
+    clientModule.setHubClient({
+      stub: false,
+      pairing: async () => pairing,
+      subscribe: () => () => {},
+      exposures: async () => [],
+      pairingNotices: () => [],
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      cancel: vi.fn(),
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: any = {}) => {
+      fetched.push(`${init.method ?? "GET"} ${url}`);
+      if (url.startsWith("/api/settings/hub/membership")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, enabled: pairing.state === "paired", connectionCardV1: true, pairing }) };
+      }
+      if (url === "/api/settings/hub/room-history") {
+        if (init.method === "PUT" && putFails) return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+        return { ok: true, status: 200, json: async () => ({ ok: true, enabled: true }) };
+      }
+      if (url === "/api/hub/member/company-join") return { ok: true, status: 200, json: async () => ({ ok: true, bound: pairing.state === "paired", operation: null, display: null }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }));
+
+    // 1. Unpaired: switch is NOT rendered and endpoint is NOT fetched
+    await p.mount(h(widget.HubConnectionSettings));
+    await settle(25);
+    expect(p.root.querySelector("#hubRoomHistory")).toBeNull();
+    expect(fetched.some((u) => u.includes("/api/settings/hub/room-history"))).toBe(false);
+
+    // 2. Paired: switch IS rendered; save failure shows its own message (not the connection card's)
+    await p.unmount();
+    pairing = pairedState;
+    putFails = true;
+    await p.mount(h(widget.HubConnectionSettings));
+    await settle(25);
+    const toggle = p.root.querySelector("#hubRoomHistory");
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(true);
+    toggle.checked = false;
+    fire(toggle, "change");
+    await settle(25);
+    const alert = p.root.querySelector(".hub-room-history-setting [role='alert']");
+    expect(alert?.textContent).toBe("Couldn't save. Try again.");
+    expect(p.root.textContent).not.toContain("The connection settings could not be verified.");
   });
 });

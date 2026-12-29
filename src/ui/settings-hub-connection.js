@@ -27,6 +27,7 @@ register("hubConnection", {
     failed: "The connection settings could not be verified. Check again before making another change.", unavailable: "Connection settings could not be read. Check again.",
     roomHistoryLabel: "Let agents read Hub room history",
     roomHistoryHint: "Agents can read earlier text messages in the group rooms they belong to. When answering a question in a room, only that room.",
+    roomHistoryFailed: "Couldn't save. Try again.",
   },
   "zh-TW": {
     rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
@@ -44,7 +45,8 @@ register("hubConnection", {
     pending: "等待你的確認…", review: "前往確認卡", retry: "再次檢查",
     failed: "無法確認連接設定。請再次檢查，再嘗試其他變更。", unavailable: "無法讀取連接設定，請再次檢查。",
     roomHistoryLabel: "允許 Agent 讀取 Hub 房間歷史",
-    roomHistoryHint: "Agent 可以讀取自己所在群組房間較早的文字訊息；回答房間裡的提問時，只能讀那個房間。",
+    roomHistoryHint: "Agent 可以讀取自己所在群組房間較早的文字訊息。回答房間裡的提問時，只能讀那個房間。",
+    roomHistoryFailed: "無法儲存，請再試一次。",
   },
 });
 const hc = (key, ...args) => t(`hubConnection.${key}`, ...args), path = "/api/settings/hub/membership";
@@ -82,14 +84,14 @@ export function HubRoomHistorySettings() {
       const r = await confirmedWrite(endpointPath, { method: "PUT", body: { enabled: value }, resendable: true, label: hc("roomHistoryLabel"), onPending: () => { if (live.current) setPending(true); } });
       if (!live.current) return;
       if (!r.ok) { setError(true); return; }
-      await read(); if (live.current) setPending(false);
+      await read();
     } catch { if (live.current) setError(true); }
-    finally { if (live.current) setBusy(false); }
+    finally { if (live.current) { setBusy(false); setPending(false); } }
   };
   if (enabled === null) return null;
   return html`<div class="form hub-room-history-setting"><label class="check"><input id="hubRoomHistory" class="s-ui-toggle" type="checkbox" role="switch" checked=${enabled} disabled=${busy} onChange=${e => change(e.target.checked)} /><span>${hc("roomHistoryLabel")}</span></label>
     <p class="note">${hc("roomHistoryHint")}</p>${pending ? html`<p class="note" role="status">${hc("pending")}</p>` : null}
-    ${error ? html`<p class="note" role="alert">${hc("failed")}</p>` : null}</div>`;
+    ${error ? html`<p class="note" role="alert">${hc("roomHistoryFailed")}</p>` : null}</div>`;
 }
 
 export function HubConnectionSettings({ onMode } = {}) {
@@ -221,6 +223,7 @@ export function HubConnectionSettings({ onMode } = {}) {
       <div class="field-row">${!paused && hubLink(p.hub?.webOrigin) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${hubLink(p.hub?.webOrigin)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
         <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${removeAsk}
       ${online ? externalLinks(p.externalAddresses) : null}
+      <${HubRoomHistorySettings} />
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`
     : view ? html`${p.state === "held" && (!joinWait || companySignInOnHost) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}
@@ -233,7 +236,6 @@ export function HubConnectionSettings({ onMode } = {}) {
         <label class="check"><input id="hubMemberEnabled" class="s-ui-toggle" type="checkbox" role="switch" checked=${view.enabled} disabled=${busy || !!error} onChange=${e => change(e.target.checked)} /><span>${hc("enabled")}</span></label>
         ${view.enabled && p.state === "unpaired" ? connected : null}
       </div></details>`}` : null}
-    <${HubRoomHistorySettings} />
     <${HubPilotTrustSettings} onChanged=${() => setPilotRevision(v => v + 1)} />
     ${pending ? html`<div role="status" class="form"><p class="note">${hc("pending")}</p><button type="button" class="btn" onClick=${review}>${hc("review")}</button></div>` : null}
   </section>`;
