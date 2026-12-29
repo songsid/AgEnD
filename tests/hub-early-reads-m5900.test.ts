@@ -118,15 +118,20 @@ function runEarlyScript(
 }
 
 beforeAll(async () => {
+  const realFetch = g.fetch;
   const pg = page({ url: "https://hub.example.org/ui/hub", storage: { agend_tour_done: "1" } });
   g.fetch = async () => jsonResp({});
-  routerMod = await import("/assets/app-nav.js");
-  shellMod = await import("/assets/hub-shell.js");
-  i18nMod = await import("/assets/app-i18n.js");
-  clientMod = await import("/ui/js/hub-client.js");
-  favMod = await import("/ui/js/hub-room-favorites.js");
-  hubPanelMod = await import("/ui/js/panel-hub.js");
-  pg.restore();
+  try {
+    routerMod = await import("/assets/app-nav.js");
+    shellMod = await import("/assets/hub-shell.js");
+    i18nMod = await import("/assets/app-i18n.js");
+    clientMod = await import("/ui/js/hub-client.js");
+    favMod = await import("/ui/js/hub-room-favorites.js");
+    hubPanelMod = await import("/ui/js/panel-hub.js");
+  } finally {
+    g.fetch = realFetch;
+    pg.restore();
+  }
 });
 
 afterEach(async () => {
@@ -159,7 +164,7 @@ describe("hub-early-reads.js unit behavior (M-5900)", () => {
       [`/ui/hub?room=${ROOM_UUID}&join=${OTHER_UUID}`, "/hub/v1/bootstrap"],
       [`/ui/hub?room=${ROOM_UUID}&joinInfo=1`, "/hub/v1/bootstrap"],
       ["/ui/hub?room=not-a-uuid", "/hub/v1/bootstrap"],
-      [`/ui/hub?room=${ROOM_UUID.toUpperCase()}`, "/hub/v1/bootstrap"],
+      [`/ui/hub?room=${OTHER_UUID.toUpperCase()}`, "/hub/v1/bootstrap"],
       ["/ui/hub/exposures", "/hub/v1/bootstrap"],
       ["/ui/hub/admin", "/hub/v1/bootstrap"],
       ["/web", "/hub/v1/bootstrap"],

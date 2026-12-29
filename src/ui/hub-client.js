@@ -305,6 +305,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     const early = globalThis.AgendHubFirstRead;
     if (!early || typeof early !== "object" || typeof early.take !== "function") return null;
     const adopted = early.take(path);
+    try { if (globalThis.AgendHubFirstRead === early) delete globalThis.AgendHubFirstRead; } catch { /* ignored */ }
     return adopted && typeof adopted.done?.then === "function" ? adopted : null;
   };
   const discardEarlyBootstrap = () => {
