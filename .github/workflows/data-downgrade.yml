@@ -24,7 +24,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 7
         with:
+          # Full history for BASE_SHA...HEAD_SHA merge-base diff in scripts/ci/detect-changes.sh.
           fetch-depth: 0
       - name: Classify the PR diff
         id: changes
