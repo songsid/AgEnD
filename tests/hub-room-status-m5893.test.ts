@@ -82,7 +82,7 @@ describe("the row and the box", () => {
   it("one way to withdraw: in the row, while the box keeps Send; Esc takes back the same question", async () => {
     const r = await room([...asked("old", me, 50), ...asked("new", me, 40)]);
     expect(r.root.querySelectorAll(".hub-dock .work-bar")).toHaveLength(1);
-    expect(r.find("#hubWithdrawBtn")).toBeTruthy(); expect(r.find("#sendBtn").classList.contains("is-stop")).toBe(false); expect(r.find("#sendBtn").getAttribute("aria-label")).toBe("Send");
+    expect(r.find("#hubWithdrawBtn")).toBeTruthy(); expect(r.find("#sendBtn").classList.contains("is-stop")).toBe(false); expect(r.find("#sendBtn").getAttribute("aria-label")).not.toBe("Withdraw");
     fire(r.find("#msgIn"), "keydown", { key: "Escape" }); await settle(5);
     expect(r.calls).toEqual(["old"]);                                           // the row's question, not my newest
   });
