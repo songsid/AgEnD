@@ -13,7 +13,8 @@ register("hubConnection", {
   en: {
     rights: "Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.",
     title: "Hub connection", unconnected: "Not connected", connected: "Connected", paused: "Paused", connecting: "Connecting…", attention: "Connection needs attention",
-    external: "External addresses", emailCode: "A new browser needs a code sent by email before sign-in.",
+    external: "External addresses", emailCode: "A new browser needs a code sent to your organization email before sign-in.",
+    externalHint: "Use one of these when you are outside your organization's network.",
     hub: "Hub", fleet: "Fleet", thisFleet: "This Fleet", open: "Open Hub", pause: "Pause connection", resume: "Resume connection",
     companySignInOnHost: "To sign in with your organization account, open Settings › Hub on the AgEnD computer.",
     connectedHint: "This Fleet can use the Hub. Connecting does not share any agent: other people can see and ask one only after you share it.",
@@ -29,7 +30,8 @@ register("hubConnection", {
   "zh-TW": {
     rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
     title: "Hub 連接", unconnected: "尚未連接", connected: "已連接", paused: "已暫停", connecting: "正在連接…", attention: "連接需要處理",
-    external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入電子郵件收到的驗證碼。",
+    external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入寄到組織信箱的驗證碼。",
+    externalHint: "不在組織內部網路時，請用這裡的位址開啟 Hub。",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
     companySignInOnHost: "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
@@ -60,6 +62,7 @@ function externalLinks(rows) {
       <div class="field"><strong>${origin}</strong>${emailVerification ? html`<small class="note">${hc("emailCode")}</small>` : null}</div>
       <a class="btn" href=${hubLink(origin)} aria-label=${hc("open") + " " + origin} target="_blank" rel="noopener noreferrer">${hc("open")}</a>
     </div>`)}
+    <small class="note">${hc("externalHint")}</small>
   </div>`;
 }
 
