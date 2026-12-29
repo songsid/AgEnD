@@ -1347,8 +1347,19 @@ const getFleetStatus: Handler = (ctx, rawArgs, respond) => {
   const classicStopped = classicAll.length - classicRunning - classicPaused;
 
   const hubExternal = (() => {
-    try { const r = ctx.hubExternalUsage?.(); return r && r.addresses.length > 0 ? r : null; }
-    catch { return null; }
+    try {
+      const r = ctx.hubExternalUsage?.();
+      if (!r || r.addresses.length === 0) return null;
+      return {
+        generatedAt: r.generatedAt,
+        capPerHour: r.capPerHour,
+        codesSent1h: r.codesSent1h,
+        externalSendsPaused: r.externalSendsPaused,
+        pausedUntil: r.pausedUntil,
+        activeSpikes: r.activeSpikes,
+        addresses: r.addresses.map(({ origin, gated, last1h, last24h, activeSpikes }) => ({ origin, gated, last1h, last24h, activeSpikes })),
+      };
+    } catch { return null; }
   })();
   respond({
     total: fleetNames.length + classicAll.length,

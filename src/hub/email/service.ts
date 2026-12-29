@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } f
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { personFromString, type HubCore } from "../http/core.js";
+import type { HubTx } from "../types.js";
 import { personKeyString } from "../identity.js";
 import { accessNote, accessPerson, expireAccess, type AccessRow } from "../access-requests.js";
 import { grantApplies, exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
@@ -31,7 +32,6 @@ const configInput = z.strictObject({
   user: z.string().max(256).refine(s => !/[\r\n\0]/.test(s)), password: z.string().max(4096).refine(s => !/[\r\n\0]/.test(s)).optional(),
   senderName: z.string().max(120).regex(/^[^\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]*$/).trim().optional(),
   sender: z.string().refine(s => !s || mailbox(s)),
-  externalCodeCapPerHour: z.number().int().min(EXTERNAL_CODE_CAP_MIN).max(EXTERNAL_CODE_CAP_MAX).optional(),
 });
 const preferenceDefaults = { enabled: 1, mention: 1, direct: 1, answer: 0, lang: "en", mention_rev: 0, direct_rev: 0, answer_rev: 0 } as const;
 type PrefRow = Record<Kind | "enabled" | `${Kind}_rev`, number> & { lang: Lang };
@@ -102,21 +102,21 @@ export class HubEmail {
       let row = settings(db);
       if (valid?.success) {
         const { enabled, password, ...cfg } = valid.data, old = configured(row);
-        // An older admin tab saves SMTP settings without newer fields.
+        // An older admin tab saves SMTP settings without newer fields; externalCodeCapPerHour is only changed via its audited cap endpoint.
         cfg.language ??= old.language;
         cfg.senderName ??= old.senderName;
-        cfg.externalCodeCapPerHour ??= old.externalCodeCapPerHour;
         if (enabled && (!cfg.host || !cfg.sender) || cfg.user && cfg.security === "none" || password && !cfg.user) throw new HubProtocolError("invalid");
         const same = cfg.host === old.host && cfg.port === old.port && cfg.security === old.security && cfg.user === old.user;
         const credential = cfg.user && password ? this.seal(password, cfg) : cfg.user && same ? row.credential : null;
         if (cfg.user && !credential) throw new HubProtocolError("invalid");
         db.prepare("UPDATE hub_email_settings SET enabled=?,config=?,credential=?,failure=NULL,failed_at=NULL WHERE id=1")
-          .run(+enabled, JSON.stringify(cfg), credential);
+          .run(+enabled, JSON.stringify({ ...cfg, externalCodeCapPerHour: old.externalCodeCapPerHour }), credential);
         if (!enabled) db.exec("DELETE FROM hub_email_queue");
         if (!same || !row.enabled) db.exec("UPDATE hub_email_delivery SET failures=0");
         row = settings(db);
       }
-      return { ...configured(row), defaultSenderName: defaultSenderName(this.core.deps.config.name), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
+      const { externalCodeCapPerHour: _cap, ...smtp } = configured(row);
+      return { ...smtp, defaultSenderName: defaultSenderName(this.core.deps.config.name), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
         activity: readEmailActivity(db, this.core.now()),
         ...(row.failure ? { failure: { reason: row.failure, at: row.failed_at } } : {}) };
     }, fence);
@@ -214,14 +214,15 @@ export class HubEmail {
     try { return configured(this.core.atomic(settings)).externalCodeCapPerHour; }
     catch { return EXTERNAL_CODE_CAP_DEFAULT; }
   }
-  /** M-5856: update the Hub-wide hourly external code cap inside hub_email_settings.config (no schema change). */
-  setExternalCodeCap(fence: Fence, value: unknown): number {
+  /** M-5856: update the Hub-wide hourly external code cap inside hub_email_settings.config (no schema change), atomically with caller's audit hook. */
+  setExternalCodeCap(fence: Fence, value: unknown, onWrite?: (tx: HubTx, cap: number) => void): number {
     if (typeof value !== "number" || !Number.isInteger(value) || value < EXTERNAL_CODE_CAP_MIN || value > EXTERNAL_CODE_CAP_MAX) {
       throw new HubProtocolError("invalid");
     }
-    return this.core.atomic(db => {
+    return this.core.atomic((db, tx) => {
       const row = settings(db), cfg = { ...configured(row), externalCodeCapPerHour: value };
       db.prepare("UPDATE hub_email_settings SET config=? WHERE id=1").run(JSON.stringify(cfg));
+      onWrite?.(tx, value);
       return value;
     }, fence);
   }

@@ -5324,7 +5324,7 @@ export function handleWebRequest(
       }
       const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
       if (verdict.kind !== "allow") { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-      if (id.startsWith("hub-address:") && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
+      if ((id.startsWith("hub-address:") || id.startsWith("hub-external-spike:")) && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
       const principal = verdict.via === "session" && verdict.session ? `web:${verdict.session.handle}` : "cli";
       const r = acknowledge(id, principal);
       json(res, r.status, r.status === 200 ? { acknowledged: true, message: r.message } : { error: r.message });

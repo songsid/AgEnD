@@ -704,10 +704,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (setCap) {
         if (!email) throw new HttpError(404, "not-found");
         if (!input || Object.keys(input).length !== 1 || !("capPerHour" in input)) throw new HubProtocolError("invalid");
-        const cap = email.setExternalCodeCap(permit, input.capPerHour);
         const person = signedIn().person;
-        core.atomic((_db, tx) => {
-          permit.assertCurrent();
+        email.setExternalCodeCap(permit, input.capPerHour, (tx, cap) => {
           core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "device.cap-updated", result: "completed", reasonCode: String(cap) });
         });
       } else {

@@ -247,9 +247,19 @@ describe("M-5856: end-to-end Hub HTTP routes, cap enforcement, old-tab SMTP save
     expect(JSON.parse(setCap.text).capPerHour).toBe(5);
     expect(w.r.audits.some(a => a.action === "device.cap-updated" && a.reasonCode === "5")).toBe(true);
 
-    // An older Email admin tab saving SMTP settings without externalCodeCapPerHour preserves cap=5.
+    // Atomic single-transaction audit: if device.cap-updated audit fails, the cap change rolls back.
+    w.r.setAuditFails(true, "device.cap-updated");
+    const failedCap = await w.r.call(w.admin, "PUT", "/hub/v1/admin/external-usage/cap", { capPerHour: 12 });
+    expect(failedCap.status).toBeGreaterThanOrEqual(500);
+    expect(JSON.parse((await w.r.call(w.admin, "GET", "/hub/v1/admin/external-usage")).text).capPerHour).toBe(5);
+    w.r.setAuditFails(false);
+
+    // PUT /hub/v1/admin/email rejects externalCodeCapPerHour (cannot bypass cap audit), and ordinary Email saves preserve cap=5.
+    const tamperSave = await w.r.call(w.admin, "PUT", "/hub/v1/admin/email", { enabled: true, host: "127.0.0.1", port: w.smtp.port, security: "none", sender: "hub@example.test", user: "", externalCodeCapPerHour: 999 });
+    expect(tamperSave.status).toBe(400);
     const oldSave = await w.r.call(w.admin, "PUT", "/hub/v1/admin/email", { enabled: true, host: "127.0.0.1", port: w.smtp.port, security: "none", sender: "hub@example.test", user: "" });
     expect(oldSave.status).toBe(200);
+    expect(JSON.parse(oldSave.text)).not.toHaveProperty("externalCodeCapPerHour");
     expect(JSON.parse((await w.r.call(w.admin, "GET", "/hub/v1/admin/external-usage")).text).capPerHour).toBe(5);
 
     // Send 5 codes across 5 distinct accounts → hits cap=5.
@@ -331,7 +341,7 @@ describe("M-5856: Needs you spike items, dismissal, and get_fleet_status agent r
     expect(attention.items(usage.snapshot(), t)).toEqual([]);
   });
 
-  it("exposes aggregate external-address counts in get_fleet_status on the Hub host (and omits when absent)", () => {
+  it("exposes aggregate external-address counts, cap, and pause state in get_fleet_status without visitor network prefixes", () => {
     const usage = new HubExternalUsage(null, [OUT], [OUT], () => EXTERNAL_CODE_CAP_DEFAULT);
     usage.record(OUT, "codesSent", "203.0.113.0/24");
     const handler = outboundHandlers.get("get_fleet_status")!;
@@ -342,8 +352,10 @@ describe("M-5856: Needs you spike items, dismissal, and get_fleet_status agent r
       classicChannels: null,
     } as any;
     handler({ ...baseCtx, hubExternalUsage: () => usage.snapshot() }, {}, (r) => { out = r as Record<string, unknown>; }, { instanceName: "general" } as any);
-    expect((out as any)?.hubExternal?.codesSent1h).toBe(1);
-    expect((out as any)?.hubExternal?.addresses[0]?.topNetworks1h).toEqual([{ network: "203.0.113.0/24", count: 1 }]);
+    expect((out as any)?.hubExternal).toMatchObject({ capPerHour: EXTERNAL_CODE_CAP_DEFAULT, codesSent1h: 1, externalSendsPaused: false });
+    expect((out as any)?.hubExternal?.addresses[0]?.last1h?.codesSent).toBe(1);
+    expect((out as any)?.hubExternal?.addresses[0]).not.toHaveProperty("topNetworks1h");
+    expect((out as any)?.hubExternal?.addresses[0]).not.toHaveProperty("topNetworks24h");
 
     let outNone: Record<string, unknown> | undefined;
     handler(baseCtx, {}, (r) => { outNone = r as Record<string, unknown>; }, { instanceName: "general" } as any);
