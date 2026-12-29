@@ -14,6 +14,7 @@ register("hubWebAliases", {
     internalHint: "Names people use inside your organization, such as an office name or an office proxy. The Hub never asks for an email code here. Don't list an address that can be reached from the internet.",
     external: "External addresses",
     preview: "Preview address (optional)", savePreview: "Save",
+    previewPlaceholder: "https://preview.example.org",
     previewHint: "Where HTML previews load from for people who open this address. It needs HTML previews on this Hub turned on. Use only a hostname you control. It receives the preview files. Route a separate HTTPS hostname to the Hub's preview port and keep the Host header. Leave it blank and previews are off at this address.",
     previewTaken: "That hostname is already used by a Hub address or another preview address. A preview address needs a hostname of its own.",
     externalHint: "Addresses that can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Links the Hub makes keep using the Hub address.",
@@ -45,6 +46,7 @@ register("hubWebAliases", {
     internalHint: "組織內部使用的名稱，例如辦公室的主機名稱或反向代理。在這些位址，Hub 不會要求電子郵件驗證碼。請不要列出從網際網路可以連到的位址。",
     external: "外部位址",
     preview: "預覽位址（選填）", savePreview: "儲存",
+    previewPlaceholder: "https://preview.example.org",
     previewHint: "從這個位址進來的人，HTML 預覽會從這裡載入。需要先開啟「這個 Hub 的 HTML 預覽」。請只使用自己管理的主機名稱。預覽檔案會傳到那裡。請把另一個 HTTPS 主機名稱指到 Hub 的預覽連接埠，並保留 Host 標頭。留空時，這個位址不提供預覽。",
     previewTaken: "這個主機名稱已經用在 Hub 的位址或另一個預覽位址。預覽位址需要自己專用的主機名稱。",
     externalHint: "從網際網路可以連到的位址，例如 Cloudflare 主機名稱。只能列出專門給這個 Hub 用、每個路徑都指向這個 Hub 的主機名稱。Hub 產生的連結仍使用 Hub 位址。",
@@ -152,7 +154,7 @@ function PreviewAddress({ row, busy, onSave, onEdit }) {
   return html`<form class="hub-address-add hub-preview-address" onSubmit=${submit}>
     <label class="field"><span>${copy("preview")}</span>
       <input type="text" inputmode="url" autocomplete="off" spellcheck=${false}
-        aria-label=${copy("preview") + " " + shownAddress(row.origin)} placeholder="https://preview.example.org"
+        aria-label=${copy("preview") + " " + shownAddress(row.origin)} placeholder=${copy("previewPlaceholder")}
         value=${value} disabled=${busy} onInput=${e => { setValue(e.currentTarget.value); setInvalid(false); onEdit(); }} /></label>
     <button class="btn" type="submit" disabled=${busy || value.trim() === saved}>${copy("savePreview")}</button>
     ${invalid ? html`<small class="err" role="alert">${copy("e_invalid")}</small>` : null}
