@@ -1,3 +1,4 @@
+import { webReactionEmoji } from "../web-reactions.js";
 import { secretPacket, secretResult } from "./secret-transfer.js";
 import { secretSnapshot } from "./secret-authority.js";
 export const HUB_SECRET_CAPABILITY = "sender-secrets-v1";
@@ -55,7 +56,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY, "external-addresses-v1"]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY, "external-addresses-v1", "direct-react-v1"]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;
@@ -159,7 +160,8 @@ export const answerButtonsSchema = z.strictObject({ id: z.string().regex(/^[a-f0
   poll: z.strictObject({ seconds: z.number().int().min(10).max(86400), multi: z.boolean(), reveal: z.enum(["close", "live"]),
     showVoters: z.boolean(), question: plain(1200).refine(s => s.length <= 300) }).optional() }).refine(validHubAnswerButtons, "Invalid reply buttons/poll");
 export const answerSchema = z.strictObject({ messageId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), contentDigest: hash, releaseLease: leaseSchema,
-  attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional() });
+  attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional(), reaction: z.literal(true).optional() })
+  .refine(a => !a.reaction || (!a.attachments && !a.buttons && webReactionEmoji(a.text) === a.text), "Invalid direct reaction");
 export const roomContextSchema = z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional() });
 const roomContextRows = z.array(roomContextSchema).max(31);
 const boundedContextRows = (rows: readonly { repliedTo?: true }[]) => rows.length <= 30 || rows.filter(r => r.repliedTo).length === 1;

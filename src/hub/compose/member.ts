@@ -1181,7 +1181,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionDelivered?.((agent,cid)=>service.delivered(agent,cid));
           options.representative.attachPrivateQuestions?.(agent => service.hasOpenQuestion(agent) || room.hasOpenQuestion(agent));
           options.representative.attachQuestionSettled?.((agent, cid) => (service.questionSettled(cid, agent) ?? room.questionSettled(cid, agent)) === true);
-          options.representative.attachReacts?.(input => room.react(input));
+          options.representative.attachReacts?.(input => input.correlationId.startsWith("hub-room-") ? room.react(input) : service.react(input));
           options.attachRoomInputs?.((cid,agent,generation) => room.inputHandoff(cid,agent,generation));
           options.attachRoomOwed?.(room);
           teardown.add("the fleet attachments", () => {

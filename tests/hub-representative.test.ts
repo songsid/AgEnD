@@ -349,6 +349,35 @@ describe("M-3594 the 1:1 header names the asker", () => {
   });
 });
 
+describe("a direct reaction takes the question's single answer", () => {
+  it("requires a live caller and one supported emoji, and wins once against a simultaneous report", async () => {
+    const f = fixture({ features: ["direct-react-v1"] }); f.publish();
+    const q = f.question(); await f.admission.admit(q);
+    await until(() => f.handed.length === 1, "delivered");
+    const { correlationId, text } = f.deliveries[0]!;
+    expect(text).toContain('react with message_id="' + correlationId + '"');
+    const input = { correlationId, caller: "rep", emoji: "👍", callerCurrent: () => true };
+    expect(f.rep.react({ ...input, caller: "other" })).toBeNull();
+    expect(await f.rep.react({ ...input, callerCurrent: () => false })).toMatchObject({ ok: false });
+    expect(await f.rep.react({ ...input, emoji: "👍👍" })).toMatchObject({ ok: false });
+    expect(await f.rep.react({ ...input, requestScope: { context: null, current: () => false } })).toMatchObject({ ok: false });
+    const reaction = f.rep.react(input);
+    expect(await f.rep.report({ correlationId, caller: "rep", text: "too late" })).toMatchObject({ ok: false });
+    expect(await reaction).toMatchObject({ ok: true, confirmed: { correlationId, messageId: q.identity.messageId } });
+    expect(await f.rep.react(input)).toMatchObject({ ok: false });
+    expect(f.frames.filter(x => x.type === "answer")).toMatchObject([{ payload: { reaction: true, text: "👍" } }]);
+  });
+  it("leaves a text answer available on an older Hub", async () => {
+    const f = fixture(); f.publish();
+    await f.admission.admit(f.question());
+    await until(() => f.handed.length === 1, "delivered");
+    const { correlationId, text } = f.deliveries[0]!;
+    expect(text).not.toContain("react with message_id");
+    expect(await f.rep.react({ correlationId, caller: "rep", emoji: "👍", callerCurrent: () => true })).toMatchObject({ ok: false });
+    expect(await f.rep.report({ correlationId, caller: "rep", text: "👍" })).toMatchObject({ ok: true });
+  });
+});
+
 describe("M-3637 a second answer says why", () => {
   it("an answered question: 'already has its answer'; a held one: 'on hold'; another agent's: not claimed (null)", async () => {
     const f = fixture(); f.publish();

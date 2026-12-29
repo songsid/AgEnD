@@ -445,6 +445,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
   for (const m of ordered) {
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
+    if (direct && m.directReaction && !m.removed && byId.has(m.replyTo) && !byId.get(m.replyTo).removed) continue;
     const author = m.author || {}, kind = author.kind;
     if (m.answerTo && m.answeredTogether && !m.removed) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: "", bare: true, progressOf: m.answerTo,
@@ -514,6 +515,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     // Hub shows that turn is my previous message (its answer row is working) and that nothing else is ahead of this one
     // (its own queued row counts the open questions before it: exactly that one). Prism #4776: presence alone can't say so.
     // A note on the message itself (right under my bubble), never a line of the thread's own.
+    const reaction = direct && kind === "person" && !m.removed ? byId.get(m.id + ":answer") : null;
     const ownEmpty = parentInfo?.firstEmptyAgentAnswer;
     const isNextAfterMine = ownEmpty?.stage === "queued" && ownEmpty.ahead === 1 && earliestWorkingMineIdx < msgIndex.get(m);
     const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDel === "queued" && isNextAfterMine ? hroom("directBusyNext") : null;
@@ -534,6 +536,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
+      ...(reaction?.directReaction && !reaction.removed && reaction.replyTo === m.id
+        ? { reactions: [reaction.text], instance: reaction.author.name } : {}),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),

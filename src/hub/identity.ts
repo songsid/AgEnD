@@ -10,7 +10,9 @@ export function attachmentsDigest(refs: readonly HubAttachmentRef[]): string {
 /** A message's contentDigest. With nothing but text it is sha256(text), as before. With files (D) and/or reply buttons
  * (F, its own canonical digest) it also binds them, so the asker signature, receipts and the release lease cover them
  * with no new envelope or lease field. */
-export function messageContentDigest(kind: "question" | "answer", text: string, extras?: { attachments?: readonly HubAttachmentRef[]; buttonsDigest?: string }): string {
+export function messageContentDigest(kind: "question" | "answer", text: string, extras?: { attachments?: readonly HubAttachmentRef[]; buttonsDigest?: string; reaction?: true }): string {
+  // A reaction and an ordinary emoji reply are distinct releases. 0xff cannot start UTF-8 text or JSON.
+  if (extras?.reaction) return sha256(Buffer.concat([Buffer.from([0xff]), Buffer.from("agend-hub-direct-reaction-v1:" + text)]));
   const files = extras?.attachments?.length ? attachmentsDigest(extras.attachments) : null, buttons = extras?.buttonsDigest ?? null;
   if (files === null && buttons === null) return sha256(text);
   return sha256(JSON.stringify([`agend-hub-${kind}-extras-v1`, sha256(text), files, buttons]));

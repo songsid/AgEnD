@@ -455,6 +455,27 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     expect(st.messages().find((x: any) => x.roomMessage === "a")?.text).toBe("Edited");
     st.stop();
   });
+  it("folds a direct reaction into the question live, once, and on reload", async () => {
+    const { directMessages } = await import("../src/hub/rooms/direct-view.js");
+    const direct = { id: "g1", exposureName: "Atlas", exposureId: "a", asker: { realm: "local", objectId: "21637209-2b2b-41bb-b58d-e9e58078c333" } };
+    const project = (e: any) => directMessages(direct as any, [{ messageId: "q", question: "Q", ...e }], "Me");
+    const { client, h } = fake(project({ receipt: { stage: "delivered", at: 1 }, startedAt: 1 }));
+    client.room = async () => ({ ok: true, room: { ...room, kind: "direct" }, me: { id: "me", role: "member" }, members: [], settings: {} });
+    const st = thread.createRoomStore("g1", { client });
+    const notices = listen(st);
+    await until(() => st.loaded());
+    expect(st.workers()).toHaveLength(1);
+    const rows = project({ receipt: { stage: "answered", at: 2 }, answer: "👍", reaction: true });
+    for (let n = 0; n < 2; n++) h["message.added"]({ roomId: "g1", message: rows[1] });
+    expect(notices).toEqual([{ sender: "Atlas", reply: true }]);
+    expect(st.workers()).toEqual([]);
+    const reload = thread.toThreadMessages(rows, { direct: true, meId: "me", ids: new Map(), roomId: "g1" });
+    for (const view of [st.messages(), reload]) {
+      expect(view.find((m: any) => m.roomMessage === "q")).toMatchObject({ reactions: ["👍"], instance: "Atlas" });
+      expect(view.some((m: any) => m.roomMessage === "q:answer")).toBe(false);
+    }
+    st.stop();
+  });
   it("M-4397 replaces the direct working row with a file-only reply and announces it once", async () => {
     const { directMessages } = await import("../src/hub/rooms/direct-view.js");
     const direct = { id: "g1", exposureName: "Atlas", exposureId: "a", asker: { realm: "local", objectId: "21637209-2b2b-41bb-b58d-e9e58078c333" } };

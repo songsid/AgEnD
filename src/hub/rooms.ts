@@ -96,6 +96,7 @@ const receiptOf = (m: MessageRow): HubReceipt => ({ messageId: m.id, contentDige
 export interface HubFileView { id: string; name: string; size: number; mime: string; url: string }
 const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: shownFileName(r.name), size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 export interface HubRoomEntryView extends HubRoomEntry {
+  reaction?: true;
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
@@ -998,6 +999,9 @@ export class HubRoomsService {
             ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
           // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
           ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
+          // Keep the encrypted emoji as the text fallback for old tabs. The stored lease digest identifies its kind.
+          ...(a?.answer && a.answer.length <= 16 && !answerRemoved && !questionRemoved && !pollResults.has(m.id)
+            && m.answer_digest === messageContentDigest("answer", a.answer, { reaction: true }) ? { reaction: true as const } : {}),
           ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
           ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
           ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
@@ -1178,7 +1182,8 @@ export class HubRoomsService {
   /** A member's final answer, accepted only under the Hub's own release lease for exactly it, authorization still holding. */
   async answer(a: HubAnswer, link: HubLinkContext): Promise<HubReceipt> {
     a = validated(answerSchema, a); // owned snapshot before the directory await; caller mutation cannot alter released metadata
-    if (messageContentDigest("answer", a.text, { attachments: a.attachments, buttonsDigest: buttonsDigest(a.buttons) }) !== a.contentDigest) throw new HubProtocolError("invalid");
+    if (messageContentDigest("answer", a.text, { reaction: a.reaction, attachments: a.attachments, buttonsDigest: buttonsDigest(a.buttons) }) !== a.contentDigest) throw new HubProtocolError("invalid");
+    if (a.reaction && !link.features.has("direct-react-v1")) throw new HubProtocolError("incompatible");
     if (a.buttons && !link.features.has("buttons-v1")) throw new HubProtocolError("incompatible");
     const first = this.core.atomic((db) => readMessage(db, a.messageId));
     if (!first || first.fleet_id !== link.fleetId) throw new HubProtocolError("not-found");

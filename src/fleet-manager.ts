@@ -364,7 +364,7 @@ import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
 import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from "./outbound-handlers.js";
 import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
-import { HUB_REPORT_TARGET } from "./hub-report-target.js";
+import { HUB_REPORT_TARGET, isDirectHubQuestion, isHubReactionTarget } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
 import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, DELIVERY_ON_ITS_WAY_STATES, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
 
@@ -6005,6 +6005,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** M-3127 OutboundContext: an agent's `react` on a Hub room question (its correlation id as message_id); null: not one. */
   hubReact(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
+    if (isDirectHubQuestion(input.correlationId)) {
+      const problem = webReactionProblem(input.emoji, this.statusEmojiAvoidList(input.caller));
+      if (problem) return Promise.resolve({ ok: false, message: problem });
+    }
     const result=this.hubReacts?.(input)??null;if(!result)return null;
     const daemon=this.daemons.get(input.caller),callerCurrent=()=>typeof input.callerCurrent==="function"&&input.callerCurrent(),settle=callerCurrent()?daemon?.captureHubReplyCompletion?.(input.correlationId,false):null;
     return result.then(outcome=>{if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);return outcome;},error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub acknowledgement unconfirmed"});throw error;});
@@ -22980,13 +22984,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // M-3127: a reaction to a Hub room question (message_id = the correlation id it came with) goes to that room, under
     // the question — never to a chat. Only that question's agent; the same source-daemon fence as its Hub answer.
-    if (tool === "react" && typeof args.message_id === "string" && /^hub-room-[0-9a-f-]{36}$/.test(args.message_id)) {
+    if (tool === "react" && typeof args.message_id === "string" && isHubReactionTarget(args.message_id)) {
       const bootNow = this.getDaemonBootId(instanceName), bootSent = sourceDaemonBootId ?? bootNow;
       if (!bootNow || bootSent !== bootNow) { respond(null, "Source daemon generation is no longer current; outcome is unknown"); return; }
       const claimed = this.hubReact({ correlationId: args.message_id, caller: instanceName, emoji: typeof args.emoji === "string" ? args.emoji : "",
         ...(this.requestContextPolicy?{requestScope:captureRequestHubOutput(originatingCall?.admission)}:{}),
         callerCurrent: () => this.getDaemonBootId(instanceName) === bootSent && (!originatingCall || originatingCall.current()) });
-      if (!claimed) { respond(null, "That message_id is not a Hub room question you were asked."); return; }
+      if (!claimed) { respond(null, isDirectHubQuestion(args.message_id) ? "That message_id is not your Hub question." : "That message_id is not a Hub room question you were asked."); return; }
       const outcome = await claimed;
       if (outcome.ok) respond("ok"); else respond(null, outcome.message);
       return;

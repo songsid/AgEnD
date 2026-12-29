@@ -1,3 +1,4 @@
+import { isHubReactionTarget } from "./hub-report-target.js";
 import {labelUnprovedRequest} from "./request-context-unproved-label.js";
 /** Dormant H operation policy. Installation belongs to L; arguments never supply a call admission. */
 import {HubOwnerNoteArgs} from "./outbound-schemas.js";
@@ -66,7 +67,7 @@ export function hubTurnFloorCode(rawTool:string,rawArgs:Record<string,unknown>):
  if(CONTACTS.has(tool))return hasForward(args)?"forwards":isSteer(args)?"steer":null;
  if(read)return null;
  if(tool==="hub_room_post")return hasForward(args)?"forwards":null;
- if(tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id))return null; // its owner checks the question
+ if(tool==="react"&&typeof args.message_id==="string"&&isHubReactionTarget(args.message_id))return null; // its owner checks the question
  // M-4356: a channel post from a Hub turn says why and what to do, not the catch-all.
  if(["reply","edit_message","react"].includes(tool))return "hubturn";
  return "settings";
@@ -96,7 +97,7 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
   // M-4370: a react on a Hub room question isn't a post in the owner's chat: it goes on to the Hub checks (the hub-react
   // permit), where its owner admits only that question's agent. M-4356: any other channel action says why, and
   // report_result to agend-hub instead.
-  if(hub)return tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id)
+  if(hub)return tool==="react"&&typeof args.message_id==="string"&&isHubReactionTarget(args.message_id)
    ?hubOperation(context,tool,args,read,locale,input.hubTeam):refuse("hubturn");
   if(!input.replyRoute||input.replyRoute.binding!==lease.snapshot.token||!input.replyRoute.current())return refuse("destination");
   return {kind:"ordinary",tool,args,context};
@@ -168,7 +169,7 @@ function hubOperation(context:RequestContextV1,tool:string,args:Record<string,un
   if(!["hub","room"].includes(audience.kind)||args.room!==audience.ref)return refuse("audience");
   return {kind:"hub-post",tool,args,context}; // The real Hub owner must also check issuer/current sharing/room/mute.
  }
- if(tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id))return {kind:"hub-react",tool,args,context}; // Owning adapter checks exact question, never the prefix alone.
+ if(tool==="react"&&typeof args.message_id==="string"&&isHubReactionTarget(args.message_id))return {kind:"hub-react",tool,args,context}; // Owning adapter checks exact question, never the prefix alone.
  return refuse("settings");
 }
 

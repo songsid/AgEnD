@@ -346,6 +346,15 @@ describe("C. the Fleet manager routes a react on a room question to the Hub", ()
     return { fm, react, calls, setBoot: (b: string) => { boot = b; } };
   }
   const cid = (end = "1") => `hub-room-${randomUUID().slice(0, -1)}${end}`;
+  it("routes a direct question to the Hub and fences invalid reactions and retired callers", async () => {
+    const f = await fleet(), id = cid().replace("hub-room-", "hub-");
+    const args = { message_id: id, emoji: "👍" };
+    expect((await f.react(args, { sourceDaemonBootId: "old" })).error).toMatch(/no longer current/);
+    expect((await f.react({ ...args, emoji: "not emoji" })).error).toBeTruthy();
+    expect(f.calls).toHaveLength(0);
+    expect((await f.react(args, { sourceDaemonBootId: "boot-1" })).result).toBe("ok");
+    expect(f.calls).toMatchObject([{ correlationId: id, caller: "dev", emoji: "👍", current: true }]);
+  });
   it("goes to the Hub with the caller and emoji; ok comes back", async () => {
     const f = await fleet(), id = cid();
     expect(await f.react({ message_id: id, emoji: "👍" }, { sourceDaemonBootId: "boot-1" })).toEqual({ result: "ok", error: undefined });

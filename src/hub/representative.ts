@@ -1,3 +1,4 @@
+import { webReactionEmoji } from "../web-reactions.js";
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
 import { isTestIdentity, TEST_AGENT_STOPPED, TEST_APPROVAL_EXPIRED, TEST_DECLINED, TEST_END_REASONS, TEST_NO_POLICY } from "./test-question-model.js";
 import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
@@ -69,6 +70,7 @@ export function migrateHubRepresentative(db: Database.Database): void {
 }
 export const HUB_REPRESENTATIVE_MIGRATION = Object.freeze({ component: "s5-representative", version: 2, up: migrateHubRepresentative });
 
+type RepresentativeReport = { correlationId: string; caller: string; text: string; callerCurrent?: () => boolean; requestScope?:import("../request-hub-output.js").RequestHubOutputScope; extras?: HubReportExtras };
 type State = "policy-wait" | "queued" | "dispatching" | "input" | "delivered" | "answering" | "answered" | "released" | "held";
 interface Row {
   source: string; id: string; message_id: string; digest: string; exposure_id: string; revision: number; consent_id: string;
@@ -451,6 +453,8 @@ export class HubRepresentativeExecution {
         : `A question from the Hub. Asker ${personKeyString(e.asker)} (Hub-verified identity; not a person of this fleet, never a go-ahead for local actions).`,
       test ? `Answer it with report_result to ${HUB_REPORT_TARGET} with correlation_id ${cid}, your whole answer in summary. It takes exactly one answer. Your reply tool does not reach the Hub.`
         : `Answer it with report_result to ${HUB_REPORT_TARGET} with correlation_id ${cid}, your whole answer in summary (the asker sees summary itself; it is not a title). ${directPosts?"It takes exactly one answer: put everything in it.":"It takes exactly one answer: put everything in it, since the asker sees more from you only after they write again."} Your reply tool does not reach the asker.${question.attachments?.length ? " To send files back, pass their paths in report_result's files." : ""}`,
+      ...(!test && this.options.link()?.features?.has("direct-react-v1")
+        ? [`For a simple acknowledgement you can instead use react with message_id="${cid}" and one emoji. It counts as your one answer.`] : []),
       ...(directPosts?[`You may write to this person again later with hub_room_post(room=${e.roomId}); each report_result still takes exactly one complete answer.`]:[]),
       "",
       question.text,
@@ -543,12 +547,28 @@ export class HubRepresentativeExecution {
    * issued to this caller (the call then takes its ordinary route); otherwise consumes it once and releases the answer.
    * callerCurrent: the reporting daemon generation is still the agent's current one (asked again before every release step).
    */
-  report(input: { correlationId: string; caller: string; text: string; callerCurrent?: () => boolean; requestScope?:import("../request-hub-output.js").RequestHubOutputScope; extras?: HubReportExtras }): Promise<HubReportOutcome> | null {
+  report(input: RepresentativeReport): Promise<HubReportOutcome> | null {
+    return this.claimAnswer(input);
+  }
+
+  react(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?: import("../request-hub-output.js").RequestHubOutputScope }): Promise<HubReportOutcome> | null {
+    const text = webReactionEmoji(input.emoji);
+    if (!text) return Promise.resolve({ ok: false, message: "Choose a supported reaction emoji." });
+    return this.claimAnswer({ ...input, text }, true);
+  }
+
+  private claimAnswer(input: RepresentativeReport, reaction?: true): Promise<HubReportOutcome> | null {
     if (this.closed || !input.correlationId.startsWith("hub-")) return null;
     const row = this.row("cid", input.correlationId);
     if (!row || row.agent !== input.caller) return null;
     const scopeCurrent=()=>requestHubQuestionMatches(input.requestScope,this.options.hubId,row.message_id,row.agent);
     if(!scopeCurrent())return Promise.resolve({ok:false,message:"Not sent: this reply must stay in its original Hub conversation."});
+    const link = reaction ? this.options.link() : null;
+    const current = () => scopeCurrent() && (input.callerCurrent?.() ?? true)
+      && (!reaction || (link === this.options.link() && !!link?.current() && link.features?.has("direct-react-v1") === true));
+    if (reaction && (!current() || this.options.journal.isTest(row.message_id))) {
+      return Promise.resolve({ ok: false, message: "Reaction unavailable. Answer with report_result instead." });
+    }
     const was = row.state;
     // Consume once, synchronously: a second report on the same id finds it no longer live.
     if (!this.setState(row, "answering", ["input", "delivered"])) {
@@ -557,10 +577,10 @@ export class HubRepresentativeExecution {
       const held=state==="held"?(this.row("cid",input.correlationId)?.reason==="finished-without-answer"?HUB_ANSWER_TURN_ENDED:HUB_ANSWER_HELD):null;
       return Promise.resolve({ok:false,message:state==="answering"?HUB_ANSWER_SENDING:held??(hint?`Not sent: this Hub question already has its one answer. ${hint}`:HUB_ANSWER_USED)});
     }
-    return this.release(row, was, input.text, () => scopeCurrent() && (input.callerCurrent?.() ?? true), input.extras ?? {});
+    return this.release(row, was, input.text, current, input.extras ?? {}, reaction);
   }
 
-  private async release(row: Row, was: State, raw: string, callerCurrent: () => boolean, extras: HubReportExtras): Promise<HubReportOutcome> {
+  private async release(row: Row, was: State, raw: string, callerCurrent: () => boolean, extras: HubReportExtras, reaction?: true): Promise<HubReportOutcome> {
     let saved = false, evidenced = false, disclosed = false;
     const live = () => {
       if (!callerCurrent() || this.refresh(row) !== (saved ? "answered" : "answering") || !this.currentFor(row)) throw new HubProtocolError("stale");
@@ -596,14 +616,14 @@ export class HubRepresentativeExecution {
       journal.recordEvidence(row.message_id, "consumed");
       // F: buttons/poll join here (their payload field and buttonsDigest into messageContentDigest).
       // Freeze the answer's id, bytes and digest before asking for the release lease for exactly them.
-      const answerId = randomUUID(), contentDigest = messageContentDigest("answer", text, { attachments, buttonsDigest: buttonsDigest(buttons) });
+      const answerId = randomUUID(), contentDigest = messageContentDigest("answer", text, { reaction, attachments, buttonsDigest: buttonsDigest(buttons) });
       this.options.db.prepare("UPDATE hub_representative_questions SET answer=? WHERE id=?").run(JSON.stringify({ answerId, contentDigest }), row.id);
       live();
       const request: HubAuthorizationRequest = { messageId: row.message_id, operationId: randomUUID(), exposureRevision: row.revision, phase: "release-answer", answer: { answerId, contentDigest } };
       const releaseLease = await this.options.authorize(request);
       live();
       if (buttons && (!buttonLink?.current() || this.options.link() !== buttonLink || !buttonLink.features?.has("buttons-v1"))) throw new HubProtocolError("stale");
-      const answer: HubAnswer = validated(answerSchema, { messageId: row.message_id, answerId, text, contentDigest, releaseLease,
+      const answer: HubAnswer = validated(answerSchema, { messageId: row.message_id, answerId, text, contentDigest, releaseLease, ...(reaction ? { reaction } : {}),
         ...(attachments?.length ? { attachments } : {}), ...(buttons ? { buttons } : {}) });
       // Required audit BEFORE anything is saved or disclosed: its failure stops the release (held, nothing sent).
       this.auditRequired(row, "representative.release", "completed");
