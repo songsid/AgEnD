@@ -289,7 +289,7 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
   it("M-5863: signing out, revoking a grant and stopping sharing go through without their records; signing in doesn't", async () => {
     rig = await s3bRig();
     const { a, o, roomId, grant, e } = await world(rig);
-    const ask = () => rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "x" });
+    const ask = () => rig!.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "x" });
     rig.setAuditFails(true, "grant.revoked"); await rig.fixtureRevokeGrant(o, grant.id, 1);
     rig.setAuditFails(false); expect((await ask()).status).toBeGreaterThanOrEqual(400);
     rig.setAuditFails(true, "exposure.frozen"); await rig.fixtureFreeze(o, e.id, 1);
