@@ -18,7 +18,7 @@ import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit, retireAn
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
 import { withUsageCause } from "./vendor-attempts.js";
-import { sameUsageStore, unavailableUsageCards, agyLoginKey, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { isAgyCapRow, sameUsageStore, unavailableUsageCards, agyLoginKey, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -117,7 +117,7 @@ function readUntil(row: ProviderUsage, running: ReadonlySet<string> | undefined)
   const read = row.read;
   if (!read || (read.source !== "service" && read.source !== "signin") ||
       read.result === "waiting" || read.result === "busy" || row.transient) return 0;
-  if (row.errorI18n?.key === "usage.error.agy_cap" || row.hintI18n?.key === "usage.error.agy_cap") {
+  if (isAgyCapRow(row)) {
     return getProviderRateLimit(row.id.toLowerCase())?.resetsAtMs ?? 0;
   }
   const at = Date.parse(read.completedAt);
@@ -464,6 +464,15 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
   };
 }
 
+function sameAgyPlan(p: ProviderUsage, now: number): string | undefined {
+  const good = lastGood.get(p.id);
+  if (!good || !good.provider.plan || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return undefined;
+  if (p.id.split(":")[0] === antigravityCapKey(null)
+    && (!good.agyStore || good.agyStore !== p[agyStoreStamp])
+    && (!good.agyLogin || good.agyLogin !== p[agyLoginKey])) return undefined;
+  return good.provider.plan;
+}
+
 function signedOutClaudeProfile(row: ProviderUsage): boolean {
   const key = row.hintI18n?.key;
   return key === "usage.hint.claude_profile_signed_out" || key === "usage.hint.claude_profile_signed_out_chat";
@@ -512,6 +521,13 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
       if (lastGood.delete(p.id)) changed = true;
       return p;
     }
+    // A real Antigravity account cap is live and authoritative: show it as its
+    // own binding 100% window, never under stale cached numbers, never
+    // overwriting lastGood or writing a synthetic quota-history point.
+    if (isAgyCapRow(p)) {
+      const plan = p.plan ?? sameAgyPlan(p, now);
+      return plan && plan !== p.plan ? { ...p, plan } : p;
+    }
     if (p.status === "ok" && p.metrics.length > 0) {
       lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp], ...(p[agyLoginKey] ? { agyLogin: p[agyLoginKey] } : {}) });
       readRuns.set(p.id, { okAt: monoNow() });
@@ -529,11 +545,6 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
     // the same in-memory grant and seat checks as a failed usage-sign-in GET.
     if (p.hintI18n?.key === "usage.hint.claude_token_waiting" && p.profile && !p.recordOnly) {
       return lastKnown({ ...p, via: "usage-signin" }, now, "transient", {}) ?? p;
-    }
-    // A pane cap is authoritative, even when the bucket API last said 0%.
-    // Its localized reset must survive the generic "rate limited" matcher.
-    if (p.errorI18n?.key === "usage.error.agy_cap") {
-      return lastKnown(p, now, "error", { hint: p.error, hintI18n: p.errorI18n }) ?? p;
     }
     // Only an actual failed read starts or continues the quiet window.
     const quiet = () => quietFailure(p.id);
@@ -1407,16 +1418,35 @@ function resetSuffix(resetsAt?: string | null): string {
 }
 
 export { USAGE_KEYS_GENERATION, usageKeysGeneration } from "./key-generation.js";
-/** The payload as a page of `generation` reads it: provider-level references it has no text for are dropped (a copy). */
+function metricKnownTo(m: UsageMetric, generation: number): boolean {
+  return usageRefKnownTo(m.labelI18n, generation) && usageRefKnownTo(m.pool?.labelI18n, generation);
+}
+function metricForKeys(m: UsageMetric, generation: number): UsageMetric {
+  if (metricKnownTo(m, generation)) return m;
+  const { labelI18n, pool, ...rest } = m;
+  return {
+    ...rest,
+    ...(usageRefKnownTo(labelI18n, generation) && labelI18n ? { labelI18n } : {}),
+    ...(pool ? { pool: usageRefKnownTo(pool.labelI18n, generation) ? pool : { label: pool.label } } : {}),
+  };
+}
+/** The payload as a page of `generation` reads it: provider- and metric-level references it has no text for are dropped (a copy). */
 export function usagePayloadForKeys<T extends { providers: ProviderUsage[] }>(payload: T, generation: number): T {
   if (generation >= USAGE_KEYS_GENERATION) return payload;
-  if (payload.providers.every(p => usageRefKnownTo(p.errorI18n, generation) && usageRefKnownTo(p.hintI18n, generation))) return payload;
+  const rowKnown = (p: ProviderUsage) =>
+    usageRefKnownTo(p.errorI18n, generation) && usageRefKnownTo(p.hintI18n, generation) && p.metrics.every(m => metricKnownTo(m, generation));
+  if (payload.providers.every(rowKnown)) return payload;
   return {
     ...payload,
     providers: payload.providers.map(p => {
-      if (usageRefKnownTo(p.errorI18n, generation) && usageRefKnownTo(p.hintI18n, generation)) return p;
-      const { errorI18n, hintI18n, ...rest } = p;
-      return { ...rest, ...(usageRefKnownTo(errorI18n, generation) && errorI18n ? { errorI18n } : {}), ...(usageRefKnownTo(hintI18n, generation) && hintI18n ? { hintI18n } : {}) };
+      if (rowKnown(p)) return p;
+      const { errorI18n, hintI18n, metrics, ...rest } = p;
+      return {
+        ...rest,
+        metrics: metrics.every(m => metricKnownTo(m, generation)) ? metrics : metrics.map(m => metricForKeys(m, generation)),
+        ...(usageRefKnownTo(errorI18n, generation) && errorI18n ? { errorI18n } : {}),
+        ...(usageRefKnownTo(hintI18n, generation) && hintI18n ? { hintI18n } : {}),
+      };
     }),
   };
 }

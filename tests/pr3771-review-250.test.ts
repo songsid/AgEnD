@@ -270,13 +270,17 @@ describe("P2-6: the individual quota cap is kept on the account the agent was la
     const { attach } = lifecycle({ a: "work", b: null });
     hit(attach("a"), "a");
     expect(getProviderRateLimit("antigravity:work")).not.toBeNull(); expect(getProviderRateLimit("antigravity")).toBeNull();
-    expect(await fetchAntigravityUsage(w.home("work"), { profile: "work" })).toMatchObject({ status: "error", errorI18n: { key: "usage.error.agy_cap" } });
-    expect((await fetchAntigravityUsage()).status).not.toBe("error");                          // the default's own row: no cap, its numbers
+    expect(await fetchAntigravityUsage(w.home("work"), { profile: "work" })).toMatchObject({
+      status: "ok", metrics: [expect.objectContaining({ labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding" })],
+    });
+    expect((await fetchAntigravityUsage()).metrics[0]?.labelI18n?.key).not.toBe("usage.metric.agy_account_cap"); // the default's own row: no cap, its numbers
     clearProviderRateLimitsForTests();
     hit(attach("b"), "b");
     expect(getProviderRateLimit("antigravity")).not.toBeNull(); expect(getProviderRateLimit("antigravity:work")).toBeNull();
-    expect(await fetchAntigravityUsage()).toMatchObject({ status: "error", errorI18n: { key: "usage.error.agy_cap" } });
-    expect((await fetchAntigravityUsage(w.home("work"), { profile: "work" })).status).not.toBe("error");
+    expect(await fetchAntigravityUsage()).toMatchObject({
+      status: "ok", metrics: [expect.objectContaining({ labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding" })],
+    });
+    expect((await fetchAntigravityUsage(w.home("work"), { profile: "work" })).metrics[0]?.labelI18n?.key).not.toBe("usage.metric.agy_account_cap");
   });
   it("a profile change while the OLD agent still runs: its cap goes to the account it was launched with, not the one the configuration names now", () => {
     const { attach, current } = lifecycle({ a: "work" });

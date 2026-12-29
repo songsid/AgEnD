@@ -406,11 +406,14 @@ export function accountUsage(backend: string, provider: { metrics?: ReadonlyArra
   return groups.size ? { groups: [...groups.values()], ...(marked ? { stale: true as const } : {}), ...(staleInfo ? { staleInfo } : {}) } : undefined;
 }
 
-/** #4957: the view as a page of key `generation` reads it (see usage/key-generation.ts): a stale row's reference that page has no
- * text for is dropped, so it shows the row's own hint. A copy when anything is dropped; otherwise the view itself. */
+/** #4957: the view as a page of key `generation` reads it (see usage/key-generation.ts): a stale row's reference or a
+ * pool label reference that page has no text for is dropped, so it shows the row's own hint or pool label. A copy when
+ * anything is dropped; otherwise the view itself. */
 export function accountsViewForKeys(view: AccountsView, generation: number): AccountsView {
   if (generation >= USAGE_KEYS_GENERATION) return view;
-  const unknown = (row: AccountRow) => !usageRefKnownTo(row.usageStaleInfo?.hintI18n, generation);
+  const staleUnknown = (row: AccountRow) => !usageRefKnownTo(row.usageStaleInfo?.hintI18n, generation);
+  const poolUnknown = (row: AccountRow) => (row.usageGroups ?? []).some(g => !usageRefKnownTo(g.pool?.labelI18n, generation));
+  const unknown = (row: AccountRow) => staleUnknown(row) || poolUnknown(row);
   if (!view.clis.some(cli => cli.rows.some(unknown))) return view;
   return {
     ...view,
@@ -418,8 +421,16 @@ export function accountsViewForKeys(view: AccountsView, generation: number): Acc
       ...cli,
       rows: cli.rows.map(row => {
         if (!unknown(row)) return row;
-        const { hintI18n: _dropped, ...info } = row.usageStaleInfo!;
-        return { ...row, usageStaleInfo: info };
+        const next: AccountRow = { ...row };
+        if (staleUnknown(row) && row.usageStaleInfo) {
+          const { hintI18n: _dropped, ...info } = row.usageStaleInfo;
+          next.usageStaleInfo = info;
+        }
+        if (poolUnknown(row) && row.usageGroups) {
+          next.usageGroups = row.usageGroups.map(g => g.pool && !usageRefKnownTo(g.pool.labelI18n, generation)
+            ? { ...g, pool: { label: g.pool.label } } : g);
+        }
+        return next;
       }),
     }),
   };

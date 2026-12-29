@@ -1162,11 +1162,17 @@ function bindUsageStore(p: UsageProvider): (() => boolean) | undefined {
   return () => stamp === usageFileStamp(file) && (!wal || before === usageFileStamp(wal));
 }
 
+/** True when a row represents the CLI-observed Antigravity account cap overlay (live binding window or legacy error key). */
+export function isAgyCapRow(row: Pick<ProviderUsage, "metrics" | "errorI18n" | "hintI18n">): boolean {
+  return row.errorI18n?.key === "usage.error.agy_cap"
+    || row.hintI18n?.key === "usage.error.agy_cap"
+    || row.metrics.some(m => m.labelI18n?.key === "usage.metric.agy_account_cap");
+}
+
 export function sameUsageStore(row: ProviderUsage, now: number): boolean {
   if (row.id === "antigravity" || row.id.startsWith("antigravity:")) {
     // The pane cap is local and overrides even a fresh service reading.
-    if (getProviderRateLimit(row.id.toLowerCase(), now) || row.errorI18n?.key === "usage.error.agy_cap"
-      || row.hintI18n?.key === "usage.error.agy_cap") return false;
+    if (getProviderRateLimit(row.id.toLowerCase(), now) || isAgyCapRow(row)) return false;
   }
   if (row.id === "claude" || row.id.startsWith("claude:")) {
     if (claudeSubscriptionSuppressed(getAgendHome(), row.profile ?? null)) {
@@ -1335,13 +1341,18 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
   // named account's), and this row reads its own account's key only. A row asked for a folder without saying which account it is (no `scope.profile`) has none to read: never another account's.
   const capAlert = storeHome && !scope.profile ? null : getProviderRateLimit(antigravityCapKey(storeHome ? scope.profile : null));
   if (capAlert) {
-    const hoursLeft = Math.max(1, Math.round((capAlert.resetsAtMs - Date.now()) / 3_600_000));
-    const resetText = hoursLeft >= 48 ? `${Math.round(hoursLeft / 24)}d` : `${hoursLeft}h`;
     return {
-      status: "error",
-      error: `Individual cap reached. Resets in about ${resetText}.`,
-      errorI18n: i18n("usage.error.agy_cap", resetText),
-      metrics: [],
+      status: "ok",
+      metrics: [{
+        label: "Account cap",
+        labelI18n: i18n("usage.metric.agy_account_cap"),
+        pool: { label: "Account cap", labelI18n: i18n("usage.metric.agy_account_cap") },
+        type: "percent",
+        used: 100,
+        resetsAt: new Date(capAlert.resetsAtMs).toISOString(),
+        note: "binding",
+        noteI18n: i18n("usage.note.binding"),
+      }],
     };
   }
 
