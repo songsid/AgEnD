@@ -670,7 +670,7 @@ describe("a room on the page", () => {
       // A room's own line (created …): no message tools, Copy included (Lumen).
       expect([...pg.root.querySelectorAll(".hub-room-page .thread .status-line")].every((el: any) => !el.querySelector(".msg-tools"))).toBe(true);
       expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "You")).not.toHaveLength(0);
-      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")!.textContent).toContain("seen only by people in the room");
+      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")).toBeNull();   // I have written here (M-5893)
       // The working bar: who is on an answer now (project-helper's answer row arrives, still being worked on), worded by
       // workingLine() (S-148); none before it.
       expect(pg.root.querySelector(".hub-room-page .work-bar.working")).toBeNull();
@@ -841,8 +841,7 @@ describe("a room on the page", () => {
       expect([...col.children].map((n: any) => n.className.split(" ")[0])).toEqual(["work-bar", "composer-box", "composer-row"]);
       // Four of the agents its @all asked are paused or away (M-5466).
       expect(col.querySelector(".work-bar .lbl")!.textContent).toBe("4 agents can't answer right now. They get the question when they're back.");
-      expect(col.querySelector(".composer-row .hint.hub-room-hint")!.textContent).toBe("Messages with no @agent are seen only by people in the room; agents will not answer.");
-      expect(col.querySelector(".composer-box .hub-room-hint")).toBeNull();
+      expect(col.querySelector(".hub-room-hint")).toBeNull();   // I have written here (M-5893)
       expect(pg.document.activeElement).toBe(col.querySelector("textarea"));
     } finally { restore(); }
   });
@@ -908,11 +907,11 @@ describe("a room on the page", () => {
       expect([page.getAttribute("data-width"), (globalThis as any).localStorage.getItem("agend_hub_chat_wide")]).toEqual([null, null]);
     } finally { restore(); }
   });
-  it.each([["en", "Enter to send · Shift+Enter for a new line"], ["zh-TW", "Enter 送出 · Shift+Enter 換行"]])("M-3311 (3): under the box, the Fleet chat's Enter hint (%s), then the room's @agent hint", async (lang, hint) => {
+  it.each([["en", "Enter to send · Shift+Enter for a new line"], ["zh-TW", "Enter 送出 · Shift+Enter 換行"]])("M-3311 (3): under the box, the Fleet chat's Enter hint (%s), and no @agent hint once I have written in the room (M-5893)", async (lang, hint) => {
     const { pg, restore } = await roomPage("room-weekly", lang);
     try {
       const hints = [...pg.root.querySelectorAll(".hub-room-page .composer-row .hint")].map((h: any) => h.textContent);
-      expect(hints).toEqual([hint, (await import("/ui/js/hub-room-strings.js") as any).hroom("composerHint")]);
+      expect(hints).toEqual([hint]);
     } finally { restore(); }
   });
   it.each(["en", "zh-TW"])("M-3311 (4): a phone's room header is one row — text size and Notify move into ⋯ (%s); no Full width there", async (lang) => {

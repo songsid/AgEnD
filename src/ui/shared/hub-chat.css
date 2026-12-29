@@ -260,6 +260,17 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
   .hub-chat[data-width="full"] .thread, .hub-chat[data-width="full"] .dock-col { max-width: none; }
 }
+/* M-5893 (Lumen): a reply ends with its text. Its Copy sits at the right end of the name's row, not in a row of its own, and
+   there are 16px between the last message and the box. The Hub only, for now: without `.hub-room-page` these rules are the
+   Fleet chat's too. */
+.hub-room-page .thread { padding-block-end: var(--s-4); }
+.hub-room-page .msg.agent:not(.msg-person) > .msg-tools { position: absolute; inset-block-start: calc(-1 * var(--s-1)); inset-inline-end: 0; margin: 0; padding: 0; }
+.hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .meta { padding-inline-end: var(--s-7); }
+.hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .msg-actions { right: var(--s-7); }
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools { inset-block-start: calc(-1 * var(--s-3)); inset-inline-end: calc(-1 * var(--s-3)); }
+  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; }
+}
 .composer-row.hub-hints { flex-wrap: wrap; gap: var(--s-2); }
 .composer-row.hub-hints .hub-room-hint { order: -1; margin-inline-end: auto; }
 .composer-row.hub-hints > .hint { flex-shrink: 0; max-width: 100%; }
@@ -304,12 +315,25 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 /* Keep the active line tall enough for Withdraw. Long agent names may take another
    line, even if a Fleet chat loaded its fixed-height work bar in the same tab. */
 .hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
-.hub-dock .work-bar .lbl { white-space: normal; text-wrap: balance; }
+.hub-dock .work-bar .lbl { white-space: normal; }
 .hub-dock .work-bar .elapsed { flex: none; }
-/* M-5370 (Lumen): the waiting question's quote goes on a line of its own under the sentence, at every width (a split pane
-   is as narrow as a phone): beside it, the quote and Withdraw left the sentence no room. The quote is what gets cut. */
-.hub-dock .work-bar:has(> .note:not(:empty)) { flex-wrap: wrap; align-content: center; row-gap: 0; padding-block-end: var(--s-1); }
-.hub-dock .work-bar > .note:not(:empty) { order: 1; flex: 0 0 100%; padding-inline-start: calc(8px + var(--s-2)); }
+/* M-5893 (Lumen): a room's row above the box is one line at every width. Its parts are laid out as if they could wrap, in a
+   box one line high: a part that finds no place goes to the second line and isn't seen, the last one first. Only the
+   sentence itself is cut, and there the agent's name before what is said of it. Pressed (.open), all of it shows. */
+.hub-dock .hub-status { align-items: center; }
+.hub-dock .hub-status-toggle { flex: 1 1 auto; min-width: 0; min-block-size: inherit; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--r-sm); }
+.hub-dock .hub-status-line { display: flex; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; column-gap: var(--s-2); line-height: var(--s-5); max-block-size: var(--s-5); overflow: hidden; }
+.hub-dock .hub-status .lbl { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: pre; }
+.hub-dock .hub-status-name { flex: 0 1000 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.hub-dock .hub-status-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hub-dock .hub-status-part { flex: none; white-space: nowrap; color: var(--text-2); }
+.hub-dock .hub-status .note { flex: 1 1 10em; min-width: 0; margin: 0; line-height: inherit; }
+.hub-dock .hub-status.open { align-items: flex-start; padding-block: var(--s-2); }
+.hub-dock .hub-status.open > .pulse { margin-block-start: var(--s-2); }
+.hub-dock .hub-status.open .hub-status-toggle { min-block-size: 0; }
+.hub-dock .hub-status.open .hub-status-line { max-block-size: none; }
+.hub-dock .hub-status.open .lbl { display: block; white-space: normal; }
+.hub-dock .hub-status-more { display: flex; flex-direction: column; color: var(--text-2); line-height: var(--s-5); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
 }
@@ -322,9 +346,6 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
   .hub-dock .work-bar .lbl { flex: 0 1 auto; }
   .hub-dock .work-bar .btn-stop { margin-left: 0; }
 }
-/* S-679: an agent that left the last questions unanswered, right over the box: read before the next one is asked. */
-.hub-dock .hub-room-silent { margin: 0; padding: 0 var(--s-2); color: var(--text); line-break: strict; overflow-wrap: anywhere; text-wrap: pretty; }
-.hub-dock .hub-room-silent:is(:lang(zh), :lang(ja), :lang(ko)) { word-break: auto-phrase; }
 .hub-dock .work-bar .btn-stop .icon { display: none; }
 .hub-dock .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }
 

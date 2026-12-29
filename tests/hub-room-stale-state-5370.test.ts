@@ -308,10 +308,4 @@ describe("the room page", () => {
     i18n.setLang("zh-TW", { store: false });
     try { expect(current.rateStopOver(stop("s1", "rate", { retryAt }).system)).toBe("Notes 當時發言太頻繁，這個 @ 沒有送出。"); } finally { i18n.setLang("en", { store: false }); }
   });
-
-  it("the waiting question's quote has a line of its own under the sentence, so neither it nor Withdraw squeezes the sentence (hub-chat.css)", () => {
-    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
-    expect(css).toMatch(/\.hub-dock \.work-bar:has\(> \.note:not\(:empty\)\) \{ flex-wrap: wrap;/);
-    expect(css).toMatch(/\.hub-dock \.work-bar > \.note:not\(:empty\) \{ order: 1; flex: 0 0 100%;/);
-  });
 });
