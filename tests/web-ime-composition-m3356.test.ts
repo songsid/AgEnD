@@ -204,6 +204,19 @@ describe("M-3356 (#4208 review): the quote's composition guard never sticks, and
     r.selectionChange();
     expect(r.checks(), "after the focus left").toBe(1);
   });
+  it("M-5877: the IME going on after the lost focus, with no new start: no selection check until its commit", async () => {
+    const r = await quote();
+    fire(r.box, "compositionstart", { data: "" }); fire(r.box, "focusout"); fire(r.box, "focusin");
+    fire(r.doc, "selectionchange"); vi.advanceTimersByTime(50);                       // the caret back in the box: a check waits
+    for (let i = 0; i < 2; i++) {
+      fire(r.box, "input", { isComposing: true, inputType: "insertCompositionText" }); vi.advanceTimersByTime(160);
+      r.selectionChange();
+    }
+    expect(r.checks(), "while the IME goes on").toBe(0);
+    fire(r.box, "input", { isComposing: true, inputType: "insertFromComposition" });   // perhaps no compositionend after it
+    r.selectionChange();
+    expect(r.checks(), "after its commit").toBe(1);
+  });
   it("a composer re-rendered mid-composition: the old box's compositionend still ends it", async () => {
     const r = await quote();
     const old = r.box;

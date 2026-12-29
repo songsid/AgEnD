@@ -200,14 +200,17 @@ describe("M-5877: a composition the lost focus ended holds no key back", () => {
     await type(box, "@");
     fire(box, "compositionstart"); fire(box, "blur"); await settle(3);
     // Reading the selection while an IME composes makes iOS redraw its candidate bar (M-3356).
-    let reads = 0; const at = box.selectionStart;
-    Object.defineProperty(box, "selectionStart", { configurable: true, get() { reads++; return at; }, set() {} });
+    let reads = 0; const at = box.selectionStart, ends = ["selectionStart", "selectionEnd"];
+    for (const k of ends) Object.defineProperty(box, k, { configurable: true, get() { reads++; return at; }, set() {} });
+    // The first key can come before any input says the IME went on: its own flag or 229 is enough.
+    fire(box, "keydown", { key: "Unidentified", isComposing: false, keyCode: 229 });
+    fire(box, "keydown", { key: "Process", isComposing: true, keyCode: 0 });
     fire(box, "beforeinput", { isComposing: true, inputType: "insertCompositionText" });
-    fire(box, "input", { isComposing: true, inputType: "insertCompositionText" });
-    expect(reads).toBe(0);
-    delete box.selectionStart; box.selectionStart = at; await settle(3);
+    fire(box, "input", { isComposing: true, inputType: "insertCompositionText" }); await settle(3);
     fire(box, "keydown", { key: "ArrowDown", isComposing: false, keyCode: 40 }); await settle(3);
+    expect(reads, "the selection read while the IME goes on").toBe(0);
     expect(chosen(pg), "still the IME's").toBe("@All agents");
+    for (const k of ends) { delete box[k]; box[k] = at; }
     fire(box, "input", { isComposing: true, inputType: "insertFromComposition" }); await settle(3);
     fire(box, "keydown", { key: "ArrowDown", isComposing: false, keyCode: 40 }); await settle(3);
     expect(chosen(pg), "committed").toBe("@Room assistant");
