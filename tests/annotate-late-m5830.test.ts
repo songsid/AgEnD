@@ -5,15 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-const css = vi.hoisted(() => ({ ready: [] as Array<() => void> }));                         // the last step before the editor shows, answered by the test
-vi.mock("../src/ui/shared/image-annotate.js", async () => {
-  const { h } = await import("./helpers/app-harness.js");
-  return { annotateV1: true, AnnotateEditor: ({ name }: { name: string }) => h("div", { class: "fake-editor" }, name), annotateCssReady: () => new Promise<void>((done) => css.ready.push(done)) };
-});
+const css = vi.hoisted(() => ({ ready: [] as Array<() => void> })), draw = vi.hoisted(() => ({ h: null as any }));   // css.ready: the last step before the editor shows, answered by the test
+vi.mock("../src/ui/shared/image-annotate.js", () => ({                                      // there at once: a second import() of a mock still on its way gets the real module
+  annotateV1: true, AnnotateEditor: ({ name }: { name: string }) => draw.h("div", { class: "fake-editor" }, name), prepareAnnotate: () => {}, annotateCssReady: () => new Promise<void>((done) => css.ready.push(done)),
+}));
 let p: AppPage, lb: any;
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms), at = (sel: string) => p.root.querySelector(sel) as any;
 beforeEach(async () => {
-  css.ready.length = 0; p = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); lb = await import("/assets/image-lightbox.js" as string);
+  css.ready.length = 0; draw.h = h; p = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); lb = await import("/assets/image-lightbox.js" as string);
   const links = ["0", "1"].map((n) => { const a = p.document.createElement("a"); a.setAttribute("href", `/ui/file/${n.repeat(32)}`); return a; });
   lb.openLightbox(links, links[0], { targets: [{ key: "self", label: "Quote", quote: () => true }], notice: () => {} });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
