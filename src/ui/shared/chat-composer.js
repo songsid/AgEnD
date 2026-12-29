@@ -92,6 +92,9 @@ export const COMPOSER_ROW_MEDIA = ["(max-width: 899px), (pointer: coarse) and (m
 /** A coarse pointer (a phone, a tablet): Enter makes a new line there and the box says "enter" to the keyboard. */
 export const touchScreen = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
+/** How long after a send its button takes no tap as Stop, in ms: longer than a double tap. */
+const DOUBLE_TAP_MS = 600;
+
 /**
  * The composer's row. `value`: the draft; `onValue(text)`: the draft changed (never while composing). `placeholder`: the
  * words drawn in the empty box (also its accessible name). `inputRef`: the caller's ref to the box (focus, undo).
@@ -134,6 +137,13 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
   const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
+  // M-5887: a send can turn this very button into Stop (the Hub's: Withdraw) under the finger. The second tap of a double tap
+  // is still the send's; a tap meant for Stop comes later.
+  const sentAt = useRef(-Infinity);
+  const onSendClick = (e) => {
+    if (!send.stop) sentAt.current = performance.now(); else if (performance.now() - sentAt.current < DOUBLE_TAP_MS) return;
+    send.onClick?.(e);
+  };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
       ${attach && (secret || firstReply) && attach.disabled !== true && Menu.triggerIdVersion === 1
@@ -161,7 +171,7 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${/* M-3115: `send.stop` — the button stops the reply instead (a phone's empty box while the agent works). */ ""}
       <button id=${ids.sendBtn || "sendBtn"} type="button" class=${`btn btn-primary btn-send${send.stop ? " is-stop" : ""}`} hidden=${send.hidden} disabled=${send.disabled}
         onMouseDown=${(e) => e.preventDefault()}
-        aria-label=${send.label} title=${send.title || send.label} onClick=${send.onClick}><${Icon} name=${send.stop ? "stop" : "send"} size=${16} /><span class="send-label">${send.label}</span></button>
+        aria-label=${send.label} title=${send.title || send.label} onClick=${onSendClick}><${Icon} name=${send.stop ? "stop" : "send"} size=${16} /><span class="send-label">${send.label}</span></button>
     </div>`;
 }
 
