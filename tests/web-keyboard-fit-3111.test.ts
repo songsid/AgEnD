@@ -715,6 +715,38 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await wait(1200); await settle();
     expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
   });
+  // Prism #6142: after a turn, the stand-in for a keyboard iOS doesn't report (M-4054) must end with the first real reading,
+  // a composition open or not; else it stood where the keyboard had been. Each in both shells.
+  describe.each([["the Fleet page", false], ["the Hub", true]] as const)("%s, turned", (_name, hub) => {
+    const turned = async () => { const t = await phone({ standalone: true, hub }); await turn(t.vv, t.pg, 844, 390); await wait(50); await turn(t.vv, t.pg, 390, 844); await wait(50); return { ...t, box: t.pg.root.querySelector("#box") as any }; };
+    const stand = `${844 - Math.round(844 * 0.43)}px`;
+    it("before the focus; the composition starts before the keyboard's first reading and never ends: the keyboard gone, the whole screen", async () => {
+      const t = await turned();
+      await t.focus(); fire(t.box, "compositionstart"); await wait(100);
+      t.vv.height = 446; t.vv.emit("resize"); await wait(900); await settle();
+      expect(t.vars()[0]).toBe("446px");
+      t.vv.height = 844; t.vv.emit("resize"); await wait(2000); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+    });
+    it("before the focus, and no reading ever comes: the stand-in stays, a composition open or started under it", async () => {
+      const t = await turned();
+      await t.focus(); fire(t.box, "compositionstart"); await wait(1600); await settle();
+      expect(t.vars()[0], "started before the stand-in").toBe(stand);
+      fire(t.box, "compositionend"); await wait(400); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([true, stand]);
+      fire(t.box, "compositionstart"); await wait(1200); await settle();
+      expect([t.kb(), t.vars()[0]], "started under it").toEqual([true, stand]);
+    });
+    it("mid-composition, which never ends: the keyboard gone, the whole screen, and no keyboard left on", async () => {
+      const t = await phone({ standalone: true, hub }), box = t.pg.root.querySelector("#box") as any;
+      await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+      fire(box, "compositionstart");
+      t.vv.width = 844; t.vv.height = 205; t.pg.window.innerHeight = 390; t.vv.emit("resize"); await wait(500); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([true, "205px"]);
+      t.vv.height = 390; t.vv.emit("resize"); await wait(1500); await settle();
+      expect([t.kb(), t.vars()[0]]).toEqual([false, "390px"]);
+    });
+  });
   it("a full-height reading that comes and goes while composing still moves nothing", async () => {
     const t = await phone({ standalone: true });
     const box = t.pg.root.querySelector("#box") as any;
