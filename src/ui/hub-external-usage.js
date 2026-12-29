@@ -66,7 +66,7 @@ register("hubExternalUsage", {
     spike_cap_hit: "已達 Hub 全域上限（每小時 {0} 封）：外部驗證碼寄信已暫停。如果這是正常用量，可以在下方調高上限。",
     spike_codes_sent: "{0}：過去 1 小時寄出 {1} 封驗證碼。",
     spike_unknown_names: "{0}：過去 1 小時有 {1} 次查無此帳號的要求。",
-    spike_rate_limited: "{0}：過去 1 小時有 {1} 次被限速。如果持續發生，可以在通道或反向代理加上限速規則。",
+    spike_rate_limited: "{0}：過去 1 小時有 {1} 次被限速。如果持續發生，可以在 Hub 前面的通道或轉發伺服器加上限速規則。",
     spike_codes_failed: "{0}：過去 1 小時有 {1} 次驗證或寄送失敗。",
     spike_limits_full: "{0}：過去 1 小時的訪客來源太多，部分訪客被要求稍後再試。",
     spike_limits_full_hub: "過去 1 小時的訪客來源太多，部分訪客被要求稍後再試。",
