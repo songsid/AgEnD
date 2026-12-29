@@ -16,7 +16,7 @@ On an external address with its switch on, a new browser gets one page: it asks 
 
 - **No `webAliasGates` key at all** is a Hub from before this feature. Its addresses are external and never chosen: same behaviour as before, plus one item in Needs you for each.
 - **Once the key exists, a listed address without a value counts as on.** Every save writes the whole key.
-- All three are in the sealed settings digest. A hand-edited file no longer matches, and an AgEnD that doesn't know the keys computes another digest. Either way the Hub doesn't start, so it never runs without its gate. The published 2.5.1-beta.10 was run against such a home and refuses it.
+- All three are in the sealed settings digest. A hand-edited file no longer matches, and an AgEnD that doesn't know the keys computes another digest. Either way the Hub doesn't start, so it never runs without its gate. The published 2.5.1-beta.10 and 2.5.0 were run against such a home and refuse it.
 - A new external address starts on. Without Hub email it can only be added as never chosen, by a button that says so. The server checks email when a save is prepared and again when it is made. A switch that is already on stays on when email goes away.
 - One address can't be in both lists, or move across in a single save.
 - Settings on the Hub's own computer is the only place to change them. Saves go through the sealed writer (`src/hub/settings-commit.ts`, op `web-addresses`, journal v6). A v5 journal left by an older AgEnD is still finished. A save from a page older than the two lists is refused as `stale`.
