@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "linux")("owned TCP refusal probe", () => {
   });
 });
 
-function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
+function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
   const reports: { code: string; detail: string }[] = [];
   const directories: { bindPassword: string }[] = [];
   const create = createHubServerFactory({
@@ -477,7 +477,7 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
     for (const h of [bare, hub]) sealFixtureHub(h, { ...h.config.hub, webAliases: [OUT], webAliasGates: { [OUT]: "on" }, webInternal: ["https://office.example.test"] });
     await expect(factory(bare.home, fakeHttp().entry).create(bare.config.hub, () => true)).rejects.toThrow(/device gate/);
     let gate: { emailReady(): boolean } | undefined;
-    const outside: string[] = [], service = await factory(hub.home, await import("../src/hub/runtime.js").then(m => m.S3B_HTTP_ENTRY()), { deviceGateReady: g => { gate = g; return () => { gate = undefined; }; }, internalAddressFromOutside: at => { outside.push(at); } } as never).create(hub.config.hub, () => true);
+    const outside: string[] = [], service = await factory(hub.home, await import("../src/hub/runtime.js").then(m => m.S3B_HTTP_ENTRY()), { deviceGateReady: g => { gate = g; return () => { gate = undefined; }; }, internalAddressFromOutside: at => { outside.push(at); } }).create(hub.config.hub, () => true);
     await service.start();
     const { connect: h2connect } = await import("node:http2"), session = h2connect(`https://127.0.0.1:${hub.webPort}`, { ca: hub.caPem, servername: "hub.example.test" });
     try {
