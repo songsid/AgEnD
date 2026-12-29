@@ -1,5 +1,7 @@
 /** Restricted ClassicBot rooms only. The caller owns the outbox connection and resolves identities. */
 import type Database from "better-sqlite3";
+import { RoomContactTurns, type RoomEvidence, type RoomFence } from "./room-contact-turns.js";
+import type { HumanAuthority } from "./authority/web-authority.js";
 import { randomUUID } from "node:crypto";
 import { contactPersonKey, type ContactStoredPolicy } from "./contact-auth-store.js";
 import type { ContactGrant, ContactPerson, ContactVerb } from "./contact-auth-types.js";
@@ -31,7 +33,10 @@ export interface RoomRequest extends RoomRoute {
 export interface RoomAuthority {
   current(route: RoomRoute): boolean;
   managesTarget(target: string, actor: ContactPerson): boolean;
-  fleetAdmin(source: string, actor: ContactPerson): boolean;
+}
+export interface RoomAdmissionAuthority extends RoomAuthority, RoomEvidence {
+  /** Check current fleet membership and revocation of the exact receipt (including its web session). */
+  fleetAdmin(source: string, actor: ContactPerson, proof: HumanAuthority): boolean;
 }
 export const ROOM_RULE_MS = 30 * 86_400_000;
 const routeKey = (r: RoomRoute) => JSON.stringify([r.source, r.sourceGeneration, r.target, r.targetGeneration]);
@@ -41,7 +46,9 @@ const live = (term: Pick<RoomTerm, "expiresAt" | "remainingUses">, now: number) 
 
 /** An entry has independent terms. Combining expiry, quota or verb sets would widen a migrated rule. */
 export class RoomContactRules {
+  private readonly turns: RoomContactTurns;
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+    this.turns = new RoomContactTurns(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS room_contact_entries_v1 (
         route TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL, revision INTEGER NOT NULL, terms TEXT NOT NULL
@@ -159,11 +166,15 @@ export class RoomContactRules {
   }
 
   /** The callback admits exactly one new operation on this connection. Exceptions roll back every debit. */
-  admit<T>(request: RoomRequest, auth: RoomAuthority, deliver: (ids: string[]) => T): T | undefined {
+  admit<T>(request: RoomRoute & { verb: ContactVerb; turn: RoomFence }, auth: RoomAdmissionAuthority,
+    deliver: (ids: string[]) => T): T | undefined {
     return this.db.transaction(() => {
-      const people = peopleOf(request);
-      if (!people.length || !auth.current(request)) return undefined;
-      if (people.every(p => auth.fleetAdmin(request.source, p))) return deliver([]);
+      if (!auth.current(request) || request.turn.instance !== request.source ||
+          request.turn.generation !== request.sourceGeneration) return undefined;
+      const writers = this.turns.writers(request.turn, auth, (proof, person) => auth.fleetAdmin(request.source, person, proof));
+      if (!writers?.length) return undefined;
+      const people = writers.filter(writer => !writer.admin).map(writer => writer.person);
+      if (!people.length) return deliver([]);
       const entry = this.read(request), now = this.now();
       const eligible = entry.terms.filter(t => live(t, now) && t.verbs.includes(request.verb)
         && auth.managesTarget(request.target, t.createdBy));

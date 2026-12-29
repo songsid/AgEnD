@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
-import { getHumanReceipt, type HumanReceiptRow } from "./human-delivery-receipts.js";
+import { receiptAuthority, type HumanAuthority } from "./authority/web-authority.js";
+import { getHumanReceipt, type HumanOrigin, type HumanReceiptRow } from "./human-delivery-receipts.js";
 import { contactPersonKey } from "./contact-auth-store.js";
 import type { ContactPerson } from "./contact-auth-types.js";
 
@@ -115,16 +116,30 @@ export class RoomContactTurns {
   }
 
   people(key: RoomFence, evidence: RoomEvidence): ContactPerson[] | null {
+    return this.writers(key, evidence)?.map(writer => writer.person) ?? null;
+  }
+
+  /** Keep the exemption separate from the serializable contact identity. Every input by that
+   * account must prove the same privilege. A later admin message cannot upgrade earlier input. */
+  writers(key: RoomFence, evidence: RoomEvidence, currentAdmin?: (authority: HumanAuthority, person: ContactPerson) => boolean) {
     return this.db.transaction(() => {
       const state = this.matches(key);
       if (!state || state.uncertain) return null;
       const rows = this.proven(key, evidence);
       if (!rows?.length) return null;
-      const people = new Map<string, ContactPerson>();
+      const people = new Map<string, { person: ContactPerson; admin: boolean }>();
       for (const row of rows) {
         const person = evidence.author(row);
         if (!person?.userId) return null;
-        people.set(contactPersonKey(person), person);
+        const id = contactPersonKey(person);
+        const origin = JSON.parse(row.origin_json) as HumanOrigin;
+        const proof = receiptAuthority(origin, row.authority_json);
+        const admin = people.get(id)?.admin !== false && proof.tier === "admin"
+          && (origin.platform === "web" ? proof.kind === "web-verified"
+            : proof.kind === "platform" && origin.platform === person.platform)
+          && proof.actor !== null && proof.actor.user_id === person.userId && proof.actor.adapter_id === person.adapterId
+          && currentAdmin?.(proof, person) === true;
+        people.set(id, { person, admin });
       }
       return [...people.values()];
     })();
