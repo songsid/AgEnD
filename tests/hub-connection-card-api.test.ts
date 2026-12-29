@@ -103,10 +103,19 @@ it("lets an unshared agent read only the current external links in its own conve
   const host: any = { hubAnswerTurns: new Map(), heldToOutsideRequest: () => false, hubExternalAddresses: externalAddresses,
     hubMemberPairingView: async () => ({ state: "paired", link: "online", externalAddresses, hub: { memberOrigin: "private" } }) };
   const read = () => FleetManager.prototype.hubPolicyTool.call(host, "general", "read", { external_addresses: true }, () => true);
+  // Before the daemon reports its turn, an empty map does not establish an owner conversation.
+  await expect(read()).rejects.toThrow("unavailable");
+  host.hubAnswerTurns.set("general", null);
   expect(await read()).toEqual({ external_addresses: externalAddresses });
   host.hubAnswerTurns.set("general", "turn");
   await expect(read()).rejects.toThrow("unavailable");
-  host.hubAnswerTurns.clear();
+  host.hubAnswerTurns.set("general", null);
+  const pending = read();
+  host.hubAnswerTurns.set("general", "new-turn");
+  await expect(pending).rejects.toThrow("unavailable");
+  host.hubAnswerTurns.set("general", null);
+  host.heldToOutsideRequest = () => null;
+  await expect(read()).rejects.toThrow("unavailable");
   host.heldToOutsideRequest = () => true;
   await expect(read()).rejects.toThrow("unavailable");
   host.heldToOutsideRequest = () => false;
