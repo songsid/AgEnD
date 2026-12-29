@@ -11,7 +11,7 @@ import type { HubMigration } from "./db.js";
 export const HUB_WEB_ALIASES_MAX = 4;   // the Hub address plus four: five in all (leader 12/10)
 
 export type HubWebAliasProblem = "not-a-list" | "too-many" | "invalid" | "trailing-dot" | "duplicate" | "hub-address" | "member-address" | "preview-address"
-  | "other-list" | "no-email" | "stopped" | "choice";   // M-5838
+  | "preview-host" | "other-list" | "no-email" | "stopped" | "choice";   // M-5838
 
 export class HubWebAliasError extends Error {
   constructor(readonly problem: HubWebAliasProblem, readonly alias?: string) { super(`hub.webAliases: ${problem}${alias ? ` (${alias})` : ""}`); }

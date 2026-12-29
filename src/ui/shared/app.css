@@ -5930,6 +5930,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-aliases .hub-verify-ask p { margin: 0; }
 .hub-web-aliases :is(.hub-address-add, .hub-verify-buttons) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .hub-web-aliases .hub-address-add { margin: var(--s-2) 0; }
+.hub-web-aliases .hub-preview-address { align-items: flex-end; }
+.hub-web-aliases .hub-preview-address > small { flex-basis: 100%; }
 .hub-web-aliases .hub-address-add .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .hub-web-aliases :is(.note, [role="status"], .err, .hub-verify-ask p) { text-wrap-style: pretty; }
 /* M-5838: registered browsers, a person's own and the administrators' list. Here, not in hub-signin.css: only the sign-in page loads that. */

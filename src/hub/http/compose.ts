@@ -2403,7 +2403,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
+      const authority = req.headers[":authority"];
+      const preview = deps.previewForHost?.(typeof authority === "string" ? authority : req.headers.host) ?? deps.preview;
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {
