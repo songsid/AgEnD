@@ -118,7 +118,7 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
     })]).then((Loaded) => { if (current()) setEditor(() => Loaded); }, (err) => { if (current()) setTrouble(isStaleModuleError(err) ? "stale" : "failed"); })
       .finally(() => { clearTimeout(timer); if (current()) setLoading(false); });
   };
-  useEffect(() => () => { wanted.current++; setLoading(false); setTrouble(null); }, [at]);
+  useLayoutEffect(() => () => { wanted.current++; setLoading(false); setTrouble(null); }, [at]);
   // M-3210: from the first to the last, no wrap — a chat's pictures are a line, not a ring.
   const step = (d) => setAt((n) => Math.min(items.length - 1, Math.max(0, n + d)));
   const atRef = useRef(at); atRef.current = at;

@@ -111,7 +111,7 @@ describe("the viewer offers 標註 only from a chat that can quote, and loads th
     expect(lightbox).toContain('const loadAnnotate = () => import("./image-annotate.js");');
     expect(lightbox).not.toMatch(/^import .*image-annotate/m);
     expect(lightbox).toMatch(/m\.annotateV1 === true/);
-    expect(lightbox).toMatch(/\.catch\(\(err\) => setTrouble\(isStaleModuleError\(err\) \? "stale" : "failed"\)\)/);
+    expect(lightbox).toMatch(/, \(err\) => \{ if \(current\(\)\) setTrouble\(isStaleModuleError\(err\) \? "stale" : "failed"\); \}\)/);
   });
   it("only the fleet chat passes targets (its composer, and the other pane's in split chat)", () => {
     expect(chat).toContain("openImage: (links, img) => openLightbox(links, img, annotateFor(name, img))");

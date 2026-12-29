@@ -70,8 +70,8 @@ describe("annotateCssReady (M-3168)", () => {
 describe("the viewer waits for it before showing the editor", () => {
   const lightbox = readFileSync(join(ROOT, "src/ui/shared/image-lightbox.js"), "utf8");
   it("setEditor runs after annotateCssReady settles; an older module without it still opens", () => {
-    expect(lightbox).toMatch(/Promise\.resolve\(typeof m\.annotateCssReady === "function" \? m\.annotateCssReady\(\) : null\)\.then\(\(\) => setEditor\(\(\) => m\.AnnotateEditor\)\)/);
-    expect(lightbox.match(/setEditor\(\(\) => m\.AnnotateEditor\)/g)).toHaveLength(1);   // no earlier, unstyled show
+    expect(lightbox).toMatch(/Promise\.resolve\(typeof m\.annotateCssReady === "function" \? m\.annotateCssReady\(\) : null\)\.then\(\(\) => m\.AnnotateEditor\);\s*\}\)\]\)\.then\(\(Loaded\) => \{ if \(current\(\)\) setEditor\(\(\) => Loaded\); \}/);
+    expect(lightbox.match(/setEditor\(\(\) => /g)).toHaveLength(1);   // no earlier, unstyled show
   });
   it("still nothing of the editor on a page load: the module is imported on the first 「標註」 only", () => {
     expect(lightbox).toContain('const loadAnnotate = () => import("./image-annotate.js");');
