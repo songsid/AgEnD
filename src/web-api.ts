@@ -122,7 +122,7 @@ import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
 import { sessionIdHash, tokenEpoch, type WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
 import { instanceTeams } from "./team-membership.js";
-import { OPERATOR, resolveQuickReplies, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
+import { OPERATOR, resolveQuickReplies, QUICK_REPLIES, QUICK_REPLIES_LIMIT, QUICK_REPLIES_HINT_DISMISSED, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
@@ -3924,7 +3924,9 @@ export function handleWebRequest(
     // are not its to hold.
     const status = !guest && url.searchParams.get("status") === "1" ? recentUiStatus(ctx) : null;
     const first = status ? { status, statusRev: statusRevision(status), cursor: ctx.webChatHistory?.pollCursor() ?? null, tickCursor: ctx.webChatHistory?.tickCursor() ?? null } : {};
-    json(res, 200, { messages, resendOwner: webPersonOf(req, url, ctx)?.voterKey ?? null, boot: ctx.webChatHistory?.boot ?? null, lastId: ctx.webChatHistory?.lastId ?? 0, ...first, ...(allHidden ? { allHidden: true } : {}) });
+    // M-5829 (#6100): 7-day typed human message count (capped at 10), for non-guest admins only (never guests).
+    const recentUserMessages = !guest && !linkRestricted(req, url, ctx) && ctx.webChatHistory ? ctx.webChatHistory.recentUserMessageCount(instance) : undefined;
+    json(res, 200, { messages, resendOwner: webPersonOf(req, url, ctx)?.voterKey ?? null, boot: ctx.webChatHistory?.boot ?? null, lastId: ctx.webChatHistory?.lastId ?? 0, ...first, ...(recentUserMessages !== undefined ? { recentUserMessages } : {}), ...(allHidden ? { allHidden: true } : {}) });
     return true;
   }
 
@@ -4855,9 +4857,9 @@ export function handleWebRequest(
       const now = prefsViewer(req, url, ctx);
       if (!now?.canWrite) { refuse(now); return; }
       if (now.person !== first.person || now.epoch !== first.epoch || now.via !== first.via) { json(res, 409, { error: "prefs_person_changed" }); return; }
-      // #5444 / M-4755: a temporary (unnamed) link may use quick replies but never change them: neither a list nor the
-      // fleet-wide limit, alone or inside a mixed patch. One check for both keys.
-      if (parsed.patch.has(QUICK_REPLIES) || parsed.patch.has(QUICK_REPLIES_LIMIT)) {
+      // #5444 / M-4755 / M-5829: a temporary (unnamed) link may use quick replies but never change them, their limit,
+      // or their one-time suggestion hint dismissal, alone or inside a mixed patch.
+      if (parsed.patch.has(QUICK_REPLIES) || parsed.patch.has(QUICK_REPLIES_LIMIT) || parsed.patch.has(QUICK_REPLIES_HINT_DISMISSED)) {
         const link = gatewayRequestContext(req);
         if (link && !link.named) { refuse(now); return; }
       }
@@ -4866,6 +4868,18 @@ export function handleWebRequest(
         if (parsed.patch.size !== 1 || entries.length !== 1) { json(res, 400, { error: "invalid_scope" }); return; }
         const [key, replies] = entries[0]!;
         const result = prefs.updateReplies(key, replies);
+        if (!result.ok) { json(res, result.status, { error: result.error }); return; }
+        if (result.changed.length) statusChanged(ctx);
+        json(res, 200, { ...prefs.readForViewer(now.person), ...prefsScope(now), changed: result.changed });
+        return;
+      }
+      if (parsed.patch.has(QUICK_REPLIES_HINT_DISMISSED)) {
+        const raw = parsed.patch.get(QUICK_REPLIES_HINT_DISMISSED);
+        if (parsed.patch.size !== 1 || !Array.isArray(raw) || raw.length !== 1 || typeof raw[0] !== "string") {
+          json(res, 400, { error: "invalid_scope" });
+          return;
+        }
+        const result = prefs.dismissQuickReplyHint(raw[0]);
         if (!result.ok) { json(res, result.status, { error: result.error }); return; }
         if (result.changed.length) statusChanged(ctx);
         json(res, 200, { ...prefs.readForViewer(now.person), ...prefsScope(now), changed: result.changed });

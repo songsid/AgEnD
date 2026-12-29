@@ -1058,6 +1058,48 @@ export class WebChatHistory {
   /** The instances that have a history (#2293: the search backfill). */
   instances(): string[] { return [...this.byInstance.keys()]; }
 
+  /**
+   * M-5829 (#6100): count typed messages from people (`role === "user"`, not failed, not Test Room character, not a
+   * button click) in this instance's web chat history within the last `windowMs` (default 7 days), stopping at `cap`.
+   * Walks the live window backwards and falls back to bounded archive pages only if the live window stays within the cutoff.
+   */
+  recentUserMessageCount(instance: string, windowMs = 7 * 86_400_000, cap = 10, now = Date.now()): number {
+    if (!instance || cap <= 0 || windowMs <= 0) return 0;
+    const cutoff = now - windowMs;
+    const isTypedHuman = (m: { role?: unknown; delivery?: unknown; character?: unknown; click?: unknown }) =>
+      m.role === "user" && m.delivery !== "failed" && !m.character && !m.click;
+    let count = 0;
+    const window = this.byInstance.get(instance)?.messages ?? [];
+    let crossedCutoff = false;
+    for (let i = window.length - 1; i >= 0; i--) {
+      const m = window[i]!;
+      const ms = Date.parse(m.ts);
+      if (Number.isFinite(ms) && ms < cutoff) { crossedCutoff = true; break; }
+      if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(m)) {
+        count++;
+        if (count >= cap) return count;
+      }
+    }
+    if (crossedCutoff || !this.archive) return count;
+    let before: string | null = null;
+    for (let page = 0; page < 10 && count < cap; page++) {
+      const arch = this.archive.older(instance, before, 100);
+      if (!arch.lines.length) break;
+      for (let i = arch.lines.length - 1; i >= 0; i--) {
+        const l = arch.lines[i]!;
+        const ms = typeof l.ts === "string" ? Date.parse(l.ts) : NaN;
+        if (Number.isFinite(ms) && ms < cutoff) return count;
+        if (Number.isFinite(ms) && ms >= cutoff && isTypedHuman(l)) {
+          count++;
+          if (count >= cap) return count;
+        }
+      }
+      if (!arch.more) break;
+      before = arch.lines[0]!.key;
+    }
+    return count;
+  }
+
   /** The most recent `limit` messages of one instance, oldest first. */
   /**
    * M-4159: who wrote as a person in the kept window (role `user`), the newest first, each name once (as written; the

@@ -90,11 +90,18 @@ const quickList = view => view?.values[quickKey] ?? {};
 // M-4755: how many replies one list may hold — fleet-wide, an admin's choice (1–10); absent: 3.
 const limitKey = "chat.quickRepliesLimit";
 const quickLimit = view => { const n = view?.values[limitKey]; return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3; };
-let replies = quickList(initial), replyLimit = quickLimit(initial);
+// M-5829 (#6100): per-agent dismissal list for the one-time quick-reply suggestion card (server-synced, admin-only).
+const hintDismissedKey = "chat.quickRepliesHintDismissed";
+const quickHintDismissed = view => Array.isArray(view?.values[hintDismissedKey]) ? view.values[hintDismissedKey].filter(x => typeof x === "string") : [];
+let replies = quickList(initial), replyLimit = quickLimit(initial), hintDismissedList = quickHintDismissed(initial);
+const optimisticHintDismissed = new Set();
+const quietDismissRetrying = new Set();
+const QUIET_DISMISS_DELAYS = [1000, 3000, 8000, 15000];
 export const quickReplies = {
   current: () => initial ? replies : null,
   writable: () => prefsWritable(quickKey) && document.body.dataset.webTransport !== "poll",
   limit: () => replyLimit,
+  hintDismissed: (agent) => typeof agent === "string" && (optimisticHintDismissed.has(agent) || hintDismissedList.includes(agent)),
   /** The admin's limit for every list (3 is stored as no choice). Lists already longer stay as they are. */
   async setLimit(n) {
     if (!this.current() || !this.writable() || !Number.isInteger(n) || n < 1 || n > 10) return false;
@@ -106,6 +113,34 @@ export const quickReplies = {
       const { ok } = await post({ [quickKey]: { [key]: next } }, false);
       return ok;
     } catch { return false; }
+  },
+  async dismissHint(agent) {
+    if (!this.current() || !this.writable() || typeof agent !== "string" || !agent) return false;
+    try {
+      const { ok } = await post({ [hintDismissedKey]: [agent] }, false);
+      return ok;
+    } catch { return false; }
+  },
+  /** After a successful Suggest send: hide at once and persist, quietly retrying on transient failure. */
+  dismissHintQuiet(agent) {
+    if (!this.current() || !this.writable() || typeof agent !== "string" || !agent) return;
+    if (!optimisticHintDismissed.has(agent)) {
+      optimisticHintDismissed.add(agent);
+      replies = { ...replies };
+      apply(new Set([quickKey]));
+    }
+    if (quietDismissRetrying.has(agent)) return;
+    quietDismissRetrying.add(agent);
+    const attempt = async (idx) => {
+      if (hintDismissedList.includes(agent)) { quietDismissRetrying.delete(agent); return; }
+      const ok = await this.dismissHint(agent);
+      if (ok || hintDismissedList.includes(agent) || idx >= QUIET_DISMISS_DELAYS.length) {
+        quietDismissRetrying.delete(agent);
+        return;
+      }
+      setTimeout(() => { void attempt(idx + 1); }, QUIET_DISMISS_DELAYS[idx]);
+    };
+    void attempt(0);
   },
 };
 let rev = initial ? initial.rev : null;
@@ -182,10 +217,15 @@ function take(body) {
   rev = body.rev;
   host = hostValues(body.values);
   if (initial) {
-    const next = quickList(body), nextLimit = quickLimit(body);
-    if (JSON.stringify(next) !== JSON.stringify(replies) || nextLimit !== replyLimit) {
-      // A fresh object when only the limit moved: the lists' readers (useReplyLists) redraw with the new limit.
-      replies = nextLimit !== replyLimit ? { ...next } : next; replyLimit = nextLimit;
+    const next = quickList(body), nextLimit = quickLimit(body), nextDismissed = quickHintDismissed(body);
+    const listChanged = JSON.stringify(next) !== JSON.stringify(replies);
+    const metaChanged = nextLimit !== replyLimit || JSON.stringify(nextDismissed) !== JSON.stringify(hintDismissedList);
+    if (listChanged || metaChanged) {
+      // A fresh object when only the limit or hint-dismissed list moved: useReplyLists() redraws.
+      replies = metaChanged && !listChanged ? { ...next } : next;
+      replyLimit = nextLimit;
+      hintDismissedList = nextDismissed;
+      for (const a of nextDismissed) optimisticHintDismissed.delete(a);
       apply(new Set([quickKey]));
     }
   }

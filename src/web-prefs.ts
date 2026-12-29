@@ -83,6 +83,9 @@ const noCtrl = (v: unknown, max: number): v is string => typeof v === "string" &
 export const QUICK_REPLIES = "chat.quickReplies";
 /** M-4755: how many quick replies one list may hold — fleet-wide, set by an admin (Settings → Quick replies). */
 export const QUICK_REPLIES_LIMIT = "chat.quickRepliesLimit";
+/** M-5829 (#6100): agents whose one-time quick-reply suggestion hint was used or dismissed by an admin. */
+export const QUICK_REPLIES_HINT_DISMISSED = "chat.quickRepliesHintDismissed";
+export const MAX_QUICK_REPLIES_HINT_DISMISSED = 500;
 export const QUICK_REPLIES_LIMIT_DEFAULT = 3, QUICK_REPLIES_LIMIT_MAX = 10;
 /** The limit in force: the admin's choice (1–10), else 3. */
 export const replyLimitOf = (v: unknown): number =>
@@ -145,6 +148,8 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   // refuses a list that would grow past it.
   [QUICK_REPLIES_LIMIT, v => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= QUICK_REPLIES_LIMIT_MAX ? v
     : bad(`${QUICK_REPLIES_LIMIT}: a whole number from 1 to ${QUICK_REPLIES_LIMIT_MAX}`))],
+  // M-5829 (#6100): per-agent one-time dismissal list for the quick-reply suggestion card (fleet-wide, admin-only).
+  [QUICK_REPLIES_HINT_DISMISSED, (v) => uniqueStrings(v, MAX_QUICK_REPLIES_HINT_DISMISSED, name, QUICK_REPLIES_HINT_DISMISSED)],
   // HTML previews allowed. Who may write it at all is the route's business (a signed-in session, never the public link).
   ["preview.optIn", (v) => (typeof v === "boolean" ? v : bad("preview.optIn: true or false"))],
   // #1629 r2 (d): whether this person's screens show agents' themes and effects (default true; synced like the rest).
@@ -408,11 +413,26 @@ export class WebPrefsStore {
     if (lists?.[key]) this.updateReplies(key, []);
   }
 
+  /** M-5829 (#6100): atomically mark one agent's quick-reply suggestion hint dismissed/used across all devices. */
+  dismissQuickReplyHint(agent: string): WebPrefsWrite {
+    if (!name(agent)) return { ok: false, status: 400, error: QUICK_REPLIES_HINT_DISMISSED };
+    if (this.opts.exists && !this.opts.exists(agent)) return { ok: false, status: 400, error: "unknown_instance" };
+    const current = (this.read().values[QUICK_REPLIES_HINT_DISMISSED] as string[] | undefined) ?? [];
+    if (current.includes(agent)) return { ok: true, view: this.read(), changed: [] };
+    const next = [...current, agent].slice(-MAX_QUICK_REPLIES_HINT_DISMISSED);
+    return this.writeForViewer(OPERATOR, new Map([[QUICK_REPLIES_HINT_DISMISSED, next]]));
+  }
+
   /** #1664: an instance was removed — drop it from every favorites list (a write, and a new rev, only if one had it). */
   forgetInstance(name: string): void {
     this.forgetReplies("agent:" + name);
     const state = this.load();
     if (state === "unreadable") return;
+    const dismissed = state.buckets.get(OPERATOR)?.values.get(QUICK_REPLIES_HINT_DISMISSED) as string[] | undefined;
+    if (dismissed && dismissed.includes(name)) {
+      const rest = dismissed.filter((n) => n !== name);
+      this.writeForViewer(OPERATOR, new Map([[QUICK_REPLIES_HINT_DISMISSED, rest.length ? rest : null]]));
+    }
     for (const [identity, bucket] of state.buckets) {
       const list = bucket.values.get(FAVORITES) as string[] | undefined;
       if (list && list.includes(name)) this.write(identity, new Map([[FAVORITES, list.filter((n) => n !== name)]]));
