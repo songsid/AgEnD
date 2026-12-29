@@ -302,9 +302,9 @@ export function PageShareDialog({ block, share = null, get = globalThis.fetch, t
       readAgain(get);
       return;
     }
-    await Promise.race([readAgain(get), new Promise((resolve) => setTimeout(resolve, timings.pollReqTimeoutMs))]);
+    const refreshed = await Promise.race([readAgain(get), new Promise((resolve) => setTimeout(() => resolve(false), timings.pollReqTimeoutMs))]);
     if (!aliveRef.current) return;
-    const found = shareOf(state.shares, block.instance, block.from);
+    const found = refreshed ? shareOf(state.shares, block.instance, block.from) : null;
     if (found) setPickedShare(found);
     else setError(tp("failed"));
     setPhase("");

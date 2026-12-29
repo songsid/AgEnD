@@ -1428,7 +1428,7 @@ function answerPageShareJob(
   stillAllowed: () => boolean,
 ): void {
   // Never consume the one-time URL if the client connection already went away: the same session can still pick it up.
-  if (res.destroyed || res.writableEnded || res.socket?.destroyed) return;
+  if (res.closed || res.destroyed || res.writableEnded || !res.socket || res.socket.destroyed || !res.socket.writable) return;
   if (job.status === "pending") {
     json(res, 202, { pending: true, jobId: job.id });
     return;

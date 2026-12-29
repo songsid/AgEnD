@@ -372,14 +372,12 @@ describe("M-5822 UI: PageShareDialog handles slow async starts, hung POSTs, SSE 
     const PS: any = await import("../src/ui/page-share-dialog.js");
     base.restore();
 
-    const get = vi.fn(async (path: string) => {
-      if (path === "/ui/page-share") return new Promise(() => {});
-      return new Promise(() => {});
-    });
+    const get = vi.fn(async () => new Promise(() => {}));
 
     current = page({});
     (globalThis as any).AgendAuth = { canWrite: async () => true };
-    await current.mount(h(PS.PageShareDialog, { block: BLOCK, get, timings: { postTimeoutMs: 120, postProbeMs: 40, pollIntervalMs: 40, pollReqTimeoutMs: 80, totalWaitMs: 180 }, onClose: () => {} }));
+    const freshBlock = { ...BLOCK, from: { boot: "b", id: 99, fence: 0 } };
+    await current.mount(h(PS.PageShareDialog, { block: freshBlock, get, timings: { postTimeoutMs: 120, postProbeMs: 40, pollIntervalMs: 40, pollReqTimeoutMs: 80, totalWaitMs: 180 }, onClose: () => {} }));
     const doc = current.document as any;
 
     doc.querySelector(".ps-create").click();
