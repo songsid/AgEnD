@@ -24,7 +24,7 @@ const UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const FILE_URL = new RegExp(`^(?:/ui/file/[0-9a-f]{32}|/hub/v1/rooms/${UUID_RE}/files/${UUID_RE}/inline)$`);
 // #3727: the viewer's own word for the annotate button (here, so an older cached chat dictionary is never shown a raw key).
 register("lbAnnotate", { en: { open: "Annotate", failed: "The annotation tools could not be loaded. Reload this page to try again." },
-  "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新整理頁面再試。" } });
+  "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新載入頁面再試。" } });
 /** The annotation editor, loaded on the first 「標註」 (its module and stylesheet stay out of every other page load). */
 const loadAnnotate = () => import("./image-annotate.js");
 /** M-5830: no editor by then (every connection to the server taken, say): that is said, as a failed load is. */
