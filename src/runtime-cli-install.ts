@@ -130,11 +130,11 @@ export const INSTALLABLE_CLIS = Object.freeze({
   // M-4646: 1.5.32, the windows_amd64 manifest read 2026-12-16 (version 1.5.32, this url, this sha512): the file downloaded is 310732544 bytes (the bucket's
   // stored length) with that sha512 (checked by download on the host; the signer check is at install).
   antigravity: {
-    // M-5521: 1.6.4 from the windows_amd64 release manifest (read 2026-12-24): the file downloaded is 335365632 bytes with this sha512
-    // (the manifest's), its Authenticode signature block naming Google LLC. (1.6.3 was M-5429.)
-    id: "antigravity", kind: "download", version: "1.6.4",
-    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/windows-x64/cli_windows_x64.exe", bytes: 335365632,
-    sha512: "23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c",
+    // M-5842: 1.6.5 from the windows_amd64 release manifest (read 2026-12-29): the file downloaded is 334714944 bytes with this sha512
+    // (the manifest's), its Authenticode signature block naming Google LLC. (1.6.4 was M-5521.)
+    id: "antigravity", kind: "download", version: "1.6.5",
+    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/windows-x64/cli_windows_x64.exe", bytes: 334714944,
+    sha512: "4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3",
     native: { path: "agy.exe", signer: { cn: "Google LLC", o: "Google LLC" } },
   },
   // AGEND-133 (#3521): OpenCode — npm `opencode-ai` (published from GitHub Actions by npm trusted publishing) and its per-platform packages. npm installs BOTH Windows x64
