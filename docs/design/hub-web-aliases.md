@@ -1,5 +1,7 @@
 # Hub: also accept other browser addresses (M-4300)
 
+**Changed since (#6110):** Settings now has two lists, internal and external addresses, and the writer's op is `web-addresses` (journal v6). `hub.webAliases` holds the external ones, each with a switch for the device gate. An internal address is accepted for pages and sign-in the same way. See [hub-device-gate.md](hub-device-gate.md). Sections 5 and 8 describe the older single list.
+
 ## 1. Why
 
 A Hub's browser pages and sign-in accept exactly one address, `hub.webOrigin`.

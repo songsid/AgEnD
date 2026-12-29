@@ -110,6 +110,8 @@ export interface HubDirectory {
   lookupForPairing?(login: string): Promise<DirectoryLookupResult>;
   /** Exact owner-authorized grant recipient selection, without sign-in or person/session creation. */
   lookupForGrant?(login: string): Promise<DirectoryLookupResult>;
+  /** M-5838: the account a name typed at the device gate means, by the same names sign-in accepts. Its result never reaches the visitor. */
+  lookupForSignInName?(login: string): Promise<DirectoryLookupResult>;
   /** Exact lookup for authorized index misses. Department is opt-in for room presentation. */
   exactGrantPeople?(entries: readonly string[], includeDepartment: boolean): Promise<GrantPersonResolve>;
   searchGrantPeople?(q: string, options?: PeopleOptions): Promise<GrantPersonSearch>;

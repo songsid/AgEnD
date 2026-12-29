@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "linux")("owned TCP refusal probe", () => {
   });
 });
 
-function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
+function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
   const reports: { code: string; detail: string }[] = [];
   const directories: { bindPassword: string }[] = [];
   const create = createHubServerFactory({
@@ -445,7 +445,7 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
 
     // S3's deps: the sealed config (frozen), exact bind secret, live transport, issuer that really signs.
     const deps = http.state.deps!;
-    expect(deps.config).toEqual({ hubId: hub.config.hub.hubId, name: "Compose Hub", memberOrigin: hub.plan.memberOrigin, webOrigin: hub.plan.webOrigin, webAliases: [], administrator: ADMIN.key });
+    expect(deps.config).toEqual({ hubId: hub.config.hub.hubId, name: "Compose Hub", memberOrigin: hub.plan.memberOrigin, webOrigin: hub.plan.webOrigin, webAliases: [], webInternal: [], deviceGates: [], administrator: ADMIN.key });
     expect(Object.isFrozen(deps.config)).toBe(true);
     expect(f.directories).toEqual([{ bindPassword: BIND }]);
     expect(deps.transport()).not.toBeNull();
@@ -470,6 +470,39 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
     const again = await factory(hub.home, fakeHttp().entry).create(hub.config.hub, () => true);
     await again.start();
     await again.close();
+  });
+
+  it("M-5838: a gated address shows only the gate on the real listener, over HTTP/1.1, HTTP/2 and an upgrade; a gate that is on never starts without its code", async () => {
+    const bare = await initializedHub(), hub = await initializedHub(), OUT = "https://hub.example.org", own = `hub.example.test:${hub.webPort}`;
+    for (const h of [bare, hub]) sealFixtureHub(h, { ...h.config.hub, webAliases: [OUT], webAliasGates: { [OUT]: "on" }, webInternal: ["https://office.example.test"] });
+    await expect(factory(bare.home, fakeHttp().entry).create(bare.config.hub, () => true)).rejects.toThrow(/device gate/);
+    let gate: { emailReady(): boolean } | undefined;
+    const outside: string[] = [], service = await factory(hub.home, await import("../src/hub/runtime.js").then(m => m.S3B_HTTP_ENTRY()), { deviceGateReady: g => { gate = g; return () => { gate = undefined; }; }, internalAddressFromOutside: at => { outside.push(at); } }).create(hub.config.hub, () => true);
+    await service.start();
+    const { connect: h2connect } = await import("node:http2"), session = h2connect(`https://127.0.0.1:${hub.webPort}`, { ca: hub.caPem, servername: "hub.example.test" });
+    try {
+      expect(gate!.emailReady()).toBe(false);
+      const h1 = (headers: Record<string, string | string[]>, path = "/hub/v1/session") => new Promise<string>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port: hub.webPort, path, servername: "hub.example.test", ca: hub.caPem, agent: false, headers: headers as never }, res => { let text = ""; res.on("data", d => { text += d; }).on("end", () => resolve(`${res.statusCode} ${text}`)); });
+        req.on("error", reject); req.end();
+      });
+      const h2 = (headers: Record<string, string>) => new Promise<string>((resolve, reject) => {
+        const stream = session.request({ ":path": "/hub/v1/session", ...headers }); let status = 0, text = ""; stream.setEncoding("utf8");
+        stream.on("response", x => { status = Number(x[":status"]); }).on("data", d => { text += d; }).on("end", () => resolve(`${status} ${text}`)).on("error", reject); stream.end();
+      });
+      const required = '401 {"code":"device-required"}', refusedName = '403 {"code":"address"}';
+      expect(await h1({ Host: "hub.example.org" })).toBe(required); expect(await h2({ ":authority": "hub.example.org" })).toBe(required); expect(await h2({ ":authority": "HUB.example.org:443", host: "hub.example.org" })).toBe(required);
+      for (const name of [own, "office.example.test"]) { expect(await h1({ Host: name })).toMatch(/^200 /); expect(await h2({ ":authority": name })).toMatch(/^200 /); }
+      expect(await h2({ ":authority": own, host: "hub.example.org" })).toBe(refusedName); expect(await h2({ ":authority": own, "cf-ray": "x" })).toBe(refusedName);
+      expect(await h1({ Host: "hub.example.org" }, `https://${own}/hub/v1/session`)).toBe(refusedName); expect(await h1({ Host: "hub.example.org." })).toBe(refusedName);
+      expect(outside).toEqual([]); expect(await h1({ Host: "office.example.test", "X-Forwarded-For": "203.0.113.9" })).toMatch(/^200 /); expect(outside).toEqual(["https://office.example.test"]);
+      const upgrade = (name: string) => new Promise<string>(resolve => {
+        const req = request({ host: "127.0.0.1", port: hub.webPort, path: "/hub/v1/agents/connect", servername: "hub.example.test", ca: hub.caPem, agent: false, headers: { Host: name, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" } });
+        req.on("response", res => { res.resume(); resolve(`${res.statusCode}`); }).on("upgrade", (_res, socket) => { socket.destroy(); resolve("open"); }).on("error", () => resolve("closed")); req.end();
+      });
+      expect(await upgrade("hub.example.org")).toBe("closed");
+    } finally { session.destroy(); await service.close(); }
+    expect(gate).toBeUndefined();
   });
 
   it("refuses partial or foreign state and a missing bind secret — nothing recreated, nothing left open", async () => {

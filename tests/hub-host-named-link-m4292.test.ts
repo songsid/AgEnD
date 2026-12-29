@@ -234,14 +234,15 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     }
   });
   it("M-4309 Hub address aliases: each added address, once committed over the link; a removal, the computer, a failed commit: nothing", async () => {
-    const writer = (summary: { from: string[]; to: string[] }, fail = false) => ({ readHub: () => ({}), settle() {}, writer: {
-      prepare: () => ({ ref: REF, summary: { field: "web-aliases", ...summary }, expiresAt: 1 }),
-      commit: () => { if (fail) throw Error("x"); return { receiptId: "r", summary: { field: "web-aliases", ...summary } }; } } });
+    const lists = (origins: string[]) => ({ external: origins.map(origin => ({ origin, verify: "on" as const })), internal: [] as string[] });
+    const writer = (origins: { from: string[]; to: string[] }, fail = false) => { const summary = { from: lists(origins.from), to: lists(origins.to) }; return { readHub: () => ({}), email: () => "ready" as const, settle() {}, writer: {
+      prepare: () => ({ ref: REF, summary: { field: "web-addresses" as const, ...summary }, expiresAt: 1 }),
+      commit: () => { if (fail) throw Error("x"); return { receiptId: "r", summary: { field: "web-addresses" as const, ...summary } }; } } }; };
     const run = async (overLink: boolean, summary: { from: string[]; to: string[] }, o: { prepare?: boolean; fail?: boolean } = {}) => {
       const { posted, o: owner_, book } = setup(overLink);
       const deps = { hubSetupSession: () => owner_, hubWebAliases: async () => writer(summary, o.fail), hubLinkNotices: book };
       if (o.prepare !== false) {
-        expect((await drive(handleHubWebAliasesHttp, deps, "POST", "/api/settings/hub/web-aliases/prepare", { aliases: summary.to })).status).toBe(200);
+        expect((await drive(handleHubWebAliasesHttp, deps, "POST", "/api/settings/hub/web-aliases/prepare", { addresses: lists(summary.to) })).status).toBe(200);
         expect(posted, "nothing before the commit").toEqual([]);
       }
       const done = await drive(handleHubWebAliasesHttp, deps, "POST", "/api/settings/hub/web-aliases/commit", { ref: REF });

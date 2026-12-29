@@ -1,6 +1,7 @@
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { he } from "./hub-email-strings.js";
 
@@ -8,10 +9,14 @@ register("hubEmailLanguage", {
   en: {
     senderName: "Sender display name", label: "Notification email language", follow: "Follow each person's Hub language (default)",
     "zh-TW": "Always Traditional Chinese", en: "Always English",
+    gated: "Email verification at external addresses needs this. If you turn it off, new browsers can't get in there.",
+    gatedAsk: "Turn off Hub email?", gatedOff: "Turn off",
   },
   "zh-TW": {
     senderName: "寄件者顯示名稱", label: "電子郵件通知語言", follow: "跟隨每個人的 Hub 語言（預設）",
     "zh-TW": "一律使用繁體中文", en: "一律使用英文",
+    gated: "外部位址的電子郵件驗證需要這項設定。關閉後，新的瀏覽器無法從那裡進入。",
+    gatedAsk: "要關閉 Hub 的電子郵件嗎？", gatedOff: "關閉",
   },
 });
 
@@ -64,6 +69,8 @@ export function HubEmailAdmin({ client, scope }) {
   const save = async e => {
     e.preventDefault();
     if (busy || !changed) return;
+    // M-5838: at an external address with email verification, turning this off locks new browsers out.
+    if (saved.deviceGates && saved.enabled && !form.enabled && !await confirmDialog({ title: t("hubEmailLanguage.gatedAsk"), message: t("hubEmailLanguage.gated"), confirmLabel: t("hubEmailLanguage.gatedOff"), danger: true })) return;
     setBusy(true);
     const value = Object.fromEntries(fields.map(key => [key, key === "port" ? Number(form[key]) : typeof form[key] === "string" ? form[key].trim() : form[key]]));
     const result = await client.saveEmailAdmin(scope, { ...value, ...(form.password ? { password: form.password } : {}) });
@@ -88,6 +95,7 @@ export function HubEmailAdmin({ client, scope }) {
     <h3>${he("title")}</h3>
     <form data-unsaved=${String(changed || busy)} onSubmit=${save}>
       <label class="s-hang-row"><input type="checkbox" role="switch" checked=${form.enabled} disabled=${busy} onChange=${e => set("enabled", e.currentTarget.checked)} /><span>${he("enabled")}</span></label>
+      ${saved.deviceGates ? html`<p class="note">${t("hubEmailLanguage.gated")}</p>` : null}
       <label class="field"><span>${t("hubEmailLanguage.label")}</span>
         <select id="hub-email-language" value=${form.language ?? "follow"} disabled=${busy} onChange=${e => set("language", e.currentTarget.value)}>
           ${["follow", "zh-TW", "en"].map(value => html`<option key=${value} value=${value}>${t(`hubEmailLanguage.${value}`)}</option>`)}

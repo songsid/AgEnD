@@ -90,6 +90,8 @@ export interface HubRuntimeOptions {
   version?: string | null;
   /** M-3887: this process's own update card, answered from Hub Administration ("AgEnD on this Hub"). */
   selfUpdate?: import("./self-update-api.js").HubSelfUpdateHost;
+  /** M-5838: a Hub address without a device gate was reached from a public network address. */
+  internalAddressFromOutside?(origin: string): void;
 }
 
 function runtimeRunsAsService(): boolean {
@@ -360,6 +362,8 @@ export class HubRuntime {
           directoryResponses: this.directoryResponses,
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
           ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
+          ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
+          deviceGateReady: gate => { this.mountedDeviceGate = gate; return () => { if (this.mountedDeviceGate === gate) this.mountedDeviceGate = null; }; },
           ...(options.directorySettings ? { directorySettings: options.directorySettings } : {}),
           directoryReady: directory => {
             this.mountedDirectory = directory;
@@ -437,6 +441,12 @@ export class HubRuntime {
         this.reported = null;
       },
     });
+  }
+
+  private mountedDeviceGate: { emailReady(): boolean } | null = null;
+  /** M-5838: whether the running Hub can send device codes; "stopped" when there is none to ask. */
+  hubEmailState(): import("./web-addresses.js").HubEmailState {
+    try { return this.mountedDeviceGate && !this.stopped ? this.mountedDeviceGate.emailReady() ? "ready" : "no-email" : "stopped"; } catch { return "stopped"; }
   }
 
   currentHolds(): readonly HubHold[] {

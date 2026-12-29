@@ -175,6 +175,7 @@ import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
+import { HubAddressAttention } from "./hub-address-attention.js";
 import { MuseDoorStream } from "./muse-door-stream.js";
 import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
@@ -3879,12 +3880,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     return this.hubWebAddressControl;
   }
-  /** M-4300: Settings → Hub → Hub address → "Also accept these addresses": the writer's v5 op, then the Hub mounts again. */
+  /** M-4300, M-5838: Settings → Hub → internal and external addresses: the writer's own op, then the Hub mounts again. */
   async hubWebAliases():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>{
     await this.hubRuntimeCreated();
     const writer=this.hubSettingsWriter?.webAliases;
     if(this.shuttingDown||!writer)throw Error("The Hub is unavailable");
-    return {readHub:()=>(this.getRawFleetConfig() as {hub?:unknown}|null)?.hub,writer,settle:()=>this.applyHubSwitches()};
+    return {readHub:()=>(this.getRawFleetConfig() as {hub?:unknown}|null)?.hub,writer,email:()=>this.hubRuntime?.hubEmailState()??"stopped",settle:()=>{this.needsYou?.poke();return this.applyHubSwitches();}};
+  }
+  /** M-5838: what Needs you says about the addresses of the Hub this computer runs. */
+  private hubAddressBook: HubAddressAttention | null = null;
+  private hubAddressAttention(): HubAddressAttention { return this.hubAddressBook ??= new HubAddressAttention(this.dataDir); }
+  /** M-5838: protection removed on this computer itself; over the public link the notice book tells it, with who did it. */
+  hubLocalNotice(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void{
+    this.postFleetSecurityNotice(`🔔 ${lines.map(line=>t(line.key,...(line.args??[]))).join("\n")}`);
   }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
@@ -5026,9 +5034,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         directoryDecision: () => this.hubRuntime?.directoryDecision() ?? null,
         webAddressDecision: () => this.hubRuntime?.webAddressDecision() ?? null,
         memberAddressDecision: () => this.hubRuntime?.memberAddressDecision() ?? null,
+        hubEmail: () => this.hubRuntime?.hubEmailState() ?? "stopped",
         saveHub: patches => this.saveFleetConfig(patches) });
       const { createFleetRoomAssistant } = await import("./hub/assistant/fleet-host.js");
       const runtime = new HubRuntime({
+        internalAddressFromOutside: origin => { if (this.hubAddressAttention().openedFromOutside(origin)) this.needsYou?.poke(); },
         roomAssistant: () => createFleetRoomAssistant({
           fleetHome: this.dataDir,
           instanceHome: process.env.AGEND_HUB_ASSISTANT_HOME || join(this.dataDir, "hub-assistant", "instances"),
@@ -27809,6 +27819,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
       hubShareBlocks: () => this.hubShareBlocks(),
+      hubAddresses: () => this.hubAddressAttention().items(this.rawFleetConfig?.hub),
+      hubAddressGotIt: origin => this.hubAddressAttention().gotIt(origin),
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),

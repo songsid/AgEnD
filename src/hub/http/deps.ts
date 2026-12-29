@@ -19,6 +19,10 @@ export interface HubHttpConfig {
   readonly webOrigin: string;
   /** M-4300: other browser addresses accepted for pages and sign-in (hub.webAliases); links keep using webOrigin. */
   readonly webAliases?: readonly string[];
+  /** M-5838: those of webAliases where a browser needs a device pass before the sign-in page. */
+  readonly deviceGates?: readonly string[];
+  /** M-5838: office names and proxies the owner listed. Never a gate there. */
+  readonly webInternal?: readonly string[];
   readonly administrator: PersonKey;
 }
 /** S1's `signAsker` over `hub/keys/issuer-key.pem`; S3 never opens a key file. */
@@ -39,6 +43,8 @@ export interface HubContentStore {
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
+  /** M-5838: an address without a gate was reached from a public network address while a gate is on. Once per address and mount. */
+  internalAddressFromOutside?(origin: string): void;
   /** The preview address is configured: where a shared page opens, and the key its stored copy is sealed with. */
   previewShares?: { origin: string; key: Buffer };
   /** Production supplies this only from the mounted, exclusive SQLite owner. */

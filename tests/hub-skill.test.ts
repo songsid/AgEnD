@@ -63,7 +63,7 @@ describe("the hub skills", () => {
   const SECTIONS: Record<Name, string[]> = {
     hub: ["What the Hub is", "Signing in to the Hub", "Connecting your own AI app", "Asking an agent", "Agents in a Hub room", "Rooms and the Hub assistant", "Teams", "Limits", "Not available yet", "Personal agents", "Troubleshooting"],
     "hub-share-agents": ["Connecting a Fleet", "Held, refused and queued connections", "Sharing agents", "Who may ask", "Connection compatibility", "Limits", "Troubleshooting", "Agent introductions"],
-    "hub-admin": ["Setting up a Hub", "Changing the Hub's address", "Changing the Fleet connection address", "Letting members join", "Join codes", "Group permissions", "Roles and permissions", "Room assistant administration",
+    "hub-admin": ["Setting up a Hub", "Changing the Hub's address", "Other addresses, and opening the Hub from outside", "Changing the Fleet connection address", "Letting members join", "Join codes", "Group permissions", "Roles and permissions", "Room assistant administration",
       "Fleet version reports", "Administration", "Fleet versions", "Config keys", "Limits", "Troubleshooting"],
   };
   const heads = (name: Name) => [...SKILLS[name].matchAll(/\n## (.+)\n/g)].map(m => m[1]!);

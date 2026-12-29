@@ -387,7 +387,7 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   base = webPromptNeeds(req, url, ctx, projectRequestContextNeeds(req, url, ctx.requestContextControl, base));
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
-  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host');
+  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address');
   // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
   if (admin && ctx.ownerQuestionNeeds) {
     const owner = ctx.hubPolicyAdminActor?.(req, url);
@@ -5324,6 +5324,7 @@ export function handleWebRequest(
       }
       const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
       if (verdict.kind !== "allow") { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+      if (id.startsWith("hub-address:") && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
       const principal = verdict.via === "session" && verdict.session ? `web:${verdict.session.handle}` : "cli";
       const r = acknowledge(id, principal);
       json(res, r.status, r.status === 200 ? { acknowledged: true, message: r.message } : { error: r.message });
@@ -8053,7 +8054,7 @@ export function withFirstPaint(page: string): string {
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
 export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
 export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
-export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean; modules?: readonly string[] }): void {
+export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; deviceGate?: boolean; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
@@ -8071,7 +8072,7 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     const previewAttrs = preview ? ` data-dashboard-origin="${attr(preview.dashboardOrigin)}"`
       + (preview.previewOrigin && preview.bootId ? ` data-preview-origin="${attr(preview.previewOrigin)}" data-preview-boot="${attr(preview.bootId)}"`
         : ` data-preview-reason-code="${attr(preview.reasonCode ?? "notOffered")}" data-preview-reason="${attr(preview.reason ?? "")}"`) : "";
-    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${previewAttrs}>`;
+    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${hub.deviceGate ? ` data-hub-gate="1"` : ""}${previewAttrs}>`;
     const rawShell = withAppIconLinks(page, "hub").replace("<body>", body);
     const graph = appModuleGraph();
     const allowedUi = hub.modules ? new Set(hub.modules.map(f => `/ui/js/${f}`)) : null;

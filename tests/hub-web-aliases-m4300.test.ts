@@ -78,13 +78,14 @@ describe("the list's rules", () => {
   });
 });
 
-describe("the sealed writer's web-aliases op (v5)", () => {
+describe("the sealed writer's web-aliases op (v6)", () => {
   let home: string, hub: Record<string, unknown>, initialManifest: string, initialDigest: string;
   const manifestPath = () => join(home, "hub/init-manifest.json");
   const verifies = (h = hub) => { try { verifyHubInitialization({ home, hubId: h.hubId as string, memberOrigin: MEMBER, planDigest: hubPlanDigest(h) }); return true; } catch { return false; } };
   const leftovers = () => [existsSync(join(home, SETTINGS_JOURNAL)), existsSync(join(home, "hub/settings-staged")) ? readdirSync(join(home, "hub/settings-staged")).length : 0];
   const owner = (sessionId = "s1") => ({ kind: "host-owner" as const, sessionId, requestId: "r1" });
   const yes = () => true;
+  const ext = (...origins: string[]) => ({ external: origins.map(origin => ({ origin, verify: "on" as const })), internal: [] as string[] });
   beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), "hub-aliases-")); chmodSync(home, 0o700);
     const identity = await provisionHubIdentity({ home, memberOrigin: MEMBER });
@@ -101,7 +102,7 @@ describe("the sealed writer's web-aliases op (v5)", () => {
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
   function writer(over: Partial<HubSettingsWriterDeps> = {}) {
-    const w = createHubSettingsWriter({ home, now: () => 1_000_000, readHub: () => structuredClone(hub),
+    const w = createHubSettingsWriter({ home, now: () => 1_000_000, hubEmail: () => "ready", readHub: () => structuredClone(hub),
       saveHub: (patches) => { for (const p of patches) { if (p.remove) delete hub[p.path[1]!]; else hub[p.path[1]!] = p.value; } }, ...over });
     return Object.assign(w, { webAliases: w.webAliases! });
   }
@@ -109,53 +110,53 @@ describe("the sealed writer's web-aliases op (v5)", () => {
 
   it("adding seals the list; removing the last one removes the key and the digest is byte-identical to before", () => {
     const w = writer();
-    const p = w.webAliases.prepare([CF], owner(), yes);
-    expect(p.summary).toEqual({ field: "web-aliases", from: [], to: [CF] });
+    const p = w.webAliases.prepare(ext(CF), owner(), yes);
+    expect(p.summary).toEqual({ field: "web-addresses", from: ext(), to: ext(CF) });
     expect(hub.webAliases).toBeUndefined();                   // prepare writes nothing
     const done = w.webAliases.commit(p.ref, owner(), yes);
     expect(hub.webAliases).toEqual([CF]);
     expect(verifies()).toBe(true);
     expect(hubPlanDigest(hub)).not.toBe(initialDigest);
     const receipt = JSON.parse(readFileSync(join(home, "hub/settings-receipts", `${done.receiptId}.json`), "utf8"));
-    expect(receipt).toMatchObject({ op: "web-aliases", actor: { kind: "host-owner", sessionId: "s1" }, requestId: "r1" });
+    expect(receipt).toMatchObject({ op: "web-addresses", actor: { kind: "host-owner", sessionId: "s1" }, requestId: "r1" });
     expect(leftovers()).toEqual([false, 0]);
 
-    w.webAliases.commit(w.webAliases.prepare([], owner(), yes).ref, owner(), yes);
+    w.webAliases.commit(w.webAliases.prepare(ext(), owner(), yes).ref, owner(), yes);
     expect(Object.hasOwn(hub, "webAliases")).toBe(false);
     expect(hubPlanDigest(hub)).toBe(initialDigest);
     expect(verifies()).toBe(true);
   });
   it("refuses an invalid list (naming its problem) and an unchanged one", () => {
     const w = writer();
-    expect(code(() => w.webAliases.prepare([WEB], owner(), yes))).toEqual(["invalid", "hub-address"]);
-    expect(code(() => w.webAliases.prepare(["http://x.example.org"], owner(), yes))).toEqual(["invalid", "invalid"]);
-    expect(code(() => w.webAliases.prepare([], owner(), yes))?.[0]).toBe("unchanged");
-    expect(code(() => w.webAliases.prepare(["https://hub.example.test:8445"], owner(), yes))).toEqual(["invalid", "preview-address"]);
+    expect(code(() => w.webAliases.prepare(ext(WEB), owner(), yes))).toEqual(["invalid", "hub-address"]);
+    expect(code(() => w.webAliases.prepare(ext("http://x.example.org"), owner(), yes))).toEqual(["invalid", "invalid"]);
+    expect(code(() => w.webAliases.prepare(ext(), owner(), yes))?.[0]).toBe("unchanged");
+    expect(code(() => w.webAliases.prepare(ext("https://hub.example.test:8445"), owner(), yes))).toEqual(["invalid", "preview-address"]);
   });
   it("commit needs the session that prepared it, still holding its authority, and the settings it was prepared against", () => {
     const w = writer();
-    expect(code(() => w.webAliases.prepare([CF], owner(), () => false))?.[0]).toBe("denied");
-    expect(code(() => w.webAliases.commit(w.webAliases.prepare([CF], owner(), yes).ref, owner("s2"), yes))?.[0]).toBe("denied");
+    expect(code(() => w.webAliases.prepare(ext(CF), owner(), () => false))?.[0]).toBe("denied");
+    expect(code(() => w.webAliases.commit(w.webAliases.prepare(ext(CF), owner(), yes).ref, owner("s2"), yes))?.[0]).toBe("denied");
     let preparedLive = true;
-    const lapsed = w.webAliases.prepare([CF], owner(), () => preparedLive).ref;
+    const lapsed = w.webAliases.prepare(ext(CF), owner(), () => preparedLive).ref;
     preparedLive = false;                                        // the authority it was prepared under has ended
     expect(code(() => w.webAliases.commit(lapsed, owner(), yes))?.[0]).toBe("denied");
-    expect(code(() => w.webAliases.commit(w.webAliases.prepare([CF], owner(), yes).ref, owner(), () => false))?.[0]).toBe("denied");
-    const ref = w.webAliases.prepare([CF], owner(), yes).ref;
+    expect(code(() => w.webAliases.commit(w.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), () => false))?.[0]).toBe("denied");
+    const ref = w.webAliases.prepare(ext(CF), owner(), yes).ref;
     writeFileSync(manifestPath(), initialManifest + " ", { mode: 0o600 });   // the sealed pair changed after prepare
     expect(code(() => w.webAliases.commit(ref, owner(), yes))?.[0]).toBe("stale");
     writeFileSync(manifestPath(), initialManifest, { mode: 0o600 });
     expect(code(() => w.webAliases.commit(ref, owner(), yes))?.[0]).toBe("expired");   // one use
     expect(hub.webAliases).toBeUndefined();
-    expect(code(() => w.webAliases.prepare({ aliases: [CF] }, { ...owner(), kind: "hub-administrator" } as never, yes))?.[0]).toBe("denied");
+    expect(code(() => w.webAliases.prepare(ext(CF), { ...owner(), kind: "hub-administrator" } as never, yes))?.[0]).toBe("denied");
   });
   for (const at of ["staged", "committed", "manifest", "config", "done"] as const) {
     it(`a crash after "${at}" is finished or rolled back by recover()`, () => {
       const crash = writer({ step: (s) => { if (s === at) throw new Error(`crash at ${s}`); } });
-      expect(() => crash.webAliases.commit(crash.webAliases.prepare([CF], owner(), yes).ref, owner(), yes)).toThrow(`crash at ${at}`);
+      expect(() => crash.webAliases.commit(crash.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), yes)).toThrow(`crash at ${at}`);
       expect(crash.pending()).toBe(true);
       const journal = JSON.parse(readFileSync(join(home, SETTINGS_JOURNAL), "utf8"));
-      expect(journal).toMatchObject({ v: 5, op: "web-aliases" });
+      expect(journal).toMatchObject({ v: 6, op: "web-addresses" });
       writer().recover();
       if (at === "staged") { expect(hub.webAliases).toBeUndefined(); expect(readFileSync(manifestPath(), "utf8")).toBe(initialManifest); }
       else expect(hub.webAliases).toEqual([CF]);
@@ -163,9 +164,9 @@ describe("the sealed writer's web-aliases op (v5)", () => {
       expect(leftovers()).toEqual([false, 0]);
     });
   }
-  it("a v5 journal with any other key is refused, not guessed at", () => {
+  it("a v6 journal with any other key is refused, not guessed at", () => {
     const crash = writer({ step: (s) => { if (s === "committed") throw new Error("crash"); } });
-    expect(() => crash.webAliases.commit(crash.webAliases.prepare([CF], owner(), yes).ref, owner(), yes)).toThrow("crash");
+    expect(() => crash.webAliases.commit(crash.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), yes)).toThrow("crash");
     const j = JSON.parse(readFileSync(join(home, SETTINGS_JOURNAL), "utf8"));
     writeFileSync(join(home, SETTINGS_JOURNAL), JSON.stringify({ ...j, extra: 1 }), { mode: 0o600 });
     expect(code(() => writer().recover())?.[0]).toBe("recovery");
@@ -173,7 +174,7 @@ describe("the sealed writer's web-aliases op (v5)", () => {
   });
   it("recovery refuses an outside change to hub.* and leaves it as is", () => {
     const crash = writer({ step: (s) => { if (s === "committed") throw new Error("crash"); } });
-    expect(() => crash.webAliases.commit(crash.webAliases.prepare([CF], owner(), yes).ref, owner(), yes)).toThrow("crash");
+    expect(() => crash.webAliases.commit(crash.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), yes)).toThrow("crash");
     hub.retention = { contentDays: 7, eventDays: 90 };
     expect(() => writer().recover()).toThrow(/hub\.\* changed outside/);
     expect(hub.webAliases).toBeUndefined();

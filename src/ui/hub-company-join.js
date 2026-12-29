@@ -221,7 +221,7 @@ export function CompanyJoinAdminCard({ entry = false, groups = false } = {}) {
 }
 
 /** M-4849 W2-9: join-aware sign-in page, loaded lazily by panel-hub.js only when ?join=<uuid> is present. */
-export function HubJoinSignIn({ onSignedIn, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }) {
+export function HubJoinSignIn({ onSignedIn, browserRefusal, browserLine, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }) {
   const company = useCompanyJoinContext();
   const generation = useRef(0);
   const approval = useJoinApproval({ requestId: company.requestId, deadline: company.view?.outerDeadline, approve: approveCompanyJoin, current: () => joinRequest() === company.requestId });
@@ -264,7 +264,7 @@ export function HubJoinSignIn({ onSignedIn, addressRefusalText, rememberLogin, l
     setBusy(false);
     setForm((f) => ({ ...f, password: "" }));
     setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory")
-      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : hw("errSignIn"));
+      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : browserRefusal?.(r) || hw("errSignIn"));
   };
   return html`<main class="hub-signin-page"><section class="hub-signin hub-signin-card" aria-labelledby="hubSignInTitle">
     <div class="hub-signin-brand"><strong>${t("hubShell.brand")}</strong>${name ? html`<span>${name}</span>` : null}</div>
@@ -284,6 +284,7 @@ export function HubJoinSignIn({ onSignedIn, addressRefusalText, rememberLogin, l
     </form>` : company.view?.ok ? html`<p role="status">${joinError(company.view.reason || company.view.state)}</p>` : null}
     ${approval.queued ? html`<p class="note" role="status">${queueMessage(approval.retryAttempt)}</p>` : null}
     <p class="hub-signin-msg" role=${msg ? "alert" : undefined}>${msg || ""}</p>
+    ${browserLine ? html`<${browserLine} />` : null}
     ${company.requestId && (msg || company.view?.state !== "pending") && company.view?.returnPath ? html`<a class="btn btn-sm" href=${company.view.returnPath} rel="noreferrer">${hj("return")}</a>` : null}
   </section></main>`;
 }

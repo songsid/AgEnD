@@ -5901,7 +5901,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .s-hub-section .hub-web-address .grid2 { grid-template-columns: minmax(0, 1fr); }
   .s-hub-section .hub-web-address label.check { display: flex; align-items: center; gap: var(--s-2); }
   /* M-4300: the other addresses' field and buttons are phone tap targets too. */
-  .s-hub-section .hub-web-aliases :is(input, .btn) { min-height: var(--tap); }
+  .s-hub-section .hub-web-aliases :is(.field input, .btn, label.check) { min-height: var(--tap); }
   .s-hub-section .hub-web-aliases input { font-size: var(--fs-md); }
 }
 /* M-4302: the send-a-secret dialog (the value field with its show/hide beside it) and the agent page's list of secrets. */
@@ -5924,8 +5924,27 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .hub-web-aliases .hub-alias-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
 .hub-web-aliases .hub-alias-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
 .hub-web-aliases .hub-alias-list code { overflow-wrap: anywhere; min-width: 0; }
-.hub-web-aliases form.s-row input { flex: 1 1 auto; min-width: 0; }
-.hub-web-aliases :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
+.hub-web-aliases .hub-alias-list li.hub-external { display: grid; justify-content: stretch; gap: var(--s-2); }
+.hub-web-aliases .hub-external-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
+.hub-web-aliases .hub-verify-ask { display: grid; gap: var(--s-2); margin: var(--s-2) 0; }
+.hub-web-aliases .hub-verify-ask p { margin: 0; }
+.hub-web-aliases :is(.hub-address-add, .hub-verify-buttons) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.hub-web-aliases .hub-address-add { margin: var(--s-2) 0; }
+.hub-web-aliases .hub-address-add .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.hub-web-aliases :is(.note, [role="status"], .err, .hub-verify-ask p) { text-wrap-style: pretty; }
+/* M-5838: registered browsers, a person's own and the administrators' list. Here, not in hub-signin.css: only the sign-in page loads that. */
+.hub-browsers-find { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-3) 0; }
+.hub-browsers-find .field { flex: 1 1 auto; min-width: 0; margin: 0; }
+.hub-browsers-find input { width: 100%; min-height: var(--tap); box-sizing: border-box; }
+.hub-browsers-find .btn { flex: none; min-height: var(--tap); }
+@media (max-width: 359px) { .hub-browsers-find { flex-wrap: wrap; } .hub-browsers-find .field { flex-basis: 100%; } }   /* beside Search, the hint would be cut */
+.hub-parts { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
+.hub-parts > span { min-width: 0; max-width: 100%; }
+/* A very narrow screen: Remove goes under the text, so a date keeps its line. */
+#hub-browsers > [role="status"]:empty { margin: 0; }
+#hub-browsers .os-row { flex-wrap: wrap; }
+#hub-browsers .os-what { flex: 1 1 9.5rem; }
+#hub-browsers:lang(zh) .os-what { flex-basis: 10.5rem; }   /* 「上次使用 2026年12月29日」 is the wider one */
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
    reset the end date's nowrap). Chinese text keeps breaking between characters (keep-all left long clauses with a lone

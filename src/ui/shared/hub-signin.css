@@ -21,9 +21,11 @@ body.hub-signed-out #sidebar, body.hub-signed-out nav.tabs { visibility: hidden;
 .hub-signin-form input { width: 100%; box-sizing: border-box; margin: 0 0 14px; padding: 11px 12px; font: inherit; background: var(--bg); color: var(--text);
   border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
 .hub-signin-form input:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-dim); }
-.hub-signin-go { width: 100%; margin-top: 4px; padding: 12px; font: var(--fw-semibold) var(--fs-md) var(--font-ui); color: var(--on-accent);
+.hub-signin-go { width: 100%; min-height: var(--tap); margin-top: 4px; padding: 12px; font: var(--fw-semibold) var(--fs-md) var(--font-ui); color: var(--on-accent);
   background: var(--accent-fill); border: 0; border-radius: var(--r-full); cursor: pointer; }
 .hub-signin-go:hover:not(:disabled) { opacity: .88; }
 .hub-signin-go:disabled { opacity: .6; cursor: default; }
 .hub-signin-go:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .hub-signin-msg { min-height: 1.5em; margin: 14px 0 0; font-size: var(--fs-sm); color: var(--danger); }
+/* M-5838: whose browser this is, at an address with email verification. */
+.hub-signin-browser { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); overflow-wrap: anywhere; }
