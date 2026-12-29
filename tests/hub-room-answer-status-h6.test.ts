@@ -124,3 +124,25 @@ it("#6097 preserves withdrawal, timeout, refusal, missing answers and a pending 
       .toEqual({ reason_code: reason, answered_at: null });
   }
 });
+
+it("#6097 a failed handoff stays queued across a newer answer and is delivered when transport recovers", async () => {
+  const w = await world(), transport = r!.httpDeps.transport()!, write = transport.send.bind(transport);
+  let blocked = true, attempts = 0;
+  vi.spyOn(transport, "send").mockImplementation(async (id, frame) => {
+    if (blocked && frame.type === "room.ask" && (frame.payload as HubRoomAsk).text === "Unseen") {
+      attempts++;
+      throw new Error("not delivered");
+    }
+    return write(id, frame);
+  });
+  const earlier = await send(w, "Unseen");
+  await vi.waitFor(() => expect(attempts).toBeGreaterThan(0));
+  const latest = await send(w, "Seen");
+  await answerQuestion(w, latest.id, "Only the second question");
+  await vi.waitFor(async () => expect(await parentAsk(w, earlier.id)).toMatchObject({ later: 1, answered: 0 }));
+  expect(asks().map(a => (a.frame.payload as HubRoomAsk).text)).toEqual(["Seen"]);
+  blocked = false;
+  await send(w, "Wake the queue");
+  await answerQuestion(w, earlier.id, "Now I have it");
+  expect(await parentAsk(w, earlier.id)).toMatchObject({ answered: 1, later: 0 });
+});

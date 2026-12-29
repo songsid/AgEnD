@@ -45,9 +45,9 @@ function closeEarlierQuestions(db: DB, id: string, reply: string, at: number): v
       AND p.author_kind='person' AND p.deleted_at IS NULL AND p.sequence<q.sequence
       AND (a.source_exposure_id IS NULL OR a.on_behalf=1)
       AND (d.source_exposure_id IS NULL OR d.on_behalf=1)
-      AND d.state IN ('queued','sent') AND d.answer_id IS NULL AND d.expires_at>?
+      AND d.state='sent' AND d.sent_epoch>0 AND d.answer_id IS NULL AND d.expires_at>?
       AND (d.reason_code IS NULL OR d.reason_code='sharing-policy-released')
-      AND r.deleted_at IS NULL AND r.stage IN ('queued','working')`).all(id, at) as (Reply & { id: string })[];
+      AND r.deleted_at IS NULL AND r.stage='working'`).all(id, at) as (Reply & { id: string })[];
   if (!earlier.length) return;
   const settle = db.prepare("UPDATE hub_room_deliveries SET state='answered',reason_code='answered-together',answered_at=? WHERE id=?");
   const link = db.prepare("UPDATE hub_room_posts SET stage='answered-together',together_reply=? WHERE id=?");

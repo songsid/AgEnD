@@ -268,6 +268,6 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   Object.freeze({ component: "s3-room-answered-together", version: 1, up(db: Database.Database) {
     db.exec(`ALTER TABLE hub_room_posts ADD COLUMN together_reply TEXT;
       CREATE INDEX hub_room_together_reply ON hub_room_posts(together_reply) WHERE together_reply IS NOT NULL;
-      CREATE INDEX hub_room_waiting_asker ON hub_room_deliveries(room_id,agent_member,asker_member) WHERE state IN ('queued','sent');`);
+      CREATE INDEX hub_room_waiting_asker ON hub_room_deliveries(room_id,agent_member,asker_member) WHERE state='sent';`);
   } }),
 ]);

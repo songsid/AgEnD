@@ -141,3 +141,27 @@ it("adds room context cursors once after the retained delivery schema without ch
     expect(()=>applyHubMigrations(db,before)).toThrow(/s3-room-context/);
   }finally{db.close();}
 });
+
+it("#6097 upgrading leaves an unseen question dispatchable even with a newer answered question", async () => {
+  const db = new Database(":memory:");
+  try {
+    applyHubMigrations(db, HUB_HTTP_MIGRATIONS.filter(m => m.component !== "s3-room-answered-together"));
+    db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES('room','Weekly','person',1)").run();
+    for (const [n, state] of [[1, "queued"], [2, "answered"]] as const) {
+      const post = db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,
+        content_ref,digest,mentions,created_at,stage,answer_to,delivery_id) VALUES(?,'room',?,?,?,?,'Name','opaque','digest','[]',1,?,?,?)`);
+      post.run("q"+n, 2*n, "person", "asker", "person", null, null, null);
+      post.run("r"+n, 2*n+1, "agent", "agent", "owner", state, "q"+n, "d"+n);
+      db.prepare(`INSERT INTO hub_room_deliveries(id,room_id,parent_id,reply_id,exposure_id,exposure_revision,fleet_id,owner,asker,
+        asker_member,agent_member,payload_ref,payload_digest,state,created_at,expires_at,answer_id)
+        VALUES(?,'room',?,?,'agent',1,'fleet','owner','person','asker','member','payload','digest',?,1,999,?)`)
+        .run("d"+n, "q"+n, "r"+n, state, n === 2 ? "answer" : null);
+    }
+    upgradeToCurrent(db);
+    expect(db.prepare("SELECT stage,together_reply FROM hub_room_posts WHERE id='r1'").get()).toEqual({ stage: "queued", together_reply: null });
+    expect(db.prepare("SELECT state,sent_epoch FROM hub_room_deliveries WHERE id='d1'").get()).toEqual({ state: "queued", sent_epoch: 0 });
+    const { settleDelivery } = await import("../src/hub/rooms/delivery-state.js");
+    expect(settleDelivery(db, "d1", { kind: "dispatch", epoch: 1, at: 10 })).toBe(true);
+    expect(db.prepare("SELECT stage FROM hub_room_posts WHERE id='r1'").get()).toEqual({ stage: "working" });
+  } finally { db.close(); }
+});
