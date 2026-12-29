@@ -204,6 +204,19 @@ describe("M-3356 (#4208 review): the quote's composition guard never sticks, and
     r.selectionChange();
     expect(r.checks(), "after the focus left").toBe(1);
   });
+  it("M-5877: the IME going on after the lost focus, with no new start: no selection check until its commit", async () => {
+    const r = await quote();
+    fire(r.box, "compositionstart", { data: "" }); fire(r.box, "focusout"); fire(r.box, "focusin");
+    fire(r.doc, "selectionchange"); vi.advanceTimersByTime(50);                       // the caret back in the box: a check waits
+    for (let i = 0; i < 2; i++) {
+      fire(r.box, "input", { isComposing: true, inputType: "insertCompositionText" }); vi.advanceTimersByTime(160);
+      r.selectionChange();
+    }
+    expect(r.checks(), "while the IME goes on").toBe(0);
+    fire(r.box, "input", { isComposing: true, inputType: "insertFromComposition" });   // perhaps no compositionend after it
+    r.selectionChange();
+    expect(r.checks(), "after its commit").toBe(1);
+  });
   it("a composer re-rendered mid-composition: the old box's compositionend still ends it", async () => {
     const r = await quote();
     const old = r.box;
@@ -227,6 +240,7 @@ describe("M-3356 (#4208 review): the quote's composition guard never sticks, and
     fire(r.box, "focusout");
     r.box.selectionStart = 0;                                                         // Chrome's reset once the thread is selected
     expect(r.q.composerCaret(r.box, "ab鍵"), "the caret as it left").toBe(1);
+    fire(r.box, "compositionend", { data: "鍵" });                                    // over: with no end, the next flagged input is this IME going on (M-5877)
     r.box.value = "abcd"; r.box.selectionStart = 2;
     fire(r.box, "input", { isComposing: true, inputType: "insertCompositionText" });
     fire(r.box, "keyup", { key: "Unidentified", keyCode: 229 });

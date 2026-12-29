@@ -138,7 +138,7 @@ export const CASES = [
   { id: "selection-reads-composing", refs: ["M-3356", "#4208"], what: "Typing 注音 flickered iOS's candidate bar: the page's document listeners read the box's selection on every composition key.",
     tests: { [T3356]: ["three 注音 characters: no selection read, no getSelection, no style write on the box between compositionstart and the commit"] },
     smokes: [],
-    revert: { file: "src/ui/shared/text-undo.js", from: "if (h.composing || e.isComposing) return;\n    h.last = snap(el);", to: "h.last = snap(el);" } },
+    revert: { file: "src/ui/shared/text-undo.js", from: "if (h.composing || (e.isComposing && !h.cut)) return;\n    h.last = snap(el);", to: "h.last = snap(el);" } },
   { id: "quote-reads-composing", refs: ["M-3356", "#4208"], what: "The same, from the Quote pill's selectionchange check.",
     tests: { [T3356]: ["three 注音 characters: no selection read, no getSelection, no style write on the box between compositionstart and the commit"] },
     smokes: [],
