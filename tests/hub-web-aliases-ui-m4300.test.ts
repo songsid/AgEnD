@@ -16,12 +16,16 @@ async function fixture(opts: { language?: string; external?: Record<string, stri
   const pg = page({ url: "http://127.0.0.1:19280/settings/hub", storage: { agend_tour_done: "1" } }); mounted.push(pg);
   const calls: Array<{ path: string; method: string; body: any }> = [];
   const external = Object.entries(opts.external ?? {}).map(([origin, verify]) => ({ origin, verify }));
+  let stored = { external, internal: opts.internal ?? [] }, pending: typeof stored;
   (globalThis as any).fetch = async (path: string, options: any = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ path, method: options.method ?? "GET", body });
-    const a: Answer = path.endsWith("/prepare") ? (opts.prepare ?? (b => ({ body: { ok: true, ref: "r".repeat(32), expiresAt: Date.now() + 300_000, summary: { field: "web-addresses", from: {}, to: b.addresses } } })))(body)
-      : path.endsWith("/commit") ? (opts.commit ?? (() => ({ body: { ok: true, receiptId: "x", summary: {} } })))(body)
+    if (path.endsWith("/prepare")) pending = { ...body.addresses, external: body.addresses.external.map((row: any) =>
+      ({ ...stored.external.find(x => x.origin === row.origin), ...row })) };
+    const a: Answer = path.endsWith("/prepare") ? (opts.prepare ?? (() => ({ body: { ok: true, ref: "r".repeat(32), expiresAt: Date.now() + 300_000, summary: { field: "web-addresses", from: stored, to: pending } } })))(body)
+      : path.endsWith("/commit") ? (opts.commit ?? (() => ({ body: { ok: true, receiptId: "x", summary: { to: pending } } })))(body)
       : (opts.read ?? { body: { ok: true, webOrigin: "https://hub.example.com", external, internal: opts.internal ?? [], email: opts.email ?? "ready", max: 4, aliases: external.map(x => x.origin) } });
+    if (path.endsWith("/commit") && !opts.commit) stored = pending;
     return { ok: (a.status ?? 200) < 300, status: a.status ?? 200, json: async () => a.body };
   };
   const i18n = await import("/assets/app-i18n.js" as string); i18n.setLang(opts.language ?? "en", { store: false });
@@ -39,6 +43,32 @@ async function fixture(opts: { language?: string; external?: Record<string, stri
 const lists = (external: Record<string, string>, internal: string[] = []) => ({ external: Object.entries(external).map(([origin, verify]) => ({ origin, verify })), internal });
 
 describe("the Hub's internal and external addresses", () => {
+  it("explains the prerequisite and keeps a hostname refusal on the edited row until another edit", async () => {
+    const f = await fixture({ external: { [A]: "on", [B]: "on" },
+      prepare: () => ({ status: 400, body: { code: "invalid", problem: "preview-host" } }) });
+    const form = f.row(B).querySelector(".hub-preview-address"), el = form.querySelector("input");
+    expect(form.textContent).toContain("It needs HTML previews on this Hub turned on.");
+    el.value = A; fire(el, "input"); await settle(); fire(form, "submit"); await settle(8);
+    expect(f.row(B).querySelector('[role="alert"]').textContent).toContain("a Hub address or another preview address");
+    expect(f.row(A).querySelector('[role="alert"]')).toBeNull();
+    el.value = "preview.example.org"; fire(el, "input"); await settle();
+    expect(f.row(B).querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("never restores another tab’s preview from a switch, Keep it off or an explicit edit on a stale row", async () => {
+    const f = await fixture();
+    const row = { origin: A, verify: "unset", preview: "https://old.example.org" };
+    const next = { external: [row, { origin: B, verify: "off" }], internal: [] };
+    const prepare = async (addresses: unknown) => {
+      expect(addresses).toEqual(lists({ [A]: "off", [B]: "off" }));
+      return { ok: true };
+    };
+    const client = { read: async () => ({ ok: true, ...next }), prepare, commit: async () => ({ ok: true }) };
+    expect(await f.mod.keepVerificationOff(A, client)).toEqual({ ok: true });
+    const stale = { ...client, prepare: async () => ({ ok: true, summary: { from: lists({ [A]: "unset", [B]: "off" }) } }) };
+    expect(await f.mod.saveHubAddresses(stale, next, 4, row)).toMatchObject({ ok: false, code: "stale" });
+  });
+
   it("saves a preview only on its own row, keeps it on a switch change and allows clearing it", async () => {
     const f = await fixture({ external: { [A]: "on", [B]: "on" } });
     const change = async (value: string) => {
@@ -47,10 +77,12 @@ describe("the Hub's internal and external addresses", () => {
     };
     await change("https://example.org/path"); expect(f.sent()).toEqual([]);
     await change("preview.example.org");
+    expect(f.row(B).textContent).toContain("Saved.");
+    expect(f.row(A).textContent).not.toContain("Saved.");
     const pair = { origin: B, verify: "on", preview: "https://preview.example.org" };
     expect(f.sent()[0].external).toEqual([{ origin: A, verify: "on" }, pair]);
     await f.toggle(B); await f.press("Turn off");
-    expect(f.sent()[1].external[1]).toEqual({ ...pair, verify: "off" });
+    expect(f.sent()[1].external[1]).toEqual({ origin: B, verify: "off" });
     await change(""); expect(f.sent()[2].external[1].preview).toBe("");
   });
   it("adds an external address with its switch on, as both whole lists (prepare, then commit with its ref)", async () => {

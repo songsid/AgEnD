@@ -28,17 +28,20 @@ export interface HubWebAliasesControl {
 export interface HubWebAliasesHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubWebAliases?(): Promise<HubWebAliasesControl>;
-  /** M-5838: the same notice for a change made on the AgEnD computer itself, for what removes protection. */
+  /** M-5838: the same notice for a change made on the AgEnD computer itself, for what removes protection or changes the preview destination. */
   hubLocalNotice?(lines: readonly HubLinkNoticeLine[]): void;
 }
 
 const prefix = "/api/settings/hub/web-aliases";
 const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "preview-host", "other-list", "no-email", "stopped", "choice"]);
 /** M-4309: the Notice's lines, one per external address added; M-5838: and one per protection removed, which is told wherever it was done. */
-function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; opened: HubLinkNoticeLine[] } {
+function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; notifyEverywhere: HubLinkNoticeLine[] } {
   const had = new Set(summary.from.external.map(x => x.origin.toLowerCase())), removed = hubProtectionRemoved(summary.from, summary.to);
   return { added: summary.to.external.filter(x => !had.has(x.origin.toLowerCase())).map(x => ({ key: "hub_link_notice.web_alias", args: [x.origin] })),
-    opened: [...removed.gateOff.map(origin => ({ key: "hub_link_notice.web_gate_off", args: [origin] })), ...removed.internal.map(origin => ({ key: "hub_link_notice.web_internal", args: [origin] }))] };
+    notifyEverywhere: [
+      ...summary.to.external.flatMap(row => row.preview && row.preview !== summary.from.external.find(old => old.origin === row.origin)?.preview
+        ? [{ key: "hub_link_notice.web_preview", args: [row.origin, row.preview] }] : []),
+      ...removed.gateOff.map(origin => ({ key: "hub_link_notice.web_gate_off", args: [origin] })), ...removed.internal.map(origin => ({ key: "hub_link_notice.web_internal", args: [origin] }))] };
 }
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -90,9 +93,9 @@ export function handleHubWebAliasesHttp(req: IncomingMessage, res: ServerRespons
     const out = control.writer.commit(String(input.ref ?? ""), actor, current);
     // Told as soon as it is sealed (as the Hub address does): a closed connection or a lapse after it still posts. The
     // sealed change's own summary names what it added, so nothing is remembered from the prepare (no book entry to bound).
-    const { added, opened } = noticeLines(out.summary), lines = [...added, ...opened];
+    const { added, notifyEverywhere } = noticeLines(out.summary), lines = [...added, ...notifyEverywhere];
     deps.hubLinkNotices?.committed(source, input.ref, lines.length ? { kind: "link", lines } : undefined);
-    if (!source.overLink && opened.length) try { deps.hubLocalNotice?.(opened); } catch { /* a notice never fails the change */ }
+    if (!source.overLink && notifyEverywhere.length) try { deps.hubLocalNotice?.(notifyEverywhere); } catch { /* a notice never fails the change */ }
     try { control.settle(); } catch { /* the sealed change stands; the next apply mounts it */ }
     send(res, 200, { ok: true, ...out });
   })().catch((error: unknown) => {
