@@ -6376,7 +6376,7 @@
     {
      "text": "Yes, start this subagent",
      "kind": "string",
-     "surface": "other",
+     "surface": "approval",
      "file": "src/backend/grok-permission.ts",
      "line": 24,
      "symbol": "START_SUBAGENT"
@@ -6384,7 +6384,7 @@
     {
      "text": "Ctrl+f:show prompt",
      "kind": "regex",
-     "surface": "input-box",
+     "surface": "approval",
      "file": "src/backend/grok-permission.ts",
      "line": 25,
      "symbol": "SUBAGENT_FOOTER"
@@ -6392,7 +6392,7 @@
     {
      "text": "Tab:next option",
      "kind": "regex",
-     "surface": "input-box",
+     "surface": "approval",
      "file": "src/backend/grok-permission.ts",
      "line": 25,
      "symbol": "SUBAGENT_FOOTER"
@@ -6400,7 +6400,7 @@
     {
      "text": "Yes, proceed",
      "kind": "string",
-     "surface": "other",
+     "surface": "approval",
      "file": "src/backend/grok-permission.ts",
      "line": 26,
      "symbol": "isOnce"
