@@ -194,6 +194,14 @@ it("speaks Traditional Chinese to a browser that asks for it, on the page and in
   await b.post("/hub/device", { login: "anna", to: "/" }, zh); expect(await w.code()).toMatch(/^\d{6}$/);
   expect(w.smtp.received[0]!.subject).toContain("新瀏覽器的驗證碼");
 });
+it("M-5863: a registered browser is removed, and its sign-in ends, also when that can't be recorded", async () => {
+  const w = await world(); await w.register();
+  const admin = await w.r.signIn("admin"), { id } = JSON.parse((await w.r.call(admin, "POST", "/hub/v1/admin/browsers", { q: "" })).text).browsers[0];
+  w.r.setAuditFails(true, "device.removed");
+  expect((await w.r.call(admin, "DELETE", `/hub/v1/admin/browsers/${id}`)).status).toBe(200);
+  expect(w.r.db.prepare("SELECT ended_by FROM hub_devices WHERE id=?").pluck().get(id)).toBe("administrator");
+  expect(w.r.audits.filter(a => a.action === "device.removed")).toEqual([]);
+});
 it("lists a person's own registered browsers and lets them remove one; an administrator sees and removes everyone's", async () => {
   const w = await world(), anna = await w.register(), ben = await w.register("ben", 2), root = w.r.httpDeps.config.webOrigin;
   const as = async (b: ReturnType<typeof w.browser>, login: string) => {

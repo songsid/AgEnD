@@ -205,6 +205,25 @@ it("another Hub path's definitive 'not eligible' is recorded as the person's ans
   expect((r!.db.prepare("SELECT COUNT(*) n FROM hub_people WHERE object_id='00000000-1111-4111-8111-111111111111'").get() as { n: number }).n).toBe(0);
 });
 
+it("M-5863: a person the directory disabled is out also when that can't be recorded; letting them back in still needs its record", async () => {
+  const w = await world(), status = () => (r!.db.prepare("SELECT status FROM hub_people WHERE login_label='bob'").get() as { status: string }).status;
+  r!.setAuditFails(true, "person.eligibility-changed");
+  r!.http.recordIneligible!(w.bob);
+  expect(status()).toBe("disabled"); expect((await r!.call(w.b, "GET", "/hub/v1/rooms?v=2")).status).toBe(401);
+  w.age(); await r!.http.refreshEligibility!();                         // the directory says bob is fine
+  expect(status()).toBe("disabled");
+  r!.setAuditFails(false);
+  expect((await r!.call(w.admin, "POST", "/hub/v1/admin/people/check", { person: personKeyString(w.bob) })).json).toMatchObject({ eligible: true });
+  expect(status()).toBe("active");
+});
+
+it("M-5863: the administrator's check ends the sessions of somebody who isn't eligible, also without its record", async () => {
+  const w = await world();
+  r!.setEligible("bob", false); r!.setAuditFails(true, "person.directory-checked");
+  expect((await r!.call(w.admin, "POST", "/hub/v1/admin/people/check", { person: personKeyString(w.bob) })).json).toEqual({ eligible: false, sessionsEnded: 1 });
+  expect((await r!.call(w.b, "GET", "/hub/v1/rooms?v=2")).status).toBe(401);
+});
+
 it("the administrator's check is audited once (as the check), not again as a background change", async () => {
   const w = await world();
   r!.setEligible("bob", false);
