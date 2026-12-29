@@ -51,10 +51,16 @@ export function statusRow({ late = null, line = null, resting = null, silent = n
   return silent ? alone() : null;
 }
 
-/** The name a line begins with, apart from the rest: where there is no room, the name is cut, never what is said of it. */
+/** What stands before an agent's name in a line, the name, and what follows: where there is no room, the name is cut, never what is said of it. */
 export function splitName(text, names) {
-  const name = names.filter((n) => n && text.startsWith(`${n} `)).sort((a, b) => b.length - a.length)[0];
-  return name ? [name, text.slice(name.length)] : ["", text];
+  let found = null;
+  for (const name of names) for (let at = name ? text.indexOf(name) : -1; at >= 0; at = text.indexOf(name, at + 1)) {
+    // As a word of its own: an agent called "an" isn't the start of "answered".
+    if (/[\p{L}\p{N}]$/u.test(text.slice(0, at)) || /^[\p{L}\p{N}]/u.test(text.slice(at + name.length))) continue;
+    if (!found || name.length > found.name.length) found = { at, name };
+    break;
+  }
+  return found ? [text.slice(0, found.at), found.name, text.slice(found.at + found.name.length)] : ["", "", text];
 }
 
 /**
@@ -63,8 +69,8 @@ export function splitName(text, names) {
  */
 export function RoomStatusRow({ row, names = [], elapsed = "", elapsedTitle = "", stop = null }) {
   const [open, setOpen] = useState(false);
-  const more = row.more || [], can = row.kind !== "working" || more.length > 0, shown = open && can, [name, rest] = splitName((shown && row.open) || row.text, names);
-  const line = html`<span class="hub-status-line"><span class="lbl">${name ? html`<span class="hub-status-name">${name}</span>` : null}<span class="hub-status-rest">${rest}</span></span>
+  const more = row.more || [], can = row.kind !== "working" || more.length > 0, shown = open && can, [before, name, rest] = splitName((shown && row.open) || row.text, names);
+  const line = html`<span class="hub-status-line"><span class="lbl">${before ? html`<span class="hub-status-before">${before}</span>` : null}${name ? html`<span class="hub-status-name">${name}</span>` : null}<span class="hub-status-rest">${rest}</span></span>
     ${elapsed ? html`<span class="elapsed" title=${elapsedTitle} aria-hidden="true">${elapsed}</span>` : null}
     ${!shown && row.mine ? html`<span class="hub-status-part hub-status-mine">${t("hubRoomStatus.mine")}</span>` : null}
     ${!shown && row.count ? html`<span class="hub-status-part">${row.count}</span>` : null}

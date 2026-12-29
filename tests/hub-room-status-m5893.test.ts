@@ -59,8 +59,10 @@ describe("what the row says", () => {
     expect(status.silentInfo([quiet("Notes")])).toMatchObject({ text: "Notes 最近 3 個問題都沒有回答", count: "3 個問題還沒有回答", since: expect.stringMatching(/^從 .*26.* 起$/) });
   });
   it("only a name the line begins with is cut apart, the longest one", () => {
-    expect(status.splitName("Notes Two hasn't answered", ["Notes", "Notes Two"])).toEqual(["Notes Two", " hasn't answered"]);
-    expect(status.splitName("Waiting: Notes is busy", ["Notes", ""])).toEqual(["", "Waiting: Notes is busy"]);
+    expect(status.splitName("Notes Two hasn't answered", ["Notes", "Notes Two"])).toEqual(["", "Notes Two", " hasn't answered"]);
+    expect(status.splitName("Sent to Notes Two. No sign yet", ["Notes", "", "Notes Two"])).toEqual(["Sent to ", "Notes Two", ". No sign yet"]);
+    expect(status.splitName("已送給 小明，還沒有開始", ["小明"])).toEqual(["已送給 ", "小明", "，還沒有開始"]);
+    expect(status.splitName("Notes hasn't answered", ["an", "s", "not here"])).toEqual(["", "", "Notes hasn't answered"]);   // never a part of a word
   });
 });
 
