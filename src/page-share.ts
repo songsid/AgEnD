@@ -239,3 +239,121 @@ export class PageShares {
     try { this.deps.changed?.(this.list(), ended); } catch { /* a listener's failure never keeps a share open */ }
   }
 }
+
+/** Stable identity of a chat page block (instance + message boot/id + fence index or attachment id). */
+export function pageShareBlockKey(instance: string, from: PageShare["from"]): string {
+  return `${instance}\0${from.boot}\0${from.id}\0${from.att ? `a:${from.att}` : `f:${from.fence ?? -1}`}`;
+}
+
+/** How long a finished page-share job keeps its unclaimed one-time URL or error for pickup (M-5822). */
+export const PAGE_SHARE_JOB_TTL_MS = 120_000;
+
+export type PageShareJobOutcome =
+  | { ok: true; share: PageShare; url: string }
+  | { ok: false; httpStatus: number; errorBody: Record<string, unknown> };
+
+export interface PageShareJob {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly owner: string;
+  readonly blockKey: string;
+  status: "pending" | "ready" | "failed";
+  readonly promise: Promise<void>;
+  share?: PageShare;
+  url?: string;
+  claimed?: boolean;
+  httpStatus?: number;
+  errorBody?: Record<string, unknown>;
+  finishedAt?: number;
+  privateTimer?: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * M-5822: tracks in-flight and recently-finished page-share creations per admin session so a slow tunnel start
+ * (30–60 s) or dropped HTTP response never traps the dialog or creates a duplicate share. Each job's one-time URL is
+ * bound to the creating admin session, wiped on first successful delivery, on share revocation, or after TTL.
+ */
+export class PageShareJobTracker {
+  private readonly byId = new Map<string, PageShareJob>();
+  private readonly now: () => number;
+  private readonly ttlMs: number;
+
+  constructor(deps: { now?(): number; ttlMs?: number } = {}) {
+    this.now = deps.now ?? (() => performance.now());
+    this.ttlMs = deps.ttlMs ?? PAGE_SHARE_JOB_TTL_MS;
+  }
+
+  prune(): void {
+    const cutoff = this.now() - this.ttlMs;
+    for (const [id, job] of this.byId) {
+      if (job.status !== "pending" && job.finishedAt !== undefined && job.finishedAt <= cutoff) this.delete(id);
+    }
+  }
+
+  findById(id: string, sessionId: string, owner: string): PageShareJob | null {
+    this.prune();
+    const job = this.byId.get(id);
+    if (!job || job.sessionId !== sessionId || job.owner !== owner) return null;
+    return job;
+  }
+
+  /** Pending job or unclaimed ready job for this session and block (never returns another session's job). */
+  findForBlock(sessionId: string, owner: string, blockKey: string): PageShareJob | null {
+    this.prune();
+    for (const job of this.byId.values()) {
+      if (job.sessionId !== sessionId || job.owner !== owner || job.blockKey !== blockKey) continue;
+      if (job.status === "pending" || (job.status === "ready" && !job.claimed && !!job.url)) return job;
+    }
+    return null;
+  }
+
+  start(meta: { sessionId: string; owner: string; blockKey: string }, run: () => Promise<PageShareJobOutcome>): PageShareJob {
+    this.prune();
+    let id = randomBytes(16).toString("hex");
+    while (this.byId.has(id)) id = randomBytes(16).toString("hex");
+    let settle!: () => void;
+    const promise = new Promise<void>(resolve => { settle = resolve; });
+    const job: PageShareJob = { id, ...meta, status: "pending", promise };
+    this.byId.set(id, job);
+    void run().then((outcome) => {
+      if (this.byId.get(id) !== job) return;
+      if (outcome.ok) {
+        job.status = "ready";
+        job.share = outcome.share;
+        job.url = outcome.url;
+      } else {
+        job.status = "failed";
+        job.httpStatus = outcome.httpStatus;
+        job.errorBody = outcome.errorBody;
+      }
+      job.finishedAt = this.now();
+      const timer = setTimeout(() => { if (this.byId.get(id) === job) this.delete(id); }, this.ttlMs + 50);
+      timer.unref?.();
+      job.privateTimer = timer;
+    }).catch(() => {
+      if (this.byId.get(id) !== job) return;
+      job.status = "failed";
+      job.httpStatus = 500;
+      job.errorBody = { error: "Page share failed" };
+      job.finishedAt = this.now();
+      const timer = setTimeout(() => { if (this.byId.get(id) === job) this.delete(id); }, this.ttlMs + 50);
+      timer.unref?.();
+      job.privateTimer = timer;
+    }).finally(() => { settle(); });
+    return job;
+  }
+
+  delete(id: string): void {
+    const job = this.byId.get(id);
+    if (!job) return;
+    if (job.privateTimer) { clearTimeout(job.privateTimer); job.privateTimer = null; }
+    job.url = undefined;
+    this.byId.delete(id);
+  }
+
+  forgetShare(shareId: string): void {
+    for (const [id, job] of this.byId) {
+      if (shareId === "all" ? job.status === "ready" : job.share?.id === shareId) this.delete(id);
+    }
+  }
+}

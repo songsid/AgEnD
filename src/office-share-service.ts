@@ -94,7 +94,7 @@ export class OfficeShareService {
   pagesEnabled(): boolean { return this.deps.pageConfig?.()?.enabled !== false; }
   /** Whether a page share made now may load the preview's CDN libraries (web.preview_cdn). */
   pagesCdn(): boolean { return this.deps.pageCdn?.() === true; }
-  listPages(): PageShare[] { return this.pages.list(); }
+  listPages(): PageShare[] { return this.pages.list().filter(s => this.handedOut.has(s.id)); }
 
   /**
    * #2911: a new page share of `html` (a snapshot the caller read from the chat history) and its URL, once the tunnel is
@@ -116,6 +116,7 @@ export class OfficeShareService {
     const refused = !this.pagesEnabled() ? "disabled" as const : !this.deps.ownerCurrent(rest.owner) || (stillAllowed && !stillAllowed()) ? "not_allowed" as const : null;
     if (refused) { this.pages.revoke(made.share.id); return { ok: false, error: refused }; }
     this.handedOut.add(made.share.id);
+    try { this.deps.pagesChanged?.(this.listPages(), []); } catch { /* a listener never keeps a share or the tunnel */ }
     return { ok: true, share: made.share, url: `${up.origin}/p/${made.token}` };
   }
 
@@ -162,11 +163,11 @@ export class OfficeShareService {
     try { this.deps.changed?.(list); } catch { /* a listener never keeps a share or the tunnel */ }
   }
   /** #2911: a page share made or ended — the same tunnel, kept while either kind is open. */
-  private onPagesChanged(list: PageShare[], ended: PageShare[]): void {
+  private onPagesChanged(_list: PageShare[], ended: PageShare[]): void {
     for (const s of ended) this.pageLimiter.forget(s.id);
     const told = ended.filter(s => this.handedOut.delete(s.id));
     this.settle();
-    try { this.deps.pagesChanged?.(list, told); } catch { /* a listener never keeps a share or the tunnel */ }
+    if (told.length) try { this.deps.pagesChanged?.(this.listPages(), told); } catch { /* a listener never keeps a share or the tunnel */ }
   }
   /**
    * While any share (Office or page) is open, who may still have it is asked again every SWEEP_MS (an admin removed, the

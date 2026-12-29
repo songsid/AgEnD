@@ -107,7 +107,7 @@ import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuth
 import { chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal, type ChatCopyKeys } from "./web-chat-copy.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
 import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost, type WebSteerState } from "./web-chat-history.js";
-import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
+import { PAGE_SHARE_LIMITS, PageShareJobTracker, htmlFences, htmlTitle, pageShareBlockKey, type PageShareJob } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
@@ -1410,35 +1410,136 @@ function handleOfficeShare(req: IncomingMessage, res: ServerResponse, url: URL, 
   return true;
 }
 
+/** M-5822: per-service tracker of in-flight and unclaimed-ready page-share creations (memory only). */
+const pageShareJobsByService = new WeakMap<object, PageShareJobTracker>();
+function pageShareJobsFor(service: object): PageShareJobTracker {
+  let tracker = pageShareJobsByService.get(service);
+  if (!tracker) { tracker = new PageShareJobTracker(); pageShareJobsByService.set(service, tracker); }
+  return tracker;
+}
+/** How long an async POST /ui/page-share waits for an already-warm tunnel before returning 202 { pending, jobId }. */
+const PAGE_SHARE_ASYNC_QUICK_MS = 50;
+
+function answerPageShareJob(
+  res: ServerResponse,
+  job: PageShareJob,
+  jobs: PageShareJobTracker,
+  service: NonNullable<WebApiContext["officeShares"]>,
+  stillAllowed: () => boolean,
+): void {
+  // Never consume the one-time URL if the client connection already went away: the same session can still pick it up.
+  if (res.destroyed || res.writableEnded || res.socket?.destroyed) return;
+  if (job.status === "pending") {
+    json(res, 202, { pending: true, jobId: job.id });
+    return;
+  }
+  if (job.status === "failed") {
+    jobs.delete(job.id);
+    json(res, job.httpStatus ?? 500, job.errorBody ?? { error: "Page share failed" });
+    return;
+  }
+  if (!service.pagesEnabled?.()) {
+    jobs.delete(job.id);
+    json(res, 404, { error: "disabled" });
+    return;
+  }
+  if (!stillAllowed()) {
+    jobs.delete(job.id);
+    json(res, 403, { error: "not_allowed" });
+    return;
+  }
+  const live = service.listPages?.().find(s => s.id === job.share?.id) ?? null;
+  if (!live) {
+    jobs.delete(job.id);
+    json(res, 404, { error: "not_found" });
+    return;
+  }
+  if (!job.claimed && job.url) {
+    const shareUrl = job.url;
+    job.url = undefined;
+    job.claimed = true;
+    json(res, 200, { share: live, url: shareUrl });
+    return;
+  }
+  json(res, 200, { share: live, alreadyShared: true });
+}
+
 /**
  * #2911 item 8: page share links — GET /ui/page-share (the open ones, and whether this fleet offers them), POST
  * { instance, boot, id, fence | att, minutes? } (a new one: the server reads the HTML itself — the n-th complete ```html
- * fence of that agent message, or its .html attachment — and answers the URL once the tunnel is up), DELETE
- * /ui/page-share/<id|all>. The same admin check as the Office share's (handleOfficeShare): an admin session, directly
- * or over the /web public link; never the CLI token, a read-only session or a guest. Asked again once the body is in.
+ * fence of that agent message, or its .html attachment — and answers the URL once the tunnel is up; with header
+ * X-Agend-Async: 1, answers 202 { pending: true, jobId } if startup takes more than a moment), GET /ui/page-share/job
+ * (or /ui/page-share/job/<id>) to poll/pick up this session's pending or unclaimed share without creating a second one,
+ * DELETE /ui/page-share/<id|all>. The same admin check as the Office share's (handleOfficeShare): an admin session,
+ * directly or over the /web public link; never the CLI token, a read-only session or a guest. Asked again once the body is in.
  */
 function handlePageShare(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const service = ctx.officeShares;
   if (!service?.createPage || !service.listPages || !service.revokePage || !service.pagesEnabled) { json(res, 404, { error: "Page share links are not kept on this fleet" }); return true; }
   const one = /^\/ui\/page-share\/([0-9a-f]{8}|all)$/.exec(path);
-  const known = (method === "GET" && path === "/ui/page-share") || (method === "POST" && path === "/ui/page-share") || (method === "DELETE" && !!one);
+  const jobById = /^\/ui\/page-share\/job\/([0-9a-f]{32})$/.exec(path);
+  const jobByBlock = method === "GET" && path === "/ui/page-share/job";
+  const known = (method === "GET" && (path === "/ui/page-share" || jobByBlock || !!jobById))
+    || (method === "POST" && path === "/ui/page-share")
+    || (method === "DELETE" && !!one);
   if (!known) { json(res, 404, { error: "not found" }); return true; }
-  const who = (): { person: string; name: string } | { status: number } => {
+  const who = (): { person: string; name: string; sessionId: string } | { status: number } => {
     const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
     if (verdict.kind !== "allow") return { status: 401 };
     if (verdict.via !== "session" || verdict.session?.tier !== "admin") return { status: 403 };
     const owner = verdict.session.owner;
-    return { person: owner ? webPersonKey(owner) : "admin-session", name: owner ? ctx.webPerson?.(owner)?.name ?? owner.userId : "admin" };
+    return {
+      person: owner ? webPersonKey(owner) : "admin-session",
+      name: owner ? ctx.webPerson?.(owner)?.name ?? owner.userId : "admin",
+      sessionId: verdict.session.idHash,
+    };
   };
   const refuse = (status: number) => json(res, status, { error: status === 401 ? WEB_TOKEN_INVALID_MESSAGE : "page_share_needs_an_admin_session" });
   const first = who();
   if ("status" in first) { refuse(first.status); return true; }
   res.setHeader("Cache-Control", "no-store");
+  const jobs = pageShareJobsFor(service);
+  const stillSameSession = (caller: { person: string; sessionId: string }) => (): boolean => {
+    const currentCaller = who();
+    return !("status" in currentCaller) && currentCaller.person === caller.person && currentCaller.sessionId === caller.sessionId;
+  };
+  if (method === "GET" && jobById) {
+    const job = jobs.findById(jobById[1]!, first.sessionId, first.person);
+    if (!job) { json(res, 404, { error: "not_found" }); return true; }
+    answerPageShareJob(res, job, jobs, service, stillSameSession(first));
+    return true;
+  }
+  if (jobByBlock) {
+    const instance = url.searchParams.get("instance") ?? "";
+    const boot = url.searchParams.get("boot") ?? "";
+    const idRaw = url.searchParams.get("id") ?? "";
+    const fenceRaw = url.searchParams.get("fence");
+    const attRaw = url.searchParams.get("att");
+    const idNum = /^\d+$/.test(idRaw) ? Number(idRaw) : NaN;
+    const fenceNum = fenceRaw !== null && /^\d+$/.test(fenceRaw) ? Number(fenceRaw) : NaN;
+    if (!instance || !/^[0-9a-f]{1,32}$/.test(boot) || !Number.isSafeInteger(idNum) || idNum < 1
+      || (fenceRaw === null) === (attRaw === null)
+      || (fenceRaw !== null && (!Number.isInteger(fenceNum) || fenceNum < 0 || fenceNum > 999))
+      || (attRaw !== null && !isFileId(attRaw))) {
+      json(res, 400, { error: "instance, boot, id, and fence (number) or att (file id)" });
+      return true;
+    }
+    const from = { boot, id: idNum, ...(fenceRaw !== null ? { fence: fenceNum } : { att: attRaw! }) };
+    const blockKey = pageShareBlockKey(instance, from);
+    const job = jobs.findForBlock(first.sessionId, first.person, blockKey);
+    if (job) { answerPageShareJob(res, job, jobs, service, stillSameSession(first)); return true; }
+    const live = service.listPages().find(s => pageShareBlockKey(s.instance, s.from) === blockKey);
+    if (live) { json(res, 200, { share: live, alreadyShared: true }); return true; }
+    json(res, 404, { error: "not_found" });
+    return true;
+  }
   // `cdn`: whether a share made now may load the preview's CDN libraries (the confirm dialog says so).
   if (method === "GET") { json(res, 200, { enabled: service.pagesEnabled(), cdn: service.pagesCdn?.() === true, shares: service.listPages() }); return true; }
   if (method === "DELETE") {
     // Its end is said in the instance's channel by the service's change listener (as an expiry is).
-    const n = service.revokePage(one![1]!).length;
+    const target = one![1]!;
+    const n = service.revokePage(target).length;
+    jobs.forgetShare(target);
     json(res, n ? 200 : 404, n ? { revoked: n } : { error: "not_found" });
     return true;
   }
@@ -1458,6 +1559,7 @@ function handlePageShare(req: IncomingMessage, res: ServerResponse, url: URL, ct
       json(res, 400, { error: "instance, boot, id, and fence (number) or att (file id); minutes? (number)" });
       return;
     }
+    if (!service.pagesEnabled!()) { json(res, 404, { error: "disabled" }); return; }
     const msg = ctx.webChatHistory?.find(body.instance, body.boot, body.id as number) ?? null;
     if (!msg || msg.instance !== body.instance) { json(res, 404, { error: "message_gone" }); return; }
     if (msg.role !== "agent") { json(res, 400, { error: "not_an_agent_page" }); return; }
@@ -1478,17 +1580,51 @@ function handlePageShare(req: IncomingMessage, res: ServerResponse, url: URL, ct
       name = a.name;
     }
     const from = { boot: body.boot, id: body.id as number, ...(fence !== undefined ? { fence: fence as number } : { att: att as string }) };
+    const blockKey = pageShareBlockKey(body.instance, from);
+    const wantAsync = String(req.headers["x-agend-async"] ?? "") === "1";
     // The caller is asked again once the tunnel is up (#2917 review P2): the same admin, the session still live.
-    const stillAllowed = (): boolean => { const currentCaller = who(); return !("status" in currentCaller) && currentCaller.person === now.person; };
-    const made = await service.createPage!({ html, instance: body.instance, title: htmlTitle(html) || name, owner: now.person, from, stillAllowed,
-      ...(typeof body.minutes === "number" ? { minutes: body.minutes } : {}) });
-    if (!made.ok) {
-      const status = made.error === "disabled" ? 404 : made.error === "tunnel" ? 503 : made.error === "too_many" ? 409 : made.error === "too_large" ? 413 : made.error === "not_allowed" ? 403 : 400;
-      json(res, status, { error: made.error, ...(made.reason ? { reason: made.reason } : {}) });
+    const stillAllowed = stillSameSession(now);
+    // M-5822: never start a duplicate share if this session already has one pending/unclaimed, or the block is already live.
+    let job = jobs.findForBlock(now.sessionId, now.person, blockKey);
+    if (job && job.status === "ready" && !service.listPages!().some(s => s.id === job!.share?.id)) {
+      jobs.delete(job.id);
+      job = null;
+    }
+    if (!job) {
+      const live = service.listPages!().find(s => pageShareBlockKey(s.instance, s.from) === blockKey);
+      if (live) { json(res, 200, { share: live, alreadyShared: true }); return; }
+      const instanceName = body.instance;
+      const minutes = typeof body.minutes === "number" ? body.minutes : undefined;
+      job = jobs.start({ sessionId: now.sessionId, owner: now.person, blockKey }, async () => {
+        try {
+          const made = await service.createPage!({
+            html, instance: instanceName, title: htmlTitle(html) || name, owner: now.person, from, stillAllowed,
+            ...(minutes !== undefined ? { minutes } : {}),
+          });
+          if (!made.ok) {
+            const status = made.error === "disabled" ? 404 : made.error === "tunnel" ? 503 : made.error === "too_many" ? 409 : made.error === "too_large" ? 413 : made.error === "not_allowed" ? 403 : 400;
+            return { ok: false, httpStatus: status, errorBody: { error: made.error, ...(made.reason ? { reason: made.reason } : {}) } };
+          }
+          ctx.pageShareNotice?.(now.name, made.share);
+          return { ok: true, share: made.share, url: made.url };
+        } catch (err) {
+          ctx.logger.error({ err: (err as Error).message }, "Page share failed");
+          return { ok: false, httpStatus: 500, errorBody: { error: "Page share failed" } };
+        }
+      });
+    }
+    if (wantAsync) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        job.promise,
+        new Promise<void>(resolve => { timer = setTimeout(resolve, PAGE_SHARE_ASYNC_QUICK_MS); timer.unref?.(); }),
+      ]);
+      if (timer) clearTimeout(timer);
+      answerPageShareJob(res, job, jobs, service, stillAllowed);
       return;
     }
-    ctx.pageShareNotice?.(now.name, made.share);
-    json(res, 200, { share: made.share, url: made.url });
+    await job.promise;
+    answerPageShareJob(res, job, jobs, service, stillAllowed);
   })().catch(err => {
     ctx.logger.error({ err: (err as Error).message }, "Page share failed");
     try { json(res, 500, { error: "Page share failed" }); } catch { /* already answered */ }
