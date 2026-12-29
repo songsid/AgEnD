@@ -60,7 +60,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 export function createChatStore(deps) {
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
-    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(), sendingNow: new Set(),
+    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(), sendingNow: new Set(), recentUserMessages: {},
     pollMine: readPollMine(),
     // #1823 (#1828 review): the server's clock minus this device's. A poll's deadline is the server's; a page whose clock
     // is a few seconds off would count a 10 s poll wrong. Only the server's explicit `clock` sets it (#1830 review): a
@@ -192,20 +192,29 @@ export function createChatStore(deps) {
     const before = s.msgs[m.instance];
     s.msgs[m.instance] = R().mergeMessages(before, [m], capOf(m.instance));
     if (paging && (before || []).length >= capOf(m.instance)) paging.olderMore = true;          // the oldest went: older ones exist
-    const t = touched.get(m.instance) || { changed: false, replied: null };
+    const t = touched.get(m.instance) || { changed: false, countChanged: false, replied: null };
     touched.set(m.instance, t);
     // The live copy of a message this page sent carries its clientId: its pending bubble goes in this same redraw.
     if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) t.changed = true;
     // A new reply is a row this chat did not hold and now does (#5135 review: at the cap a new row evicts an old one, so the
     // count stays flat — counting rows went silent once a chat held its first LIVE_HELD).
     const same = (x) => x && x.boot === m.boot && x.id === m.id;
-    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same)) t.replied = m.sender;
+    const isNew = s.msgs[m.instance] !== before && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same);
+    if (isNew && m.role === "user" && m.delivery !== "failed" && !m.character && !m.click && typeof s.recentUserMessages[m.instance] === "number") {
+      const nextCount = Math.min(10, s.recentUserMessages[m.instance] + 1);
+      if (nextCount !== s.recentUserMessages[m.instance]) {
+        s.recentUserMessages[m.instance] = nextCount;
+        t.countChanged = true;
+      }
+    }
+    if (m.instance === s.current && isNew && m.role !== "status" && !isUser(m, m.instance)) t.replied = m.sender;
     if (s.msgs[m.instance] !== before) t.changed = true;
   }
   function settle(touched) {
     for (const [instance, t] of touched) {
       if (t.replied !== null) deps.announce(tf("chat.a11yReplied", t.replied));
       if (t.changed) changed(instance, "msgs");
+      if (t.countChanged) changed(instance);
     }
   }
   function applyDeliveries(list) {
@@ -330,19 +339,28 @@ export function createChatStore(deps) {
     dropKept(name);                                    // M-5444: the server's answer, never beside the copy it replaces
     recovered(name);                                   // M-5223: loaded, and an earlier failure is cleared on screen too
     if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
+    let countChanged = false;
+    if (typeof r.recentUserMessages === "number" && Number.isFinite(r.recentUserMessages) && s.recentUserMessages[name] !== r.recentUserMessages) {
+      s.recentUserMessages[name] = r.recentUserMessages;
+      countChanged = true;
+    }
     // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
     // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
     if (r.allHidden === true) s.allHidden.add(name); else s.allHidden.delete(name);
     for (const m of r.messages) liveReplies.message(m);
     // M-5223: a page from the archive is on screen (a jump): the newest 200 beside it would leave a silent hole. They are
     // read again as the reader comes back to the live end (loadNewer, backToLatest).
-    if (s.paging[name]?.detached) return;
+    if (s.paging[name]?.detached) {
+      if (countChanged) changed(name);
+      return;
+    }
     if (stale && s.gapped.has(name)) {
       s.gapped.delete(name);
       s.msgs[name] = R().mergeMessages((s.msgs[name] || []).filter((m) => !stale.has(msgKeyOf(m))), r.messages, 500);
     } else s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, 500);
     settleOutgoing(name);
     changed(name, "msgs");
+    if (countChanged) changed(name);
   }
 
   /**
@@ -609,12 +627,15 @@ export function createChatStore(deps) {
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
   function send(target, opts = {}) { return enqueue(target, null, undefined, opts); }
   // A quick reply is an ordinary send with its own text. Leave the draft, quote and files together.
-  function sendQuickReply(target, text) { if (typeof text === "string") return enqueue(target, null, text); }
+  function sendQuickReply(target, text) {
+    if (typeof text !== "string" || !text.trim() || !target) return Promise.resolve({ ok: false });
+    return new Promise((resolve) => enqueue(target, null, text, { onSettled: resolve }));
+  }
   function enqueue(target, review, quickReply, opts = {}) {
     const separate = review || quickReply !== undefined;
     const txt = review ? review.text : (quickReply ?? s.drafts[target] ?? "").trim();
     const files = separate ? [] : (s.pendingFiles[target] || []).slice();
-    if ((!txt && !files.length) || !target) return;
+    if ((!txt && !files.length) || !target) { opts.onSettled?.({ ok: false }); return; }
     const quote = separate ? null : s.replies[target];
     const e = {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
@@ -623,6 +644,10 @@ export function createChatStore(deps) {
       quote, busyAtSend: R().isBusy(s.exec[target]), outgoing: { state: "queued" }, ...(opts.steer ? { steerAsked: true } : {}),
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
+    if (typeof opts.onSettled === "function") {
+      let settled = false;
+      e.finishSend = (res) => { if (!settled) { settled = true; opts.onSettled(res); } };
+    }
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
     if (review) e.finishReview = review.resolve;
     else if (!separate) {
@@ -684,10 +709,11 @@ export function createChatStore(deps) {
       const offline = err && err.name === "TypeError" && /failed to fetch|networkerror|load failed/i.test(err.message || "");
       r = { error: offline ? t("chat.sendNoConnection") : err && err.message ? err.message : t("chat.disconnected") };
     }
-    if (!(s.outgoing[target] || []).includes(e)) return;                // deleted meanwhile
+    if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; }                // deleted meanwhile
     if (r && !r.error && r.sent !== false) {
       e.outgoing = { state: "sent" };
       e.finishReview?.(true);
+      e.finishSend?.({ ok: true });
       if (typeof r.messageId === "string") {
         e.messageId = r.messageId;
         rememberSend(e, r.messageId);
@@ -716,6 +742,7 @@ export function createChatStore(deps) {
     e.outgoing = { state: "failed", error: localized && localized !== key ? localized : (r && r.error ? r.error : t("chat.disconnected")) };
     changed(target, "msgs"); changed(target);
     deps.toast(e.outgoing.error, false);
+    e.finishSend?.({ ok: false, error: e.outgoing.error });
     if (e.finishReview) {
       // Keep the editable comments instead of also offering a second Retry on the bubble.
       deleteOutgoing(target, e.clientId);
@@ -1249,6 +1276,6 @@ export function createChatStore(deps) {
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, showWaiting, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, settledMessages, showKept, keptAt: (name) => s.kept[name]?.saved ?? null, keptLookup: (name) => lookups.get(name) ?? null, keptBelow: (name) => s.kept[name]?.below ?? null, keptHead: (name) => s.kept[name]?.head ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, hold, dismissCommand, commandFree, reloadModelMenu,
-    allHidden: (name) => s.allHidden.has(name), historyState,
+    allHidden: (name) => s.allHidden.has(name), recentUserMessages: (name) => s.recentUserMessages[name] ?? 0, historyState,
   };
 }

@@ -2306,6 +2306,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const menListId = `${paletteId}-mentions`, menOptId = (row) => `${menListId}-${menRows.indexOf(row)}`;
   const lists = useReplyLists();
   const scope = replyKey(lists, name, inst?.teams);
+  const recentUserMessages = store.recentUserMessages?.(name) ?? 0;
   const addRef = useRef();
   const firstReply = lists && !lists[scope]?.length && replyPrefs.quickReplies.writable()
     ? { label: t("quick.add"), onClick: () => addRef.current?.() } : null;
@@ -2324,7 +2325,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   return html`<${Fragment}>
     <div class="composer-shortcuts" data-composer-focus inert=${early}>
       <${QuickActions} name=${name} inst=${inst} lease=${lease} />
-      <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
+      <${QuickReplies} key=${name + ":" + scope} scope=${scope} agent=${name} recentUserMessages=${recentUserMessages} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
         store=${store} target=${name} />
       ${status?.(!!lists?.[scope]?.length)}
     </div>

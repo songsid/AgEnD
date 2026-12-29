@@ -159,7 +159,7 @@ describe("GET /ui/events and /ui/history", () => {
     expect(s.take().map(f => f.event)).not.toContain("message"); s.close();
   });
   it("without status=1 the history answer is the one it was", () => {
-    expect(Object.keys(ask("/ui/history?instance=a0").json()).sort()).toEqual(["boot", "lastId", "messages", "resendOwner"]);
+    expect(Object.keys(ask("/ui/history?instance=a0").json()).sort()).toEqual(["boot", "lastId", "messages", "recentUserMessages", "resendOwner"]);
   });
 });
 

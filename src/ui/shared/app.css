@@ -6695,6 +6695,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .qr-edit textarea { font-size: var(--fs-md); }
 }
 .qr-team { white-space: nowrap; }
+/* M-5829 (#6100): one-time per-agent suggestion card above the composer (admin-only). */
+.qr-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); margin-block: var(--s-1); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); }
+.qr-hint-text { flex: 1 1 12rem; min-width: 0; font-size: var(--fs-sm); color: var(--text); }
+.qr-hint-actions { display: inline-flex; align-items: center; gap: var(--s-1); margin-inline-start: auto; flex: none; }
+.qr .qr-hint-suggest { background: var(--accent-dim); color: var(--accent); font-weight: var(--fw-medium); }
+.qr .qr-hint-close { display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--text-3); padding: 0; width: var(--qr-btn); height: var(--qr-btn); }
+.qr .qr-hint-close:hover, .qr .qr-hint-close:focus-visible { background: var(--surface-2); color: var(--text); }
+.qr-hint-err { flex-basis: 100%; color: var(--danger); font-size: var(--fs-xs); }
 /* Status strips share one summary row. A narrow page can also be a desktop
    with both rails open, so size to the strip rather than the window. */
 .top-notice {
@@ -6771,7 +6779,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0; max-width: 100%; }
 .composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }
 .composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%; }
-.composer-shortcuts > .qr:has(.qr-edit, .qr-menu) { flex-basis: 100%; }
+.composer-shortcuts > .qr:has(.qr-edit, .qr-menu, .qr-hint) { flex-basis: 100%; }
 /* The whole strip can move below the actions. Its buttons stay in one
    horizontally scrolling row at every width, with the fold button outside. */
 .composer-shortcuts .qr-list { flex-wrap: nowrap; }
