@@ -2875,6 +2875,10 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 @media (max-width: 700px) {
   .update-line { justify-content: flex-start; }
   .update-text { flex: 1 1 100%; }
+  /* M-5831: the Hub's bar stays until the tab reloads, so on a phone its button is beside the words, not on a row of its own. */
+  .hub-build-bar { flex-wrap: nowrap; }
+  .hub-build-bar .update-text { flex: 1 1 auto; }
+  .hub-build-bar .update-actions { flex: none; }
   .update-actions.indent { margin-left: 26px; }
   /* M-3967: four buttons (Update now first) wrap to a second row rather than run off a phone's edge. */
   .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
@@ -6727,6 +6731,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   padding-right: max(var(--s-3), env(safe-area-inset-right));
 }
 .notice-stack:not(:empty) + .panel > .panel-head { padding-top: var(--s-1); }
+/* M-5831: the Hub's bar is first under a phone's status bar and leaves the room for it: the chat's header below doesn't again. */
+.main > .hub-build-bar ~ * :is(.panel-head, .hub-chat-head) { padding-top: var(--s-1); }
 .notice-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   max-width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit;

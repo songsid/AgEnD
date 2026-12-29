@@ -176,7 +176,8 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
   const paused = Array.isArray(view.paused) ? view.paused : [];
   const pv = preview && preview.ok ? preview.impact || {} : null;
   const list = (rows, label) => rows && rows.length ? html`<div class="hub-groups-impact"><b>${label}</b><ul>${rows.map((r, i) => html`<li key=${i}>${r.name || r.label || r.dn || r.personId || r.id}${r.login ? html` <small class="note"><code>${r.login}</code></small>` : null}</li>`)}</ul></div>` : null;
-  return html`<div class="col hub-owner hub-groups">${head}
+  // M-5831: turned on or off, or a group added, and not saved: no reload by itself (hub-build.js).
+  return html`<div class="col hub-owner hub-groups" data-unsaved=${changed ? "true" : undefined}>${head}
     <div class="s-section-layout">
       ${view.supported !== true ? html`<p class="note" role="status" data-reason="unsupported">${hg("unsupported")}</p>` : null}
       ${view.binding === "repair-required" ? html`<p class="err" role="alert" data-reason="repair">${hg("repair")}</p>` : null}

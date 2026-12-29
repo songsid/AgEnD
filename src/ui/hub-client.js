@@ -10,6 +10,7 @@
 // Off is the default: the server marks the page (data-hub) only when a switch is on, and nothing here is ever loaded
 // otherwise (app-shell.js and panel-settings.js import the Hub modules only when the mark is present).
 import { appStore } from "/assets/app-store.js";
+import { hearHubBuild, hubStreamDropped } from "/assets/hub-build.js";
 
 /** The page's Hub marks (presentation only — a mark confers no authority): { hub, member }. */
 export function hubMarks(doc = typeof document !== "undefined" ? document : null) {
@@ -463,6 +464,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     return p;
   };
   const clearStreamSource = () => {
+    hubStreamDropped();                                                 // M-5831: only an open stream says the Hub is there
     stream.source = null; stream.sourceGen++; stream.dispatchers.clear(); stream.opened = false;
     stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
     if (stream.pending) { stream.pending.native = false; stream.pending.source = null; }
@@ -509,6 +511,11 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
       stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
       for (const name of stream.listeners.keys()) attachFor(name);
+      // M-5831: the Hub's build, as the stream opens: after an update every open tab reconnects and hears the new one.
+      source.addEventListener("build", (event) => {
+        if (stream.source !== source) return;
+        try { hearHubBuild(JSON.parse(event.data)?.v); } catch { /* not one this page can read */ }
+      });
       source.addEventListener("room.resume", (event) => {
         // Strict connection-generation and open-sequence fence: ignore late signals from older or replaced connections.
         if (stream.source !== source || stream.sourceGen !== mineGen) return;
@@ -538,6 +545,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       });
       source.addEventListener("error", () => {
         if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        hubStreamDropped();                                             // M-5831: no reload by itself until it is back
         // Any disconnect (transient CONNECTING or fatal CLOSED) immediately invalidates prior proven continuity.
         stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
@@ -560,7 +568,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
-  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}&postUnread=1` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
+  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}&postUnread=1&build=1` : `/hub/v1/notices/events?v=${noticeVersion(version)}&build=1`;
   return {
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */

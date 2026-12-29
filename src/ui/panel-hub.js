@@ -626,7 +626,7 @@ function HubLookSection() {
   return html`<div class="s-pref-stack">
     <section class="card s-device s-local"><h3>${hs("look")}</h3>
       <${DevicePrefs} labels=${true} fields=${["theme", "language"]} />
-      <div class="prefs labelled"><label class="pref"><${Icon} name="type" size=${16} /><span class="pref-label">${hs("textSize")}</span>
+      <div class="prefs labelled" data-unsaved="false"><label class="pref"><${Icon} name="type" size=${16} /><span class="pref-label">${hs("textSize")}</span>
         <select id="hub-pref-text-size" value=${size} aria-label=${hs("textSize")} onChange=${(e) => setTextSize(e.target.value)}>
           ${TEXT_SIZES.map((k) => html`<option key=${k} value=${k}>${t(`app.textSize_${k}`)}</option>`)}</select></label></div>
     </section>
@@ -723,7 +723,7 @@ function HubPlainSignIn() {
     <h1 id="hubSignInTitle">${hw("signInTitle")}</h1>
     <p class="hub-signin-lead">${hw("signInLead")}</p>
     <p class="note hub-signin-preview">${hw("signInPreview")}</p>
-    <form class="hub-signin-form" onSubmit=${submit}>
+    <form class="hub-signin-form" data-unsaved=${String(!!(form.login || form.password))} onSubmit=${submit}>
       <label for="hubLogin">${hw("login")}</label>
       <input id="hubLogin" name="username" autocomplete="username" spellcheck=${false} autocapitalize="none"
         value=${form.login} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, login: v })); }} />
