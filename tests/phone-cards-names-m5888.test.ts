@@ -20,11 +20,12 @@ describe("the question card on the dashboard", () => {
     // Nothing the list said is lost: the whole title is on the button (the chat's is cut), and what it means under it.
     expect(p.choices.map((c) => [c.webLabel ?? c.label, c.hint])).toEqual([["1. Allow once (recommended)", "Runs this command only."], [`2. ${LONG}`, undefined], ["3. Deny", undefined]]);
   });
-  it("zh-TW: the recommended mark follows the title with no space", () => {
+  it("zh-TW: on the dashboard the recommended mark follows the title with no space; Discord and Telegram keep theirs", () => {
     setLocale("zh-TW");
     try {
       const p = remoteCardPrompt("api-gateway", card(), "API gateway");
-      expect(p.choices[0]!.webLabel).toBe("1. Allow once（建議）"); expect(p.message).toContain("1. Allow once（建議） — Runs this command only.");
+      expect(p.choices[0]!.webLabel).toBe("1. Allow once（建議）"); expect(p.message).toContain("1. Allow once （建議） — Runs this command only.");
+      expect(remoteCardChatView(p, { page: 1 }).message).toContain("1. Allow once （建議） — Runs this command only.");
     } finally { setLocale("en"); }
   });
   it("Discord and Telegram keep the list and the cut buttons", () => {
@@ -51,7 +52,12 @@ async function chat() {
   const toasts: string[] = [], subs = new Map<string, Array<(d: any) => void>>();
   const stream = { on(n: string, fn: (d: any) => void) { subs.set(n, [...(subs.get(n) ?? []), fn]); return () => {}; }, emit(n: string, d: any) { for (const fn of subs.get(n) ?? []) fn(d); } };
   const messages = [{ boot: "b", id: 1, instance: "docs-site", sender: "docs-site", role: "agent", text: "The page is ready.", ts: new Date().toISOString() }];
-  const fetch = async (path: string) => ({ ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages } : path === "/ui/prompt" ? { answered: true } : {}) });
+  const answers = { wait: false, open: [] as Array<(r: unknown) => void> };                  // wait: each /ui/prompt answers when the test says (an Error: never)
+  const fetch = async (path: string) => {
+    const r = path === "/ui/prompt" && answers.wait ? await new Promise<unknown>((done) => answers.open.push(done)) : path === "/ui/prompt" ? { answered: true } : path.startsWith("/ui/history") ? { messages } : {};
+    if (r instanceof Error) throw r;
+    return { ok: true, status: 200, json: async () => r };
+  };
   stream.on("status", app.applyStatus);
   const store = panel.boot({ stream, boot: null, deps: { fetch, toast: (text: string) => { toasts.push(text); }, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) } });
   let up = 1;
@@ -61,7 +67,7 @@ async function chat() {
   status("Docs site");
   await p.mount(harness.h("main", { id: "main" }, harness.h(panel.ChatPanel, { route: { panel: "chat", instance: "docs-site" }, navKey: "chat|w" })));
   await settle(10);
-  return { p, harness, nav, stream, store, toasts, status, sender: () => p.root.querySelector(".msg.agent .sender")?.textContent };
+  return { p, harness, nav, stream, store, toasts, answers, status, sender: () => p.root.querySelector(".msg.agent .sender")?.textContent };
 }
 
 describe("the chat names an agent as its header does", () => {
@@ -92,20 +98,41 @@ describe("the chat names an agent as its header does", () => {
 });
 
 describe("an answered question says what was chosen", () => {
-  const done = (nonce: string) => ({ nonce, result: "answered", decision: { actor: "someone on the dashboard", at: Date.now() } });
-  it("pressed on this page: the choice, without its number or star; answered elsewhere: who and when, as before", async () => {
-    const harness = await import("./helpers/app-harness.js"); pages.push(harness.page({}));
-    const { showPromptResult } = await import("/assets/prompt-words.js" as string), said: string[] = [];
-    showPromptResult.picked("m1", "1. Allow once (recommended)"); showPromptResult(done("m1"), (x: string) => said.push(x));
-    showPromptResult.picked("m2", "2. Deny ★"); showPromptResult(done("m2"), (x: string) => said.push(x));
-    showPromptResult(done("m3"), (x: string) => said.push(x));
-    expect(said.slice(0, 2)).toEqual(["You chose “Allow once”.", "You chose “Deny”."]); expect(said[2]).toMatch(/^someone on the dashboard answered at /);
-  });
-  it("a press in the chat is noted before its request goes, so the live stream's result has it too", async () => {
+  const done = (nonce: string, actor = "someone on the dashboard") => ({ nonce, result: "answered", decision: { actor, at: Date.now() } });
+  /** The chat with a permission question; each press waits for `reply(...)`; `event`: the live stream's result, as app.js takes it. */
+  async function asked(nonce: string) {
     const c = await chat(), { showPromptResult } = await import("/assets/prompt-words.js" as string);
-    c.stream.emit("prompt", { instance: "docs-site", nonce: "n9", text: "May I?", actions: [{ id: "opt-1", label: "1. Allow once" }] }); await settle(6);
-    fire(c.p.root.querySelector(".prompt .acts button") as any, "click");
-    const said: string[] = []; showPromptResult(done("n9"), (x: string) => said.push(x)); await settle(6);
-    expect(said).toEqual(["You chose “Allow once”."]);
+    c.answers.wait = true;
+    c.stream.emit("prompt", { instance: "docs-site", nonce, text: "May I?", actions: [{ id: "opt-1", label: "1. Allow once (recommended)" }, { id: "opt-2", label: "2. Deny" }, { id: "text", label: "Answer in words", input: true }] }); await settle(6);
+    const before = c.toasts.length;
+    return { ...c, press: async (n: number) => { fire(c.p.root.querySelectorAll(".prompt .acts button")[n] as any, "click"); await settle(6); },
+      event: (d: unknown) => { showPromptResult(d, (x: string) => c.toasts.push(x)); }, reply: async (r: unknown) => { c.answers.open.shift()!(r); await settle(6); },
+      all: () => c.toasts.slice(before) };
+  }
+  it("this page's press won: the choice, without its number or mark, whether its answer or the live event comes first", async () => {
+    const a = await asked("w1"); await a.press(0);
+    a.event(done("w1")); expect(a.all(), "whose it is, only its answer says").toEqual([]);
+    await a.reply({ answered: true, completion: done("w1") }); expect(a.all()).toEqual(["You chose “Allow once”."]);
+    const b = await asked("w2"); await b.press(1);
+    await b.reply({ answered: true, completion: done("w2") }); b.event(done("w2")); expect(b.all()).toEqual(["You chose “Deny”."]);
+  });
+  it.each([["the live event first", true], ["its refusal first", false]])("another admin won (%s): who answered and when, never this page's press", async (_how, eventFirst) => {
+    const c = await asked("l1"); await c.press(1);
+    if (eventFirst) c.event(done("l1", "Alex"));
+    await c.reply({ reason: "unknown", gone: true, completion: done("l1", "Alex") });
+    if (!eventFirst) c.event(done("l1", "Alex"));
+    expect(c.all()).toHaveLength(1); expect(c.all()[0]).toMatch(/^Alex answered at /);
+  });
+  it("a press that failed, then a typed answer: who answered and when", async () => {
+    const c = await asked("f1"); await c.press(1); await c.reply({ reason: "failed" });
+    expect(c.all()).toEqual(["The answer could not be sent. Try again."]);
+    const typed = c.store.answerPrompt(c.store.state.prompts.f1, "text", "Only on staging"); await settle(6);
+    c.event(done("f1")); await c.reply({ answered: true, completion: done("f1") }); await typed;
+    expect(c.all()).toHaveLength(2); expect(c.all()[1]).toMatch(/^someone on the dashboard answered at /);
+  });
+  it("no answer to the press at all, and the event says it was answered: who and when; answered elsewhere: the same", async () => {
+    const c = await asked("n1"); await c.press(0); c.event(done("n1", "Alex")); await c.reply(new Error("Failed to fetch"));
+    expect(c.all()[0]).toMatch(/^Alex answered at /); expect(c.all().join()).not.toContain("You chose");
+    c.event(done("n2")); expect(c.all().at(-1)).not.toContain("You chose");
   });
 });
