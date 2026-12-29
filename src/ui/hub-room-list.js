@@ -16,6 +16,7 @@ import { firstCharacter, MAX_FAVORITES } from "/assets/grapheme.js";
 import { Menu } from "/assets/ui-menu.js";
 import { Icon } from "/assets/ui-icons.js";
 import "./hub-room-strings.js";
+import "/assets/list-row-strings.js";
 import { presenceDot } from "./hub-room-presence.js";
 import { timeText } from "/assets/clock-text.js";
 
