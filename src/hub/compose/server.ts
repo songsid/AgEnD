@@ -55,6 +55,8 @@ import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../audit/pending.js";
+import { onHubAuditGap } from "../audit/removals.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -340,7 +342,7 @@ export function hubServerDatabasePlan(cfg: Record<string, unknown>, httpMigratio
   // An injected older HTTP entry has no owner-grant subjects or Team routes to migrate.
   const teamMigrations = httpMigrations.some(m => m.component === "s3-grant-subjects")
     ? [HUB_TEAMS_MIGRATION, HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAM_GRANTS_MIGRATION] : [];
-  const migrations = [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_WEB_INIT_AUDIT_MIGRATION, HUB_TRANSPORT_MIGRATION, ...httpMigrations,
+  const migrations = [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION, HUB_WEB_INIT_AUDIT_MIGRATION, HUB_TRANSPORT_MIGRATION, ...httpMigrations,
     ...teamMigrations,
     HUB_ROOM_INVITATIONS_MIGRATION,
     retentionMigration(settings.hubId, settings.retention), browserCertificateMigration(settings.hubId), HUB_ATTACHMENTS_MIGRATION,
@@ -432,6 +434,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       // attachments-v1 files, under the same content key as audit content.
       const attachments = new HubAttachmentStore({ contentKey, now });
       const uow = createHubUnitOfWork(db);
+      onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
       if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);

@@ -25,7 +25,7 @@ describe("an event that waits for the recorder", () => {
     expect(h.add(ended({ targetId, actor: { kind: "person", person } }))).toBe(true);
     const [row] = h.rows();
     expect(row).toEqual({ sequence: 1, id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: 1_000, action: "session.expired", reason: "idle-limit", channel: "schedule",
-      actor_kind: "person", actor_id: "corp/00000001-0000-4000-8000-000000000000", target_kind: "session", target_id: targetId, affected: 1, once_key: null });
+      actor_kind: "person", actor_id: "corp/00000001-0000-4000-8000-000000000000", target_kind: "session", target_id: targetId, target_person: null, affected: 1, once_key: null });
     expect(row!.id).not.toBe(targetId);
   });
   it("goes with its change: a rollback leaves none, and outside a transaction it is refused", () => {

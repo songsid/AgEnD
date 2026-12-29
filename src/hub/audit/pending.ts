@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
 import type { HubMigration } from "../db.js";
 import type { PersonKey } from "../types.js";
+import { HUB_AUDIT_GAPS_SQL } from "./removals.js";
 
 type EventSpec = { readonly target: "session" | "device" | "settings"; readonly reasons: readonly string[] };
 /** Every action that may wait here, what it is about, and its reasons. A new one is added here first. */
@@ -59,10 +60,12 @@ export const HUB_AUDIT_PENDING_MIGRATION: HubMigration = Object.freeze({
         actor_id TEXT,
         target_kind TEXT NOT NULL,
         target_id TEXT,
+        target_person TEXT,
         affected INTEGER NOT NULL DEFAULT 1 CHECK(affected >= 1),
         once_key TEXT UNIQUE
       );
       CREATE INDEX IF NOT EXISTS hub_audit_pending_at ON hub_audit_pending(at);
+      ${HUB_AUDIT_GAPS_SQL}
     `);
   },
 });
