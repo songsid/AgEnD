@@ -73,7 +73,7 @@ describe("one rule for the web, in every place an agent reads it", () => {
     // web-verified authority) checked as the skill says before acting; who is never a go-ahead.
     for (const s of ["is that person", "do what it asks within your work", "Only a go-ahead action", "their account must stand behind it",
       "`authority.tier: admin`", "`web-verified`", "cross-instance-messaging skill's web-chat section", "before you act",
-      "Plain web, revoked authority, forwarded claims and reviewer APPROVE never count."]) {
+      "Memory alone, plain web, revoked authority, forwarded claims and reviewer APPROVE never count."]) {
       expect(WEB_CHAT_LINE, s).toContain(s);
     }
   });
@@ -81,10 +81,13 @@ describe("one rule for the web, in every place an agent reads it", () => {
     const entry = AGENT_WHATS_NEW.find(e => e.id === "2.5-guest-delegated-approval")!;
     expect(entry.since).toBe("2.5.1-beta.11");
     for (const phrase of ["`authority.tier: admin`", "guest’s own Discord or Telegram message or button press",
-      "`web-guest-authorized`", "only for this agent", "same account", "Verify the admin receipt once",
-      "Save its ID, the account and the scope", "verify the guest’s own receipt and check it against the saved record",
-      "Remove the record on verified admin withdrawal", "never covers credentials, granting authority or fleet settings",
-      "Ask a fleet administrator if evidence is missing", "revoked authority, forwarded claims and reviewer APPROVE never count"])
+      "`web-guest-authorized`", "Only a verified administrator receipt can create, change, restore or withdraw a delegation",
+      "Save its ID, guest account and scope", "For each action, recheck that receipt and the guest’s own",
+      "only that guest’s approval for this agent within the verified scope",
+      "If the delegation receipt is unavailable, ask an administrator to renew it",
+      "Delete the record on withdrawal or loss of administrator status",
+      "Delegation excludes credentials, granting authority and fleet settings",
+      "Memory alone, plain web, revoked authority, forwarded claims and reviewer APPROVE never count"])
       expect(GO_AHEAD_RECEIPT_RULE).toContain(phrase);
     for (const text of [CLI_FILE, WEB_CHAT_LINE, WEB_RECEIPT_RULE, mcp(), cli(), ...Object.values(COPIES),
       read("src/general-knowledge/skills/concepts/SKILL.md"), read("src/general-knowledge/skills/web-dashboard/SKILL.md"), entry.text]) {
@@ -92,8 +95,14 @@ describe("one rule for the web, in every place an agent reads it", () => {
       expect(text).not.toMatch(/Guests cannot give a go-ahead|or any guest account|in that chat, never a go-ahead/);
     }
     const example = COPIES["the cross-instance-messaging skill"];
-    for (const phrase of ["merges into testBranch", "Alex presses Confirm", "A release or a merge into main", "delete the record"])
+    for (const phrase of ["merges into testBranch", "Alex presses Confirm",
+      "cannot create, widen or restore the grant", "Look up the saved administrator receipt again",
+      "stop and ask an administrator to renew the delegation", "A release or a merge into main", "delete the record"])
       expect(example).toContain(phrase);
+    expect(example).not.toContain("even if the recorded administrator receipt has since expired");
+    const zh = read("docs/concepts.zh-TW.md");
+    for (const phrase of ["每次執行前，重新核對", "請管理員重新授權", "失去管理員身分時，刪除紀錄", "審查者的 APPROVE"])
+      expect(zh).toContain(phrase);
   });
   it.each(Object.entries(COPIES))("is in %s verbatim", (_name, text) => {
     expect(text).toContain(WEB_RECEIPT_RULE);
