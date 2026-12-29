@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { HubMigration } from "../db.js";
 import type { PersonKey } from "../types.js";
 import { personKeyString } from "../identity.js";
+import { recordHubEnding } from "../audit/pending.js";
 import { readHubSqlRow, readHubSqlRows, runHubSql } from "../read-statement.js";
 
 const DAY = 24 * 60 * 60_000;
@@ -110,8 +111,14 @@ export const hubDevices = {
   },
   /** At start: passes for an address no longer listed end (listing it again starts over); long-ended rows go. */
   settle(db: Database.Database, external: readonly string[], now: number): void {
-    const marks = external.map(() => "?").join(",");
-    db.prepare(`UPDATE hub_devices SET ended_at=?, ended_by='address' WHERE ended_at IS NULL${external.length ? ` AND origin NOT IN (${marks})` : ""}`).run(now, ...external);
+    const gone = `ended_at IS NULL${external.length ? ` AND origin NOT IN (${external.map(() => "?").join(",")})` : ""}`;
+    db.transaction(() => {
+      for (const row of db.prepare(`SELECT id, realm, object_id FROM hub_devices WHERE ${gone}`).all(...external) as Pick<Row, "id" | "realm" | "object_id">[]) {
+        recordHubEnding(db, { action: "device.ended", reason: "address-removed", channel: "host", actor: { kind: "local-host" }, at: now, targetId: row.id,
+          targetPerson: { realm: row.realm, objectId: row.object_id } });
+      }
+      db.prepare(`UPDATE hub_devices SET ended_at=?, ended_by='address' WHERE ${gone}`).run(now, ...external);
+    })();
     db.prepare("DELETE FROM hub_devices WHERE used_at<=? OR ended_at<=?").run(now - 2 * DEVICE_IDLE_MS, now - DEVICE_IDLE_MS);
   },
 };

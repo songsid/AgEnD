@@ -83,6 +83,17 @@ export class HubRoomMentionFeedback {
       }
     }catch{if(!this.closed&&this.row(id)?.state==="input"){this.save(id,"held",saved);this.options.held?.(id);}}
   }
+  /** M-5890: authenticated operation (`answer:<askId>:<ansId>` or `post:<opId>:<msgId>`) for a delivered/in-flight mention-feedback notification. */
+  operationOf(id: string, agent: string): string | null {
+    if (this.closed) return null;
+    try {
+      const row = this.row(id);
+      if (!row || !["input", "delivered"].includes(row.state)) return null;
+      const saved = this.read(row);
+      if (saved.source.agent !== agent || !this.options.current(saved.source)) return null;
+      return saved.operation;
+    } catch { return null; }
+  }
   deliveryFailed(id:string,agent:string):void {
     const row=this.row(id);if(this.closed||!row||!["input","delivered"].includes(row.state))return;
     const saved=this.read(row);if(saved.source.agent===agent)this.save(id,"held",saved);

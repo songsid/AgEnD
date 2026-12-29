@@ -22,6 +22,7 @@ import type { HubAuditRecord, HubExposure, HubExposureSnapshot } from "../types.
 import { executionPolicyDigest, type HubDocumentView } from "../execution/views.js";
 import type { HubExecutionReadiness, HubLocalExposure } from "../execution/service.js";
 import type { HubMigration } from "../db.js";
+import { auditHubRemoval, isHubRemoval } from "../audit/removals.js";
 import type { HubMemberLink } from "../client.js";
 import { HUB_AGENT_MODE, agentPolicyDigest } from "./agent-mode.js";
 
@@ -114,8 +115,11 @@ export class HubExposureStore {
         receipt?.assertCurrent(); writing = true;
         // #3115 r1 P6: required audit finishes in THIS transaction. A thenable (an async sink) is refused: the store
         // goes uncertain, the transaction rolls back, and a late rejection is observed (never unhandled).
-        const result: unknown = this.options.audit.appendInTransaction({ id: randomUUID(), sequence: revision + 1, at: (this.options.now ?? Date.now)(), requestId: receipt?.requestId ?? randomUUID(),
-          actor: receipt?.actor ?? { kind: "local-host" }, action, result: "completed", exposureId, policyVersion: revision + 1 }, this.database);
+        const record: HubAuditRecord = { id: randomUUID(), sequence: revision + 1, at: (this.options.now ?? Date.now)(), requestId: receipt?.requestId ?? randomUUID(),
+          actor: receipt?.actor ?? { kind: "local-host" }, action, result: "completed", exposureId, policyVersion: revision + 1 };
+        const removal = isHubRemoval(record);   // M-5863: withdrawing must not wait for its record
+        if (removal) auditHubRemoval(this.database, record, () => this.options.audit.appendInTransaction(record, this.database));
+        const result: unknown = removal ? undefined : this.options.audit.appendInTransaction(record, this.database);
         if (result && typeof (result as { then?: unknown }).then === "function") {
           void Promise.resolve(result).catch(() => {});
           throw new HubProtocolError("uncertain");

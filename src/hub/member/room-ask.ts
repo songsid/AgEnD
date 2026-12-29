@@ -216,6 +216,34 @@ export class HubRoomAskAdapter {
     return row.state === "answered" || row.state === "acked" || this.reactionSettled(this.read(row));
   }
   /**
+   * M-5890: authenticated originating room for a Hub room ask turn (`hub-room-<uuid>`).
+   * Verifies AES-GCM row authenticity, agent identity, and current exposure/consent/token (never trusts tool args).
+   */
+  roomOfTurn(correlationId: string, agent: string): { roomId: string; hubId?: string } | null {
+    if (this.closed || !/^hub-room-[a-f0-9-]{36}$/.test(correlationId)) return null;
+    try {
+      const row = this.options.db.prepare("SELECT * FROM hub_room_asks WHERE cid=?").get(correlationId) as Row | undefined;
+      if (!row) return null;
+      const saved = this.read(row);
+      if (saved.local.agent !== agent || !this.current(saved)) return null;
+      return { roomId: saved.ask.roomId, ...(this.options.hubId ? { hubId: this.options.hubId } : {}) };
+    } catch { return null; }
+  }
+  /**
+   * M-5890: authenticated originating room for an answer reminder or answer mention-feedback notification
+   * keyed by the original `hub_room_asks.message_id` (UUID). Fails closed on missing/tampered/lapsed rows.
+   */
+  roomOfAskMessage(messageId: string, agent: string, checkGeneration = true): { roomId: string; hubId?: string } | null {
+    if (this.closed || !this.options.current() || !uuid.safeParse(messageId).success) return null;
+    try {
+      const row = this.row(messageId);
+      if (!row) return null;
+      const saved = this.read(row);
+      if (saved.local.agent !== agent || !this.current(saved, checkGeneration)) return null;
+      return { roomId: saved.ask.roomId, ...(this.options.hubId ? { hubId: this.options.hubId } : {}) };
+    } catch { return null; }
+  }
+  /**
    * M-4399 PR2: the agent and correlation id of this room delivery (`messageId`: the delivery id room.ask carried) while
    * its agent may be answering it — only for exactly `roomId`. null: not one here, another room, or not being answered.
    */

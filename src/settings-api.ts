@@ -35,6 +35,7 @@ import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switch
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { RUNNING_AGEND_VERSION } from "./web-update.js";
 import { hubMembershipSettings, parseHubMembership } from "./hub-membership-settings.js";
+import { hubRoomHistorySettings, parseHubRoomHistory } from "./hub-room-history-settings.js";
 import { evaluateWebRequest } from "./web-auth.js";
 import { redactInlineSecrets, restoreRedactedSecrets } from "./settings-redaction.js";
 /**
@@ -1387,15 +1388,16 @@ export function handleSettingsRequest(
   const cfg = ctx.fleetConfig;
 
   // This pure Settings surface remains available while membership is off; it imports no Hub runtime.
-  if (path === "/api/settings/hub/membership" || path === "/api/settings/hub/pilot-trust") {
+  if (path === "/api/settings/hub/membership" || path === "/api/settings/hub/pilot-trust" || path === "/api/settings/hub/room-history") {
     const pilot = path.endsWith("/pilot-trust");
-    const invalid = "invalid_hub_membership";
-    const settings = (raw: unknown) => pilot ? hubPilotTrustSettings(raw, RUNNING_AGEND_VERSION) : hubMembershipSettings(raw);
+    const roomHistory = path.endsWith("/room-history");
+    const invalid = roomHistory ? "invalid_hub_room_history" : "invalid_hub_membership";
+    const settings = (raw: unknown) => pilot ? hubPilotTrustSettings(raw, RUNNING_AGEND_VERSION) : roomHistory ? hubRoomHistorySettings(raw) : hubMembershipSettings(raw);
     // M-3278 (decision 7933bf90): the public link's admin session too (each method asks for an admin below).
     if (method === "GET") {
       if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
       // v2 reads pairing for the direct owner or the fixed link's admin with the settings role. Company join keeps its own session.
-      if (!pilot && url.searchParams.has("v")) {
+      if (!pilot && !roomHistory && url.searchParams.has("v")) {
         if (url.searchParams.get("v") !== "2" || [...url.searchParams.keys()].length !== 1) { json(res, 400, { ok: false, error: invalid }); return true; }
         const link = gatewayRequestContext(req);
         const owner = link ? (link.named === true ? ctx.hubLinkHostSession?.(req) : null) : ctx.hubCompanySession?.(req);
@@ -1426,12 +1428,12 @@ export function handleSettingsRequest(
         execution.assert();
         if (!settingsRequestLocalAdmin(req) || ctx.fleetConfig !== cfg || ctx.configPath !== configPath) throw Error("unavailable");
         let input: { enabled: boolean };
-        try { input = parseHubMembership(JSON.parse(bytes.toString("utf8"))); }
+        try { input = (roomHistory ? parseHubRoomHistory : parseHubMembership)(JSON.parse(bytes.toString("utf8"))); }
         catch { json(res, 400, { ok: false, error: invalid }); return; }
         settingsWrite(req, () => {
           if (!settingsRequestLocalAdmin(req) || ctx.fleetConfig !== cfg || ctx.configPath !== configPath) throw Error("unavailable");
           settings(ctx.getRawFleetConfig());
-          ctx.saveFleetConfig([{ path: ["hub_member", pilot ? "pilot_trust" : "enabled"], value: input.enabled }]);
+          ctx.saveFleetConfig([{ path: ["hub_member", pilot ? "pilot_trust" : roomHistory ? "room_history" : "enabled"], value: input.enabled }]);
         });
         json(res, 200, { ok: true, ...settings(ctx.getRawFleetConfig()) });
       } catch { json(res, 503, { ok: false, error: "unavailable" }); }

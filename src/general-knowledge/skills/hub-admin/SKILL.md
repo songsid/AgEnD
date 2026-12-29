@@ -438,6 +438,7 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
 |---|---|
 | `hub.enabled` | This installation runs a Hub. Set by `agend hub init` or **Set up a Hub**. The Hub's own settings are written by setup and changed on the pages, not by hand: its address in **Settings → Hub → Hub address** on the Hub's computer, its directory and name on the Hub's Administration page. |
 | `hub_member.enabled` | This Fleet may connect to a Hub. Connecting with the Hub address box turns it on by itself; the switch is **Allow this fleet to connect to a Hub**. |
+| `hub_member.room_history` | Agents on this Fleet may read earlier messages in Hub group rooms they belong to (default `true`; switch **Let agents read Hub room history** in **Settings → Hub**). |
 
 ## Limits
 

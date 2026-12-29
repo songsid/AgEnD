@@ -54,4 +54,7 @@ it("the chip's counts that don't fit take no room; asked anew each time", async 
   expect(css).toContain('.work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }');
 });
 it("a quick reply is as wide whatever the row has room for, so the state's coming moves none of them sideways", () => { expect(rule(".composer-shortcuts:has(> .work-line) .qr-chip")).toMatch(/max-width: \d+rem;/); });
-it("a phone's line about a full context keeps its place while the agent works", () => { expect(css).toContain(".p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }"); });
+it("a phone's line about a full context keeps its place while the agent works, and is seen (M-5869)", () => {
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.qa-line(?![\w-])[^ >+~]*\s*$/.test(sel!.split(",").at(-1)!));
+  expect(rules.length).toBeGreaterThan(0); for (const [, sel, body] of rules) expect(body, sel!.trim()).not.toMatch(/display:\s*none|visibility:\s*hidden|opacity:\s*0/);
+});

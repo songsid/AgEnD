@@ -478,7 +478,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   };
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
   const roomDiscovery = core.atomic(roomDiscoverySupported) ? new HubRoomAgentDiscovery(core) : null;
-  const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); });
+  const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); }, (roomId, postIds) => groupRooms.emitUpdatedPosts(roomId, postIds));
   const quota = new HubQuotaService(core);
   const fleetVersions = new HubFleetVersions(core);
   const agentCatalogs = new HubAgentCatalogs(core);
@@ -677,7 +677,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const person = signedIn().person;
         return send(res, 200, await email.test(personKeyString(person), permit));
       }
-      return send(res, 200, { ...email.admin(permit, input), ...(gated ? { deviceGates: true } : {}) });
+      return send(res, 200, { ...email.admin(permit, method === "PUT" ? { input, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" } } : undefined), ...(gated ? { deviceGates: true } : {}) });
     }
     if (email && path === "/hub/v1/me/email") {
       if (method !== "GET" && method !== "PUT" && method !== "PATCH") throw new HttpError(405, "method");
@@ -1586,6 +1586,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "PUT") { csrf(); const b = await body(); return send(res, 200, await guard(() => roomAdmin.creators(ctx, b))); }
       throw new HttpError(405, "method");
     }
+    if (path === "/hub/v1/admin/rooms/waiting-cleanup") {
+      if (method === "GET") { signedIn(); return send(res, 200, await guard(() => roomAdmin.waitingCleanup(ctx))); }
+      if (method === "POST") {
+        csrf();
+        const result = await guard(() => roomAdmin.runWaitingCleanup(ctx));
+        if (!result.ok && result.alreadyDone) return send(res, 409, { code: "already-done" });
+        return send(res, 200, result);
+      }
+      throw new HttpError(405, "method");
+    }
     if (path === "/hub/v1/admin/rooms") {
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); return send(res, 200, await guard(() => roomAdmin.list(ctx)));
@@ -2011,6 +2021,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
       return send(res, 200, result);
+    }
+    // M-5858: room managers withdraw only the confirmed waiting question ids visible to them in a group room.
+    if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/withdraw-waiting$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      signedIn(); csrf();
+      const roomId = uuid(r[1]);
+      if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
+      const b = await body();
+      return send(res, 200, await guard(() => groupRooms.withdrawAllWaiting(ctx, roomId, b)));
     }
     // M-4399: the asker withdraws their own open question (it stays; its open answers end). Group rooms and 1:1 chats.
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/withdraw$/))) {
@@ -2579,6 +2598,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }
 
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
+  let sweepSessionsAt = 0;
   // M-3887 §6: the update this host came back from, once, into the Hub audit.
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
@@ -2589,6 +2609,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => {
       if (closed) return Promise.resolve(0);
       if (!previewLinks) try { clearExpiredPreviewShares(core); } catch { /* next tick */ }
+      // M-5863: sessions nobody came back to end, and are recorded, within the hour.
+      if (core.now() >= sweepSessionsAt) { sweepSessionsAt = core.now() + 3_600_000; try { sessions.sweep(); } catch { /* next hour */ } }
       return withHubOperation("hub.eligibility", () => eligibilityRefresh.tick());
     },
     ...(previewLinks ? { previewShares: previewLinks } : {}),

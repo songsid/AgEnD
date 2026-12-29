@@ -91,15 +91,15 @@
   .p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .work-bar .btn-stop { display: none; }
   .p-chat .work-bar .btn-stop { min-height: var(--tap); min-width: var(--tap); height: var(--tap); margin-block: calc((22px - var(--tap)) / 2); padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
   .p-chat .work-bar .btn-stop .icon { display: none; }
-  /* M-3115 PR 3: past 70% the context hint is one thin line in the status line's place — the idle strip gives way to it,
-     and while the agent works the working line has the place (the ring by the box still says the %). 22 px either way;
-     its words are links, each a full tap target drawn as text. */
-  .p-chat .quick-actions.qa-line { height: 22px; margin: 0; padding: 0 var(--s-1); flex-wrap: nowrap; gap: var(--s-1); color: var(--warn); white-space: nowrap; overflow: visible; }
+  /* M-3115 PR 3: past 70% the context hint is one thin line, 22 px; its words are links, each a full tap target drawn as text.
+     M-5869 (the user): it shows while the agent works too, as on a desk. It has a place of its own since M-5473; hidden then,
+     it left a gap, and in a chat that works most of the time it was never seen.
+     Its room is what keeps its 44 px targets off the ones above (the meta line's Stop and Focus, 32 px) and below (the quick replies). */
+  .p-chat .quick-actions.qa-line { height: 28px; margin: var(--s-1) 0; padding: 0 var(--s-1); flex-wrap: nowrap; gap: var(--s-1); color: var(--warn); white-space: nowrap; overflow: visible; }
   .p-chat .qa-line .qa-ctx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .p-chat .qa-line .btn { min-height: var(--tap); min-width: var(--tap); height: var(--tap); margin-block: calc((22px - var(--tap)) / 2); padding: 0 var(--s-1); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
   .p-chat .qa-line .qa-dismiss { margin-left: auto; color: var(--text-3); }
   .p-chat .dock:has(.qa-line) .work-bar.idle { display: none; }
-  .p-chat .dock:has(.work-bar:not(.idle)) .qa-line { display: none; }
   /* (These live here, not in app.css: a tab on an older app.css links this file fresh, and the row must not crush the box.) */
   /* Send is Stop while the box is empty and the agent works: one size in both, a full tap target (the box keeps one
      width). Here, not in app.css: a tab on an older app.css links this file fresh. */
@@ -137,7 +137,6 @@
   .chat-meta-right .webauth-row :is(button, a) { min-height: 32px; color: var(--warn); font-weight: var(--fw-semibold); }
   .chat-meta-stop { min-height: 32px; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font: inherit; font-weight: var(--fw-semibold); }
   .p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .chat-meta-stop { display: none; }   /* M-3198: files-only, Stop stays */
-  .p-chat .dock:has(.chat-meta.busy) .qa-line { visibility: hidden; }   /* M-5473: unseen while the agent works, its place kept */
   /* The chip: a full tap target, drawn as small as the line. How many there are is all it says; its title and its list say the rest. */
   .work-line { gap: var(--s-1); }
   .work-line > .subagent-progress > summary { position: relative; height: 24px; min-height: 24px; padding: 0 6px; gap: var(--s-1); flex-wrap: nowrap; font-size: var(--fs-xs); line-height: 24px; overflow: visible; }

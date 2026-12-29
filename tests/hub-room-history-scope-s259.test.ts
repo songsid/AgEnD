@@ -13,7 +13,7 @@ import {ROOM_HISTORY_NOTE} from '../src/hub/room-history-model.js';
 import type {RequestContextV1} from '../src/request-context-protocol.js';
 const closed:(()=>void)[]=[];
 afterEach(()=>{for(const close of closed.splice(0).reverse())close();});
-function world(mode:'room'|'direct'|'owner'|'off'|'uncovered'|'capable-off'|'draining'='room',issuer='fixture-hub'){
+function world(mode:'room'|'direct'|'owner'|'off'|'uncovered'|'capable-off'|'draining'='room',issuer='fixture-hub',roomHistory?:boolean){
  const a=randomUUID(),b=randomUUID(),db=new Database(':memory:');closed.push(()=>db.close());
  let live=true;const local={exposureId:randomUUID(),revision:1,consentId:randomUUID(),token:'owned-token'};
  const adapter=new HubRoomPostAdapter({hubId:'fixture-hub',db,binding:'owned',encryptionKey:Buffer.alloc(32,7),current:()=>true,local:agent=>agent==='agent-A'?local:null});closed.push(()=>adapter.close());
@@ -26,9 +26,9 @@ function world(mode:'room'|'direct'|'owner'|'off'|'uncovered'|'capable-off'|'dra
   initiatingActor:owner?{kind:'person',platform:'discord',userId:'owner'}:{kind:'person',platform:'hub',hubId:issuer,id:'directory/reader'},
   source:{instance:'agent-A',incarnation:'v1'},sourceAudience:{kind:mode==='direct'?'hub':'room',ref:a},returnAudience:{kind:'room',ref:b}};
  const lease=captureRequestContextCall({token:randomUUID(),inputId:'admitted',context,wireSha256:requestContextDigest('input'),owner:{instance:'agent-A',incarnation:'v1',workGeneration:'work',daemonBootId:'boot',spawnGeneration:1,launchFenceEpoch:0,deliveryEpoch:0}},()=>live);
- const base:any={...(mode==='off'?{}:{requestContextPolicy:{assert:assertRequestContextOperation,installedMode:()=>installedMode}}),hubAgentRooms:adapter,hubRoomHistory:FleetManager.prototype.hubRoomHistory};
+ const base:any={...(mode==='off'?{}:{requestContextPolicy:{assert:assertRequestContextOperation,installedMode:()=>installedMode}}),...(roomHistory===undefined?{}:{rawFleetConfig:{hub_member:{room_history:roomHistory}}}),hubAgentRooms:adapter,hubRoomHistory:FleetManager.prototype.hubRoomHistory};
  const proxy=nativeAgentAdmissionContext(base,{instance:'agent-A',current:()=>true,taskAllowed:()=>false,...(mode==='uncovered'?{}:{requestContext:lease})});
- return {a,b,history,local,adapter,setMode:(value:typeof installedMode)=>{installedMode=value;},disablePolicy:()=>{delete base.requestContextPolicy;},stop:()=>{live=false;},call:async(room:string)=>proxy.hubRoomHistory!({agent:'agent-A',current:()=>true},room)};
+ return {a,b,base,history,local,adapter,setMode:(value:typeof installedMode)=>{installedMode=value;},disablePolicy:()=>{delete base.requestContextPolicy;},stop:()=>{live=false;},call:async(room:string)=>proxy.hubRoomHistory!({agent:'agent-A',current:()=>true},room)};
 }
 it('Hub request A can read A only, even when the return audience is B; direct/uncovered requests cannot read group history',async()=>{
  const w=world();await expect(w.call(w.b)).rejects.toMatchObject({reason:'room'});expect(w.history).not.toHaveBeenCalled();
@@ -36,9 +36,10 @@ it('Hub request A can read A only, even when the return audience is B; direct/un
  const direct=world('direct');await expect(direct.call(direct.a)).rejects.toMatchObject({reason:'room'});expect(direct.history).not.toHaveBeenCalled();
  const uncovered=world('uncovered');await expect(uncovered.call(uncovered.a)).rejects.toMatchObject({reason:'uncovered'});expect(uncovered.history).not.toHaveBeenCalled();
 });
-it('owner turns with On remain ordinary; Off refuses history without a reliable active ask lease',async()=>{
+it('owner turns with On remain ordinary; Off without reported turn fails closed and room_history:false refuses with HUB_ROOM_HISTORY_OFF',async()=>{
  const owner=world('owner');expect(await owner.call(owner.b)).toMatchObject({ok:true});
- const off=world('off');expect(await off.call(off.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(off.history).not.toHaveBeenCalled();
+ const unknownOff=world('off');expect(await unknownOff.call(unknownOff.b)).toMatchObject({ok:false,code:'denied'});expect(unknownOff.history).not.toHaveBeenCalled();
+ const switchedOff=world('off','fixture-hub',false);expect(await switchedOff.call(switchedOff.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(switchedOff.history).not.toHaveBeenCalled();
 });
 it('binds the original Hub and retires held history when the captured lease ends',async()=>{
  const wrong=world('room','other-hub');expect(await wrong.call(wrong.a)).toEqual({ok:false,code:'denied'});expect(wrong.history).not.toHaveBeenCalled();
@@ -54,15 +55,16 @@ it('discards a held result when request-context is turned Off rather than keepin
  expect(await pending).toEqual({ok:false,code:'stale'});
 });
 
-it.each(['capable-off','draining'] as const)('actual Fleet history refuses %s even with a current captured owner and retained policy',async mode=>{
- const w=world(mode);expect(await w.call(w.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(w.history).not.toHaveBeenCalled();
+it.each(['capable-off','draining'] as const)('actual Fleet history refuses %s when room_history is off or turn state is unknown',async mode=>{
+ const switchedOff=world(mode,'fixture-hub',false);expect(await switchedOff.call(switchedOff.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(switchedOff.history).not.toHaveBeenCalled();
+ const unknownTurn=world(mode);expect(await unknownTurn.call(unknownTurn.b)).toMatchObject({ok:false,code:'denied'});expect(unknownTurn.history).not.toHaveBeenCalled();
 });
-it('M-4354: the switch-off refusal names the setting that turns history on, in the Fleet language',async()=>{
+it('M-5890: the switch-off refusal names Settings -> Hub, in the Fleet language',async()=>{
  const before=getLocale();
  try{
-  expect(HUB_ROOM_HISTORY_OFF.en).toBe('Not available: room history is off on this Fleet. Its owner can turn on Request-based contact approvals in Settings.');
-  setLocale('zh-TW');const w=world('capable-off');
-  expect(await w.call(w.b)).toEqual({ok:false,code:'denied',reason:'無法使用：這個 Fleet 沒有開啟房間歷史。擁有者可以在設定開啟「依請求核准聯絡」。'});
+  expect(HUB_ROOM_HISTORY_OFF.en).toBe('Not available: room history is off on this Fleet. Its owner can turn it on in Settings → Hub.');
+  setLocale('zh-TW');const w=world('capable-off','fixture-hub',false);
+  expect(await w.call(w.b)).toEqual({ok:false,code:'denied',reason:'無法使用：這個 Fleet 關閉了房間歷史。擁有者可以在「設定 → Hub」開啟。'});
   // A refusal for another reason (another Hub) carries no such sentence.
   setLocale('en');const wrong=world('room','other-hub');expect(await wrong.call(wrong.a)).toEqual({ok:false,code:'denied'});
  }finally{setLocale(before);}
