@@ -2326,4 +2326,4 @@ function sectionParam() { try { return new URLSearchParams(location.search).get(
 // M-4849 W2-9: HubAdminPage lives in lazy hub-admin-manage.js.
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; sessionGen++; clearBootstrapSeed(); syncedEmailLangMem.clear(); unreadOff?.(); unreadOff = null; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); forgetHubKeptRooms(); }
+export function resetHubSession() { try { globalThis.AgendHubFirstRead?.abort?.(); } catch { /* ignored */ } session = undefined; sessionGen++; clearBootstrapSeed(); syncedEmailLangMem.clear(); unreadOff?.(); unreadOff = null; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); forgetHubKeptRooms(); }
