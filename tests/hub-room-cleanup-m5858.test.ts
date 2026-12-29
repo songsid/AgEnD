@@ -23,16 +23,16 @@ import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 const mounted: AppPage[] = [];
 const realEventSource = (globalThis as any).EventSource;
-const caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "room-react-v1", "question-withdraw-v1"];
+const caps = ["welcome-caps-v1", "room-ask-v1", "room-answer-status-v1", "room-answer-buttons-v1", "room-react-ack-v1", "question-withdraw-v1"];
 
 afterEach(async () => {
-  for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); }
+  for (const pg of mounted.splice(0).reverse()) { await pg.unmount(); pg.restore(); }
   (globalThis as any).EventSource = realEventSource;
   await r?.close();
   r = undefined;
 });
 
-async function setupRooms(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }>; historyForNew?: "all" | "after-join" } = {}) {
+async function setupRooms(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }>; historyForNew?: "all" | "since-join" } = {}) {
   let at = 1_798_500_000_000;
   r = await s3bRig({ now: () => at, realAudit: true });
   if (opts.assistant) {
@@ -198,8 +198,8 @@ describe("M-5858 (a): one-time pre-#6099 waiting-questions clean-up", () => {
   });
 
   it("refuses AI applications on both preview and run", async () => {
-    const w = await setupRooms();
-    const core = new HubCore(r!.db, r!.httpDeps);
+    await setupRooms();
+    const core = new HubCore(r!.httpDeps, r!.sql);
     const adminSvc = new HubRoomAdmin(core, () => {}, () => {});
     const appCtx: any = {
       requestId: "req-app",
@@ -231,7 +231,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
 
     // Ordinary member and non-member are refused.
     expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
-    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(404);
+    expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
     expect((await r!.call({ cookie: w.admin.cookie, csrf: "" }, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
 
     // Manager withdraws all waiting.
@@ -267,7 +267,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
   });
 
   it("enforces joined_sequence visibility, refuses non-manager Hub admins, archived rooms, assistant rooms, and AI apps", async () => {
-    const w = await setupRooms({ historyForNew: "after-join", assistant: async () => ({ text: "hi" }) });
+    const w = await setupRooms({ historyForNew: "since-join", assistant: async () => ({ text: "hi" }) });
     r!.setTransport(false);
     // Pre-join question by Alex before Cara joins as manager.
     const qPre = await w.ask(w.a, "Pre-join question");
@@ -279,8 +279,8 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     expect((await r!.call(w.admin, "PATCH", `/hub/v1/rooms/${w.roomId}/members/${caraMemberId}`, { role: "manager" })).status).toBe(200);
     expect((await r!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${adminMemberId}`)).status).toBe(200);
 
-    // Non-manager Hub admin (no longer in room) is refused (404 not a member).
-    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(404);
+    // Non-manager Hub admin (no longer in room) is refused (403 not-member).
+    expect((await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/withdraw-waiting`, {})).status).toBe(403);
 
     // Cara joined after qPre: Cara sees waitingQuestions=0 and withdraw-waiting returns 409 not-open, leaving qPre intact!
     expect((await r!.call(w.c, "GET", `/hub/v1/rooms/${w.roomId}`)).json.room.waitingQuestions).toBe(0);
@@ -307,7 +307,7 @@ describe("M-5858 (b): room manager bulk Withdraw all waiting", () => {
     expect((await r!.call(w.c, "POST", `/hub/v1/rooms/${assistantRoom.id}/withdraw-waiting`, {})).status).toBe(403);
 
     // AI app refused directly on HubGroupRooms.
-    const core = new HubCore(r!.db, r!.httpDeps);
+    const core = new HubCore(r!.httpDeps, r!.sql);
     const svc = new HubGroupRooms(core, { send: () => false, online: () => false, fleetPresence: () => undefined, presence: () => "offline" } as never);
     const appCtx: any = {
       requestId: "req-app",
@@ -438,7 +438,12 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
       expect(posts).toEqual(["/hub/v1/admin/rooms/waiting-cleanup"]);
       expect(pg.root.querySelector("[role=status]").textContent).toContain("Closed 3 old waiting questions");
       expect(pg.root.querySelector("[data-waiting-cleanup]")).toBeNull();
-    } finally { (globalThis as any).confirm = priorConfirm; }
+    } finally {
+      (globalThis as any).confirm = priorConfirm;
+      mounted.pop();
+      await pg.unmount();
+      pg.restore();
+    }
 
     // Old-tab skew: client without roomWaitingCleanup renders normally without the card.
     const oldPg = page({ url: "http://127.0.0.1:19443/ui/hub" }); mounted.push(oldPg);
@@ -470,6 +475,7 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
         ...(opts.oldClient ? {} : { withdrawAllRoomQuestions: async (id: string) => { calls.push(id); return { ok: true, questions: opts.waitingQuestions ?? 0, withdrawn: opts.waitingQuestions ?? 0 }; } }),
       };
       const pg = page({ url: `http://127.0.0.1:19443/ui/hub?room=${roomId}` }); mounted.push(pg);
+      (globalThis as any).confirm = undefined;
       i18n.setLang("en", { store: false });
       const DummyThread = () => h("div", { class: "thread" });
       await pg.mount(h("div", null,
@@ -477,23 +483,25 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
         h(confirm.ConfirmHost, {}),
       ));
       await settle(30);
-      return { pg, calls, roomId };
+      return { pg, calls, roomId, close: async () => { const idx = mounted.indexOf(pg); if (idx >= 0) mounted.splice(idx, 1); await pg.unmount(); pg.restore(); } };
     };
 
-    const priorConfirm = (globalThis as any).confirm; (globalThis as any).confirm = undefined;
+    const priorConfirm = (globalThis as any).confirm;
     try {
       // Manager with 4 waiting questions sees the menu item and danger confirm naming 4.
       const mgr = await mountRoom({ role: "manager", waitingQuestions: 4 });
-      fire(mgr.pg.root.querySelector(".hub-room-menu button"), "click");
-      await settle(10);
-      const item = [...(mgr.pg.document as any).querySelectorAll("[role=menuitem]")].find((x: any) => x.textContent.trim() === "Withdraw all waiting");
-      expect(item).toBeTruthy();
-      fire(item, "click");
-      await settle(15);
-      expect((mgr.pg.document as any).body.textContent).toContain("Withdraw 4 waiting questions in this room?");
-      fire((mgr.pg.document as any).querySelector("[data-confirm=yes]"), "click");
-      await settle(40);
-      expect(mgr.calls).toEqual([mgr.roomId]);
+      try {
+        fire(mgr.pg.root.querySelector(".hub-room-menu button"), "click");
+        await settle(10);
+        const item = [...(mgr.pg.document as any).querySelectorAll("[role=menuitem]")].find((x: any) => x.textContent.trim() === "Withdraw all waiting");
+        expect(item).toBeTruthy();
+        fire(item, "click");
+        await settle(15);
+        expect((mgr.pg.document as any).body.textContent).toContain("Withdraw 4 waiting questions in this room?");
+        fire((mgr.pg.document as any).querySelector("[data-confirm=yes]"), "click");
+        await settle(40);
+        expect(mgr.calls).toEqual([mgr.roomId]);
+      } finally { await mgr.close(); }
 
       // Ordinary member, archived room, 0 waiting, and old client do NOT see the menu item.
       for (const cfg of [
@@ -503,13 +511,15 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
         { role: "manager" as const, waitingQuestions: 4, oldClient: true },
       ]) {
         const res = await mountRoom(cfg);
-        const btn = res.pg.root.querySelector(".hub-room-menu button");
-        if (btn) {
-          fire(btn, "click");
-          await settle(10);
-          const found = [...(res.pg.document as any).querySelectorAll("[role=menuitem]")].find((x: any) => x.textContent.trim() === "Withdraw all waiting");
-          expect(found).toBeUndefined();
-        }
+        try {
+          const btn = res.pg.root.querySelector(".hub-room-menu button");
+          if (btn) {
+            fire(btn, "click");
+            await settle(10);
+            const found = [...(res.pg.document as any).querySelectorAll("[role=menuitem]")].find((x: any) => x.textContent.trim() === "Withdraw all waiting");
+            expect(found).toBeUndefined();
+          }
+        } finally { await res.close(); }
       }
     } finally { (globalThis as any).confirm = priorConfirm; }
   });
