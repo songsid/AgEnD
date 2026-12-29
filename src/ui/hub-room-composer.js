@@ -535,11 +535,17 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     const el = input.current;
     if (!el?.addEventListener) return undefined;
     const at = () => ({ start: el.selectionStart, end: el.selectionEnd });
+    // M-5877: a blur ends the mark (its compositionend may never come, and Enter and the @ menu waited for it); from then to
+    // the next start or end, each input says whether the IME still composes, as the Fleet chat's box has it (panel-chat.js).
+    let cut = false;
+    const again = (e) => { if (cut) edit.current.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
     const on = {
-      beforeinput: () => { if (!edit.current.composing) edit.current.input = at(); },
+      beforeinput: (e) => { again(e); if (!edit.current.composing) edit.current.input = at(); },
+      input: again,
+      blur: () => { cut = cut || edit.current.composing; edit.current.composing = false; },
       keydown: () => { edit.current.key = at(); },
-      compositionstart: () => { edit.current.composing = true; edit.current.ime = at(); },
-      compositionend: () => { edit.current.composing = false; },
+      compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = at(); },
+      compositionend: () => { cut = false; edit.current.composing = false; },
     };
     for (const [k, fn] of Object.entries(on)) el.addEventListener(k, fn);
     return () => { for (const [k, fn] of Object.entries(on)) el.removeEventListener(k, fn); };
