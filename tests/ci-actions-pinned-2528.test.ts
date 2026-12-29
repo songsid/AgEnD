@@ -75,11 +75,12 @@ describe("assert-actions-pinned (#2528)", () => {
     const steps = ci.jobs["actions-pinned"].steps;
     expect(steps.map(s => s.uses ?? s.run)).toEqual([
       expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/),
+      expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/),
       expect.stringMatching(/^actions\/setup-node@[0-9a-f]{40}$/),
       "npm ci --ignore-scripts",
       "node scripts/ci/assert-actions-pinned.mjs",
     ]);
-    expect(String(steps[1]!.with?.["node-version"])).toBe("22");
+    expect(String(steps[2]!.with?.["node-version"])).toBe("22");
   });
 
   it("groups github-actions patch and minor; majors stay ungrouped (#2528)", () => {
