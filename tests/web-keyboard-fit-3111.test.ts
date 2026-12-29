@@ -31,8 +31,8 @@ const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${nam
   h("button", { id: "send", type: "button", onMouseDown: (e: any) => e.preventDefault() }, "Send")) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
-async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string } = {}) {
-  const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string; hub?: boolean } = {}) {
+  const pg = page({ url: o.hub ? "http://127.0.0.1:19280/ui/hub" : "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
   mounted.push(pg);
   const coarse = (o.pointer ?? "coarse") === "coarse";
   (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)) || (!!o.standalone && /display-mode:\s*standalone/.test(q)), addEventListener() {}, removeEventListener() {} });
@@ -45,11 +45,17 @@ async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?
   (globalThis as any).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
   const { startRouter } = await import("/assets/app-nav.js");
   const { applyStatus } = await import("/assets/app-store.js");
-  const { Shell, shellStore } = await import("/assets/app-shell.js");
-  shellStore.set({ keyboard: false });
   startRouter(pg.window);
-  applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
-  await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {} }));
+  if (o.hub) {
+    const { HubShell, shellStore } = await import("/assets/hub-shell.js");
+    shellStore.set({ keyboard: false });
+    await pg.mount(h(HubShell, { panels: new Map([["hub", Stub("hub")]]) }));
+  } else {
+    const { Shell, shellStore } = await import("/assets/app-shell.js");
+    shellStore.set({ keyboard: false });
+    applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
+    await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {} }));
+  }
   await settle(3);
   const vars = () => { const el = pg.root.querySelector(".shell") as any; return [el.style.height || null, el.style.transform || null]; };   // the mini DOM's style: setProperty writes the key
   const kb = () => (pg.root.querySelector(".shell") as any).classList.contains("kb-open");
@@ -689,6 +695,17 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   // keyboard gone, whatever the IME last said; a bar's height still waits (the test above).
   it("a composition iOS dropped without a compositionend: the keyboard gone for good, the shell takes the whole screen", async () => {
     const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
+    t.vv.height = 844; t.vv.emit("resize"); await settle();
+    expect(t.vars()[0], "one reading alone moves nothing").toBe("446px");
+    await wait(1200); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
+  it("the Hub: a composition iOS dropped without a compositionend, the keyboard gone for good: the whole screen", async () => {
+    const t = await phone({ standalone: true, hub: true });
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
     fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();
