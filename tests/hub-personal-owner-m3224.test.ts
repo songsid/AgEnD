@@ -140,6 +140,12 @@ describe("company-owned personal computer enrollment",()=>{
     reported.runtimeInfo.capabilities=["exec"];
     expect((await f.host.view(f.ctx(f.a))).computer?.clis[0].available).toBe(false);
   });
+  it("M-5863: a person disconnects their computer also when that can't be recorded",async()=>{
+    const f=await fixture();await f.allow();const issued=await f.host.enrollment(f.ctx(f.a));f.enroll(issued.token);
+    f.r.setAuditFails(true,"personal.disconnect");
+    expect(await f.host.disconnect(f.ctx(f.a))).toEqual({disconnected:true});
+    expect(f.r.db.prepare("SELECT COUNT(*) n FROM hub_personal_enrollments WHERE revoked_at IS NULL").get()).toEqual({n:0});
+  });
   it("revokes an unreturned token if the atomic Hub audit fails",async()=>{
     const f=await fixture();await f.allow();f.r.setAuditFails(true,"personal.enrollment");
     await expect(f.host.enrollment(f.ctx(f.a))).rejects.toThrow();

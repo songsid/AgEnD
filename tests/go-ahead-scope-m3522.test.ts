@@ -109,6 +109,14 @@ describe("what needs a go-ahead: one positive rule", () => {
       expect(count(buildNativeFleetInstructions(params, false), GO_AHEAD_SCOPE_RULE)).toBe(1);
     }
   });
+  it("#4459: creating an agent within one's own rights is named as not needing one, right after the five kinds", () => {
+    const kinds = "and granting or forwarding authority to another instance. ";
+    const create = "Creating an agent with a `tool_set` no higher than your own, on your own account or the Fleet's default one, is not granting authority.";
+    expect(GO_AHEAD_SCOPE_RULE).toContain(`${kinds}${create} Everything else is your work`);
+    // A higher tool set or any other account isn't in the exception, and the five kinds stand as they were (above).
+    expect(count(GO_AHEAD_SCOPE_RULE, "is not granting authority")).toBe(1);
+    expect(readFileSync("docs/design/go-ahead-scope.md", "utf8")).toContain(GO_AHEAD_SCOPE_RULE);
+  });
   it.each(Object.entries(SKILLS))("is in the %s skill verbatim", (_name, text) => {
     expect(text).toContain(GO_AHEAD_SCOPE_RULE);
   });

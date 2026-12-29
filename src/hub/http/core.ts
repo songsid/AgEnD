@@ -23,6 +23,7 @@ import { readHubSessionEpoch } from "../session-epoch.js";
 import type { HubManagementPermission } from "../roles/authority.js";
 import { createHubDirectoryAdmission, type HubDirectoryReads } from "../directory/admission.js";
 import { createHubSendTiming, type HubSendTiming } from "../send-timing.js";
+import { auditHubRemoval, isHubRemoval } from "../audit/removals.js";
 export { DIRECTORY_PER_PERSON, DIRECTORY_TOTAL } from "../directory/admission.js";
 
 export type HubAuditEvent = Omit<HubAuditRecord, "id" | "sequence" | "at" | "policyVersion"> & { at?: number };
@@ -369,14 +370,18 @@ export class HubCore {
     if (exposure.fleetId !== null && this.deps.store.revokedFleets().has(exposure.fleetId)) throw new HubProtocolError("revoked");
     return { fleet, assertExposure, bytes, serializedExposure };
   }
-  /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4). */
+  /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4), except when access is taken away (audit/removals.ts). */
   audit(tx: HubTx, event: HubAuditEvent): void {
     const finishTiming = this.sendTiming?.start("audit");
     try {
     const { at, ...rest } = event;
-    let policyVersion = 0;
-    try { policyVersion = this.deps.store.readVersion().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
-    this.deps.audit.append(tx, { ...rest, id: randomUUID(), sequence: 0, at: at ?? this.now(), policyVersion });
+    const write = (): unknown => {
+      let policyVersion = 0;
+      try { policyVersion = this.deps.store.readVersion().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
+      return this.deps.audit.append(tx, { ...rest, id: randomUUID(), sequence: 0, at: at ?? this.now(), policyVersion });
+    };
+    if (isHubRemoval(event)) auditHubRemoval(this.sql(tx), event, write);
+    else write();
     } finally { finishTiming?.(); }
   }
   revocationVersion(): number {

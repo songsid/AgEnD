@@ -109,6 +109,15 @@ describe("B1 enrolment-code protected routes and actual join", () => {
     const more = await make(r, admin), d = await begin(r, more.code); expect((await d.approve("carol")).status).toBe(429);
     expect((await d.command("status")).body).toMatchObject({ state: "pending", reason: "limit-reached" });
   });
+  it("M-5863: a code is revoked also when that can't be recorded; making one still needs its record", async () => {
+    const { r, admin } = await world(), code = await make(r, admin), a = await begin(r, code.code);
+    expect((await a.approve("carol")).status).toBe(200);
+    r.db.exec("CREATE TRIGGER no_code BEFORE INSERT ON hub_audit WHEN NEW.action LIKE 'enrolment-code.%' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    expect((await r.call(admin, "POST", `/hub/v1/admin/enrolment-codes/${code.id}/revoke`, {})).status).toBe(200);
+    expect(r.db.prepare("SELECT revoked_at IS NOT NULL AND sealed IS NULL AS gone FROM hub_enrolment_codes WHERE id=?").get(code.id)).toEqual({ gone: 1 });
+    expect((await a.redeem()).status).toBeGreaterThanOrEqual(400);
+    await expect(make(r, admin)).rejects.toThrow();
+  });
   it("concurrent last-slot approvals and redemption issue exactly one Fleet and one use", async () => {
     const { r, admin } = await world(), code = await make(r, admin, { maxUses: 1 }), a = await begin(r, code.code), b = await begin(r, code.code);
     const approved = await Promise.all([a.approve("carol"), b.approve("dan")]);
