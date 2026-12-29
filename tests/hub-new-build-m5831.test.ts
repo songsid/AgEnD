@@ -176,6 +176,19 @@ describe("choices not saved yet", () => {
   });
 });
 
+it("who may use AI apps: somebody taken out with a button and not saved holds the tab; saved, it is free", async () => {
+  const { AudienceAdminCard, linkHubAppsCss } = await import("/ui/js/hub-ai-apps.js") as any;
+  let view: any = { ok: true, revision: 1, enabled: true, everyone: false, subjects: [{ kind: "person", id: "r/1", name: "Mei" }, { kind: "person", id: "r/2", name: "Alex" }] };
+  const client = { aiAppsScope: () => "s", aiAppsSettings: async () => view, saveAiAppsSettings: async (_s: string, d: any) => (view = { ...view, ...d, revision: 2 }), searchAiAppSubjects: async () => ({ ok: true, rows: [] }), resolveAiAppPeople: async () => ({ ok: true, rows: [] }) };
+  linkHubAppsCss(document); for (const l of document.querySelectorAll("link") as any) fire(l, "load");
+  const t = tab(); await p.mount(h(AudienceAdminCard, { client })); await settle(20); for (const l of document.querySelectorAll("link") as any) fire(l, "load"); await settle(20);
+  const out = p.root.querySelectorAll(".hub-app-list button") as any[]; expect(out).toHaveLength(2);
+  fire(out[0], "click"); await settle(); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
+  expect(t.reload).not.toHaveBeenCalled();
+  fire(p.root.querySelector(".hub-app-actions button") as any, "click"); await settle(20); expect(view.subjects).toHaveLength(1);
+  t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1); await p.unmount();
+});
+
 describe("no loop", () => {
   it("still on the old build after the reload: the bar, not another reload; the next build reloads again", () => {
     const first = tab(); first.at.hidden = true; first.w.hear(B); first.run(31_000);

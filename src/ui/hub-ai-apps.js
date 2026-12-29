@@ -298,12 +298,14 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
  const methods = policy || { scope: "aiAppsScope", settings: "aiAppsSettings", save: "saveAiAppsSettings",
   search: "searchAiAppSubjects", resolve: "resolveAiAppPeople" };
  const scope=useMemo(()=>client[methods.scope]?.(),[client]),[view,reload]=useRead(client,methods.settings,undefined,scope),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
- useEffect(()=>{if(view?.ok)setDraft({...(view.gateway?{gateway:true}:{}),revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[],...(view.maxMinutes?{maxMinutes:view.maxMinutes}:{})});},[view]);
+ const fromView=()=>({...(view.gateway?{gateway:true}:{}),revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[],...(view.maxMinutes?{maxMinutes:view.maxMinutes}:{})});
+ useEffect(()=>{if(view?.ok)setDraft(fromView());},[view]);
+ const changed=!!view?.ok&&!!draft&&JSON.stringify(draft)!==JSON.stringify(fromView());   // M-5831: people added or taken out with a button, not saved: no reload by itself
  const search=useMemo(()=>(kind,q)=>client[methods.search](scope,kind,q),[client,scope,methods.search]);
  const pick=(kind,row)=>{const id=kind==="person"?`${row.person?.realm}/${row.person?.objectId}`:kind==="team"?row.id:row.objectId,name=row.name||row.displayName||row.cn||row.login;
   setDraft(old=>old.subjects.some(s=>s.kind===kind&&s.id===id)?old:{...old,subjects:[...old.subjects,{kind,id,name}]});};
  const save=async()=>{if(busy||!draft)return;const mine=life.current;setBusy(true);let out;try{out=await client[methods.save](scope,draft);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(false);setNote(out.ok?ha("saved"):errorText(out));if(out.ok)reload();};
- return html`<section class="card hub-ai-apps" id=${policy?undefined:"hub-admin-ai-apps"}><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
+ return html`<section class="card hub-ai-apps" data-unsaved=${changed?"true":undefined} id=${policy?undefined:"hub-admin-ai-apps"}><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
   <label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${draft.enabled} disabled=${busy} onChange=${e=>{const value=e.target.checked;setDraft(old=>({...old,enabled:value}));}}/><span>${words("adminSwitch")}</span></label>
   ${/* #5877: always here, so an administrator sees it exists; it needs AI apps on (the Hub turns both off together). */
     !policy?html`<label class="check"><input type="checkbox" checked=${draft.enabled&&!!draft.gateway} disabled=${busy||!draft.enabled} aria-describedby="hub-external-about" onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>
