@@ -75,7 +75,6 @@ export const HUB_AUDIT_PENDING_MIGRATION: HubMigration = Object.freeze({
         once_key TEXT UNIQUE
       );
       CREATE INDEX IF NOT EXISTS hub_audit_pending_at ON hub_audit_pending(at);
-      CREATE INDEX IF NOT EXISTS hub_audit_pending_action ON hub_audit_pending(action);
       ${HUB_AUDIT_GAPS_SQL}
     `);
   },

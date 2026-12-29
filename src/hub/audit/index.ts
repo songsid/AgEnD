@@ -12,6 +12,7 @@ import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
 import { currentHubTxBuffer, hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
+import { HUB_AUDIT_GAP_ACTION, reportHubAuditGaps } from "./removals.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
 export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
@@ -336,6 +337,9 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     const hash = chainHash(prev.hash, row);
     insert.run({ ...row, hash });
     upsertHead.run(row.sequence, hash);
+    if (record.action !== HUB_AUDIT_GAP_ACTION) reportHubAuditGaps(db, record.at, reasonCode => {
+      write({ id: randomUUID(), sequence: 0, at: record.at, requestId: "-", actor: { kind: "local-host" }, action: HUB_AUDIT_GAP_ACTION, result: "held", policyVersion: record.policyVersion, reasonCode });
+    });
     return row.sequence;
   };
 
