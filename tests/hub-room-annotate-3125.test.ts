@@ -97,15 +97,16 @@ it("a room that takes no files: the picture still opens, with no 「標註」 ta
   expect(open.annotate).toBeNull();
 });
 
-it("M-5830: 「標註」 whose editor can't be loaded says so on top of the viewer, not in the composer behind it", async () => {
+it("M-5830: 「標註」 in a tab from before an update says so in the viewer, with Reload, not in the composer behind it", async () => {
   const { pg } = await roomPage({ features: true });
   await openPicture(pg);
   const button = () => pg.root.querySelector(".lb .lb-annotate") as any;
   expect(button()).toBeTruthy(); fire(button(), "click");
-  await until(() => pg.root.querySelector(".toasts .toast.err"));
-  expect(pg.root.querySelector(".toasts .toast.err")!.textContent).toContain("The annotation tools could not be loaded. Reload this page to try again.");
-  expect(pg.root.querySelector(".hub-room-page")!.textContent).not.toContain("The annotation tools could not be loaded");
-  expect(button().disabled).toBeFalsy();                            // it can be pressed again
+  const told = () => pg.root.querySelector("dialog.lb .lb-trouble") as any; await until(told);
+  expect(told().getAttribute("role")).toBe("alert"); expect(told().textContent).toContain("This tab is older than AgEnD now."); expect(told().textContent).toContain("Reload the tab to use the new version");
+  expect(pg.root.querySelector(".hub-room-page p.note[role=alert]")).toBeNull(); expect(button().disabled).toBeFalsy();
+  let reloads = 0; (pg.window.location as any).reload = () => { reloads++; };
+  expect(told().querySelector("button").textContent).toBe("Reload this tab"); fire(told().querySelector("button"), "click"); await settle(5); expect(reloads).toBe(1);
 });
 
 it("the viewer takes a Hub room picture only at its exact inline route", () => {

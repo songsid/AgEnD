@@ -107,11 +107,11 @@ describe("the viewer offers 標註 only from a chat that can quote, and loads th
     expect(lightbox).toMatch(/annotate: annotate && annotate\.targets\?\.length \? annotate : null/);
     expect(lightbox).toMatch(/\$\{annotate \? html`<button type="button" class="btn btn-sm lb-annotate"/);
   });
-  it("the editor module is a dynamic import, checked by its marker; a failed load is a notice, not a throw", () => {
+  it("the editor module is a dynamic import, checked by its marker; a failed load is said in the viewer, not thrown", () => {
     expect(lightbox).toContain('const loadAnnotate = () => import("./image-annotate.js");');
     expect(lightbox).not.toMatch(/^import .*image-annotate/m);
     expect(lightbox).toMatch(/m\.annotateV1 === true/);
-    expect(lightbox).toMatch(/\.catch\(\(\) => annotate\?\.notice\?\.\(t\("lbAnnotate\.failed"\)\)\)/);
+    expect(lightbox).toMatch(/\.catch\(\(err\) => setTrouble\(isStaleModuleError\(err\) \? "stale" : "failed"\)\)/);
   });
   it("only the fleet chat passes targets (its composer, and the other pane's in split chat)", () => {
     expect(chat).toContain("openImage: (links, img) => openLightbox(links, img, annotateFor(name, img))");
