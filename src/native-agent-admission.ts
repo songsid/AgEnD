@@ -1,5 +1,5 @@
 import {captureRequestHubOutput} from "./request-hub-output.js";
-import {requireRequestContextPolicy} from "./request-context-policy.js";
+import {requestContextInstalledMode,requireRequestContextPolicy} from "./request-context-policy.js";
 import type {RequestContextCallAdmission} from "./request-context-call.js";
 /** Preserve an authenticated native capability through the existing dispatcher mutation boundaries. */
 import type { AgentEndpointContext } from "./agent-endpoint.js";
@@ -30,7 +30,7 @@ export function nativeAgentAdmissionContext(ctx: AgentEndpointContext, input: {
         return Reflect.apply(value, target, [{ ...original, ...(requestScope?{requestScope}:{}), callerCurrent: () => input.current()
           && (!input.requestContext || input.requestContext.current()) && (typeof previous !== "function" || previous()) }, ...args.slice(1)]);
       };
-      if(ctx.requestContextPolicy&&key==="hubRoomHistory"&&typeof value==="function")return (...args:unknown[])=>{
+      if(ctx.requestContextPolicy&&requestContextInstalledMode(ctx.requestContextPolicy)==="active"&&key==="hubRoomHistory"&&typeof value==="function")return (...args:unknown[])=>{
         assert();policy("hub_room_history",{...(object(args[2])?args[2]:{}),room:args[1]});
         if(!object(args[0])||args[0].agent!==input.instance)throw Error("Invalid scoped Hub caller");
         const previous=args[0].current,historyPolicy=ctx.requestContextPolicy;

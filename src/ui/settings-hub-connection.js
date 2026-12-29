@@ -25,6 +25,8 @@ register("hubConnection", {
     pausedSettings: "Resume the connection to use its existing connection settings or revoke it.",
     pending: "Waiting for your confirmation…", review: "Go to the confirm card", retry: "Check again",
     failed: "The connection settings could not be verified. Check again before making another change.", unavailable: "Connection settings could not be read. Check again.",
+    roomHistoryLabel: "Let agents read Hub room history",
+    roomHistoryHint: "Agents can read earlier text messages in the group rooms they belong to. When answering a question in a room, only that room.",
   },
   "zh-TW": {
     rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
@@ -41,6 +43,8 @@ register("hubConnection", {
     pausedSettings: "恢復連接後，可使用既有連接設定或撤銷連接。",
     pending: "等待你的確認…", review: "前往確認卡", retry: "再次檢查",
     failed: "無法確認連接設定。請再次檢查，再嘗試其他變更。", unavailable: "無法讀取連接設定，請再次檢查。",
+    roomHistoryLabel: "允許 Agent 讀取 Hub 房間歷史",
+    roomHistoryHint: "Agent 可以讀取自己所在群組房間較早的文字訊息；回答房間裡的提問時，只能讀那個房間。",
   },
 });
 const hc = (key, ...args) => t(`hubConnection.${key}`, ...args), path = "/api/settings/hub/membership";
@@ -65,6 +69,27 @@ function externalLinks(rows) {
 
 function ModuleLoadFailure() {
   return html`<${ErrorState} retryLabel=${t("app.reloadPage")} onRetry=${() => location.reload()} />`;
+}
+
+export function HubRoomHistorySettings() {
+  const [enabled, setEnabled] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(false), [pending, setPending] = useState(false), live = useRef(true);
+  const endpointPath = "/api/settings/hub/room-history";
+  const read = async () => { const r = await api(endpointPath); if (live.current && r.ok && typeof r.body?.enabled === "boolean") setEnabled(r.body.enabled); };
+  useEffect(() => { live.current = true; read().catch(() => {}); return () => { live.current = false; }; }, []);
+  const change = async value => {
+    if (busy) return; setBusy(true); setError(false); setPending(false);
+    try {
+      const r = await confirmedWrite(endpointPath, { method: "PUT", body: { enabled: value }, resendable: true, label: hc("roomHistoryLabel"), onPending: () => { if (live.current) setPending(true); } });
+      if (!live.current) return;
+      if (!r.ok) { setError(true); return; }
+      await read(); if (live.current) setPending(false);
+    } catch { if (live.current) setError(true); }
+    finally { if (live.current) setBusy(false); }
+  };
+  if (enabled === null) return null;
+  return html`<div class="form hub-room-history-setting"><label class="check"><input id="hubRoomHistory" class="s-ui-toggle" type="checkbox" role="switch" checked=${enabled} disabled=${busy} onChange=${e => change(e.target.checked)} /><span>${hc("roomHistoryLabel")}</span></label>
+    <p class="note">${hc("roomHistoryHint")}</p>${pending ? html`<p class="note" role="status">${hc("pending")}</p>` : null}
+    ${error ? html`<p class="note" role="alert">${hc("failed")}</p>` : null}</div>`;
 }
 
 export function HubConnectionSettings({ onMode } = {}) {
@@ -208,6 +233,7 @@ export function HubConnectionSettings({ onMode } = {}) {
         <label class="check"><input id="hubMemberEnabled" class="s-ui-toggle" type="checkbox" role="switch" checked=${view.enabled} disabled=${busy || !!error} onChange=${e => change(e.target.checked)} /><span>${hc("enabled")}</span></label>
         ${view.enabled && p.state === "unpaired" ? connected : null}
       </div></details>`}` : null}
+    <${HubRoomHistorySettings} />
     <${HubPilotTrustSettings} onChanged=${() => setPilotRevision(v => v + 1)} />
     ${pending ? html`<div role="status" class="form"><p class="note">${hc("pending")}</p><button type="button" class="btn" onClick=${review}>${hc("review")}</button></div>` : null}
   </section>`;

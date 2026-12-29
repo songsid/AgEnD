@@ -138,6 +138,7 @@ export interface HubMemberFactoryOptions {
   roomConversationGeneration?(agent: string): string | null;
   attachRoomOwed?(port:{replyWarning(agent:string):string|undefined;turnEnded(agent:string,generation:string,turn:string):Promise<void>}|null):void;
   attachRoomAskers?(port: Pick<HubRoomAskAdapter,"verifiedAsker"> | null): void;
+  attachRoomTurnOrigin?(read: ((correlationId: string, agent: string) => { roomId: string; hubId?: string } | null) | null): void;
   attachRoomInputs?(handler: ((correlationId: string, agent: string, generation: string) => void) | null): void;
   roomReceipt?(caller: import("../member/room-post.js").RoomCaller, receiptId: string): import("../member/room-post-receipt.js").RoomReceiptProof | null;
   roomNotify?(input: import("../member/room-post-answers.js").RoomPostNotification): Promise<boolean>;
@@ -1165,6 +1166,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.attachExposures(api);
           options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
+          options.attachRoomTurnOrigin?.((cid, agent) => room.roomOfTurn(cid, agent));
           options.attachAgentRooms?.(posts);
           // One that can take no question isn't asked to be shared again: that would be refused.
           options.attachShareLapse?.({ lapsed: agent => shareLapsed(agent) && !cannotAnswer(agent), agents: () => lapsedAgents().filter(agent => !cannotAnswer(agent)),
@@ -1188,7 +1190,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachQuestionSettled?.(null);
             options.representative.attachQuestionEnded?.(null);
             options.representative.attachQuestionDelivered?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
             options.attachExposures(null);
             intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
             options.attachAgentRooms?.(null);
@@ -1215,7 +1217,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionDelivered?.(null);
           options.representative.attachPrivateQuestions?.(null);
           options.representative.attachQuestionSettled?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
           options.attachExposures(null);
           intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
           options.attachAgentRooms?.(null);

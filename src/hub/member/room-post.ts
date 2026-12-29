@@ -15,7 +15,18 @@ import type {RoomFeedbackSource} from "./room-mention-feedback.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { ROOM_HUMAN_RECEIPT, type RoomReceiptProof } from "./room-post-receipt.js";
 import { HubRoomPostAnswers, verifyRoomPostAnswers, type RoomPostAnswerLink, type RoomPostNotification, type RoomPostSource } from "./room-post-answers.js";
-export interface RoomCaller { agent: string; current(): boolean; requestScope?:RequestHubOutputScope }
+/** Server-private history scope for Off-mode reads; tool arguments never construct this. */
+export type RoomHistoryTurnScope =
+  | { readonly kind: "owner"; current(): boolean }
+  | { readonly kind: "room"; readonly roomId: string; readonly hubId?: string; current(): boolean };
+export interface RoomCaller { agent: string; current(): boolean; requestScope?:RequestHubOutputScope; historyScope?: RoomHistoryTurnScope }
+function historyScopeMatches(caller: RoomCaller, hubId: string | undefined, room: string): boolean {
+  if (caller.requestScope) return requestHubHistoryMatches(caller.requestScope, hubId, room);
+  const scope = caller.historyScope;
+  if (!scope || !scope.current()) return false;
+  if (scope.kind === "owner") return true;
+  return scope.roomId === room && scope.hubId === hubId;
+}
 export interface RoomIdentity { exposureId: string; revision: number; consentId: string; token: string }
 /**
  * M-3543: the agent is shared, but its share's consent no longer matches it — its backend or folder changed (#3147: consent
@@ -170,13 +181,13 @@ export class HubRoomPostAdapter implements AgentRoomPort {
   }
   async history(caller:RoomCaller,room:string,options:RoomHistoryOptions={}):Promise<HubRoomHistoryResult|ShareLapsed>{
     const lapsed=this.lapse(caller);if(lapsed)return lapsed;
-    if(!requestHubHistoryMatches(caller.requestScope,this.options.hubId,room))return {ok:false,code:"denied"};
+    if(!historyScopeMatches(caller,this.options.hubId,room))return {ok:false,code:"denied"};
     const link=this.link,local=this.local(caller.agent);
     if(!link?.history||!link.features.has(HUB_ROOM_HISTORY_CAPABILITY)||!local||!this.current(caller,local,link))return {ok:false,code:"unavailable"};
     if(!roomHistorySchema.safeParse({exposureId:local.exposureId,room,...options}).success)return {ok:false,code:"invalid"};
     try{
       const result=roomHistoryResultSchema.parse(await link.history(local.exposureId,room,options));
-      if(!this.current(caller,local,link)||!requestHubHistoryMatches(caller.requestScope,this.options.hubId,room))return {ok:false,code:"stale"};
+      if(!this.current(caller,local,link)||!historyScopeMatches(caller,this.options.hubId,room))return {ok:false,code:"stale"};
       // IDs are authoritative; a name selection is resolved and membership checked by the Hub.
       if(result.ok&&UUID.test(room)&&result.roomId!==room)return {ok:false,code:"stale"};
       return result;
