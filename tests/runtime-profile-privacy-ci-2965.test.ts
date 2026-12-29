@@ -15,10 +15,12 @@ it("runs exact-head NTFS proof only on release PRs and branch pushes, before the
   const job = ci.jobs["runtime-profile-privacy"]!;
   expect(job["runs-on"]).toBe("windows-latest"); expect(job["timeout-minutes"]).toBeLessThanOrEqual(12);
   expect(job.if).toBe("(github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))");
-  expect(job.steps).toHaveLength(4); expect(job.steps[0]!.with?.ref).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
-  expect(job.steps[1]!.shell).toBe("powershell"); expect(job.steps[1]!.run).toContain("-PrivacyScript ./templates/runtime-assets/runtime-pane-private.ps1 -ScratchParent $env:TEMP -SharedScratchParent $env:RUNNER_TEMP");
-  expect(job.steps[1]!.run).toContain("$personalTemp.StartsWith($userHome");
-  const retirement = job.steps[3]!;
+  expect(job.steps).toHaveLength(5);
+  expect(job.steps[0]!.with?.ref).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
+  expect(job.steps[1]!.with?.ref).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
+  expect(job.steps[2]!.shell).toBe("powershell"); expect(job.steps[2]!.run).toContain("-PrivacyScript ./templates/runtime-assets/runtime-pane-private.ps1 -ScratchParent $env:TEMP -SharedScratchParent $env:RUNNER_TEMP");
+  expect(job.steps[2]!.run).toContain("$personalTemp.StartsWith($userHome");
+  const retirement = job.steps[4]!;
   expect(retirement.shell).toBe("pwsh");
   expect(retirement.run).toContain("npm ci --ignore-scripts");
   expect(retirement.run).toContain("tests/runtime-personal-retirement-windows.test.ts");
