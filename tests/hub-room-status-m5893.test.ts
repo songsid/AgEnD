@@ -114,7 +114,7 @@ describe("the messages", () => {
     expect(quoted([a("one", 3)])).toEqual([true]);                              // its question isn't on this page
   });
   it("the same for a 1:1 chat as the Hub itself sends it, while the agent works and once it answered", () => {
-    const room = { id: "r", kind: "direct", state: "active", exposureId: "Notes", exposureName: "Notes", ownerName: "Alex", asker: { issuer: "i", subject: "me" }, ownerAccount: { issuer: "i", subject: "alex" } } as any;
+    const room = { id: "r", kind: "direct", state: "active", exposureId: "Notes", exposureName: "Notes", ownerName: "Alex", asker: { realm: "corp", objectId: "00000000-0000-4000-8000-000000000001" }, ownerAccount: { realm: "corp", objectId: "00000000-0000-4000-8000-000000000002" } } as any;
     const entry = (id: string, at: number, more: Record<string, unknown>) => ({ messageId: id, askedAt: at, question: id, receipt: { at: at + 1, stage: "answered" }, ...more }) as any;
     const done = directMessages(room, [entry("one", 1, { answer: "Yes." }), entry("two", 3, { answer: "No." })], "Me");
     expect(done.filter(m => m.author.kind === "agent").map(m => m.replyTo)).toEqual(["one", "two"]);

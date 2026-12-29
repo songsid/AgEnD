@@ -142,7 +142,9 @@ describe("the thread's mapping (pure)", () => {
       { id: "3", at: 3, text: "Third", author: { kind: "person", id: "p", name: "Alex", via: { name: "Bot" } } },
       { id: "4", at: 4, text: "Fourth", author: { kind: "agent", id: "p", name: "Bot" }, replyTo: "3" },
     ];
-    const rows = thread.toThreadMessages(messages, { meId: "p", ids: new Map(), direct: true });
+    // M-5893: an answer right under its question has no quote, so the agent's answer comes after another message.
+    const rows = thread.toThreadMessages([messages[0], messages[2], messages[1], messages[3]], { meId: "p", ids: new Map(), direct: true });
+    [rows[1], rows[2]] = [rows[2], rows[1]];
     expect(rows[0]).toMatchObject({ mine: true, sender: "You" });
     expect(rows[1]).toMatchObject({ mine: false, person: true, sender: "Alex", replyTo: { sender: "You" } });
     expect(rows[2].sender).toContain("Bot");

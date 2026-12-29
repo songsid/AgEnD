@@ -271,8 +271,8 @@ describe("the room page", () => {
     fire(preact.root.querySelector("#hubWithdrawBtn") as never, "click");
     expect(pressed).toEqual(["q2"]);
     // Its Fleet says it is working: the bar keeps saying that, with the time since it was asked, and still offers Withdraw.
-    await preact.unmount(); pressed.length = 0;
-    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => null, unansweredOf: () => ({ question: "q2", at: Date.now() - 40 * 60_000, text: "Notes hasn't answered for 40 min", quote: "“What is left?”", working: "Notes is working on it" }),
+    await preact.unmount(); pressed.length = 0; const asked = Date.now() - 40 * 60_000;
+    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => null, unansweredOf: () => ({ question: "q2", at: asked, text: "Notes hasn't answered for 40 min", quote: "“What is left?”", working: "Notes is working on it" }),
       withdraw: (q: string) => ({ busy: false, onClick: () => { pressed.push(q); } }) }));
     expect(preact.root.textContent).toContain("Notes is working on it"); expect(preact.root.textContent).toMatch(/40:0\d/); expect(preact.root.textContent).not.toContain("hasn't answered");
     // In words on the line, not only in a tooltip a touch screen never shows; the time says what it counts from.
