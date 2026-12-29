@@ -5,9 +5,14 @@ import { createStore } from "./app-store.js";
 import * as pageReload from "./page-reload.js";
 
 const BUILD = /^[0-9a-f]{12}$/;
-/** The Hub's build as last heard (null: not yet). */
-export const hubBuildStore = createStore({ build: null });
-export function hearHubBuild(v) { if (typeof v === "string" && BUILD.test(v) && hubBuildStore.get().build !== v) hubBuildStore.set({ build: v }); }
+/** The Hub's build as last heard (null: not yet), and whether the stream that said so is still open. */
+export const hubBuildStore = createStore({ build: null, live: false });
+export function hearHubBuild(v) {
+  const s = hubBuildStore.get();
+  if (typeof v === "string" && BUILD.test(v) && !(s.live && s.build === v)) hubBuildStore.set({ build: v, live: true });
+}
+/** The stream dropped: the Hub may be down, and a reload now would end on the browser's error page. */
+export function hubStreamDropped() { if (hubBuildStore.get().live) hubBuildStore.set({ live: false }); }
 /** This page's build, from its scripts' own address. Null where they carry none (files changed under a running Hub). */
 export const ownBuild = /\/assets\/v-([0-9a-f]{12})\/[^/?#]+(?:[?#].*)?$/.exec(import.meta.url)?.[1] ?? null;
 /** Another build than this page's: an update, or an update undone. */
@@ -33,7 +38,7 @@ function losesNothing(doc) {
  * just started isn't asked by every tab at once, and a quick look at another tab costs no reading position.
  */
 export function createBuildWatch({ own = ownBuild, now = () => performance.now(), random = Math.random, doc = globalThis.document,
-  isHidden = () => doc.hidden === true, reload } = {}) {
+  isHidden = () => doc.hidden === true, isLive = () => hubBuildStore.get().live, reload } = {}) {
   let build = null, heardAt = 0, usedAt = now(), hiddenAt = isHidden() ? now() : null, timer = null, gone = null;   // gone: the build it is reloading for
   const wait = WAIT_MS + random() * SPREAD_MS;
   const waiting = () => isNewBuild(build, own);
@@ -41,7 +46,7 @@ export function createBuildWatch({ own = ownBuild, now = () => performance.now()
   function check() {
     const at = now();
     if (!isHidden()) hiddenAt = null; else hiddenAt ??= at;
-    if (!waiting() || gone === build || at - heardAt < wait) return false;
+    if (!waiting() || gone === build || !isLive() || at - heardAt < wait) return false;
     if (!(hiddenAt !== null && at - hiddenAt >= wait) && at - usedAt < UNUSED_MS) return false;
     if (!losesNothing(doc) || !pageReload.quietReload("version", { build, idle: () => true, ...(reload ? { reload } : {}) })) return false;
     gone = build;

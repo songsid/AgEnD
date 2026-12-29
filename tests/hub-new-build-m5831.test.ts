@@ -20,12 +20,12 @@ beforeAll(async () => {
 afterAll(() => p.restore());
 let offs: Array<() => void> = [];
 beforeEach(() => { sessionStorage.removeItem(KEY); R.takeCarried(); composer.forgetHubDrafts(); composer.setHubDraftSession(null); });
-afterEach(() => { for (const off of offs.splice(0)) off(); N.hubBuildStore.set({ build: null }); i18n.setLang("en", { store: false }); });
+afterEach(() => { for (const off of offs.splice(0)) off(); N.hubBuildStore.set({ build: null, live: false }); i18n.setLang("en", { store: false }); });
 
 /** A tab on build `own`: its clock, whether it is hidden, and its reloads are the test's. */
 function tab(own: string | null = A) {
-  const at = { now: 0, hidden: false }, reload = vi.fn();
-  const w = N.createBuildWatch({ own, now: () => at.now, random: () => 0, isHidden: () => at.hidden, doc: document, reload });
+  const at = { now: 0, hidden: false, live: true }, reload = vi.fn();
+  const w = N.createBuildWatch({ own, now: () => at.now, random: () => 0, isHidden: () => at.hidden, isLive: () => at.live, doc: document, reload });
   offs.push(w.stop);
   return { w, at, reload, run: (ms: number) => { for (const end = at.now + ms; at.now < end;) { at.now += 1000; w.check(); } } };
 }
@@ -46,14 +46,14 @@ describe("when a tab reloads by itself", () => {
   it("on screen: after 10 minutes without typing, a click or a scroll; each of them starts the time again", () => {
     for (const type of ["keydown", "pointerdown", "touchmove", "wheel"]) {
       const t = tab(); t.w.hear(B); t.run(9 * MIN);
-      fire(document, type); t.run(9 * MIN);
+      fire(document as any, type); t.run(9 * MIN);
       expect(t.reload, type).not.toHaveBeenCalled();
       t.run(MIN + 1000); expect(t.reload, type).toHaveBeenCalledTimes(1);
       t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
     }
   });
   it("a chat that scrolls by itself as messages arrive is not someone using it", () => {
-    const t = tab(); t.w.hear(B); t.run(9 * MIN); fire(document, "scroll"); t.run(MIN + 1000);
+    const t = tab(); t.w.hear(B); t.run(9 * MIN); fire(document as any, "scroll"); t.run(MIN + 1000);
     expect(t.reload).toHaveBeenCalledTimes(1);
   });
   it("the same build, no build of its own, and an unreadable one: nothing", () => {
@@ -66,6 +66,12 @@ describe("when a tab reloads by itself", () => {
     const t = tab(); t.w.hear(B); t.w.hear(A); t.at.hidden = true; t.run(20 * MIN);
     expect([t.w.waiting(), t.reload.mock.calls.length]).toEqual([false, 0]);
   });
+});
+
+it("the Hub gone again (its connection dropped): no reload into an error page; once it is back, as before", () => {
+  const t = tab(); t.at.hidden = true; t.w.hear(B); t.at.live = false; t.run(20 * MIN);
+  expect([t.reload.mock.calls.length, t.w.waiting()]).toEqual([0, true]);
+  t.at.live = true; t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
 });
 
 describe("nothing is lost", () => {
@@ -168,10 +174,12 @@ describe("how the build gets here", () => {
         await c.session();
         const off = c.subscribePairingNotices(() => {}, () => {}, 2);
         expect(urls).toHaveLength(1); expect(urls[0]).toMatch(/[?&]build=1(&|$)/);
-        const say = (data: string) => { for (const fn of last.listeners?.build ?? last.listeners?.get?.("build") ?? []) fn({ data }); };
+        const say = (data: string) => { for (const fn of last.listeners.get("build")) fn({ data }); };
         say(JSON.stringify({ v: B })); expect(N.hubBuildStore.get().build).toBe(B);
-        say("not json"); expect(N.hubBuildStore.get().build).toBe(B);
-        off(); N.hubBuildStore.set({ build: null });
+        say("not json"); expect(N.hubBuildStore.get()).toEqual({ build: B, live: true });
+        for (const fn of last.listeners.get("error")) fn({}); expect(N.hubBuildStore.get()).toEqual({ build: B, live: false });   // dropped: known, not live
+        say(JSON.stringify({ v: B })); expect(N.hubBuildStore.get().live).toBe(true);
+        off(); N.hubBuildStore.set({ build: null, live: false });
       } finally { (globalThis as any).EventSource = was; }
     }
   });

@@ -10,7 +10,7 @@
 // Off is the default: the server marks the page (data-hub) only when a switch is on, and nothing here is ever loaded
 // otherwise (app-shell.js and panel-settings.js import the Hub modules only when the mark is present).
 import { appStore } from "/assets/app-store.js";
-import { hearHubBuild } from "/assets/hub-build.js";
+import { hearHubBuild, hubStreamDropped } from "/assets/hub-build.js";
 
 /** The page's Hub marks (presentation only — a mark confers no authority): { hub, member }. */
 export function hubMarks(doc = typeof document !== "undefined" ? document : null) {
@@ -544,6 +544,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       });
       source.addEventListener("error", () => {
         if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        hubStreamDropped();                                             // M-5831: no reload by itself until it is back
         // Any disconnect (transient CONNECTING or fatal CLOSED) immediately invalidates prior proven continuity.
         stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
