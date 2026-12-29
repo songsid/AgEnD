@@ -141,10 +141,14 @@ it("counts all three Antigravity calls and respects a local cap and its reset du
   clock(1);
   reportProviderRateLimit("antigravity", "Resets in 2m");
   writeFileSync(join(home, "fleet.yaml"), "# inventory");
-  expect((await getUsageSnapshot()).providers[0]?.hintI18n?.key).toBe("usage.error.agy_cap");
+  const capped = (await getUsageSnapshot()).providers[0];
+  expect(capped?.stale).toBeFalsy();
+  expect(capped?.metrics[0]).toMatchObject({ labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding" });
   expect(events).toHaveLength(3);
   clock(3);
-  expect((await getUsageSnapshot()).providers[0]?.stale).toBeFalsy();
+  const recovered = (await getUsageSnapshot()).providers[0];
+  expect(recovered?.stale).toBeFalsy();
+  expect(recovered?.metrics[0]?.used).toBe(50);
   expect(events.slice(3)).toEqual(Array(3).fill("antigravity/scheduled"));
 });
 

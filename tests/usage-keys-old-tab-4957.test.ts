@@ -195,4 +195,50 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
     const unchanged = { clis: [{ backend: "codex", rows: [{ ...row, usageStaleInfo: { cause: "expired", cachedAt: iso(0), hintI18n: { key: "usage.error.codex_token_expired" } } }] }] } as unknown as AccountsView;
     expect(accountsViewForKeys(unchanged, 0)).toBe(unchanged);
   });
+
+  it("M-5852 (generation 5): drops usage.metric.agy_account_cap for older tabs in both /api/ai-usage and /ui/accounts", async () => {
+    expect(USAGE_I18N_KEYS).toContain("usage.metric.agy_account_cap");
+    const capRow: ProviderUsage = {
+      id: "antigravity:sample", name: "Antigravity (sample)", profile: "sample", status: "ok", plan: "Google AI Ultra",
+      metrics: [{
+        label: "Account cap",
+        labelI18n: { key: "usage.metric.agy_account_cap" },
+        pool: { label: "Account cap", labelI18n: { key: "usage.metric.agy_account_cap" } },
+        type: "percent",
+        used: 100,
+        resetsAt: iso(Date.now() + 72 * 3_600_000),
+        note: "binding",
+        noteI18n: { key: "usage.note.binding" },
+      }],
+    };
+    const payload = { fetchedAt: iso(Date.now()), providers: [capRow] };
+    const oldPayload = usagePayloadForKeys(payload, 4);
+    const oldMetric = oldPayload.providers[0]!.metrics[0]!;
+    expect(oldMetric.label).toBe("Account cap");
+    expect(oldMetric.labelI18n).toBeUndefined();
+    expect(oldMetric.pool).toEqual({ label: "Account cap" });
+    expect(oldMetric.noteI18n).toEqual({ key: "usage.note.binding" });
+    expect(usagePayloadForKeys(payload, 5)).toBe(payload);
+    expect(capRow.metrics[0]!.labelI18n).toEqual({ key: "usage.metric.agy_account_cap" });
+
+    // Settings → Accounts: pool labelI18n is stripped for generation 4 and kept for generation 5.
+    const usage = accountUsage("antigravity", capRow as never)!;
+    expect(usage.stale).toBeUndefined();
+    expect(usage.groups[0]?.pool).toEqual({ label: "Account cap", labelI18n: { key: "usage.metric.agy_account_cap" } });
+    const view = { clis: [{ backend: "antigravity", rows: [{ scope: { kind: "host" }, backend: "antigravity", profile: "sample", usageGroups: usage.groups }] }] } as unknown as AccountsView;
+    const oldView = accountsViewForKeys(view, 4);
+    expect(oldView.clis[0]!.rows[0]!.usageGroups![0]!.pool).toEqual({ label: "Account cap" });
+    expect(accountsViewForKeys(view, 5)).toBe(view);
+
+    // An old tab (pre-4957 usageText lacking usage.metric.agy_account_cap) renders the English fallback, never the raw key.
+    const dom = installDom();
+    try {
+      const page = await import("/assets/app-i18n.js");
+      await import("/assets/view-strings.js");
+      page.setLang("en");
+      const oldT = (key: string) => key === "view.usage.metric.agy_account_cap" ? key : page.t(key);
+      expect(oldUsageText(oldT, oldMetric.label, oldMetric.labelI18n)).toBe("Account cap");
+      expect(oldUsageText(oldT, capRow.metrics[0]!.label, capRow.metrics[0]!.labelI18n)).toBe("view.usage.metric.agy_account_cap");
+    } finally { dom.restore(); }
+  });
 });

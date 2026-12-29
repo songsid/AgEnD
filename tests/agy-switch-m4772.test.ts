@@ -41,7 +41,11 @@ it.each([null, "work"])("a completed Settings login replaces only the capped slo
   fm.fleetConfig = { defaults: {}, instances: {} };
   const changed = profile ? fm.profileSignIns.deps.changed : fm.browserBackendSignIns.deps.changed;
   const first = (await getUsageSnapshot(true)).providers[0]!;
-  expect(first.errorI18n).toEqual({ key: "usage.error.agy_cap", args: ["3d"] });
+  expect(first.status).toBe("ok");
+  expect(first.stale).toBeFalsy();
+  expect(first.metrics).toEqual([expect.objectContaining({
+    label: "Account cap", labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding",
+  })]);
   expect(first.transient).not.toBe(true);
   changed({ backend: id, profile, phase: "failed" }, {}, false);
   expect(getProviderRateLimit(slot)).not.toBeNull();
@@ -150,7 +154,7 @@ it("coalesces an expired batch with the Settings listener after a switch", async
   } finally { vi.useRealTimers(); }
 });
 
-it("restores real bucket readings under a cap after restart, without exposing the file binding", async () => {
+it("shows the live binding cap after restart without overwriting or leaking stored readings", async () => {
   const store = join(dir, "antigravity-cli");
   mkdirSync(store);
   writeFileSync(join(store, "antigravity-oauth-token"), JSON.stringify({
@@ -176,10 +180,18 @@ it("restores real bucket readings under a cap after restart, without exposing th
   api.mockClear();
   reportProviderRateLimit(id, cap);
   const row = (await getUsageSnapshot()).providers[0]!;
-  expect(row).toMatchObject({ stale: true, staleCause: "error", cachedAt: new Date(at).toISOString(),
-    hintI18n: { key: "usage.error.agy_cap", args: ["3d"] }, metrics: first.metrics });
+  expect(row.status).toBe("ok");
+  expect(row.stale).toBeFalsy();
+  expect(row.metrics).toEqual([expect.objectContaining({
+    label: "Account cap", labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding",
+  })]);
   expect(JSON.stringify(row)).not.toContain(agyStore);
   expect(api).not.toHaveBeenCalled();
+  // Once the cap clears, the persisted real bucket reading is still intact on a transient failure.
+  clearProviderRateLimitsForTests();
+  api.mockRejectedValue(new Error("ECONNRESET"));
+  const fallback = (await getUsageSnapshot(true)).providers[0]!;
+  expect(fallback).toMatchObject({ stale: true, staleCause: "transient", cachedAt: new Date(at).toISOString(), metrics: first.metrics });
 });
 
 it.each(["rewrite", "Settings", "legacy"])("never restores a retired reading after %s, retaining a peer on transient failure", async mode => {
@@ -255,7 +267,11 @@ it.skipIf(process.platform === "win32")("retargeting a token symlink fences both
   reportProviderRateLimit(id, cap);
   const capped = (await getUsageSnapshot(true)).providers[0];
   expect(api).not.toHaveBeenCalled();
-  expect.soft(capped).toMatchObject({ status: "error", metrics: [], errorI18n: { key: "usage.error.agy_cap", args: ["3d"] } });
+  expect.soft(capped).toMatchObject({
+    status: "ok",
+    metrics: [expect.objectContaining({ label: "Account cap", labelI18n: { key: "usage.metric.agy_account_cap" }, used: 100, note: "binding" })],
+  });
+  expect.soft(capped?.stale).toBeFalsy();
   clearProviderRateLimitsForTests();
   auth.clear();
   await fetchAntigravityUsage();

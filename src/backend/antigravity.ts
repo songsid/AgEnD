@@ -1628,7 +1628,9 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         notice: (m) => quotaPausedLine("Antigravity", "quota", m ? agyQuotaLimitReset(m[0]) : undefined),
         skipRecoveryWait: true,
       },
-      { pattern: /\bRESOURCE_EXHAUSTED\b/i, type: "quota", action: "notify", message: "Quota exhausted", notice: () => quotaLine("Antigravity", "quota") },
+      // M-5852: RESOURCE_EXHAUSTED can be a transient 429 or output mentioning the code with no reset time.
+      // Notify this instance only (accountCap: false) so it never stamps a false 1-hour account cap over healthy usage.
+      { pattern: /\bRESOURCE_EXHAUSTED\b/i, type: "quota", action: "notify", accountCap: false, message: "Quota exhausted", notice: () => quotaLine("Antigravity", "quota") },
       { pattern: /error.*authentication|UNAUTHENTICATED/i, type: "auth_error", action: "pause", message: "Antigravity authentication error — needs re-login" },
       // Model generation change pins the resumed session to a dead model placeholder
       // (e.g. MODEL_PLACEHOLDER_M264) → every message returns "unknown model key".
