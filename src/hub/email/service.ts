@@ -7,7 +7,7 @@ import { personKeyString } from "../identity.js";
 import { accessNote, accessPerson, expireAccess, type AccessRow } from "../access-requests.js";
 import { grantApplies, exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
-import { appendHubPendingEvent, type HubPendingActor } from "../audit/pending.js";
+import { appendHubPendingEvent, recordHubEnding, type HubPendingActor } from "../audit/pending.js";
 import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
 import { defaultSenderName, line, renderNotice } from "./notice.js";
 import { clampExternalCodeCap, EXTERNAL_CODE_CAP_DEFAULT, EXTERNAL_CODE_CAP_MAX, EXTERNAL_CODE_CAP_MIN } from "../device-gate/external-usage.js";
@@ -113,10 +113,12 @@ export class HubEmail {
         if (cfg.user && !credential) throw new HubProtocolError("invalid");
         db.prepare("UPDATE hub_email_settings SET enabled=?,config=?,credential=?,failure=NULL,failed_at=NULL WHERE id=1")
           .run(+enabled, JSON.stringify({ ...cfg, externalCodeCapPerHour: old.externalCodeCapPerHour }), credential);
-        // Which part changed, never what it was or is. No record, no change (M-5863).
+        // Which part changed, never what it was or is. No record, no change (M-5863), except for turning e-mail off: that
+        // is never refused, whatever else the form changed with it, and what can't be recorded is counted as missing.
+        const record: typeof recordHubEnding = row.enabled && !enabled ? recordHubEnding : appendHubPendingEvent;
         const parts = [[+enabled !== row.enabled, enabled ? "turned-on" : "turned-off"], [!same, "server"], [cfg.sender !== old.sender || cfg.senderName !== old.senderName, "sender"],
           [!!password || !!row.credential && !credential, "password"], [cfg.language !== old.language, "language"]] as const;
-        for (const [changed, reason] of parts) if (changed) appendHubPendingEvent(db, { action: "settings.email-changed", reason, channel: "web", actor: change!.actor, at: this.core.now() });
+        for (const [changed, reason] of parts) if (changed) record(db, { action: "settings.email-changed", reason, channel: "web", actor: change!.actor, at: this.core.now() });
         if (!enabled) db.exec("DELETE FROM hub_email_queue");
         if (!same || !row.enabled) db.exec("UPDATE hub_email_delivery SET failures=0");
         row = settings(db);

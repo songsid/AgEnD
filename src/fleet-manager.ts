@@ -5714,7 +5714,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.hubAnswerTurns.delete(agent);
         this.hubNotificationTurns?.delete(agent);
       } else {
-        if (notifState === "invalid") this.hubNotificationTurns?.delete(agent);
+        if (msg.notificationUnknown === true || notifState === "invalid") this.hubNotificationTurns?.delete(agent);
         else this.hubNotificationTurns?.set(agent, notifState);
         if (cid || msg.correlationId === null) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background);
         else this.hubAnswerTurns.delete(agent);
@@ -6127,14 +6127,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const hasNotifTurn = this.hubNotificationTurns?.has(caller.agent) === true;
     const notifTurn = hasNotifTurn ? this.hubNotificationTurns.get(caller.agent) : undefined;
     const restricted = readRestricted();
-    const bindRoomTurn = (turnCid: string, stillActive: () => boolean) => {
+    const notifCompatible = (origin: { roomId: string; hubId?: string }): boolean => {
+      if (!this.hubNotificationTurns?.has(caller.agent)) return false;
+      const curNotif = this.hubNotificationTurns.get(caller.agent);
+      if (curNotif === null) return true;
+      if (typeof curNotif !== "string") return false;
+      const notifOrigin = readOrigin(curNotif);
+      return !!notifOrigin && notifOrigin.roomId === origin.roomId && notifOrigin.hubId === origin.hubId;
+    };
+    const bindRoomTurn = (turnCid: string, stillActive: (origin: { roomId: string; hubId?: string }) => boolean) => {
       const origin = readOrigin(turnCid);
-      if (!origin) return Promise.resolve({ ok: false as const, code: "denied" as const, reason: REQUEST_CONTEXT_POLICY_COPY[locale].room });
+      if (!origin || !stillActive(origin)) return Promise.resolve({ ok: false as const, code: "denied" as const, reason: REQUEST_CONTEXT_POLICY_COPY[locale].room });
       if (room !== origin.roomId) {
         return Promise.resolve({ ok: false as const, code: "denied" as const, reason: `${REQUEST_CONTEXT_POLICY_COPY[locale].room}${HUB_HISTORY_ROOM_ID[locale]}${origin.roomId}` });
       }
       const scopeCurrent = () => {
-        if (!historyEnabled() || !isOffMode() || !stillActive()) return false;
+        if (!historyEnabled() || !isOffMode() || !stillActive(origin)) return false;
         const cur = readOrigin(turnCid);
         return !!cur && cur.roomId === origin.roomId && cur.hubId === origin.hubId;
       };
@@ -6149,7 +6157,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!/^hub-room-[a-f0-9-]{36}$/.test(turn)) {
         return Promise.resolve({ ok: false as const, code: "denied" as const, reason: REQUEST_CONTEXT_POLICY_COPY[locale].room });
       }
-      return bindRoomTurn(turn, () => this.hubAnswerTurns?.get(caller.agent) === turn);
+      return bindRoomTurn(turn, origin => this.hubAnswerTurns?.get(caller.agent) === turn && notifCompatible(origin));
     }
     if (typeof notifTurn === "string") {
       if (restricted) return Promise.resolve({ ok: false as const, code: "denied" as const, reason: REQUEST_CONTEXT_POLICY_COPY[locale].room });

@@ -7,7 +7,9 @@
 import Database from "better-sqlite3";
 import { randomUUID, webcrypto } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetManager, HUB_ROOM_HISTORY_OFF } from "../src/fleet-manager.js";
 import { Daemon, isHubNotificationMeta, isHubQuestionMeta } from "../src/daemon.js";
@@ -271,6 +273,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
   it("Hub room turn for room A reads room A by exact UUID only; room B and room name are refused with room A UUID hint", async () => {
     const w = createRoomWorld();
+    w.setOwnerTurn();
     const { cid: cidA } = w.admitRoomAsk(w.roomA, "Room A");
     w.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cidA });
 
@@ -345,6 +348,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
     // Wrong Hub (ask from hub-1, room adapter on hub-2)
     const w5 = createRoomWorld({ hubId: "hub-2", askHubId: "hub-1" });
+    w5.setOwnerTurn();
     const { cid: cid5 } = w5.admitRoomAsk(w5.roomA);
     w5.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid5 });
     expect(await w5.call(w5.roomA)).toEqual({ ok: false, code: "denied" });
@@ -451,28 +455,36 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     closed.push(() => vi.useRealTimers());
 
     const sent: Record<string, unknown>[] = [];
-    const daemon: any = Object.create(Daemon.prototype);
-    daemon.instanceState = "idle";
-    daemon.workOrigin = null;
-    daemon.launchOrigins = new Set();
-    daemon.hubAnswerTurnState = null;
-    daemon.hubAnswerTurnUnknown = false;
-    daemon.hubBackground = null;
-    daemon.hubNotificationTurn = null;
-    daemon.hubNotificationBackground = null;
-    daemon.turnEndTimer = null;
-    daemon.hubRoomTranscriptActivity = 0;
-    daemon.hubRoomTurnActivityStart = null;
-    daemon.turnWatch = { begin() {}, end: () => null };
-    daemon.backend = { binaryName: "claude" };
-    daemon.logger = { warn() {}, info() {}, debug() {}, error() {} };
-    daemon.requestContextTurnSnapshot = () => null;
-    daemon.publishWorkingState = () => {};
-    daemon.turnEvidence = () => false;
-    daemon.broadcastFleetMessage = (m: Record<string, unknown>) => {
-      sent.push(m);
-      w.fm.hubTurnSignal("agent-A", m);
+    const makeDaemon = (dir: string) => {
+      const d: any = Object.create(Daemon.prototype);
+      d.instanceDir = dir;
+      d.instanceState = "idle";
+      d.workOrigin = null;
+      d.launchOrigins = new Set();
+      d.hubAnswerTurnState = null;
+      d.hubAnswerTurnUnknown = false;
+      d.hubBackground = null;
+      d.hubNotificationTurnState = undefined;
+      d.hubNotificationTurnUnknown = false;
+      d.hubNotificationBackground = null;
+      d.turnEndTimer = null;
+      d.hubRoomTranscriptActivity = 0;
+      d.hubRoomTurnActivityStart = null;
+      d.turnWatch = { begin() {}, end: () => null };
+      d.backend = { binaryName: "claude" };
+      d.logger = { warn() {}, info() {}, debug() {}, error() {} };
+      d.requestContextTurnSnapshot = () => null;
+      d.publishWorkingState = () => {};
+      d.turnEvidence = () => false;
+      d.broadcastFleetMessage = (m: Record<string, unknown>) => {
+        sent.push(m);
+        w.fm.hubTurnSignal("agent-A", m);
+      };
+      return d;
     };
+    const dir = mkdtempSync(join(tmpdir(), "m5890-notif-persist-"));
+    closed.push(() => rmSync(dir, { recursive: true, force: true }));
+    const daemon = makeDaemon(dir);
 
     // Initial connect: no question, no notification -> owner turn works
     w.fm.hubTurnSignal("agent-A", daemon.hubAnswerTurnStateMessage());
@@ -538,6 +550,143 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
   });
 
+  it("S-1147(a): notification binding persists in hub-notification-turn.json across daemon restart/reattach and ends on first idle", async () => {
+    const w = createRoomWorld();
+    const postAnswerA = await w.deliverPostAnswer(w.roomA);
+    const notifMetaA = { from_instance: "agend-hub", request_kind: "notification", correlation_id: postAnswerA };
+    const dir = mkdtempSync(join(tmpdir(), "m5890-s1147-a-"));
+    closed.push(() => rmSync(dir, { recursive: true, force: true }));
+    const recordFile = join(dir, "hub-notification-turn.json");
+
+    vi.useFakeTimers();
+    closed.push(() => vi.useRealTimers());
+
+    const makeDaemon = () => {
+      const d: any = Object.create(Daemon.prototype);
+      d.instanceDir = dir;
+      d.instanceState = "idle";
+      d.workOrigin = null;
+      d.launchOrigins = new Set();
+      d.hubAnswerTurnState = null;
+      d.hubAnswerTurnUnknown = false;
+      d.hubBackground = null;
+      d.hubNotificationTurnState = undefined;
+      d.hubNotificationTurnUnknown = false;
+      d.hubNotificationBackground = null;
+      d.turnEndTimer = null;
+      d.hubRoomTranscriptActivity = 0;
+      d.hubRoomTurnActivityStart = null;
+      d.turnWatch = { begin() {}, end: () => null };
+      d.backend = { binaryName: "claude" };
+      d.logger = { warn() {}, info() {}, debug() {}, error() {} };
+      d.requestContextTurnSnapshot = () => null;
+      d.publishWorkingState = () => {};
+      d.turnEvidence = () => false;
+      d.broadcastFleetMessage = (m: Record<string, unknown>) => w.fm.hubTurnSignal("agent-A", m);
+      return d;
+    };
+
+    // 1. First daemon observes a room-A notification -> writes hub-notification-turn.json
+    const d1 = makeDaemon();
+    w.fm.hubTurnSignal("agent-A", d1.hubAnswerTurnStateMessage());
+    d1.noteWorkOrigin(notifMetaA, false);
+    expect(existsSync(recordFile)).toBe(true);
+    expect(JSON.parse(readFileSync(recordFile, "utf8"))).toEqual({ correlationId: postAnswerA });
+
+    // 2. Daemon restarts and reattaches to the still-running CLI (settleHubAnswerTurnAtLaunch(true) keeps it)
+    const d2 = makeDaemon();
+    d2.settleHubAnswerTurnAtLaunch(true);
+    const reconnectMsg = d2.hubAnswerTurnStateMessage();
+    expect(reconnectMsg).toEqual({ type: "hub_question_turn_state", correlationId: null, notification: postAnswerA });
+    w.fm.hubTurnSignal("agent-A", reconnectMsg);
+    expect(await w.call(w.roomB)).toEqual({
+      ok: false,
+      code: "denied",
+      reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+    });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+
+    // 3. First idle edge ends the restored notification immediately and deletes hub-notification-turn.json
+    d2.noteTurnEdge("idle");
+    expect(existsSync(recordFile)).toBe(false);
+    expect(d2.hubAnswerTurnStateMessage()).toEqual({ type: "hub_question_turn_state", correlationId: null });
+    expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
+
+    // 4. Corrupted hub-notification-turn.json fails closed across restart until first idle settle
+    writeFileSync(recordFile, "{not-json");
+    const d3 = makeDaemon();
+    d3.settleHubAnswerTurnAtLaunch(true);
+    const badReconnect = d3.hubAnswerTurnStateMessage();
+    expect(badReconnect).toEqual({ type: "hub_question_turn_state", correlationId: null, notificationUnknown: true });
+    w.fm.hubTurnSignal("agent-A", badReconnect);
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
+    d3.noteTurnEdge("idle");
+    vi.advanceTimersByTime(5_100);
+    expect(existsSync(recordFile)).toBe(false);
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+
+    // 5. Daemon restart while notification background subagent is deferred keeps the record on disk
+    const d4 = makeDaemon();
+    d4.noteWorkOrigin(notifMetaA, false);
+    d4.noteTurnEdge("working");
+    d4.hubRoomTranscriptActivity++;
+    d4.noteHubBackground("started", "sub-1");
+    d4.noteTurnEdge("idle");
+    vi.advanceTimersByTime(5_100);
+    expect(existsSync(recordFile)).toBe(true);
+    const d5 = makeDaemon();
+    d5.settleHubAnswerTurnAtLaunch(true);
+    expect(d5.hubAnswerTurnStateMessage()).toEqual({ type: "hub_question_turn_state", correlationId: null, notification: postAnswerA });
+    // A fresh non-reattach launch clears the restored record at once
+    d5.settleHubAnswerTurnAtLaunch(false);
+    expect(existsSync(recordFile)).toBe(false);
+  });
+
+  it("S-1147(b): a still-held room-X notification binding blocks reading room A during a room-A question turn", async () => {
+    const w = createRoomWorld();
+    w.setOwnerTurn();
+    const postAnswerB = await w.deliverPostAnswer(w.roomB);
+    const postAnswerA = await w.deliverPostAnswer(w.roomA);
+    const { cid: cidA } = w.admitRoomAsk(w.roomA, "Room A");
+
+    // 1. Room-B notification leaves a background subagent running (held in hubNotificationTurns)
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: postAnswerB });
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: postAnswerB, background: true });
+
+    // 2. Room-A question turn begins while room-B notification binding is still held
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cidA });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+    expect(await w.call(w.roomB)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+    expect(w.historyRpc).not.toHaveBeenCalled();
+
+    // 3. Once room-B notification background work finishes, room-A question turn can read room A (still not room B)
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_background_ended", correlationId: postAnswerB });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+    expect(w.historyRpc).toHaveBeenCalledTimes(1);
+
+    // 4. Same-room notification (room A) + room-A question allows room A only
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: postAnswerA });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+    expect(await w.call(w.roomB)).toEqual({
+      ok: false,
+      code: "denied",
+      reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+    });
+
+    // 5. Mid-call arrival of a room-B notification during an awaited room-A question read discards it as stale
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: postAnswerA });
+    let finish!: (v: any) => void;
+    w.historyRpc.mockImplementation(() => new Promise((r) => { finish = r; }));
+    const pending = w.call(w.roomA);
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: postAnswerB });
+    finish({ ok: true, roomId: w.roomA, note: ROOM_HISTORY_NOTE, messages: [] });
+    expect(await pending).toEqual({ ok: false, code: "stale" });
+
+    // 6. Unknown notification state during a room-A question turn also fails closed
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: cidA, notificationUnknown: true });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+  });
+
   it("fails closed when a Hub contact window is restricted or unreadable even if turn === null", async () => {
     const w = createRoomWorld();
     w.setOwnerTurn();
@@ -573,6 +722,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
     // 3. Hub room turn ends mid-read
     const w3 = createRoomWorld();
+    w3.setOwnerTurn();
     const { cid: cid3 } = w3.admitRoomAsk(w3.roomA);
     w3.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid3 });
     let finish3!: (v: any) => void;
@@ -584,6 +734,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
     // 4. Share lapses mid-read during a Hub room turn
     const w4 = createRoomWorld();
+    w4.setOwnerTurn();
     const { cid: cid4 } = w4.admitRoomAsk(w4.roomA);
     w4.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid4 });
     let finish4!: (v: any) => void;
