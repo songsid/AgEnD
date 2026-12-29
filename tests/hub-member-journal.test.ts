@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createDecipheriv, createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -213,6 +213,17 @@ it("reopens a saved reaction with the pre-reaction strict answer schema and keep
   // Pin the old reader's fields. Reopening must decrypt the real stored row through this strict schema.
   expect(Object.keys(journalAnswerSchema.shape).sort()).toEqual(["answerId", "attachments", "buttons", "contentDigest", "messageId", "releaseLease", "text"]);
   expect(journalAnswerSchema.safeParse(answer).success).toBe(false);
+  // Read the v1 envelope independently so a newer reader cannot silently strip an incompatible field.
+  const record = f.db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(messageId) as { value: string };
+  const row = JSON.parse(record.value);
+  const [iv, tag, bytes] = row.payload.split(".").map((part: string) => Buffer.from(part, "base64url"));
+  const reader = createDecipheriv("aes-256-gcm", f.options.encryptionKey, iv);
+  reader.setAAD(Buffer.from(JSON.stringify(["agend-hub-local-payload-v1", f.options.hubId, messageId, row.contentDigest, row.contextDigest])));
+  reader.setAuthTag(tag);
+  const stored = JSON.parse(Buffer.concat([reader.update(bytes), reader.final()]).toString("utf8"));
+  expect(journalAnswerSchema.safeParse(stored.answer)).toEqual({
+    success: true, data: { messageId, answerId, text, contentDigest, releaseLease: answer.releaseLease },
+  });
   const reopened = new HubMemberJournal(f.db, f.options);
   expect(reopened.bindPairing(f.profile, [])).toBe(true);
   expect(reopened.recoverInterruptedInputs()).toEqual([]);
