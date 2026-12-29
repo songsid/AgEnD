@@ -212,9 +212,10 @@ background `apps {launch}` whenever possible. Always read a fresh `computer {}` 
   - deleting files, records, or accounts, or changing system or app settings;
   - touching any window, app, or action outside the specific task you were given.
 - **No other people's data and screenshot retention:** do not open, read, copy or share other people's messages, emails,
-  documents or notifications that happen to be on screen. A screenshot stays in the session record even after its local
-  file is deleted, so ask the person to close or hide private windows before capturing, never post captures to chat or
-  cards without their explicit OK, and delete local capture files immediately.
+  documents or notifications that happen to be on screen. If unrelated or private information appears in a screenshot,
+  do not quote or forward it. A screenshot stays in the session record even after its local file is deleted, so ask the
+  person to close or hide private windows before capturing, never post captures to chat or cards without their explicit
+  OK, and delete local capture files immediately.
 - **Browser profile boundary:** default to `{profile: "isolated"}`. Never attach to the person's own Chrome
   (`existing-profile`) without their explicit OK, because it hands over **every signed-in session and cookie** in that
   Chrome. **The person runs `cua-driver grant existing-profile` (with `--ttl`) and turns on remote debugging in
