@@ -129,11 +129,27 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
     for (const m of lists) m.addEventListener("change", changed);
     return () => { for (const m of lists) m.removeEventListener("change", changed); };
   }, []);
-  const onInput = (e) => { if (composing.current || e.isComposing) return; onValue(e.target.value); };
-  const onCompositionStart = () => { composing.current = true; };
+  // M-5877 (iPhone, 注音: the candidates vanished while the agent worked): the focus can go for a moment with the IME still
+  // composing (a screenshot, the home indicator), and the IME goes on with no new start. `cut`: a blur ended this one, and
+  // from then to the next start or end each input says itself whether the IME still composes. Only a composing key does: the
+  // box is the IME's again (else the next redraw wrote the older draft over its text). Any other input, the IME's own commit
+  // too, still flagged as composing and perhaps with no compositionend after it, is final: what the box holds is the draft.
+  const cut = useRef(false);
+  const onInput = (e) => {
+    if (cut.current) composing.current = !!e.isComposing && e.inputType === "insertCompositionText";
+    if (composing.current || (e.isComposing && !cut.current)) return;
+    if (remeasure.current) refit();
+    onValue(e.target.value);
+  };
+  const onCompositionStart = () => { composing.current = true; cut.current = false; };
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
-  const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
+  const onCompositionEnd = (e) => {
+    const blur = e.type === "blur", open = composing.current || (cut.current && !blur);
+    cut.current = blur && (composing.current || cut.current);
+    if (!open) return;
+    composing.current = false; if (remeasure.current) refit(); onValue(e.target.value);
+  };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
       ${attach && (secret || firstReply) && attach.disabled !== true && Menu.triggerIdVersion === 1

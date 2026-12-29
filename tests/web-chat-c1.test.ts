@@ -143,6 +143,25 @@ describe.each([["a classic script", asScript], ["a CommonJS module", asModule]])
         '<ul><li><strong>bold</strong> item<ul><li><a href="https://a.example" target="_blank" rel="noopener noreferrer" data-trust="link">link</a></li></ul></li></ul>');
     });
 
+    it("M-5892: a line indented under an item stays in that item, on a new line; one without indentation ends the list", () => {
+      expect(md("1. **First**\n   What it means\n2. **Second**")).toBe("<ol><li><strong>First</strong><br>What it means</li><li><strong>Second</strong></li></ol>");
+      expect(md("1. a\n\n   more\n\n2. b")).toBe("<ol><li>a<br>more</li><li>b</li></ol>");            // blank lines around it too
+      expect(md("- a\n  <b> & `c`")).toBe("<ul><li>a<br>&lt;b&gt; &amp; <code>c</code></li></ul>");       // the same inline text, escaped
+      // Under a nested bullet, by its indentation: the bullet's own text, or the outer item's again.
+      expect(md("1. a\n   - b\n     of b\n   of a\n2. c")).toBe("<ol><li>a<ul><li>b<br>of b</li></ul>of a</li><li>c</li></ol>");
+      expect(md("1. a\nafter\n2. b")).toBe('<ol><li>a</li></ol><p>after</p><ol start="2"><li>b</li></ol>');
+      expect(md("  - a\n  not deeper")).toBe("<ul><li>a</li></ul><p>  not deeper</p>");
+      expect(md("   just indented")).toBe("<p>   just indented</p>");                                        // no list above it
+      // A rule and a table under an item are still blocks of their own.
+      expect(md("- a\n  ---\n- b")).toBe("<ul><li>a</li></ul><hr><ul><li>b</li></ul>");
+      expect(md("- a\n  | x | y |\n  |---|---|\n- b")).toMatch(/^<ul><li>a<\/li><\/ul><div class="tbl">.*<\/div><ul><li>b<\/li><\/ul>$/);
+    });
+
+    it("M-5892: a code block under an item is a block of its own, word for word, and the numbers go on after it", () => {
+      expect(md("1. a\n   how:\n   ```sh\n   - ls\n   ```\n2. b")).toMatch(
+        /^<ol><li>a<br>how:<\/li><\/ol><pre data-lang="sh"><code> {3}- ls\n? *<\/code><\/pre><ol start="2"><li>b<\/li><\/ol>$/);
+    });
+
     it("nesting is capped: an item deeper than six levels stays at the sixth, and every list is closed", () => {
       const deep = Array.from({ length: 12 }, (_, i) => `${" ".repeat(i * 2)}- l${i}`).join("\n");
       const html = md(deep);

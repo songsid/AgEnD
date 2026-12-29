@@ -143,6 +143,8 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-chat { flex: 1; min-height: 0; display: flex; }
 .hub-chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .hub-chat-head { display: flex; align-items: center; gap: var(--s-2); min-height: var(--header-h, 52px); padding: var(--s-1) var(--s-3); flex: none; }
+/* M-5892 (Lumen's audit): a line between the header and the messages that scroll under it, as Settings' header has. */
+.hub-chat-head { border-bottom: 1px solid var(--border); }
 .hub-chat-head .skeleton { padding: 0; margin: 0; }
 .hub-chat-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .hub-chat-title strong { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -247,6 +249,12 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 
 /* Room context H1: a short public introduction stays readable on narrow screens. */
 .hub-chat-title .hub-agent-intro-line{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+/* M-5892: a phone's one-to-one title is one button, the name (two lines at most: ui-style-guide.md rule 16) and one line
+   under it, cut where it runs out of room. It opens the agent's card, which has the whole introduction. */
+.hub-chat-about { min-height: var(--tap); justify-content: center; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.hub-chat-about strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.hub-chat-about .s { line-height: var(--lh-xs); }
+.hub-about p { margin: 0 0 var(--s-2); overflow-wrap: anywhere; }
 
 /* M-3311 (1): the Fleet chat's drop card over a Hub conversation, shown while files are dragged over it (app.css's
    .p-chat.dragging .drop-overlay; .drop-overlay is hidden and .drop-card drawn there). */
@@ -265,12 +273,30 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .composer-row.hub-hints > .hint { flex-shrink: 0; max-width: 100%; }
 
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  .hub-room-page .hub-chat-head { padding: max(var(--s-1), env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) var(--s-1) max(var(--s-4), env(safe-area-inset-left)); }
+  .hub-chat .hub-chat-head { padding: max(var(--s-1), env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) var(--s-1) max(var(--s-4), env(safe-area-inset-left)); }
   .hub-room-page .hub-dock .composer-row:has(> .hub-enter-hint:only-child) { display: none; }
   .hub-room-purpose-edit { min-height: var(--tap); }
   .hub-room-page .hub-chat-head .hub-head-tools { display: none; }
   /* …and its members and ⋯ are full tap targets, as its back is (S-150). */
   .hub-room-page .hub-chat-head .hub-room-menu > .icon-btn, .hub-room-page .hub-chat-head .hub-room-rail-toggle { min-width: var(--tap); min-height: var(--tap); }
+  .hub-chat .hub-chat-head > button.icon-btn { min-width: var(--tap); min-height: var(--tap); }
+  /* M-5892: one left edge, the phone's 16 px gutter (ui-style-guide.md rule 7): the back arrow itself, the replies, the
+     status lines, the waiting bar and its question, the note under the box. The box's own text is there already. */
+  .hub-chat .hub-chat-head .hub-back { margin-inline-start: calc(-1 * var(--s-3)); }
+  .hub-chat .thread { padding-inline: max(var(--s-4), env(safe-area-inset-left)) max(var(--s-4), env(safe-area-inset-right)); }
+  .hub-chat .msg.status-line .st-text { border-left: 0; padding-left: 0; }
+  .hub-chat .msg.status-line:not(.folded) .st-more { padding-inline-start: 0; }
+  .hub-dock .composer-row { padding-inline: var(--s-2); }
+}
+/* M-5892: a code block's Wrap and Copy, the quoted question's link and a status line's "more" take a full tap (rule 7).
+   Their words keep their size; the link and "more" grow into the free space around them, so no message gets taller. */
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-chat .codeblock > .cb-head { padding-block: 0; }
+  .hub-chat .codeblock > .cb-head .chip-btn { min-width: var(--tap); min-height: var(--tap); }
+  .hub-chat .codeblock > .cb-head .chip-btn:focus-visible { outline-offset: -2px; }
+  .hub-chat .msg-quote { min-height: var(--tap); margin-block: calc(-1 * var(--s-1)) calc(-1 * var(--s-2)); --lbar-inset: var(--s-3); }
+  /* Two classes only: app.css hides this button on a line that isn't cut, and that rule has to win. */
+  .hub-chat .st-more { display: inline-flex; align-items: flex-end; justify-content: flex-end; min-width: var(--tap); min-height: var(--tap); margin-block-start: calc(-1 * var(--s-2)); }
 }
 
 /* M-3533 R1 (design §2.1): a room's office fills the content area as an agent's View does — no card, no border, no
@@ -310,6 +336,12 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    is as narrow as a phone): beside it, the quote and Withdraw left the sentence no room. The quote is what gets cut. */
 .hub-dock .work-bar:has(> .note:not(:empty)) { flex-wrap: wrap; align-content: center; row-gap: 0; padding-block-end: var(--s-1); }
 .hub-dock .work-bar > .note:not(:empty) { order: 1; flex: 0 0 100%; padding-inline-start: calc(8px + var(--s-2)); }
+/* M-5892: the question is cut by the row, inside its quotation marks, so both marks always show. */
+.hub-dock .work-bar > .note:has(> .cut) { display: flex; }
+.hub-dock .work-bar > .note > .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-dock .work-bar > .note:not(:empty) { padding-inline-start: 0; }
+}
 @media (max-width: 899px), (pointer: coarse) {
   .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
 }
