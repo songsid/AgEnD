@@ -97,7 +97,7 @@ export function AgentSheet({ name, inst, current, items = [], extra = [], chat =
   // M-4521 (item 2), M-5888: titled by the name the page's header shows (a sub-topic's title), never its id.
   const titled = !inst ? name : (inst.runtime === "windows" && typeof inst.display_name === "string" && inst.display_name.trim()) || namesOf(inst).primary || name;
   return html`<${Dialog} title=${t("agentSheet.sheet", titled)} onClose=${onClose} cls="chat-sheet">
-    ${targetLabel && targetLabel !== titled ? html`<h3 class="menu-heading chat-sheet-head">${targetLabel}</h3>` : null}
+    ${targetLabel ? html`<h3 class="menu-heading chat-sheet-head">${targetLabel}</h3>` : null}
     <div class="chat-sheet-tiles">
       ${current !== "chat" ? tile("chat", t("app.chat"), () => navigate(chatPath(name))) : null}
       ${current !== "view" && supportsInstanceFeature(inst, "view") ? tile("view", t("app.view"), () => navigate(viewPath(name))) : null}

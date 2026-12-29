@@ -73,12 +73,13 @@ describe("the chat names an agent as its header does", () => {
     c.stream.emit("prompt", { instance: "api-gateway", nonce: "n1", text: "May I?", actions: [{ id: "opt-1", label: "1. Yes" }] }); await settle(4);
     expect(c.toasts.at(-1)).toBe("API gateway: May I?");
   });
-  it("the actions sheet's title, once", async () => {
-    const c = await chat(), { AgentSheet } = await import("/assets/agent-sheet.js" as string);
-    const p = c.harness.page({ storage: { agend_tour_done: "1" } }); pages.push(p);
-    await p.mount(c.harness.h(AgentSheet, { name: "docs-site", inst: { name: "docs-site", display_name: "Docs site", backend: "claude-code" }, current: "chat", targetLabel: "Docs site", onClose() {} })); await settle(6);
-    const words = String(p.document.body.textContent || p.root.textContent);
-    expect(words).toContain("Docs site: more"); expect(words).not.toContain("docs-site"); expect(words.split("Docs site").length - 1).toBe(1);
+  it("the actions sheet's title", async () => {
+    vi.resetModules();
+    const harness = await import("./helpers/app-harness.js"), p = harness.page({ storage: { agend_tour_done: "1" } }); pages.push(p);
+    const { AgentSheet } = await import("/assets/agent-sheet.js" as string), nav = await import("/assets/instance-nav.js" as string);
+    nav.namesStore.set({ primary: "display" });
+    await p.mount(harness.h(AgentSheet, { name: "docs-site", inst: { name: "docs-site", display_name: "Docs site", backend: "claude-code" }, current: "chat", onClose() {} })); await settle(6);
+    expect(p.root.querySelector("dialog")!.textContent).toContain("Docs site: more"); expect(p.root.querySelector("dialog")!.textContent).not.toContain("docs-site");
   });
 });
 

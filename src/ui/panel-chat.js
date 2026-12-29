@@ -1328,7 +1328,7 @@ function threadEntry(name, doc) {
   list.className = "thread";
   list.setAttribute("role", "log");
   list.setAttribute("aria-live", "off");
-  list.setAttribute("aria-label", t("chat.conversationWith", shownOf(name)));
+  list.setAttribute("aria-label", t("chat.conversationWith", name));
   const e = { list, sink: null, lang: lang(), thread: null };
   // M-4432: the button that turns focus on shows while nothing on screen is for the person (and focus is off) — looked
   // at once per frame, after the thread's own scroll and draw reports.
