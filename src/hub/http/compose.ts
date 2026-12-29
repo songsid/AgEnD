@@ -828,7 +828,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
 
       const initial = sessions.session(ctx.token);
       if (!initial) {
-        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name } } }, BOOTSTRAP_HEADERS);
+        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name }, ...device(req) } }, BOOTSTRAP_HEADERS);
       }
       askedBy.set(req, initial.person);
       const initialSessionId = initial.sessionId;
