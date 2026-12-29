@@ -1,10 +1,11 @@
+import {disabledHostHealth} from '../src/host-monitoring.js';
 import {EventEmitter} from 'node:events';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {mkdtemp,readdir,rm} from 'node:fs/promises';
+import {chmod,mkdtemp,readdir,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {HostMonitoringHistory,type HistoryIsolate} from '../src/host-monitoring-history.js';
-import {emptyHostAlerts} from '../src/host-monitoring-alert-store.js';
+import {HostAlertReserve,emptyHostAlerts} from '../src/host-monitoring-alert-store.js';
 class Isolate extends EventEmitter implements HistoryIsolate {
  sent:any[]=[];terminate=vi.fn(async()=>0);unref=vi.fn();postMessage(value:any){this.sent.push(value);}
  ready(){this.emit('message',{op:'ready'});}
@@ -38,4 +39,41 @@ describe('shared incident persistence ownership',()=>{
    const saved=await history.incidentSave(loaded.value.sequence,emptyHostAlerts());expect(saved.ok).toBe(true);expect(saved.value.sequence).toBe(loaded.value.sequence+1);
   }finally{history.configure(false);await vi.waitFor(()=>expect(history.status().state).toBe('off'),{timeout:5000});expect(await readdir(root)).toEqual([]);await rm(root,{recursive:true,force:true});}
  });
+});
+
+it('replaces a timed-out incident worker only after exit and backoff, without replaying a save',async()=>{
+ vi.useFakeTimers();
+ let mono=0;
+ const first=new Isolate(),second=new Isolate(),factory=vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+ const history=new HostMonitoringHistory({path:'/fixture/history',incidents:true,factory,monotonic:()=>mono,cleanup:async()=>{}});
+ const sample=disabledHostHealth();sample.enabled=true;
+ history.configure(true);first.ready();
+ const save=history.incidentSave(1,emptyHostAlerts());
+ await vi.advanceTimersByTimeAsync(2000);expect((await save).ok).toBe(false);
+ mono=60000;history.ingest(sample);expect(factory).toHaveBeenCalledTimes(1);
+ first.emit('exit');mono+=59999;history.ingest(sample);expect(factory).toHaveBeenCalledTimes(1);
+ mono++;history.ingest(sample);expect(factory).toHaveBeenCalledTimes(2);
+ second.ready();expect(second.sent).toEqual([]);
+ const read=history.incidentRead();expect(second.sent[0].op).toBe('incident-read');
+ second.answer({sequence:2,document:emptyHostAlerts()});expect((await read).ok).toBe(true);
+ history.configure(false);second.emit('exit');await tick();
+});
+
+it('reopens the two banks after an unsafe open and keeps the newest valid .tmp sequence',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'incident-reopen-')),path=join(root,'history.sqlite');
+ const banks=new HostAlertReserve(path);
+ try{banks.open();banks.commit(1,emptyHostAlerts());}finally{banks.close();}
+ await chmod(banks.files[1],0o644);
+ let read:Promise<any>|undefined;
+ const history=new HostMonitoringHistory({path,incidents:true,incidentReady:()=>{read=history.incidentRead();}});
+ try{
+  history.configure(true);await vi.waitFor(()=>expect(read).toBeDefined());
+  expect((await read!).ok).toBe(false);
+  await chmod(banks.files[1],0o600);
+  expect(await history.incidentRead()).toMatchObject({ok:true,value:{sequence:2}});
+  expect(await history.incidentSave(2,emptyHostAlerts())).toMatchObject({ok:true,value:{sequence:3}});
+ }finally{
+  history.configure(false);await vi.waitFor(()=>expect(history.status().state).toBe('off'),{timeout:5000});
+  await rm(root,{recursive:true,force:true});
+ }
 });

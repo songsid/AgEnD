@@ -2700,7 +2700,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.wslVersionWatch?.start();   // once: later starts (and every single-instance start) find it running
     if(!this.hostAlertSettingsLoaded){this.hostAlertSettingsLoaded=true;try{this.hostAlertConfig=readHostAlertSettings(this.dataDir);}catch{this.hostAlertSettingsFailed=true;}}
     this.hostHistory ??= new HostMonitoringHistory({path:join(this.dataDir,'host-monitoring.sqlite'),incidents:true,incidentReady:()=>this.hostAlerts?.ready(),unblocked:()=>this.hostMonitor?.apply()});
-    this.hostAlerts ??= new HostMonitoringAlerts({platform:this.hostMonitoringPlatform(),persistence:this.hostHistory,changed:()=>this.needsYou?.poke(),deliver:(changes,ack)=>{
+    this.hostAlerts ??= new HostMonitoringAlerts({platform:this.hostMonitoringPlatform(),persistence:this.hostHistory,changed:()=>this.needsYou?.poke(),
+      failed:(reason,cause)=>this.logger.warn({reason,cause},'Host alerts unavailable'),
+      deliver:(changes,ack)=>{
       return this.notifyFleetError(hostAlertSummary(changes,getLocale()),{throttle:false,ack});
     }});
     this.hostFootprint ??= new HostFootprint({roots:()=>this.hostFootprintRoots(),changed:()=>this.hostHistory?.ingest(this.hostHealthSnapshotInternal())});
@@ -2759,7 +2761,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
       instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
-    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:t('needs.host_unavailable'),since:0}];
+    if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:t('needs.host_unavailable'),since:alerts.failedAt??Date.now()}];
     return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:hostAlertLabel(record,getLocale()),since:record.openedAt,hostAlert:record}));
   }
   /** Effective Settings view: the drive is intentionally outside FleetConfig/fleet.yaml. */
