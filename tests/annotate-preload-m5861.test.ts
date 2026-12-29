@@ -5,7 +5,8 @@ import { fire } from "./helpers/mini-dom.js";
 
 const editor = vi.hoisted(() => ({ loads: 0 }));
 vi.mock("../src/ui/shared/image-annotate.js", async (original) => {
-  editor.loads++; return await original<object>();
+  const { h } = await import("./helpers/app-harness.js");                                // the editor draws on a canvas, which this page has none of
+  editor.loads++; return { ...await original<object>(), AnnotateEditor: () => h("div", { class: "fake-editor" }) };
 });
 let p: AppPage, lb: any;
 const links = () => [...p.document.querySelectorAll('link[data-annotate-css="1"]')] as any[], button = () => p.root.querySelector(".lb-annotate") as any;
@@ -29,7 +30,7 @@ it("a viewer that can quote has the editor and its stylesheet on the way before 
 });
 it("the stylesheet there already: the press opens the editor", async () => {
   await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); links()[0].sheet = {}; fire(links()[0], "load");
-  fire(button(), "click"); await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating")).not.toBeNull());
+  fire(button(), "click"); await vi.waitFor(() => expect(p.root.querySelector(".lb-annotating .fake-editor")).not.toBeNull());
 });
 it("a stylesheet that couldn't be fetched ahead is asked for again by the press", async () => {
   await open(can); await vi.waitFor(() => expect(links()).toHaveLength(1)); const gone = links()[0];
