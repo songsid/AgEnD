@@ -46,6 +46,7 @@ const NOTICES = { version: "pageReload.updated", gap: "pageReload.caughtUp" };
 const sources = new Map();
 let carried = null;   // what the reload carried for sources not registered yet: read once from storage, then removed
 let cameFor = null;   // the reason this page was quietly reloaded for: never quietly again for the same one (no loop)
+let cameForBuild = null;   // M-5831: …and the build, where the reload named one (the Hub): only that build is never again
 
 function storage() { try { return globalThis.sessionStorage || null; } catch { return null; } }
 
@@ -56,8 +57,9 @@ export function takeCarried() {
   try { raw = st?.getItem(RELOAD_KEY) ?? null; st?.removeItem(RELOAD_KEY); } catch { /* storage blocked */ }
   let v = null;
   try { v = raw ? JSON.parse(raw) : null; } catch { v = null; }
-  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null, from: snapshotId(v) } : null;
+  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null, build: typeof v.build === "string" ? v.build : null, from: snapshotId(v) } : null;
   cameFor = carried?.notice ?? null;
+  cameForBuild = carried?.build ?? null;
   return carried;
 }
 
@@ -97,8 +99,9 @@ function handOver(entry, saved, from) {
 }
 
 /** The notice a quiet reload left, shown once (the app's toast). */
-export function showCarriedNotice(show = toast) {
-  const key = carried?.notice && NOTICES[carried.notice];
+export function showCarriedNotice(show = toast, own = null) {
+  // M-5831: reloaded for a build and not on it (a cache gave the old page): never "Updated".
+  const key = carried?.notice && !(own && carried.build && carried.build !== own) && NOTICES[carried.notice];
   if (carried) carried.notice = null;
   if (key) show(t(key), true);
 }
@@ -152,6 +155,9 @@ function unsent() {
   return { text, files: items.length, items, sending };   // items: the very entries — one not asked about is asked about
 }
 
+/** M-5831: what a reload would meet now, for a page with its own idea of idle (the Hub: hub-build.js). */
+export function unsentNow() { const u = unsent(); return { text: u.text, files: u.files > 0, sending: u.sending }; }
+
 /** Idle: nothing unsent or sending, no dialog open, and no one typing (focus in no text field). */
 export function pageIdle(doc = globalThis.document) {
   const u = unsent();
@@ -170,6 +176,7 @@ export function pageIdle(doc = globalThis.document) {
  * (the Hub panel loads late) goes on with it.
  */
 let goingFor = null;   // the notice of a quiet reload under way: the pagehide save below keeps it
+let goingBuild = null; // …and its build
 let wrote = null;      // the id of the copy this document stored, while it may still be there
 let lastWrite = null;  // the id of this document's last write (kept across a bfcache round trip)
 let writeSeq = 0;
@@ -191,7 +198,7 @@ export function keepForNextPage(notice = goingFor) {
   }
   // #5163 review: each write carries its own id (`w`), so a page knows a stored copy is its own by that, not by content.
   const id = writeId();
-  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}), w: id });
+  const body = JSON.stringify({ drafts, ...(notice ? { notice, ...(goingBuild ? { build: goingBuild } : {}) } : {}), w: id });
   try { const st = storage(); if (!st) return false; st.setItem(RELOAD_KEY, body); if (st.getItem(RELOAD_KEY) !== body) return false; }
   catch { return false; }
   wrote = id;
@@ -263,10 +270,13 @@ function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0
 /**
  * The page can't be trusted (`reason`: "version" or "gap"): reload now when idle, with its notice after. Only when the
  * notice (the loop guard) is committed: storage that refuses it keeps the page, and its line offers Reload.
+ * M-5831: with `build`, the guard is that build alone — a tab open for weeks follows every update, each once. `idle`: the
+ * caller's own test.
  */
-export function quietReload(reason, { reload = defaultReload, doc = globalThis.document } = {}) {
-  if (reason === cameFor || !pageIdle(doc)) return false;      // this page came from that reload: its line offers Reload
-  if (!keepForNextPage(reason)) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
+export function quietReload(reason, { reload = defaultReload, doc = globalThis.document, build = null, idle = pageIdle } = {}) {
+  if ((build ? build === cameForBuild : reason === cameFor) || !idle(doc)) return false;      // this page came from that reload: its line offers Reload
+  goingBuild = build;
+  if (!keepForNextPage(reason)) { goingBuild = null; try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
   goingFor = reason;
   reload();
   return true;
@@ -287,7 +297,7 @@ pageWindow.addEventListener?.("pagehide", (e) => {
 pageWindow.addEventListener?.("pageshow", (e) => {
   if (!(e && e.persisted)) return;
   if ([...sources.values()].some(({ source }) => source.aside === true)) holdAside();
-  goingFor = null;
+  goingFor = null; goingBuild = null;
   // A copy this page wrote (a reload of its own, undone) goes. One a later page wrote is that page's unsent text (it is
   // gone now): taken in as a reload's would be — its own composers get it through the owner checks, the rest is carried
   // on — so this page's next save keeps it instead of writing over it (#5163 review).

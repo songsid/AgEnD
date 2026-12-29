@@ -58,7 +58,7 @@ describe("B2 code management through the Hub's same-origin client", () => {
       await c.pairingNotices(3); expect(calls.at(-1)).toBe("/hub/v1/notices?v=3");
       expect(c.pairingNoticesV3).toBe(true);
       c.subscribePairingNotices(() => {})(); c.subscribePairingNotices(() => {}, () => {}, 3)();
-      expect(streams).toEqual(["/hub/v1/notices/events?v=2", "/hub/v1/notices/events?v=3"]);
+      expect(streams).toEqual(["/hub/v1/notices/events?v=2&build=1", "/hub/v1/notices/events?v=3&build=1"]);
     } finally { vi.unstubAllGlobals(); }
   });
   it.each(["401", "signOut"])("retires the prior session's notice capability after %s", async retirement => {
@@ -81,7 +81,7 @@ describe("B2 code management through the Hub's same-origin client", () => {
       } else await c.signOut();
       await c.pairingNotices(3); expect(urls.at(-1)).toBe("/hub/v1/notices?v=2");
       c.subscribePairingNotices(() => {}, () => {}, 3)();
-      expect(streams).toEqual(["/hub/v1/notices/events?v=2"]);
+      expect(streams).toEqual(["/hub/v1/notices/events?v=2&build=1"]);
     } finally { vi.unstubAllGlobals(); }
   });
 });

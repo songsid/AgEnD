@@ -44,13 +44,17 @@ describe("when a tab reloads by itself", () => {
     expect(t.reload).not.toHaveBeenCalled();
   });
   it("on screen: after 10 minutes without typing, a click or a scroll; each of them starts the time again", () => {
-    for (const type of ["keydown", "pointerdown", "scroll", "wheel"]) {
+    for (const type of ["keydown", "pointerdown", "touchmove", "wheel"]) {
       const t = tab(); t.w.hear(B); t.run(9 * MIN);
       fire(document, type); t.run(9 * MIN);
       expect(t.reload, type).not.toHaveBeenCalled();
       t.run(MIN + 1000); expect(t.reload, type).toHaveBeenCalledTimes(1);
       t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
     }
+  });
+  it("a chat that scrolls by itself as messages arrive is not someone using it", () => {
+    const t = tab(); t.w.hear(B); t.run(9 * MIN); fire(document, "scroll"); t.run(MIN + 1000);
+    expect(t.reload).toHaveBeenCalledTimes(1);
   });
   it("the same build, no build of its own, and an unreadable one: nothing", () => {
     for (const [own, heard] of [[A, A], [null, B], [A, ""], [A, "<b>"], [A, null]] as const) {
@@ -112,6 +116,7 @@ describe("no loop", () => {
     const first = tab(); first.at.hidden = true; first.w.hear(B); first.run(31_000);
     expect(first.reload).toHaveBeenCalledTimes(1);
     first.w.stop(); R.takeCarried();                                    // the next page: a cache gave the old one
+    const said: string[] = []; R.showCarriedNotice((s: string) => said.push(s), A); expect(said).toEqual([]);   // not updated: not said
     const again = tab(); again.at.hidden = true; again.w.hear(B); again.run(30 * MIN);
     expect([again.reload.mock.calls.length, again.w.waiting()]).toEqual([0, true]);
     again.w.hear(C); again.run(31_000);
@@ -119,6 +124,7 @@ describe("no loop", () => {
   });
   it("a tab that followed one update follows the next", () => {
     const first = tab(); first.at.hidden = true; first.w.hear(B); first.run(31_000); first.w.stop(); R.takeCarried();
+    const said: string[] = []; R.showCarriedNotice((s: string) => said.push(s), B); expect(said).toEqual(["Updated to the latest version."]);
     const next = tab(B); next.at.hidden = true; next.w.hear(B); next.run(MIN); expect(next.reload).not.toHaveBeenCalled();
     next.w.hear(C); next.run(31_000); expect(next.reload).toHaveBeenCalledTimes(1);
   });
