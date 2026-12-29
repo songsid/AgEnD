@@ -72,12 +72,13 @@ describe("M-3166: the meta line (phone)", () => {
     expect(css).toContain(".p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .chat-meta-stop { display: none; }");   // M-3198
   });
 
-  it("the CSS: 44 px (--tap) height and tap targets; the line under the box goes; five lines at most; files wrap cleanly", () => {
+  it("the CSS: 36 px high with 44 px (--tap) tap targets; the line under the box goes; five lines at most; files wrap cleanly", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/chat-work-bar.css"), "utf8");
     const at = css.indexOf("M-3166 (Argon 0 and 1");                       // the meta line's own phone block (the sheet's has another)
     const phone = css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {", at), css.indexOf("\n}", at));
-    for (const rule of [".chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: var(--tap); padding: 0 var(--s-1); font-size: var(--fs-xs);",
-      "min-height: var(--tap); padding: 0 var(--s-2);", ".p-chat .dock:has(.chat-meta) .composer-row { display: none; }",
+    for (const rule of [".chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: 36px; padding: 0 var(--s-1); font-size: var(--fs-xs);",
+      "min-height: var(--tap); padding: 0 var(--s-2);", ".chat-meta-right .focus-switch { min-height: var(--tap); min-width: var(--tap); }",
+      ".p-chat .dock:has(.chat-meta) .composer-row { display: none; }",
       ".p-chat .composer textarea { max-height: calc(4 * var(--lh-md) + var(--tap)); overflow-y: auto; }", ".p-chat .composer-box .pending-files { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; }",
       '.chat-meta-right .webauth-row:is([data-state="verified"], [data-state="guest-authorized"]) > :not(.webauth-notice) { display: none; }']) expect(phone).toContain(rule);
   });

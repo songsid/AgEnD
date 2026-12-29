@@ -38,7 +38,6 @@ describe("M-5889 Finding 6: 44 px phone tap targets in Fleet chat", () => {
     expect(blockStart).toBeGreaterThan(-1);
     const block = css.slice(blockStart);
     for (const rule of [
-      ".focus-switch { min-width: var(--tap); min-height: var(--tap); }",
       ".msg-tools .chip-btn { min-width: var(--tap); min-height: var(--tap);",
       ".codeblock > .cb-head { padding-block: 0; }",
       ".codeblock > .cb-head .chip-btn { min-width: var(--tap); min-height: var(--tap);",
@@ -58,6 +57,11 @@ describe("M-5889 Finding 6: 44 px phone tap targets in Fleet chat", () => {
     }
     const annotate = readUi("shared/image-annotate.css");
     expect(annotate).toContain("@media (max-width: 899px), (pointer: coarse)");
+    const bar = readUi("shared/chat-work-bar.css");
+    expect(bar).toContain(".chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: 36px;");
+    expect(bar).toContain(".chat-meta-right .focus-switch { min-height: var(--tap); min-width: var(--tap); }");
+    expect(bar).toContain(".chat-meta-right .webauth-row :is(button, a) { min-height: var(--tap); min-width: var(--tap);");
+    expect(bar).toContain(".chat-meta-stop { min-height: var(--tap); min-width: var(--tap);");
   });
 });
 
@@ -77,8 +81,10 @@ describe("M-5889 Finding 7: placeholder contrast >= 4.5:1 in light and dark", ()
 
   it("var(--text-3) achieves >= 4.5:1 against --bg, --surface, and --surface-2 in default dark and light themes", () => {
     const tokens = readUi("shared/tokens.css");
-    const darkBlock = tokens.slice(tokens.indexOf(":root {"), tokens.indexOf("@media (prefers-color-scheme: light)"));
-    const lightBlock = tokens.slice(tokens.indexOf(':root[data-theme="light"] {'), tokens.indexOf("/* ── Accent presets"));
+    const darkStart = tokens.indexOf(":root {");
+    const darkBlock = tokens.slice(darkStart, tokens.indexOf("\n}", darkStart));
+    const lightStart = tokens.indexOf(':root[data-theme="light"] {');
+    const lightBlock = tokens.slice(lightStart, tokens.indexOf("\n}", lightStart));
     const pick = (css: string, name: string) => {
       const m = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i").exec(css);
       expect(m, `${name} in tokens.css`).toBeTruthy();
@@ -104,6 +110,7 @@ describe("M-5889 Finding 8: stopping toast/status consistency & zh-TW 停止 uni
       const { createChatStore } = await import("../src/ui/chat-store.js" as string);
       const toasts: string[] = [];
       const store = createChatStore({
+        t: i18n.t,
         fetch: async () => ({ ok: true, status: 200, json: async () => ({ cancelled: "w" }), text: async () => '{"cancelled":"w"}' }),
         toast: (msg: string) => { toasts.push(msg); },
         setTimeout: () => 1,

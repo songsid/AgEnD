@@ -121,18 +121,20 @@
   .p-chat .panel-head .panel-title h1 { flex: 0 1000 auto; min-width: min(8ch, 40%); }   /* the name gives way before the status */
 }
 /* M-3166 (Argon 0 and 1, the user's OK of round 2) + M-5889 (style guide rule 7): a phone's meta line above the box —
-   44 px (--tap) so the model line, Focus, Not verified and Stop each have a full 44 px tap target with zero overlap
-   against .qa-line below — in place of the working bar and of the line under the box (its Not verified is the meta line's
+   36 px high with 44 px (--tap) tap targets for the model line, Focus, Not verified and Stop (4 px overhang stays inside
+   the 8 px gap above and below, keeping 36/2 + 8 + 4 + 28/2 = 44 px clearance to .qa-line and zero overlap with quick
+   replies or the composer) — in place of the working bar and of the line under the box (its Not verified is the meta line's
    right end, amber; ✓ Verified isn't drawn there). The box is 📎 · the text, the whole width · Send/Stop; files wrap cleanly;
    at most five lines, then it scrolls. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  .chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: var(--tap); padding: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
+  .chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: 36px; padding: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
   .chat-meta-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--tap); padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; white-space: nowrap; overflow: hidden; }
   .chat-meta-left > span:not(.chat-meta-dot):not(.chev) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chat-meta-model .chev { flex: none; color: var(--text-3); }
   .chat-meta-dot { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
   .chat-meta.awaiting .chat-meta-dot, .chat-meta.stuck .chat-meta-dot { background: var(--warn); animation: none; }
   .chat-meta-right { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; }
+  .chat-meta-right .focus-switch { min-height: var(--tap); min-width: var(--tap); }
   .chat-meta-right .webauth-row:is([data-state="verified"], [data-state="guest-authorized"]) > :not(.webauth-notice) { display: none; }
   .chat-meta-right .webauth-row, .chat-meta-right .webauth-row .note { color: var(--warn); font-weight: var(--fw-semibold); }
   .chat-meta-right .webauth-row :is(button, a) { min-height: var(--tap); min-width: var(--tap); display: inline-flex; align-items: center; justify-content: center; color: var(--warn); font-weight: var(--fw-semibold); }
