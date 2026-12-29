@@ -159,8 +159,10 @@ export const answerButtonsSchema = z.strictObject({ id: z.string().regex(/^[a-f0
   values: z.array(z.string()).min(1).max(10).optional(),
   poll: z.strictObject({ seconds: z.number().int().min(10).max(86400), multi: z.boolean(), reveal: z.enum(["close", "live"]),
     showVoters: z.boolean(), question: plain(1200).refine(s => s.length <= 300) }).optional() }).refine(validHubAnswerButtons, "Invalid reply buttons/poll");
-export const answerSchema = z.strictObject({ messageId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), contentDigest: hash, releaseLease: leaseSchema,
-  attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional(), reaction: z.literal(true).optional() })
+// The encrypted Fleet journal keeps the original strict shape so older readers can reopen every row.
+export const journalAnswerSchema = z.strictObject({ messageId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), contentDigest: hash, releaseLease: leaseSchema,
+  attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional() });
+export const answerSchema = journalAnswerSchema.extend({ reaction: z.literal(true).optional() })
   .refine(a => !a.reaction || (!a.attachments && !a.buttons && webReactionEmoji(a.text) === a.text), "Invalid direct reaction");
 export const roomContextSchema = z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional() });
 const roomContextRows = z.array(roomContextSchema).max(31);
