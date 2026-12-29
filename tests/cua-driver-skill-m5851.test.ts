@@ -51,15 +51,22 @@ describe("cua-driver skill (M-5851)", () => {
 
   it("states safety boundaries and known WSL/Windows traps", () => {
     expect(skill).toContain("off by default");
+    expect(skill).toContain("only the owner of that Windows account may ask, in their own message");
+    expect(skill).toContain("Never use desktop control to operate the AgEnD dashboard or the person's chat apps");
+    expect(skill).toContain("not the person's consent");
     expect(skill).toContain("Check the desktop is unlocked first");
     expect(skill).toContain("any payment");
     expect(skill).toContain("any sign-in");
     expect(skill).toContain("submitting forms");
     expect(skill).toContain("deleting files");
     expect(skill).toContain("No other people's data");
+    expect(skill).toContain("stays in the session record");
+    expect(skill).toContain("do not edit the pinned values");
     expect(skill).toContain("Prefer UIA actions over coordinates");
     expect(skill).toContain('{profile: "isolated"}');
     expect(skill).toContain("existing-profile");
+    expect(skill).toContain("Leave the person's own browser windows alone");
+    expect(skill).toContain("never the agent");
     expect(skill).toContain("Windows Firewall");
     expect(skill).toContain("cp950");
     expect(skill).toContain("session 0");
