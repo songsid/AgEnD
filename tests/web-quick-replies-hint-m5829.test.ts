@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebChatHistory } from "../src/web-chat-history.js";
 import { WebChatArchive } from "../src/web-chat-archive.js";
+import { instanceTeams } from "../src/team-membership.js";
 import { QUICK_REPLIES, QUICK_REPLIES_HINT_DISMISSED, WebPrefsStore } from "../src/web-prefs.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -447,6 +448,29 @@ describe("M-5829 UI: QuickReplies one-time hint card & chat-store integration", 
     // Typed user message increments 9 -> 10
     store.ingest({ boot: "b1", id: 3, instance: "alpha", role: "user", sender: "Admin", text: "check status", ts: iso(NOW) });
     expect(store.recentUserMessages("alpha")).toBe(10);
+  });
+
+  it("team member resolves team quick replies from WebPrefsStore alongside .qr-hint", async () => {
+    const teamName = "Example Infrastructure and Long Release Engineering Team";
+    const teamAgent = "example-agent-01";
+    const teamsConfig = { [teamName]: { members: [teamAgent] } };
+    expect(instanceTeams(teamsConfig, teamAgent)).toEqual([teamName]);
+    const dir = tmp();
+    const prefs = new WebPrefsStore(dir, {
+      exists: (n) => n === "general" || n === teamAgent,
+      teamExists: (t) => Object.hasOwn(teamsConfig, t),
+    });
+    const upd = prefs.updateReplies(`team:${teamName}`, ["Daily status", "Next priority"]);
+    expect(upd.ok).toBe(true);
+    const lists = prefs.read().values[QUICK_REPLIES] as Record<string, string[]>;
+    const rendered = await mountHint({
+      agent: teamAgent,
+      teams: instanceTeams(teamsConfig, teamAgent),
+      lists,
+      recentUserMessages: 10,
+    });
+    expect([...rendered.p.root.querySelectorAll(".qr-chip")].map((c: any) => c.textContent.trim())).toEqual(["Daily status", "Next priority"]);
+    expect(rendered.q(".qr-hint")).toBeTruthy();
   });
 
   it("stylesheet styles .qr-hint with semantic tokens only (no literal colors or opacity dim)", () => {
