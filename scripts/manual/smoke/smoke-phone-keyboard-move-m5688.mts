@@ -177,6 +177,8 @@ try {
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await shot("error").catch(() => {}); }
     results.push({ name: caseName(c), ok: failed.length === 0, failed }); await p.ctx.close();
+    // The quick replies above are the server's: the next case starts from the defaults again (an empty list would still be a set key).
+    fx.fm.webPrefs.write("operator", new Map<string, unknown>([["chat.quickReplies", null]]));
   }
 } finally { for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.name}${r.failed.length ? " — " + r.failed.join("; ") : ""}`); await fx.close(); }
 process.exit(results.length === cases.length && results.every((r) => r.ok) ? 0 : 1);
