@@ -180,7 +180,10 @@ export function createChatStore(deps) {
     // Even while scrolled back, a late echo proves the server accepted a lost POST.
     if (m.role === "user" && m.clientId) {
       const pending = s.outgoing[m.instance]?.find(e => e.clientId === m.clientId);
-      if (pending) rememberSend(pending, m.messageId);
+      if (pending) {
+        rememberSend(pending, m.messageId);
+        pending.finishSend?.({ ok: true });
+      }
       for (const attempt of reviews.values()) {
         if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.markAccepted();
       }
@@ -532,6 +535,7 @@ export function createChatStore(deps) {
     if (kept.length === list.length) return false;
     for (const e of list) if (!kept.includes(e)) {
       e.finishReview?.(true); // The stream may beat the HTTP response.
+      e.finishSend?.({ ok: true });
       for (const f of e.files) freeUrl(f.url);
     }
     s.outgoing[name] = kept;
@@ -681,7 +685,7 @@ export function createChatStore(deps) {
     try {
       for (const f of e.files) {
         if (f.id) continue;                                              // uploaded by an earlier try
-        if (!(s.outgoing[target] || []).includes(e)) return;
+        if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; }
         f.state = "uploading"; f.loaded = 0; changed(target, "progress");
         let last = 0;
         const body = await uploadFile(target, f.file, (loaded, total) => {
@@ -692,7 +696,7 @@ export function createChatStore(deps) {
         f.id = body.id; f.state = "done"; f.loaded = f.total; changed(target, "progress");
       }
       if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
-      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled while uploading
+      if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; } // cancelled while uploading
       if (e.files.length) changed(target, "msgs");                       // hide Cancel once files are uploaded
       const body = { instance: target, message: e.text, clientId: e.clientId };
       const ids = e.files.map((f) => f.id);
@@ -702,7 +706,7 @@ export function createChatStore(deps) {
       r = await api("POST", "/ui/send", body);
     } catch (err) {
       if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
-      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled meanwhile
+      if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; } // cancelled meanwhile
       const f = e.files.find((x) => x.state === "uploading");
       if (f) f.state = "failed";
       // The browser's own words for a request that never reached the server (Chrome, Firefox, Safari): the page's.
@@ -781,6 +785,7 @@ export function createChatStore(deps) {
     if (!e || e.outgoing.state !== "failed") return;
     for (const f of e.files) freeUrl(f.url);
     s.outgoing[target] = list.filter((x) => x !== e);
+    e.finishSend?.({ ok: false });
     changed(target, "msgs"); changed(target);
   }
   /** M-4524: cancel an uploading send before it posts (abort its XHR and drop its bubble). */
@@ -793,6 +798,7 @@ export function createChatStore(deps) {
     if (ac) { uploadAborts.delete(clientId); try { ac.abort(); } catch { /* already aborted */ } }
     for (const f of e.files) freeUrl(f.url);
     s.outgoing[target] = list.filter((x) => x !== e);
+    e.finishSend?.({ ok: false });
     changed(target, "msgs"); changed(target);
   }
   /**
