@@ -5972,6 +5972,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .s-hub-connection > .s-group-head { padding: 0; flex-wrap: wrap; cursor: default; text-transform: none; letter-spacing: normal; }
 .s-hub-connection > .s-group-head h3 { margin: 0; font-size: var(--fs-lg); }
 .s-hub-connection > .s-group-head > .tag { display: inline-flex; align-items: center; gap: var(--s-1); }
+.s-hub-connection .hub-external-links .field { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; margin: 0; }
+.s-hub-connection .hub-external-links .field-row { flex-wrap: wrap; align-items: center; }
 .s-hub-connection .hub-connection-summary .field { min-width: 0; overflow-wrap: anywhere; }
 .s-hub-connection .s-ui-disclosure > summary { cursor: pointer; }
 @media (max-width: 899px), (pointer: coarse) {

@@ -157,7 +157,7 @@ export interface HubMemberFactoryOptions {
   attachPairingNotices?(controller: import("../member/pairing-notices.js").HubPairingNoticeController | null): void;
   pokeAttention(): void;
   /** The member link as S3c's pairing view shows it: online after reconciliation; refused/invalid saved links remain visible for their exact profile. */
-  linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null): void;
+  linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null, externalAddresses?: import("../types.js").HubExternalLinks): void;
   /** M-3887 S3: the Hub said it restarts for an update (hub.restarting); the host shows it while the link is down. */
   accessPending?(item: { id: string; since: number } | null, origin?: string): void;
   /** S-699: the Fleet's agents (as the Hub names them) that leave room questions unanswered; the whole list each time. */
@@ -582,7 +582,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       }
       const profileDigest = new HubMemberProfileStore(options.home, hubId).profileDigest();
       let terminalHold = false;
-      const reportLink = (state: "online" | "offline" | "revoked" | "rejected") => options.linkState?.(state, profileDigest);
+      const reportLink = (state: "online" | "offline" | "revoked" | "rejected") => options.linkState?.(state, profileDigest, state === "online" ? online?.externalAddresses : undefined);
       const [execution, exposureMods] = await Promise.all([options.components.execution(), options.components.exposures()]);
 
       // Bind the whole set BEFORE recovery, snapshot publication, attention or outbox attachment.

@@ -13,6 +13,7 @@ register("hubConnection", {
   en: {
     rights: "Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.",
     title: "Hub connection", unconnected: "Not connected", connected: "Connected", paused: "Paused", connecting: "Connecting…", attention: "Connection needs attention",
+    external: "External addresses", emailCode: "A new browser needs a code sent by email before sign-in.",
     hub: "Hub", fleet: "Fleet", thisFleet: "This Fleet", open: "Open Hub", pause: "Pause connection", resume: "Resume connection",
     companySignInOnHost: "To sign in with your organization account, open Settings › Hub on the AgEnD computer.",
     connectedHint: "This Fleet can use the Hub. Connecting does not share any agent: other people can see and ask one only after you share it.",
@@ -28,6 +29,7 @@ register("hubConnection", {
   "zh-TW": {
     rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
     title: "Hub 連接", unconnected: "尚未連接", connected: "已連接", paused: "已暫停", connecting: "正在連接…", attention: "連接需要處理",
+    external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入電子郵件收到的驗證碼。",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
     companySignInOnHost: "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
@@ -49,7 +51,18 @@ const validPairing = p => !!p && states.has(p.state) && (p.state === "unpaired" 
   || p.state === "paired" && endpoint(p.hub?.memberOrigin) && endpoint(p.hub?.webOrigin) && /^[a-f0-9]{64}$/i.test(p.hub?.fingerprint?.digest || "") && ["online", "offline"].includes(p.link));
 /** M-3887 S3: the Hub said it restarts for an update; shown while this Fleet's link is down, until its time has passed. */
 const hubRestart = p => { const r = p?.hubRestart; return r && typeof r.version === "string" && /^[0-9A-Za-z.+-]{1,64}$/.test(r.version) && Number.isFinite(r.expectedBy) && r.expectedBy > Date.now() ? r : null; };
-const safeOrigin = p => { try { const value = p?.hub?.webOrigin, u = new URL(value); return u.protocol === "https:" && u.origin === value ? u.origin + "/ui/hub" : null; } catch { return null; } };
+const hubLink = value => { try { const u = new URL(value); return u.protocol === "https:" && u.origin === value ? u.origin + "/ui/hub" : null; } catch { return null; } };
+function externalLinks(rows) {
+  const links = Array.isArray(rows) ? rows.filter(row => typeof row?.emailVerification === "boolean" && hubLink(row.origin)) : [];
+  if (!links.length) return null;
+  return html`<div class="field hub-external-links"><span>${hc("external")}</span>
+    ${links.map(({ origin, emailVerification }) => html`<div class="field-row" key=${origin}>
+      <div class="field"><strong>${origin}</strong>${emailVerification ? html`<small class="note">${hc("emailCode")}</small>` : null}</div>
+      <a class="btn" href=${hubLink(origin)} aria-label=${hc("open") + " " + origin} target="_blank" rel="noopener noreferrer">${hc("open")}</a>
+    </div>`)}
+  </div>`;
+}
+
 function ModuleLoadFailure() {
   return html`<${ErrorState} retryLabel=${t("app.reloadPage")} onRetry=${() => location.reload()} />`;
 }
@@ -180,8 +193,9 @@ export function HubConnectionSettings({ onMode } = {}) {
     ${paired ? html`<div class="grid2 hub-connection-summary"><div class="field"><span>${hc("hub")}</span><strong>${hubName}</strong>${companySignInOnHost ? html`<small class="note">${p.hub.webOrigin}</small>` : null}</div><div class="field"><span>${hc("fleet")}</span><strong>${display?.label || hc("thisFleet")}</strong></div></div>${owner}
       <p class="note hub-rights-line">${hc("rights")}</p>
       ${restart ? null : html`<p class="note">${hc(paused ? "pausedHint" : online ? "connectedHint" : "connectingHint")}</p>`}
-      <div class="field-row">${!paused && safeOrigin(p) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${safeOrigin(p)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
+      <div class="field-row">${!paused && hubLink(p.hub?.webOrigin) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${hubLink(p.hub?.webOrigin)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
         <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${removeAsk}
+      ${online ? externalLinks(p.externalAddresses) : null}
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`
     : view ? html`${p.state === "held" && (!joinWait || companySignInOnHost) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}

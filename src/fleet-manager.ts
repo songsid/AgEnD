@@ -5141,7 +5141,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           attachPairingNotices: read => { this.hubPairingNotices = read; },
           // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.
           pokeAttention: () => { const attention = this.hubPolicyAttentionOf(); if (attention) attention.reconcile(); else this.needsYou?.poke(); },
-          linkState: (state, digest) => {
+          linkState: (state, digest, externalAddresses) => {
+            this.hubExternalAddresses = state === "online" ? externalAddresses : undefined;
             // M-3887 S3: a link that is up again ends the Hub's restart notice; a different binding never inherits it.
             this.hubRestartNotice.linkChanged(state, digest ?? null, this.hubMemberLinkBinding);
             if (this.hubAccess && (state !== "online" || digest !== this.hubMemberLinkBinding)) {
@@ -5183,6 +5184,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       home: this.dataDir,
       notices: () => this.hubPairingNotices,
       enabled: () => (this.rawFleetConfig as { hub_member?: { enabled?: unknown } })?.hub_member?.enabled === true,
+      externalAddresses: digest => digest === this.hubMemberLinkBinding ? this.hubExternalAddresses : undefined,
       link: digest => (digest === this.hubMemberLinkBinding && this.hubMemberLink === "online" ? "online" : "offline"),
       hubRestart: digest => this.hubRestartNotice?.view(digest, digest === this.hubMemberLinkBinding && this.hubMemberLink === "online") ?? null,
       hold: digest => digest === this.hubMemberLinkBinding
@@ -5979,6 +5981,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubMemberLink: "online" | "offline" | "revoked" | "rejected" = "offline";
   private hubUnanswered: import("./needs-you.js").HubUnansweredInput[] = [];
   private hubAccess?: { id: string; since: number; url: string };
+  private hubExternalAddresses?: import("./hub/types.js").HubExternalLinks;
   private hubMemberLinkBinding: string | null = null;
   /** M-3887 S3: the Hub said it restarts for an update; shown while this binding's link is down, until its time has passed. */
   private readonly hubRestartNotice = new HubRestartNotice(HUB_RESTART_NOTICE_MAX_MS);
@@ -10361,6 +10364,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
+    // An owner's agent can answer this without being shared. Never expose the rest of the pairing.
+    if (operation === "read" && args.external_addresses === true) {
+      const allowed = () => current() && !this.shuttingDown && !this.hubAnswerTurns.has(agent) && this.heldToOutsideRequest(agent) === false;
+      if (!allowed()) throw Error("Hub addresses unavailable");
+      const pairing = await this.hubMemberPairingView();
+      if (!allowed() || pairing.state !== "paired" || pairing.link !== "online" || !pairing.externalAddresses
+          || pairing.externalAddresses !== this.hubExternalAddresses) throw Error("Hub addresses unavailable");
+      return { external_addresses: pairing.externalAddresses.map(({ origin, emailVerification }) => ({ origin, emailVerification })) };
+    }
     const { hubPolicyFallback, prepareHubPolicyOffer } = await import("./hub/member/policy-offer.js");
     const api = this.hubMemberExposures();
     const view = api?.sharingPolicy?.(agent);
