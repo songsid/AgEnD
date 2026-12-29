@@ -173,6 +173,47 @@ describe("M-4037: the @ menu leaves an IME's keys alone", () => {
   });
 });
 
+// M-5877 (Lumen on #6135): iOS can drop a composition without its compositionend, as when the box loses the focus mid-character.
+// The box's own mark then stayed for good: Enter and the @ menu's keys did nothing. The Fleet chat's rule (panel-chat.js).
+describe("M-5877: a composition the lost focus ended holds no key back", () => {
+  const chosen = (pg: AppPage) => (pg.root.querySelector(".hub-room-page .cmd-palette li[aria-selected=\"true\"] .cmd-name") as any)?.textContent.trim();
+  it("the @ menu's keys work again, with no compositionend", async () => {
+    const { pg, box } = await roomPage("room-weekly");
+    await type(box, "@");
+    fire(box, "compositionstart"); fire(box, "blur"); await settle(3);
+    fire(box, "keydown", { key: "ArrowDown" }); await settle(3);
+    expect(chosen(pg)).toBe("@Room assistant");
+    fire(box, "keydown", { key: "Enter" }); await settle(5);
+    expect(box.value).toBe("@Room assistant ");
+  });
+  it("Enter sends again, with no compositionend", async () => {
+    const posts: any[] = [];
+    const { box } = await roomPage("room-rd", (url, init) => { if (init.method === "POST" && /\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) posts.push(JSON.parse(init.body)); return null; });
+    await type(box, "Sample note");
+    fire(box, "compositionstart"); fire(box, "blur"); await settle(3);
+    fire(box, "keydown", { key: "Enter" });
+    await until(() => posts.length === 1);
+    expect(posts[0].text).toBe("Sample note");
+  });
+  it("the IME going on after the lost focus keeps its keys, and the box's selection is not read; its commit ends that", async () => {
+    const { pg, box } = await roomPage("room-weekly");
+    await type(box, "@");
+    fire(box, "compositionstart"); fire(box, "blur"); await settle(3);
+    // Reading the selection while an IME composes makes iOS redraw its candidate bar (M-3356).
+    let reads = 0; const at = box.selectionStart;
+    Object.defineProperty(box, "selectionStart", { configurable: true, get() { reads++; return at; }, set() {} });
+    fire(box, "beforeinput", { isComposing: true, inputType: "insertCompositionText" });
+    fire(box, "input", { isComposing: true, inputType: "insertCompositionText" });
+    expect(reads).toBe(0);
+    delete box.selectionStart; box.selectionStart = at; await settle(3);
+    fire(box, "keydown", { key: "ArrowDown", isComposing: false, keyCode: 40 }); await settle(3);
+    expect(chosen(pg), "still the IME's").toBe("@All agents");
+    fire(box, "input", { isComposing: true, inputType: "insertFromComposition" }); await settle(3);
+    fire(box, "keydown", { key: "ArrowDown", isComposing: false, keyCode: 40 }); await settle(3);
+    expect(chosen(pg), "committed").toBe("@Room assistant");
+  });
+});
+
 describe("Prism #4676: mixed versions and a stream that was faster than the answer", () => {
   it("(2) the room page imports nothing new from the composer, so it still links against an older composer a tab kept", async () => {
     const { readFileSync } = await import("node:fs");
