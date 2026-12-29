@@ -52,6 +52,14 @@ describe("M-3115 PR 3: the context hint as one line with ✕ (phone)", () => {
     expect(calls.some((c) => c.path === "/ui/command" && c.body?.command === "compact")).toBe(true);
   });
 
+  it("M-5869: the line stays while the agent works, beside the line that says so", async () => {
+    const pg = await app(), { applyStatus } = await import("/assets/app-store.js"), words = () => [...$(pg, ".quick-actions").querySelectorAll(".btn")].map((b: any) => [b.getAttribute("aria-label") || b.textContent, !!b.disabled]);
+    const idle = words();
+    applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code", model: "opus", context_pct: 74, execution_state: "working" }] }); await settle(5);
+    expect($(pg, ".chat-meta")?.className).toContain("busy"); expect($(pg, ".chat-meta-left")?.textContent).toContain("74%");
+    expect(words()).toEqual(idle); expect(idle.map(([w]) => w)).toEqual(["Compact", "Clear…", "Hide this for now"]);
+  });
+
   it("✕ puts it away for this tab's session: gone now, and still gone on the next page of this tab", async () => {
     const pg = await app();
     fire($(pg, ".qa-dismiss"), "click"); await settle(4);
@@ -72,10 +80,10 @@ describe("M-3115 PR 3: the context hint as one line with ✕ (phone)", () => {
     expect([$(desk, ".quick-actions")?.className, $(desk, ".qa-dismiss")]).toEqual(["quick-actions", null]);
   });
 
-  it("the CSS: the line takes the idle strip's place (the working line takes it back), 22 px; 最新 a round button at the right, no badge", () => {
+  it("the CSS: the line takes the idle strip's place, 22 px; 最新 a round button at the right, no badge", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
     const bar = readFileSync(join(process.cwd(), "src/ui/shared/chat-work-bar.css"), "utf8");   // fresh-linked: an older app.css still gets it
-    for (const rule of [".p-chat .dock:has(.qa-line) .work-bar.idle { display: none; }", ".p-chat .dock:has(.work-bar:not(.idle)) .qa-line { display: none; }"]) expect(bar).toContain(rule);
+    expect(bar).toContain(".p-chat .dock:has(.qa-line) .work-bar.idle { display: none; }");
     expect(css).toContain(".jump-count { display: none; }");   // a tab on an older panel-chat.js: its count stays hidden
     expect(bar).toMatch(/\.p-chat \.quick-actions\.qa-line \{ height: 22px;/);
     expect(bar).toMatch(/\.p-chat \.qa-line \.btn \{ min-height: var\(--tap\); min-width: var\(--tap\); height: var\(--tap\); margin-block: calc\(\(22px - var\(--tap\)\) \/ 2\)/);
