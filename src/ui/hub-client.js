@@ -464,6 +464,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     return p;
   };
   const clearStreamSource = () => {
+    hubStreamDropped();                                                 // M-5831: only an open stream says the Hub is there
     stream.source = null; stream.sourceGen++; stream.dispatchers.clear(); stream.opened = false;
     stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
     if (stream.pending) { stream.pending.native = false; stream.pending.source = null; }

@@ -27,7 +27,7 @@ export function DevicePrefs({ labels = false, fields = ["theme", "language"] } =
   useEffect(() => globalThis.AgendTheme?.onChange?.((value) => setTheme(value)), []);
   useEffect(() => onLang(setL), []);
   const shows = (field) => fields.includes(field);
-  return html`<div class=${`prefs${labels ? " labelled" : ""}`}>
+  return html`<div class=${`prefs${labels ? " labelled" : ""}`} data-unsaved="false">
     ${shows("theme") ? html`<label class="pref"><${Icon} name="sun" size=${16} /><span class=${labels ? "pref-label" : "sr-only"}>${t("app.theme")}</span>
       <select id=${labels ? "pref-theme" : undefined} value=${theme} aria-label=${t("app.theme")} onChange=${(e) => { const value = e.target.value; setTheme(value); if (typeof AgendTheme !== "undefined") AgendTheme.set(value); }}>
         <option value="system">${t("app.themeSystem")}</option><option value="light">${t("app.themeLight")}</option><option value="dark">${t("app.themeDark")}</option></select></label>` : null}
