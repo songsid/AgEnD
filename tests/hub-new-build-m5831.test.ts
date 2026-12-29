@@ -3,6 +3,8 @@
  * it with its own. Hidden or unused, it reloads by itself, once per build, and only when nothing would be lost; in use, a
  * bar offers Reload.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -162,6 +164,11 @@ describe("the bar", () => {
   });
 });
 
+it("on a phone the bar's button is beside its words, and the room under the status bar is left once, not by the header below too", () => {
+  const css = readFileSync(join(import.meta.dirname, "..", "src/ui/shared/app.css"), "utf8"), phone = css.slice(css.indexOf("  .update-line { justify-content: flex-start; }"));
+  expect(phone.slice(0, 700)).toMatch(/\.hub-build-bar \{ flex-wrap: nowrap; \}\s*\.hub-build-bar \.update-text \{ flex: 1 1 auto; \}/);
+  expect(css).toMatch(/\.main > \.hub-build-bar ~ \* :is\(\.panel-head, \.hub-chat-head\) \{ padding-top: var\(--s-1\); \}/);
+});
 describe("how the build gets here", () => {
   it("the page's client asks for it and passes it on, on whichever stream is open", async () => {
     const { createHubWebClient } = await import("/ui/js/hub-client.js") as any;
