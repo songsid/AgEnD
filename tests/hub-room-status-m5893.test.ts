@@ -107,6 +107,21 @@ describe("the row and the box", () => {
   });
 });
 
+describe("where the row has too little room", () => {
+  const names = async (row: any, members: string[]) => { pg = page({ url: "http://127.0.0.1:19280/ui/hub" }); await pg.mount(h(status.RoomStatusRow, { row: { kind: "awaiting", more: [], ...row }, names: members }));
+    return (pg.root.querySelectorAll(".hub-status-name") as any[]).map((e: any) => [e.textContent, e.className]); };
+  it("a long name gives way before what is said of it; a short one never does", async () => {
+    expect(await names({ text: "Sent to Budget Review Assistant. No sign yet" }, ["Budget Review Assistant"])).toEqual([["Budget Review Assistant", "hub-status-name long"]]); await pg!.unmount(); pg!.restore();
+    expect(await names({ text: "Notes hasn't answered for 35 min" }, ["Notes"])).toEqual([["Notes", "hub-status-name short"]]); await pg!.unmount(); pg!.restore();
+    expect(await names({ text: "預算審查小幫手 已經 35 分鐘沒有回答" }, ["預算審查小幫手"])).toEqual([["預算審查小幫手", "hub-status-name long"]]);
+  });
+  it("the sheet: the two never shrink together, and on the narrowest phones the words get the dot's place", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
+    expect(css).toMatch(/\.hub-status-name\.short, \.hub-dock \.hub-status-name\.long \+ \.hub-status-rest \{ flex: none; \}/);
+    expect(css).toMatch(/@media \(max-width: 340px\) \{\s+\.hub-dock \.hub-status \{ font-size: var\(--fs-xs\); \}\s+\.hub-dock \.hub-status\.awaiting > \.pulse \{ display: none; \}/);
+  });
+});
+
 describe("the messages", () => {
   const q = (id: string, at: number) => ({ id, roomId: "r", at, author: me, text: id, mentions: [], stage: "answered" }), a = (id: string, at: number) => ({ id: `${id}:answer`, roomId: "r", at, author: notes, text: `re ${id}`, mentions: [], answerTo: id, stage: "answered" });
   const quoted = (rows: any[], direct = true) => thread.toThreadMessages(rows, { meId: "me", ids: new Map(), direct }).filter((m: any) => m.role === "agent").map((m: any) => !!m.replyTo);
@@ -129,7 +144,7 @@ describe("the messages", () => {
   it("Copy by the name and the 16px above the box are the Hub's only, for now", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
     expect(css).toMatch(/\.hub-room-page \.thread \{ padding-block-end: var\(--s-4\); \}/);
-    expect(css).toMatch(/\.hub-room-page \.msg\.agent:not\(\.msg-person\) > \.msg-tools \{ position: absolute;/);
+    expect(css).toMatch(/\.hub-room-page \.msg\.agent:not\(\.msg-person\) > \.msg-tools \{ position: absolute; inset-block-start: 0;/);
     expect(css).toMatch(/\.hub-status-line \{[^}]*flex-wrap: wrap;[^}]*max-block-size: var\(--s-5\); overflow: hidden;/);
     expect(css).not.toContain("text-wrap: balance; }\n.hub-dock .work-bar .elapsed");
   });

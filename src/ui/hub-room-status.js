@@ -63,6 +63,8 @@ export function splitName(text, names) {
   return found ? [text.slice(0, found.at), found.name, text.slice(found.at + found.name.length)] : ["", "", text];
 }
 
+/** About as wide as "Assistant" or four Chinese characters: shortened, such a name says nothing and gains nothing. */
+const isShort = (name) => [...name].reduce((sum, c) => sum + (c > "\u2e7f" ? 2 : 1), 0) <= 9;
 /** The question for the row: all of its words, which the row cuts between the two quotation marks (M-5892). */
 function marked(row) {
   if (!row.full) return row.quote;
@@ -77,7 +79,7 @@ function marked(row) {
 export function RoomStatusRow({ row, names = [], elapsed = "", elapsedTitle = "", stop = null }) {
   const [open, setOpen] = useState(false);
   const more = row.more || [], can = row.kind !== "working" || more.length > 0, shown = open && can, [before, name, rest] = splitName((shown && row.open) || row.text, names);
-  const line = html`<span class="hub-status-line"><span class="lbl">${before ? html`<span class="hub-status-before">${before}</span>` : null}${name ? html`<span class="hub-status-name">${name}</span>` : null}<span class="hub-status-rest">${rest}</span></span>
+  const line = html`<span class="hub-status-line"><span class="lbl">${before ? html`<span class="hub-status-before">${before}</span>` : null}<span class="hub-status-said">${name ? html`<span class=${`hub-status-name ${isShort(name) ? "short" : "long"}`}>${name}</span>` : null}<span class="hub-status-rest">${rest}</span></span></span>
     ${elapsed ? html`<span class="elapsed" title=${elapsedTitle} aria-hidden="true">${elapsed}</span>` : null}
     ${!shown && row.mine ? html`<span class="hub-status-part hub-status-mine">${t("hubRoomStatus.mine")}</span>` : null}
     ${!shown && row.count ? html`<span class="hub-status-part">${row.count}</span>` : null}

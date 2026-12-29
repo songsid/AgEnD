@@ -272,11 +272,11 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
    there are 16px between the last message and the box. The Hub only, for now: without `.hub-room-page` these rules are the
    Fleet chat's too. */
 .hub-room-page .thread { padding-block-end: var(--s-4); }
-.hub-room-page .msg.agent:not(.msg-person) > .msg-tools { position: absolute; inset-block-start: calc(-1 * var(--s-1)); inset-inline-end: 0; margin: 0; padding: 0; }
+.hub-room-page .msg.agent:not(.msg-person) > .msg-tools { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; padding: 0; }
 .hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .meta { padding-inline-end: var(--s-7); }
 .hub-room-page .msg.agent:not(.msg-person):has(> .msg-tools) > .msg-actions { right: var(--s-7); }
 @media (max-width: 899px), (pointer: coarse) {
-  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools { inset-block-start: calc(-1 * var(--s-3)); inset-inline-end: calc(-1 * var(--s-3)); }
+  .hub-room-page .msg.agent:not(.msg-person) > .msg-tools { inset-inline-end: calc(-1 * var(--s-3)); }
   .hub-room-page .msg.agent:not(.msg-person) > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; }
 }
 .composer-row.hub-hints { flex-wrap: wrap; gap: var(--s-2); }
@@ -350,23 +350,32 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-dock .hub-status-toggle { flex: 1 1 auto; min-width: 0; min-block-size: inherit; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--r-sm); }
 .hub-dock .hub-status-line { display: flex; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; column-gap: var(--s-2); line-height: var(--s-5); max-block-size: var(--s-5); overflow: hidden; }
 .hub-dock .hub-status .lbl { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: pre; }
-.hub-dock .hub-status-name { flex: 0 1000 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
 .hub-dock .hub-status-before { flex: none; }
-.hub-dock .hub-status-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hub-dock .hub-status-said { display: flex; flex: 0 1 auto; min-width: 0; }
+.hub-dock .hub-status-name, .hub-dock .hub-status-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Not two that shrink together: a hair's breadth taken from the rest is a letter lost. A long name gives way down to
+   3em, only then the rest; a short one stays whole. */
+.hub-dock .hub-status-name.short, .hub-dock .hub-status-name.long + .hub-status-rest { flex: none; }
+.hub-dock .hub-status-name.long + .hub-status-rest { max-width: calc(100% - 3em); }
 .hub-dock .hub-status-part { flex: none; white-space: nowrap; color: var(--text-2); }
 .hub-dock .hub-status .note { display: flex; flex: 1 1 10em; min-width: 0; margin: 0; line-height: inherit; }
 /* M-5892: the question is cut inside its quotation marks, so both marks always show. */
 .hub-dock .hub-status .note > .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hub-dock .hub-status.open { align-items: flex-start; padding-block: var(--s-2); }
-.hub-dock .hub-status.open > .pulse { margin-block-start: var(--s-2); }
+.hub-dock .hub-status.open { align-items: baseline; padding-block: var(--s-2); }
+.hub-dock .hub-status.open > .pulse { align-self: flex-start; margin-block-start: calc((var(--s-5) - var(--s-2)) / 2); }
+/* Withdraw on the first line: its tap area reaches past the line without making it taller. */
+.hub-dock .hub-status.open > .btn-stop { margin-block: calc(-1 * var(--s-3)); }
 .hub-dock .hub-status.open .hub-status-toggle { min-block-size: 0; }
 .hub-dock .hub-status.open .hub-status-line { max-block-size: none; }
 .hub-dock .hub-status.open .lbl { display: block; white-space: normal; }
+.hub-dock .hub-status.open .hub-status-said { display: inline; }
 .hub-dock .hub-status-more { display: flex; flex-direction: column; color: var(--text-2); line-height: var(--s-5); overflow-wrap: anywhere; }
-/* The narrowest phones: the dot's place goes to the words, so how long it has been is never cut. */
+/* The narrowest phones: the dot's place and Withdraw's side space go to the words, one size smaller, so how long it has
+   been is never cut. */
 @media (max-width: 340px) {
+  .hub-dock .hub-status { font-size: var(--fs-xs); }
   .hub-dock .hub-status.awaiting > .pulse { display: none; }
-  .hub-dock .hub-status-name { min-width: 2em; }
+  .hub-dock .work-bar.hub-status > .btn-stop { padding-inline: 0; }
 }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
