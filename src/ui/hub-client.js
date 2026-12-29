@@ -599,6 +599,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     myBrowsers(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/me/browsers"); },
     allBrowsers(scope, q = "") { return ownerRequestCall(scope, "POST", "/hub/v1/admin/browsers", { q }); },
     removeBrowser(scope, browser, admin = false) { return ownerRequestCall(scope, "DELETE", `/hub/v1/${admin ? "admin" : "me"}/browsers/${id(browser)}`); },
+    /** M-5856: external-address usage monitoring and Hub-wide hourly external verification-code cap. */
+    externalUsage(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/admin/external-usage"); },
+    saveExternalCodeCap(scope, capPerHour) { return ownerRequestCall(scope, "PUT", "/hub/v1/admin/external-usage/cap", { capPerHour }); },
     previewSharesOffered() { return previewSharesLive; },
     previewShareScope() { return csrf; },
     previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },

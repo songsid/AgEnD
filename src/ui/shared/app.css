@@ -5945,6 +5945,33 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 #hub-browsers .os-row { flex-wrap: wrap; }
 #hub-browsers .os-what { flex: 1 1 9.5rem; }
 #hub-browsers:lang(zh) .os-what { flex-basis: 10.5rem; }   /* 「上次使用 2026年12月29日」 is the wider one */
+/* M-5856: Administration → This Hub → External addresses usage monitoring panel. */
+.hub-ext-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; }
+.hub-ext-head h3 { margin: 0; }
+.hub-ext-alert { margin: var(--s-3) 0; padding: var(--s-3); border-left: 3px solid var(--warn-line); background: var(--warn-bg); border-radius: var(--r-sm, 6px); }
+.hub-ext-alert p, .hub-ext-alert ul { margin: var(--s-2) 0 0; }
+.hub-ext-alert ul { padding-left: 1.25rem; }
+.hub-ext-cap { margin: var(--s-3) 0; padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.hub-ext-cap h4 { margin: 0 0 var(--s-2); }
+.hub-ext-meter { margin: var(--s-2) 0 var(--s-3); }
+.hub-ext-cap-form { display: flex; align-items: flex-end; gap: var(--s-2); flex-wrap: wrap; }
+.hub-ext-cap-form .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.hub-ext-cap-form input { width: 100%; min-height: var(--tap); box-sizing: border-box; }
+.hub-ext-cap-form .btn { flex: none; min-height: var(--tap); }
+.hub-ext-list { display: grid; gap: var(--s-3); margin-top: var(--s-3); }
+.hub-ext-addr { padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md, 10px); min-width: 0; }
+.hub-ext-addr-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; margin-bottom: var(--s-2); }
+.hub-ext-host { overflow-wrap: anywhere; font-weight: 600; }
+.hub-ext-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.hub-ext-table th, .hub-ext-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.hub-ext-table th:first-child { text-align: left; font-weight: 500; }
+.hub-ext-table thead th { font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+.hub-ext-table tbody tr:last-child th, .hub-ext-table tbody tr:last-child td { border-bottom: 0; }
+.hub-ext-nets { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--s-3); margin-top: var(--s-3); }
+.hub-ext-nets h5 { margin: 0 0 var(--s-2); font-size: 0.85rem; color: var(--muted); }
+.hub-ext-nets ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.hub-ext-nets li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.hub-ext-nets li code { overflow-wrap: anywhere; min-width: 0; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
    reset the end date's nowrap). Chinese text keeps breaking between characters (keep-all left long clauses with a lone

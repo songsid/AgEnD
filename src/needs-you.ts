@@ -93,6 +93,8 @@ export interface NeedsYouItem {
   hubShareBlocked?: "acp" | "windows";
   /** M-5838: one of the Hub's addresses: never chosen whether it asks for a code, or opened from outside without one. */
   hubAddress?: { origin: string; kind: "verify" | "public" };
+  /** M-5856: external-address spike or Hub-wide external email cap hit. Distinct from hubAddress so old tabs show item.detail cleanly. */
+  hubExternalSpike?: { origin: string; kind: string; count1h: number; threshold: number; capPerHour?: number; pausedUntil?: number | null };
   /** S-699: how many Hub room questions in a row this agent left unanswered; the item's `since` is the first one's time. */
   hubUnanswered?: { count: number };
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
@@ -155,7 +157,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_address" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_address" | "hub_external_spike" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -315,6 +317,7 @@ export interface NeedsYouInputs {
   hubShareLapses?: HubShareLapseInput[];
   hubShareBlocks?: HubShareBlockInput[];
   hubAddresses?: import("./hub-address-attention.js").HubAddressInput[];
+  hubExternalSpikes?: import("./hub-address-attention.js").HubExternalSpikeInput[];
   hubAccess?: { id: string; since: number; url: string };
   hubUnanswered?: HubUnansweredInput[];
   hubPolicyHolds?: HubPolicyHoldInput[];
@@ -559,6 +562,12 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // M-5838: about the Hub this computer runs, for its administrators.
   for (const a of inputs.hubAddresses ?? []) items.push({
     id: `hub-address:${a.kind}:${a.origin}`, type: "hub", instance: "", reason: "hub_address", detail: "", since: a.since, hubAddress: { origin: a.origin, kind: a.kind },
+  });
+
+  // M-5856: external-address spikes and Hub-wide external code cap pause, admin-only on the Hub host.
+  for (const s of inputs.hubExternalSpikes ?? []) items.push({
+    id: `hub-external-spike:${s.kind}:${s.origin}`, type: "hub", instance: "", reason: "hub_external_spike", detail: s.detail, since: s.since,
+    hubExternalSpike: { origin: s.origin, kind: s.kind, count1h: s.count1h, threshold: s.threshold, ...(s.capPerHour !== undefined ? { capPerHour: s.capPerHour } : {}), ...(s.pausedUntil !== undefined ? { pausedUntil: s.pausedUntil } : {}) },
   });
 
   // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved

@@ -120,7 +120,16 @@ addresses in each list, and links the Hub makes keep using the Hub address.
 
 **Registered browsers** (已登記的瀏覽器): each person sees and removes their own under the Hub's **Settings → Registered
 browsers**. An administrator sees everyone's under **Administration → This Hub**, with search, and also the codes that
-couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back.
+couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back. Each time a new
+browser is registered, the Hub also emails that account's organization email so the owner knows right away.
+
+**External address activity & limits** (外部位址使用狀況與上限): under **Administration → This Hub → External address activity**, an
+administrator sees rolling 1-hour and 24-hour counts for each external address (codes sent, verified, failed, unknown
+names, rate-limited, new browsers, sign-ins) and the top source networks masked to `/24` or `/64` (kept for 24 hours;
+full IPv4 addresses are never stored). A Hub-wide hourly cap (default **60/hour**, configurable from 5 to 1000) pauses
+only external verification-code emails while leaving normal Hub emails and registered browsers running. Spikes and cap
+pauses raise an alert in the Hub host's **Needs you** and on the card; agents on the Hub's own computer can read the
+same aggregate counts through `get_fleet_status` (the counts are on the Hub's computer, not on member Fleets).
 
 - "No code arrives" → check junk mail, then **Administration → This Hub → Registered browsers → Codes that weren't sent**:
   no organization email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.

@@ -55,7 +55,8 @@ async function world({ email = true, gates = [OUT] }: { email?: boolean; gates?:
       api: async (method: string, path: string, headers = {}, body?: string) => keep(await ask(method, path, { ...cookie(), ...headers }, body)) };
   };
   const settled = () => vi.waitFor(() => expect(r.http.deviceGate["running"] + r.http.deviceGate["waiting"].length).toBe(0));
-  const code = async (n = 1) => { await vi.waitFor(() => expect(smtp.received.length).toBe(n), { timeout: 4000 }); return /\b(\d{6})\b/.exec(smtp.received[n - 1]!.text)![1]!; };
+  const codeMails = () => smtp.received.filter(m => /\b\d{6}\b/.test(m.text));
+  const code = async (n = 1) => { await vi.waitFor(() => expect(codeMails().length).toBe(n), { timeout: 4000 }); return /\b(\d{6})\b/.exec(codeMails()[n - 1]!.text)![1]!; };
   const register = async (login = "anna", n = 1) => { const b = browser(); await b.post("/hub/device", { login, to: "/ui/hub" }); expect((await b.post("/hub/device/code", { code: await code(n), to: "/ui/hub" })).status).toBe(303); return b; };
   return { port, r, clock, smtp, outside, anna, ben, lookup, ask, browser, settled, code, register };
 }
@@ -79,7 +80,9 @@ it("takes a new browser from the account name through the emailed code to the or
   expect(JSON.parse((await b.signIn("ben")).text)).toEqual({ code: "device-account" });
   expect((await b.signIn("anna")).status).toBe(200); expect(JSON.parse((await b.api("GET", "/hub/v1/session")).text)).toMatchObject({ signedIn: true, login: "anna" });
   expect(w.r.audits.filter(a => a.action === "device.registered")).toHaveLength(1);
-  expect(w.smtp.received).toHaveLength(1);
+  // M-5856: 1 verification code email + 1 new-browser notice email to the account owner (no extra email on sign-in).
+  await vi.waitFor(() => expect(w.smtp.received).toHaveLength(2), { timeout: 4000 });
+  expect(w.smtp.received[1]!.subject).toContain("A new browser was registered for your account");
 });
 it("serves nothing else at a gated address without a pass", async () => {
   const w = await world(), b = w.browser();

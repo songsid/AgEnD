@@ -90,7 +90,7 @@ register("subTopicNeeds", {
     keep: "保留", commit: "提交到分支", discard: "捨棄", kept: "已保留，資料夾仍在 {0}。",
     unchecked: "AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫），所以「捨棄」會保留它。請自行到 {0} 清理，再選一次「捨棄」。" },
 });
-register("app", { en: { needs_reason_compatibility: "Automatic compatibility updates" }, "zh-TW": { needs_reason_compatibility: "自動相容性更新" } });
+register("app", { en: { needs_reason_compatibility: "Automatic compatibility updates", needs_reason_hub_external_spike: "Hub external address" }, "zh-TW": { needs_reason_compatibility: "自動相容性更新", needs_reason_hub_external_spike: "Hub 外部位址" } });
 export const reasonText = (item) => item.hubUnanswered
   ? t("app.needs_reason_hub_unanswered", item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, dateTimeText(new Date(item.since), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))
   : item.subTopicPending ? t("subTopicNeeds.title", item.subTopicPending.title, item.subTopicPending.path)

@@ -58,6 +58,29 @@ export function networkOf(value: string | undefined): string {
   return `${all.slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(":")}::/64`;
 }
 
+/** Mask a `networkOf` result to a coarse prefix (/24 for IPv4, /64 for IPv6) so stats never keep a full IPv4 address. */
+export function maskNetwork(net: string): string {
+  if (!net || net === "other") return net;
+  if (net.endsWith("/64")) return net;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(net);
+  return m ? `${m[1]}.${m[2]}.${m[3]}.0/24` : "other";
+}
+
+/**
+ * M-5856: single source of truth for both rate limits and external-address monitoring.
+ * Uses the exact same `networkOf` inputs (`remoteAddress` + `CF-Connecting-IP`) so stats and limits never disagree,
+ * and masks each component to /24 or /64 so full IPv4 addresses are never stored.
+ */
+export function requestNetwork(remoteAddress: string | undefined, cfConnectingIp: string | string[] | undefined): { limitKey: string; coarse: string } {
+  const cfRaw = Array.isArray(cfConnectingIp) ? cfConnectingIp[0] ?? "" : String(cfConnectingIp ?? "");
+  const remote = networkOf(remoteAddress), cf = networkOf(cfRaw);
+  const mr = maskNetwork(remote), mc = maskNetwork(cf);
+  return {
+    limitKey: `${remote}\n${cf}`,
+    coarse: mc ? `${mr || "unknown"} / ${mc}` : (mr || "unknown"),
+  };
+}
+
 /** `host[:port]` as an https origin (no case, no default port), or null when it isn't a plain host name. */
 function originOf(name: string): string | null {
   if (!name || name.length > 300 || /[^A-Za-z0-9.:_[\]-]/.test(name)) return null;

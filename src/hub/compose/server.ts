@@ -187,7 +187,7 @@ export interface HubHttpDeps {
 
 export interface HubHttp {
   /** M-5838: asked first, for every web request and upgrade. A Hub with a device gate on doesn't start without it. */
-  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits" | "emailReady">;
+  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits" | "emailReady" | "externalUsageReport">;
   upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
   fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
@@ -257,9 +257,11 @@ export interface HubServerFactoryOptions {
   webAddressReady?(decision: HubWebAddressDecision): () => void;
   memberAddressReady?(decision: HubMemberAddressDecision): () => void;
   /** M-5838: the running Hub's device gate, for the host's Settings; the disposer withdraws it. */
-  deviceGateReady?(gate: { emailReady(): boolean }): () => void;
+  deviceGateReady?(gate: { emailReady(): boolean; externalUsageReport?(): import("../device-gate/external-usage.js").ExternalUsageReport }): () => void;
   /** M-5838: an address without a gate was reached from a public network address. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5856: an external address crossed a 1h spike threshold or the Hub-wide external email cap hit. */
+  externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** Runtime-owned across server generations; absent on older/custom factories. */
   directoryResponses?: HubDirectoryResponseOwner;
   /** This AgEnD's version, shown on Hub Administration → This Hub. */
@@ -707,6 +709,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const deviceGates = Object.freeze(settings.webAddresses.external.filter(x => x.verify === "on").map(x => x.origin));
       const http = httpEntry.createHubHttp({
         ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
+        ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
+        externalUsageFile: join(options.home, "hub", "external-usage.json"),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),

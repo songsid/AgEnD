@@ -45,6 +45,10 @@ export interface HubContentStore {
 export interface HubHttpDeps {
   /** M-5838: an address without a gate was reached from a public network address while a gate is on. Once per address and mount. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5856: standalone private file (0600) for rolling 24h external-address usage counts; omitted in memory-only tests. */
+  externalUsageFile?: string;
+  /** M-5856: an external address crossed a 1-hour spike threshold or the Hub-wide hourly external code cap hit. */
+  externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** The preview address is configured: where a shared page opens, and the key its stored copy is sealed with. */
   previewShares?: { origin: string; key: Buffer };
   /** Production supplies this only from the mounted, exclusive SQLite owner. */

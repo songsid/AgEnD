@@ -618,6 +618,7 @@ function movedSettingsPath(view) {
 }
 const SETTINGS_ICONS = Object.freeze({ look: "palette", notifications: "bell", invitations: "inbox", email: "send", browsers: "key" });
 const browsersOffered = (s) => s?.features?.includes("registered-browsers-v1") === true && typeof hubClient()?.myBrowsers === "function";   // M-5838
+const externalUsageOffered = (s) => s?.features?.includes("external-usage-v1") === true && typeof hubClient()?.externalUsage === "function";   // M-5856
 const settingsSections = (s) => ["look", "notifications", ...(roomsLive() ? ["invitations"] : []), ...(emailOffered(s) ? ["email"] : []), ...(browsersOffered(s) ? ["browsers"] : [])];
 const settingsTitle = (k) => (k === "look" ? hs("look") : k === "notifications" ? hs("notifications") : k === "invitations" ? hroom("invitationsTitle") : k === "browsers" ? hs("browsers") : he("title"));
 /** The invitations waiting: the sidebar's Settings row and the section list both show the count. */
@@ -2197,6 +2198,7 @@ function HubAdmin({ admin }) {
     ${/* M-3592: how long a sign-in lasts; nothing from a Hub without the setting (the card's read fails). */ ""}
     <${LazyRoomPart} load=${() => import("./hub-session-limits.js")} name="HubSessionLimitsCard" props=${{ client: hubClient() }} />
     ${emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
+    ${externalUsageOffered(s) ? html`<${LazyRoomPart} key=${`ext:${s.csrf}`} load=${() => import("./hub-external-usage.js")} name="HubExternalUsage" props=${{ client: hubClient(), scope: s.csrf }} />` : null}
     ${browsersOffered(s) ? html`<${LazyRoomPart} key=${`browsers:${s.csrf}`} load=${() => import("./hub-browsers.js")} name="RegisteredBrowsers" props=${{ client: hubClient(), scope: s.csrf, admin: true }} />` : null}
     ${view === "email" ? html`<${ScrollToCard} selector="#hub-admin-email" />` : null}</div></div>`}`;
   if (current === "features") return html`${bar}<${HubAdminFeatures} session=${s} />`;
