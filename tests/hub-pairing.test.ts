@@ -96,8 +96,8 @@ describe("Hub pairing authorization and durable state", () => {
     expect(f.refresh).not.toHaveBeenCalled();
     const x = await f.approve();
     await f.service.claim({ pairingId: x.pending.pairingId, fleetId: x.pending.fleetId, claimSecret: x.pending.claimSecret });
-    f.failAudit();
-    await expect(f.service.revoke(f.ctx, x.pending.fleetId)).rejects.toThrow("full");
+    f.db.exec("CREATE TRIGGER no_state BEFORE UPDATE ON hub_transport_state BEGIN SELECT RAISE(ABORT, 'the revoke itself failed'); END");
+    await expect(f.service.revoke(f.ctx, x.pending.fleetId)).rejects.toThrow("the revoke itself failed");
     expect(f.refresh).not.toHaveBeenCalled();
   });
   it("fails closed on audit failure and monotonic floor mismatch", async () => {
