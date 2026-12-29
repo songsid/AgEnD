@@ -464,6 +464,8 @@ export function createChatStore(deps) {
       }
     }
     changed(p.instance);
+    const pressed = text === undefined ? (p.actions || []).find((a) => a.id === action) : null;
+    showPromptResult.picked?.(p.nonce, pressed?.label);                      // M-5888: the result says what was chosen
     let r;
     try { r = await api("POST", "/ui/prompt", { instance: p.instance, nonce: p.nonce, action, ...(text !== undefined ? { text } : {}) }); }
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }

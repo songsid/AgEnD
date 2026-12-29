@@ -5,6 +5,7 @@ register("webPrompt", {
   en: {
     until: "Until {0}",
     answered: "{0} answered at {1}.",
+    chose: "You chose “{0}”.",
     attempted: "{0} tried to answer at {1}. It didn't go through.",
     continued: "{0} continued at {1}.",
     stale: "This prompt has already been answered or changed.",
@@ -21,6 +22,7 @@ register("webPrompt", {
   "zh-TW": {
     until: "{0} 前可回覆",
     answered: "{0} 已於 {1} 回覆。",
+    chose: "你選擇了「{0}」。",
     attempted: "{0} 已於 {1} 嘗試回覆，但沒有成功。",
     continued: "{0} 已於 {1} 繼續操作。",
     stale: "這個提示已有人回覆，或內容已變更。",
@@ -39,9 +41,13 @@ register("webPrompt", {
 const reasons = new Set(["unknown", "wrong-place", "busy", "invalid-answer", "verified-admin", "failed"]);
 export const promptRefusalText = (reason) => t("webPrompt." + (reasons.has(reason) ? reason : "failed"));
 export const promptClock = at => timeText(at, { hour: "2-digit", minute: "2-digit" });
-function promptResultToast({ result, decision, partialText }) {
+// M-5888: what was pressed on this page, by the prompt's nonce: its result says the choice, whichever way it arrives first.
+const picks = new Map();
+const pickWords = (label) => label.replace(/^\d{1,2}\.\s+/, "").replace(/\s*(?:★|\(recommended\)|（建議）)$/, "");
+function promptResultToast({ nonce, result, decision, partialText }) {
   if (!decision?.actor || !Number.isFinite(decision.at)) return null;
   const at = promptClock(decision.at);
+  if (result === "answered" && picks.has(nonce)) return { text: t("webPrompt.chose", pickWords(picks.get(nonce))), ok: true };
   if (result === "answered" || result === "continued") {
     return { text: t("webPrompt." + result, decision.actor, at), ok: true };
   }
@@ -65,3 +71,9 @@ export function showPromptResult(completion, notify) {
   notify(shown.text, shown.ok);
   return true;
 }
+/** A button of prompt `nonce` was pressed here (its label). On the function: a tab open across an update has the older module. */
+showPromptResult.picked = (nonce, label) => {
+  if (typeof nonce !== "string" || typeof label !== "string" || !label) return;
+  picks.set(nonce, label);
+  if (picks.size > 64) picks.delete(picks.keys().next().value);
+};

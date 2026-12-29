@@ -469,6 +469,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
       owner?.holdPrompt(currentItem, false, action);
     }
     setClaim("prompts", item.nonce, action === "handoff" ? "handoff" : "busy");
+    if (text === undefined) showPromptResult.picked?.(item.nonce, selected.label);   // M-5888: the result says what was chosen
     let r = null;
     try {
       const res = await fetch("/ui/prompt", { method: "POST", headers: { "Content-Type": "application/json" },

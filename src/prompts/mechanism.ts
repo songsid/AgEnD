@@ -239,7 +239,7 @@ export abstract class PromptMechanism {
       if (!opts.keepBodyOnEnd && (webKind === "answer" || (webKind === "settings" && entry.settingsWebAnswer))
           && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
-        const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
+        const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.webMessage ?? opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
           return route ? { url: route } : undefined;
         });

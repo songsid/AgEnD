@@ -30318,7 +30318,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       prefix: REMOTE_CARD_CALLBACK_PREFIX, alertType: "interactive_prompt", instanceName, ...place,
       // Keep the original adapter and its admin audience, but bind no chat address or clickable chat action.
       ...(dashboardOnly ? { deliver: async () => ({ chatId: "web", messageId: newWebMessageId(), retire: async () => {} }) } : {}),
-      message: prompt.message, choices: prompt.choices, webInput: prompt.webInput,
+      message: prompt.message, ...(prompt.webMessage ? { webMessage: prompt.webMessage } : {}), choices: prompt.choices, webInput: prompt.webInput,
       chat: { view: step => remoteCardChatView(prompt, step), move: (at, action, now) => remoteCardChatMove(prompt, at, action, now) }, ...(prompt.view ? { view: prompt.view } : {}),
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],

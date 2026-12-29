@@ -1222,6 +1222,11 @@ button.tick-consumed:focus-visible { outline: 2px solid var(--focus, var(--accen
 /* #1812: the scroller spans the card's padding box and insets its own content — 12px on both sides, from the border on
    the left and from the scrollbar (or the border, with overlay scrollbars) on the right. A stable gutter keeps a
    classic scrollbar off the content, and the content from shifting when the scrollbar comes and goes. */
+/* M-5888: a phone gives the file's name its own line, in full, and its buttons the next one: beside them nothing was left of it. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .text-card .tc-head { flex-wrap: wrap; }
+  .text-card .tc-label { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
+}
 .text-card .tc-body { margin: var(--s-2) calc(-1 * var(--s-3)) 0; padding: 0 var(--s-3); max-height: 480px; overflow: auto; scrollbar-gutter: stable; }
 .text-card .tc-body[hidden] { display: none; }
 .text-card .tc-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-xs); }
@@ -1708,6 +1713,8 @@ img.amb-p { object-fit: contain; }
 .st-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .st-link:hover { text-decoration-thickness: 2px; }
 .prompt .acts { display: flex; gap: var(--s-2); margin-top: var(--s-2); align-items: center; flex-wrap: wrap; }
+/* M-5888: an answer's words wrap inside the card; a long one stuck out of a phone's screen. */
+.prompt .acts .btn { max-width: 100%; height: auto; padding-block: var(--s-1); white-space: normal; overflow-wrap: anywhere; text-align: start; }
 /* M-3757: a plain subtitle under a CLI choice's own words (what it means for the plan). */
 .btn:has(> .btn-hint) { flex-direction: column; align-items: flex-start; text-align: left; height: auto; }
 .btn .btn-hint { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); white-space: normal; }
