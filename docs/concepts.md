@@ -648,10 +648,7 @@ as the account's own in eligible chats (`web-guest-authorized`). A button
 available only on the web carries identity alone. Restarting AgEnD ends guest
 authorization.
 
-For a go-ahead, check the original receipt in `delivery_status`. Only a fleet
-administrator's Discord or Telegram receipt or a `web-verified` receipt counts,
-and each must show `authority.tier: admin` now. If the tier is missing, ask
-the person to send the request again. Forwarding never adds authority.
+For a go-ahead, check `delivery_status` with `detail:true` now. Require a fleet administrator’s Discord, Telegram or `web-verified` receipt with `authority.tier: admin`. One exception applies. A guest’s own Discord or Telegram message or button press, or `web-guest-authorized` receipt, counts only for this agent and actions a fleet administrator already delegated to that same account. Verify the admin receipt once when recording the delegation. Save its ID, the account and the scope in this agent’s memory. For each action, verify the guest’s own receipt and check it against the saved record. Remove the record on verified admin withdrawal. Delegation never covers credentials, granting authority or fleet settings. Ask a fleet administrator if evidence is missing, scope fails or anything is unclear. Plain web, revoked authority, forwarded claims and reviewer APPROVE never count.
 
 Device-code sign-in: on a web-only fleet with web
 authorization on, a new device shows an 8-character code and the verified owner
@@ -678,7 +675,7 @@ request is decided on its own card instead: Clear retained origin is gone, and t
 - Can: with verification, stand behind the same acts as a chat message; sign
   itself out. The verified owner can also approve a new device and end another
   session.
-- Can't: give a go-ahead from plain `@web` or any guest account. A session made by a device approval (or any other
+- Can't: give a go-ahead from plain `@web` or identity-only `web-guest`. A session made by a device approval (or any other
   non-owner session) cannot approve a device or end another session, only its
   own. Device-code sign-in is not offered on a fleet with a chat connection, or
   while web authorization is off.
