@@ -294,3 +294,43 @@ it("shows identity and intake time, never grants from a truncated list", () => {
   expect(large.choices.map(c => c.action)).toEqual(["approve", "decline"]);
   expect(large.detail).toContain("dashboard");
 });
+
+it("uses a pinned parent rule with the child's own turn and rejects a changed parent generation", () => {
+  const f = wired();
+  const policyRoom = { source: "parent", sourceGeneration: generation("parent") };
+  const context = f.service.host.roomContext!("room")!;
+  f.service.host.roomContext = () => ({ ...context, policyRoom });
+  f.rules.allow({ ...request, ...policyRoom }, 0, "people", owner, authority);
+  expect(f.send("covered", f.turn([alice]))).toBe("delivery");
+  expect(() => f.send("held", f.turn([bob]))).toThrow(ContactHeldError);
+  const [ticket] = f.store.pending();
+  expect(ticket.room?.policyRoom).toEqual(policyRoom);
+  f.service.host.roomContext = () => ({ ...context, policyRoom: { ...policyRoom, sourceGeneration: "new" } });
+  expect(() => f.service.decide(ticket.id, { decision: "approve-once", revision: 1,
+    roomGrant: { audience: "people", ruleRevision: 1 } }, owner)).toThrow("stale-generation");
+});
+
+it("keeps the first intake time for repeated writers and freezes it with the ticket", () => {
+  const f = wired();
+  const key = f.turn([alice, alice, bob]);
+  f.db.exec("UPDATE human_delivery_receipts SET created_at='2026-01-02T03:04:05Z'; UPDATE human_delivery_receipts SET created_at='2026-01-02T03:01:05Z' WHERE rowid=1");
+  expect(() => f.send("repeat", key)).toThrow(ContactHeldError);
+  f.db.exec("UPDATE human_delivery_receipts SET created_at='invalid'");
+  expect(f.store.pending()[0].room?.participants).toEqual([
+    { person: alice, receivedAt: "2026-01-02T03:01:05Z" }, { person: bob, receivedAt: "2026-01-02T03:04:05Z" },
+  ]);
+});
+
+it("limits edits to the target administrator, a subset of people and a 30-day expiry", () => {
+  const { clock, rules } = fixture();
+  const entry = rules.allow({ ...request, people: [alice, bob] }, 0, "people", owner, authority);
+  const term = entry.terms[0];
+  const edit = (who: ContactPerson, keys: string[], ms = 60_000) =>
+    rules.adjust(request, entry.revision, who, authority, term.id, new Date(clock() + ms).toISOString(), keys);
+  const a = JSON.stringify([alice.platform, alice.userId]);
+  expect(() => edit(alice, [a])).toThrow("forbidden");
+  expect(() => edit(owner, [a, "missing"])).toThrow("invalid-grant");
+  expect(() => edit(owner, [a], ROOM_RULE_MS + 1)).toThrow("invalid-grant");
+  expect(edit(owner, [a]).terms[0].audience).toEqual({ kind: "people", people: [alice] });
+  expect(() => edit(owner, [a])).toThrow("conflict");
+});

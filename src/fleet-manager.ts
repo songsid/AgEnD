@@ -10160,7 +10160,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (grant.target !== name) return true;
       const previous = before.grants.find(row => row.id === grant.id);
       if (previous && grantImage(previous) === grantImage(grant)) return false;
-      return !this.webChatOwner(grant.source) || Date.parse(grant.expiresAt) <= Date.now();
+      return this.classicContactRestricted(grant.source) || !this.webChatOwner(grant.source) || Date.parse(grant.expiresAt) <= Date.now();
     })) throw Error("invalid-grant");
     // Configuration does not prove an external MCP's account independence. Preserve a conservative warning.
     if (input.roomTools) input.roomTools.allowedMcpTools = input.roomTools.allowedMcpTools.map(tool => ({ ...tool,

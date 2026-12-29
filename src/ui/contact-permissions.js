@@ -303,7 +303,7 @@ export function ContactPermissionsPanel({ name }) {
       <h3>${ca("roomRules")}</h3><ul class="contact-list">${p.roomEntries.flatMap(entry => entry.terms.map(term =>
         html`<${RoomTerm} key=${term.id + ":" + entry.revision} entry=${entry} term=${term} write=${write} busy=${busy}
           editable=${canManage && entry.target === name} agentLabel=${agentLabel} />`))}</ul></section>` : null}
-    <section class="card contact-grants">
+    ${!p.roomEntries?.length || p.grants.length ? html`<section class="card contact-grants">
       <h3>${ca("grantsTitle")}</h3>
       <p class="note">${ca("grantsNote")}</p>
       <label class="field"><span>${ca("grantFilter")}</span><input class="input" type="search" value=${grantFilter} onInput=${e => setGrantFilter(e.currentTarget.value)} /></label>
@@ -315,7 +315,7 @@ export function ContactPermissionsPanel({ name }) {
           ${canManage ? html`<div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing({ grant: gr, revision: p.revision })}>${ca("grantAdjust")}</button><button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${async () => {
             if (await confirmDialog({ message: ca("grantRemoveConfirm"), confirmLabel: ca("grantRemove"), danger: true })) void grantsWrite(p.grants.filter((x) => x.id !== gr.id));
           }}>${ca("grantRemove")}</button></div>` : null}</li>`)}</ul>` : html`<p class="note">${ca("grantsNone")}</p>`}
-    </section>
+    </section>` : null}
     ${editing && editing.revision === p.revision && canManage ? html`<${ContactGrantEditor} key=${`${name}:${p.revision}:${editing.grant.id}`} grant=${editing.grant} people=${[editing.grant.person]} source=${agentLabel(editing.grant.source)} target=${agentLabel(editing.grant.target)}
       onClose=${() => setEditing(null)} onSave=${choice => grantsWrite(p.grants.map(row => row.id === editing.grant.id ? { ...row, expiresAt: choice.expiresAt, remainingUses: choice.remainingUses, verbs: choice.verbs } : row))} />` : null}
     ${p.originState ? html`<section class=${`card contact-origin${sameCard ? " contact-origin-history" : ""}`}>
