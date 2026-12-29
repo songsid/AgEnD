@@ -93,8 +93,9 @@
   .p-chat .work-bar .btn-stop .icon { display: none; }
   /* M-3115 PR 3: past 70% the context hint is one thin line, 22 px; its words are links, each a full tap target drawn as text.
      M-5869 (the user): it shows while the agent works too, as on a desk. It has a place of its own since M-5473; hidden then,
-     it left a gap, and in a chat that works most of the time it was never seen. */
-  .p-chat .quick-actions.qa-line { height: 22px; margin: 0; padding: 0 var(--s-1); flex-wrap: nowrap; gap: var(--s-1); color: var(--warn); white-space: nowrap; overflow: visible; }
+     it left a gap, and in a chat that works most of the time it was never seen.
+     Its room is what keeps its 44 px targets off the ones above (the meta line's Stop and Focus, 32 px) and below (the quick replies). */
+  .p-chat .quick-actions.qa-line { height: 30px; margin: 2px 0 3px; padding: 0 var(--s-1); flex-wrap: nowrap; gap: var(--s-1); color: var(--warn); white-space: nowrap; overflow: visible; }
   .p-chat .qa-line .qa-ctx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .p-chat .qa-line .btn { min-height: var(--tap); min-width: var(--tap); height: var(--tap); margin-block: calc((22px - var(--tap)) / 2); padding: 0 var(--s-1); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
   .p-chat .qa-line .qa-dismiss { margin-left: auto; color: var(--text-3); }
