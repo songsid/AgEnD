@@ -74,12 +74,13 @@ it("renders Traditional Chinese cleanly with zero raw keys", async () => {
   for (const needle of [
     "外部位址使用狀況", "已開啟電子郵件驗證", "過去 1 小時已寄出的外部驗證碼：12 / 60",
     "寄出的驗證碼", "驗證成功", "失敗", "查無此帳號", "被限速", "新登記的瀏覽器", "登入次數",
-    "主要來源網段（1 小時，/24 或 /64）", "203.0.113.0/24",
+    "主要來源網段（過去 1 小時）", "203.0.113.0/24",
   ]) expect(text, needle).toContain(needle);
+  expect(text).not.toContain("/24 或 /64");
   expect(text).not.toContain("hubExternalUsage.");
 });
 
-it("shows active spike alerts and paused-until banner when the Hub-wide cap is hit", async () => {
+it("shows active spike alerts without duplicating the pause line when the Hub-wide cap is hit", async () => {
   const paused = {
     ...SAMPLE,
     codesSent1h: 60,
@@ -88,14 +89,37 @@ it("shows active spike alerts and paused-until banner when the Hub-wide cap is h
     activeSpikes: [
       { origin: "", kind: "cap_hit", count1h: 60, threshold: 60, capPerHour: 60, at: NOW },
       { origin: "https://hub.example.org", kind: "unknown_names", count1h: 24, threshold: 20, at: NOW },
+      { origin: "https://hub.example.org", kind: "rate_limited", count1h: 12, threshold: 10, at: NOW },
     ],
   };
   const f = await mount(paused, "en");
   const alert = f.p.root.querySelector(".hub-ext-alert");
   expect(alert).not.toBeNull();
-  expect(alert!.textContent).toContain("External verification-code emails are paused until");
+  expect(alert!.className).toContain("lbar");
+  expect(alert!.textContent).toContain("Hub-wide limit reached (60/hour): external code emails are paused. If this is expected, raise the limit below.");
+  expect(alert!.textContent).not.toContain("External verification-code emails are paused until");
   expect(alert!.textContent).toContain("hub.example.org: 24 requests named no account in the last hour.");
+  expect(alert!.textContent).toContain("consider a rate-limit rule at your tunnel or proxy.");
   expect(f.p.root.querySelector(".u-fill.crit")).not.toBeNull();
+});
+
+it("omits all-zero rows and shows No external activity yet when every counter is zero", async () => {
+  const zero = { codesSent: 0, codesVerified: 0, codesFailed: 0, unknownNames: 0, rateLimited: 0, newBrowsers: 0, signIns: 0 };
+  const sparse = {
+    ...SAMPLE,
+    addresses: [
+      { origin: "https://portal.example.org", gated: false, last1h: { ...zero, signIns: 3 }, last24h: { ...zero, signIns: 9 }, topNetworks1h: [], topNetworks24h: [], activeSpikes: [] },
+      { origin: "https://idle.example.org", gated: true, last1h: zero, last24h: zero, topNetworks1h: [], topNetworks24h: [], activeSpikes: [] },
+    ],
+  };
+  const f = await mount(sparse, "en");
+  const portal = f.p.root.querySelector('[data-origin="https://portal.example.org"]')!;
+  expect(portal.querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(portal.textContent).toContain("Sign-ins");
+  expect(portal.textContent).not.toContain("Codes sent");
+  const idle = f.p.root.querySelector('[data-origin="https://idle.example.org"]')!;
+  expect(idle.querySelector("table")).toBeNull();
+  expect(idle.textContent).toContain("No external activity yet");
 });
 
 it("validates and saves the Hub-wide hourly cap", async () => {

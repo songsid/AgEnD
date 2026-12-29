@@ -8,10 +8,11 @@ import { clockFormat } from "/assets/clock-text.js";
 register("hubExternalUsage", {
   en: {
     title: "External address activity",
-    lead: "Rolling 1-hour and 24-hour counts per external address. Networks are masked to /24 or /64 and kept for 24 hours.",
+    lead: "Counts per external address for the past hour and 24 hours. Source networks are shown only as broad blocks, never full addresses, and kept for 24 hours.",
     refresh: "Refresh",
     failed: "Couldn't load external-address usage.",
     none: "No external address is configured.",
+    noActivity: "No external activity yet",
     gateOn: "Email verification on",
     gateOff: "Email verification off",
     capTitle: "Hub-wide external code limit",
@@ -23,13 +24,13 @@ register("hubExternalUsage", {
     capInvalid: "Enter a whole number from 5 to 1000.",
     capFailed: "Couldn't save the limit. Try again.",
     spikeHeading: "Active alerts (last hour)",
-    spike_cap_hit: "Hub-wide limit reached ({0}/hour): external verification-code sends are paused.",
+    spike_cap_hit: "Hub-wide limit reached ({0}/hour): external code emails are paused. If this is expected, raise the limit below.",
     spike_codes_sent: "{0}: {1} verification codes sent in the last hour.",
     spike_unknown_names: "{0}: {1} requests named no account in the last hour.",
-    spike_rate_limited: "{0}: {1} requests hit a rate limit in the last hour.",
+    spike_rate_limited: "{0}: {1} requests hit a rate limit in the past hour. If it keeps happening, consider a rate-limit rule at your tunnel or proxy.",
     spike_codes_failed: "{0}: {1} verification or send failures in the last hour.",
-    spike_limits_full: "{0}: rate-limit tables filled up in the last hour.",
-    spike_limits_full_hub: "Hub rate-limit tables filled up in the last hour.",
+    spike_limits_full: "{0}: too many different visitors to keep track of in the past hour, so some were asked to try again later.",
+    spike_limits_full_hub: "Too many different visitors to keep track of in the past hour, so some were asked to try again later.",
     colMetric: "Activity",
     col1h: "1h",
     col24h: "24h",
@@ -40,16 +41,17 @@ register("hubExternalUsage", {
     rateLimited: "Rate-limited",
     newBrowsers: "New browsers",
     signIns: "Sign-ins",
-    topNetworks1h: "Top networks (1h, /24 or /64)",
-    topNetworks24h: "Top networks (24h, /24 or /64)",
+    topNetworks1h: "Top source networks (past hour)",
+    topNetworks24h: "Top source networks (24 hours)",
     noNetworks: "None",
   },
   "zh-TW": {
     title: "外部位址使用狀況",
-    lead: "每個外部位址過去 1 小時與 24 小時的用量統計。來源網段一律遮罩為 /24 或 /64，僅保留 24 小時。",
+    lead: "各外部位址過去 1 小時與 24 小時的用量。來源網段只顯示大範圍區塊，不會顯示完整位址，保留 24 小時。",
     refresh: "重新整理",
     failed: "無法載入外部位址用量。",
     none: "尚未設定任何外部位址。",
+    noActivity: "還沒有外部活動",
     gateOn: "已開啟電子郵件驗證",
     gateOff: "未開啟電子郵件驗證",
     capTitle: "Hub 全域外部驗證碼上限",
@@ -61,13 +63,13 @@ register("hubExternalUsage", {
     capInvalid: "請輸入 5 到 1000 之間的整數。",
     capFailed: "無法儲存上限，請再試一次。",
     spikeHeading: "目前警示（過去 1 小時）",
-    spike_cap_hit: "已達 Hub 全域上限（每小時 {0} 封）：外部驗證碼寄信已暫停。",
+    spike_cap_hit: "已達 Hub 全域上限（每小時 {0} 封）：外部驗證碼寄信已暫停。如果這是正常用量，可以在下方調高上限。",
     spike_codes_sent: "{0}：過去 1 小時寄出 {1} 封驗證碼。",
     spike_unknown_names: "{0}：過去 1 小時有 {1} 次查無此帳號的要求。",
-    spike_rate_limited: "{0}：過去 1 小時有 {1} 次被限速。",
+    spike_rate_limited: "{0}：過去 1 小時有 {1} 次被限速。如果持續發生，可以在通道或代理加上限速規則。",
     spike_codes_failed: "{0}：過去 1 小時有 {1} 次驗證或寄送失敗。",
-    spike_limits_full: "{0}：過去 1 小時限流表已滿。",
-    spike_limits_full_hub: "過去 1 小時 Hub 限流表已滿。",
+    spike_limits_full: "{0}：過去 1 小時的訪客來源太多，部分訪客被要求稍後再試。",
+    spike_limits_full_hub: "過去 1 小時的訪客來源太多，部分訪客被要求稍後再試。",
     colMetric: "項目",
     col1h: "1 小時",
     col24h: "24 小時",
@@ -78,8 +80,8 @@ register("hubExternalUsage", {
     rateLimited: "被限速",
     newBrowsers: "新登記的瀏覽器",
     signIns: "登入次數",
-    topNetworks1h: "主要來源網段（1 小時，/24 或 /64）",
-    topNetworks24h: "主要來源網段（24 小時，/24 或 /64）",
+    topNetworks1h: "主要來源網段（過去 1 小時）",
+    topNetworks24h: "主要來源網段（24 小時）",
     noNetworks: "沒有",
   },
 });
@@ -129,6 +131,8 @@ export function HubExternalUsage({ client, scope }) {
   const num = new Intl.NumberFormat(lang() === "zh-TW" ? "zh-TW" : "en-US");
   const addresses = Array.isArray(read.addresses) ? read.addresses : [];
   const spikes = Array.isArray(read.activeSpikes) ? read.activeSpikes : [];
+  const hasCapSpike = spikes.some((s) => s.kind === "cap_hit");
+  const isPhone = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches;
   const parsedCap = Number(capInput);
   const capValid = Number.isInteger(parsedCap) && parsedCap >= 5 && parsedCap <= 1000;
   const capChanged = capValid && parsedCap !== read.capPerHour;
@@ -157,9 +161,9 @@ export function HubExternalUsage({ client, scope }) {
     </div>
     <p class="note">${heu("lead")}</p>
 
-    ${read.externalSendsPaused || spikes.length ? html`<div class="hub-ext-alert" role="alert">
+    ${read.externalSendsPaused || spikes.length ? html`<div class="hub-ext-alert lbar" role="alert">
       <strong>${heu("spikeHeading")}</strong>
-      ${read.externalSendsPaused && read.pausedUntil ? html`<p>${heu("capPaused", clock(read.pausedUntil))}</p>` : null}
+      ${read.externalSendsPaused && read.pausedUntil && !hasCapSpike ? html`<p>${heu("capPaused", clock(read.pausedUntil))}</p>` : null}
       ${spikes.length ? html`<ul>${spikes.map((s, i) => html`<li key=${`${s.origin}:${s.kind}:${i}`}>${spikeLine(s)}</li>`)}</ul>` : null}
     </div>` : null}
 
@@ -179,33 +183,50 @@ export function HubExternalUsage({ client, scope }) {
     </div>
 
     ${!addresses.length ? html`<${Empty} icon="view" title=${heu("none")} />`
-      : html`<div class="hub-ext-list">${addresses.map((addr) => html`<article class="hub-ext-addr" key=${addr.origin} data-origin=${addr.origin}>
-        <div class="hub-ext-addr-head">
-          <code class="hub-ext-host">${hostOf(addr.origin)}</code>
-          <span class=${`tag ${addr.gated ? "ok" : "warn"}`}>${heu(addr.gated ? "gateOn" : "gateOff")}</span>
-        </div>
-        <table class="hub-ext-table">
-          <thead><tr><th scope="col">${heu("colMetric")}</th><th scope="col">${heu("col1h")}</th><th scope="col">${heu("col24h")}</th></tr></thead>
-          <tbody>
-            ${METRICS.map((m) => html`<tr key=${m}>
-              <th scope="row">${heu(m)}</th>
-              <td>${num.format(addr.last1h?.[m] ?? 0)}</td>
-              <td>${num.format(addr.last24h?.[m] ?? 0)}</td>
-            </tr>`)}
-          </tbody>
-        </table>
-        <div class="hub-ext-nets">
-          <div>
-            <h5>${heu("topNetworks1h")}</h5>
-            ${addr.topNetworks1h?.length ? html`<ul>${addr.topNetworks1h.map((n) => html`<li key=${n.network}><code>${n.network}</code><span>${num.format(n.count)}</span></li>`)}</ul>`
-              : html`<p class="note">${heu("noNetworks")}</p>`}
+      : html`<div class="hub-ext-list">${addresses.map((addr) => {
+        const activeMetrics = METRICS.filter((m) => (addr.last1h?.[m] ?? 0) > 0 || (addr.last24h?.[m] ?? 0) > 0);
+        const hasAny = activeMetrics.length > 0 || (addr.topNetworks1h?.length ?? 0) > 0 || (addr.topNetworks24h?.length ?? 0) > 0;
+        const showCodes = addr.gated || (addr.last1h?.codesSent ?? 0) > 0 || (addr.last24h?.codesSent ?? 0) > 0;
+        const brief = !hasAny
+          ? heu("noActivity")
+          : showCodes
+            ? `${heu("codesSent")} ${num.format(addr.last1h?.codesSent ?? 0)} / ${num.format(addr.last24h?.codesSent ?? 0)} · ${heu("signIns")} ${num.format(addr.last1h?.signIns ?? 0)} / ${num.format(addr.last24h?.signIns ?? 0)}`
+            : `${heu("signIns")} ${num.format(addr.last1h?.signIns ?? 0)} / ${num.format(addr.last24h?.signIns ?? 0)}`;
+        return html`<details class="hub-ext-addr" key=${addr.origin} data-origin=${addr.origin} open=${!isPhone}>
+          <summary class="hub-ext-addr-summary">
+            <div class="hub-ext-addr-head">
+              <code class="hub-ext-host">${hostOf(addr.origin)}</code>
+              <span class=${`tag ${addr.gated ? "ok" : "warn"}`}>${heu(addr.gated ? "gateOn" : "gateOff")}</span>
+            </div>
+            <span class="hub-ext-addr-brief">${brief}</span>
+          </summary>
+          <div class="hub-ext-addr-body">
+            ${!hasAny ? html`<p class="note">${heu("noActivity")}</p>` : html`
+              ${activeMetrics.length ? html`<table class="hub-ext-table">
+                <thead><tr><th scope="col">${heu("colMetric")}</th><th scope="col">${heu("col1h")}</th><th scope="col">${heu("col24h")}</th></tr></thead>
+                <tbody>
+                  ${activeMetrics.map((m) => html`<tr key=${m}>
+                    <th scope="row">${heu(m)}</th>
+                    <td>${num.format(addr.last1h?.[m] ?? 0)}</td>
+                    <td>${num.format(addr.last24h?.[m] ?? 0)}</td>
+                  </tr>`)}
+                </tbody>
+              </table>` : null}
+              <div class="hub-ext-nets">
+                <div>
+                  <h5>${heu("topNetworks1h")}</h5>
+                  ${addr.topNetworks1h?.length ? html`<ul>${addr.topNetworks1h.map((n) => html`<li key=${n.network}><code>${n.network}</code><span>${num.format(n.count)}</span></li>`)}</ul>`
+                    : html`<p class="note">${heu("noNetworks")}</p>`}
+                </div>
+                <div>
+                  <h5>${heu("topNetworks24h")}</h5>
+                  ${addr.topNetworks24h?.length ? html`<ul>${addr.topNetworks24h.map((n) => html`<li key=${n.network}><code>${n.network}</code><span>${num.format(n.count)}</span></li>`)}</ul>`
+                    : html`<p class="note">${heu("noNetworks")}</p>`}
+                </div>
+              </div>
+            `}
           </div>
-          <div>
-            <h5>${heu("topNetworks24h")}</h5>
-            ${addr.topNetworks24h?.length ? html`<ul>${addr.topNetworks24h.map((n) => html`<li key=${n.network}><code>${n.network}</code><span>${num.format(n.count)}</span></li>`)}</ul>`
-              : html`<p class="note">${heu("noNetworks")}</p>`}
-          </div>
-        </div>
-      </article>`)}</div>`}
+        </details>`;
+      })}</div>`}
   </section>`;
 }
