@@ -23,11 +23,15 @@ concurrency:
 permissions:
   contents: read
 
-# M-5840: abort stalled git-remote-https streams (< 1 KB/s for 90 s) so actions/checkout's built-in 3-attempt
-# retry opens a fresh TCP connection within the 7-minute checkout cap instead of hanging silently until timeout.
+# M-5840 / M-5846:
+# - GIT_HTTP_LOW_SPEED_* aborts post-TLS mid-stream stalls (< 1 KB/s for 45 s) so actions/checkout's built-in
+#   3-attempt retry recovers inside the 2-minute primary checkout step.
+# - libcurl does not evaluate low-speed limits during DNS / TCP connect / TLS handshake (and git exposes no
+#   http.connectTimeout), so each ci.yml job also pairs a 2-minute primary checkout with a 5-minute retry step
+#   (7 minutes total) to open a fresh connection if a silent handshake stall hits.
 env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
-  GIT_HTTP_LOW_SPEED_TIME: '90'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
 
 jobs:
   # ── path gating ──────────────────────────────────────────────────────────────
@@ -44,8 +48,17 @@ jobs:
       deps: ${{ steps.check.outputs.deps }}
       src: ${{ steps.check.outputs.src }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          # Full history for BASE_SHA...HEAD_SHA merge-base diff in scripts/ci/detect-changes.sh.
+          fetch-depth: 0
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           # Full history for BASE_SHA...HEAD_SHA merge-base diff in scripts/ci/detect-changes.sh.
           fetch-depth: 0
@@ -66,8 +79,17 @@ jobs:
   changelog:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          # Full history and v* release tags for scripts/changelog-guard.mjs (merge-base and shipped-tag checks).
+          fetch-depth: 0
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           # Full history and v* release tags for scripts/changelog-guard.mjs (merge-base and shipped-tag checks).
           fetch-depth: 0
@@ -91,8 +113,16 @@ jobs:
   actions-pinned:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -111,8 +141,16 @@ jobs:
     runs-on: ubuntu-24.04
     needs: detect-changes
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip typecheck and build on a text-only PR
@@ -151,8 +189,17 @@ jobs:
         os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) && '["ubuntu-24.04", "ubuntu-26.04"]' || '["ubuntu-24.04"]') }}
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          # Full history + v* release tags for git-backed guards (e.g. M-4548 UI stale-tab import skew guard).
+          fetch-depth: 0
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           # Full history + v* release tags for git-backed guards (e.g. M-4548 UI stale-tab import skew guard).
           fetch-depth: 0
@@ -189,8 +236,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: [detect-changes, setup]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip integration on a text-only PR
@@ -219,8 +274,16 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [detect-changes, setup]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip the directory rig on a text-only PR
@@ -256,8 +319,16 @@ jobs:
         # The unit shards' release OS matrix: 24.04 on PRs and branches, 24.04 and 26.04 on tags, manual and scheduled runs.
         os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) && '["ubuntu-24.04", "ubuntu-26.04"]' || '["ubuntu-24.04"]') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip installer tests on a text-only PR
@@ -304,8 +375,16 @@ jobs:
     runs-on: ubuntu-24.04
     needs: detect-changes
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip when shards already cover these tests
@@ -346,8 +425,16 @@ jobs:
     name: ui-gate (${{ matrix.shard }}/3)
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip the UI gate on a text-only PR
@@ -464,8 +551,17 @@ jobs:
     needs: detect-changes
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          # Full history for BASE_SHA...HEAD_SHA merge-base diff in scripts/ci/keyboard-suite.mjs --touches.
+          fetch-depth: 0
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           # Full history for BASE_SHA...HEAD_SHA merge-base diff in scripts/ci/keyboard-suite.mjs --touches.
           fetch-depth: 0
@@ -519,8 +615,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
@@ -734,8 +839,16 @@ jobs:
         # '24' and '26' cover the current and upcoming release lines.
         node: ['22.14.0', '22', '24', '26']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip unless packaging changed
@@ -836,8 +949,16 @@ jobs:
     env:
       ROLLBACK_VERSION: '2.3.3'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 7
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 1
+      - name: Retry checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           fetch-depth: 1
       - name: Skip unless packaging changed

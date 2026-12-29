@@ -68,19 +68,59 @@ describe("M-5795: actions/checkout timeout and fetch-depth policy", () => {
       allIssues.push(...res.issues);
     }
     expect(totalChecked).toBeGreaterThanOrEqual(35);
-    expect(totalFull).toBe(10);
+    expect(totalFull).toBe(14);
     expect(allIssues).toEqual([]);
   });
 
-  it("ci.yml sets GIT_HTTP_LOW_SPEED_LIMIT and GIT_HTTP_LOW_SPEED_TIME so actions/checkout's 3-attempt retry fits within 7 min (M-5840)", () => {
+  it("ci.yml sets GIT_HTTP_LOW_SPEED_LIMIT and GIT_HTTP_LOW_SPEED_TIME so post-TLS stalls abort inside the 2-minute primary checkout (M-5840 / M-5846)", () => {
     const raw = readFileSync(join(WORKFLOWS_DIR, "ci.yml"), "utf8");
     const doc = yaml.load(raw) as { env?: Record<string, unknown> } | null;
     const limit = Number(doc?.env?.GIT_HTTP_LOW_SPEED_LIMIT);
     const time = Number(doc?.env?.GIT_HTTP_LOW_SPEED_TIME);
     expect(Number.isInteger(limit) && limit >= 100 && limit <= 10000).toBe(true);
-    expect(Number.isInteger(time) && time >= 30 && time <= 120).toBe(true);
-    // 3 fetch attempts plus actions/checkout's worst-case 2 x 20s retry backoff must fit under timeout-minutes: 7 (420s).
-    expect(3 * time + 40).toBeLessThanOrEqual(7 * 60);
+    expect(Number.isInteger(time) && time >= 30 && time <= 60).toBe(true);
+    // 3 fetch attempts plus actions/checkout's worst-case 2 x 20s retry backoff must fit under 5 min retry (300s) and 7 min total.
+    expect(3 * time + 40).toBeLessThanOrEqual(5 * 60);
+  });
+
+  it("every ci.yml job pairs its primary actions/checkout with a bounded retry step within 7 minutes total (M-5846)", () => {
+    const raw = readFileSync(join(WORKFLOWS_DIR, "ci.yml"), "utf8");
+    const doc = yaml.load(raw) as {
+      jobs?: Record<string, {
+        steps?: Array<{
+          id?: string;
+          if?: string;
+          uses?: string;
+          "continue-on-error"?: boolean;
+          "timeout-minutes"?: number;
+          with?: Record<string, unknown>;
+        }>;
+      }>;
+    } | null;
+    let pairedJobs = 0;
+    for (const [jobId, job] of Object.entries(doc?.jobs ?? {})) {
+      const steps = job?.steps ?? [];
+      const indices = steps
+        .map((s, idx) => (typeof s?.uses === "string" && s.uses.startsWith("actions/checkout@") ? idx : -1))
+        .filter((idx) => idx >= 0);
+      if (indices.length === 0) continue;
+      pairedJobs++;
+      expect(indices, `${jobId} must have primary + retry checkout`).toHaveLength(2);
+      const [firstIdx, secondIdx] = indices as [number, number];
+      expect(secondIdx, `${jobId} retry must immediately follow primary checkout`).toBe(firstIdx + 1);
+      const primary = steps[firstIdx]!;
+      const retry = steps[secondIdx]!;
+      expect(primary.id, `${jobId} primary id`).toBe("checkout");
+      expect(primary["continue-on-error"], `${jobId} primary continue-on-error`).toBe(true);
+      expect(primary["timeout-minutes"], `${jobId} primary timeout`).toBeGreaterThanOrEqual(1);
+      expect(primary["timeout-minutes"], `${jobId} primary timeout`).toBeLessThanOrEqual(3);
+      expect(retry.if, `${jobId} retry if`).toBe("steps.checkout.outcome != 'success'");
+      expect(retry["continue-on-error"], `${jobId} retry must fail job on error`).toBeUndefined();
+      expect(retry.uses, `${jobId} retry uses same pinned SHA`).toBe(primary.uses);
+      expect(retry.with, `${jobId} retry inputs match primary`).toEqual(primary.with);
+      expect((primary["timeout-minutes"] ?? 0) + (retry["timeout-minutes"] ?? 0), `${jobId} combined timeout <= 7 min`).toBeLessThanOrEqual(7);
+    }
+    expect(pairedJobs).toBe(14);
   });
 
   it("control: catches missing timeout-minutes, implicit fetch-depth, and uncommented fetch-depth: 0", () => {
