@@ -63,3 +63,23 @@ it("zh-TW editor has a complete title, branded platform and locale-formatted exp
     expect(p.root.querySelector(".contact-grant-expiry").textContent).toMatch(/到 \d{4}年\d+月\d+日/);
   } finally { i18n.setLang("en", { store: false }); }
 });
+
+it.each(["people", "everyone"])("sends the room audience %s with the shown revision and no client identities", async audience => {
+  const p = page(); pages.push(p);
+  const { TicketCard } = await import("/ui/js/contact-authorizations.js") as any;
+  const { appStore } = await import("/assets/app-store.js") as any;
+  appStore.set({ instances: [] });
+  const ticket = { id: "Rdemo", revision: 1, state: "pending", canDecide: true, source: "room", target: "worker",
+    verb: "send_to_instance", origin: { kind: "unknown", people: [], chain: [] },
+    room: { ruleRevision: 3, participants: people.map(person => ({ person, receivedAt: "2026-01-02T03:04:05Z" })) } };
+  const post = vi.fn(async (_url: string, _options: RequestInit) => ({ ok: true, json: async () => ({ ...ticket, state: "approved" }) }));
+  (globalThis as any).fetch = post;
+  await p.mount(h(TicketCard, { ticket }));
+  expect(p.root.textContent).toContain("Received");
+  expect(p.root.textContent).toContain("fake-alice");
+  expect(p.root.textContent).toContain("fake-bob");
+  const action = button(p.root, audience === "people" ? "Allow the people listed for 30 days" : "Allow everyone in this room for 30 days");
+  fire(action, "click"); await settle();
+  expect(JSON.parse(String(post.mock.calls[0][1].body))).toEqual({ revision: 1, decision: "approve-once",
+    roomGrant: { audience, ruleRevision: 3 } });
+});

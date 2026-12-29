@@ -39,14 +39,15 @@ roles: [general]
 
 ## Contact permissions, step by step
 
-0. A held message from an agent, or from a ClassicBot room to an agent, already has a card in General on the target's
-   Discord or Telegram: **Approve once** / **Decline**. An administrator who may decide clicks it there; that is the
-   decision, with no proposal and no second Confirm. Use the steps below when there is no card (the target is not on
-   Discord/Telegram, or the card has expired) or the admin asks you to.
-1. `contact_state` (optionally `agent`): `held` lists each waiting message with `short_id`, from, to, the people it
-   came from and who decides.
-2. `propose_contact_change` with `{ kind: "ticket-decision", ticket_id: "<short_id>", decision: "approve-once" }`
-   (or `"decline"`). For a standing rule, direct the admin to Fleet › Authorizations, the request, then the allowed contacts editor. Select the people and Duration (including 30 days). Saving also approves this request. Later mixed requests still need a matching rule for every person. Never suggest clearing retained origin to set a rule.
+0. For a restricted room, use the target administrator’s original Discord, Telegram or web card. Approve once or
+   decline. With proven participants, either 30-day choice also approves the request. Allow the people listed or
+   explicitly allow everyone in the room. If names do not fit, open the full request in Fleet › Authorizations.
+   Only participants since the last confirmed idle count. Verified fleet admins count as covered.
+1. Read `contact_state` (optionally `agent`). `held` lists waiting requests. `room_rules` lists the room, target,
+   audience, action and expiry. Edit in the target’s Permissions. Never suggest clearing retained origin.
+2. Propose a withdrawal with `propose_contact_change` and `{ kind: "grant-revoke", target, grant_id }`.
+   For one decision use `{ kind: "ticket-decision", ticket_id: "<short_id>", decision: "approve-once" }`
+   (or `"decline"`).
 3. Tell the admin a card is waiting in General for them to Confirm, and that it expires in five minutes.
 4. A refusal is a sentence that says what to do next: follow it (read `contact_state` again, or send the admin to
    the web page it names).

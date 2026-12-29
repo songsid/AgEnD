@@ -38,21 +38,24 @@ function rig(owner=true, userId="demo-admin",tier:"admin"|"guest"="admin"){
   for(let i=0;i<100&&!status;i++)await new Promise<void>(r=>setImmediate(r));
   return {status,body:JSON.parse(body)};
  }
- return {fm,outbox,click,session,ctx,payload:()=>payload};
+ // The receipt carries identity. A room's retained row is only the downgrade guard.
+ const writer=(message=payload)=>fm.roomContactContext("worker").authority.author(outbox.getHumanReceipt(message.meta.human_receipt_id));
+ return {fm,outbox,click,session,ctx,payload:()=>payload,writer};
 }
 it("an unverified account's actual web button keeps its identity without go-ahead authority",async()=>{
  const r=rig();expect((await r.click()).status).toBe(200);
- expect(r.outbox.contactAuthorizations.origin("worker")).toMatchObject({kind:"human",people:[{platform:"discord",adapterId:"demo-bot",userId:"demo-admin"}]});
+ expect(r.writer()).toMatchObject({platform:"discord",adapterId:"demo-bot",userId:"demo-admin"});
+ expect(r.outbox.contactAuthorizations.origin("worker")?.kind).toBe("unknown");
  const payload=r.payload(),receipt=r.outbox.getHumanReceipt(payload.meta.human_receipt_id)!;
  expect(JSON.parse(receipt.authority_json!)).toEqual(noAuthority(0));expect(payload.meta.web_verified).toBeUndefined();
  expect(JSON.parse(receipt.origin_json).web_identity).toMatchObject({platform:"discord",adapter_id:"demo-bot",user_id:"demo-admin",session_handle:r.session.record.handle});
 });
 it("an identified non-admin stays that person rather than unknown, and remains contact-restricted",async()=>{
  const r=rig(true,"demo-member");expect((await r.click({spoof:true})).status).toBe(200);
- const origin=r.outbox.contactAuthorizations.origin("worker")!;expect(origin).toMatchObject({kind:"human",people:[{userId:"demo-member"}]});expect(r.fm.contactAdminOf("worker",origin.people[0])).toBe(false);
+ const writer=r.writer();expect(writer).toMatchObject({userId:"demo-member"});expect(r.fm.contactAdminOf("worker",writer)).toBe(false);
 });
 it("an unbound session cannot acquire the payload's claimed admin identity",async()=>{
- const r=rig(false);expect((await r.click({spoof:true})).status).toBe(200);expect(r.outbox.contactAuthorizations.origin("worker")?.kind).toBe("unknown");
+ const r=rig(false);expect((await r.click({spoof:true})).status).toBe(200);expect(r.writer()).toBeUndefined();expect(r.outbox.contactAuthorizations.origin("worker")?.kind).toBe("unknown");
 });
 it("revocation while reading the body prevents the click and any origin record",async()=>{
  const r=rig();expect((await r.click({revoke:true})).status).toBe(401);expect(r.payload()).toBeUndefined();expect(r.outbox.contactAuthorizations.origin("worker")).toBeUndefined();
@@ -69,7 +72,7 @@ it("a plain chat message uses the same server-owned identity without authority",
  const r=rig();let saved:any;
  r.ctx.deliverHumanToInstance=async(name:string,payload:any,origin:any,body:string)=>{saved=r.fm.humanReceiptPayload(name,payload,origin,body);return true;};
  expect((await r.click({path:"/ui/send",body:{instance:"worker",message:"Hello"}})).status).toBe(200);
- expect(r.outbox.contactAuthorizations.origin("worker")).toMatchObject({kind:"human",people:[{userId:"demo-admin"}]});
+ expect(r.writer(saved)).toMatchObject({userId:"demo-admin"});
  expect(JSON.parse(r.outbox.getHumanReceipt(saved.meta.human_receipt_id)!.authority_json!).kind).toBe("none");
 });
 it("web commands receive identity separately from their unchanged authority",async()=>{
@@ -79,7 +82,7 @@ it("web commands receive identity separately from their unchanged authority",asy
 });
 it("the account remains identifiable while its configured adapter is not running",async()=>{
  const r=rig();r.fm.adapters.clear();expect((await r.click()).status).toBe(200);
- expect(r.outbox.contactAuthorizations.origin("worker")).toMatchObject({kind:"human",people:[{platform:"discord",userId:"demo-admin"}]});
+ expect(r.writer()).toMatchObject({platform:"discord",userId:"demo-admin"});
 });
 it("host recognition requires explicit host sign-in provenance on a web-only fleet",()=>{
  const r=rig(false),session=r.session.record;r.fm.isWebOnlyFleet=()=>true;

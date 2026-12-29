@@ -130,6 +130,42 @@ export function wouldDisableMore(roomTools) {
   return would.length ? { label: ca("showAllTools", would.length), lines: would } : null;
 }
 
+function localMinute(iso) {
+  const instant = new Date(iso);
+  return new Date(instant.getTime() - instant.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function RoomTerm({ entry, term, write, busy, editable, agentLabel }) {
+  const people = term.audience.people;
+  const key = p => JSON.stringify([p.platform, p.userId]);
+  const [keys, select] = useState(people?.map(key));
+  const [editing, edit] = useState(false);
+  const [expiry, setExpiry] = useState(localMinute(term.expiresAt));
+  const base = { source: entry.source, ruleRevision: entry.revision, id: term.id };
+  const withdraw = async () => {
+    if (await confirmDialog({ message: ca("grantRemoveConfirm"), confirmLabel: ca("grantRemove"), danger: true }))
+      await write({ roomEdit: { ...base, action: "withdraw" } });
+  };
+  const save = async () => {
+    if (!expiry || keys?.length === 0) return;
+    if (await write({ roomEdit: { ...base, action: "adjust", expiresAt: expiry === localMinute(term.expiresAt) ? term.expiresAt : new Date(expiry).toISOString(), personKeys: keys } })) edit(false);
+  };
+  return html`<li>
+    <strong>${ca("grantRow", agentLabel(entry.source), agentLabel(entry.target))}</strong>
+    ${people ? people.map(p => html`<label key=${key(p)} class="field-row">
+      ${editing ? html`<input type="checkbox" checked=${keys.includes(key(p))} onChange=${e => select(e.currentTarget.checked ? [...keys, key(p)] : keys.filter(k => k !== key(p)))} />` : null}
+      ${personLabel(p)} (${p.platform} · ${p.userId})</label>`) : html`<p>${ca("allMembers")}</p>`}
+    <p class="muted">${ca("grantVerbs", term.verbs.map(v => ca("verb_" + v)).join(", "))} · ${ca("grantExpires", contactWhen(term.expiresAt))}
+      ${term.remainingUses == null ? "" : ca("grantUses", term.remainingUses)}</p>
+    ${editable ? editing ? html`<label class="field">${ca("roomExpiry")} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}<input class="input" type="datetime-local" value=${expiry} onInput=${e => setExpiry(e.currentTarget.value)} /></label>
+      <div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy || !expiry || keys?.length === 0} onClick=${save}>${ca("grantSave")}</button>
+      <button type="button" class="btn btn-sm" onClick=${() => edit(false)}>${ca("cancel")}</button></div>`
+      : html`<div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy || Date.parse(term.expiresAt) <= Date.now() || term.remainingUses === 0}
+        onClick=${() => { select(people?.map(key)); setExpiry(localMinute(term.expiresAt)); edit(true); }}>${ca("grantAdjust")}</button>
+      <button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${withdraw}>${ca("grantRemove")}</button></div>` : null}
+  </li>`;
+}
+
 export function ContactPermissionsPanel({ name }) {
   const perm = usePermissions(name);
   const { instances } = useStore(appStore);
@@ -263,7 +299,11 @@ export function ContactPermissionsPanel({ name }) {
       <p class="note">${ca("approverAdmins")}</p>
     </section>
 `}
-    <section class="card contact-grants">
+    ${p.roomEntries?.length ? html`<section class="card contact-grants">
+      <h3>${ca("roomRules")}</h3><ul class="contact-list">${p.roomEntries.flatMap(entry => entry.terms.map(term =>
+        html`<${RoomTerm} key=${term.id + ":" + entry.revision} entry=${entry} term=${term} write=${write} busy=${busy}
+          editable=${canManage && entry.target === name} agentLabel=${agentLabel} />`))}</ul></section>` : null}
+    ${!p.roomEntries?.length || p.grants.length ? html`<section class="card contact-grants">
       <h3>${ca("grantsTitle")}</h3>
       <p class="note">${ca("grantsNote")}</p>
       <label class="field"><span>${ca("grantFilter")}</span><input class="input" type="search" value=${grantFilter} onInput=${e => setGrantFilter(e.currentTarget.value)} /></label>
@@ -275,7 +315,7 @@ export function ContactPermissionsPanel({ name }) {
           ${canManage ? html`<div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing({ grant: gr, revision: p.revision })}>${ca("grantAdjust")}</button><button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${async () => {
             if (await confirmDialog({ message: ca("grantRemoveConfirm"), confirmLabel: ca("grantRemove"), danger: true })) void grantsWrite(p.grants.filter((x) => x.id !== gr.id));
           }}>${ca("grantRemove")}</button></div>` : null}</li>`)}</ul>` : html`<p class="note">${ca("grantsNone")}</p>`}
-    </section>
+    </section>` : null}
     ${editing && editing.revision === p.revision && canManage ? html`<${ContactGrantEditor} key=${`${name}:${p.revision}:${editing.grant.id}`} grant=${editing.grant} people=${[editing.grant.person]} source=${agentLabel(editing.grant.source)} target=${agentLabel(editing.grant.target)}
       onClose=${() => setEditing(null)} onSave=${choice => grantsWrite(p.grants.map(row => row.id === editing.grant.id ? { ...row, expiresAt: choice.expiresAt, remainingUses: choice.remainingUses, verbs: choice.verbs } : row))} />` : null}
     ${p.originState ? html`<section class=${`card contact-origin${sameCard ? " contact-origin-history" : ""}`}>

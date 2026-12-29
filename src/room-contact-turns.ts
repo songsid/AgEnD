@@ -28,6 +28,20 @@ export interface RoomEvidence {
   consumed(row: HumanReceiptRow): boolean;
 }
 
+/** Validate before calling an author resolver, which may itself parse the stored origin. */
+function storedOrigin(row: HumanReceiptRow): HumanOrigin | undefined {
+  let origin: HumanOrigin;
+  try { origin = JSON.parse(row.origin_json); } catch { return; }
+  if (!origin || typeof origin !== "object") return;
+  if (origin.platform === "web") {
+    return origin.adapter_id === null && origin.user_id === null && origin.ingress === "web" ? origin : undefined;
+  }
+  if ((origin.platform === "discord" || origin.platform === "telegram") &&
+      (origin.ingress === "message" || origin.ingress === "action") &&
+      typeof origin.user_id === "string" && origin.user_id && typeof origin.adapter_id === "string" && origin.adapter_id)
+    return origin;
+}
+
 /** Only the trusted delivery writer and the backend's confirmed work/idle observer may advance this ledger.
  * Intake alone never adds a speaker. A tool call carries its original fence all the way to admission. */
 export class RoomContactTurns {
@@ -87,6 +101,17 @@ export class RoomContactTurns {
     })();
   }
 
+  /** Only after the CLI has restored and visibly cleared this exact draft. */
+  dropped(key: RoomFence, receipt: string): void {
+    this.db.transaction(() => {
+      if (!this.matches(key)) return;
+      if (this.db.prepare("DELETE FROM room_contact_inputs_v1 WHERE instance=? AND generation=? AND turn=? AND receipt=?")
+        .run(key.instance, key.generation, key.turn, receipt).changes)
+        this.db.prepare("UPDATE room_contact_turns_v1 SET revision=revision+1, uncertain=1 WHERE instance=? AND generation=?")
+          .run(key.instance, key.generation);
+    })();
+  }
+
   private matches(key: RoomFence): State | undefined {
     const state = this.state(key);
     return state && state.launch === key.launch && state.turn === key.turn && state.revision === key.revision ? state : undefined;
@@ -103,11 +128,19 @@ export class RoomContactTurns {
       .all(key.instance, key.generation, key.turn) as { receipt: string; owner: string }[];
   }
 
-  private proven(key: RoomFence, evidence: RoomEvidence): HumanReceiptRow[] | null {
+  private readInputs(key: RoomFence, evidence: RoomEvidence, emptyAfterWork?: () => boolean): HumanReceiptRow[] | null {
     const result: HumanReceiptRow[] = [];
+    let empty: boolean | undefined;
     for (const { receipt, owner } of this.inputs(key)) {
       const row = getHumanReceipt(this.db, receipt);
-      if (!row || row.owner_key !== owner || row.target_instance !== key.instance || row.state !== "delivered" ||
+      if (!row || row.owner_key !== owner || row.target_instance !== key.instance) return null;
+      // No writer can be inferred from a missing acknowledgement. Only the close path
+      // supplies this fresh empty-composer check, after work and a stable idle edge.
+      if (row.state === "uncertain" || row.state === "queued") {
+        if (!(empty ??= emptyAfterWork?.() === true)) return null;
+        continue;
+      }
+      if (row.state !== "delivered" ||
           !row.proof_tag || !row.proof_mode || row.proof_mode === "raw_paste" ||
           (row.proof_mode === "native_queue_handoff" && !evidence.consumed(row))) return null;
       result.push(row);
@@ -125,30 +158,37 @@ export class RoomContactTurns {
     return this.db.transaction(() => {
       const state = this.matches(key);
       if (!state || state.uncertain) return null;
-      const rows = this.proven(key, evidence);
+      const rows = this.readInputs(key, evidence);
       if (!rows?.length) return null;
-      const people = new Map<string, { person: ContactPerson; admin: boolean }>();
+      const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>();
       for (const row of rows) {
-        const person = evidence.author(row);
-        if (!person?.userId) return null;
+        const origin = storedOrigin(row);
+        if (!origin) return null;
+        let person: ContactPerson | undefined;
+        try { person = evidence.author(row); } catch { return null; }
+        if (!person?.userId || typeof person.label !== "string") return null;
         const id = contactPersonKey(person);
-        const origin = JSON.parse(row.origin_json) as HumanOrigin;
+        if (origin.platform !== "web" && (origin.platform !== person.platform ||
+            origin.user_id !== person.userId || origin.adapter_id !== person.adapterId)) return null;
         const proof = receiptAuthority(origin, row.authority_json);
         const admin = people.get(id)?.admin !== false && proof.tier === "admin"
           && (origin.platform === "web" ? proof.kind === "web-verified"
             : proof.kind === "platform" && origin.platform === person.platform)
           && proof.actor !== null && proof.actor.user_id === person.userId && proof.actor.adapter_id === person.adapterId
           && currentAdmin?.(proof, person) === true;
-        people.set(id, { person, admin });
+        const first = people.get(id)?.receivedAt;
+        const receivedAt = Number.isFinite(Date.parse(row.created_at)) && (!first || Date.parse(row.created_at) < Date.parse(first))
+          ? row.created_at : first;
+        people.set(id, { person, admin, receivedAt });
       }
       return [...people.values()];
     })();
   }
 
   /** Only call on a stable idle after work, with no dialog, pending write, handoff or tool. */
-  confirmedIdle(key: RoomFence, evidence: RoomEvidence): boolean {
+  confirmedIdle(key: RoomFence, evidence: RoomEvidence, emptyAfterWork?: () => boolean): boolean {
     return this.db.transaction(() => {
-      if (!this.matches(key)?.worked || !this.proven(key, evidence)) return false;
+      if (!this.matches(key)?.worked || !this.readInputs(key, evidence, emptyAfterWork)) return false;
       return !!this.db.prepare(`UPDATE room_contact_turns_v1 SET turn=turn+1, revision=revision+1, worked=0, uncertain=0
         WHERE instance=? AND generation=? AND launch=? AND turn=? AND revision=?`)
         .run(key.instance, key.generation, key.launch, key.turn, key.revision).changes;

@@ -22,18 +22,21 @@ const member: ContactPerson = { ...admin, userId: "fake-member", label: "Room me
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); });
 
-function rig(restrictedMode = true) {
+function rig(registered = false) {
   const dir = mkdtempSync(join(tmpdir(), "origin-waiting-"));
   const outbox = new DeliveryOutbox(join(dir, "outbox.db"));
   cleanup.push(() => { outbox.close(); rmSync(dir, { recursive: true, force: true }); });
-  const room = { instanceName: "worker", adapterId: "fake-bot", restrictedMode };
+  const room = { instanceName: "worker", adapterId: "fake-bot", restrictedMode: true };
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
     deliveryOutbox: outbox, managerBootId: "fake-boot", dataDir: dir, fleetConfig: { defaults: {}, instances: { worker: { backend: "codex" }, peer: { backend: "codex" } } },
     adapters: new Map([["fake-bot", { id: "fake-bot", type: "discord" }]]), worlds: new Map(), lifecycle: { daemons: new Map() },
     getInstanceAdapterId: () => "fake-bot", adminListOf: () => [admin.userId], isFleetAdmin: (id: string) => id === admin.userId,
     webChatOwner: () => ({ kind: "fleet" }), hubAgentToken: () => "fake-generation", hubContactRestricted: () => false, emitSseEvent: vi.fn(),
     contactActor: () => admin, logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }, scheduleDeliveryOutboxPump: vi.fn(), ensureDeliveryOutbox: vi.fn(),
-    classicChannels: { getAll: () => [room], getBackendByInstance: () => "claude-code", isAdmin: (id: string) => id === admin.userId },
+    // Recreate pending human rows for a retained-origin worker from before migration.
+    // Registered rooms and their children instead use the live turn and reject Clear outright.
+    ...(!registered && { takesPersonOrigin: () => true }),
+    classicChannels: { getAll: () => registered ? [room] : [], getBackendByInstance: () => "claude-code", isAdmin: (id: string) => id === admin.userId },
   });
   const store = outbox.contactAuthorizations;
   /** Taken in as the room's message is: the receipt is written and the sender counted, before the agent has it. */
@@ -97,7 +100,7 @@ it("a message that was given up on (its receipt uncertain) doesn't hold the Clea
 });
 
 it("a legacy room asks for no approval, so nothing is held there", () => {
-  const r = rig();
+  const r = rig(true);
   r.takeIn(member);
   r.room.restrictedMode = false;
   expect(r.clear().originState.kind).toBe("human");
@@ -130,8 +133,9 @@ it("another agent's message that brings a member's origin waits the same way, un
   expect(r.clear().originState.kind).toBe("human");
 });
 
-it("a member's message to a restricted room's sub-topic, held by an update, keeps holding the Clear: after the restart, and as the copy handed back, until that is delivered", () => {
-  const r = rig();
+it("a member's message to a restricted room's sub-topic, held by an update, keeps holding the Clear: after the restart, and as the copy handed back, even after delivery", () => {
+  const r = rig(true);
+  const clearChild = () => r.fm.clearContactOrigin("child", { revision: 0, originRevision: 0, generation: "fake-generation" }, admin);
   // As in a real fleet: the room's own agent isn't in fleet.yaml, its sub-topic is, and it follows the room's restricted mode.
   Object.assign(r.room, { channelId: "2", createdAt: "2026-12-24T00:00:00.000Z" });
   Object.assign(r.fm.classicChannels, { getInstanceByChannel: () => "worker", getModel: () => undefined });
@@ -153,14 +157,14 @@ it("a member's message to a restricted room's sub-topic, held by an update, keep
   const taken = r.fm.humanReceiptPayload("child", { type: "fleet_inbound", content: "tell the other agent", meta: {} },
     { platform: "discord", adapter_id: "fake-bot", user_id: member.userId, username: member.label, platform_message_id: "m-held", ingress: "message" }, "tell the other agent");
   expect(r.fm.holdPaneSend("child", taken)).toBe(true);
-  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
+  expect(clearChild).toThrow("forbidden");
   // The old version is started again, and takes back what the update held.
   r.fm.quiescence = null; r.fm.managerBootId = "fake-boot-2";
   r.outbox.recoverForBoot("fake-boot-2");
   expect(r.outbox.getHumanReceipt(taken.meta.human_receipt_id)?.state).toBe("uncertain");
-  expect(() => r.clear("child"), "only in the update's journal").toThrow(ORIGIN_WAITING);
+  expect(clearChild, "only in the update's journal").toThrow("forbidden");
   r.deliver(r.takeIn(admin, "child"), "fake-boot-2", "child");   // a newer message drops the notes of receipts that no longer wait
-  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
+  expect(clearChild).toThrow("forbidden");
   const nonce = "d".repeat(32);
   let attempt = advance(r.dir, opened.attempt, "abandoning", { note: "test" });
   attempt = planGeneration(r.dir, attempt, "old", nonce);
@@ -168,10 +172,11 @@ it("a member's message to a restricted room's sub-topic, held by an update, keep
   attempt = substep(r.dir, attempt, "restart-old");
   r.fm.walkUpdateHandback(attempt, { nonce, pid: process.pid });
   expect(row(r.outbox, "child").state).toBe("queued");
-  expect(() => r.clear("child")).toThrow(ORIGIN_WAITING);
+  expect(clearChild).toThrow("forbidden");
   expect(r.needsApproval("child")).toBe(true);
   arrived(r.outbox, "child");
-  expect(r.clear("child").originState).toMatchObject({ kind: "human", people: [admin] });
+  expect(clearChild).toThrow("forbidden");
+  expect(r.needsApproval("child")).toBe(true);
 });
 
 it("a held copy whose receipt is gone counts as unknown, and an administrator's own holds nothing", () => {

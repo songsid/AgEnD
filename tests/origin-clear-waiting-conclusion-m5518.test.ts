@@ -1,8 +1,7 @@
 /**
  * M-5518: a room's sub-topic is closed. Its origin is folded into the room's agent at once, but its conclusion waits for that
  * agent's next message. After a Clear in between, an administrator's own message carried a member's words with no approval.
- * The Clear is refused until the conclusion is delivered, with a refusal of its own: it goes out only with the agent's
- * next message, so the line says to send one.
+ * The store still protects pre-upgrade data until delivery. Restricted rooms now reject Clear even after delivery.
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -46,8 +45,15 @@ function rig(who: ContactPerson = member) {
   const store = outbox.contactAuthorizations;
   store.inheritOrigin("child", { kind: "human", people: [who], receiptIds: [], chain: ["child"] });
   const close = (conclusion: string | null = WORDS) => fm.subTopicsCtl.finishClose("child", conclusion);
-  const clear = () => { const p = fm.contactPermissions("worker", admin);
-    return fm.clearContactOrigin("worker", { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation }, admin); };
+  // Exercise the retained-origin transaction directly. The room endpoint no longer offers it.
+  const snapshot = () => ({ revision: store.policy("worker", "fake-generation").revision,
+    originRevision: store.originRevision("worker"), generation: "fake-generation" });
+  const clearStored = () => {
+    store.clearOrigin("worker", snapshot(), admin, () => fm.contactGeneration("worker"),
+      origin => fm.contactService().originNeedsApproval("worker", origin), () => fm.heldUpdateOrigins("worker"),
+      () => fm.waitingConclusionOrigins("worker"));
+    return store.origin("worker");
+  };
   /** The administrator's next message, with the notes it carries, as the room's message is sent; `arrive` delivers it. */
   const nextMessage = () => {
     const notes = fm.subTopicNotesMeta("worker", "admin asks");
@@ -60,7 +66,7 @@ function rig(who: ContactPerson = member) {
         wire_sha256: row.wire_sha256, mode: "idle_submit", tag: "unique-id-pane" }, "owned-pane")).toBe(true);
     } };
   };
-  return { fm, store, instances, close, clear, nextMessage, restart: () => { fm.subTopicsCtl = controller(); },
+  return { fm, store, instances, close, snapshot, clearStored, nextMessage, restart: () => { fm.subTopicsCtl = controller(); },
     needsApproval: (): boolean => fm.contactService().needsApplication("worker") };
 }
 
@@ -69,31 +75,32 @@ it("a member's conclusion still waiting: the Clear is refused, and the message t
   await r.close();
   const before = r.store.origin("worker");
   expect(before?.people).toEqual([member]);
-  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
+  expect(() => r.clearStored()).toThrow(ORIGIN_CONCLUSION_WAITING);
   expect(r.store.origin("worker")).toEqual(before);
   const next = r.nextMessage();
   expect(next.text).toContain(WORDS);
   expect(r.needsApproval()).toBe(true);
-  expect(() => r.clear(), "on its way, not delivered").toThrow(ORIGIN_CONCLUSION_WAITING);
+  expect(() => r.clearStored(), "on its way, not delivered").toThrow(ORIGIN_CONCLUSION_WAITING);
   next.arrive();
-  expect(r.clear().originState).toMatchObject({ kind: "human", people: [admin] });
-  expect(r.needsApproval()).toBe(false);
+  expect(r.clearStored()).toMatchObject({ kind: "human", people: [admin] });
+  expect(r.needsApproval()).toBe(true); // Even a stored admin cannot authorize a room turn.
 });
 
 it("the conclusion still counts after a restart, and when its sub-topic is deleted meanwhile", async () => {
   const r = rig();
   await r.close();
   r.restart();
-  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
+  expect(() => r.clearStored()).toThrow(ORIGIN_CONCLUSION_WAITING);
   delete r.instances.child;
-  expect(() => r.clear()).toThrow(ORIGIN_CONCLUSION_WAITING);
+  expect(() => r.clearStored()).toThrow(ORIGIN_CONCLUSION_WAITING);
 });
 
-it("the page's request answers 409 with its own reason", async () => {
+it("a stale Clear request is forbidden even for the room administrator", async () => {
   const r = rig();
   await r.close();
   const p = r.fm.contactPermissions("worker", admin);
-  const req = Readable.from([JSON.stringify({ revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation })]) as unknown as IncomingMessage;
+  expect(p.originState).toBeUndefined();
+  const req = Readable.from([JSON.stringify(r.snapshot())]) as unknown as IncomingMessage;
   req.method = "POST";
   const answered = new Promise<{ status: number; body: unknown }>(resolve => {
     const res = new ServerResponse(req); let status = 0;
@@ -101,15 +108,15 @@ it("the page's request answers 409 with its own reason", async () => {
     res.end = ((value?: unknown) => { resolve({ status, body: JSON.parse(String(value)) }); return res; }) as typeof res.end;
     handleContactAuthorizationApi(req, res, new URL("http://localhost/ui/api/instances/worker/contact-permissions/origin-clear"), r.fm);
   });
-  expect(await answered).toMatchObject({ status: 409, body: { error: ORIGIN_CONCLUSION_WAITING } });
+  expect(await answered).toMatchObject({ status: 403, body: { error: "forbidden" } });
 });
 
 it("an administrator's own conclusion doesn't hold the Clear, nor a close with no conclusion", async () => {
   const own = rig(admin);
   await own.close();
-  expect(own.clear().originState.kind).toBe("human");
+  expect(own.clearStored()?.kind).toBe("human");
   const none = rig();
   none.store.inheritOrigin("worker", { kind: "human", people: [member], receiptIds: [], chain: ["worker"] });
   await none.close(null);
-  expect(none.clear().originState).toMatchObject({ kind: "human", people: [admin] });
+  expect(none.clearStored()).toMatchObject({ kind: "human", people: [admin] });
 });

@@ -7,6 +7,7 @@ export class ContactHeldError extends Error {
   constructor(readonly result: ContactHeldResult) { super(result.message); }
 }
 export interface ContactAuthHost {
+  roomContext?(source: string): import("./room-contact-flow.js").RoomContactContext | undefined;
   store: ContactAuthStore;
   restricted(instance: string): boolean;
   legacyClassic?(instance: string): boolean;
@@ -17,7 +18,7 @@ export interface ContactAuthHost {
   delivered(ticket: ContactTicket): boolean;
   deliveryState?(ticket: ContactTicket): string | undefined;
   /** Synchronous callback on the same outbox database; must never start a direct send. */
-  admit(request: ContactRequest, ticketId: string): string;
+  admit(request: ContactRequest, ticketId: string, room?: ContactTicket["room"]): string;
   changed(instance: string, ticketId?: string): void;
 }
 const unknown = (): ContactOrigin => ({ kind: "unknown", people: [], receiptIds: [], chain: [] });
@@ -38,6 +39,7 @@ export class ContactAuthService {
   origin(instance: string): ContactOrigin | undefined { return this.host.store.origin(instance); }
   needsApplication(instance: string): boolean {
     if (this.host.legacyClassic?.(instance)) return false;
+    if (this.host.roomContext?.(instance)) return true;
     const origin = this.origin(instance);
     if (!this.host.restricted(instance) && !origin) return false;
     return !origin || this.originNeedsApproval(instance, origin);
@@ -48,7 +50,7 @@ export class ContactAuthService {
     if (origin.kind !== "human" || origin.people.length !== 1) return true;
     return !this.host.adminOf(instance, origin.people[0]!);
   }
-  requireApplication(input: Omit<ContactRequest, "origin" | "sourceGeneration" | "targetGeneration">): string | undefined {
+  requireApplication(input: Omit<ContactRequest, "origin" | "sourceGeneration" | "targetGeneration">, turn?: import("./room-contact-turns.js").RoomFence): string | undefined {
     const previous = this.host.store.operationTicket(input.source, input.operationId, input.target, input.verb);
     const required = this.needsApplication(input.source);
     // Recovery of the person identity does not replay or bypass a decision for this exact old operation.
@@ -57,8 +59,16 @@ export class ContactAuthService {
     if (previous && this.host.store.retired(previous.id)) throw Error(t("contact.retired"));
     // M-3160 always precedes even ticket persistence, including a standing grant.
     if (this.host.hubRestricted(input.source)) throw Error("hub-contact-restricted");
-    const request: ContactRequest = { ...input, origin: this.origin(input.source) ?? unknown(),
+    const room = this.host.roomContext?.(input.source);
+    const request: ContactRequest = { ...input, origin: room ? unknown() : this.origin(input.source) ?? unknown(),
       sourceGeneration: this.host.generation(input.source), targetGeneration: this.host.generation(input.target) };
+    if (room) {
+      const ticket = room.flow.submit(request, turn, room, (req, id, snapshot) => this.host.admit(req, id, snapshot));
+      if (!previous) this.host.changed(ticket.source, ticket.id);
+      if (ticket.deliveryId) return ticket.deliveryId;
+      throw new ContactHeldError({ sent: false, held: true, authorization_id: ticket.id,
+        authorization_state: ticket.state, message: t("contact.heldAgent") });
+    }
     if (!previous && input.verb === "report_result" && this.host.store.approvedReturn(input.source, input.target, input.correlationId)
       .some(ticket => ticket.targetGeneration === this.host.generation(input.source)
         && ticket.sourceGeneration === this.host.generation(input.target) && this.host.delivered(ticket))) return;
@@ -89,6 +99,9 @@ export class ContactAuthService {
     const delivery = this.host.deliveryState?.(ticket);
     const state = ticket.deliveryId && delivery === "delivered" ? "delivered"
       : ["failed", "uncertain", "cancelled", "reconciliation_pending"].includes(delivery ?? "") ? "unknown" : ticket.state;
+    const room = ticket.room && this.host.roomContext?.(ticket.source);
+    if (room && ticket.room) return { ...ticket, state, room: { ...ticket.room, ruleRevision: room.flow.rules.read({ ...ticket, ...ticket.room.policyRoom }).revision },
+      canDecide: canDecide && state === "pending" };
     return { ...ticket, state, reason: ticket.origin.kind === "unknown" ? "unknown-origin" : "earlier-non-admin",
       canDecide: canDecide && state === "pending" };
   }
@@ -98,10 +111,16 @@ export class ContactAuthService {
       current: request => !this.host.hubRestricted(request.source)
         && this.host.generation(request.source) === request.sourceGeneration
         && this.host.generation(request.target) === request.targetGeneration,
-      admit: (request, ticketId) => this.host.admit(request, ticketId),
+      allowRoom: (ticket, choice, person) => {
+        const room = this.host.roomContext?.(ticket.source);
+        if (!room || ticket.room?.policyRoom?.source !== room.policyRoom?.source ||
+            ticket.room?.policyRoom?.sourceGeneration !== room.policyRoom?.sourceGeneration) throw Error("stale-generation");
+        return room.flow.allow(ticket, choice, person, room.authority);
+      },
+      admit: (request, ticketId, room) => room ? this.host.admit(request, ticketId, room) : this.host.admit(request, ticketId),
     });
     this.host.changed(ticket.source, ticket.id);
-    if (decision.grant) this.host.changed(ticket.target);
+    if (decision.grant || decision.roomGrant) this.host.changed(ticket.target);
     return this.view(ticket, actor);
   }
 }

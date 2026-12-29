@@ -127,6 +127,9 @@ import { ClaudeCredentialVault, ClaudeCredentialError, type ClaudeCredentialKind
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
 import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js";
 import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.js";
+import { roomCard } from "./room-contact-card.js";
+import type { RoomContactContext } from "./room-contact-flow.js";
+import type { RoomFence, RoomLaunch } from "./room-contact-turns.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
 import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
@@ -9237,9 +9240,93 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !!this.policyRoom(name) && this.classicChannels?.isAdmin(actor.userId) === true;
   }
 
+  private roomContactContext(source: string): RoomContactContext | undefined {
+    if (!this.classicContactRestricted(source) || this.requestContextPolicy || !this.deliveryOutbox) return;
+    const flow = this.deliveryOutbox.roomContacts;
+    if (!flow) return;
+    const generation = (name: string) => {
+      try { return this.contactGeneration(name); } catch { return undefined; }
+    };
+    const parent = this.policyRoom(source)?.instanceName;
+    const policyRoom = parent && parent !== source ? { source: parent, sourceGeneration: this.contactGeneration(parent) } : undefined;
+    return { flow, generation, policyRoom, authority: {
+      current: route => (route.source === source || route.source === policyRoom?.source)
+        && this.policyRoom(source)?.instanceName === parent && this.classicContactRestricted(source) && !this.hubContactRestricted(source)
+        && generation(route.source) === route.sourceGeneration && generation(route.target) === route.targetGeneration,
+      managesTarget: (target, actor) => this.contactService().canManage(target, actor),
+      author: row => {
+        const origin = JSON.parse(row.origin_json) as HumanOrigin;
+        return this.contactPersonOf({ ...origin, authority: receiptAuthority(origin, row.authority_json) });
+      },
+      fleetAdmin: (instance, _actor, receipt) => this.receiptAuthorityNow(receipt, this.webAuthorityState(), instance).tier === "admin",
+      consumed: row => flow.consumed(row.receipt_id),
+    } };
+  }
+
+  private roomLaunch(name: string, daemon: InstanceRunner): RoomLaunch | undefined {
+    if (this.daemons.get(name) !== daemon || !daemon.bootId || !this.classicContactRestricted(name)) return;
+    const owner = daemon.getInteractionSnapshot?.().owner;
+    if (!owner || owner.bootId !== daemon.bootId) return;
+    return { instance: name, generation: this.contactGeneration(name),
+      launch: JSON.stringify([owner.bootId, owner.spawnGeneration, owner.launchAttempt, owner.launchFenceEpoch]) };
+  }
+
+  /** Capture before the tool can suspend. A changed turn is held, never rebound to the next author. */
+  captureRoomTurn(source: string): RoomFence | undefined {
+    if (!this.classicContactRestricted(source)) return;
+    const daemon = this.daemons.get(source);
+    const key = daemon && this.roomLaunch(source, daemon);
+    if (key) return this.roomContactContext(source)?.flow.attach(key);
+  }
+
+  private observeRoomTurns(name: string, daemon: InstanceRunner): void {
+    let edge: { fence: RoomFence; at: number } | undefined;
+    let writeAt = 0;
+    const live = () => {
+      const key = this.roomLaunch(name, daemon);
+      const context = key && this.roomContactContext(name);
+      if (key && context) return { ...context, fence: context.flow.attach(key) };
+    };
+    daemon.on("room_contact_write", (receipt?: string) => {
+      const room = live();
+      if (!room) return;
+      edge = undefined;
+      writeAt = Date.now();
+      room.flow.turns.submit(room.fence, receipt);
+    });
+    daemon.on("room_contact_dropped", (receipt: string) => {
+      const room = live();
+      if (room && !room.flow.consumed(receipt)) room.flow.turns.dropped(room.fence, receipt);
+    });
+    daemon.on("room_contact_consumed", (receipt: string) => {
+      const room = live();
+      if (!room) return;
+      room.flow.recordConsumption(room.fence, receipt);
+    });
+    daemon.on("room_contact_work", (at: number) => {
+      edge = undefined;
+      if (!writeAt || at <= writeAt) return;
+      const room = live();
+      if (room) room.flow.turns.worked(room.fence);
+    });
+    daemon.on("room_contact_idle_edge", (at: number) => {
+      const room = writeAt && at > writeAt ? live() : undefined;
+      edge = room && { fence: room.fence, at };
+    });
+    daemon.on("room_contact_idle_confirm", (at: number, emptyAfterWork?: () => boolean) => {
+      if (!edge || at - edge.at < 1000) return;
+      const room = live();
+      if (room && room.fence.launch === edge.fence.launch && room.flow.turns.confirmedIdle(edge.fence, room.authority, emptyAfterWork)) {
+        edge = undefined;
+        writeAt = 0;
+      }
+    });
+  }
+
   private contactService(): ContactAuthService {
     this.ensureDeliveryOutbox();
     return new ContactAuthService({ store: this.deliveryOutbox!.contactAuthorizations,
+      roomContext: source => this.roomContactContext(source),
       restricted: name => this.classicContactRestricted(name),
       legacyClassic: name => !!this.policyRoom(name) && !this.classicContactRestricted(name),
       adminOf: (name, actor) => this.contactAdminOf(name, actor),
@@ -9248,9 +9335,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubRestricted: name => this.hubContactRestricted(name),
       delivered: ticket => !!ticket.deliveryId && this.deliveryOutbox!.get(ticket.deliveryId)?.state === "delivered",
       deliveryState: ticket => ticket.deliveryId ? this.deliveryOutbox!.get(ticket.deliveryId)?.state : undefined,
-      admit: (request, ticketId) => {
+      admit: (request, ticketId, room) => {
         if(this.daemons.get(request.target)?.requestContextCallsRequired?.()||this.fleetWindowsRuntime?.requestContextCallsRequired?.(request.target))throw Object.assign(Error(t("contact.legacyUpgrade")),{code:"request-context-legacy-decision-upgrade-required"});
-        const payload = { ...request.payload, contactTicket: { id: ticketId, state: "delivered" } };
+        const who = room?.participants?.map(({ person }) => JSON.stringify([person.platform, person.userId])).join(", ");
+        const payload = { ...request.payload, contactTicket: { id: ticketId, state: "delivered" },
+          ...(room ? { content: t("contactHeld.roomSource", room.policyRoom?.source ?? request.source, who || t("contactHeld.unknownPeople")) + "\n" + request.message } : {}) };
         const admitted = this.deliveryOutbox!.admit({ operationId: request.operationId,
           sourceKey: `contact:${ticketId}`, sourceInstance: request.source,
           sourceDaemonBootId: this.getDaemonBootId(request.source) ?? request.sourceGeneration,
@@ -9293,20 +9382,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       && !this.hubContactRestricted(ticket.source);
   }
 
+  private currentRoomEntries(name: string) {
+    return (this.deliveryOutbox?.roomEntries?.(name) ?? []).filter(entry => {
+      try {
+        return this.classicContactRestricted(entry.source) && this.contactSnapshotGeneration(entry.source) === entry.sourceGeneration
+          && this.contactSnapshotGeneration(entry.target) === entry.targetGeneration;
+      } catch { return false; } // A detached endpoint cannot have a current rule.
+    });
+  }
+
   contactPermissions(name: string, actor: ContactPerson): ContactPermissions {
     const service = this.contactService(), room = this.contactRoom(name);
     const canManage = service.canManage(name, actor), canSetMode = !!room && this.contactAdminOf(name, actor);
     if (!canManage && !canSetMode) throw Error("forbidden");
     if (!this.webChatOwner(name)) throw Error("not-found");
     const store = service.host.store, generation = this.contactGeneration(name), policy = store.policy(name, generation);
-    const origin = store.origin(name);
+    const restrictedRoom = this.classicContactRestricted(name);
+    const origin = restrictedRoom ? undefined : store.origin(name);
     const daemon = this.daemons.get(name) as (Daemon & { classicNativeGuard?(): ContactGuardStatus }) | undefined;
     const backend = room ? this.classicChannels!.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) : this.fleetConfig?.instances[name]?.backend ?? "unknown";
     const nativeGuard = daemon?.classicNativeGuard?.() ?? { state: "not-covered" as const, backend, reason: "Native guard is not loaded in this build", impactComplete: false };
     const removedTools = room ? [...toolsFor(resolveToolSet(this.fleetConfig?.instances[name], name))]
       .filter(tool => !CLASSIC_RESTRICTED_TOOLS.includes(tool)) : [];
     return { instance: name, revision: policy.revision,
-      originState: { kind: origin?.kind ?? "none", people: origin?.people ?? [], chain: origin?.chain ?? [],
+      roomEntries: canManage ? this.currentRoomEntries(name) : [],
+      originState: restrictedRoom ? undefined : { kind: origin?.kind ?? "none", people: origin?.people ?? [], chain: origin?.chain ?? [],
         receiptCount: origin?.receiptIds.length ?? 0, revision: store.originRevision(name), generation,
         canClear: canManage && !!origin, lastCleared: store.lastOriginClear(name, generation) },
       classicRoom: !!room,
@@ -9316,7 +9416,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       nativeGuard, ...(room?.restrictedMode === true ? this.subTopicGuards(name) : {}),
       canManage, canSetMode, suggestRestricted: !!room && room.restrictedMode !== true && !store.suggestionDismissed(name),
       roomTools: { ...policy.roomTools, wouldDisable: [...new Set([...removedTools, ...(nativeGuard.wouldDisable ?? [])])] }, grants: policy.grants, history: store.histories(name, this.contactGeneration(name)),
-      ...(service.needsApplication(name) ? { originRestriction: { active: true as const,
+      ...(!restrictedRoom && service.needsApplication(name) ? { originRestriction: { active: true as const,
         reason: !service.origin(name) || service.origin(name)?.kind === "unknown" ? "unknown-origin" as const : "earlier-non-admin" as const, resetSupported: false as const } } : {}) };
   }
 
@@ -10047,6 +10147,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const parsed = ContactPermissionsSchema.safeParse(raw);
     if (!parsed.success) throw Error("invalid-request");
     const input = parsed.data, before = this.contactPermissions(name, actor), store = this.contactService().host.store;
+    if (input.roomEdit) {
+      if (!before.canManage || Object.keys(input).length !== 2) throw Error("forbidden");
+      const edit = input.roomEdit;
+      const room = this.roomContactContext(edit.source);
+      const route = before.roomEntries?.find(row => row.source === edit.source && row.target === name);
+      if (!room || !route || input.revision !== before.revision) throw Error("conflict");
+      if (edit.action === "withdraw") room.flow.rules.withdraw(route, edit.ruleRevision, actor, room.authority, edit.id);
+      else room.flow.rules.adjust(route, edit.ruleRevision, actor, room.authority, edit.id, edit.expiresAt ?? "", edit.personKeys);
+      this.contactService().host.changed(name);
+      return this.contactPermissions(name, actor);
+    }
     if ((input.approvers || input.grants) && !before.canManage) throw Error("forbidden");
     if (input.approvers?.some(person => !before.eligibleApprovers.some(allowed => sameContactPerson(person, allowed)))) throw Error("invalid-approver");
     if ((input.mode || input.roomTools) && !before.canSetMode) throw Error("forbidden");
@@ -10059,7 +10170,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (grant.target !== name) return true;
       const previous = before.grants.find(row => row.id === grant.id);
       if (previous && grantImage(previous) === grantImage(grant)) return false;
-      return !this.webChatOwner(grant.source) || Date.parse(grant.expiresAt) <= Date.now();
+      return this.classicContactRestricted(grant.source) || !this.webChatOwner(grant.source) || Date.parse(grant.expiresAt) <= Date.now();
     })) throw Error("invalid-grant");
     // Configuration does not prove an external MCP's account independence. Preserve a conservative warning.
     if (input.roomTools) input.roomTools.allowedMcpTools = input.roomTools.allowedMcpTools.map(tool => ({ ...tool,
@@ -10087,6 +10198,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   clearContactOrigin(name: string, raw: ContactOriginClear, actor: ContactPerson): ContactPermissions {
+    if (this.classicContactRestricted(name)) throw Error("forbidden");
     const parsed = ContactOriginClearSchema.safeParse(raw);
     if (!parsed.success) throw Error("invalid-request");
     const service = this.contactService();
@@ -10120,6 +10232,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const service = this.contactService(), store = service.host.store;
     const names = [...new Set([...Object.keys(this.fleetConfig?.instances ?? {}), ...(this.classicChannels?.getAll?.() ?? []).map(room => room.instanceName)])];
     return contactStateView({
+      roomEntries: name => this.currentRoomEntries(name),
       store, names: () => names, restricts: n => service.needsApplication(n), now: () => Date.now(), generation: n => this.contactSnapshotGeneration(n),
       label: n => this.fleetConfig?.instances[n]?.display_name || this.contactRoom(n)?.displayName || n,
       roomMode: n => { const room = this.contactRoom(n); return room ? room.restrictedMode ? "restricted" : "legacy" : undefined; },
@@ -10143,7 +10256,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const port = this.requestContactCardsPort;
     if (port && (raw as { kind?: unknown } | null)?.kind === "ticket-decision") return this.proposeSameContactCard(port, requester, raw, callerCurrent);
     const service = this.contactService();
-    const plan = prepareContactChange(raw, { service, label: n => this.fleetConfig?.instances[n]?.display_name || this.contactRoom(n)?.displayName || n, timeZone: () => this.usageZone(), mode: n => { const room = this.contactRoom(n); return room ? room.restrictedMode ? "restricted" : "legacy" : undefined; },
+    const plan = prepareContactChange(raw, { service, roomEntries: name => this.currentRoomEntries(name), label: n => this.fleetConfig?.instances[n]?.display_name || this.contactRoom(n)?.displayName || n, timeZone: () => this.usageZone(), mode: n => { const room = this.contactRoom(n); return room ? room.restrictedMode ? "restricted" : "legacy" : undefined; },
       generation: n => this.contactGeneration(n), modeAdmin: (n, p) => this.contactAdminOf(n, p),
       write: (n, value, p) => this.writeContactPermissions(n, value, p), decide: (id, value, p) => this.decideContactAuthorization(id, value, p),
       clearOrigin: (n, value, p) => this.clearContactOrigin(n, value, p) });
@@ -10590,7 +10703,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.retireNonceButtons(entry, messageId, text);
   }
   /** Discord navigation only. Never open a tunnel or forward a sign-in path, query or fragment. */
-  private contactRuleHint(id: string, editor: "one" | "many" | "sameCard", root = false): string {
+  private contactRuleDestination(id: string): string {
     const label = t("contactHeld.rule");
     let destination = t("contactHeld.navigation", id.slice(0, 9));
     const hostname = publicTunnelHostname(this.fleetConfig?.web?.public_link?.hostname);
@@ -10603,7 +10716,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
       }
     }
-    return [destination, t("contactHeld.duration", t(`contactHeld.${editor}`)), t(root ? "contactHeld.saveRoot" : "contactHeld.saveOnce")].join(" ");
+    return destination;
+  }
+  private contactRuleHint(id: string, editor: "one" | "many" | "sameCard", root = false): string {
+    return [this.contactRuleDestination(id), t("contactHeld.duration", t(`contactHeld.${editor}`)), t(root ? "contactHeld.saveRoot" : "contactHeld.saveOnce")].join(" ");
   }
 
   private async postHeldTicketCard(ticket: ContactTicket): Promise<void> {
@@ -10615,15 +10731,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const shortId = /^R[a-f0-9]{8}-/.test(ticket.id) ? ticket.id.slice(0, 9) : ticket.id;
     const left = Date.parse(ticket.expiresAt) - Date.now();
     const text = ticket.message.length > 300 ? `${ticket.message.slice(0, 299)}…` : ticket.message;
-    const posting = port ? this.postSameContactCard(port, ticket.id, found) : this.postNonceButtonPromptOrThrow({ prefix: CONTACT_TICKET_PREFIX, alertType: "clear_confirm", instanceName: route.name,
+    const card = ticket.room && roomCard(ticket.room, label(ticket.target), () => this.contactRuleDestination(ticket.id));
+    const posting = port && !card ? this.postSameContactCard(port, ticket.id, found) : this.postNonceButtonPromptOrThrow({ prefix: CONTACT_TICKET_PREFIX, alertType: "clear_confirm", instanceName: route.name,
       adapter: route.adapter, adapterId: route.adapterId, chatId: route.chatId, threadId: route.topic,
-      message: [t("contactHeld.title", label(ticket.source), label(ticket.target)), `> ${text.replace(/\n+/g, " ")}`,
+      message: [t("contactHeld.title", label(ticket.room?.policyRoom?.source ?? ticket.source), label(ticket.target)), `> ${text.replace(/\n+/g, " ")}`,
         t("contactHeld.meta", shortId, ticket.verb, left < 2 * 3_600_000 ? t("contactHeld.minutes", Math.max(1, Math.round(left / 60_000))) : t("contactHeld.hours", Math.round(left / 3_600_000))),
-        route.adapter.type === "discord" && ticket.origin.kind !== "unknown" && ticket.origin.people.length > 0 && ticket.origin.people.length <= 16
+        card ? card.detail : route.adapter.type === "discord" && ticket.origin.kind !== "unknown" && ticket.origin.people.length > 0 && ticket.origin.people.length <= 16
           ? this.contactRuleHint(ticket.id, ticket.origin.people.length > 1 ? "many" : "one") : t("contactHeld.hint")].join("\n"),
-      choices: [{ action: "approve", label: t("contactHeld.approve") }, { action: "decline", label: t("contactHeld.decline") }],
+      choices: card?.choices ?? [{ action: "approve", label: t("contactHeld.approve") }, { action: "decline", label: t("contactHeld.decline") }],
       expiredText: t("contactHeld.expired"), timeoutMs: Math.max(60_000, Math.min(left, 24 * 3_600_000)),
-      extra: { contactTicketId: ticket.id } });
+      extra: { contactTicketId: ticket.id, ...(card ? { roomRuleRevision: ticket.room!.ruleRevision,
+        contactActions: card.choices.map(choice => choice.action) } : {}) } });
     // The entry is armed before the platform answers (postNonceButtonPromptOrThrow sets it synchronously).
     const entry = [...this.pendingNonceButtons.values()].find(e => e.prefix === CONTACT_TICKET_PREFIX && e.contactTicketId === ticket.id && !e.generalName);
     const nonce = await posting;
@@ -10655,11 +10773,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         try { const card = port!.read(entry.contactTicketId, principal); return card.actions.canDecide || card.ticket.state !== "pending" && this.contactAdminOf(card.ticket.target, principal.person); } catch { return false; }
       }
       if (action === "cancel") return false;
+      if ((action === "people" || action === "everyone") && (entry.roomRuleRevision === undefined ||
+          !entry.contactActions?.includes(action))) return false;
       const ticket = person && entry.contactTicketId ? service.host.store.get(entry.contactTicketId) : undefined;
       try { return !!ticket && !!person && service.view(ticket, person).canDecide; } catch { return false; }
     };
-    const action0 = /:(approve|decline|cancel)$/.exec(data.callbackData)?.[1] ?? "";
-    const claimed = this.consumeNonceCallback(CONTACT_TICKET_PREFIX, promptCallbackPattern(CONTACT_TICKET_PREFIX, /([0-9a-f]{32}):(approve|decline|cancel)$/), data, adapterId, adapter, undefined,
+    const action0 = /:(approve|decline|cancel|people|everyone)$/.exec(data.callbackData)?.[1] ?? "";
+    const claimed = this.consumeNonceCallback(CONTACT_TICKET_PREFIX, promptCallbackPattern(CONTACT_TICKET_PREFIX, /([0-9a-f]{32}):(approve|decline|cancel|people|everyone)$/), data, adapterId, adapter, undefined,
       (_user, entry) => !!entry.messageId && !this.webPromptClicks.has(data) && mayDecide(entry, action0));
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
@@ -10669,8 +10789,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let text = t("contactHeld.closed");
     if (ticket?.state === "pending" && person) {
       try {
-        const decided = this.decideContactAuthorization(ticket.id, { revision: ticket.revision, decision: action === "approve" ? "approve-once" : "decline" }, person);
-        text = t(decided.state === "approved" ? "contactHeld.approved" : "contactHeld.declined", person.label);
+        const decided = this.decideContactAuthorization(ticket.id, { revision: ticket.revision,
+          decision: action === "decline" ? "decline" : "approve-once",
+          ...(action === "people" || action === "everyone" ? { roomGrant: { audience: action, ruleRevision: entry.roomRuleRevision! } } : {}) }, person);
+        text = t(decided.state === "approved" ? action === "people" || action === "everyone" ? "contactHeld.roomSaved" : "contactHeld.approved" : "contactHeld.declined", person.label);
       } catch { text = t("contactHeld.failed"); }
     }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
@@ -10720,7 +10842,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       try {
         const view = service.view(ticket, actor);
         if (filter.status && view.state !== filter.status) return [];
-        if (filter.person && !view.origin.people.some(person => contactPersonKey(person) === normalizeContactPersonKey(filter.person ?? ""))) return [];
+        if (filter.person && !(view.room?.participants?.map(p => p.person) ?? view.origin.people).some(person => contactPersonKey(person) === normalizeContactPersonKey(filter.person ?? ""))) return [];
         return [view];
       } catch { return []; }
     }) };
@@ -10834,6 +10956,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Synchronous SQLite admission; the caller may acknowledge only after this returns. */
   admitDurableDelivery(input: {
+    roomTurn?: RoomFence;
     operationId: string;
     sourceDaemonBootId?: string;
     sourceInstance: string;
@@ -10864,7 +10987,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         : requestKind === "report" ? "report_result" : "send_to_instance",
       message: String(input.payload.content ?? ""), correlationId: input.correlationId,
       correlationExplicit: input.correlationExplicit ?? true,
-      resultRecipient: input.sourceInstance, payload: input.payload, forwards: input.forwards });
+      resultRecipient: input.sourceInstance, payload: input.payload, forwards: input.forwards }, input.roomTurn);
     if (authorizationDeliveryId) {
       const delivery = outbox.get(authorizationDeliveryId);
       if (!delivery) throw Error("Authorized delivery is unavailable");
@@ -10967,6 +11090,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (daemon?.bootId === daemonBootId) {
       daemon.setHostFootprintEnabled?.(this.hostFootprintEnabled);
       this.listenForWorkingState(name, daemon);
+      if (this.classicContactRestricted(name)) this.listenForHumanReceipt(name, daemon);
       const cfg = this.fleetConfig?.instances[name];
       if (cfg?.general_topic && !this.generalLocationFlights.has(name) && processStatusOf(daemon) === "running"
         && (!isNativePaneInstance(cfg) || daemon.nativePaneCurrent())) {
@@ -13990,6 +14114,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.humanReceiptDaemons ??= new WeakSet<InstanceRunner>();
     if (this.humanReceiptDaemons.has(daemon)) return;
     this.humanReceiptDaemons.add(daemon);
+    this.observeRoomTurns(instanceName, daemon);
     daemon.on("human_receipt_result", (result: { receipt_id: string; owner_key: string; proof: unknown }) => {
       try {
         const accepted = this.deliveryOutbox?.settleHumanReceipt(result.receipt_id, instanceName, result.owner_key,
@@ -14418,7 +14543,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (restricted && !contactStore) throw Error("Contact origin storage unavailable");
     if (contactStore && restricted) {
       const person = this.contactPersonOf(origin);
-      contactStore.inheritOrigin(instanceName, this.personOrigin(instanceName, person, row.message_id), { kind: "human", ref: row.receipt_id });
+      const room = this.roomContactContext(instanceName);
+      if (room) room.flow.rules.migrate(instanceName, this.contactGeneration(instanceName), room.generation);
+      else contactStore.inheritOrigin(instanceName, this.personOrigin(instanceName, person, row.message_id), { kind: "human", ref: row.receipt_id });
       if ((!person || !this.contactAdminOf(instanceName, person))
         && typeof payload.content === "string" && (payload.type === "fleet_inbound" || payload.type === "steer")) {
         payload = { ...payload, content: `${t(person ? "contact.originNonAdmin" : "contact.originUnknown")}\n\n${payload.content}` };

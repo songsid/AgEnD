@@ -54,7 +54,14 @@ export interface ContactGrant {
   createdBy: ContactPerson;
   createdAt: string;
 }
+export interface RoomTicket {
+  /** A sub-topic retains its own ticket identity and uses the live parent room's rule. */
+  policyRoom?: { source: string; sourceGeneration: string };
+  participants: Array<{ person: ContactPerson; receivedAt?: string }> | null;
+  ruleRevision: number;
+}
 export interface ContactTicket {
+  room?: RoomTicket;
   /** Dormant scoped ticket; never an owner-authority receipt. */
   requestContext?: import("./request-context-protocol.js").RequestContextRefV1;
   rootApprovalTicketId?: string;
@@ -115,6 +122,7 @@ export interface ContactOriginState {
   lastCleared?: { actor: ContactPerson; at: string };
 }
 export interface ContactPermissions {
+  roomEntries?: import("./room-contact-rules.js").RoomEntry[];
   instance: string;
   revision: number;
   classicRoom: boolean;
@@ -139,6 +147,8 @@ export interface ContactPermissions {
   originRestriction?: { active: true; reason: "earlier-non-admin" | "unknown-origin"; resetSupported: false };
 }
 export interface ContactPermissionsWrite {
+  roomEdit?: { source: string; ruleRevision: number; id: string; action: "withdraw" | "adjust";
+    expiresAt?: string; personKeys?: string[] };
   revision: number;
   mode?: "legacy" | "restricted";
   approvers?: ContactPerson[];
@@ -148,6 +158,7 @@ export interface ContactPermissionsWrite {
 }
 export interface ContactTicketPage { items: ContactTicket[]; nextCursor: string | null }
 export interface ContactTicketDecision {
+  roomGrant?: { audience: "people" | "everyone"; ruleRevision: number };
   revision: number;
   decision: "approve-once" | "decline";
   /** Separate, explicit opt-in; never inferred from clicking Approve once. */

@@ -41,6 +41,7 @@ function harness() {
   ctx.contactRoom = () => undefined;
   ctx.policyRoom = (FleetManager.prototype as any).policyRoom.bind(ctx);
   ctx.classicContactRestricted = FleetManager.prototype.classicContactRestricted.bind(ctx);
+  ctx.roomContactContext = (FleetManager.prototype as any).roomContactContext.bind(ctx);
   ctx.contactService = (FleetManager.prototype as any).contactService.bind(ctx);
   return { ctx, outbox };
 }

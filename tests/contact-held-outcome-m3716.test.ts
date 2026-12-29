@@ -61,7 +61,7 @@ function rig() {
 it.each(["en", "zh-TW"] as const)("a ClassicBot requester is told who approved it, when, and that the target has it (%s)", locale => {
   setLocale(locale); const r = rig();
   const held = r.ask();
-  expect(held.result.message).toBe(t("contact.refusedUnknown"));
+  expect(held.result.message).toBe(t("contact.heldAgent"));
   expect(held.result.message).toContain("held_requests");
   const id = held.result.authorization_id;
   vi.setSystemTime(new Date("2026-11-25T01:29:59Z"));
@@ -206,8 +206,11 @@ it("held_requests lists only the caller's own requests, with who and when, and w
   // The target (or anyone else) never sees the room's requests.
   expect((await r.status(TARGET)).result).toEqual({ requests: [], note: expect.any(String) });
   // An expired pending request reads as expired without a write.
+  const pendingState = async () => (await r.status(ROOM)).result.requests.find((row: any) => row.ticket_id === pending).state;
   vi.advanceTimersByTime(31 * 60_000);
-  expect((await r.status(ROOM)).result.requests.find((row: any) => row.ticket_id === pending).state).toBe("expired");
+  expect(await pendingState()).toBe("pending");
+  vi.advanceTimersByTime((24 * 60 - 31) * 60_000);
+  expect(await pendingState()).toBe("expired");
   expect((r.outbox as any).db.prepare("SELECT id,ticket_json FROM contact_auth_tickets ORDER BY id").all()).toEqual(before);
 });
 

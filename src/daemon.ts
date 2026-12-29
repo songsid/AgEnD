@@ -4055,6 +4055,7 @@ export class Daemon extends EventEmitter {
         }
       }
       this.logger.info({ handoff: entry.id, proof, redeliveries: entry.redeliveries }, "Queued hand-off taken by the CLI");
+      if (meta.human_receipt_id) this.emit("room_contact_consumed", meta.human_receipt_id);
       if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
       if (status) this.emit("message_confirmed", status);
       return;
@@ -6688,6 +6689,7 @@ export class Daemon extends EventEmitter {
               if (!current()) return false;
               if (!this.handoffStore().get(entry.id)) continue;
               if (!this.handoffStore().remove(entry.id)) return false;
+              if (entry.meta.human_receipt_id) this.emit("room_contact_dropped", entry.meta.human_receipt_id);
               const status = channelStatus(entry.meta);
               if (status) this.emit("message_cli_stage", { ...status, stage: "dropped" });
             }
@@ -7995,6 +7997,16 @@ export class Daemon extends EventEmitter {
       && (backend.emptyRecoveryInput?.(pane, this.ownedWorkingSession) ?? true);
   }
 
+  /** An idle pane alone cannot discharge a missing receipt. Require a positive reader
+   * and no outstanding handoff, using the same observation as the idle confirmation. */
+  private roomComposerEmpty(pane?: string): boolean {
+    if (!pane || this.queueStop || this.pasteQueueDepth || this.deliveryWritesStopping) return false;
+    if (!this.backend?.readInputRow && !this.backend?.emptyRecoveryInput) return false;
+    try {
+      return this.continuationBoxFree(pane) && this.handoffStore().list().length === 0;
+    } catch { return false; }
+  }
+
   /**
    * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
    * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
@@ -8749,6 +8761,7 @@ export class Daemon extends EventEmitter {
     this.observeSafeguardPane(snapshot.state, pane);
     if (this.safeguardHold && snapshot.state === "idle") this.reconcileSafeguard();
     this.noteWorkSeen(snapshot, pane);
+    if (snapshot.state === "working") this.emit("room_contact_work", snapshot.observedAt);
     if (snapshot.state !== "idle") this.instanceIdleSinceMono = null;
     else if (this.instanceState !== "idle" || this.instanceIdleSinceMono === null) this.instanceIdleSinceMono = performance.now();
     if (this.queueStop === "blocked" && typeof pane === "string") this.observeQueueStop(pane, snapshot.state === "idle");
@@ -8808,11 +8821,18 @@ export class Daemon extends EventEmitter {
       // needs the notice. It clears on its authenticate call's result, a new turn, or a restart/stop.
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
-      if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);
+      if (acceptedIdle) {
+        this.emit("room_contact_idle_edge", snapshot.observedAt);
+        this.maybeProxyReplyOnTurnEnd(pane);
+      }
     } else if (snapshot.state === "idle") {
       // #1241: steady idle between edges. A pending confirmation whose window
       // has elapsed is promoted to a real evaluation here — proven idle,
       // not the first output gap.
+      if (!this.pendingWork.hasPendingWork() && !this.safeguardHold && !this.claudeSessionIssue()
+          && !this.workingBackgroundObservation && !this.pasteQueueDepth && !this.currentActivity
+          && (this.backend?.turnEndFromTranscript !== true || this.transcriptTurnState() === "closed"))
+        this.emit("room_contact_idle_confirm", snapshot.observedAt, () => this.roomComposerEmpty(pane));
       this.maybeConfirmReplyGuardIdle(pane);
     }
 
@@ -14617,6 +14637,7 @@ export class Daemon extends EventEmitter {
         || this.backend?.busyQueueSession?.() !== verdict.queueCheckpoint?.queueSource.sessionId)) {
         return this.failDelivery(verdict, status, "paste", "queue-no-longer-ready");
       }
+      if (!verdict.pasteAttempted) this.emit("room_contact_write", humanAttempt?.current() ? humanAttempt.receiptId : undefined);
       verdict.pasteAttempted = true;
       this.settleUnwrittenRedelivery(verdict);
       const pasteGeneration = this.spawnGeneration;
@@ -14850,6 +14871,8 @@ export class Daemon extends EventEmitter {
         const proof = await this.confirmSubmitted(signature, pasteBaseline);
         if (proof === "submitted") {
           // Enter alone, or the unverified fallback below, is not a queue acknowledgement.
+          if (humanAttempt && verdict.transcriptProof && markerConsumed(verdict.transcriptProof))
+            this.emit("room_contact_consumed", humanAttempt.receiptId);
           if (status && !steer) this.emit("message_cli_stage", { ...status, stage: verdict.transcriptProof && markerConsumed(verdict.transcriptProof) ? "consumed" : "handed" });
           // ✅ native queue accepted — unless it is on record (#3030): then ✅ waits for the turn that takes it.
           if (status && !verdict.handoff) this.emit("message_confirmed", status);
@@ -15761,6 +15784,8 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     const pasteGeneration = this.spawnGeneration;
     const pastePane = this.tmux;
+    // Both can replay human text without a fresh receipt. Never credit the preceding room writer.
+    if (label === "safeguard-retry" || label === "session-snapshot-restore") this.emit("room_contact_write");
     pasteOutcome?.("possibly-sent");
     const pasted = current
       ? await pastePane.pasteBuffer(text, { guard: () => current() && (guard?.beforePaste?.() ?? true) })

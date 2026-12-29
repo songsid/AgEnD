@@ -1,7 +1,11 @@
+import { ClassicChannelManager } from "../src/classic-channel-manager.js";
+import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { t } from "../src/locale.js";
+import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
 import { dispatchAgentOperation } from "../src/agent-endpoint.js";
@@ -42,6 +46,34 @@ function rig() {
   outbox.contactAuthorizations.inheritOrigin("room", { kind: "human", people: [member], receiptIds: ["fake-receipt"], chain: ["room"] });
   return { manager, outbox, setHub: (value: boolean) => { hub = value; } };
 }
+function roomInputs({ manager, outbox }: Pick<ReturnType<typeof rig>, "manager" | "outbox">) {
+  const daemon = Object.assign(new EventEmitter(), { bootId: "room-boot",
+    getInteractionSnapshot: () => ({ owner: { bootId: "room-boot", spawnGeneration: 1, launchAttempt: 1, launchFenceEpoch: 1 } }) });
+  (manager.daemons as Map<string, unknown>).set("room", daemon);
+  (manager as any).listenForHumanReceipt("room", daemon);
+  return {
+    submit(p: ContactPerson, uncertain = false) {
+      const input = outbox.createHumanReceipt({ targetInstance: "room", originalBody: "Check", managerBootId: outbox.managerBootId,
+        platformTier: "guest", inputKind: "fleet_inbound", origin: { platform: "discord", adapter_id: p.adapterId,
+          user_id: p.userId, username: p.label, platform_message_id: p.userId, ingress: "message" } });
+      const row = outbox.bindHumanReceipt(input.receipt_id, "room", "writer", "wire", outbox.managerBootId);
+      daemon.emit("room_contact_write", row.receipt_id);
+      if (uncertain) {
+        outbox.markHumanReceiptUncertain(row.receipt_id, "room");
+        return;
+      }
+      expect(outbox.settleHumanReceipt(row.receipt_id, "room", "writer", { receipt_id: row.receipt_id,
+        verification_id: row.message_id, wire_sha256: row.wire_sha256, owner_key: "writer", tag: "unique-id-pane",
+        mode: "idle_submit" }, "writer")).toBe(true);
+    },
+    idle(empty?: () => boolean) {
+      const at = Date.now() + 100;
+      daemon.emit("room_contact_work", at);
+      daemon.emit("room_contact_idle_edge", at + 1);
+      daemon.emit("room_contact_idle_confirm", at + 1100, empty);
+    },
+  };
+}
 async function call(manager: any, tool: string, args: Record<string, unknown>, source = "room", operationId = `${tool}-operation`) {
   const respond = vi.fn();
   await outboundHandlers.get(tool)!(manager, args, respond, { instanceName: source, requestId: 1, fleetRequestId: undefined,
@@ -63,7 +95,7 @@ it.each([
   const approved = manager.decideContactAuthorization(ticket.id, { revision: ticket.revision, decision: "approve-once" }, admin);
   expect(approved.deliveryId).toBeTruthy();
   const pending = outbox.listPending(); expect(pending).toHaveLength(1);
-  expect(pending[0]?.payload.content).toBe("Read public status");
+  expect(String(pending[0]?.payload.content).split("\n").at(-1)).toBe("Read public status");
   expect(() => manager.decideContactAuthorization(ticket.id, { revision: approved.revision, decision: "approve-once" }, admin)).toThrow("already-decided");
   expect(outbox.listPending()).toHaveLength(1);
 });
@@ -123,11 +155,13 @@ it("matches only an exact standing contact row and consumes its one use without 
   const { manager, outbox } = rig();
   outbox.contactAuthorizations.writePolicy("worker", { revision: 0, grants: [{ id: "", person: member, source: "room", target: "worker",
     verbs: ["send_to_instance"], expiresAt: new Date(Date.now() + 60_000).toISOString(), remainingUses: 1 }] }, admin, name => `${name}-incarnation`);
+  roomInputs({ manager, outbox }).submit(member);
   const args = { instance_name: "worker", message: "Read public status" };
   expect((await call(manager, "send_to_instance", args)).mock.calls[0]?.[0]).toMatchObject({ sent: true });
   expect((await call(manager, "send_to_instance", args)).mock.calls[0]?.[0]).toMatchObject({ sent: true });
   expect(outbox.listPending()).toHaveLength(1);
-  expect(outbox.contactAuthorizations.policy("worker").grants[0]?.remainingUses).toBe(0);
+  expect(outbox.contactAuthorizations.policy("worker").grants).toEqual([]);
+  expect(outbox.roomEntries("worker")[0].terms[0].remainingUses).toBe(0);
   const next = await call(manager, "send_to_instance", args, "room", "next-operation");
   expect(next.mock.calls[0]?.[0]).toMatchObject({ sent: false, held: true });
 });
@@ -211,6 +245,9 @@ it.each(["approve-once", "standing-grant"].flatMap(via => ["none", "human", "mix
     const second = { ...member, userId: "fake-second-member", label: "Second member" };
     store.inheritOrigin("room", { kind: "human", people: [second], receiptIds: ["fake-second-receipt"], chain: ["room"] });
     const source = store.origin("room")!;
+    const inputs = roomInputs({ manager, outbox });
+    inputs.submit(member);
+    inputs.submit(second);
     if (kind !== "none") store.inheritOrigin("worker", { kind: kind as "human" | "mixed" | "unknown",
       people: [{ ...member, userId: "fake-target-member", label: "Target member" }, ...(kind === "mixed" ? [{ ...member, userId: "fake-other-target-member", label: "Other target member" }] : [])], receiptIds: ["fake-target-receipt"], chain: ["worker"] });
     const before = store.origin("worker");
@@ -224,13 +261,95 @@ it.each(["approve-once", "standing-grant"].flatMap(via => ["none", "human", "mix
       manager.decideContactAuthorization(held.id, { revision: held.revision, decision: "approve-once" }, admin);
     } else expect(response.mock.calls[0]?.[0]).toMatchObject({ sent: true });
     expect(store.origin("worker")).toEqual(before);
-    expect(store.origin("room")).toEqual(source);
-    expect(store.list().items).toEqual([expect.objectContaining({ state: "approved", origin: source, verb: "delegate_task" })]);
+    expect(store.origin("room")).toMatchObject({ kind: "unknown", people: [] });
+    const audit = (outbox as any).db.prepare("SELECT image FROM room_contact_history_v1 WHERE action='archive-origin'").get();
+    expect(JSON.parse(audit.image).origin).toEqual(source);
+    expect(store.list().items[0].room?.participants?.map(p => p.person)).toEqual([member, second]);
+    expect(store.list().items).toEqual([expect.objectContaining({ state: "approved", origin: store.origin("room"), verb: "delegate_task" })]);
     const rows = outbox.listPending(); expect(rows).toHaveLength(1);
-    expect(rows[0].payload).toMatchObject({ content: "Synthetic public-status question", meta: { request_kind: "task" } });
+    expect(rows[0].payload).toMatchObject({ content: expect.stringContaining("fake-second-member"), meta: { request_kind: "task" } });
+    expect(String(rows[0].payload.content).split("\n").at(-1)).toBe("Synthetic public-status question");
     expect((manager as any).contactDeliveryCurrent(rows[0])).toBe(true);
     if (kind === "none") {
       const next = await call(manager, "send_to_instance", { instance_name: "peer", message: "Synthetic follow-up" }, "worker", "fake-target-follow-up");
       expect(next.mock.calls[0]?.[0]).toMatchObject({ sent: true });
     }
   });
+
+it("binds a room send to its delivered writers, with a fresh set after confirmed idle", async () => {
+  const r = rig();
+  const channels = new ClassicChannelManager((r.manager as any).dataDir, r.manager.logger);
+  channels.setPrimaryAdapterId("fake-adapter");
+  channels.register("fake-room", "fake-adapter", "room", "Book club", admin.userId);
+  channels.reloadFromDisk();
+  r.manager.classicChannels = channels;
+  expect(r.manager.classicContactRestricted("room")).toBe(true);
+  const inputs = roomInputs(r);
+  const send = async (id: string) => (await call(r.manager, "send_to_instance",
+    { instance_name: "worker", message: "Check the timetable" }, "room", id)).mock.calls[0][0];
+  inputs.submit(member);
+  const held = await send("first");
+  const ticket = r.manager.contactAuthorization(held.authorization_id, admin);
+  expect(ticket.room?.participants?.[0].person).toEqual(member);
+  r.manager.decideContactAuthorization(ticket.id, { revision: ticket.revision, decision: "approve-once",
+    roomGrant: { audience: "people", ruleRevision: 0 } }, admin);
+  inputs.submit({ ...member, userId: "other" });
+  expect(await send("both")).toMatchObject({ held: true });
+  inputs.idle();
+  inputs.submit(member);
+  expect(await send("alone")).toMatchObject({ sent: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+  inputs.idle();
+  inputs.submit({ ...member, userId: "other" });
+  expect(await send("other-alone")).toMatchObject({ held: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+});
+
+it("requires a positive empty composer before an uncertain room input stops holding a covered writer", async () => {
+  const r = rig(), inputs = roomInputs(r);
+  const send = async (id: string) => (await call(r.manager, "send_to_instance",
+    { instance_name: "worker", message: "Check the timetable" }, "room", id)).mock.calls[0][0];
+  inputs.submit(member);
+  const held = await send("grant");
+  r.manager.decideContactAuthorization(held.authorization_id, { revision: 1, decision: "approve-once",
+    roomGrant: { audience: "people", ruleRevision: 0 } }, admin);
+  inputs.idle();
+  inputs.submit({ ...member, userId: "other" }, true);
+  inputs.idle(() => false);
+  inputs.submit(member);
+  expect(await send("still-held")).toMatchObject({ held: true });
+  inputs.idle(() => true);
+  inputs.submit(member);
+  expect(await send("fresh")).toMatchObject({ sent: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+});
+
+it("does not mistake a missing reader, draft, queued paste or outstanding handoff for an empty composer", () => {
+  const d = Object.assign(Object.create(Daemon.prototype), { backend: {}, handoffStore: () => ({ list: () => [] }) });
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  const box = { text: "pending", queued: false, collapsedPastes: 0 };
+  d.backend.readInputRow = () => box;
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  box.text = "";
+  box.queued = true;
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+  box.queued = false;
+  expect(d.roomComposerEmpty("idle")).toBe(true);
+  d.handoffStore = () => ({ list: () => [{}] });
+  expect(d.roomComposerEmpty("idle")).toBe(false);
+});
+
+it("explains the per-person waiting limit on direct sends and both broadcast responses", async () => {
+  const r = rig();
+  roomInputs(r).submit(member);
+  const direct = (id: string) => call(r.manager, "send_to_instance", { instance_name: "worker", message: "Check" }, "room", id);
+  for (let i = 0; i < 4; i++) expect((await direct("held-" + i)).mock.calls[0][0]).toMatchObject({ held: true });
+  expect((await direct("extra")).mock.calls[0]).toEqual([null, t("contact.roomWriterLimit")]);
+  for (const detail of [true, false]) {
+    const response = await call(r.manager, "broadcast", { targets: ["peer"], message: "Check", detail }, "room", "extra-" + detail);
+    expect(response.mock.calls[0][0]).toMatchObject({ failed: ["peer"],
+      approval_limit: { targets: ["peer"], message: t("contact.roomWriterLimit") } });
+  }
+  expect(r.outbox.contactAuthorizations.pending()).toHaveLength(4);
+  expect(r.outbox.listPending()).toEqual([]);
+});

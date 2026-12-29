@@ -1,3 +1,4 @@
+import { RoomContactFlow } from "../src/room-contact-flow.js";
 /**
  * M-3680 part 2 (the user, 11-25, hmsg-7eb6016e): a fleet agent's send held for approval had no chat path — General on
  * Discord/Telegram could not post a card for the leader's held tickets. Now the hold posts one card in General (the target
@@ -47,7 +48,7 @@ function rig(opts: { adapterType?: string } = {}) {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const cards = (r: ReturnType<typeof rig>) => [...r.fm.pendingNonceButtons.values()].filter((e: any) => e.prefix === "contact-ticket:");
-const click = (r: ReturnType<typeof rig>, entry: any, action: "approve" | "decline", who: ContactPerson = admin) => {
+const click = (r: ReturnType<typeof rig>, entry: any, action: "approve" | "decline" | "people" | "everyone", who: ContactPerson = admin) => {
   const ack = vi.fn();
   return r.fm.handleContactTicketCallback({ callbackData: `contact-ticket:${entry.nonce}:${action}`, chatId: entry.chatId, messageId: entry.messageId, threadId: entry.threadId,
     userId: who.userId, username: who.label, ack }, "demo", r.adapter).then((handled: boolean) => ({ handled, ack }));
@@ -319,4 +320,32 @@ it("M-3820: decided while the card was still being posted — once posted, it is
   r.fm.syncHeldTicketCard(r.store.get(ticket.id));
   post(); await settle(); await settle();
   expect([r.adapter.deleteMessage.mock.calls, r.fm.retireNonceButtons.mock.calls.length]).toEqual([[["channel", "late-card", "general-thread"]], 0]);
+});
+
+it.each(["discord", "telegram"] as const)("a %s room card saves the proven participants only on an authorized click", async platform => {
+  const r = rig({ adapterType: platform });
+  const flow = new RoomContactFlow(r.db, r.store);
+  const actor = { ...admin, platform };
+  r.service.host.defaultApprovers = () => [actor];
+  r.service.host.roomContext = () => ({ flow, generation: r.service.host.generation,
+    authority: { current: () => true, author: () => undefined, consumed: () => false, fleetAdmin: () => false,
+      managesTarget: (target, person) => r.service.canManage(target, person) } });
+  const ticket = r.store.hold({ operationId: "room-card", source: "room", target: "worker",
+    sourceGeneration: "r1", targetGeneration: "w1", verb: "send_to_instance",
+    origin: { kind: "unknown", people: [], chain: ["room"], receiptIds: [] },
+    message: "Check the timetable", correlationId: "example", resultRecipient: "room", payload: {} },
+    { participants: [{ person: other, receivedAt: "2026-01-02T03:04:05Z" }], ruleRevision: 0 });
+  r.fm.syncHeldTicketCard(ticket);
+  await settle();
+  const alert = r.adapter.notifyAlert.mock.calls[0]![1];
+  expect(alert.message).toContain("2026-01-02 03:04 UTC");
+  expect(alert.choices).toHaveLength(4);
+  const entry = cards(r)[0];
+  await click(r, entry, "everyone", other);
+  expect(r.store.get(ticket.id)?.state).toBe("pending");
+  await click(r, entry, "people", actor);
+  expect(r.store.get(ticket.id)?.state).toBe("approved");
+  expect(flow.rules.read(ticket).terms[0].audience).toEqual({ kind: "people", people: [other] });
+  await click(r, entry, "everyone", actor);
+  expect(flow.rules.read(ticket).terms).toHaveLength(1);
 });

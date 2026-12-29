@@ -13,7 +13,7 @@ const otherAdmin: ContactPerson = { ...admin, adapterId: "fake-other", userId: "
 const origin = (person = member, receipt = "fake-receipt"): ContactOrigin => ({ kind: "human", people: [person], receiptIds: [receipt], chain: ["room"] });
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0)) close(); });
-function rig() {
+function rig(registered = true) {
   const directory = mkdtempSync(join(tmpdir(), "origin-feedback-"));
   const outbox = new DeliveryOutbox(join(directory, "outbox.db"));
   cleanups.push(() => { outbox.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -21,8 +21,8 @@ function rig() {
   const adapters = new Map(["fake-dc", "fake-other"].map(id => [id, { id, type: "discord" }]));
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
     dataDir: directory, deliveryOutbox: outbox, managerBootId: "fake-manager",
-    fleetConfig: { defaults: {}, instances: { worker: { working_directory: directory }, peer: { working_directory: directory, channel_id: "fake-other" } } },
-    classicChannels: { getAll: () => [room], isAdmin: (id: string) => id === admin.userId, setRestrictedMode: (_name: string, value: boolean) => { room.restrictedMode = value; } },
+    fleetConfig: { defaults: {}, instances: { ...(!registered && { room: { working_directory: directory } }), worker: { working_directory: directory }, peer: { working_directory: directory, channel_id: "fake-other" } } },
+    classicChannels: { getAll: () => registered ? [room] : [], isAdmin: (id: string) => id === admin.userId, setRestrictedMode: (_name: string, value: boolean) => { room.restrictedMode = value; } },
     adapters, worlds: new Map(), getPrimaryAdapterId: () => "fake-dc",
     adminListOf: (id: string) => id === "fake-dc" ? [admin.userId] : id === "fake-other" ? [otherAdmin.userId] : [],
     getDaemonBootId: (name: string) => `${name}-boot`, hubAgentToken: (name: string) => `${name}-gen`,
@@ -43,7 +43,12 @@ function rig() {
   const grant = () => store.writePolicy("worker", { revision: 0, grants: [{ id: "", person: admin, source: "room", target: "worker", verbs: ["send_to_instance"], expiresAt: new Date(Date.now() + 60_000).toISOString(), remainingUses: null }] }, admin, name => `${name}-gen`);
   const admit = (target: string) => fm.admitDurableDelivery({ operationId: "fake-operation", sourceInstance: "room", sourceDaemonBootId: "room-boot", targetInstance: target,
     kind: "fleet_inbound", correlationId: "fake-correlation", payload: { type: "fleet_inbound", content: "Synthetic question" } });
-  return { fm, room, outbox, store, service, human, request, grant, admit };
+  // Reproduce the retained ledger with real receipt IDs, independently of room turn membership.
+  const retain = (id: string) => {
+    const receipt = outbox.getHumanReceipt(human("room", admin, id).meta.human_receipt_id)!;
+    store.inheritOrigin("room", origin(admin, receipt.message_id));
+  };
+  return { fm, room, outbox, store, service, human, request, grant, admit, retain };
 }
 it("first legacy switch seeds sticky unknown; even a valid admin grant cannot match it", () => {
   const r = rig(); r.room.restrictedMode = false;
@@ -70,7 +75,7 @@ it("a new daemon/service retains origin under the same instance key", () => {
   expect(r.service().needsApplication("worker")).toBe(true);
 });
 it("ordinary admission copies origin to a non-Classic worker with a different owning adapter", () => {
-  const r = rig(); r.store.inheritOrigin("room", origin(admin)); r.admit("peer");
+  const r = rig(false); r.store.inheritOrigin("room", origin(admin)); r.admit("peer");
   expect(r.store.origin("peer")?.people).toEqual([admin]);
   expect(r.service().needsApplication("peer")).toBe(true);
   // M-3830: a fleet agent's own topic is not recorded as contact origin; what it inherited stays, unchanged.
@@ -84,16 +89,16 @@ it("approved member work preserves a clean worker; its administrator remains unr
   const ticket = r.store.list().items[0]!;
   r.fm.decideContactAuthorization(ticket.id, { revision: ticket.revision, decision: "approve-once" }, admin);
   expect(r.store.origin("worker")).toBeUndefined();
-  expect(r.store.origin("room")?.people).toEqual([member]);
+  expect(r.store.origin("room")).toMatchObject({ kind: "unknown", people: [] });
   r.human("worker", admin, "fake-direct-admin-input");
   expect(r.store.origin("worker")).toBeUndefined();
   expect(r.service().needsApplication("worker")).toBe(false);
 });
 it("keeps admin authority and a matching grant at 64, 65 and 66 real receipt inputs", () => {
-  const r = rig(); r.grant();
+  const r = rig(false); r.grant();
   let checked = 0;
   for (let i = 1; i <= 66; i++) {
-    r.human("room", admin, `fake-input-${i}`);
+    r.retain(`fake-input-${i}`);
     if (![64, 65, 66].includes(i)) continue;
     checked++;
     expect(r.store.origin("room")?.kind).toBe("human");
@@ -105,9 +110,9 @@ it("keeps admin authority and a matching grant at 64, 65 and 66 real receipt inp
   expect(checked).toBe(3);
 });
 it("keeps explicit or previously stored unknown after receipt history is trimmed", () => {
-  const r = rig(); r.grant();
+  const r = rig(false); r.grant();
   r.store.inheritOrigin("room", { ...origin(admin), kind: "unknown" });
-  for (let i = 1; i <= 66; i++) r.human("room", admin, `fake-known-${i}`);
+  for (let i = 1; i <= 66; i++) r.retain(`fake-known-${i}`);
   expect(r.store.origin("room")?.kind).toBe("unknown");
   expect(r.store.origin("room")?.receiptIds).toHaveLength(64);
   expect(r.store.matchingGrants(r.request(r.store.origin("room")!))).toEqual([]);
@@ -164,11 +169,13 @@ it("M-3830: a fleet agent with no origin stays without one, whoever talks in its
 });
 it("M-3830: a restricted room still records each speaker", () => {
   const r = rig();
-  r.human("room", admin, "fake-room-1");
-  expect(r.store.origin("room")).toEqual(expect.objectContaining({ kind: "human", people: [expect.objectContaining({ userId: admin.userId })] }));
-  r.human("room", nonAdmin, "fake-room-2");
-  expect(r.store.origin("room")?.kind).toBe("mixed");
-  expect(r.store.origin("room")?.people.map(p => p.userId)).toEqual([admin.userId, nonAdmin.userId]);
+  const read = (person: ContactPerson, id: string) => {
+    const payload = r.human("room", person, id);
+    return r.fm.roomContactContext("room").authority.author(r.outbox.getHumanReceipt(payload.meta.human_receipt_id));
+  };
+  expect(read(admin, "fake-room-1").userId).toBe(admin.userId);
+  expect(read(nonAdmin, "fake-room-2").userId).toBe(nonAdmin.userId);
+  expect(r.store.origin("room")).toMatchObject({ kind: "unknown", people: [] });
   expect(r.service().needsApplication("room")).toBe(true);
 });
 it("M-3830: the 11-26 shape — mixed through a room, cleared by its admin — stays clear after the next non-admin topic message", () => {

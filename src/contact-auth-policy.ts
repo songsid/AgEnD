@@ -7,12 +7,15 @@ export const ContactPersonSchema = z.strictObject({ platform: z.enum(["discord",
 const future = z.iso.datetime();
 const uses = z.number().int().min(1).max(10_000).nullable();
 export const ContactDecisionSchema = z.strictObject({ revision: z.number().int().positive(),
+  roomGrant: z.strictObject({ audience: z.enum(["people", "everyone"]), ruleRevision: z.number().int().nonnegative() }).optional(),
   decision: z.enum(["approve-once", "decline"]), grant: z.strictObject({ expiresAt: future, remainingUses: uses,
     personKeys: z.array(z.string().min(1).max(512)).min(1).max(16).optional() }).optional() })
-  .refine(value => !value.grant || value.decision === "approve-once");
+  .refine(value => !(value.grant && value.roomGrant) && (!(value.grant || value.roomGrant) || value.decision === "approve-once"));
 export const ContactOriginClearSchema = z.strictObject({ revision: z.number().int().nonnegative(),
   originRevision: z.number().int().nonnegative(), generation: text });
 export const ContactPermissionsSchema = z.strictObject({ revision: z.number().int().nonnegative(),
+  roomEdit: z.strictObject({ source: text, ruleRevision: z.number().int().positive(), id: text, action: z.enum(["withdraw", "adjust"]),
+    expiresAt: future.optional(), personKeys: z.array(z.string().max(512)).min(1).optional() }).optional(),
   mode: z.enum(["legacy", "restricted"]).optional(), approvers: z.array(ContactPersonSchema).max(10).optional(),
   roomTools: z.strictObject({ publicRead: z.boolean(), allowedMcpTools: z.array(z.strictObject({
     name: z.string().min(1).max(240).regex(/^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/),

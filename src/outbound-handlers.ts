@@ -184,7 +184,9 @@ export interface OutboundContext {
   /** Existing one-to-one/room answer hook; null keeps ordinary routing. */
   hubReport?(input: { correlationId: string; caller: string; text: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope; extras?: HubReportExtras }): Promise<HubReportOutcome> | null;
   /** Persist a cross-instance action before its MCP call is acknowledged. */
+  captureRoomTurn?(source: string): import("./room-contact-turns.js").RoomFence | undefined;
   admitDurableDelivery?(input: {
+    roomTurn?: import("./room-contact-turns.js").RoomFence;
     operationId: string;
     sourceDaemonBootId?: string;
     sourceInstance: string;
@@ -507,6 +509,7 @@ export function externalSessionHost(ctx: Pick<OutboundContext, "fleetConfig" | "
 }
 
 const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
+  const roomTurn = ctx.captureRoomTurn?.(meta.instanceName);
   const v = validateArgs(SendToInstanceArgs, rawArgs, "send_to_instance");
   if (!v.ok) { respond(null, v.error); return; }
   const { instance_name: targetName, message, forwards, steer, request_kind: reqKind, requires_reply, task_summary, working_directory, branch, correlation_id: parsedCorrelationId } = v.data;
@@ -687,6 +690,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
         // an equivalent server-side key so non-MCP agents remain supported.
         operationId: operationId!,
         sourceDaemonBootId: meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName),
+        ...(roomTurn ? { roomTurn } : {}),
         sourceInstance: meta.instanceName,
         targetInstance: targetInstanceName,
         targetSession,
@@ -701,6 +705,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
       if (durableReceipt.duplicate && durableReceipt.kind !== undefined && durableReceipt.kind !== payload.type) steerFallbackWarning = undefined;
     } catch (err) {
       if (err instanceof ContactHeldError) { respond(err.result); return; }
+      if (err instanceof Error && err.message === "room-writer-capacity") { respond(null, t("contact.roomWriterLimit")); return; }
       ctx.logger.error({ err, source: meta.instanceName, target: targetInstanceName }, "Durable outbound admission failed closed");
       respond(null, t("delivery.admission_failed", sanitizeError(err, ctx, "durable delivery admission")));
       return;
@@ -2392,6 +2397,7 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond, meta) => {
 };
 
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
+  const roomTurn = ctx.captureRoomTurn?.(meta.instanceName);
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
   const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
@@ -2456,6 +2462,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const deliveryIds: string[] = [];
   const sentMeta = new Map<string, Record<string, string>>();
   const failed: string[] = [];
+  const limited: string[] = [];
   const held: Array<{ target: string; authorization_id: string; authorization_state: string }> = [];
   for (const targetName of targetNames) {
     const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : externalSessionHost(ctx, targetName);
@@ -2471,6 +2478,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
         const receipt = ctx.admitDurableDelivery({
           operationId: operationId!,
           sourceDaemonBootId: meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName),
+        ...(roomTurn ? { roomTurn } : {}),
           sourceInstance: meta.instanceName,
           targetInstance: hostInstance,
           targetSession: targetName,
@@ -2486,7 +2494,8 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
           held.push({ target: targetName, authorization_id: err.result.authorization_id, authorization_state: err.result.authorization_state });
           continue;
         }
-        ctx.logger.error({ err, target: targetName, source: meta.instanceName }, "Durable broadcast admission failed closed");
+        if (err instanceof Error && err.message === "room-writer-capacity") limited.push(targetName);
+        else ctx.logger.error({ err, target: targetName, source: meta.instanceName }, "Durable broadcast admission failed closed");
         failed.push(targetName);
         continue;
       }
@@ -2523,7 +2532,9 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const bDisplay = (name: string) =>
     bLabels.get(name) ?? displayInstanceName(name, ctx.fleetConfig?.instances[name]?.display_name);
   ctx.queueMirrorMessage?.(`📢 ${bDisplay(senderLabel)} → [${sentTo.map(bDisplay).join(", ")}]: ${truncatePreview(hideInternalMessageIds(message), 500)}`);
+  const limit = limited.length ? { approval_limit: { targets: limited, message: t("contact.roomWriterLimit") } } : {};
   respond(v.data.detail ? {
+    ...limit,
     sent_to: sentTo,
     failed,
     count: sentTo.length,
@@ -2532,7 +2543,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
     ...(held.length ? { held } : {}),
     ...(operationId ? { operation_id: operationId } : {}),
     ...(ctx.admitDurableDelivery ? { durable: true, delivery_state: "queued" } : { durable: false }),
-  } : { sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
+  } : { ...limit, sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
 };
 
 // ── Teams ────────────────────────────────────────────────────────────────

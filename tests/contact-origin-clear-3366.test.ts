@@ -122,13 +122,16 @@ it("the authenticated web action uses the server actor; refuses absent/revoked i
   expect(r.store.origin("worker")?.people).toEqual([admin]);
   expect((await api(r, input)).status).toBe(409);
 });
-it("a restricted room recovers through the admin override, without changing its mode or tool guard", () => {
+it("a stale Clear cannot substitute an administrator for the writers in a restricted room", () => {
   const r = rig();
+  const stale = r.snapshot();
   r.fm.classicChannels = { getAll: () => [{ instanceName: "worker", adapterId: "fake-bot", restrictedMode: true }], getBackendByInstance: () => "claude-code" };
   const setClassicRestriction = vi.fn(); r.fm.lifecycle.daemons.set("worker", { setClassicRestriction });
   expect(r.fm.contactService().needsApplication("worker")).toBe(true);
-  const result = r.fm.clearContactOrigin("worker", r.snapshot(), admin);
-  expect(result.mode).toBe("restricted"); expect(r.fm.contactService().needsApplication("worker")).toBe(false);
+  expect(r.fm.contactPermissions("worker", admin).originState).toBeUndefined();
+  expect(() => r.fm.clearContactOrigin("worker", stale, admin)).toThrow("forbidden");
+  expect(r.store.origin("worker")).toEqual(origin);
+  expect(r.fm.contactService().needsApplication("worker")).toBe(true);
   expect(setClassicRestriction).not.toHaveBeenCalled();
 });
 it("management rights are rechecked in the reset transaction", () => {
